@@ -18,17 +18,21 @@ use crate::model_check::counterexample::{
 use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
 use crate::result::CauseCodecError;
-use crate::shared_wire::{nullable, FairnessRead};
+use crate::shared_wire::fairness::nullable;
+pub(crate) use crate::shared_wire::fairness::{fairness_wire, DeclarationKeyWire};
+pub use crate::shared_wire::fairness::{
+    EffectiveIdRead, FairnessGranularityRead, FairnessKindRead, FairnessOperationRead, FairnessRead,
+};
 use crate::spine::{
     ProgressLimitReached, ProgressRefusal, TemporalIndeterminateReason, TemporalPositionRefusal,
     TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict, TemporalWindowRefusal,
 };
-use fsl_eval::temporal::ObservedLocus;
-use fsl_eval::temporal::TemporalOutcome;
 use fsl_foundation::progress::{
     ContradictedDimension, ObservedPosition, ProgressClosure, ProgressCompleteness,
     ProgressContradiction,
 };
+use fsl_eval::temporal::ObservedLocus;
+use fsl_eval::temporal::TemporalOutcome;
 use ix_trace_rs::implements;
 
 mod model_read;
@@ -260,14 +264,6 @@ impl StepWire {
 struct IntervalWire {
     lower: String,
     upper: String,
-}
-
-/// The canonical FR-364 fairness member `{kind, operation, granularity}`.
-pub(crate) fn fairness_wire(
-    constraint: &filament_semantic_value::fairness::FairnessConstraint,
-) -> Result<Box<RawValue>, CauseCodecError> {
-    let bytes = filament_canonical::to_vec(constraint, filament_canonical::Limits::new(u64::MAX))?;
-    Ok(serde_json::from_slice(&bytes)?)
 }
 
 /// The FR-352 temporal outcome member on an FR-323 replay row, which omits

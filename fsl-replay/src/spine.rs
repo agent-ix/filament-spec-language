@@ -352,12 +352,14 @@ pub use native_result::{
     same_clause_run_disposition, temporal_disposition_json, undefined_item_disposition_value,
     write_clause_run_result, write_clause_run_result_for, CallLocation, CallLocusRecord,
     CallOrigin, ClauseRunRecord, ClosureRead, CommandErrorRecord, CounterexampleRead,
-    DimensionRead, GuardRead, IndeterminateReasonRead, ItemRunOutcome, Located, ModelBindingRead,
-    NativeRunLimits, NativeRunOutcome, NativeRunReadError, NativeRunResult, NativeRunResultError,
-    OutcomeDiagnosticRead, ProgressValueRead, ProtocolAnalysisKind, ProtocolAnalysisRecord,
-    ProtocolAnalysisSettlement, ProtocolIncompleteCause, ProtocolInconclusiveCause,
-    ProtocolProofBasis, ProtocolRecordError, ProtocolSettlementEntry, RefusalLocus, RunPosition,
-    RunSpan, SourceRef, TemporalRecord, UndefinedLocusRead, UnsupportedDiagnostic,
+    DimensionRead, EffectiveIdRead, FairnessGranularityRead, FairnessKindRead,
+    FairnessOperationRead, FairnessRead, GuardRead, IndeterminateReasonRead, ItemRunOutcome,
+    Located, ModelBindingRead, NativeRunLimits, NativeRunOutcome, NativeRunReadError,
+    NativeRunResult, NativeRunResultError, OutcomeDiagnosticRead, ProgressValueRead,
+    ProtocolAnalysisKind, ProtocolAnalysisRecord, ProtocolAnalysisSettlement,
+    ProtocolIncompleteCause, ProtocolInconclusiveCause, ProtocolProofBasis, ProtocolRecordError,
+    ProtocolSettlementEntry, RefusalLocus, RunPosition, RunSpan, SourceRef, TemporalRecord,
+    UndefinedLocusRead, UnsupportedDiagnostic,
 };
 pub(crate) use native_result::{replay_locus_wire, replay_outcome_wire};
 pub use native_result::{

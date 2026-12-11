@@ -62,7 +62,7 @@ use crate::refinement::{
     with_replay_systems, with_replay_systems_accounted, RefinementRead, RefinementReplayRequest,
 };
 use crate::result::DisagreementCause;
-use crate::timed::explore::{explore, widen, Closure};
+use crate::certificate::timed_explore::{explore, widen, Closure};
 
 type TimedPosition = (usize, Vec<u8>, Vec<ModelTransition>);
 
@@ -1059,7 +1059,7 @@ fn replay_refinement_trace_with_time_source(
             return Err(fault("a-failing-step-has-a-post-state"));
         };
         return Ok(match explore(timed, post, exploration, cancel) {
-            Err(crate::timed::explore::ExploreStop::Cancelled(cause)) => {
+            Err(crate::certificate::timed_explore::ExploreStop::Cancelled(cause)) => {
                 return Err(ReplayRefusal::Cancelled(cause))
             }
             Ok(Closure::Divergent) => RefinementTraceSettlement::Reproduced { failure, mapped },
@@ -1084,7 +1084,7 @@ fn replay_refinement_trace_with_time_source(
         return Err(fault("a-failing-step-has-a-post-state"));
     };
     Ok(match explore(timed, point, exploration, cancel) {
-        Err(crate::timed::explore::ExploreStop::Cancelled(cause)) => {
+        Err(crate::certificate::timed_explore::ExploreStop::Cancelled(cause)) => {
             return Err(ReplayRefusal::Cancelled(cause))
         }
         Ok(Closure::Divergent) => settlement,

@@ -192,9 +192,6 @@ pub(super) const B12_TYPE_ITEMS: &[&str] = &[
     "fsl_eval::simulation::model::task_product::TaskProductStateKeyRefusal",
     "fsl_eval::simulation::model::task_product::TaskProductTask",
     "fsl_eval::simulation::model::task_product::TaskProductTrace",
-    "fsl_foundation::task_transition::TaskProductTransition",
-    "fsl_foundation::task_transition::TaskTransitionAction",
-    "fsl_foundation::task_transition::TaskTransitionIdentity",
     "fsl_eval::value::collections::ValueCollectionHalt",
     "fsl_eval::value::collections::Shape",
     "fsl_eval::value::collections::Spec",
@@ -225,6 +222,12 @@ pub(super) const B12_TYPE_ITEMS: &[&str] = &[
     "fsl_replay::plan_certificate_transport::PlanCertificateTransport",
 ];
 
+pub(super) const B15_TYPE_ITEMS: &[&str] = &[
+    "fsl_foundation::task_transition::TaskProductTransition",
+    "fsl_foundation::task_transition::TaskTransitionAction",
+    "fsl_foundation::task_transition::TaskTransitionIdentity",
+];
+
 pub(super) const B12: &[&str] = &[
     "fsl_replay::not_digitisable::digital_closed_constraint",
     "fsl_replay::model_check::counterexample::UndefinedEvaluation::of_contract",
@@ -233,7 +236,7 @@ pub(super) const B12: &[&str] = &[
     "fsl_replay::outcome::counterexample::state_key_wire",
     "fsl_replay::outcome::counterexample::task_source_transition_wire",
     "fsl_replay::outcome::OutcomeDocumentRead",
-    "fsl_replay::outcome::OutcomeReadError",
+    "fsl_replay::outcome::recording_vocabulary::OutcomeReadError",
     "fsl_replay::probability_certificate::document::ProbabilityDocumentError",
     "fsl_replay::probability_certificate::document::ProbabilityDocumentPathSegment",
     "fsl_replay::probability_certificate::document::ProbabilityDocumentWireLocus",
@@ -639,7 +642,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::shared_wire::read_safe_count", "C-1"),
     ("fsl_replay::shared_wire::transition::TransitionIdentity::borrowed", "C-2"),
     ("fsl_replay::shared_wire::transition::TransitionIdentity::into_model", "C-3"),
-    ("fsl_replay::spine::native_result::temporal::fairness_wire", "C-1"),
+    ("fsl_replay::shared_wire::fairness::fairness_wire", "C-1"),
     ("fsl_replay::model_check::replay::native_wire::project_native_protocol_output", "C-1"),
     ("fsl_replay::model_check::replay::native_wire::read_native_protocol_node_key", "C-1"),
     ("fsl_replay::model_check::replay::native_wire::read_native_protocol_step_owned", "C-1"),

@@ -20,6 +20,12 @@ crate, settled cut 2, criterion 3 and the extraction plan. Amended 2026-12-10
 Amended 2026-12-10 (QSL-4421): the rows for the certificate data that base
 modules read.
 
+The timed forward-closure checker and its embedded tests live in
+`certificate::timed_explore` at rank 2. Its timed model inputs remain rank 0;
+`timed` retains only shared timed-model helpers. Existing callers import the
+checker from its certificate owner. FR-1051 continues to classify the checker
+file as checker code.
+
 ## Context
 
 `fsl-replay` holds 59 top-level modules and about 442,000 lines. One cycle of
@@ -234,7 +240,7 @@ its body.
 | `TerminalRecord::{refuted_by_assignment, refuted_by_contract, refuted_by_finite_hyper, refuted_by_probability_witness, refuted_by_timed_chain}` | a reproduced refutation token, which is not widened (criterion 3) | Settle, written in `proof_result::settlement` |
 | `TerminalRecord::{of_hyper, of_hybrid}`, `HyperTerminalRetentionError` | `HyperRecord`, `HybridCounterexample` | Settle, written in `proof_result::settlement`. At extraction the methods of these three rows become extension traits that the facade re-exports, and the record constructor and members they use are widened to settle. The tests below that rank that call these methods (`of_hybrid` in the tests of `proof_result::retention`, `of_hyper` and `HyperTerminalRetentionError` in `proof_result::hyper_retention_tests`, `proved_by_exact_certificate` in `probability_certificate_tests`) move up with them or change |
 | `HybridTrace` and its state, jump and interval types; the FR-148 assumption evidence (`ProtocolAssumptionWitness` and its field types) | data of a solver outcome and of an `inconclusive` cause | Base (`proof_result::{hybrid_trace, assumption_witness}`). The trace reader, writer and admission stay written in `hybrid_replay::trace`; at extraction they become extension traits or free functions in the certificate crate |
-| `RecordedWarning`, `RecordedWarningView` | `StrongFairnessHint`, whose codec reads `FairnessRead` | Move down: `FairnessRead` and its read types are base (`shared_wire`) |
+| `RecordedWarning`, `RecordedWarningView` | `StrongFairnessHint`, whose codec reads the spine's `FairnessRead` | Move down after `FairnessRead` does, which takes its read types with it, among them `DeclarationKeyWire` of the native result wire and the `Drop` and `Debug` of `EffectiveIdRead` |
 | `SeparatingWitnessRecord::recording_wire_funded` | the native protocol prefix scope of `model_check::replay` | Stays written in `model_check::replay::native_wire`; at extraction an extension trait in the certificate crate that the facade re-exports |
 | `PluginReplayContext`, `PluginReplayInvocation`, `PluginReplayRefusal` | built from checked units and an `execute` obligation | Stay in settle. `call_replay_context`, their one lower caller, is settle too, and `PackageId`, which `request` reads, is in `identity` (base). The base-ranked tests in `proof_result::plugin_tests` that build them move up with them |
 | `ProtocolAnalysisKey` with its bounds, premises, drafts and read refusals; `ProtocolAnalysisEvidence` with the projection counterexample; `ProtocolReplayResult` | data of a proof result, a witness envelope and a replay result | Base (`proof_result::{protocol_key, protocol_evidence}`). `ProtocolPremises::from_view` and `ProjectionCounterexample::to_wire` stay written in the engine rank; at extraction they become free functions or extension traits there, and the engine crate that calls `from_view` names that rank's form |

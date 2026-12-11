@@ -89,10 +89,9 @@ pub fn authenticate_emission(
     let emit = limits.package.emit();
     // A package linked from a prepared source owner emits through an explicit
     // independent operation: raw emission refuses `SourceUseOwnerRequired`.
-    let emitted = if package.has_original_source_operation() {
+    let emitted = if fsl_package::has_original_source_operation(package) {
         let mut owner = UseEmissionBudget::new(emit, cancel);
-        package
-            .source_emission_operation(&mut owner)
+        fsl_package::source_emission_operation(package, &mut owner)
             .and_then(|mut operation| {
                 operation.emit(&fsl_package::EmitRequest {
                     temporal_selections: Some(selections),

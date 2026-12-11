@@ -56,7 +56,8 @@ pub(crate) use crate::shared_wire::model_step::StepTag;
 pub(crate) use temporal::undefined_cause;
 pub(crate) use temporal::{fairness_wire, replay_locus_wire, replay_outcome_wire};
 pub use temporal::{
-    ClosureRead, CounterexampleRead, DimensionRead, GuardRead, IndeterminateReasonRead,
+    ClosureRead, CounterexampleRead, DimensionRead, EffectiveIdRead, FairnessGranularityRead,
+    FairnessKindRead, FairnessOperationRead, FairnessRead, GuardRead, IndeterminateReasonRead,
     ModelBindingRead, ProgressValueRead, TemporalRecord, UndefinedLocusRead,
 };
 

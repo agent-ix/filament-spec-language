@@ -2634,7 +2634,7 @@ fn settle_over_admitted_package<R>(
         return AdmittedAttempt::Fallback;
     };
     let mut budget = routed.limits.read.native_join_budget();
-    let supply = match read.source_supply(&mut budget) {
+    let supply = match fsl_package::source_supply(&read, &mut budget) {
         Ok(supply) => supply,
         Err(refusal) => return AdmittedAttempt::Settled(Err(super::settle::supply_cause(refusal))),
     };

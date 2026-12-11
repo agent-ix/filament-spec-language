@@ -101,6 +101,8 @@ mod qsl_2204_tc1070;
 
 pub(super) use self::timed::timed_prefix;
 
+pub use crate::shared_wire::fairness::StrongFairnessHint;
+
 use crate::bounds::ReplayLimits;
 use crate::certificate::subject::{CheckedSubject, ModelTraceSubject, SubjectPackage, TimedReplay};
 use crate::execute::recompile::{recompile_with_temporal_selections, request_limits};
@@ -787,101 +789,6 @@ pub enum ModelTraceSettlement {
         /// The count a counted budget reached, one past its value (FR-184).
         count: Option<u64>,
     },
-}
-
-/// FR-133 (ADR-019 SV-6): a strong constraint that would exclude a
-/// reproduced lasso and that its clause does not carry. It is a
-/// warning-severity diagnostic, [`Self::CODE`], on the item's terminal
-/// record, outside the counterexample, its replay identity and the
-/// obligation identity, and it changes no verdict.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StrongFairnessHint {
-    /// The suggested constraint: kind `Strong`, the operation and the
-    /// granularity.
-    #[serde(
-        rename = "constraint",
-        serialize_with = "write_hint_constraint",
-        deserialize_with = "read_hint_constraint"
-    )]
-    pub suggested: FairnessConstraint,
-    /// For a `Each` hint, the transition identity that is enabled in the
-    /// loop and never taken.
-    #[serde(
-        serialize_with = "write_hint_identity",
-        deserialize_with = "read_hint_identity"
-    )]
-    pub identity: Option<ModelTransition>,
-    /// The first loop position (zero-based from the loop's entry, so the
-    /// loop's first state is 0 whatever the stem's length) at which the
-    /// operation, or for `Each` the identity, is enabled.
-    #[serde(
-        rename = "position",
-        serialize_with = "write_hint_position",
-        deserialize_with = "read_hint_position"
-    )]
-    pub first_enabled_position: u64,
-}
-
-#[implements("FR-621-AC-37")]
-fn write_hint_constraint<S: serde::Serializer>(
-    constraint: &FairnessConstraint,
-    writer: S,
-) -> Result<S::Ok, S::Error> {
-    use serde::Serialize;
-    crate::spine::fairness_wire(constraint)
-        .map_err(serde::ser::Error::custom)?
-        .serialize(writer)
-}
-
-#[implements("FR-621-AC-38")]
-fn read_hint_constraint<'de, D: serde::Deserializer<'de>>(
-    reader: D,
-) -> Result<FairnessConstraint, D::Error> {
-    use serde::Deserialize;
-    let constraint = crate::shared_wire::FairnessRead::deserialize(reader)?.typed();
-    if constraint.kind() != FairnessKind::Strong {
-        return Err(serde::de::Error::custom(
-            "a strong-fairness warning requires a strong constraint",
-        ));
-    }
-    Ok(constraint)
-}
-
-#[implements("FR-621-AC-37")]
-fn write_hint_identity<S: serde::Serializer>(
-    identity: &Option<ModelTransition>,
-    writer: S,
-) -> Result<S::Ok, S::Error> {
-    use serde::Serialize;
-    identity
-        .as_ref()
-        .map(crate::shared_wire::TransitionIdentity::borrowed)
-        .serialize(writer)
-}
-
-#[implements("FR-621-AC-38")]
-fn read_hint_identity<'de, D: serde::Deserializer<'de>>(
-    reader: D,
-) -> Result<Option<ModelTransition>, D::Error> {
-    use serde::Deserialize;
-    Option::<crate::shared_wire::TransitionIdentity<'static>>::deserialize(reader)
-        .map(|identity| identity.map(crate::shared_wire::TransitionIdentity::into_model))
-}
-
-#[implements("FR-621-AC-37")]
-fn write_hint_position<S: serde::Serializer>(position: &u64, writer: S) -> Result<S::Ok, S::Error> {
-    crate::shared_wire::write_safe_count(*position, writer)
-}
-
-#[implements("FR-621-AC-38")]
-fn read_hint_position<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<u64, D::Error> {
-    crate::shared_wire::read_safe_count(reader)
-}
-
-impl StrongFairnessHint {
-    /// The diagnostic code of a hint.
-    pub const CODE: &'static str = "fairness.strong-would-exclude";
 }
 
 /// The result of [`replay_model_trace`]: the settlement, the strong-fairness

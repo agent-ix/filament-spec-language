@@ -152,7 +152,7 @@ fn with_world_accounted<R: ReplayCompletion>(
             return Ok((
                 stopped(ReachedLimit {
                     limit: ModelCheckLimit::MaxStates,
-                    value: crate::timed::explore::widen(limit),
+                    value: crate::certificate::timed_explore::widen(limit),
                 }),
                 None,
             ));
@@ -201,7 +201,7 @@ fn read_opened<R: ReplayCompletion>(
     systems.concrete.cancel_plan_with(request.cancel);
     systems.abstract_system.cancel_plan_with(request.cancel);
     if let Some(protocol) = systems.abstract_protocol.as_ref() {
-        protocol.bound_replay_transitions(crate::timed::explore::widen(
+        protocol.bound_replay_transitions(crate::certificate::timed_explore::widen(
             request.limits.limits.max_transitions,
         ));
         if let Some(retained) = request.retained {

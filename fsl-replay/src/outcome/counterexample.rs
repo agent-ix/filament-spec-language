@@ -878,7 +878,7 @@ fn read_document_with(
         .iter()
         .enumerate()
         .map(|(index, member)| {
-            serde_json::from_value::<crate::shared_wire::FairnessRead>(member.clone())
+            serde_json::from_value::<crate::shared_wire::fairness::FairnessRead>(member.clone())
                 .map(|read| read.typed())
                 .map_err(|_| malformed("invalid-value", format!("/fairness/{index}")))
         })

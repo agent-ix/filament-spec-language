@@ -16,7 +16,7 @@ pub(crate) fn emit_selected(
     limits: EmitLimits,
 ) -> Result<fsl_package_base::Emission, fsl_package_base::EmitRefusal> {
     let request = EmitRequest::new(limits).selections(selections);
-    if !package.has_original_source_operation() {
+    if !fsl_package::has_original_source_operation(package) {
         return fsl_package::emit(package, &request);
     }
     if selections.is_empty() && package.remembered_emission().is_some() {
@@ -24,7 +24,7 @@ pub(crate) fn emit_selected(
     }
     let cancel = Cancel::new();
     let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
-    let mut operation = package.source_emission_operation(&mut owner)?;
+    let mut operation = fsl_package::source_emission_operation(package, &mut owner)?;
     operation.emit(&request)
 }
 
@@ -35,13 +35,13 @@ pub(crate) fn emit_selected_for_analysis(
     limits: EmitLimits,
 ) -> fsl_package_base::AnalysisEmission {
     let request = EmitRequest::new(limits).selections(selections);
-    if !package.has_original_source_operation() {
+    if !fsl_package::has_original_source_operation(package) {
         return fsl_package::emit(package, &request.analysis());
     }
     let cancel = Cancel::new();
     let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
     // Bind the result so the operation's borrow of `owner` ends before `owner` drops (E0597).
-    let emission = match package.source_emission_operation(&mut owner) {
+    let emission = match fsl_package::source_emission_operation(package, &mut owner) {
         Ok(mut operation) => operation.emit(&request.analysis()),
         Err(refusal) => fsl_package_base::AnalysisEmission::Refused(refusal),
     };
@@ -61,11 +61,11 @@ pub(crate) fn package_provision_for_analysis(
     let request = EmitRequest::new(limits)
         .selections(selections)
         .cancel(cancel);
-    let emission = if !package.has_original_source_operation() {
+    let emission = if !fsl_package::has_original_source_operation(package) {
         fsl_package::emit(package, &request.analysis())
     } else {
         let mut owner = fsl_package::UseEmissionBudget::new(limits, cancel);
-        let emission = match package.source_emission_operation(&mut owner) {
+        let emission = match fsl_package::source_emission_operation(package, &mut owner) {
             Ok(mut operation) => operation.emit(&request.analysis()),
             Err(refusal) => AnalysisEmission::Refused(refusal),
         };
