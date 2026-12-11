@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public emitter coverage for empty, case-arm, and related protocol location
 //! rows (FR-383-AC-37/38/60/65/66).
-#![cfg(feature = "std")]
 
 use std::collections::BTreeMap;
 

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-038: independent exact vectors and strict numeric wire refusal controls.
-#![cfg(feature = "std")]
 
 use fsl_package::number::{
     ExactInteger, ExactRational, NumberComponent, NumberError, NumberWire, ProtocolNumber,

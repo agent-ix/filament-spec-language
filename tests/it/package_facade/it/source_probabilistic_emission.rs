@@ -5,7 +5,6 @@
 //! type's source `model`/`object_type` node, and the identity rows carry each
 //! source operation's parameters.
 
-#![cfg(feature = "std")]
 
 use filament_contract_model::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,

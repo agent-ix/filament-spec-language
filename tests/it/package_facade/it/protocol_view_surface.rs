@@ -163,9 +163,9 @@ fn signatures(text: &str) -> Vec<(String, String)> {
 /// FR-519-AC-2: among the production sources of `fsl-*/src` and `src`, the
 /// functions that take the nodes of a checked package (a `CheckedPackageV2`
 /// or a slice of its nodes) and return a causal relation or its edges are
-/// `causal_relation` and the private `relation_over` it delegates to, both in
-/// `protocol_view.rs`; the checker's own `CausalEdge` is built from a
-/// `CheckedControlTree`, not from package nodes.
+/// `causal_relation` and its private `relation_over` / `relation_over_impl`
+/// helpers, all in `protocol_view.rs`; the checker's own `CausalEdge` is built
+/// from a `CheckedControlTree`, not from package nodes.
 #[trace("FR-519-AC-2", "TC-1314")]
 #[test]
 fn causal_relation_is_the_only_derivation_over_checked_package_nodes() {
@@ -191,11 +191,15 @@ fn causal_relation_is_the_only_derivation_over_checked_package_nodes() {
         }
     }
     deriving.sort();
+    // relation_over has cfg-selected declarations for normal and test-support
+    // builds; they describe one function at a time in any compiled crate.
+    deriving.dedup();
     assert_eq!(
         deriving,
         [
             ("protocol_view.rs".to_owned(), "causal_relation".to_owned()),
             ("protocol_view.rs".to_owned(), "relation_over".to_owned()),
+            ("protocol_view.rs".to_owned(), "relation_over_impl".to_owned()),
         ]
     );
     let checker = read(&Path::new(env!("CARGO_MANIFEST_DIR")).join(
