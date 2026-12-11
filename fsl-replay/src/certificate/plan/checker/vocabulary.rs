@@ -2,36 +2,14 @@
 //! Data passed between the planning engine and replay's independent checker.
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode as TemporalClauseNode;
-use filament_exact::{Cancel, CancelCause, Rational, ScalarLimits};
-use fsl_eval::simulation::model::{ClauseOutcome, ExpansionLimits, SharedClauseOutcome};
+use filament_exact::{Cancel, CancelCause, Rational};
+use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem, SharedClauseOutcome};
 use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::budget::Budget;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::CheckedSynthesis;
 
 use crate::plan_certificate_transport::PlanCertificateTransport;
-
-/// Checked model binding evidence from which the checker constructs its own
-/// model reader. This carries input documents and limits, never a producer
-/// `ModelSystem` or a decision made by one.
-pub struct PlanCertificateBinding<'a> {
-    /// The admitted model package inputs.
-    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
-    /// Model normalization limits selected for the checked run.
-    pub normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-    /// The admitted observation documents.
-    pub snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
-    /// Initial document references in the subject binding.
-    pub initial: Vec<fsl_semantics::model::observation::DocumentRef>,
-    /// Finite key sets for selected populations.
-    pub universes: Vec<fsl_eval::simulation::model::PopulationUniverse>,
-    /// Native expansion bound in force for the bound model input.
-    pub expansion: ExpansionLimits,
-    /// Observation admission limits.
-    pub observation: fsl_semantics::model::observation::ObservationLimits,
-    /// Package emission limit for model evaluation.
-    pub emit: fsl_package_base::EmitLimits,
-}
 
 /// A rule the independent checker evaluates for each plan certificate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -119,12 +97,10 @@ pub struct PlanCertificateCheckRequest<'a> {
     pub package: &'a CheckedPackage,
     /// The checked synthesis declaration whose certificate is being verified.
     pub synthesis: &'a CheckedSynthesis,
-    /// Evidence and limits needed to construct the checker's own model reader.
-    pub binding: &'a PlanCertificateBinding<'a>,
+    /// The already admitted model used by search; checker work shares its meter.
+    pub system: &'a ModelSystem<'_>,
     /// The checked policy clauses, in the request's order.
     pub policies: Vec<&'a TemporalClauseNode>,
-    /// Scalar limits selected for checker-owned model evaluation.
-    pub scalar_limits: ScalarLimits,
     /// The data-only certificate supplied as evidence to the checker.
     pub transport: PlanCertificateTransport,
     /// Search budget available to certificate re-derivation.

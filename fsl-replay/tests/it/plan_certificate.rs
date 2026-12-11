@@ -16,8 +16,8 @@ use fsl_replay::plan_certificate_transport::{
     PlanCertificateEntry, PlanCertificateTransport,
 };
 use fsl_replay::{
-    check_plan_certificate, PlanCertificateBinding, PlanCertificateCheckRequest,
-    PlanCertificateOutcome, PlanCertificateRule,
+    check_plan_certificate, PlanCertificateCheckRequest, PlanCertificateOutcome,
+    PlanCertificateRule,
 };
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -133,21 +133,6 @@ fn r64_the_plan_checker_rejects_a_false_infeasibility_certificate() {
         result_units: 1 << 30,
         projection_bytes: 1 << 30,
     };
-    let binding = PlanCertificateBinding {
-        packages: &packages,
-        normalization: ModelNormalizationLimits::default(),
-        snapshots: &snapshots,
-        initial: vec![start.clone()],
-        universes: vec![PopulationUniverse {
-            population: population.clone(),
-            keys: vec!["c".to_owned()],
-        }],
-        expansion: ExpansionLimits {
-            max_candidates: 1_000_000,
-        },
-        observation: ObservationLimits::default(),
-        emit: fsl_package::EmitLimits::fixture(),
-    };
     let system = ModelSystem::new(ModelSimulationRequest {
         input: ModelCheckInput::source(&package),
         packages: &packages,
@@ -185,9 +170,8 @@ fn r64_the_plan_checker_rejects_a_false_infeasibility_certificate() {
     let result = check_plan_certificate(PlanCertificateCheckRequest {
         package: &package,
         synthesis,
-        binding: &binding,
+        system: &system,
         policies: Vec::new(),
-        scalar_limits: limits,
         transport: PlanCertificateTransport {
             kind: CertificateKind::Closure,
             objective: CertificateObjective::General,

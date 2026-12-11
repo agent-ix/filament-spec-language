@@ -8,7 +8,6 @@ pub(crate) mod reader;
 mod types;
 
 pub use checker::{
-    check_plan_certificate, PlanCertificateBinding, PlanCertificateCheckFailure,
-    PlanCertificateCheckRequest, PlanCertificateCheckStop, PlanCertificateOutcome,
-    PlanCertificateRule,
+    check_plan_certificate, PlanCertificateCheckFailure, PlanCertificateCheckRequest,
+    PlanCertificateCheckStop, PlanCertificateOutcome, PlanCertificateRule,
 };

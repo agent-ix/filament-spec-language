@@ -167,7 +167,7 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] =
 pub mod plan_certificate;
 pub mod plan_certificate_transport;
 pub use certificate::plan::{
-    check_plan_certificate, PlanCertificateBinding, PlanCertificateCheckFailure,
+    check_plan_certificate, PlanCertificateCheckFailure,
     PlanCertificateCheckRequest, PlanCertificateCheckStop, PlanCertificateOutcome,
     PlanCertificateRule,
 };

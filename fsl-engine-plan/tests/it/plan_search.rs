@@ -18,12 +18,10 @@ use fsl_engine_plan::plan_search::{
     PlanStep, PlanStopCause, PlanView, RuleStop,
 };
 use fsl_eval::simulation::model::{
-    ExpansionLimits, ModelSimState, ModelSystem, PopulationUniverse,
+    ModelSimState, ModelSystem,
 };
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::plan_certificate_transport::CertificateKind;
-use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -304,6 +302,7 @@ struct TestOnlyCertificateChecker {
 impl PlanCertificateChecker for TestOnlyCertificateChecker {
     fn check(
         &mut self,
+        _system: &ModelSystem<'_>,
         _transport: fsl_replay::plan_certificate_transport::PlanCertificateTransport,
         _budget: fsl_foundation::budget::Budget,
         _cancel: &Cancel,
@@ -383,7 +382,7 @@ fn search_source_with<R: PlanRules>(
     system: &ModelSystem<'_>,
     rules: &mut R,
     policies: Vec<&filament_checked::model::temporal::CheckedTemporalClauseNode>,
-    scalar_limits: ScalarLimits,
+    _scalar_limits: ScalarLimits,
     request: PlanSearchRequest<'_>,
 ) -> Result<PlanResult, PlanSearchError> {
     search_source_for_populations(
@@ -403,33 +402,13 @@ fn search_source_for_populations<R: PlanRules>(
     rules: &mut R,
     populations: &[(&str, &[&str])],
     policies: Vec<&filament_checked::model::temporal::CheckedTemporalClauseNode>,
-    scalar_limits: ScalarLimits,
+    _scalar_limits: ScalarLimits,
     request: PlanSearchRequest<'_>,
 ) -> Result<PlanResult, PlanSearchError> {
-    let binding = fsl_replay::PlanCertificateBinding {
-        packages: &world.documents.packages,
-        normalization: ModelNormalizationLimits::default(),
-        snapshots: &world.documents.snapshots,
-        initial: world.initial.clone(),
-        universes: populations
-            .iter()
-            .map(|(population, keys)| PopulationUniverse {
-                population: world.extra.domain.key(population),
-                keys: keys.iter().map(|key| (*key).to_owned()).collect(),
-            })
-            .collect(),
-        expansion: ExpansionLimits {
-            max_candidates: 1_000_000,
-        },
-        observation: ObservationLimits::default(),
-        emit: fsl_package::EmitLimits::fixture(),
-    };
     let mut checker = CheckedPackagePlanCertificateChecker::new(
         &world.package,
         &world.package.checker_record().syntheses()[0],
-        binding,
         policies,
-        scalar_limits,
     );
     search(system, rules, &mut checker, request)
 }
