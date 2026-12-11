@@ -1096,7 +1096,7 @@ mod tests {
         use crate::temporal::finite_window::{
             LowerBoundary, TimestampedObservation, Watermark, WindowClock, WindowProgress,
         };
-        use crate::temporal::{ProgressClosure, ProgressCompleteness};
+        use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
         let declaration: CheckedNodeId = serde_json::from_value(json!({
             "package": "recipe", "path": ["Due"], "ordinal": 0
         }))
