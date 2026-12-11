@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What a step check gave an edge it did not pass, as a certificate rejection
 //! locus holds and writes it. `certificate::simulation` reads a step verdict
-//! into these values.
+//! into a [`FailedStep`].
 
 use filament_exact::LimitKind;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_eval::temporal::UndefinedCause;
 use ix_trace_rs::implements;
 use serde::{Serialize, Serializer};
 
 use crate::model_check::counterexample::{UndefinedEvaluation, UndefinedLocus};
 use crate::model_check::limits::ModelCheckLimit;
-use crate::proof_result::refinement_values::{RefinementFailure, StepRejection, Undetermined};
+use crate::proof_result::refinement_values::{
+    EvalFailure, RefinementFailure, StepRejection, Undetermined,
+};
 
 /// The limit an incomplete evaluation ran out of.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -23,6 +26,13 @@ pub enum IncompleteLimit {
 }
 
 impl IncompleteLimit {
+    fn of(limit: LimitKind) -> Self {
+        match limit {
+            LimitKind::WorkUnits => Self::EvaluationMeter,
+            other => Self::Counter(other),
+        }
+    }
+
     /// The limit's FR-126 spelling; another counter keeps its member name.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -42,6 +52,36 @@ pub enum EvaluationOutcome {
     Refused,
     /// An evaluation ran out of a limit.
     Incomplete(IncompleteLimit),
+}
+
+impl EvaluationOutcome {
+    /// The outcome of `cause`: a mapping read's evaluation, or a successor
+    /// set that could not be decided.
+    pub(crate) fn of_undetermined(cause: &Undetermined) -> Self {
+        match cause {
+            Undetermined::Mapping(mapping) => Self::of_mapping(&mapping.cause),
+            Undetermined::UndecidedSuccessor
+            | Undetermined::ProtocolAssumptionNotEstablished(_) => Self::Refused,
+        }
+    }
+
+    /// The outcome of a mapping read's `cause`.
+    fn of_mapping(cause: &EvalFailure) -> Self {
+        match cause {
+            EvalFailure::Evaluation(outcome) => Self::of_clause(outcome),
+            EvalFailure::UnmappedType(_) | EvalFailure::OutOfType => Self::Refused,
+        }
+    }
+
+    /// The outcome of a contract clause's evaluation.
+    fn of_clause(outcome: &ClauseOutcome) -> Self {
+        match outcome {
+            ClauseOutcome::Incomplete(incomplete) => {
+                Self::Incomplete(IncompleteLimit::of(incomplete.limit_kind))
+            }
+            _ => Self::Refused,
+        }
+    }
 }
 
 /// What `check_step` gave an edge it did not pass: FR-149's locus
@@ -68,11 +108,17 @@ pub enum FailedStep {
 /// can produce.
 #[derive(Debug)]
 pub struct UndeterminedStep {
-    pub(crate) cause: Undetermined,
-    pub(crate) evaluation: EvaluationOutcome,
+    cause: Undetermined,
+    evaluation: EvaluationOutcome,
 }
 
 impl UndeterminedStep {
+    /// The step of `cause`.
+    pub fn new(cause: Undetermined) -> Self {
+        let evaluation = EvaluationOutcome::of_undetermined(&cause);
+        Self { cause, evaluation }
+    }
+
     /// FR-141's cause.
     pub fn cause(&self) -> &Undetermined {
         &self.cause

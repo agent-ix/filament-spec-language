@@ -302,10 +302,15 @@ pub struct ProbabilityWitnessPath {
 /// A bounded, canonical subsystem certificate carried as unchecked evidence.
 #[derive(Clone, Debug)]
 pub struct ProbabilitySubsystemCertificate {
-    pub(crate) bytes: Box<[u8]>,
+    bytes: Box<[u8]>,
 }
 
 impl ProbabilitySubsystemCertificate {
+    /// Wrap the canonical bytes a `from_*` constructor admitted or wrote.
+    pub(crate) fn from_canonical_bytes(bytes: Box<[u8]>) -> Self {
+        Self { bytes }
+    }
+
     /// Canonical certificate bytes, independently checked again by native replay.
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes

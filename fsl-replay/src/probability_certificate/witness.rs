@@ -43,9 +43,7 @@ impl ProbabilitySubsystemCertificate {
         cancel: &Cancel,
     ) -> Result<Self, ProbabilityDocumentError> {
         super::document::refutation::admit_subsystem(bytes, limits, cancel)?;
-        Ok(Self {
-            bytes: bytes.into(),
-        })
+        Ok(Self::from_canonical_bytes(bytes.into()))
     }
     /// Encode an unweighted long-run certificate without accepting it.
     ///
@@ -56,10 +54,9 @@ impl ProbabilitySubsystemCertificate {
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
     ) -> Result<Self, ProbabilityDocumentError> {
-        Ok(Self {
-            bytes: write_long_run_probability_certificate(document, limits, cancel)?
-                .into_boxed_slice(),
-        })
+        Ok(Self::from_canonical_bytes(
+            write_long_run_probability_certificate(document, limits, cancel)?.into_boxed_slice(),
+        ))
     }
     /// Encode reset-position long-run evidence without accepting its claim.
     #[implements("FR-920-AC-7")]
@@ -68,10 +65,10 @@ impl ProbabilitySubsystemCertificate {
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
     ) -> Result<Self, ProbabilityDocumentError> {
-        Ok(Self {
-            bytes: write_reset_long_run_probability_certificate(document, limits, cancel)?
+        Ok(Self::from_canonical_bytes(
+            write_reset_long_run_probability_certificate(document, limits, cancel)?
                 .into_boxed_slice(),
-        })
+        ))
     }
     /// Encode a weighted long-run certificate without accepting it.
     ///
@@ -82,10 +79,10 @@ impl ProbabilitySubsystemCertificate {
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
     ) -> Result<Self, ProbabilityDocumentError> {
-        Ok(Self {
-            bytes: write_weighted_long_run_probability_certificate(document, limits, cancel)?
+        Ok(Self::from_canonical_bytes(
+            write_weighted_long_run_probability_certificate(document, limits, cancel)?
                 .into_boxed_slice(),
-        })
+        ))
     }
     /// Assemble a `lower` or `upper` certificate for an unwindowed
     /// `eventually`, `until`, `always` or expected-reward claim from the base
@@ -108,12 +105,10 @@ impl ProbabilitySubsystemCertificate {
         cancel: &Cancel,
         work: Option<&filament_exact::WorkScope>,
     ) -> Result<Self, ProbabilityDocumentError> {
-        Ok(Self {
-            bytes: super::document::refutation::write(
-                base, kind, values, ranking, limits, cancel, work,
-            )?
-            .into_boxed_slice(),
-        })
+        Ok(Self::from_canonical_bytes(
+            super::document::refutation::write(base, kind, values, ranking, limits, cancel, work)?
+                .into_boxed_slice(),
+        ))
     }
     /// Encode a typed finite-horizon measure certificate without accepting it.
     ///
@@ -124,10 +119,9 @@ impl ProbabilitySubsystemCertificate {
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
     ) -> Result<Self, ProbabilityDocumentError> {
-        Ok(Self {
-            bytes: write_measure_probability_certificate(document, limits, cancel)?
-                .into_boxed_slice(),
-        })
+        Ok(Self::from_canonical_bytes(
+            write_measure_probability_certificate(document, limits, cancel)?.into_boxed_slice(),
+        ))
     }
 }
 

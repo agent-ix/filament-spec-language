@@ -517,6 +517,15 @@ Any shared field-only wire encoding must be separately recorded as C-1;
 producer and checker derive the encoded fields independently.
 A stored-member
 accessor is shared only when separately recorded under its actual codec class.
+The C-1 function
+`fsl_replay::exact_probabilistic::ProbabilitySubsystemCertificate::from_canonical_bytes`
+only wraps the bytes its caller admitted or wrote. The C-1 function
+`fsl_replay::proof_result::failed_step::EvaluationOutcome::of_undetermined`
+only reads the evaluation outcome stored in the supplied undetermined cause,
+and the C-2 function
+`fsl_replay::proof_result::failed_step::UndeterminedStep::new` keeps the
+supplied cause beside that reading. Neither judges a step, and only checker
+code calls them outside the trusted base.
 The C-1 reader `fsl_model_intake::parse_neutral_document` decodes supplied
 JSON syntax into the existing neutral package document and rejects duplicate
 names and inexact numeric lexemes. It performs no FCD schema or model-unit

@@ -551,6 +551,18 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 
 pub(super) const CODEC: &[(&str, &str)] = &[
     (
+        "fsl_replay::exact_probabilistic::ProbabilitySubsystemCertificate::from_canonical_bytes",
+        "C-1",
+    ),
+    (
+        "fsl_replay::proof_result::failed_step::EvaluationOutcome::of_undetermined",
+        "C-1",
+    ),
+    (
+        "fsl_replay::proof_result::failed_step::UndeterminedStep::new",
+        "C-2",
+    ),
+    (
         "fsl_replay::shared_wire::diagnostic::RecordedDiagnosticStream::validate_catalog",
         "C-1",
     ),
