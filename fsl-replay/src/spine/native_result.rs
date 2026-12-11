@@ -42,10 +42,11 @@ pub use wire::{
 mod label;
 pub use label::{read_labelled, read_route_result, FormatMarker, Label, Labelled, RouteResult};
 mod protocol;
-pub use protocol::{
-    ProtocolAnalysisKind, ProtocolAnalysisRecord, ProtocolIncompleteCause,
-    ProtocolInconclusiveCause, ProtocolProofBasis, ProtocolRecordError, ProtocolSettlementEntry,
-    UnsupportedDiagnostic,
+pub use protocol::ProtocolAnalysisRecord;
+mod protocol_entry;
+pub use protocol_entry::{
+    ProtocolAnalysisKind, ProtocolIncompleteCause, ProtocolInconclusiveCause, ProtocolProofBasis,
+    ProtocolRecordError, ProtocolSettlementEntry, UnsupportedDiagnostic,
 };
 mod temporal;
 pub(crate) use crate::shared_wire::model_step::ModelStepRead;
