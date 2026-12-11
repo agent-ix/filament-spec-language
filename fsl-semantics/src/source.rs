@@ -18,16 +18,14 @@ pub use crate::check::source_facts::{
     ClaimPredicateFacts, ClockFieldFacts, ClockPartFacts, GuardFacts, HyperClauseFacts,
     InvariantFacts, MatchConjunctFacts, PartFacts, PlanFacts, PredicateFacts,
     ProbabilisticModelFacts, ProtocolFacts, RefinementFacts, RelationFacts, ResetFacts,
-    ResetsFacts, RowFacts, SelectionFacts, StateGraphClaimFacts, StepFacts, TaskSetFacts,
-    TemporalClauseFacts, TimedModelFacts, TimedSite, UrgencyFacts,
+    ResetsFacts, RowFacts, SelectionFacts, StateGraphClaimFacts, TaskSetFacts, TemporalClauseFacts,
+    TimedModelFacts, TimedSite, UrgencyFacts,
 };
 pub use crate::check::state_clause_named_reads;
 pub use crate::check::step_read::identity_declaration as step_identity_declaration;
 pub use crate::check::step_read::identity_of_key as step_identity_kind;
 pub use crate::check::step_read::identity_value_type as step_identity_value_type;
-pub use crate::check::timed_by;
 pub use crate::check::AbstractionKey;
-pub use crate::check::NodeTag;
 pub use crate::check::{
     claim_domain_kinds, claim_requirements, claim_requirements_over, duration_window_model_nodes,
     duration_window_units, interval_key, model_time_binding, package_clause,
@@ -53,11 +51,7 @@ pub use crate::check::{
     PackageProbabilisticRefusal,
 };
 pub use crate::check::{schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work};
-pub use crate::check::{
-    AggregateComparison, ApplicationTerm, AssemblyRefusal, BodyTerm, EnumBinding, ModelTimeSource,
-    PackageStateGraphForm, Scope, TimeUnitCause, VariantTypeDeclaration,
-};
-use filament_checked::CheckedNode;
+pub use crate::check::{AggregateComparison, AssemblyRefusal, PackageStateGraphForm};
 pub use filament_semantic_value::protocol::ProtocolNodeKind;
 pub use filament_semantic_value::temporal::StateClauseKind;
 
@@ -115,86 +109,4 @@ pub fn hyper_clause_metadata(
             &[],
         ),
     }
-}
-
-/// Resolve a step relation by its admitted claim occurrence, with its facts.
-pub fn step_relation<'a>(
-    graph: &'a crate::check::SourceCheckedGraph,
-    occurrence: &filament_semantic_value::provenance::OccurrenceKey,
-) -> Option<(
-    &'a filament_checked::model::hyper::CheckedModelRelation,
-    &'a crate::check::source_facts::RelationFacts,
-)> {
-    graph
-        .checked()
-        .step_relations()
-        .iter()
-        .zip(graph.step_relation_facts())
-        .find(|(relation, _)| relation.occurrence() == Some(occurrence))
-}
-
-/// Resolve one source hyper atom's condition.
-pub fn hyper_condition<'a>(
-    graph: &'a crate::check::SourceCheckedGraph,
-    clause_name: &str,
-    formula_index: usize,
-) -> Option<(CheckedNode<'a>, usize)> {
-    let clause = graph
-        .checked()
-        .hyper_clauses()
-        .iter()
-        .find(|clause| clause.name() == clause_name)?;
-    clause
-        .condition(
-            filament_checked::model::temporal::FormulaNodeId::from_arena_index(formula_index),
-        )
-        .map(|condition| (condition.body().root(), condition.slots()))
-}
-
-/// Source-bearing formula nodes for a hyper clause, used only to retain its
-/// location and region table alongside the provider evaluator view.
-pub fn hyper_formula_nodes<'a>(
-    graph: &'a crate::check::SourceCheckedGraph,
-    clause_name: &str,
-) -> Option<&'a [filament_checked::model::temporal::FormulaNode]> {
-    graph
-        .checked()
-        .hyper_clauses()
-        .iter()
-        .find(|clause| clause.name() == clause_name)
-        .map(|clause| clause.formula().nodes())
-}
-
-/// Whether the source-checked hyper formula belongs to the safety fragment.
-pub fn hyper_is_safety(
-    graph: &crate::check::SourceCheckedGraph,
-    clause_name: &str,
-) -> Option<bool> {
-    graph
-        .checked()
-        .hyper_clauses()
-        .iter()
-        .find(|clause| clause.name() == clause_name)
-        .map(|clause| clause.formula().is_safety())
-}
-
-/// The source location label for a checked universal match conjunct.
-pub fn hyper_match_site(
-    graph: &crate::check::SourceCheckedGraph,
-    clause_name: &str,
-    conjunct: usize,
-) -> Option<String> {
-    let predicate = graph
-        .checked()
-        .hyper_clauses()
-        .iter()
-        .find(|clause| clause.name() == clause_name)?
-        .mu_universal()
-        .get(conjunct)?;
-    Some(match &predicate.condition().0.root().location().origin {
-        filament_semantic_value::location::ExpressionOwner::TypeDeclaration { name } => {
-            name.clone()
-        }
-        _ => format!("hyper match {conjunct}"),
-    })
 }

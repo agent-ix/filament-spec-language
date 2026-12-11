@@ -119,10 +119,7 @@ pub(crate) mod view;
 pub use package::{
     model_time_binding, package_clause, package_model_time_clause, package_run_clause,
 };
-pub use timed::{
-    package_time_source, ModelTimeSource, PackageTimeSource, TimeNominalForm, TimeNominalNode,
-    TimeNominalOrigin,
-};
+pub use timed::{ModelTimeSource, TimeNominalForm, TimeNominalNode, TimeNominalOrigin};
 pub use view::{
     claim_domain_kinds, claim_requirements, claim_requirements_over, duration_window_model_nodes,
     duration_window_units, fsl_population, interval_key, position_counting_operator,

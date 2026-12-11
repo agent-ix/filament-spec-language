@@ -789,11 +789,10 @@ pub use package_terms::{
 pub use temporal_clause::{
     claim_domain_kinds, claim_requirements, claim_requirements_over, duration_window_model_nodes,
     duration_window_units, fsl_population, interval_key, model_time_binding, package_clause,
-    package_model_time_clause, package_run_clause, package_time_source, position_counting_operator,
-    reads_at_activation, timed_interval_key, CheckedOperator, ClauseCheck, ClockUnitSelection,
-    ModelTimeSource, PackageTimeSource, TemporalDeclaration, TemporalDeclarations,
-    TemporalSelection, TemporalTraceFamily, TimeNominalForm, TimeNominalNode, TimeNominalOrigin,
-    DEFAULT_CLOCK_ROLE,
+    package_model_time_clause, package_run_clause, position_counting_operator, reads_at_activation,
+    timed_interval_key, CheckedOperator, ClauseCheck, ClockUnitSelection, ModelTimeSource,
+    TemporalDeclaration, TemporalDeclarations, TemporalSelection, TemporalTraceFamily,
+    TimeNominalForm, TimeNominalNode, TimeNominalOrigin, DEFAULT_CLOCK_ROLE,
 };
 pub use temporal_clause::{
     PackageClauseForm, PackageClauseRefusal, PackageFairnessMember, PackageFormulaNode,

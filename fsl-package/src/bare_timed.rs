@@ -7,13 +7,13 @@ use filament_checked::model::observation::Observation;
 use filament_checked::model::operation::ClauseOperation;
 use filament_checked::model::state_graph::PackagePredicate;
 use filament_checked::model::task::ClockOp;
+use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::model::timed::CheckedTimedModel as ProviderTimedModel;
 use filament_checked::model::timed::ClockId;
 use filament_contract_model::{CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, ValueForm};
 use filament_exact::{Integer, Rational, ValueType};
 use fsl_semantics::check::{
-    package_clause_operation, package_predicate_node, package_time_source, ModelTimeSource,
-    PackageTimeSource, StateModelAssembly,
+    package_clause_operation, package_predicate_node, ModelTimeSource, StateModelAssembly,
 };
 use fsl_semantics::model::state::StateModel;
 use fsl_semantics::source::{
@@ -273,19 +273,23 @@ impl BarePackage<'_> {
             {
                 return Err(bad());
             }
-            let source = package_time_source(PackageTimeSource {
+            let source = ModelTimeSource {
                 model: model.model().to_owned(),
+                model_node: model_node.clone(),
                 span: fsl_foundation::Span {
                     start: usize::try_from(region.start()).map_err(|_| bad())?,
                     end: usize::try_from(region.end()).map_err(|_| bad())?,
                 },
                 declared_in: Some(region.source().clone()),
-                model_node: model_node.clone(),
+                tick_operation_key: None,
+                tick_operation_span: None,
+                tick_operation_anchor: None,
+                source: TimeSourceKind::Dense,
                 unit,
                 unit_node,
                 time_dimension,
                 nominal_nodes,
-            });
+            };
             let mut places = Vec::new();
             let mut place_clocks = std::collections::BTreeMap::new();
             let mut joined = BTreeSet::new();

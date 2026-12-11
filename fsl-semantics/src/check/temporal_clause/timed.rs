@@ -128,48 +128,6 @@ impl DebugWith for ModelTimeSource {
     }
 }
 
-/// The values a package reader holds of a dense time source: no tick
-/// operation exists on that route.
-#[derive(Debug)]
-pub struct PackageTimeSource {
-    /// [`ModelTimeSource::model`].
-    pub model: String,
-    /// [`ModelTimeSource::span`].
-    pub span: Span,
-    /// [`ModelTimeSource::declared_in`].
-    pub declared_in: Option<fsl_foundation::source::provenance::RawSourceRef>,
-    /// [`ModelTimeSource::model_node`].
-    pub model_node: filament_exact::NodeKey,
-    /// [`ModelTimeSource::unit`].
-    pub unit: String,
-    /// [`ModelTimeSource::unit_node`].
-    pub unit_node: filament_exact::NodeKey,
-    /// [`ModelTimeSource::time_dimension`].
-    pub time_dimension: filament_exact::NodeKey,
-    /// [`ModelTimeSource::nominal_nodes`].
-    pub nominal_nodes: Vec<TimeNominalNode>,
-}
-
-/// The time source of a package's dense timed model.
-#[must_use]
-#[implements("FR-400-AC-3")]
-pub fn package_time_source(source: PackageTimeSource) -> ModelTimeSource {
-    ModelTimeSource {
-        model: source.model,
-        span: source.span,
-        declared_in: source.declared_in,
-        model_node: source.model_node,
-        tick_operation_key: None,
-        tick_operation_span: None,
-        tick_operation_anchor: None,
-        source: TimeSourceKind::Dense,
-        unit: source.unit,
-        unit_node: source.unit_node,
-        time_dimension: source.time_dimension,
-        nominal_nodes: source.nominal_nodes,
-    }
-}
-
 impl ModelTimeSource {
     /// The source-free time source evaluation reads: this one without its
     /// spans, declaring unit and nominal nodes.

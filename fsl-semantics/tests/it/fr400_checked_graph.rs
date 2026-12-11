@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use fsl_semantics::check::BodyTerm;
-use fsl_semantics::source::NodeTag;
+use fsl_semantics::check::NodeTag;
 use ix_trace_rs::trace;
 
 use crate::imported_call::{admitted_library, compile, HEADER};
