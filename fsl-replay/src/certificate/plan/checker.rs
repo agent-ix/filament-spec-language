@@ -462,8 +462,8 @@ fn check_with_rules<R: PlanRules>(
             ))
         })?;
     let mut limits = PlanSearchLimits::default();
-    limits.set(PlanLimit::StateKeyBytes, max_state_key_bytes);
-    limits.set(PlanLimit::CheckWork, max_check_work);
+    limits.set(PlanLimit::MaxStateKeyBytes, max_state_key_bytes);
+    limits.set(PlanLimit::MaxCheckWork, max_check_work);
     let certificate = Certificate::from_transport(transport);
     super::algorithm::check(super::algorithm::CheckRequest {
         system,
