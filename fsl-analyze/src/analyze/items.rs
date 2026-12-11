@@ -38,6 +38,7 @@ use ix_trace_rs::implements;
 use filament_exact::{Cancel, ObjectReference, ValueType};
 use fsl_replay::settle::zone_check::{settle_timed_refinement, settle_zone_check, ZoneItem};
 
+use super::settlement::zone_settle_refusal;
 use super::{AnalyzeItem, AnalyzeRefusal, EngineBounds, EngineReport, Refusal};
 use crate::claim_family::{claim_family, kind_family};
 use crate::model_check::refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
@@ -1050,7 +1051,7 @@ pub(super) fn zone_certificate_with_provision<'a>(
 #[implements("FR-621-AC-37")]
 #[implements("FR-621-AC-40")]
 #[implements("FR-632-AC-1")]
-#[implements("FSpec-FR-331-AC-87")]
+#[implements("FR-235-AC-2")]
 pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
     index: RequestIndex,
     item: TimedItem<'_, S>,
@@ -1108,7 +1109,9 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
                     },
                 ) {
                     Ok(record) => record,
-                    Err(refusal) => return Ok(EngineReport::Refused(zone_refusal(refusal)?)),
+                    Err(refusal) => {
+                        return Ok(EngineReport::Refused(zone_settle_refusal(refusal)?))
+                    }
                 };
                 if let Some(report) = allocation.report() {
                     return Ok(report);
@@ -1735,7 +1738,7 @@ pub type RefinementReplayFn<'a> = dyn FnOnce(
 /// non-empty.
 #[implements("FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
-#[implements("FSpec-FR-331-AC-87")]
+#[implements("FR-430-AC-8")]
 pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
     index: RequestIndex,
     item: TimedRefinementItem<'a, S>,
@@ -1802,7 +1805,9 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
                 );
                 let record = match record {
                     Ok(record) => record,
-                    Err(refusal) => return Ok(EngineReport::Refused(zone_refusal(refusal)?)),
+                    Err(refusal) => {
+                        return Ok(EngineReport::Refused(zone_settle_refusal(refusal)?))
+                    }
                 };
                 let output = match record.counterexample.as_ref() {
                     Some(found) => match super::reference_output::refinement_for_systems(
@@ -1831,18 +1836,11 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
 }
 
 /// The FR-281 "Engine refusals" row of an EN-6 refusal.
-#[implements("FSpec-FR-331-AC-87")]
+#[implements("FR-281-AC-11")]
 pub(super) fn zone_refusal(refusal: ZoneCheckRefusal) -> Result<Refusal, AnalyzeRefusal> {
     Ok(match refusal {
-        ZoneCheckRefusal::ReplayMaterialization(original) => {
-            return Err(AnalyzeRefusal::ReplayMaterialization(original))
-        }
-
         ZoneCheckRefusal::SourceKey { original, code } => {
             return Err(AnalyzeRefusal::ZoneSourceKey { original, code })
-        }
-        ZoneCheckRefusal::CertificateRetention { rejection, failure } => {
-            return Err(AnalyzeRefusal::CertificateRetention { rejection, failure });
         }
         ZoneCheckRefusal::NativeConstruction(stop) => match stop.allocation_requested {
             Some(requested) => Refusal::Allocation {

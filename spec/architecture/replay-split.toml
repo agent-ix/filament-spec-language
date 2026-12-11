@@ -23,7 +23,7 @@
 # there). The result-side module
 # `refinement_query`, which only lib.rs re-exports, is owned by the engine.
 # `outcome::accounting` and `outcome::engine` are owned by the envelopes
-# (ADR-040), except `outcome::engine::zone`, which the engine owns.
+# (ADR-040).
 
 version = 1
 source = "fsl-replay/src"
@@ -191,7 +191,7 @@ package = "fsl-replay-engine"
 rank = 3
 paths = [
     "refinement_query", "refinement::protocol_witness", "refinement::step_view",
-    "compile_entry", "composite", "execute", "instance_records", "outcome::engine::zone",
+    "compile_entry", "composite", "execute", "instance_records",
     "model_check", "monitor_plan", "protocol_analysis",
     "scalar", "scalar_smt", "statistical", "value_check",
     "spine::protocol_premises", "spine::protocol_structure",

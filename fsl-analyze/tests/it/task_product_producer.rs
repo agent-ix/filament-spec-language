@@ -12,8 +12,8 @@ use std::collections::BTreeSet;
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::zone_check::{
-    explore_task_symbolic, no_release_task_product_certificate, read_back_unchanged,
-    task_product_certificate, SymbolicGraph, SymbolicStop, ZoneCheckLimits,
+    explore_task_symbolic, no_release_task_product_certificate, task_product_certificate,
+    SymbolicGraph, SymbolicStop, ZoneCheckLimits,
 };
 use fsl_eval::simulation::model::{TaskAutomaton, TaskProductSystem, TimedSystem};
 use fsl_foundation::budget::{Budget, BudgetStop};
@@ -179,7 +179,6 @@ fn clockful_unreachable_release() -> World {
 #[trace("FSpec-TC-371", "FSpec-FR-418-AC-14")]
 #[test]
 fn clockful_no_release_transport_preserves_context_and_rejects_tampering() {
-    use fsl_analyze::zone_check::read_back_unchanged_with_source;
     let world = clockful_unreachable_release();
     let model = world.system();
     let timed = TimedSystem::new(&model, "M").expect("timed source");
@@ -198,9 +197,31 @@ fn clockful_no_release_transport_preserves_context_and_rejects_tampering() {
         built.edges.iter().any(|edge| edge.part == Some(1)),
         "both convex source guard parts are retained"
     );
-    let (wire, read) =
-        read_back_unchanged_with_source(&built, json!({}), &built.obligation, product.source())
-            .expect("genuine source metadata reads back unchanged");
+    let wire = checked(built.clone())
+        .to_wire_with_source(json!({}), product.source())
+        .expect("genuine source metadata writes");
+    let (read, identity) =
+        ZoneCertificate::from_wire_with_source(&wire, built.obligation.clone(), product.source())
+            .expect("genuine source metadata reads");
+    assert_eq!(identity, json!({}));
+    assert_eq!(read.admitted, built.admitted);
+    assert_eq!(read.edges.len(), built.edges.len());
+    assert_eq!(
+        read.edges
+            .iter()
+            .map(|edge| (edge.from, edge.to, edge.part, &edge.horizon, &edge.silent))
+            .collect::<Vec<_>>(),
+        built
+            .edges
+            .iter()
+            .map(|edge| (edge.from, edge.to, edge.part, &edge.horizon, &edge.silent))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        read.to_wire_with_source(identity, product.source())
+            .expect("read source metadata writes"),
+        wire
+    );
     assert_eq!(
         wire["bounds"][0]["clock"],
         product
@@ -329,8 +350,30 @@ fn the_no_reachable_release_producer_certificate_is_accepted_from_its_json() {
                 .method,
             fsl_replay::TaskClosureMethod::ClosedNoReleaseProduct
         );
-        let (_, read) = read_back_unchanged(&built, json!({}), &built.obligation)
-            .expect("wire reads unchanged");
+        let wire = checked(built.clone())
+            .to_wire(json!({}))
+            .expect("certificate writes");
+        let (read, identity) =
+            ZoneCertificate::from_wire(&wire, built.obligation.clone()).expect("certificate reads");
+        assert_eq!(identity, json!({}));
+        assert_eq!(read.admitted, built.admitted);
+        assert_eq!(read.lu_bounds, built.lu_bounds);
+        assert_eq!(read.edges.len(), built.edges.len());
+        assert_eq!(
+            read.edges
+                .iter()
+                .map(|edge| (edge.from, edge.to, edge.part, &edge.horizon, &edge.silent))
+                .collect::<Vec<_>>(),
+            built
+                .edges
+                .iter()
+                .map(|edge| (edge.from, edge.to, edge.part, &edge.horizon, &edge.silent))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            read.to_wire(identity).expect("read certificate writes"),
+            wire
+        );
         crate::zone_certificate::assert_verdict(
             &verdict(&world, "NFp", &read, CertificateCheckLimits::default())
                 .expect("the actual certificate check completes"),
@@ -604,20 +647,29 @@ fn set(name: &str) -> World {
     }
 }
 
-/// The emitted certificate is read back unchanged. The wire omits the
-/// divergent target, so changing a witness to name a different quiescent
-/// target must be refused even when encoding and decoding both succeed.
+/// A round trip retains an emitted witness. Its divergent target is not
+/// written, so canonical wire equality alone cannot attest that target.
 #[trace("FSpec-TC-371")]
 #[test]
-fn a_witness_the_wire_decodes_differently_is_not_read_back_unchanged() {
+fn the_wire_omits_the_admitted_witness_target() {
     for (name, claim) in SETS {
         let world = set(name);
         let (_, certificate) =
             engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
         let occurrence = certificate.obligation.clone();
-        assert!(
-            read_back_unchanged(&certificate, json!({}), &occurrence).is_some(),
-            "{claim}"
+        let original_wire = checked(certificate.clone())
+            .to_wire(json!({}))
+            .expect("the emitted certificate writes");
+        let (original_read, identity) =
+            ZoneCertificate::from_wire(&original_wire, occurrence.clone())
+                .expect("the emitted certificate reads");
+        assert_eq!(identity, json!({}));
+        assert_eq!(original_read.admitted, certificate.admitted, "{claim}");
+        assert_eq!(
+            original_read
+                .to_wire(identity)
+                .expect("read certificate writes"),
+            original_wire
         );
         let mut changed = certificate.clone();
         changed
@@ -628,12 +680,12 @@ fn a_witness_the_wire_decodes_differently_is_not_read_back_unchanged() {
         let wire = checked(changed.clone())
             .to_wire(json!({}))
             .expect("the target is not encoded");
-        let (read, _) =
+        let (read, identity) =
             ZoneCertificate::from_wire(&wire, occurrence.clone()).expect("the wire still decodes");
         assert_ne!(read.admitted, changed.admitted, "{claim}");
-        assert!(
-            read_back_unchanged(&changed, json!({}), &occurrence).is_none(),
-            "{claim}"
+        assert_eq!(
+            read.to_wire(identity).expect("read certificate writes"),
+            wire
         );
     }
 }
