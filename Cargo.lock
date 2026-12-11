@@ -1226,6 +1226,7 @@ dependencies = [
  "fsl-cst",
  "fsl-definitional-reference",
  "fsl-engine-arms",
+ "fsl-engine-explicit",
  "fsl-engine-kernel",
  "fsl-engine-plan",
  "fsl-engine-zone",
@@ -1422,6 +1423,39 @@ dependencies = [
  "fsl-semantics",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "serde_json",
+]
+
+[[package]]
+name = "fsl-engine-explicit"
+version = "0.2.4"
+dependencies = [
+ "filament-canonical",
+ "filament-checked",
+ "filament-contract-model",
+ "filament-exact",
+ "filament-semantic-value",
+ "filament-specification-qualification",
+ "filament-walk",
+ "fsl-cst",
+ "fsl-engine-kernel",
+ "fsl-eval",
+ "fsl-forms",
+ "fsl-foundation",
+ "fsl-model-intake",
+ "fsl-package",
+ "fsl-package-base",
+ "fsl-replay",
+ "fsl-route",
+ "fsl-semantics",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
+ "serde",
+ "serde_json",
+ "sha2",
+ "smallvec",
+ "thiserror",
 ]
 
 [[package]]

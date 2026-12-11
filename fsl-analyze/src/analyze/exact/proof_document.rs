@@ -1447,7 +1447,7 @@ fn strongly_connected(
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
-    let groups = crate::model_check::try_component_groups(
+    let groups = fsl_engine_kernel::model_check::scc::try_component_groups(
         nodes.len(),
         |node, at| inner[node].get(at).copied(),
         &mut || cx.tick(),

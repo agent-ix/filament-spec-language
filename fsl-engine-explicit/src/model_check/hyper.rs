@@ -163,7 +163,7 @@ use super::graph::{
     StateRebuildError,
 };
 use super::reduce;
-use crate::engine_kernel::subject::published_item_budget;
+use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
 use crate::model_check::refusal::HyperRefusal;
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
 
@@ -175,12 +175,13 @@ mod alias;
 mod projected;
 mod single;
 
-use crate::engine_kernel::instance_tuples::{claim_instance_tuples, ParameterRequest};
+use fsl_engine_kernel::engine_kernel::instance_tuples::{claim_instance_tuples, ParameterRequest};
 pub use alias::{alias_provisions, alias_system};
 #[cfg(feature = "test-support")]
 pub use closed_read::{read_closed_undefined, ClosedRead};
 
-pub(crate) use single::check_single_existential_capturing;
+#[doc(hidden)]
+pub use single::check_single_existential_capturing;
 pub use single::{check_single_existential, SingleExistentialRequest, SingleExistentialRun};
 
 /// The refusal that an atom's recorded stop settles, as the temporal check
@@ -251,7 +252,8 @@ pub fn check_hyper(
 }
 
 #[implements("FR-621-AC-37")]
-pub(crate) fn check_hyper_capturing_reductions(
+#[doc(hidden)]
+pub fn check_hyper_capturing_reductions(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
     used: &std::cell::Cell<bool>,
@@ -349,14 +351,13 @@ fn check_hyper_inner(
     } else {
         instances
     };
-    let evaluator_clause = clause;
     let copy = clause.fairness_preserving_copy_group();
     let run = Run {
         accounting: accounting.map(RefCell::new),
         used_reductions,
         request: &request,
         systems,
-        group: copy_symmetry(&copy),
+        group: copy_symmetry(copy),
         keys,
         admitted,
         symmetric,

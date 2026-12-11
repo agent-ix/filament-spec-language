@@ -366,6 +366,19 @@ normal = [
     "filament-checked",
     "filament-walk",
     "fsl-forms",
+]
+dev = []
+build = []
+exact_normal = [
+    "filament-exact",
+    "filament-semantic-value",
+    "fsl-foundation",
+    "fsl-semantics-value",
+    "filament-canonical",
+    "filament-contract-model",
+    "filament-checked",
+    "filament-walk",
+    "fsl-forms",
     "ix-trace-rs",
     "serde",
     "serde_json",
@@ -374,8 +387,6 @@ normal = [
     "unicode-ident",
     "unicode-normalization",
 ]
-dev = []
-build = []
 
 [[packages]]
 name = "fsl-semantics-value"
@@ -414,6 +425,7 @@ normal = [
     "filament-walk",
     "fsl-forms",
     "fsl-foundation",
+    "fsl-semantics-model",
     "fsl-semantics-value",
     "filament-canonical",
 ]
@@ -481,7 +493,13 @@ normal = [
     "fsl-semantics",
     "filament-canonical",
 ]
-dev = ["filament-specification-qualification", "fsl-cst", "fsl-forms", "fsl-model-intake"]
+dev = [
+    "filament-specification-qualification",
+    "fsl-cst",
+    "fsl-forms",
+    "fsl-model-intake",
+    "fsl-semantics",
+]
 build = []
 exact_normal = [
     "filament-contract-model",
@@ -615,6 +633,7 @@ core = false
 normal = [
     "fsl-engine-arms",
     "fsl-engine-kernel",
+    "fsl-engine-explicit",
     "fsl-engine-plan",
     "fsl-engine-zone",
     "fsl-monitor",
@@ -729,6 +748,37 @@ exact_normal = [
     "sha2",
     "thiserror",
 ]
+
+[[packages]]
+name = "fsl-engine-explicit"
+layer = "A"
+core = false
+normal = [
+    "filament-canonical",
+    "filament-checked",
+    "filament-contract-model",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-engine-kernel",
+    "fsl-eval",
+    "fsl-foundation",
+    "fsl-package-base",
+    "fsl-package",
+    "fsl-replay",
+    "fsl-route",
+    "fsl-semantics",
+]
+dev = [
+    "filament-canonical",
+    "filament-specification-qualification",
+    "fsl-cst",
+    "fsl-forms",
+    "fsl-model-intake",
+    "fsl-package",
+    "fsl-semantics",
+]
+build = []
 
 [[packages]]
 name = "fsl-engine-plan"
