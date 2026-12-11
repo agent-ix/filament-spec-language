@@ -16,7 +16,7 @@ use fsl_semantics::check::CheckedSynthesis;
 use crate::plan_certificate_transport::{CertificateObjective, PlanCertificateTransport};
 
 use super::types::{
-    ObjectiveKind, PlanLengths, PlanRules, PlanScenario, PlanSearchLimits, PlanStep,
+    ObjectiveKind, PlanLengths, PlanLimit, PlanRules, PlanScenario, PlanSearchLimits, PlanStep,
     RetainedPlanSemanticIncomplete, RuleStop,
 };
 
