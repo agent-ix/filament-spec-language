@@ -2,12 +2,13 @@
 //! The outcome vocabulary lower layers share with the document: the
 //! operation, an item's result label, the limits and the format names.
 
+use filament_exact::Undefined;
 use fsl_eval::temporal::UndefinedCause;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
+use crate::outcome::call_record::CallIncomplete;
 use crate::proof_result::{ProofBasis, TerminalValue};
-use crate::spine::{kernel_undefined_reason, CallIncomplete};
 
 /// Why a value-validity evaluation stopped.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -130,6 +131,19 @@ impl ItemLabel {
             | TerminalValue::ToolFailed(_) => Self::Failed,
             TerminalValue::Measured(_) => Self::Measured,
         }
+    }
+}
+
+/// The kernel's own kebab-case `Undefined` spelling (FR-100).
+pub(crate) fn kernel_undefined_reason(reason: Undefined) -> &'static str {
+    match reason {
+        Undefined::DivisionByZero => "division-by-zero",
+        Undefined::IeeeNotFinite => "ieee-not-finite",
+        Undefined::EmptyReduction => "empty-reduction",
+        Undefined::NoneValue => "none-value",
+        Undefined::NoElement => "no-element",
+        Undefined::SumOutOfDomain => "sum-out-of-domain",
+        Undefined::MalformedNumber => "malformed-number",
     }
 }
 
