@@ -13,6 +13,7 @@ use crate::check::model_spelling::ModelSpellings;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_exact::Meter;
 use fsl_foundation::source::provenance::RawSourceRef;
+use ix_trace_rs::implements;
 
 /// What assembly takes: what the earlier stages left for the graph.
 pub(in crate::check) struct Input {
@@ -554,6 +555,7 @@ fn dependency_references(
 /// FSL FR-246-AC-4: one `schedulability` requirement record per checked
 /// task-set claim, keyed by the claim's `claim` occurrence. A claim of a
 /// refused task set has no node and writes none.
+#[implements("FR-246-AC-4")]
 fn record_schedule_claims(
     task_sets: &task_set::TaskSetsDraft,
     package_name: &str,
@@ -598,6 +600,7 @@ fn record_schedule_claims(
 }
 
 /// By verification plan and step, the declaration key of the step's domain.
+#[implements("FR-480-AC-21")]
 fn verification_plan_domain_keys(
     unit: &Declarations<()>,
     package_name: &str,
