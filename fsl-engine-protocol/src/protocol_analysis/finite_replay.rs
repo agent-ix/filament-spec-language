@@ -40,14 +40,14 @@ use fsl_replay::shared_wire::{protocol_send_record_wire, protocol_transition_wir
 /// supplied protocol trace. Callers select these fields before invoking the
 /// engine.
 #[derive(Clone)]
-pub(crate) struct FiniteReplayLimits {
-    pub(crate) accounting: ScalarLimits,
-    pub(crate) observation: fsl_semantics::model::observation::ObservationLimits,
-    pub(crate) normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-    pub(crate) expansion: fsl_eval::simulation::model::ExpansionLimits,
-    pub(crate) emit: fsl_package_base::EmitLimits,
-    pub(crate) replay: fsl_replay::ReplayLimits,
-    pub(crate) derived_target: Option<QualifiedName>,
+pub struct FiniteReplayLimits {
+    pub accounting: ScalarLimits,
+    pub observation: fsl_semantics::model::observation::ObservationLimits,
+    pub normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+    pub expansion: fsl_eval::simulation::model::ExpansionLimits,
+    pub emit: fsl_package_base::EmitLimits,
+    pub replay: fsl_replay::ReplayLimits,
+    pub derived_target: Option<QualifiedName>,
 }
 
 /// The FSpec FR-433 trace document a `finite-replay` item names: a format
@@ -55,7 +55,7 @@ pub(crate) struct FiniteReplayLimits {
 /// document by it), the index of the initial state it starts from, and its
 /// steps, spelled as a protocol counterexample's `prefix`.
 #[derive(Clone, Debug)]
-pub(crate) struct SuppliedTrace {
+pub struct SuppliedTrace {
     /// The index of the initial state the trace starts from.
     initial_state: usize,
     /// The trace's steps, in order.
@@ -82,7 +82,7 @@ const STEP_MEMBERS: [&str; 3] = ["transition", "post_state", "send_record"];
 
 /// What a wire-shape defect of a supplied trace is (FR-941 "Read").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum DefectKind {
+pub enum DefectKind {
     /// A required member is absent.
     MissingMember,
     /// A member the spelling does not have is present.
@@ -100,7 +100,7 @@ pub(crate) enum DefectKind {
 /// JSON pointer of the member it is at and, inside a step, that step's
 /// position.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct TraceDefect {
+pub struct TraceDefect {
     kind: DefectKind,
     path: String,
     position: Option<usize>,
@@ -126,7 +126,7 @@ impl TraceDefect {
     }
 
     /// A document that is not JSON, or not provisioned: no member names it.
-    pub(crate) fn unreadable() -> Self {
+    pub fn unreadable() -> Self {
         Self {
             kind: DefectKind::InvalidValue,
             path: String::new(),
@@ -135,7 +135,7 @@ impl TraceDefect {
     }
 
     /// The `invalid_runtime_input` cause word of the decline.
-    pub(crate) fn cause(&self) -> &'static str {
+    pub fn cause(&self) -> &'static str {
         match self.kind {
             DefectKind::MissingMember => "missing-member",
             DefectKind::UnknownMember => "unknown-member",
@@ -145,13 +145,13 @@ impl TraceDefect {
     }
 
     /// The position of the step the defect is in, if it is in one.
-    pub(crate) fn position(&self) -> Option<usize> {
+    pub fn position(&self) -> Option<usize> {
         self.position
     }
 
     /// The JSON pointer of the defect inside the trace document; empty for
     /// the whole document.
-    pub(crate) fn path(&self) -> &str {
+    pub fn path(&self) -> &str {
         &self.path
     }
 }
@@ -171,7 +171,7 @@ impl SuppliedTrace {
     /// `send_record` or another step with one, are each a wire-shape defect,
     /// and the first one is reported (FR-941 "Read", FSpec FR-433-AC-8).
     #[ix_trace_rs::string_edge]
-    pub(crate) fn read(bytes: &[u8]) -> Result<Self, TraceDefect> {
+    pub fn read(bytes: &[u8]) -> Result<Self, TraceDefect> {
         use DefectKind::{InvalidValue, MissingMember, UnknownMember, WrongValueKind};
         let document: Value =
             serde_json::from_slice(bytes).map_err(|_| TraceDefect::unreadable())?;
@@ -318,7 +318,7 @@ pub(crate) struct Claimed {
 
 /// Why a replay reached no verdict.
 #[derive(Debug)]
-pub(crate) enum ReplayFault {
+pub enum ReplayFault {
     /// The protocol system could not be built.
     Protocol,
     /// The model admission refused the subject.
@@ -689,16 +689,16 @@ fn replay_steps<M: MemoryModel>(
 
 /// The bindings the claim's protocol subject is over: the model simulation
 /// request of the analyze subject, and the protocol the claim names.
-pub(crate) struct ReplaySubject<'a, 'b> {
-    pub(crate) package: &'a CheckedPackage,
-    pub(crate) input: &'b fsl_eval::simulation::model::ModelCheckInput<'a>,
-    pub(crate) binding: &'b SubjectBinding<'a>,
-    pub(crate) limits: &'b FiniteReplayLimits,
-    pub(crate) protocol: &'a CheckedProtocol,
+pub struct ReplaySubject<'a, 'b> {
+    pub package: &'a CheckedPackage,
+    pub input: &'b fsl_eval::simulation::model::ModelCheckInput<'a>,
+    pub binding: &'b SubjectBinding<'a>,
+    pub limits: &'b FiniteReplayLimits,
+    pub protocol: &'a CheckedProtocol,
 }
 
 impl<'a> ReplaySubject<'a, '_> {
-    pub(crate) fn simulation(&self) -> ModelSimulationRequest<'a> {
+    pub fn simulation(&self) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
             input: self.input.clone(),
             packages: self.binding.packages,
@@ -716,7 +716,7 @@ impl<'a> ReplaySubject<'a, '_> {
     /// The package identity each static role is played by: the model its
     /// `on` names, else the subject's one selected model.
     #[implements("FR-205-AC-1")]
-    pub(crate) fn roles(&self) -> Vec<RoleBinding> {
+    pub fn roles(&self) -> Vec<RoleBinding> {
         let selected: std::collections::BTreeSet<String> = self
             .binding
             .universes
@@ -752,7 +752,7 @@ impl<'a> ReplaySubject<'a, '_> {
     }
 
     /// The subject with `over` bound to `instance`.
-    pub(crate) fn subject(&self, over: ModelInstance) -> Result<ProtocolSubject<'a>, ReplayFault> {
+    pub fn subject(&self, over: ModelInstance) -> Result<ProtocolSubject<'a>, ReplayFault> {
         // FSpec FR-785: an analyze request's subject carries no capacity
         // binding, so a symbolic capacity is an unbounded root of every
         // subject built here.
@@ -777,7 +777,7 @@ impl<'a> ReplaySubject<'a, '_> {
     }
 
     /// The instances the protocol's `over` input can be bound to.
-    pub(crate) fn instances(&self) -> Result<Vec<ModelInstance>, ReplayFault> {
+    pub fn instances(&self) -> Result<Vec<ModelInstance>, ReplayFault> {
         let input = self
             .protocol
             .slots()
@@ -798,7 +798,7 @@ impl<'a> ReplaySubject<'a, '_> {
 
     /// FR-941: the required temporal clauses in the admitted set's structural-key order.
     #[implements("FR-941-AC-7", "FR-850-AC-17")]
-    pub(crate) fn required(&self) -> Result<Vec<&'a CheckedTemporalClauseNode>, ReplayFault> {
+    pub fn required(&self) -> Result<Vec<&'a CheckedTemporalClauseNode>, ReplayFault> {
         let mut required = self
             .protocol
             .requirements()
@@ -894,9 +894,9 @@ impl<'a> ReplaySubject<'a, '_> {
 /// A refuted `finite-replay` claim settled as an EN-1 record over the
 /// protocol subject: the record carries the counterexample and its replay.
 #[derive(Debug)]
-pub(crate) struct RefutedClaim {
-    pub(crate) record: Box<ModelCheckRecord<ProtocolTransition>>,
-    pub(crate) subject: Option<ProtocolWire>,
+pub struct RefutedClaim {
+    pub record: Box<ModelCheckRecord<ProtocolTransition>>,
+    pub subject: Option<ProtocolWire>,
 }
 
 /// FR-941's reading of a formula claim, beside the terminal record its kind
@@ -904,11 +904,11 @@ pub(crate) struct RefutedClaim {
 #[derive(Debug)]
 pub struct ClaimReport {
     /// The number of steps replayed.
-    pub(crate) steps: u64,
+    pub steps: u64,
     /// The deciding clause's reading: `holds`, or the evaluator's result.
-    pub(crate) evaluation: Result<TemporalOutcome, TemporalRefusal>,
+    pub evaluation: Result<TemporalOutcome, TemporalRefusal>,
     /// The refutation, for a violated or undefined reading.
-    pub(crate) refuted: Option<RefutedClaim>,
+    pub refuted: Option<RefutedClaim>,
 }
 
 impl ClaimReport {
@@ -933,7 +933,7 @@ impl ClaimReport {
 }
 
 /// What a `finite-replay` item reports.
-pub(crate) enum FiniteReplayReport {
+pub enum FiniteReplayReport {
     /// Every step replayed: the number of steps.
     Replayed(u64),
     /// The trace is declined `invalid-input` with the `invalid_runtime_input`
@@ -967,32 +967,32 @@ const TRANSCRIPT: &str = "<<<assertion|model_check|clause|>>>";
 
 /// The replay target and claim identity the analyzer adapter must materialize
 /// for a protocol counterexample.
-pub(crate) struct FiniteReplayShape {
-    pub(crate) target: RequestTargetWire,
-    pub(crate) members: ReplayTargetMembers,
-    pub(crate) node: filament_exact::NodeKey,
-    pub(crate) occurrence: OccurrenceKey,
-    pub(crate) transcript: &'static str,
+pub struct FiniteReplayShape {
+    pub target: RequestTargetWire,
+    pub members: ReplayTargetMembers,
+    pub node: filament_exact::NodeKey,
+    pub occurrence: OccurrenceKey,
+    pub transcript: &'static str,
 }
 
 /// Engine-owned information needed to materialize a refutation request.
-pub(crate) struct FiniteReplayMaterialization {
-    pub(crate) subject: ProtocolTraceSubject,
-    pub(crate) shape: FiniteReplayShape,
-    pub(crate) model_subject_occurrence: Option<OccurrenceKey>,
-    pub(crate) limits: FiniteReplayLimits,
+pub struct FiniteReplayMaterialization {
+    pub subject: ProtocolTraceSubject,
+    pub shape: FiniteReplayShape,
+    pub model_subject_occurrence: Option<OccurrenceKey>,
+    pub limits: FiniteReplayLimits,
 }
 
 /// A replay materialization and any allocation denial captured while the
 /// adapter constructed its wire and witness envelope.
-pub(crate) struct FiniteReplayMaterializationResult {
-    pub(crate) replay: Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>,
-    pub(crate) allocation_failure: Option<fsl_semantics::model::observation::AdmissionRecord>,
+pub struct FiniteReplayMaterializationResult {
+    pub replay: Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>,
+    pub allocation_failure: Option<fsl_semantics::model::observation::AdmissionRecord>,
 }
 
 /// Analyzer-owned document work injected at the finite-replay boundary.
 /// Requests and results contain only protocol/replay domain types.
-pub(crate) trait FiniteReplayMaterializer {
+pub trait FiniteReplayMaterializer {
     fn materialize(
         &mut self,
         request: FiniteReplayMaterialization,
@@ -1025,11 +1025,11 @@ fn undefined_where(counterexample: &TemporalCounterexample<ProtocolTransition>) 
 }
 
 /// Everything a finite-replay item needs once its trace has been read.
-pub(crate) struct Run<'a, 'b> {
-    pub(crate) binding: &'b SubjectBinding<'a>,
-    pub(crate) limits: &'b FiniteReplayLimits,
-    pub(crate) protocol: &'a CheckedProtocol,
-    pub(crate) subject: &'b ReplaySubject<'a, 'b>,
+pub struct Run<'a, 'b> {
+    pub binding: &'b SubjectBinding<'a>,
+    pub limits: &'b FiniteReplayLimits,
+    pub protocol: &'a CheckedProtocol,
+    pub subject: &'b ReplaySubject<'a, 'b>,
 }
 
 impl Run<'_, '_> {
@@ -1208,7 +1208,7 @@ fn replay_declined(
 
 /// Execute an admitted finite trace and return only engine-owned outcomes.
 #[implements("FSpec-FR-520-AC-11", "FR-620-AC-22")]
-pub(crate) fn replay_trace(
+pub fn replay_trace(
     run: &Run<'_, '_>,
     trace: &SuppliedTrace,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -1280,25 +1280,25 @@ pub(crate) fn replay_trace(
 }
 
 /// Admitted package facts and replay supply retained by a finite-replay item.
-pub(crate) struct PackageFiniteReplay<'a> {
+pub struct PackageFiniteReplay<'a> {
     /// The retained admitted facts and original native-join ledger.
-    pub(crate) package: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
+    pub package: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
     /// The caller's model, initial-state and document provisions.
-    pub(crate) binding: SubjectBinding<'a>,
+    pub binding: SubjectBinding<'a>,
     /// The caller's unchanged execution and replay allowances.
-    pub(crate) limits: FiniteReplayLimits,
+    pub limits: FiniteReplayLimits,
     /// The selected package's exact bytes, read again by the independent replay.
-    pub(crate) bytes: &'a [u8],
+    pub bytes: &'a [u8],
     /// Admitted dependency, identity and equality artifacts for byte-only replay.
-    pub(crate) supply: fsl_replay::HandoffSupply<'a>,
+    pub supply: fsl_replay::HandoffSupply<'a>,
     /// Explicit caller identity copied to a derived function-target replay.
-    pub(crate) invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
     /// Caller-selected source observation for a derived function-target replay.
-    pub(crate) source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
+    pub source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
 }
 
 impl<'a> PackageFiniteReplay<'a> {
-    pub(crate) fn simulation(&self) -> ModelSimulationRequest<'a> {
+    pub fn simulation(&self) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
             input: self.package.input(),
             packages: self.binding.packages,
@@ -1554,7 +1554,7 @@ impl<'a> PackageFiniteReplay<'a> {
 /// Replay a supplied trace over admitted package facts, keeping analyzer
 /// document construction behind `materializer`.
 #[implements("FR-205-AC-1", "FR-941-AC-4", "FR-941-AC-5", "FR-850-AC-2")]
-pub(crate) fn package_replay_trace<'a>(
+pub fn package_replay_trace<'a>(
     run: &PackageFiniteReplay<'a>,
     protocol: &str,
     trace: &SuppliedTrace,

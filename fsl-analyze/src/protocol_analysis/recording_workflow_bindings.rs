@@ -1,151 +1,162 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Selected on-each workflow relationships (FSpec FR-520-AC-23).
-//!
-//! Shape admission retains caller selections. Only the original native
-//! recording assessment can admit their activation and lifetime relationships.
+//! Analyzer request adapter for engine-owned workflow binding values.
 
-use filament_canonical::{AuthorityIdentity, FixedShape};
+pub use fsl_engine_protocol::protocol_analysis::recording_workflow_bindings::{
+    RecordingWorkflowBinding, RecordingWorkflowBindings, WorkflowBindingsShapeError,
+};
+#[cfg(feature = "test-support")]
+use fsl_engine_protocol::protocol_analysis::recording::{
+    assess_selected_recording_native, assess_selected_recording_native_prefixes, NativeSubject,
+    RecordingAssessment, RecordingRefusal, RecordingSelection,
+};
+#[cfg(feature = "test-support")]
+use fsl_engine_protocol::protocol_analysis::recording_input::Input as CheckedPackage;
+#[cfg(feature = "test-support")]
+use fsl_engine_protocol::protocol_analysis::recording_request::RecordingCompensationLimits;
+#[cfg(feature = "test-support")]
 use fsl_foundation::WorkflowInstanceKey;
+#[cfg(feature = "test-support")]
+use std::sync::Arc;
+#[cfg(feature = "test-support")]
 use ix_trace_rs::implements;
-use serde::{de, Deserialize, Deserializer, Serialize};
+#[cfg(feature = "test-support")]
 
-const MAX_JSON_INTEGER: u64 = (1_u64 << 53) - 1;
-
-/// The selected runtime authority and original observation-to-activation entries.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct RecordingWorkflowBindings {
-    authority: AuthorityIdentity,
-    entries: Vec<RecordingWorkflowBinding>,
-}
-
-impl FixedShape for RecordingWorkflowBindings {
-    // AuthorityIdentity serializes its exact String as a scalar; entries
-    // retain the same closed typed key and selector serializers.
-    const DEPTH: usize =
-        filament_canonical::nest(&[String::DEPTH, Vec::<RecordingWorkflowBinding>::DEPTH]);
-}
-
-/// One original observation's supplied key and native-prefix activation selector.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, FixedShape)]
-#[serde(deny_unknown_fields)]
-pub struct RecordingWorkflowBinding {
-    #[serde(deserialize_with = "selector")]
-    observation: usize,
-    instance: WorkflowInstanceKey,
-    #[serde(deserialize_with = "selector")]
-    activation: usize,
-}
-
-/// A selected carrier cannot be represented by the request's closed shape.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum WorkflowBindingsShapeError {
-    /// The separately selected authority is empty.
-    #[error("empty workflow_bindings authority")]
-    EmptyAuthority,
-    /// An observation selector exceeds the exact JSON integer range.
-    #[error("workflow_bindings observation is out of range")]
-    ObservationOutOfRange,
-    /// An activation selector exceeds the exact JSON integer range.
-    #[error("workflow_bindings activation is out of range")]
-    ActivationOutOfRange,
-}
-
-impl RecordingWorkflowBindings {
-    /// Retain shape-valid selections, without admitting native relationships.
-    ///
-    /// # Errors
-    /// Refuses an empty expected authority. Entry/key authority equality is
-    /// checked later with recording evidence by the original assessment owner.
-    #[implements("FSpec-FR-520-AC-23")]
-    pub fn try_new(
-        authority: AuthorityIdentity,
-        entries: Vec<RecordingWorkflowBinding>,
-    ) -> Result<Self, WorkflowBindingsShapeError> {
-        if authority.as_str().is_empty() {
-            return Err(WorkflowBindingsShapeError::EmptyAuthority);
-        }
-        Ok(Self { authority, entries })
-    }
-
-    /// The separately selected expected runtime authority, unchanged.
-    pub fn authority(&self) -> &AuthorityIdentity {
-        &self.authority
-    }
-
-    /// Entries in the supplied order; their positions imply no native order.
-    pub fn entries(&self) -> &[RecordingWorkflowBinding] {
-        &self.entries
-    }
-}
-
-impl RecordingWorkflowBinding {
-    /// Retain explicit original indices and an exact opaque workflow key.
-    ///
-    /// # Errors
-    /// Refuses selectors outside the exactly representable JSON integer range.
-    #[implements("FSpec-FR-520-AC-23")]
-    pub fn try_new(
-        observation: usize,
-        instance: WorkflowInstanceKey,
-        activation: usize,
-    ) -> Result<Self, WorkflowBindingsShapeError> {
-        if !exact_selector(observation) {
-            return Err(WorkflowBindingsShapeError::ObservationOutOfRange);
-        }
-        if !exact_selector(activation) {
-            return Err(WorkflowBindingsShapeError::ActivationOutOfRange);
-        }
-        Ok(Self {
-            observation,
-            instance,
-            activation,
-        })
-    }
-
-    /// The index in the original recording's observations, before folding.
-    pub fn observation(&self) -> usize {
-        self.observation
-    }
-
-    /// The original producer's exact workflow key.
-    pub fn instance(&self) -> &WorkflowInstanceKey {
-        &self.instance
-    }
-
-    /// The index of the claimed Activate occurrence in the original prefix.
-    pub fn activation(&self) -> usize {
-        self.activation
-    }
-}
-
-fn exact_selector(value: usize) -> bool {
-    u64::try_from(value).is_ok_and(|value| value <= MAX_JSON_INTEGER)
-}
-
-fn selector<'de, D: Deserializer<'de>>(decoder: D) -> Result<usize, D::Error> {
-    let value = u64::deserialize(decoder)?;
-    if value > MAX_JSON_INTEGER {
-        return Err(de::Error::custom(
-            "workflow binding selector is out of range",
+/// Assess an original native source/package subject through the production
+/// raw-row projector and the same crate-private lifecycle entry.
+///
+/// # Errors
+/// Returns the original admission/authority refusal. Post-projection failures
+/// remain attached to the retained assessment and its safe row owner.
+#[cfg(feature = "test-support")]
+pub fn recording_assessment_native<'a, M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'a, M>,
+    bytes: &[u8],
+    recording_identity: &fsl_semantics::model::observation::DocumentRef,
+    compensation_limits: &RecordingCompensationLimits,
+    selected_execution_instance: Option<&WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<Arc<RecordingAssessment>, RecordingRefusal> {
+    let actual = system.model().input();
+    if actual.reference_budget().is_none() {
+        return Err(RecordingRefusal::unavailable(
+            "native recording requires original invocation authority",
         ));
     }
-    usize::try_from(value).map_err(de::Error::custom)
+    let input = if let Some(source) = actual.reference_source_owner() {
+        CheckedPackage::Source(source)
+    } else if actual.package_owner().is_some() {
+        CheckedPackage::PackageBorrowed(actual)
+    } else {
+        return Err(RecordingRefusal::unavailable(
+            "native recording requires an original checked declaration owner",
+        ));
+    };
+    assess_selected_recording_native(
+        &input,
+        system.protocol_name(),
+        bytes,
+        RecordingSelection {
+            population: None,
+            capacities: &[],
+            compensation_limits,
+            execution_instance: selected_execution_instance,
+            workflow_bindings: selected_workflow_bindings,
+        },
+        None,
+        NativeSubject {
+            system,
+            original,
+            cancel,
+            locus,
+        },
+        |assessment, _admitted, _deciding_key| {
+            super::conformance::recording_output_funded(
+                assessment,
+                recording_identity,
+                system,
+                original,
+                cancel,
+                locus,
+            )
+        },
+    )
 }
 
-impl<'de> Deserialize<'de> for RecordingWorkflowBindings {
-    #[implements("FSpec-FR-520-AC-23")]
-    fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Wire {
-            authority: String,
-            entries: Vec<RecordingWorkflowBinding>,
-        }
-        let wire = Wire::deserialize(decoder)?;
-        let authority = AuthorityIdentity::new(wire.authority).map_err(de::Error::custom)?;
-        Self::try_new(authority, wire.entries).map_err(de::Error::custom)
+/// Assess original selected native recording prefixes through the same funded owner.
+///
+/// # Errors
+/// Preserves original admission/resource refusals; absent prefixes accompany the
+/// settled owner's actual preparation refusal, never a successful empty result.
+#[cfg(feature = "test-support")]
+#[implements("FSpec-FR-737-AC-10", "FR-895-AC-58")]
+pub fn recording_assessment_native_prefixes<
+    'a,
+    M: fsl_eval::simulation::protocol::MemoryModel + 'static,
+>(
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'a, M>,
+    bytes: &[u8],
+    recording_identity: &fsl_semantics::model::observation::DocumentRef,
+    compensation_limits: &RecordingCompensationLimits,
+    selected_execution_instance: Option<&WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<
+    (
+        Arc<RecordingAssessment>,
+        Option<Vec<Arc<RecordingAssessment>>>,
+    ),
+    RecordingRefusal,
+> {
+    let actual = system.model().input();
+    if actual.reference_budget().is_none() {
+        return Err(RecordingRefusal::unavailable(
+            "native recording requires original invocation authority",
+        ));
     }
+    let input = if let Some(source) = actual.reference_source_owner() {
+        CheckedPackage::Source(source)
+    } else if actual.package_owner().is_some() {
+        CheckedPackage::PackageBorrowed(actual)
+    } else {
+        return Err(RecordingRefusal::unavailable(
+            "native recording requires an original checked declaration owner",
+        ));
+    };
+    assess_selected_recording_native_prefixes(
+        &input,
+        system.protocol_name(),
+        bytes,
+        RecordingSelection {
+            population: None,
+            capacities: &[],
+            compensation_limits,
+            execution_instance: selected_execution_instance,
+            workflow_bindings: selected_workflow_bindings,
+        },
+        NativeSubject {
+            system,
+            original,
+            cancel,
+            locus,
+        },
+        |assessment, _admitted, _deciding_key| {
+            super::conformance::recording_output_funded(
+                assessment,
+                recording_identity,
+                system,
+                original,
+                cancel,
+                locus,
+            )
+        },
+    )
 }
+
 
 #[cfg(test)]
 mod tests {

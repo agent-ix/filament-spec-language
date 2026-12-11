@@ -12,22 +12,22 @@ use super::{ObservationEvidence, RecordingRefusal};
 /// What the invocation selected to assess a recording under, besides the
 /// protocol and the recording bytes.
 #[derive(Clone, Copy)]
-pub(in crate::protocol_analysis) struct RecordingSelection<'s> {
-    pub(in crate::protocol_analysis) population: Option<&'s [ActivatedRolePopulation]>,
-    pub(in crate::protocol_analysis) capacities: &'s [CapacityBinding],
-    pub(in crate::protocol_analysis) compensation_limits: &'s RecordingCompensationLimits,
-    pub(in crate::protocol_analysis) execution_instance:
+pub struct RecordingSelection<'s> {
+    pub population: Option<&'s [ActivatedRolePopulation]>,
+    pub capacities: &'s [CapacityBinding],
+    pub compensation_limits: &'s RecordingCompensationLimits,
+    pub execution_instance:
         Option<&'s fsl_foundation::WorkflowInstanceKey>,
-    pub(in crate::protocol_analysis) workflow_bindings: Option<&'s RecordingWorkflowBindings>,
+    pub workflow_bindings: Option<&'s RecordingWorkflowBindings>,
 }
 
 /// The original native protocol subject, with the allowance, cancellation and
 /// locus that every native charge against it names.
-pub(in crate::protocol_analysis) struct NativeSubject<'s, 'a, M: MemoryModel> {
-    pub(in crate::protocol_analysis) system: &'s ProtocolSystem<'a, M>,
-    pub(in crate::protocol_analysis) original: &'s ReferenceBudget,
-    pub(in crate::protocol_analysis) cancel: &'s filament_exact::Cancel,
-    pub(in crate::protocol_analysis) locus: filament_contract_model::NativeJoinLocus,
+pub struct NativeSubject<'s, 'a, M: MemoryModel> {
+    pub system: &'s ProtocolSystem<'a, M>,
+    pub original: &'s ReferenceBudget,
+    pub cancel: &'s filament_exact::Cancel,
+    pub locus: filament_contract_model::NativeJoinLocus,
 }
 
 impl<M: MemoryModel> Clone for NativeSubject<'_, '_, M> {
