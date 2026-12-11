@@ -76,6 +76,9 @@ paths = [
     # Plain subject records shared with engines; checker builders remain at
     # certificate rank.
     "certificate::subject::vocabulary",
+    # The closure check's rejection/result records are shared with engines;
+    # the checker and request handling remain at certificate rank.
+    "certificate::closure::vocabulary",
     # Plain closed-form task-set vocabulary is shared with the zone engine.
     "certificate::closed_form::task_set::vocabulary",
     # Plan certificate request/result/failure records shared with the plan
