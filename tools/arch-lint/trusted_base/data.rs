@@ -100,7 +100,6 @@ const CLASSES: Classes = Classes {
         "compile.rs",
         "compile_entry.rs",
         "composite.rs",
-        "exact_probabilistic.rs",
         "execute/argument.rs",
         "execute/composite_domain.rs",
         "execute/composite_parity.rs",
@@ -307,6 +306,7 @@ const CLASSES: Classes = Classes {
     producer_crates: &[
         "fsl-analyze",
         "fsl-engine-arms",
+        "fsl-engine-probabilistic",
         "fsl-engine-kernel",
         "fsl-engine-explicit",
         "fsl-engine-plan",

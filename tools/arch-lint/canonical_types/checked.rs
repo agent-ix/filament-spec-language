@@ -49,13 +49,13 @@ pub(super) struct Allowed {
 
 pub(super) const ALLOWED: [Allowed; 32] = [
     Allowed {
-        file: "fsl-analyze/src/exact_probabilistic.rs",
+        file: "fsl-engine-probabilistic/src/exact_probabilistic.rs",
         name: "PredicateRole",
         reason: "which predicate of a probabilistic claim, not of a state-graph claim; another concept, QSL-4446",
         expires: None,
     },
     Allowed {
-        file: "fsl-analyze/src/exact_probabilistic/residual.rs",
+        file: "fsl-engine-probabilistic/src/exact_probabilistic/residual.rs",
         name: "Operator",
         reason: "an interval operator occurrence in negation normal form, not an application operator; another concept, QSL-4446",
         expires: None,

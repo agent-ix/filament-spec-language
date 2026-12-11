@@ -1229,6 +1229,7 @@ dependencies = [
  "fsl-engine-explicit",
  "fsl-engine-kernel",
  "fsl-engine-plan",
+ "fsl-engine-probabilistic",
  "fsl-engine-zone",
  "fsl-eval",
  "fsl-forms",
@@ -1505,6 +1506,30 @@ dependencies = [
  "fsl-replay",
  "fsl-semantics",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "fsl-engine-probabilistic"
+version = "0.2.4"
+dependencies = [
+ "filament-canonical",
+ "filament-checked",
+ "filament-exact",
+ "filament-semantic-value",
+ "filament-walk",
+ "fsl-engine-kernel",
+ "fsl-eval",
+ "fsl-foundation",
+ "fsl-package",
+ "fsl-replay",
+ "fsl-route",
+ "fsl-semantics",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
  "serde_json",
  "thiserror",
 ]
