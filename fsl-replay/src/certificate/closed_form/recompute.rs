@@ -18,7 +18,8 @@ use num_bigint::BigInt;
 use num_integer::Integer as NumInteger;
 
 use crate::certificate::closed_form::task_set::{
-    ArrivalInterval, ClosedFormTask, ScheduleSubject, WcetBudgets,
+    analysed, analysis, bound, by_priority, higher_priority, ArrivalInterval, ClosedFormTask,
+    ScheduleSubject, WcetBudgets,
 };
 use crate::proof_result::claim_forms::ClosedFormAnalysis;
 use crate::proof_result::closed_form_outcome::{
@@ -150,7 +151,7 @@ pub fn recompute(
 }
 
 fn verify(subject: &ScheduleSubject, outcome: &ClosedFormOutcome, cancel: &Cancel) -> Checked<()> {
-    let analysis = subject.analysis();
+    let analysis = analysis(subject);
     match (outcome, analysis) {
         (ClosedFormOutcome::Stopped(..) | ClosedFormOutcome::StoppedShared(..), _) => Ok(()),
         (
@@ -404,7 +405,7 @@ fn recurrence<'a>(
     };
     let mut base = int(job).add(&int(1)).mul(own).add(&task.blocking);
     let mut varying = Vec::new();
-    for other in subject.higher_priority(task) {
+    for other in higher_priority(subject, task) {
         let term = |budget| Interferer {
             period: other.arrival.interval(),
             jitter: &other.jitter,
@@ -454,10 +455,9 @@ fn fixpoints(
     cancel: &Cancel,
 ) -> Checked<Vec<(Identifier, Rational)>> {
     let expected = match mode {
-        Mode::Plain => subject.analysed(),
-        Mode::Low => subject.by_priority(),
-        Mode::High => subject
-            .by_priority()
+        Mode::Plain => analysed(subject),
+        Mode::Low => by_priority(subject),
+        Mode::High => by_priority(subject)
             .into_iter()
             .filter(|task| task.criticality == Criticality::Hi)
             .collect(),
@@ -508,7 +508,7 @@ fn job_fixpoints(
     lows: &[(Identifier, Rational)],
     cancel: &Cancel,
 ) -> Checked<(Identifier, Rational)> {
-    let bound = subject.bound(task);
+    let bound = bound(subject, task);
     let fault = |job: u64| ClosedFormDisagreement::NotFixpoint {
         task: task.name.clone(),
         job,
@@ -621,12 +621,11 @@ fn fixed_priority_miss(
     iterates: &[Rational],
     cancel: &Cancel,
 ) -> Checked<()> {
-    let mode = match subject.analysis() {
+    let mode = match analysis(subject) {
         ClosedFormAnalysis::AmcRtb => Mode::Low,
         ClosedFormAnalysis::FixedPriorityRta | ClosedFormAnalysis::EdfQpa => Mode::Plain,
     };
-    let task = subject
-        .analysed()
+    let task = analysed(subject)
         .into_iter()
         .find(|task| task.name == *named)
         .ok_or_else(|| coverage(named))?;
@@ -635,7 +634,7 @@ fn fixed_priority_miss(
         job,
         &recurrence(subject, task, job, mode, &[]),
         iterates,
-        subject.bound(task),
+        bound(subject, task),
     )?;
     // Job `q` is in the busy period only if every earlier job keeps it
     // open; otherwise its recurrence overstates its completion.
@@ -679,8 +678,7 @@ fn amc(
             Ok(())
         }
         Some(failing) => {
-            let high_tasks: Vec<&ClosedFormTask> = subject
-                .by_priority()
+            let high_tasks: Vec<&ClosedFormTask> = by_priority(subject)
                 .into_iter()
                 .filter(|task| task.criticality == Criticality::Hi)
                 .collect();

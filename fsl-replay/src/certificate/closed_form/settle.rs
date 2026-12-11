@@ -7,7 +7,7 @@ use filament_semantic_value::catalog::Category;
 use ix_trace_rs::implements;
 
 use crate::certificate::closed_form::recompute::{recompute, ClosedFormCheck};
-use crate::certificate::closed_form::task_set::ScheduleSubject;
+use crate::certificate::closed_form::task_set::{analysis, ScheduleSubject};
 use crate::proof_result::closed_form_outcome::ClosedFormOutcome;
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, TerminalValue,
@@ -59,7 +59,7 @@ fn check_claim(
             Category::Success,
             TerminalValue::Proved {
                 basis: ProofBasis::ClosedForm {
-                    analysis: subject.analysis(),
+                    analysis: analysis(subject),
                 },
                 certification: Certification::Certified,
             },

@@ -7,11 +7,12 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 
+use crate::certificate::closed_form::task_set::{admit_schedule_subject, admit_task_set};
 use crate::execute::recompile;
 use crate::execute::refusal::ReplayRefusal;
 use crate::{
     ClosedFormCheck, ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, ReplayRequest,
-    ScheduleSubject, TaskSet, TaskSetRefusal,
+    ScheduleSubject, TaskSetRefusal,
 };
 
 /// The claim occurrence selected by FR-454: `[node, "claim", ordinal]`.
@@ -96,7 +97,7 @@ pub fn check_closed_form(
         .ok_or(CertificateRefusal::ClaimRootUnresolved)?;
     let name = Identifier::new(source_set.name())
         .map_err(|_| CertificateRefusal::InvalidIdentifier(source_set.name().to_owned()))?;
-    let task_set = TaskSet::new(
+    let task_set = admit_task_set(
         crate::QualifiedName::new(vec![name])
             .map_err(|_| CertificateRefusal::ClaimRootUnresolved)?,
         source_set
@@ -118,7 +119,7 @@ pub fn check_closed_form(
             }
         }
     };
-    let subject = ScheduleSubject::new(task_set, claim).map_err(CertificateRefusal::TaskSet)?;
+    let subject = admit_schedule_subject(task_set, claim).map_err(CertificateRefusal::TaskSet)?;
     Ok(crate::recompute(&subject, &result.outcome, cancel))
 }
 
