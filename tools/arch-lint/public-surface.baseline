@@ -41142,6 +41142,7 @@ baseline	fsl-replay	method	request::call_site::CallSiteContext::call_site	replac
 origin	fsl-replay	method	call_site::CallSiteContext::new
 baseline	fsl-replay	method	request::call_site::CallSiteContext::new	replaces	fsl-replay	method	call_site::CallSiteContext::new
 origin	fsl-replay	method	call_site::CallSiteRefusal::cause
+baseline	fsl-replay	method	exact_probabilistic::ExactProbBuildRecord::into_terminal	replaces	fsl-replay	method	settle::exact_probabilistic::ExactProbBuildRecord::into_terminal
 baseline	fsl-replay	method	outcome::call_site_refusal::CallSiteRefusal::cause	replaces	fsl-replay	method	call_site::CallSiteRefusal::cause
 origin	fsl-replay	method	call_site::CallSiteRefusal::code
 baseline	fsl-replay	method	outcome::call_site_refusal::CallSiteRefusal::code	replaces	fsl-replay	method	call_site::CallSiteRefusal::code
@@ -42647,6 +42648,9 @@ baseline	fsl-replay	method	planner::transfer::TransferSettlement::from_settled_f
 origin	fsl-replay	method	probability_certificate::ActivationPhase::tag
 baseline	fsl-replay	method	probability_certificate::vocabulary::ActivationPhase::tag	replaces	fsl-replay	method	probability_certificate::ActivationPhase::tag
 origin	fsl-replay	method	probability_certificate::DigitalProductKeyInput::read
+baseline	fsl-replay	reexport	SeparatingWitnessRecordWire::recording_wire_funded	replaces	fsl-replay	reexport	SeparatingWitnessRecord::recording_wire_funded
+baseline	fsl-replay	trait-item	certificate::zone_certificate::retention::ZoneCertificateScope::retain_zone_certificate	replaces	fsl-replay	method	reference_codec::output::ReferenceScope::retain_zone_certificate
+baseline	fsl-replay	trait-item	model_check::replay::native_wire::SeparatingWitnessRecordWire::recording_wire_funded	replaces	fsl-replay	method	result::SeparatingWitnessRecord::recording_wire_funded
 baseline	fsl-replay	trait-item	probability_certificate::DigitalProductKeyRead::read	replaces	fsl-replay	method	probability_certificate::DigitalProductKeyInput::read
 origin	fsl-replay	method	probability_certificate::ExactProbabilityAcceptance::bound
 baseline	fsl-replay	method	probability_certificate::ExactProbabilityAcceptance::bound
@@ -43282,7 +43286,6 @@ baseline	fsl-replay	method	reference_codec::output::ReferenceScope::retain_outpu
 origin	fsl-replay	method	reference_codec::output::ReferenceScope::retain_transition
 baseline	fsl-replay	method	reference_codec::output::ReferenceScope::retain_transition
 origin	fsl-replay	method	reference_codec::output::ReferenceScope::retain_zone_certificate
-baseline	fsl-replay	method	certificate::zone_certificate::retention::ReferenceScope::retain_zone_certificate	replaces	fsl-replay	method	reference_codec::output::ReferenceScope::retain_zone_certificate
 origin	fsl-replay	method	refinement::clock_rows::InvariantReading::of
 baseline	fsl-replay	method	refinement::clock_rows::InvariantReading::of
 origin	fsl-replay	method	refinement::failure::ProtocolPathRef::endpoint
@@ -43597,7 +43600,6 @@ baseline	fsl-replay	method	result::ReplayResultVerdict::category
 origin	fsl-replay	method	result::SeparatingWitnessRecord::measured_bytes
 baseline	fsl-replay	method	result::SeparatingWitnessRecord::measured_bytes
 origin	fsl-replay	method	result::SeparatingWitnessRecord::recording_wire_funded
-baseline	fsl-replay	method	result::SeparatingWitnessRecord::recording_wire_funded
 origin	fsl-replay	method	result::WitnessArmResult::category
 baseline	fsl-replay	method	result::WitnessArmResult::category
 origin	fsl-replay	method	result::WitnessArmResult::charges
@@ -43641,7 +43643,6 @@ baseline	fsl-replay	method	result::wire::DisagreementCause::to_json
 origin	fsl-replay	method	result::wire::DisagreementCause::validate_json_shape
 baseline	fsl-replay	method	result::wire::DisagreementCause::validate_json_shape
 origin	fsl-replay	method	result::wire::replay::ReplayResult::to_function_json
-baseline	fsl-replay	method	result::wire::replay::ReplayResult::to_function_json
 origin	fsl-replay	method	scalar::OperandRefusal::code
 baseline	fsl-replay	method	scalar::OperandRefusal::code
 origin	fsl-replay	method	scalar::OperatorClaim::identity
@@ -43681,7 +43682,6 @@ baseline	fsl-replay	method	scalar_smt::ScalarSmtQuery::operation
 origin	fsl-replay	method	scalar_smt::ScalarSmtQuery::parameters
 baseline	fsl-replay	method	scalar_smt::ScalarSmtQuery::parameters
 origin	fsl-replay	method	settle::exact_probabilistic::ExactProbBuildRecord::into_terminal
-baseline	fsl-replay	method	settle::exact_probabilistic::ExactProbBuildRecord::into_terminal
 origin	fsl-replay	method	shared_wire::bound::BoundForm::as_str
 baseline	fsl-replay	method	shared_wire::bound::BoundForm::as_str
 origin	fsl-replay	method	shared_wire::bound::ProbabilisticBound::expected_elapsed
@@ -48896,7 +48896,6 @@ baseline	fsl-replay	reexport	SeparatingWitnessRecord::operands
 origin	fsl-replay	reexport	SeparatingWitnessRecord::quantifier
 baseline	fsl-replay	reexport	SeparatingWitnessRecord::quantifier
 origin	fsl-replay	reexport	SeparatingWitnessRecord::recording_wire_funded
-baseline	fsl-replay	reexport	SeparatingWitnessRecord::recording_wire_funded
 origin	fsl-replay	reexport	SeparatingWitnessRecord::trace_position
 baseline	fsl-replay	reexport	SeparatingWitnessRecord::trace_position
 origin	fsl-replay	reexport	SeparatingWitnessRecord::value_path
@@ -73178,4 +73177,4 @@ baseline	fsl-package-base	reexport	NativeJoinLimits::budget	replaces	fsl-package
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_probabilistic_facts	replaces	fsl-eval	method	simulation::model::input::ModelCheckInput::probabilistic_facts
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x4e0278909bfeeab1
+# active fingerprint: 0xed8433f1d1fdcc6d

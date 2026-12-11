@@ -657,7 +657,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::model_check::replay::native_wire::materialize_recording_read_json", "C-1"),
     ("fsl_replay::model_check::replay::native_wire::materialize_recording_read_json_with_ordinary_items", "C-1"),
     ("fsl_replay::model_check::replay::native_wire::project_native_protocol_node_text", "C-1"),
-    ("fsl_replay::result::SeparatingWitnessRecord::recording_wire_funded", "C-2"),
+    ("fsl_replay::model_check::replay::native_wire::SeparatingWitnessRecordWire::recording_wire_funded", "C-2"),
     ("fsl_replay::model_check::replay::native_wire::clone_recording_read_json", "C-2"),
     ("fsl_replay::fault::contract", "C-4"),
     ("fsl_replay::fault::identity", "C-4"),
@@ -767,5 +767,5 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::refinement::history::vocabulary::HistoryValues::key", "C-1"),
     ("fsl_replay::refinement::vocabulary::AbstractInitial::from", "C-2"),
     ("fsl_replay::model_check::state_graph::GraphEvidenceEnvelope::with_zone_certificate", "C-2"),
-    ("fsl_replay::reference_codec::ReferenceScope::retain_zone_certificate", "C-1"),
+    ("fsl_replay::certificate::zone_certificate::retention::ZoneCertificateScope::retain_zone_certificate", "C-1"),
 ];

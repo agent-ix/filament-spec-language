@@ -36,7 +36,7 @@ mod signal;
 #[cfg(test)]
 pub(crate) mod stack;
 mod static_replay;
-mod trace;
+pub(crate) mod trace;
 
 #[cfg(test)]
 mod tests;
