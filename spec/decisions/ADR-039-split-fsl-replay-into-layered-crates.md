@@ -61,6 +61,14 @@ extension trait in the higher crate. Decision tables (settlement, soundness,
 coverage) stay in the crate that owns the decision. Only wire codecs and
 invariant-guarding constructors move down with a data type.
 
+The verdict vocabulary (`Execution`, `ResultLabel`, and `Truth`) is base-owned
+data in `proof_result::verdict_label`; `model_check::settle` retains its facade
+re-exports. The state-graph terminal payload (`StateGraphRecord`, `RunEnd`, and
+`GraphUndefined`) is also base-owned in `proof_result::state_graph_record`,
+while its `InstanceRecord` implementation remains in the engine. The
+`model_check::graph_settle` and `model_check::state_graph` paths remain as
+compatibility re-exports. FR-1051's class-by-file assignment is unchanged.
+
 The outcome vocabulary that lower crates use (locus, diagnostic, item label,
 counterexample wire) belongs to the base crate. The rest of `outcome` is the
 rank-5 document crate, except `outcome::engine` and `outcome::accounting`,
@@ -198,6 +206,17 @@ spine function, which `from_check` also calls.
 `OutcomeDiagnostic` constructors that take them stay inherent in base.
 `ReplayResult::to_function_json` and `HyperProductIdentity::of` become free
 functions in the higher crate.
+
+**Certificate data that base modules read.**
+
+| Item | Read by | Verdict |
+| --- | --- | --- |
+| `ProductClosureCertificate` | `model_check::existential_outcome`, `model_check::hyper_outcome` | Open. Ranking the two modules as replay engine does not hold: the layer-A crate `fsl-engine-explicit` builds these outcomes, and ADR-040 lets an engine crate depend on `fsl-replay-base` only. `arch-lint crate-split` reads `fsl-replay/src` only, so it does not see that edge and its count would fall while the edge stayed |
+| `ProbabilityWitnessError` | `exact_probabilistic` | Open. Ranking `exact_probabilistic` as certificate check does not hold: ADR-040 D-3 keeps `ExactProbBuildIssue` and `ExactProbBuildRecord` in base, the probabilistic engine in `fsl-analyze` names `ExactProbBuildIssue` (an edge `arch-lint crate-split` does not see), and FR-1051 classes the file as producer code, which settled cut 1 keeps out of the checker crate |
+| `TaskTransitionTemplate` | `reference_codec` | The struct is in `task_transition` (base). Its methods are written in `certificate::task_product::wire`. At extraction `to_wire_with_references` and `from_wire_with_references` move down with the type. `from_wire`, `to_wire`, `same_identity` and the `pub(crate)` `read`, which `certificate::zone_certificate::wire` calls, use checker helpers: they become an extension trait in the certificate crate, and `read` is widened to it. The tests below that rank that call `from_wire` and `same_identity` (in `reference_codec` and `spine::run_value::accounting_tests`) move with them or compare wire values instead |
+| `TaskProductShapeRefusal` | `reference_codec::output` | Open. Moving the struct and its reason enum down adds public re-export member rows to the public-surface inventory, whichever path re-exports them |
+| `ZoneCertificate`, `CertEdge`, `CertNode` | `model_check::state_graph`, `reference_codec::output` | Open. Inversion (the envelope holds the certificate behind a base trait the checker implements) compiles, but `GraphEvidenceEnvelope::with_zone_certificate`, which the producer calls, is then written outside the type's module and the public-surface inventory counts it as new and unused |
+| `ProbabilityProductKey` | `product_action`, `proof_result` | Open. `from_canonical_bytes` is a checker codec entry in the FR-1051 lists; below the checker it needs a new trusted-base record |
 
 ### Known tool limits
 

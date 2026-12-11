@@ -1222,7 +1222,10 @@ impl OutcomeAccounting {
         }
     }
 
-    pub(super) fn from_graph(index: RequestIndex, record: &crate::StateGraphRecord) -> Self {
+    pub(super) fn from_graph(
+        index: RequestIndex,
+        record: &crate::proof_result::state_graph_record::StateGraphRecord,
+    ) -> Self {
         let core = (|| {
             let mut core = ItemAccounting::new(index, AccountingSettlement::Result)?;
             core.set_method(AccountingMethod::Exploration, record.max_depth)?;

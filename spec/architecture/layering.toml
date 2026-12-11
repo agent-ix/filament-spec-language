@@ -60,6 +60,7 @@ normal = [
     "fsl-analyze",
     "fsl-command",
     "fsl-cst",
+    "fsl-engine-kernel",
     "fsl-forms",
     "fsl-foundation",
     "fsl-hybrid-reference",
@@ -635,6 +636,7 @@ normal = [
     "fsl-engine-kernel",
     "fsl-engine-explicit",
     "fsl-engine-plan",
+    "fsl-engine-probabilistic",
     "fsl-engine-statistical",
     "fsl-engine-protocol",
     "fsl-engine-zone",
@@ -701,6 +703,51 @@ exact_normal = [
     "fsl-semantics",
     "ix-trace-rs",
     "serde_json",
+]
+
+[[packages]]
+name = "fsl-engine-probabilistic"
+layer = "A"
+core = false
+normal = [
+    "filament-canonical",
+    "filament-checked",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-engine-kernel",
+    "fsl-eval",
+    "fsl-foundation",
+    "fsl-replay",
+    "fsl-route",
+    "fsl-semantics",
+]
+dev = [
+    "fsl-cst",
+    "fsl-forms",
+    "fsl-model-intake",
+    "fsl-package",
+    "fsl-semantics",
+]
+build = []
+exact_normal = [
+    "filament-canonical",
+    "filament-checked",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-engine-kernel",
+    "fsl-eval",
+    "fsl-foundation",
+    "fsl-replay",
+    "fsl-route",
+    "fsl-semantics",
+    "ix-trace-rs",
+    "num-bigint",
+    "num-integer",
+    "num-traits",
+    "serde_json",
+    "thiserror",
 ]
 
 [[packages]]
