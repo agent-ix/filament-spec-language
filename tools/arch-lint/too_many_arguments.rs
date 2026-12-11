@@ -7,7 +7,7 @@ use std::{fs, io, path::Path};
 /// and semantics 41.
 const TICKET_BASELINE: usize = 458;
 
-/// Maximum `too_many_arguments` occurrences across the five production trees.
+/// Maximum `too_many_arguments` occurrences across the measured production trees.
 /// The converted APIs reduce the measured total to 450.
 const MAXIMUM_ALLOW_COUNT: usize = 450;
 
@@ -17,6 +17,7 @@ const CRATES: &[&str] = &[
     "fsl-analyze",
     "fsl-semantics",
     "fsl-semantics-library",
+    "fsl-semantics-check",
 ];
 
 fn rust_source_count(root: &Path) -> io::Result<usize> {

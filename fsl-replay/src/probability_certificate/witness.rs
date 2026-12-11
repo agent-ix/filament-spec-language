@@ -2,6 +2,7 @@
 //! Independent checked-subject replay of finite probabilistic witnesses.
 
 use super::*;
+pub use crate::exact_probabilistic::ProbabilityWitnessError;
 pub(crate) use crate::proof_result::claim_forms::ProbabilisticSchedulerChoice;
 use crate::ProductAction;
 use crate::{ExactProbLimits, ModelCheckLimit};
@@ -433,40 +434,6 @@ mod randomized_entry_tests {
                 ..
             })
         ));
-    }
-}
-
-/// A replay could not complete; none of these outcomes contains a token.
-#[derive(Debug)]
-pub enum ProbabilityWitnessError {
-    /// Independent original-subject admission retained its native cause.
-    Subject(Box<fsl_semantics::model::observation::AdmissionFailure>),
-    /// A subject expansion stopped with its original accounting or failure cause.
-    Build(Box<crate::ExactProbBuildIssue>),
-    /// Model admission, graph enumeration, unsupported shape or cancellation.
-    Graph(ExactProbabilityGraphError),
-    /// The witness names an invalid semantic choice, state or claim binding.
-    Refused,
-    /// The independent subsystem checker rejected a certificate condition.
-    CertificateRejected(ProbabilityCertificateRejection),
-    /// A witness storage or arithmetic budget stopped replay.
-    Limit {
-        /// The exhausted caller limit.
-        limit: ModelCheckLimit,
-        /// Its configured bound.
-        value: u64,
-    },
-}
-
-impl From<fsl_eval::simulation::ExpansionStop> for ProbabilityWitnessError {
-    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
-        Self::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
-    }
-}
-
-impl From<ExactProbabilityGraphError> for ProbabilityWitnessError {
-    fn from(value: ExactProbabilityGraphError) -> Self {
-        Self::Graph(value)
     }
 }
 

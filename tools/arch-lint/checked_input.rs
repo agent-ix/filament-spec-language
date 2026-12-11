@@ -122,10 +122,11 @@ const STAGE_CRATES: [&str; 3] = ["fsl-eval/src", "fsl-route/src", "fsl-replay/sr
 
 /// The workspace crates the stage crates depend on whose `pub use` items are
 /// followed: source directory and the crate name as a path spells it.
-const REEXPORTING_CRATES: [(&str, &str); 5] = [
+const REEXPORTING_CRATES: [(&str, &str); 6] = [
     ("fsl-foundation/src", "fsl_foundation"),
     ("fsl-semantics/src", "fsl_semantics"),
     ("fsl-semantics-library/src", "fsl_semantics_library"),
+    ("fsl-semantics-check/src", "fsl_semantics_check"),
     ("fsl-package/src", "fsl_package"),
     ("fsl-eval/src", "fsl_eval"),
 ];

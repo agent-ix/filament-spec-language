@@ -95,7 +95,7 @@ pub struct SeamLocation {
 
 /// FR-063-AC-6's S1 and S7 categories, checked in.
 ///
-/// S1: the one `match` over `FamilyKind` in `fsl-semantics/src/family/mod.rs` --
+/// S1: the one `match` over `FamilyKind` in `fsl-semantics-check/src/family/mod.rs` --
 /// `catalog_code_prefix`'s prefix arm. `stage_hooks`'s stage-participation
 /// table match is deleted (this module's own doc, PR #262 review finding
 /// F7), narrowing this list from two locations to one. Exactly one location
@@ -137,14 +137,14 @@ pub struct SeamLocation {
 /// (`filament_checked::node::NodeKind`) each carry a `#[cfg(seam_probe)]`
 /// probe variant now too:
 ///
-/// - S2: `Typer::infer_form` (`fsl-semantics/src/check/check/typing.rs`),
+/// - S2: `Typer::infer_form` (`fsl-semantics-check/src/check/check/typing.rs`),
 ///   the check-time dispatch over `ExprNode` that already carried
 ///   `#[deny(clippy::wildcard_enum_match_arm)]` before this ticket (the
 ///   FR-063-AC-7 lint, satisfied in advance of the probe variant that makes
 ///   it a real seam).
 /// - S3: `Machine::apply_as` (`fsl-eval/src/value/expression/evaluate.rs`),
 ///   the evaluator's own exhaustive dispatch over `NodeKind`; and
-///   `Lowering::lower_node` (`fsl-semantics/src/check/lowering.rs`, also
+///   `Lowering::lower_node` (`fsl-semantics-check/src/check/lowering.rs`, also
 ///   already `#[deny(clippy::wildcard_enum_match_arm)]`), the FR-093
 ///   identity-lowering pass whose `SemanticNode`/`SemanticTerm` output feeds
 ///   `fsl-package`'s v2 emission (ADR-012 §5.1 row S3's "v2 emitter").
@@ -162,7 +162,7 @@ pub struct SeamLocation {
 /// outcome. Each family whose S6a result is new widens the facade there.
 ///
 /// **S4 proper (FR-062-AC-8, TC-161):**
-/// `fsl-semantics/src/check/refusal.rs`'s `CheckCause::code`, the one family
+/// `fsl-semantics-check/src/check/refusal.rs`'s `CheckCause::code`, the one family
 /// `Cause` enum's `catalog_code()`-shaped mapping S4 names, now that
 /// `Value`'s function family has a real cause (`CheckCause`) to
 /// demonstrate the seam over. `CheckCause`'s `#[cfg(seam_probe)]` variant
@@ -179,11 +179,11 @@ pub struct SeamLocation {
 pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
     [
         SeamLocation {
-            file: "fsl-semantics/src/family/mod.rs".to_owned(),
+            file: "fsl-semantics-check/src/family/mod.rs".to_owned(),
             item: "FamilyKind::catalog_code_prefix".to_owned(),
         },
         SeamLocation {
-            file: "fsl-semantics/src/check/refusal.rs".to_owned(),
+            file: "fsl-semantics-check/src/check/refusal.rs".to_owned(),
             item: "CheckCause::code".to_owned(),
         },
         SeamLocation {
@@ -217,7 +217,7 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
             item: "ProtocolClauseFamily::evaluate".to_owned(),
         },
         SeamLocation {
-            file: "fsl-semantics/src/check/check/typing.rs".to_owned(),
+            file: "fsl-semantics-check/src/check/check/typing.rs".to_owned(),
             item: "Typer::infer_form".to_owned(),
         },
         SeamLocation {
@@ -225,11 +225,11 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
             item: "Machine::apply_as".to_owned(),
         },
         SeamLocation {
-            file: "fsl-semantics/src/check/lowering.rs".to_owned(),
+            file: "fsl-semantics-check/src/check/lowering.rs".to_owned(),
             item: "Lowering::lower_node".to_owned(),
         },
         SeamLocation {
-            file: "fsl-semantics/src/check/capability.rs".to_owned(),
+            file: "fsl-semantics-check/src/check/capability.rs".to_owned(),
             item: "capability_applies_to_declaration".to_owned(),
         },
         SeamLocation {
@@ -496,12 +496,13 @@ fn offline_registry_unavailable(stderr: &str) -> bool {
 /// **One probe build per crate.** A seam `match` makes its own
 /// crate fail to compile under `--cfg seam_probe`, and a crate that fails
 /// stops every crate that depends on it: rustc never reaches them. Since X-6b
-/// moved `check` and `family` into `fsl-semantics`, the S1 seam
+/// moved `check` and `family` into the semantic core (now
+/// `fsl-semantics-check`), the S1 seam
 /// (`FamilyKind::catalog_code_prefix`) is in that crate, while the root
-/// crate's seams match over `fsl-semantics`' probe variants. So the probe
+/// crate's seams match over that crate's probe variants. So the probe
 /// builds `fsl-forms` alone under `--cfg seam_probe_forms` (which
 /// reports the leading-token table, and is separate from `seam_probe` so
-/// that seam hides nothing above it), then `fsl-semantics` alone under
+/// that seam hides nothing above it), then `fsl-semantics-check` alone under
 /// `--cfg seam_probe`, which reports its
 /// own seam, and then the root crate under `--cfg seam_probe --cfg
 /// seam_probe_downstream`, where the downstream cfg gives each lower crate's
@@ -521,7 +522,7 @@ fn offline_registry_unavailable(stderr: &str) -> bool {
 /// list.
 const PROBE_BUILDS: [(&str, &str); 6] = [
     ("fsl-forms", "--cfg seam_probe_forms"),
-    ("fsl-semantics", "--cfg seam_probe"),
+    ("fsl-semantics-check", "--cfg seam_probe"),
     (
         "filament-spec-language",
         "--cfg seam_probe --cfg seam_probe_downstream --cfg seam_probe_route_downstream \
@@ -554,7 +555,7 @@ struct ProbeBuild {
 /// A probe build that compiled is an error, but not an early one: the
 /// comparison runs over every build first, so the error names the package
 /// that compiled and the checked-in locations no build reported
-/// (FR-063-AC-2, TC-161 step 4). `fsl-semantics` and `fsl-route` each hold
+/// (FR-063-AC-2, TC-161 step 4). `fsl-semantics-check` and `fsl-route` each hold
 /// one seam, so adding a probe arm to that seam makes the whole build
 /// compile, and the missing location is the only thing that says which seam
 /// it was.
@@ -655,7 +656,7 @@ pub fn state_model_arm_report(workspace_root: &Path) -> Result<String> {
     let sites = [
         (
             "S1 prefix",
-            "fsl-semantics/src/family/mod.rs",
+            "fsl-semantics-check/src/family/mod.rs",
             "FamilyKind",
             "catalog_code_prefix",
             "Self",
@@ -663,7 +664,7 @@ pub fn state_model_arm_report(workspace_root: &Path) -> Result<String> {
         ),
         (
             "S3 hook",
-            "fsl-semantics/src/check/state_model.rs",
+            "fsl-semantics-check/src/check/state_model.rs",
             "StateModelFamily",
             "check",
             "Form",
@@ -890,16 +891,16 @@ mod state_model_tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let scratch = tempfile::tempdir().unwrap();
         for file in [
-            "fsl-semantics/src/family/mod.rs",
+            "fsl-semantics-check/src/family/mod.rs",
             "fsl-forms/src/dispatch.rs",
-            "fsl-semantics/src/check/state_model.rs",
+            "fsl-semantics-check/src/check/state_model.rs",
         ] {
             let destination = scratch.path().join(file);
             fs::create_dir_all(destination.parent().unwrap()).unwrap();
             fs::copy(root.join(file), destination).unwrap();
         }
         state_model_arm_report(scratch.path()).unwrap();
-        let file = scratch.path().join("fsl-semantics/src/family/mod.rs");
+        let file = scratch.path().join("fsl-semantics-check/src/family/mod.rs");
         let source = fs::read_to_string(&file).unwrap();
         let arm = "            Self::StateModel => STATE_MODEL_CATALOG_PREFIX,\n";
         let changed = source.replace(arm, "");
@@ -919,9 +920,9 @@ mod state_model_tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let scratch = tempfile::tempdir().unwrap();
         for file in [
-            "fsl-semantics/src/family/mod.rs",
+            "fsl-semantics-check/src/family/mod.rs",
             "fsl-forms/src/dispatch.rs",
-            "fsl-semantics/src/check/state_model.rs",
+            "fsl-semantics-check/src/check/state_model.rs",
         ] {
             let destination = scratch.path().join(file);
             fs::create_dir_all(destination.parent().unwrap()).unwrap();
@@ -932,7 +933,7 @@ mod state_model_tests {
         state_model_arm_report(scratch.path()).unwrap();
         let file = scratch
             .path()
-            .join("fsl-semantics/src/check/state_model.rs");
+            .join("fsl-semantics-check/src/check/state_model.rs");
         let mut source = fs::read_to_string(&file).unwrap();
         let mut arm = LookupArm::default();
         arm.visit_file(&syn::parse_file(&source).unwrap());
@@ -959,9 +960,9 @@ mod state_model_tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let scratch = tempfile::tempdir().unwrap();
         for file in [
-            "fsl-semantics/src/family/mod.rs",
+            "fsl-semantics-check/src/family/mod.rs",
             "fsl-forms/src/dispatch.rs",
-            "fsl-semantics/src/check/state_model.rs",
+            "fsl-semantics-check/src/check/state_model.rs",
         ] {
             let destination = scratch.path().join(file);
             fs::create_dir_all(destination.parent().unwrap()).unwrap();
@@ -988,9 +989,9 @@ mod state_model_tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let scratch = tempfile::tempdir().unwrap();
         for file in [
-            "fsl-semantics/src/family/mod.rs",
+            "fsl-semantics-check/src/family/mod.rs",
             "fsl-forms/src/dispatch.rs",
-            "fsl-semantics/src/check/state_model.rs",
+            "fsl-semantics-check/src/check/state_model.rs",
         ] {
             let destination = scratch.path().join(file);
             fs::create_dir_all(destination.parent().unwrap()).unwrap();
@@ -1035,9 +1036,9 @@ mod state_model_tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let scratch = tempfile::tempdir().unwrap();
         for file in [
-            "fsl-semantics/src/family/mod.rs",
+            "fsl-semantics-check/src/family/mod.rs",
             "fsl-forms/src/dispatch.rs",
-            "fsl-semantics/src/check/state_model.rs",
+            "fsl-semantics-check/src/check/state_model.rs",
         ] {
             let destination = scratch.path().join(file);
             fs::create_dir_all(destination.parent().unwrap()).unwrap();
@@ -1231,7 +1232,7 @@ mod tests {
     #[test]
     fn checked_in_locations_contains_check_causes_code() {
         assert!(checked_in_locations().contains(&SeamLocation {
-            file: "fsl-semantics/src/check/refusal.rs".to_owned(),
+            file: "fsl-semantics-check/src/check/refusal.rs".to_owned(),
             item: "CheckCause::code".to_owned(),
         }));
     }
@@ -1261,7 +1262,7 @@ mod tests {
         };
         // S1: `FamilyKind` prefix arm.
         assert!(has(
-            "fsl-semantics/src/family/mod.rs",
+            "fsl-semantics-check/src/family/mod.rs",
             "FamilyKind::catalog_code_prefix"
         ));
         // S6a: `evaluate_declaration`.
@@ -1272,7 +1273,7 @@ mod tests {
         // S2: the parser's leading-token-kind table, and the check seam.
         assert!(has("fsl-forms/src/dispatch.rs", "dispatch"));
         assert!(has(
-            "fsl-semantics/src/check/check/typing.rs",
+            "fsl-semantics-check/src/check/check/typing.rs",
             "Typer::infer_form"
         ));
         // S3: evaluator and lowering.
@@ -1281,12 +1282,12 @@ mod tests {
             "Machine::apply_as"
         ));
         assert!(has(
-            "fsl-semantics/src/check/lowering.rs",
+            "fsl-semantics-check/src/check/lowering.rs",
             "Lowering::lower_node"
         ));
         // S4: a family `Cause` enum's `catalog_code()`.
         assert!(has(
-            "fsl-semantics/src/check/refusal.rs",
+            "fsl-semantics-check/src/check/refusal.rs",
             "CheckCause::code"
         ));
         // The forms table is reported by `fsl-forms`' own probe build.
@@ -1298,7 +1299,7 @@ mod tests {
     /// FR-507-AC-6 (TC-1302): a `Capability` variant with no applicable-family
     /// entry does not compile under `--cfg seam_probe`. The probe variant
     /// `Capability::__SeamProbe` has no row in `applies_to_declaration`, so
-    /// the `fsl-semantics` probe build fails with `E0004` at exactly that
+    /// the `fsl-semantics-check` probe build fails with `E0004` at exactly that
     /// function, while the same package builds clean with no probe cfg.
     /// Ignored in the default run; `make seam-probe` (in `CI_CHECKS`)
     /// selects and executes this test with `--ignored --exact`.
@@ -1310,7 +1311,7 @@ mod tests {
             .parent()
             .expect("xtask sits in the workspace root");
         let (normal_succeeded, normal_locations, normal_stderr) =
-            build_and_collect_e0004(workspace_root, "fsl-semantics", "")
+            build_and_collect_e0004(workspace_root, "fsl-semantics-check", "")
                 .expect("the normal build runs");
         assert!(
             normal_succeeded,
@@ -1319,7 +1320,7 @@ mod tests {
         assert!(normal_locations.is_empty(), "{normal_locations:?}");
 
         let (probe_succeeded, probe_locations, _) =
-            build_and_collect_e0004(workspace_root, "fsl-semantics", "--cfg seam_probe")
+            build_and_collect_e0004(workspace_root, "fsl-semantics-check", "--cfg seam_probe")
                 .expect("the probe build runs");
         assert!(
             !probe_succeeded,
@@ -1327,7 +1328,7 @@ mod tests {
         );
         assert!(
             probe_locations.contains(&SeamLocation {
-                file: "fsl-semantics/src/check/capability.rs".to_owned(),
+                file: "fsl-semantics-check/src/check/capability.rs".to_owned(),
                 item: "capability_applies_to_declaration".to_owned(),
             }),
             "{probe_locations:?}"
@@ -1966,9 +1967,9 @@ mod tests {
             .parent()
             .expect("xtask lives one level below the workspace root");
         for (file, name) in [
-            ("fsl-semantics/src/family/mod.rs", "FamilyKind"),
+            ("fsl-semantics-check/src/family/mod.rs", "FamilyKind"),
             ("fsl-forms/src/syntax.rs", "ExprNode"),
-            ("fsl-semantics/src/check/refusal.rs", "CheckCause"),
+            ("fsl-semantics-check/src/check/refusal.rs", "CheckCause"),
         ] {
             assert_enum_is_not_non_exhaustive(workspace_root, file, name);
         }

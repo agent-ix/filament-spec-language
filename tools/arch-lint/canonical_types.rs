@@ -2017,7 +2017,7 @@ mod tests {
             (
                 "CheckRefusal",
                 "SemanticCheckRefusal",
-                "fsl-semantics/src/check/refusal.rs",
+                "fsl-semantics-check/src/check/refusal.rs",
             ),
         ];
         let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2042,7 +2042,7 @@ mod tests {
             );
         }
         let semantic_refusal =
-            fs::read_to_string(workspace_root.join("fsl-semantics/src/check/refusal.rs"))
+            fs::read_to_string(workspace_root.join("fsl-semantics-check/src/check/refusal.rs"))
                 .expect("semantic refusal source exists");
         assert!(
             semantic_refusal

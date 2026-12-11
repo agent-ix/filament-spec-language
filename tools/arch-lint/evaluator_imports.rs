@@ -17,6 +17,9 @@ const ALLOWED_CHECK_ITEMS: [&str; 2] = ["ValueFunctionFamily", "ProtocolClauseFa
 /// The checker-side record, and the accessor that hands it out.
 const RECORD: &str = "SourceCheckedGraph";
 const RECORD_ACCESSOR: &str = "checker_record";
+/// The facade and the rank-3 member crate that defines what it re-exports
+/// (ADR-041). A path is a checker path in either.
+const SEMANTICS_CRATES: [&str; 2] = ["fsl_semantics", "fsl_semantics_check"];
 const WRONG_SNAPSHOT_CAUSE_PATH: [&str; 3] =
     ["filament_semantic_value", "call", "WrongSnapshotCause"];
 
@@ -33,7 +36,7 @@ pub enum Class {
 /// A checker item the evaluator may still reach.
 #[derive(Clone, Copy, Debug)]
 pub struct Allowance {
-    /// The defining path under `fsl_semantics`; it covers what is under it.
+    /// The defining path under the checker crate; it covers what is under it.
     pub item: &'static str,
     /// Why it may stand.
     pub class: Class,
@@ -126,7 +129,11 @@ fn finding(reference: &Reference, item: String, defined: Option<String>) -> Find
 }
 
 fn is_check(path: &[String]) -> bool {
-    matches!(path, [krate, module, ..] if krate == "fsl_semantics" && module == "check")
+    matches!(path, [krate, module, ..] if in_semantics(krate) && module == "check")
+}
+
+fn in_semantics(krate: &str) -> bool {
+    SEMANTICS_CRATES.contains(&krate)
 }
 
 fn is_marker(path: &[String]) -> bool {
@@ -139,7 +146,7 @@ fn is_marker(path: &[String]) -> bool {
 #[implements("FR-060-AC-14")]
 #[ix_trace_rs::string_edge]
 fn signature_names_checker(workspace: &Workspace, path: &[String]) -> Option<(Segments, Segments)> {
-    if path.first().is_none_or(|krate| krate != "fsl_semantics") || is_check(path) {
+    if path.first().is_none_or(|krate| !in_semantics(krate)) || is_check(path) {
         return None;
     }
     // `path` may carry associated segments after the item.
@@ -241,13 +248,14 @@ fn judge(workspace: &Workspace, reference: &Reference, out: &mut Vec<Finding>) {
     }
 }
 
-/// Each non-private glob re-export of `check` that `fsl-semantics` writes
-/// outside `check`, whether or not the evaluator uses it.
+/// Each non-private glob re-export of `check` that `fsl-semantics` or
+/// `fsl-semantics-check` writes outside `check`, whether or not the evaluator uses it.
 #[implements("FR-060-AC-15")]
 #[ix_trace_rs::string_edge]
 fn exported_checker_globs(workspace: &Workspace) -> impl Iterator<Item = Finding> + '_ {
-    workspace
-        .references("fsl_semantics")
+    SEMANTICS_CRATES
+        .iter()
+        .flat_map(|krate| workspace.references(krate))
         .filter(|reference| {
             reference.form == Form::Glob && reference.exported && !is_check(&reference.module)
         })
@@ -840,6 +848,51 @@ mod tests {
                 check(2, "fsl_semantics::Baz", "Bar"),
                 signature(3, "fsl_semantics::source::read"),
                 signature(4, "fsl_semantics::source::Wrapper"),
+            ]
+        );
+    }
+
+    #[trace("FR-060-AC-14", "FR-400-AC-79")]
+    #[test]
+    fn a_facade_path_that_reaches_the_check_crate_is_a_finding() {
+        let lib = format!("{CAUSE}mod planted;\n");
+        let root = tree(&[
+            (
+                "fsl-semantics-check/src/lib.rs",
+                "pub mod check;\npub mod source;\n",
+            ),
+            (
+                "fsl-semantics-check/src/check.rs",
+                "pub struct Foo;\npub struct Graph;\n",
+            ),
+            (
+                "fsl-semantics-check/src/source.rs",
+                "pub fn read(_: &crate::check::Graph) {}\n",
+            ),
+            (
+                "fsl-semantics/src/lib.rs",
+                "pub mod check { pub use fsl_semantics_check::check::Foo; }\n\
+                 pub mod source { pub use fsl_semantics_check::source::read; }\n",
+            ),
+            ("fsl-eval/src/lib.rs", &lib),
+            (
+                "fsl-eval/src/planted.rs",
+                "use fsl_semantics::check::Foo;\nuse fsl_semantics::source::read;\n",
+            ),
+        ]);
+        let found: Vec<String> = violations(root.path())
+            .expect("scan the fixture")
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                "fsl-eval/src/planted.rs:1: forbidden fsl_semantics::check path: \
+                 `fsl_semantics::check::Foo` is defined at `fsl_semantics_check::check::Foo`",
+                "fsl-eval/src/planted.rs:2: item outside check: `fsl_semantics::source::read` is \
+                 defined at `fsl_semantics_check::source::read` whose signature names \
+                 `fsl_semantics_check::check::Graph`",
             ]
         );
     }

@@ -4,11 +4,11 @@
 
 ["fsl-semantics"]
 unwrap_used = 0
-expect_used = 90
-panic_macro = 4
-unreachable_macro = 31
-indexing_slicing = 846
-arithmetic_side_effects = 442
+expect_used = 0
+panic_macro = 0
+unreachable_macro = 0
+indexing_slicing = 0
+arithmetic_side_effects = 0
 
 ["fsl-semantics-library"]
 unwrap_used = 0
@@ -17,6 +17,14 @@ panic_macro = 0
 unreachable_macro = 0
 indexing_slicing = 2
 arithmetic_side_effects = 1
+
+["fsl-semantics-check"]
+unwrap_used = 0
+expect_used = 90
+panic_macro = 4
+unreachable_macro = 31
+indexing_slicing = 846
+arithmetic_side_effects = 442
 
 ["fsl-eval"]
 unwrap_used = 0
