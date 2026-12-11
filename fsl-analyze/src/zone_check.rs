@@ -29,23 +29,26 @@ use fsl_replay::{
     read_stored_certificate, StoredZoneCertificate, ZoneCertificate, ZoneCertificateWire,
 };
 
+test_support_public!(pub(crate),
 /// The wire `built` writes and the certificate the checker reads from it, or
 /// `None` when the reading is not `built`: a different identity, `admitted`
 /// witness (start, path and divergent target: the wire carries no target, so
 /// a changed one shows only in the decoded value) or respelling. Transitions
 /// are equal by wire spelling, never structurally.
-pub fn read_back_unchanged(
+fn read_back_unchanged(
     built: &StoredZoneCertificate<OccurrenceKey>,
     identity: serde_json::Value,
     claim: &OccurrenceKey,
 ) -> Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)> {
     read_back(built, identity, claim, None)
 }
+);
 
+test_support_public!(pub(crate),
 /// Reads the emitted task certificate with genuine source clock identities.
 /// Its LU bounds, guard fragments, delay edges and admission witness must all
 /// survive the round trip unchanged before the independent check runs.
-pub fn read_back_unchanged_with_source(
+fn read_back_unchanged_with_source(
     built: &StoredZoneCertificate<OccurrenceKey>,
     identity: serde_json::Value,
     claim: &OccurrenceKey,
@@ -53,6 +56,7 @@ pub fn read_back_unchanged_with_source(
 ) -> Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)> {
     read_back(built, identity, claim, Some(source))
 }
+);
 
 fn read_back(
     built: &StoredZoneCertificate<OccurrenceKey>,
