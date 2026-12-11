@@ -38,7 +38,6 @@ const CLASSES: Classes = Classes {
         "contract_check/**",
     ],
     checker_items: &[
-        ("result/wire.rs", "ProtocolWitnessWire::recording_funded"),
         (
             "hybrid/provider.rs",
             "HybridPlanAnswer::check_exact_certificate",
