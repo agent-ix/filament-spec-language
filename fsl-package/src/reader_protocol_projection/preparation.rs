@@ -294,9 +294,12 @@ mod location_tests {
             };
             let mut input_budget =
                 filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-            let identities = emission
-                .identity_rows(&admitted, &mut input_budget)
-                .unwrap();
+            let identities = crate::read::identity_rows::identity_rows(
+                &emission,
+                &admitted,
+                &mut input_budget,
+            )
+            .unwrap();
             let package = crate::BarePackage::new(&admitted)
                 .with_supply(
                     crate::BareSupply {
