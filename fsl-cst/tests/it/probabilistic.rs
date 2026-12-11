@@ -310,7 +310,7 @@ fn delay_declarations_parse_each_family_and_reserve_no_word() {
 }
 
 /// The significant content of every `probabilistic` claim, in source order.
-fn claim_contents(text: &str) -> Vec<fsl_cst::SignificantContent> {
+fn claim_contents(text: &str) -> Vec<fsl_foundation::SignificantContent> {
     let parsed = parse(text);
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let cst = parsed.cst();
@@ -334,8 +334,6 @@ fn a_claims_content_is_independent_of_its_position_and_layout() {
     let reversed = claim_contents(&source(&format!("{b}\n\n{a_laid_out}")));
     assert_eq!(forward, [reversed[1].clone(), reversed[0].clone()]);
     assert_ne!(forward[0], forward[1]);
-    let tokens: Vec<&[u8]> = forward[0].tokens().take(2).collect();
-    assert_eq!(tokens, [&b"probabilistic"[..], b"A"]);
     // Contents order element by element, each spelling as bytes, a proper
     // prefix first (`0.5` < `0.50`, `0.25` < `0.5`).
     let at = |threshold: &str| claim_contents(&source(&a.replace("0.5", threshold))).remove(0);

@@ -27,10 +27,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 42
+upward = 35
 sideways = 0
 scc_modules = 33
-items_upward = 187
+items_upward = 155
 items_sideways = 0
 
 [[crates]]
@@ -40,7 +40,7 @@ rank = 0
 # FrameOperation is target-owned; witness re-exports its existing public path.
 paths = [
     "axes", "bounds", "canonical_atom", "fault", "heavy_test", "id_text", "identity",
-    "limits", "outcome", "proof_result", "reference_budget", "result", "written_operation",
+    "limits", "proof_result", "reference_budget", "result", "written_operation",
     "shared_wire", "solver_status", "supplied_limits", "target", "test_clock_reference",
     "witness", "witness_entry_name",
     "exact_probabilistic", "plan_certificate_transport", "product_action", "reference_codec",
@@ -51,6 +51,17 @@ paths = [
     "model_check::hyper_smt_outcome", "model_check::identity", "model_check::item",
     "model_check::limits", "model_check::outcome", "model_check::state_graph",
     "model_check::subject_identity", "statistical::claim", "statistical::verdict",
+    "outcome::counterexample", "outcome::diagnostic", "outcome::front_end_values",
+    "outcome::hint", "outcome::label", "outcome::locus", "outcome::recording_header",
+    "outcome::schema", "outcome::spine_stage", "outcome::statistical_wire",
+    "outcome::unspelled", "outcome::wire_values",
+    # The `outcome` re-exports of those modules: a `Type::member` path written
+    # through the re-export is matched by name.
+    "outcome::CounterexampleWireError", "outcome::ItemLabel", "outcome::OutcomeDiagnostic",
+    "outcome::OutcomeLocus", "outcome::ProtocolWireKind", "outcome::ResultLimit",
+    "outcome::StateGraphInstance", "outcome::Stop", "outcome::TaskTransitionWire",
+    "outcome::TemporalCounterexampleReadRefusal", "outcome::UnspelledMember",
+    "outcome::WireLocus", "outcome::statistical_verdict_wire",
 ]
 
 [[crates]]
@@ -106,10 +117,16 @@ paths = [
     "model_check::existential_settle", "model_check::graph_settle",
     "model_check::hyper_settle", "model_check::refinement_settle", "model_check::settle",
     "model_check::step_safety", "model_check::step_settle",
-    "outcome::accounting", "proof_result::cross_check", "proof_result::plugin",
+    "outcome::accounting", "outcome::engine", "proof_result::cross_check", "proof_result::plugin",
     "proof_result::plugin_replay", "proof_result::settlement",
     "result::wire", "settle",
 ]
+
+[[crates]]
+name = "outcome"
+package = "fsl-replay-outcome"
+rank = 5
+paths = ["outcome"]
 
 [[crates]]
 name = "planner"
