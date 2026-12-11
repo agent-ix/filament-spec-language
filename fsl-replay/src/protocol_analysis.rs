@@ -414,7 +414,6 @@ mod structure;
 pub use artifact::*;
 pub use counterexample::ProtocolAnalysisCounterexample;
 pub use realizability_replay::*;
-pub use settle::ProtocolAnalysisSettlement;
 pub use strategy::*;
 pub use structure::*;
 
