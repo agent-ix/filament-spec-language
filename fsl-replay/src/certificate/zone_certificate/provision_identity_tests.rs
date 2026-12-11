@@ -16,9 +16,16 @@ fn source(identity: &str) -> RawSourceRef {
 #[test]
 fn refinement_artifact_identity_must_match_admitted_source_map() {
     let admitted = source("abstract.fsl");
-    assert!(bind_source_identities(&admitted, [Ok(admitted.clone())]).is_ok());
+    assert!(bind_source_identities(
+        &admitted,
+        [Ok(source("dependency.fsl")), Ok(admitted.clone())],
+    )
+    .is_ok());
     assert_eq!(
-        bind_source_identities(&source("forged.fsl"), [Ok(admitted.clone())]),
+        bind_source_identities(
+            &source("forged.fsl"),
+            [Ok(source("dependency.fsl")), Ok(admitted)],
+        ),
         Err(PackageProvisionBindingRefusal::ArtifactIdentity),
     );
     assert_eq!(
