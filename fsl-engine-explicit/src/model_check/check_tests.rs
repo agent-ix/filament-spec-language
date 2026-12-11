@@ -140,7 +140,7 @@ mod production_capture_lane_tests {
                 };
                 assert!(!certificate.states.is_empty());
                 let request = ModelCheckRequest::certificate_request_over(
-                    &subject,
+                    subject,
                     &[],
                     &ModelCheckItem::Clause { clause, letters },
                     Some(claim),

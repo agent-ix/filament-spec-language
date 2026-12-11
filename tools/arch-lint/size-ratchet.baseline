@@ -613,7 +613,6 @@ baseline	function	fsl-semantics/src/check/plan_value.rs	declare#1	439
 baseline	function	fsl-semantics/src/check/protocol_slots.rs	check#1	792
 baseline	function	fsl-semantics/src/check/refusal/native_operations/tests/oracle.rs	from#2	421
 baseline	function	fsl-semantics/src/check/refusal/native_operations/tests/oracle.rs	from#3	612
-baseline	function	fsl-semantics/src/check/retaining.rs	stage_assemble_graph#1	565
 baseline	function	fsl-semantics/src/check/state_model.rs	check#1	401
 baseline	function	fsl-semantics/src/check/temporal_clause.rs	check_clause#1	453
 baseline	function	fsl-semantics/src/model/conformance.rs	check_operation_redefinition#1	316

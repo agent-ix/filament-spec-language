@@ -3551,7 +3551,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
         if let Some(accounting) = accounting.as_deref_mut() {
-            crate::analyze::accounting::update(accounting, |record| {
+            fsl_engine_kernel::analyze::accounting::update(accounting, |record| {
                 record.set_limit("max_candidates", self.request.max_candidates)
             });
         }

@@ -57,9 +57,9 @@ use fsl_semantics::model::footprint::SymbolicLocation;
 use fsl_semantics::model::observation::AdmissionFailure;
 
 use super::check::BOUND_POSITIONS;
-use crate::engine_kernel::subject::published_item_budget;
 use crate::model_check::refusal::fault;
 use crate::model_check::refusal::ModelCheckRefusal;
+use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
 use fsl_foundation::budget::{Budget, OutputAdmission};
 
 #[implements("FR-621-AC-37")]
@@ -68,14 +68,14 @@ pub(super) fn capture_accounting(
     apply: impl FnOnce(&mut ItemAccounting) -> Result<(), AccountingError>,
 ) {
     if let Some(accounting) = accounting {
-        crate::analyze::accounting::update(accounting, apply);
+        fsl_engine_kernel::analyze::accounting::update(accounting, apply);
     }
 }
 
 #[implements("FR-621-AC-37")]
 fn capture_stop(accounting: Option<&mut Result<ItemAccounting, AccountingError>>, halt: &Halt) {
     capture_accounting(accounting, |record| {
-        crate::analyze::accounting::reached(record, halt.limit)
+        fsl_engine_kernel::analyze::accounting::reached(record, halt.limit)
     });
 }
 
@@ -1130,6 +1130,10 @@ pub enum StateGraphPipelineRefusal {
 /// The optional deadlock-freedom result remains on `run` for its own FR-127
 /// settlement path.
 #[implements("FSpec-FR-331-AC-87")]
+#[allow(
+    clippy::result_large_err,
+    reason = "the refusal preserves native settlement evidence and its original owner record"
+)]
 pub fn check_and_settle_state_graph(
     request: StateGraphRequest<'_>,
     output_owner: &mut OutputAdmission,
@@ -1148,6 +1152,10 @@ pub fn check_and_settle_state_graph(
 /// Returns the same native pipeline refusal as `check_and_settle_state_graph`.
 #[implements("FR-621-AC-37")]
 #[implements("FSpec-FR-331-AC-87")]
+#[allow(
+    clippy::result_large_err,
+    reason = "accounting uses the same evidence-preserving native refusal as the main path"
+)]
 pub fn check_and_settle_state_graph_with_accounting(
     request: StateGraphRequest<'_>,
     output_owner: &mut OutputAdmission,
@@ -1166,6 +1174,10 @@ pub fn check_and_settle_state_graph_with_accounting(
 #[implements("FR-621-AC-25")]
 #[implements("FR-262-AC-14")]
 #[implements("FSpec-FR-331-AC-87")]
+#[allow(
+    clippy::result_large_err,
+    reason = "settlement keeps the original replay refusal with its native instance evidence"
+)]
 fn check_and_settle_state_graph_until(
     request: StateGraphRequest<'_>,
     output_owner: &mut OutputAdmission,
@@ -1266,7 +1278,7 @@ fn check_and_settle_state_graph_until(
                 }
             };
             capture_accounting(accounting.as_deref_mut(), |core| {
-                crate::analyze::accounting::reached(core, record.limit_reached)?;
+                fsl_engine_kernel::analyze::accounting::reached(core, record.limit_reached)?;
                 core.set_method(AccountingMethod::Exploration, record.max_depth)?;
                 Ok(())
             });
@@ -1328,46 +1340,14 @@ fn fingerprint_clean_model_outcome(
     }
 }
 
-#[cfg(test)]
-mod fingerprint_tests {
-    use fsl_replay::StateGraphCertificate;
-    use ix_trace_rs::trace;
-
-    use super::{fingerprint_clean_outcome, StateGraphOutcome};
-    use crate::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
-
-    #[test]
-    #[trace("FR-126-AC-33", "TC-3244")]
-    fn fingerprinted_clean_state_graph_is_inconclusive() {
-        let options = FingerprintOptions {
-            bits: FingerprintBits::Bits64,
-            seed: FingerprintSeed::from_hex(&"ab".repeat(32)).expect("valid fixed seed"),
-        };
-        let outcome = fingerprint_clean_outcome(
-            StateGraphOutcome::Holds {
-                certificate: StateGraphCertificate::default(),
-            },
-            Some(options),
-            17,
-        );
-        let StateGraphOutcome::FingerprintComplete {
-            fingerprint_bits,
-            fingerprint_seed,
-            fingerprint_key_inputs,
-        } = outcome
-        else {
-            panic!("the clean fingerprint run must retain its native fingerprint outcome");
-        };
-        assert_eq!(fingerprint_bits, 64);
-        assert_eq!(fingerprint_seed, [0xab; 32]);
-        assert_eq!(fingerprint_key_inputs, 17);
-    }
-}
-
 /// The run phase 0 stopped before any exploration: every instance and the
 /// deadlock-freedom item decide nothing.
 #[implements("FR-126-AC-26")]
 #[implements("FR-621-AC-37")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "this stop path forwards the independent inputs needed to preserve native stop shape"
+)]
 fn stopped_before_exploring(
     system: &ModelSystem<'_>,
     views: &[Vec<InstanceView<'_>>],
@@ -1489,5 +1469,41 @@ fn no_instance() -> StateGraphInstanceOutcome {
         sampled: Vec::new(),
         walks_stopped: 0,
         boundary_states: 0,
+    }
+}
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use fsl_replay::StateGraphCertificate;
+    use ix_trace_rs::trace;
+
+    use super::{fingerprint_clean_outcome, StateGraphOutcome};
+    use crate::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+
+    #[test]
+    #[trace("FR-126-AC-33", "TC-3244")]
+    fn fingerprinted_clean_state_graph_is_inconclusive() {
+        let options = FingerprintOptions {
+            bits: FingerprintBits::Bits64,
+            seed: FingerprintSeed::from_hex(&"ab".repeat(32)).expect("valid fixed seed"),
+        };
+        let outcome = fingerprint_clean_outcome(
+            StateGraphOutcome::Holds {
+                certificate: StateGraphCertificate::default(),
+            },
+            Some(options),
+            17,
+        );
+        let StateGraphOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+        } = outcome
+        else {
+            panic!("the clean fingerprint run must retain its native fingerprint outcome");
+        };
+        assert_eq!(fingerprint_bits, 64);
+        assert_eq!(fingerprint_seed, [0xab; 32]);
+        assert_eq!(fingerprint_key_inputs, 17);
     }
 }
