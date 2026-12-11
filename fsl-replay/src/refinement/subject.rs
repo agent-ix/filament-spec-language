@@ -406,8 +406,7 @@ pub fn with_protocol_systems_with_initial_limit<R>(
     concrete: &ModelSimulationRequest<'_>,
     abstract_package: &dyn RefinementWorld,
     abstract_initial: AbstractInitial,
-    over: ModelInstance,
-    capacities: &[CapacityBinding],
+    binding: &AbstractProtocolBinding,
     max_states: Option<usize>,
     visit: impl FnOnce(RefinementSystems<'_>) -> R,
 ) -> Result<R, ProtocolSystemsRefusal> {
@@ -417,8 +416,8 @@ pub fn with_protocol_systems_with_initial_limit<R>(
             concrete,
             abstract_package,
             abstract_initial,
-            over,
-            capacities,
+            binding.over.clone(),
+            &binding.capacities,
             max_states,
         )
         .map(visit);
@@ -439,7 +438,7 @@ pub fn with_protocol_systems_with_initial_limit<R>(
     let definition = input
         .protocol_definition(clause)
         .ok_or(SubjectRefusal::ProtocolAbstractSide)?;
-    let admitted = Capacities::admit_definition(&definition, capacities)
+    let admitted = Capacities::admit_definition(&definition, &binding.capacities)
         .map_err(ProtocolSystemsRefusal::Protocol)?;
     if !admitted.unbound().is_empty() {
         return Err(ProtocolSystemsRefusal::UnboundCapacity(
@@ -495,9 +494,9 @@ pub fn with_protocol_systems_with_initial_limit<R>(
             proof_bounds: Vec::new(),
         },
         protocol: clause.clone(),
-        over,
+        over: binding.over.clone(),
         roles,
-        capacities: capacities.to_vec(),
+        capacities: binding.capacities.clone(),
         memory,
     };
     let model = ModelSystem::over_model(subject.model.simulation.clone(), &systems.abstract_model)
