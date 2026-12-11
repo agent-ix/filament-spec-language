@@ -144,8 +144,9 @@ pub fn build_retaining_monitor_routed(
     }
 }
 
-test_support_public!(pub(crate),
+test_support_public!(pub,
 /// One qualified build's original product failure or identity-owner stop.
+#[doc(hidden)]
 #[derive(Debug, thiserror::Error)]
 enum BudgetedProductError {
     /// Existing product admission/evaluation semantics.
