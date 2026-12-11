@@ -2,6 +2,14 @@
 //! Borrowed refinement rules shared by production, certification and replay.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::refinement::CheckedFieldRow;
+use filament_checked::model::refinement::CheckedHistoryRow;
+use filament_checked::model::refinement::CheckedObjectRow;
+use filament_checked::model::refinement::CheckedPopulationRow;
+use filament_checked::model::refinement::CheckedRow;
+use filament_checked::model::refinement::CheckedStepClass;
+use filament_checked::model::refinement::CheckedStepRow;
+use filament_checked::model::refinement::CheckedStepTarget;
 use filament_exact::{NodeKey, Value};
 use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_eval::simulation::model::{
@@ -11,14 +19,6 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::ExpansionStop;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{AbstractSide, AbstractStepClass};
-use filament_checked::model::refinement::CheckedRow;
-use filament_checked::model::refinement::CheckedFieldRow;
-use filament_checked::model::refinement::CheckedHistoryRow;
-use filament_checked::model::refinement::CheckedObjectRow;
-use filament_checked::model::refinement::CheckedPopulationRow;
-use filament_checked::model::refinement::CheckedStepClass;
-use filament_checked::model::refinement::CheckedStepRow;
-use filament_checked::model::refinement::CheckedStepTarget;
 use fsl_semantics::source::SourceRefinement;
 use ix_trace_rs::implements;
 

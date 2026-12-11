@@ -14,7 +14,8 @@ use fsl_eval::temporal::evidence::{
     ExecutionDisposition, FaultKind, FaultSubject, Indeterminate, InstanceState, NonValueKind,
     Payload, Receipt, Relation, SubjectOccurrence, TemporalEvidenceLimits, TriggerEvidence, Truth,
 };
-use fsl_eval::temporal::{ProgressClosure, ProgressCompleteness, Valuation};
+use fsl_eval::temporal::Valuation;
+use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 use serde_json::json;

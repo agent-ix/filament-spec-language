@@ -12,19 +12,19 @@ use std::sync::{Arc, OnceLock};
 use filament_exact::{Cancel, CancelCause, FieldValue, Integer, Rational, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
+use fsl_foundation::diagnostic::StageFailure;
+use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
+use fsl_foundation::{Source, SourceIdentity};
 use fsl_monitor::monitor::{
     monitor, MonitorClause, MonitorLimits, MonitorOutcome, MonitorRecord, MonitorRefusal,
     MonitorRequest, MonitorTrace, MonitorVerdict, TRACE_FORMAT,
 };
-use fsl_foundation::diagnostic::StageFailure;
-use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
     self, run_package_temporal, CallOutcome, CallRefusal, ClauseDisposition, DependencyInput,
-    OverObject, PackageTemporalRequest, ParseRequest, ProgressAssertion, ProgressClosure,
-    ProgressCompleteness, SpineLimits, StateClauseExecutionPoints, TemporalIndeterminateReason,
-    TemporalVerdict, TimestampedMissingValuation, TimestampedObservation, TimestampedWindow,
-    TraceBinding, TraceInput,
+    OverObject, PackageTemporalRequest, ParseRequest, SpineLimits, StateClauseExecutionPoints,
+    TemporalIndeterminateReason, TemporalVerdict, TimestampedMissingValuation,
+    TimestampedObservation, TimestampedWindow, TraceBinding, TraceInput,
 };
 use fsl_replay::ItemLabel;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;

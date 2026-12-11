@@ -146,6 +146,7 @@ impl Case {
             temporal_clock_selections: &[],
             subject: fsl_analyze::analyze::checked_model_subject(&self.subject())
                 .expect("the subject names its package"),
+            package_provision: Ok(None),
             item: fsl_replay::CheckItem::DeadlockFreedom,
             smt_encoding: fsl_replay::SmtEncodingLimits::default(),
         }

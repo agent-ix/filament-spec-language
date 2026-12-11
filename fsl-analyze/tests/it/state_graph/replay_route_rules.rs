@@ -243,7 +243,12 @@ fn from_source(
     timing: Option<TimedReplay>,
 ) -> Result<ReplayResult, ReplayRefusal> {
     let (wire, subject) = request(world, evidence, timing);
-    crate::model_intake_support::replay_model_graph(wire, &subject, ReplayLimits::default())
+    crate::model_intake_support::replay_model_graph(
+        wire,
+        &world.package,
+        &subject,
+        ReplayLimits::default(),
+    )
 }
 
 /// The bytes of `identities.json` and `equality.json` for the world's package.
@@ -446,7 +451,12 @@ fn a_graph_replay_takes_the_requests_i2_input_bytes() {
         let (mut wire, subject) = request(&world, &Evidence::NeverTrap, timing(true));
         wire.stage_limits
             .insert(Setting::I2InputBytes.name().to_owned(), bound as u64);
-        crate::model_intake_support::replay_model_graph(wire, &subject, ReplayLimits::default())
+        crate::model_intake_support::replay_model_graph(
+            wire,
+            &world.package,
+            &subject,
+            ReplayLimits::default(),
+        )
     };
     assert!(run(size).is_ok(), "a bound at the size replays");
     assert!(
@@ -502,7 +512,12 @@ fn a_graph_envelope_binds_its_subject_in_universe_order() {
     let replay = |over: &[PopulationUniverse], kind| {
         let (wire, mut subject) = proved(&forward, kind);
         subject.universes = over.to_vec();
-        crate::model_intake_support::replay_model_graph(wire, &subject, ReplayLimits::default())
+        crate::model_intake_support::replay_model_graph(
+            wire,
+            &world.package,
+            &subject,
+            ReplayLimits::default(),
+        )
     };
     let Ok(ReplayResult::ModelGraph(replayed)) =
         replay(&forward, ObligationKind::StateGraphAuthored)
@@ -527,6 +542,7 @@ fn a_graph_envelope_binds_its_subject_in_universe_order() {
     assert_eq!(
         mismatch(crate::model_intake_support::replay_model_graph(
             wire,
+            &world.package,
             &subject,
             ReplayLimits::default()
         )),

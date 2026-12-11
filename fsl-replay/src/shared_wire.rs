@@ -21,6 +21,7 @@ pub mod node_id_text;
 mod rational;
 mod state;
 mod transition;
+pub(crate) mod witness_record;
 
 use ix_trace_rs::implements;
 use serde::de::{Deserializer, Error as _, MapAccess, Visitor};

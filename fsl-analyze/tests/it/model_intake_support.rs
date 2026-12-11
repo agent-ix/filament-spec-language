@@ -16,6 +16,20 @@ pub(crate) fn packages_for_wire(
         .expect("fixture domain-package documents admit")
 }
 
+pub(crate) fn package_provision(
+    package: &fsl_package::CheckedPackage,
+    selections: &[fsl_package::TemporalClockSelection],
+) -> fsl_package_base::PackageProvision {
+    let limits = fsl_package::EmitLimits::fixture();
+    let request = fsl_package::EmitRequest::new(limits)
+        .selections(selections)
+        .through_original_operation();
+    let emission = fsl_package::emit(package, &request.analysis());
+    let closure = fsl_package::provide_closure(package, limits)
+        .expect("fixture package dependency closure emits");
+    fsl_package_base::PackageProvision::new(emission, closure)
+}
+
 pub(crate) fn replay_model_trace<P>(
     wire: fsl_replay::ReplayRequestWire,
     subject: &fsl_replay::ModelTraceSubject,
@@ -90,22 +104,26 @@ where
 
 pub(crate) fn replay_model_graph(
     wire: fsl_replay::ReplayRequestWire,
+    package: &fsl_package::CheckedPackage,
     subject: &fsl_replay::ModelTraceSubject,
     limits: fsl_replay::ReplayLimits,
 ) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
     let packages = packages_for_wire(&wire);
-    fsl_replay::replay_model_graph(wire, &packages, subject, limits)
+    let provision = package_provision(package, &[]);
+    fsl_replay::replay_model_graph(wire, &packages, subject, &provision, limits)
 }
 
 pub(crate) fn replay_model_graph_with_temporal_selections(
     wire: fsl_replay::ReplayRequestWire,
+    package: &fsl_package::CheckedPackage,
     subject: &fsl_replay::ModelTraceSubject,
     selections: &[fsl_package::TemporalClockSelection],
     limits: fsl_replay::ReplayLimits,
 ) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
     let packages = packages_for_wire(&wire);
+    let provision = package_provision(package, selections);
     fsl_replay::replay_model_graph_with_temporal_selections(
-        wire, &packages, subject, selections, limits,
+        wire, &packages, subject, selections, &provision, limits,
     )
 }
 

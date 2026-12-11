@@ -49,6 +49,11 @@ mod native_join_failure;
 pub use native_join_failure::{DependencyJoinRefusal, NativeJoinFailure};
 
 #[cfg(feature = "std")]
+mod package_provision;
+#[cfg(feature = "std")]
+pub use package_provision::PackageProvision;
+
+#[cfg(feature = "std")]
 mod native_row;
 
 #[cfg(feature = "std")]

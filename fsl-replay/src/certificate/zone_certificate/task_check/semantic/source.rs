@@ -12,8 +12,9 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{
     ClockAtom, ClockCarry, ClockReset, CriticalityMode, EdgeKind, JobPhase, LiveJob, LocationInfo,
     Overflow, PlaceConstraint, Successors, TaskAutomatonRefusal, TaskControl, TaskEdge,
-    TaskLocation, TaskTransitionAction,
+    TaskLocation,
 };
+use fsl_foundation::task_transition::TaskTransitionAction;
 
 use super::guard;
 use super::kernel::{zero, TaskKernel};

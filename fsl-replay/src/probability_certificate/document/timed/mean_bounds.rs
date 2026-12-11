@@ -40,7 +40,10 @@ pub(super) fn check(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     if !claim.fairness().is_empty()
-        || !matches!(claim.scheduler(), filament_checked::model::probabilistic::ProbScheduler::Every)
+        || !matches!(
+            claim.scheduler(),
+            filament_checked::model::probabilistic::ProbScheduler::Every
+        )
         || document.optimization != ProbabilityObjective::Minimum
         || document.cyclic_dtmc
         || document.event.is_some()

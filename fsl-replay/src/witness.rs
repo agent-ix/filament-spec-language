@@ -469,7 +469,9 @@ pub enum ReplaySource {
     ModelTrace,
     /// A protocol analysis counterexample, re-walked against the checked
     /// graph (ADR-036 PA-20). It has no generic replay target.
-    ProtocolAnalysis(std::sync::Arc<crate::protocol_analysis::ProtocolAnalysisEvidence>),
+    ProtocolAnalysis(
+        std::sync::Arc<crate::proof_result::protocol_evidence::ProtocolAnalysisEvidence>,
+    ),
 }
 
 impl ReplaySource {
@@ -616,7 +618,8 @@ impl FamilyPayload for NoPayload {}
 
 // FR-116: the `ProtocolClause` family's own payload, a frame counterexample.
 mod frame;
-pub use frame::{ClaimedChange, FrameCounterexample, FrameOperation};
+pub use crate::target::FrameOperation;
+pub use frame::{ClaimedChange, FrameCounterexample};
 
 // FR-122: the state-clause family's own payload, a state-clause
 // counterexample.

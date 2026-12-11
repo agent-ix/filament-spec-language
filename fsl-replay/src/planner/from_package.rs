@@ -26,7 +26,7 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
     CheckedComposition, CheckedImplementationGuarantee, ClauseConstraint, ClauseRef,
     ComponentGuaranteeKey, CompositionRule, CompositionSlot, CompositionSlotKey,
-    Correspondence as SemCorrespondence, ExtentClass as SemExtent, GuaranteeSlot, ItemPlacement,
+    Correspondence as SemCorrespondence, ExtentClass, GuaranteeSlot, ItemPlacement,
     SlotBacking as SemBacking, SlotKey as SemSlotKey, SlotRole as SemRole, Supplies,
 };
 use ix_trace_rs::implements;
@@ -37,8 +37,8 @@ use super::declaration::{
 };
 use super::json::canonical_text;
 use super::key::{
-    ClaimKind, Correspondence, CorrespondenceRole, ExtentClass, FairnessKey, ItemKey, KeyWireError,
-    LocalKey, OperationRef, SlotKey,
+    ClaimKind, Correspondence, CorrespondenceRole, FairnessKey, ItemKey, KeyWireError, LocalKey,
+    OperationRef, SlotKey,
 };
 use super::mismatch::interface_mismatch;
 
@@ -315,10 +315,7 @@ fn item_key(key: &SemSlotKey, assumptions: &[u64]) -> Result<ItemKey, Declaratio
         fairness,
         stutter_closure: key.stutter_closure,
         correspondence,
-        extent: match key.extent {
-            SemExtent::Bounded => ExtentClass::Bounded,
-            SemExtent::Unbounded => ExtentClass::Unbounded,
-        },
+        extent: key.extent,
     })?)
 }
 

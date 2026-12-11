@@ -21,7 +21,9 @@ use fsl_replay::{
 use fsl_route::deadlock::ItemObligation;
 use ix_trace_rs::trace;
 
-use crate::timed_refinement::{obligation, refinement, replay, safety_request, the_refinement};
+use crate::timed_refinement::{
+    abstract_package_provision, obligation, refinement, replay, safety_request, the_refinement,
+};
 use crate::timed_world::{document, refining, renamed_package, wire_field, Refining, DENSE};
 
 type Certificate = ZoneCertificate<ItemObligation<&'static str>>;
@@ -94,11 +96,15 @@ fn request(world: &Refining) -> ZoneCertificateRequest<'_> {
     ZoneCertificateRequest {
         subject: fsl_replay::checked_subject(&(world.concrete_request()), Vec::new())
             .expect("the zone subject names its package"),
+        package_provision: Ok(Some(crate::timed_world::package_provision(
+            &world.package,
+            world.concrete_request().emit,
+        ))),
         model: "M",
         max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         item: CertifiedItem::Refinement {
             refinement: the_refinement(world),
-            abstract_package: &world.package,
+            abstract_package: Ok(abstract_package_provision(&world.package)),
             abstract_initial: &world.abstract_initials,
         },
     }

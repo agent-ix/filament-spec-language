@@ -921,6 +921,7 @@ mod tp4 {
             item: fsl_replay::CheckItem::Clause {
                 claim: world.temporal_claim(),
             },
+            package_provision: Ok(None),
             smt_encoding: Default::default(),
         }
     }
@@ -2395,6 +2396,7 @@ mod tp4 {
             item: fsl_replay::CheckItem::Clause {
                 claim: world.temporal_claim(),
             },
+            package_provision: Ok(None),
             smt_encoding: Default::default(),
         };
         let certificate = SmtProofCertificate::Inductive {
@@ -2480,6 +2482,7 @@ mod tp4 {
                 item: fsl_replay::CheckItem::Clause {
                     claim: self.world.temporal_claim(),
                 },
+                package_provision: Ok(None),
                 smt_encoding: Default::default(),
             }
         }
@@ -2792,6 +2795,7 @@ mod en1_closure_certificate {
             item: fsl_replay::CheckItem::Clause {
                 claim: world.temporal_claim(),
             },
+            package_provision: Ok(None),
             smt_encoding: Default::default(),
         }
     }

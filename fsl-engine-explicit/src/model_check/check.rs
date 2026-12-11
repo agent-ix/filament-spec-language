@@ -223,7 +223,8 @@ impl<'a> ModelCheckRequest<'a> {
     /// subject's package and the item by `claim`, its clause's claim
     /// occurrence, never this run's input or letters (FR-1051 "No producer
     /// objects"). `None` when the run's input names no package, or a clause
-    /// item comes without its `claim`.
+    /// item comes without its `claim`, or a source emission's dependency
+    /// closure cannot be provided.
     #[implements("FR-1051-AC-4")]
     pub fn certificate_request(
         &self,
@@ -253,6 +254,11 @@ impl<'a> ModelCheckRequest<'a> {
     {
         Some(fsl_replay::CertificateRequest {
             subject: fsl_engine_kernel::engine_kernel::subject::checked_model_subject(subject)?,
+            package_provision:
+                fsl_engine_kernel::model_check::protocol_certificate::package_provision_for_subject(
+                    subject,
+                    temporal_clock_selections,
+                ),
             temporal_clock_selections,
             item: Self::check_item(item, claim)?,
             smt_encoding,

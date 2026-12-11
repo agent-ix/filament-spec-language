@@ -14,8 +14,8 @@
 //! implementation.
 
 pub use filament_contract_model::CertificateMember;
-pub(crate) mod plan;
 pub(crate) mod fairness;
+pub(crate) mod plan;
 pub(crate) mod protocol_fairness;
 pub(crate) mod resources;
 pub(crate) mod settlement;
@@ -59,77 +59,7 @@ impl Serialize for QueryPart {
     }
 }
 
-/// FR-338 and FR-314's finite certificate rejection rule vocabulary.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum CertificateRule {
-    /// A hyper product member has an undefined letter or match.
-    UndefinedMember,
-    /// A hyper product member violates the checked form.
-    ViolatingMember,
-    /// A probability value fails its recomputed Bellman condition (FR-201).
-    InequalityFails,
-    /// The probability at the initial state misses the claim bound (FR-201).
-    ThresholdMissed,
-    /// An initial product state is missing.
-    InitialMissing,
-    /// A reached successor is missing.
-    SuccessorMissing,
-    /// A reached state is bad for the checked item.
-    BadState,
-    /// The components do not partition the reached closure.
-    NotPartition,
-    /// An edge goes to an earlier component.
-    BackwardEdge,
-    /// A component witness does not hold.
-    WitnessFails,
-    /// A carried query differs from the core's expected query.
-    QueryMismatch,
-    /// The certificate shape differs from the proof basis.
-    ShapeMismatch,
-    /// A checked proof step does not follow from its premises.
-    ProofStepInvalid,
-    /// The proof does not conclude a refutation.
-    NotRefutation,
-    /// A certificate's entries are unsorted, duplicated, out of range or of
-    /// the wrong domain (FR-163, FR-169), found before any recomputation.
-    Malformed,
-    /// A claim predicate is undefined or refused at a closure state
-    /// (FR-169).
-    PredicateUndefined,
-    /// A state that needs a rank has none (FR-169).
-    RankMissing,
-    /// A rank is not the distance it claims (FR-169).
-    RankBroken,
-    /// An edge of `H` does not go to a node earlier in the order (FR-169).
-    OrderBroken,
-    /// A node's path count is not the one its successors give (FR-169).
-    CountBroken,
-    /// A concrete initial state does not pass `check_initial` with the
-    /// position the simulation certificate lists for it (FR-149).
-    InitialMismatch,
-    /// A position's recomputed concrete successors are not the listed
-    /// edges' transitions, in canonical order (FR-149).
-    SuccessorsDiffer,
-    /// `check_step` does not pass a listed edge (FR-149).
-    StepFails,
-    /// A passing edge's post position or `Taken` differs from the listed
-    /// edge's (FR-149).
-    PostDiffers,
-    /// A liveness certificate's non-Zeno premise is absent, unexpected or
-    /// differs from the checker's recomputation (FR-245).
-    NonZenoMismatch,
-    /// A task-product certificate node the checker's recomputation does not
-    /// reach from `initials` (FSpec FR-418).
-    UnreachedNode,
-    /// A task-product certificate edge the checker's recomputation does not
-    /// produce (FSpec FR-418).
-    ExtraEdge,
-    /// A rule of a hybrid solver's certificate (FSpec FR-652 "Rule
-    /// names"), written with that spelling.
-    #[serde(untagged)]
-    Hybrid(crate::hybrid_replay::HybridCertificateRule),
-}
+pub use crate::proof_result::certificate_rule::CertificateRule;
 
 /// FR-338 and FR-314: where a certificate rejection occurred.
 ///

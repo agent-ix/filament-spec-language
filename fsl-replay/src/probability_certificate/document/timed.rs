@@ -525,8 +525,7 @@ pub(super) fn formula_keys_admitted(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityDocumentError> {
-    let mut admission =
-        ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+    let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
     fields_admitted(
         graph.states.keys(),
         values.iter().map(|row| &row.state),
@@ -547,8 +546,7 @@ pub(super) fn pending_keys_admitted<'a, 'b>(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityDocumentError> {
-    let mut admission =
-        ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+    let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
     fields_admitted(
         graph_keys,
         keys,

@@ -59,7 +59,7 @@ impl CheckMeter<'_> {
             .map_err(|stop| match stop {
                 BudgetStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
                 BudgetStop::Limit(_) | BudgetStop::Accounting(_) => {
-                    limit_reached(PlanLimit::CheckWork, bound)
+                    limit_reached(PlanLimit::MaxCheckWork, bound)
                 }
             })
     }
@@ -137,7 +137,7 @@ pub(crate) fn check<R: PlanRules>(
         super::distribution::key(
             system,
             std::slice::from_ref(&scenario),
-            limits.get(PlanLimit::StateKeyBytes),
+            limits.max_state_key_bytes,
         )
         .is_ok_and(|key| key == first.key.state)
     } else {
@@ -167,7 +167,7 @@ pub(crate) fn check<R: PlanRules>(
             let matches = super::distribution::key(
                 system,
                 &entry.scenarios,
-                limits.get(PlanLimit::StateKeyBytes),
+                limits.max_state_key_bytes,
             )
             .is_ok_and(|key| key == entry.key.state)
                 && entry
@@ -746,7 +746,7 @@ fn check_probabilistic_successors<R: PlanRules>(
             .map(|outcome| outcome.state.clone())
             .ok_or_else(|| PlanStopCause::LimitReached {
                 limit: "max_state_key_bytes",
-                value: limits.get(PlanLimit::StateKeyBytes),
+                value: limits.max_state_key_bytes,
                 setting: "plan_search.max_state_key_bytes".to_owned(),
             })?;
         let prefix = PlanView {
@@ -800,7 +800,7 @@ fn check_probabilistic_successors<R: PlanRules>(
             return Ok(false);
         };
         let state_key =
-            super::distribution::key(system, &scenarios, limits.get(PlanLimit::StateKeyBytes));
+            super::distribution::key(system, &scenarios, limits.max_state_key_bytes);
         let Ok(state_key) = state_key else {
             return Ok(false);
         };

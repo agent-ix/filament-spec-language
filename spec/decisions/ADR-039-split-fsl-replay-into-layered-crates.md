@@ -38,11 +38,11 @@ first:
 
 | Rank | Crate | Holds |
 | --- | --- | --- |
-| 0 | `fsl-replay-base` | The envelopes: result, witness, proof-result, request-independent limits and identity types, wire shapes, canonical atoms |
-| 1 | `fsl-replay-spine` | Compile and request admission, the spine stages, call sites, object environments |
+| 0 | `fsl-replay-base` | The envelopes: result, witness, proof-result, request-independent limits and identity types, wire shapes, canonical atoms; `target::FrameOperation` is owned here and re-exported by `witness` |
+| 1 | `fsl-replay-spine` | Compile and request admission, the spine stages, call sites, object environments and object-reference witness construction |
 | 2 | `fsl-replay-certificate-check` | The independent certificate checkers: `certificate`, `hybrid`, `hybrid_replay`, `probability_certificate*` |
 | 3 | `fsl-replay-engine` | The producers: `execute`, `model_check`, `refinement`, `composite`, `statistical`, `protocol_analysis`, `scalar` and the other analyses; the compile entries (`compile_entry`), which return the recompile's `ReplayRefusal` |
-| 4 | `fsl-replay-clause`, `fsl-replay-settle` | The clause runner, including frame and state-clause replay callers and state-clause outcome derivation; settlement of results. Equal rank, no reference between them (see the extraction plan) |
+| 4 | `fsl-replay-clause`, `fsl-replay-settle` | The clause runner, including frame and state-clause replay callers and state-clause outcome derivation; settlement of results, including the same-run plugin replay context (`call_replay_context`). Equal rank, no reference between them (see the extraction plan) |
 | 5 | `fsl-replay-outcome` | The outcome document reader and writer, which assembles documents from spine, engine, clause and settlement values |
 | 6 | `fsl-replay-planner` | The planner, which reads outcome documents |
 | top | `fsl-replay` | The facade: re-exports only |
@@ -179,19 +179,34 @@ reading settlement.
 | `result::wire::decode_state_value`, `result::wire::encode_state_value` | The state value codec moves to the base crate |
 | `witness::derivation::Derived`, `decisive_stop`, `decisive_package_stop`, `derive_separating_witness`, `derive_package_separating_witness` | `witness::derivation` calls `execute`, so it cannot move below the clause runner. The clause runner is ranked above settle when it is extracted (measured: sideways 0, upward unchanged) |
 
-**An upward reference the count does not show.** The guard counts the path a
-reference names, not the definition. `native_allocation_details`, which is base
-vocabulary, calls `crate::result::expression_location_json`, which
-`result::wire` (settle) defines. That function moves to the base crate. Every
-function that moves with the vocabulary is checked by reading its body.
+**The outcome split inside `fsl-replay`.** The base vocabulary is in
+`outcome::{counterexample, diagnostic, front_end_values, hint, label, locus,
+recording_header, schema, spine_stage, statistical_wire, unspelled,
+wire_values}`.
+`outcome::engine` and `outcome::accounting` are mapped to settle and the rest
+of `outcome` to the outcome document crate. `expression_location_json` is in
+the base module `result`, and `RecordingHeaderStorage::FIELDS` is written in
+`outcome::recording_header`. `move_load_buffering_diagnostics_to_outcome` is a
+free function beside the outcome document; its test in
+`model_check::settle` moves up when the crate is extracted. The category and
+diagnostics that `spine::filament_fences` and `spine::native_fences` report
+come from `spine::front_end_report`, which `OutcomeDocument` also calls.
 
-**Upward references left by the outcome split.**
-`TerminalRecord::move_load_buffering_diagnostics_to_outcome` becomes a free
-function in the outcome crate, and its tests move with it.
-`RecordingHeaderStorage::FIELDS` moves into `outcome::recording_header`. The
-category and diagnostics mapping that `spine::filament_fences` and
-`spine::native_fences` reach through `OutcomeDocument::from_check` becomes one
-spine function, which `from_check` also calls.
+**Engine crates that use the outcome document crate.** The guard scans only
+`fsl-replay/src`. Two uses in extracted engine crates, made today through the
+`fsl-replay` facade, are work that must be done before those crates depend on
+`fsl-replay-base` only (ADR-040): `fsl-engine-kernel`
+(`engine_kernel/refusal_document.rs`) builds an `OutcomeDocument`, and
+`fsl-engine-protocol` uses the recording output types
+(`ProtocolConformanceOutput`, `SharedRecordingOutput`, the `Conformance*`
+outputs, `RecordingResultCause`, `OutcomeReadError` and
+`read_recording_result_entry`). A third use, `fsl-engine-statistical` calling
+`statistical_verdict_wire`, is removed: the function is base vocabulary in
+`outcome::statistical_wire`.
+
+**A reference the count does not show.** The guard counts the path a reference
+names, not the definition, so every function that moves is checked by reading
+its body.
 
 **Methods and variants of `proof_result` types that hold higher types.**
 
@@ -212,7 +227,10 @@ spine function, which `from_check` also calls.
 | `TerminalRecord::{refuted_by_assignment, refuted_by_contract, refuted_by_finite_hyper, refuted_by_probability_witness, refuted_by_timed_chain}` | a reproduced refutation token, which is not widened (criterion 3) | Settle, written in `proof_result::settlement` |
 | `TerminalRecord::{of_hyper, of_hybrid}`, `HyperTerminalRetentionError` | `HyperRecord`, `HybridCounterexample` | Settle, written in `proof_result::settlement`. At extraction the methods of these three rows become extension traits that the facade re-exports, and the record constructor and members they use are widened to settle. The tests below that rank that call these methods (`of_hybrid` in the tests of `proof_result::retention`, `of_hyper` and `HyperTerminalRetentionError` in `proof_result::hyper_retention_tests`, `proved_by_exact_certificate` in `probability_certificate_tests`) move up with them or change |
 | `HybridTrace` and its state, jump and interval types; the FR-148 assumption evidence (`ProtocolAssumptionWitness` and its field types) | data of a solver outcome and of an `inconclusive` cause | Base (`proof_result::{hybrid_trace, assumption_witness}`). The trace reader, writer and admission stay written in `hybrid_replay::trace`; at extraction they become extension traits or free functions in the certificate crate |
-| `RecordedWarning`, `RecordedWarningView` | `StrongFairnessHint`, whose codec reads the spine's `FairnessRead` | Move down after `FairnessRead` does |
+| `RecordedWarning`, `RecordedWarningView` | `StrongFairnessHint`, whose codec reads the spine's `FairnessRead` | Move down after `FairnessRead` does, which takes its read types with it, among them `DeclarationKeyWire` of the native result wire and the `Drop` and `Debug` of `EffectiveIdRead` |
+| `PluginReplayContext`, `PluginReplayInvocation`, `PluginReplayRefusal` | built from checked units and an `execute` obligation | Stay in settle. `call_replay_context`, their one lower caller, is settle too, and `PackageId`, which `request` reads, is in `identity` (base). The base-ranked tests in `proof_result::plugin_tests` that build them move up with them |
+| `ProtocolAnalysisKey` with its bounds, premises, drafts and read refusals; `ProtocolAnalysisEvidence` with the projection counterexample; `ProtocolReplayResult` | data of a proof result, a witness envelope and a replay result | Base (`proof_result::{protocol_key, protocol_evidence}`). `ProtocolPremises::from_view` and `ProjectionCounterexample::to_wire` stay written in the engine rank; at extraction they become free functions or extension traits there, and the engine crate that calls `from_view` names that rank's form |
+| `CertificateRule` and the hybrid `Rule` | an `inconclusive` cause | Base (`proof_result::certificate_rule`). The decision tables `CertificateRule::listed_at` and `Rule::is_proof_rule`, which it calls, stay written in `certificate` and `hybrid_replay::certificate`. The base readers call `listed_at`, so the `CertificateLocus` move has to settle how they reach it |
 
 `CompileRefusal` and `CallRefusal` move down as classified, so the
 `OutcomeDiagnostic` constructors that take them stay inherent in base.

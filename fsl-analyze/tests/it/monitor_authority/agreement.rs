@@ -10,9 +10,10 @@ use filament_observation::authority::completeness::{
 };
 use filament_observation::authority::{partial, Limits};
 use filament_observation::Identity;
-use fsl_eval::temporal::{
-    ClockCover, Containment, ContradictedDimension, LedgerBinding, LedgerRefusal, ObservedPosition,
-    ProgressAssertion, ProgressClosure, ProgressCompleteness, ProgressLedger, ProgressValue,
+use fsl_eval::temporal::{ClockCover, Containment, LedgerRefusal, ProgressLedger};
+use fsl_foundation::progress::{
+    ContradictedDimension, LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure,
+    ProgressCompleteness, ProgressValue,
 };
 use ix_trace_rs::trace;
 

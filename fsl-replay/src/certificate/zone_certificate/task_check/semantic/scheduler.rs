@@ -9,8 +9,9 @@ use filament_checked::model::task::SchedulingPolicy;
 use filament_exact::Rational;
 use fsl_eval::simulation::model::{
     BoundedSubtraction, ClockAtom, ClockReset, EdgeKind, Guard, JobPhase, TaskAutomatonRefusal,
-    TaskControl, TaskEdge, TaskLocation, TaskTemplate, TaskTransitionAction,
+    TaskControl, TaskEdge, TaskLocation, TaskTemplate,
 };
+use fsl_foundation::task_transition::TaskTransitionAction;
 
 use super::guard;
 use super::kernel::{zero, TaskKernel};

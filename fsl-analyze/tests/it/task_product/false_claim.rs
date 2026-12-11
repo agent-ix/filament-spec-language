@@ -7,8 +7,9 @@ use fsl_analyze::zone_check::{
 };
 use fsl_eval::simulation::model::{
     TaskProductReplayRefusal, TaskProductSystem, TaskProductTrace, TaskProductTraceStep,
-    TaskProductTransition, TaskTransitionAction, TimedSystem,
+    TimedSystem,
 };
+use fsl_foundation::task_transition::{TaskProductTransition, TaskTransitionAction};
 use ix_trace_rs::trace;
 
 use super::world_with_task;
@@ -110,7 +111,7 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
         "an executable finite prefix is not a schedulability refutation"
     );
     native.prefix.push(fsl_replay::ModelStep {
-        transition: fsl_replay::TaskProductTransition::Task(Box::new(miss.clone().into())),
+        transition: TaskProductTransition::Task(Box::new(miss.clone().into())),
         post_state: native
             .prefix
             .last()

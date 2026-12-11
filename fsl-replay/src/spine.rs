@@ -57,7 +57,6 @@ use fsl_semantics::model::intake::{UnitIntakeCause, UnitIntakeRefusal};
 use fsl_semantics::model::refusal::MemberPath;
 use ix_trace_rs::implements;
 
-pub(crate) mod analysis_key;
 mod clocks;
 mod run_vocabulary;
 pub use run_vocabulary::{
@@ -66,6 +65,11 @@ pub use run_vocabulary::{
 };
 #[cfg(feature = "filament-extraction")]
 mod filament_fences;
+mod front_end_report;
+pub(crate) use front_end_report::{
+    cancelled_diagnostic, check_category_and_diagnostics, fault_diagnostic,
+    front_end_failure_report,
+};
 mod lifecycle;
 #[cfg(feature = "filament-extraction")]
 mod native_fences;
@@ -281,9 +285,7 @@ mod ledger_wire;
 pub use ledger_wire::{read_ledger, write_ledger};
 mod progress;
 pub use progress::{
-    ContradictedDimension, LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure,
-    ProgressCompleteness, ProgressContradiction, ProgressLedger, ProgressLedgerEntry,
-    ProgressLimitReached, ProgressLowerBoundary, ProgressValue,
+    ProgressLedger, ProgressLedgerEntry, ProgressLimitReached, ProgressLowerBoundary, ProgressValue,
 };
 mod native_failure;
 pub use native_failure::{IdentityEncodingRefusal, NativeConstructionFailure};

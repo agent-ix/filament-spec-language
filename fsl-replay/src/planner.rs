@@ -78,8 +78,8 @@ pub use from_package::{
 pub use item::{read_premise_item, PremiseItem};
 pub use json::{Cause, Fault};
 pub use key::{
-    ClaimKind, Correspondence, CorrespondenceRole, ExtentClass, FairnessKey, ItemKey, KeyWireError,
-    LocalKey, OperationRef, PremiseKey, SlotKey, TemporalItemKind, TemporalKey,
+    ClaimKind, Correspondence, CorrespondenceRole, FairnessKey, ItemKey, KeyWireError, LocalKey,
+    OperationRef, PremiseKey, SlotKey, TemporalItemKind, TemporalKey,
 };
 pub use mismatch::{
     interface_mismatch, interface_mismatch_over, InterfaceMismatch, MismatchClauseFairness,
@@ -92,9 +92,7 @@ pub use request::{
     ReadLimits, RecordSupplies, RequestRefusal, RequestSlot, SettlementRequest, SlotFill,
     DEFAULT_MAX_WORK, FORMAT,
 };
-pub use result_pair::{
-    PairFreshness, PlannerResultPair, PlannerResultPairError, PAIR_FORMAT,
-};
+pub use result_pair::{PairFreshness, PlannerResultPair, PlannerResultPairError, PAIR_FORMAT};
 pub use settle::{
     settle, Budget, Conclusion, ConclusionExtent, PlannerCause, PlannerResult, PlannerValue,
     SettleRefusal, SlotOutcome, SlotValue,

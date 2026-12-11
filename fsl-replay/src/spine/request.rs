@@ -22,11 +22,12 @@ use serde_json::value::RawValue;
 
 use super::{
     sample_position, ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSelection,
-    ClauseRunSource, DependencyInput, LateInputs, OperationName, OverObject, ProgressAssertion,
-    ProgressClosure, ProgressCompleteness, ProgressLedger, ProgressLowerBoundary, RunRelation,
+    ClauseRunSource, DependencyInput, LateInputs, OperationName, OverObject, ProgressLedger,
+    ProgressLowerBoundary, RunRelation,
     SpineLimits, TimedObservation, TimestampedCover, TimestampedMissingValuation,
     TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput,
 };
+use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
 
 /// A selected observation whose bytes and document identity were admitted by
 /// the command path. This decoder reads no filesystem or ambient state.

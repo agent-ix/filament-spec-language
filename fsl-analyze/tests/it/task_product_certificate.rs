@@ -15,6 +15,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
     TaskAutomaton, TaskProductSystem, TimedSystem, DEFAULT_MAX_CLOCKS,
 };
+use fsl_foundation::task_transition::TaskTransitionAction;
 use fsl_replay::{
     check_zone_certificate, CertEdge, CertNode, CertificateCheckLimits, CertificateLocus,
     CertificateMember, CertificateRule, CertifiedItem, DivergenceWitness, DivergentTarget,
@@ -516,6 +517,10 @@ pub(crate) fn accounted_verdict(
         ZoneCertificateRequest {
             subject: fsl_replay::checked_subject(&world.request(), Vec::new())
                 .expect("the zone subject names its package"),
+            package_provision: Ok(Some(crate::timed_world::package_provision(
+                &world.package,
+                world.request().emit,
+            ))),
             model: "M",
             max_clocks: DEFAULT_MAX_CLOCKS,
             item: CertifiedItem::Schedulability {
@@ -540,6 +545,10 @@ fn verdict_with(
         ZoneCertificateRequest {
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
+            package_provision: Ok(Some(crate::timed_world::package_provision(
+                &world.package,
+                world.request().emit,
+            ))),
             model: "M",
             max_clocks: DEFAULT_MAX_CLOCKS,
             item: CertifiedItem::Schedulability {
@@ -835,7 +844,7 @@ fn a_member_that_differs_from_its_recomputation_is_malformed() {
     );
 }
 
-fn template_edge(certificate: &Certificate, action: fsl_replay::TaskTransitionAction) -> usize {
+fn template_edge(certificate: &Certificate, action: TaskTransitionAction) -> usize {
     certificate
         .edges
         .iter()
@@ -856,7 +865,7 @@ fn a_forged_template_leaves_the_successor_missing() {
     let built = build(&world, "SFp");
     let dispatch = template_edge(
         &built.certificate,
-        fsl_replay::TaskTransitionAction::Dispatch,
+        TaskTransitionAction::Dispatch,
     );
     let from = built.certificate.edges[dispatch].from;
     // A forged priority.
@@ -888,7 +897,7 @@ fn an_out_of_range_activation_rank_leaves_the_successor_missing() {
     let built = build(&world, "SFp");
     let activate = template_edge(
         &built.certificate,
-        fsl_replay::TaskTransitionAction::Activate,
+        TaskTransitionAction::Activate,
     );
     let from = built.certificate.edges[activate].from;
     let result = edit(&world, "SFp", |c| {
@@ -974,7 +983,7 @@ fn one_interleaving_of_simultaneous_releases_cannot_be_removed() {
         .filter(|(_, edge)| {
             edge.task_transition
                 .as_ref()
-                .is_some_and(|t| t.action == fsl_replay::TaskTransitionAction::Activate)
+                .is_some_and(|t| t.action == TaskTransitionAction::Activate)
         })
         .map(|(index, _)| index)
         .collect();
@@ -1113,7 +1122,7 @@ fn an_edf_tie_dispatches_the_canonically_first_task() {
         .filter(|edge| {
             edge.task_transition
                 .as_ref()
-                .is_some_and(|t| t.action == fsl_replay::TaskTransitionAction::Dispatch)
+                .is_some_and(|t| t.action == TaskTransitionAction::Dispatch)
         })
         .collect();
     assert!(dispatches.iter().all(|edge| edge
@@ -1137,7 +1146,7 @@ fn an_edf_tie_dispatches_the_canonically_first_task() {
         .iter()
         .filter(|edge| edge.from == both)
         .filter_map(|edge| edge.task_transition.as_ref())
-        .filter(|t| t.action == fsl_replay::TaskTransitionAction::Dispatch)
+        .filter(|t| t.action == TaskTransitionAction::Dispatch)
         .map(|t| t.task.as_str())
         .collect();
     assert_eq!(at_tie, ["a"]);
@@ -1150,7 +1159,7 @@ fn an_edf_tie_dispatches_the_canonically_first_task() {
                 && edge
                     .task_transition
                     .as_ref()
-                    .is_some_and(|t| t.action == fsl_replay::TaskTransitionAction::Dispatch)
+                    .is_some_and(|t| t.action == TaskTransitionAction::Dispatch)
         })
         .expect("the tie dispatch");
     let reversed = edit_with_sufficient_work(&world, "EEdf", |c| {
@@ -1508,7 +1517,7 @@ pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) 
     let dispatch = ready_steps.edges.iter().find(|edge| matches!(
         &edge.kind,
         fsl_eval::simulation::model::EdgeKind::Scheduler(template)
-            if template.action == fsl_eval::simulation::model::TaskTransitionAction::Dispatch
+            if template.action == TaskTransitionAction::Dispatch
     )).expect("the ready job dispatches");
     let [job] = dispatch.target.control().jobs.as_slice() else {
         panic!("dispatch preserves the single job");
@@ -1521,13 +1530,13 @@ pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) 
     let miss = running_steps.edges.iter().find(|edge| matches!(
         &edge.kind,
         fsl_eval::simulation::model::EdgeKind::Scheduler(template)
-            if template.action == fsl_eval::simulation::model::TaskTransitionAction::DeadlineMiss
+            if template.action == TaskTransitionAction::DeadlineMiss
     )).expect("the running job can miss before completing");
     assert!(miss.target.control().missed);
     assert_eq!(dispatch.target.source_key(), location.source_key());
     assert_eq!(miss.target.source_key(), location.source_key());
     let template = fsl_replay::TaskTransitionTemplate {
-        action: fsl_replay::TaskTransitionAction::Activate,
+        action: TaskTransitionAction::Activate,
         task_set: activation.task_set.clone(),
         task: activation.task.clone(),
         job_rank: 0,
@@ -1559,9 +1568,9 @@ pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) 
         })
         .collect();
     let actions = [
-        fsl_replay::TaskTransitionAction::Activate,
-        fsl_replay::TaskTransitionAction::Dispatch,
-        fsl_replay::TaskTransitionAction::DeadlineMiss,
+        TaskTransitionAction::Activate,
+        TaskTransitionAction::Dispatch,
+        TaskTransitionAction::DeadlineMiss,
     ];
     let edges = actions
         .into_iter()
@@ -1774,7 +1783,7 @@ fn a_reachable_release_is_the_only_defect_of_a_no_release_closure() {
     // same node), so that no ordinary rule can reject the certificate.
     let donor = build(&solo(), "SFp").certificate;
     let mut template =
-        donor.edges[template_edge(&donor, fsl_replay::TaskTransitionAction::Activate)].clone();
+        donor.edges[template_edge(&donor, TaskTransitionAction::Activate)].clone();
     let release = template
         .task_transition
         .as_ref()
@@ -2049,7 +2058,7 @@ fn a_hand_written_certificate_for_one_periodic_task_is_accepted() {
             )
         })
         .collect();
-    use fsl_replay::TaskTransitionAction::{Activate, Complete, Dispatch};
+    use TaskTransitionAction::{Activate, Complete, Dispatch};
     assert_eq!(
         shape,
         [

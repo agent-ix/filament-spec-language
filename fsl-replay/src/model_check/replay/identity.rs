@@ -10,55 +10,22 @@
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
+use filament_contract_model::CheckedPackageV2;
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_package::{
-    read_import_view, resolve_clause_root, resolve_hyper_root, resolve_state_graph_root,
-    AdmittedPackages, AnalysisEmission, CheckedPackage, CheckedPackageV2, ClauseRootUnresolved,
-    EmissionGraph, EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection,
+use fsl_package::{checked_views, resolve_clause_root, BarePackage, CheckedPackage};
+use fsl_package_base::{
+    AnalysisEmission, EmissionGraph, EmissionIdentityKind, EmitRefusal, EmittedPackage,
+    PackageProvision, V2ReadLimits,
+};
+use fsl_package_read::{
+    resolve_hyper_root, resolve_state_graph_root, AdmittedPackages, ClauseRootUnresolved,
 };
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
-use crate::model_check::identity::ClauseRootRefusal;
-
-/// `package` emitted for analysis under `cancel`. A package linked from a
-/// prepared source owner refuses the bare emission, so it is emitted as an
-/// independent caller-owned operation under the replay's own limits and
-/// cancellation, as the provider emits it.
-#[implements("FR-621-AC-31")]
-pub(crate) fn emit_owned_for_analysis(
-    package: &CheckedPackage,
-    selections: &[TemporalClockSelection],
-    cancel: &Cancel,
-    emit: fsl_package_base::EmitLimits,
-) -> AnalysisEmission {
-    if !package.has_original_source_operation() {
-        return fsl_package::emit(
-            package,
-            &fsl_package::EmitRequest {
-                temporal_selections: Some(selections),
-                cancel: Some(cancel),
-                ..fsl_package::EmitRequest::new(emit)
-            }
-            .analysis(),
-        );
-    }
-    let mut owner = fsl_package::UseEmissionBudget::new(emit, cancel);
-    // Bind the result so the operation's borrow of `owner` ends before `owner` drops.
-    let emission = match package.source_emission_operation(&mut owner) {
-        Ok(mut operation) => operation.emit(
-            &fsl_package::EmitRequest {
-                temporal_selections: Some(selections),
-                ..fsl_package::EmitRequest::new(emit)
-            }
-            .analysis(),
-        ),
-        Err(refusal) => AnalysisEmission::Refused(refusal),
-    };
-    emission
-}
+use crate::model_check::identity::{ClauseRootRefusal, PackageProvisionBindingRefusal};
 
 /// The checked `claim` occurrence of the package-form `clause` in the
 /// admitted package of the package route, read from the package's own bytes:
@@ -70,7 +37,7 @@ pub(crate) fn emit_owned_for_analysis(
 /// [`ClauseRootRefusal::Undeclared`] when no single name row names the
 /// clause; as the I2 lookup when it does not find the clause's root.
 pub(crate) fn admitted_clause_occurrence(
-    package: &fsl_package::BarePackage<'_>,
+    package: &BarePackage<'_>,
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
 ) -> Result<OccurrenceKey, ClauseRootRefusal> {
     let package = package.package();
@@ -86,7 +53,7 @@ pub(crate) fn admitted_clause_occurrence(
     if rows.next().is_some() {
         return Err(undeclared());
     }
-    let key = fsl_package::checked_views::temporal_subject(package, &row.declaration)
+    let key = checked_views::temporal_subject(package, &row.declaration)
         .ok()
         .and_then(|view| view.declaration_key())
         .ok_or_else(undeclared)?;
@@ -112,25 +79,19 @@ pub(crate) fn admitted_clause_occurrence(
 #[implements("FR-621-AC-31")]
 pub(crate) fn confirms_state_graph(
     package: &CheckedPackage,
+    provision: &PackageProvision,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     claim: &CheckedStateGraphClaim,
     expected: &OccurrenceKey,
-    temporal_clock_selections: &[TemporalClockSelection],
     cancel: &Cancel,
-    emit: fsl_package_base::EmitLimits,
+    read_limits: V2ReadLimits,
 ) -> Result<bool, ClauseRootRefusal> {
     claim
         .occurrence()
         .ok_or_else(|| ClauseRootRefusal::Undeclared {
             name: claim.name().to_owned(),
         })?;
-    let read = read_back(
-        package,
-        domain_packages,
-        temporal_clock_selections,
-        cancel,
-        emit,
-    )?;
+    let read = read_back(package, domain_packages, cancel, read_limits, provision)?;
     match read.lookup(EmissionIdentityKind::StateGraph, expected)? {
         Lookup::Retained => Ok(true),
         Lookup::Admitted(admitted) => {
@@ -152,12 +113,12 @@ pub(crate) fn confirms_state_graph(
 #[implements("FR-621-AC-31")]
 pub(crate) fn confirms_hyper(
     package: &CheckedPackage,
+    provision: &PackageProvision,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     clause: &CheckedHyperClause,
     expected: &OccurrenceKey,
-    temporal_clock_selections: &[TemporalClockSelection],
     cancel: &Cancel,
-    emit: fsl_package_base::EmitLimits,
+    read_limits: V2ReadLimits,
 ) -> Result<bool, ClauseRootRefusal> {
     let undeclared = || ClauseRootRefusal::Undeclared {
         name: clause.name().to_owned(),
@@ -176,13 +137,7 @@ pub(crate) fn confirms_hyper(
     if hyper_clause_has_reference_literal(package.checker_record(), clause) {
         return Ok(assembled.occurrence() == Some(expected));
     }
-    let read = read_back(
-        package,
-        domain_packages,
-        temporal_clock_selections,
-        cancel,
-        emit,
-    )?;
+    let read = read_back(package, domain_packages, cancel, read_limits, provision)?;
     match read.lookup(EmissionIdentityKind::Hyper, expected)? {
         Lookup::Retained => Ok(true),
         Lookup::Admitted(admitted) => {
@@ -237,36 +192,44 @@ impl Read {
 fn read_back(
     package: &CheckedPackage,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
-    temporal_clock_selections: &[TemporalClockSelection],
     cancel: &Cancel,
-    emit: fsl_package_base::EmitLimits,
+    read_limits: V2ReadLimits,
+    provision: &PackageProvision,
 ) -> Result<Read, ClauseRootRefusal> {
-    let emission = match emit_owned_for_analysis(package, temporal_clock_selections, cancel, emit) {
+    if let Some(cause) = cancel.poll().then(|| cancel.cause()).flatten() {
+        return Err(ClauseRootRefusal::Cancelled(cause));
+    }
+    let emission = match &provision.emission {
         AnalysisEmission::Complete(emission) => emission,
-        AnalysisEmission::GraphOnly { graph, .. } => return Ok(Read::Retained(Box::new(graph))),
+        AnalysisEmission::GraphOnly { graph, .. } => {
+            return Ok(Read::Retained(Box::new(graph.clone())))
+        }
         AnalysisEmission::Refused(EmitRefusal::Cancelled { cause }) => {
-            return Err(ClauseRootRefusal::Cancelled(cause))
+            return Err(ClauseRootRefusal::Cancelled(cause.clone()))
         }
         AnalysisEmission::Refused(other) => {
             return Err(ClauseRootRefusal::Package(other.to_string()))
         }
     };
-    let library = LibraryName::new(emission.package().name())
+    let emitted = emission.package();
+    let artifact_identity =
+        bind_package_provision(package, emitted).map_err(ClauseRootRefusal::Provision)?;
+    let library = LibraryName::new(emitted.name())
         .map_err(|refusal| ClauseRootRefusal::Package(format!("{refusal:?}")))?;
     let mut admitted = AdmittedPackages::default();
-    read_import_view(
-        package,
-        &emission,
+    fsl_package_read::read_import_view(
+        emitted,
+        artifact_identity,
         library.clone(),
         domain_packages,
         &mut admitted,
         // The root lookup reads nodes and joins no native identity, so it asks
         // for no native storage; every other I2 bound is the caller's.
-        emit.read_limits().with_storage(0),
-        emit,
+        read_limits.with_storage(0),
+        &provision.closure,
     )
     .map_err(|refusal| match refusal {
-        ImportViewRefusal::Read { refusal, .. } => match *refusal {
+        fsl_package_read::ImportViewRefusal::Read { refusal, .. } => match *refusal {
             StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
                 ClauseRootRefusal::Limit(limit)
             }
@@ -275,6 +238,18 @@ fn read_back(
         other => ClauseRootRefusal::Package(format!("{other:?}")),
     })?;
     Ok(Read::Own(admitted, library))
+}
+
+/// Bind package bytes to the checker-owned package identity and source.
+#[implements("FR-1051-AC-4")]
+pub(crate) fn bind_package_provision(
+    package: &CheckedPackage,
+    emission: &EmittedPackage,
+) -> Result<fsl_foundation::source::provenance::RawSourceRef, PackageProvisionBindingRefusal> {
+    if emission.name() != package.checker_record().checked().package_name() {
+        return Err(PackageProvisionBindingRefusal::PackageName);
+    }
+    Ok(package.checker_record().source().clone())
 }
 
 fn node_has_reference_literal(

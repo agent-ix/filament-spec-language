@@ -13,7 +13,8 @@ use super::{
     Action, DecisionKind, DecisionOwner, Direction, Play, ProjectionCounterexample,
     ProjectionDecision, ProtocolAnalysisKey, RealizabilityCounterexample, StrategyAction,
 };
-use crate::result::{ProtocolWitnessWire, SeparatingWitnessRecord};
+use crate::result::SeparatingWitnessRecord;
+use crate::shared_wire::witness_record::ProtocolWitnessWire;
 use crate::shared_wire::{protocol_send_record_wire, protocol_transition_wire};
 use crate::CounterexampleWireError;
 

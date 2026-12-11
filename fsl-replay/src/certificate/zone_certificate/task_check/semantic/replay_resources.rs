@@ -4,8 +4,10 @@
 use filament_exact::{Rational, RationalArithmetic};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
-    ModelKeyError, ModelSimState, TaskProductTransition, TaskTransitionAction,
-    TaskTransitionIdentity, TimedSystem,
+    ModelKeyError, ModelSimState, TimedSystem,
+};
+use fsl_foundation::task_transition::{
+    TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
 use fsl_eval::simulation::StateKey;
 use ix_trace_rs::implements;
