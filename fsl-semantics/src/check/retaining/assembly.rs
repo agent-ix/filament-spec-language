@@ -152,7 +152,7 @@ pub(in crate::check) fn assemble(
         filament_checked::construct::graph_identity(),
         filament_checked::construct::CheckedGraphParts {
             package_name: environment.package_name,
-            scope: scope.evaluator_view(),
+            scope: scope.scope_view(),
             functions: published_functions,
             dispatch_tables: environment.dispatch_tables,
             occurrences: filament_checked::construct::occurrence_map(Vec::new()),

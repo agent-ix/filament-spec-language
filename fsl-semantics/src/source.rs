@@ -25,7 +25,6 @@ pub use crate::check::state_clause_named_reads;
 pub use crate::check::step_read::identity_declaration as step_identity_declaration;
 pub use crate::check::step_read::identity_of_key as step_identity_kind;
 pub use crate::check::step_read::identity_value_type as step_identity_value_type;
-pub use crate::check::AbstractionKey;
 pub use crate::check::{
     claim_domain_kinds, claim_requirements, claim_requirements_over, duration_window_model_nodes,
     duration_window_units, interval_key, model_time_binding, package_clause,

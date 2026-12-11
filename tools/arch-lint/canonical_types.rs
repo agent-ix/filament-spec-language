@@ -1919,7 +1919,7 @@ mod tests {
         renamed_namesake_is_reported_then_cleared(
             "LimitKind",
             "NormalizationLimitKind",
-            "fsl-semantics/src/model/accounting.rs",
+            "fsl-semantics-model/src/model/accounting.rs",
         );
     }
 
@@ -1929,7 +1929,7 @@ mod tests {
         renamed_namesake_is_reported_then_cleared(
             "ChargePoint",
             "NormalizationChargePoint",
-            "fsl-semantics/src/model/accounting.rs",
+            "fsl-semantics-model/src/model/accounting.rs",
         );
     }
 
@@ -1939,7 +1939,7 @@ mod tests {
         renamed_namesake_is_reported_then_cleared(
             "Incomplete",
             "NormalizationIncomplete",
-            "fsl-semantics/src/model/accounting.rs",
+            "fsl-semantics-model/src/model/accounting.rs",
         );
     }
 
@@ -1949,7 +1949,7 @@ mod tests {
         renamed_namesake_is_reported_then_cleared(
             "Meter",
             "NormalizationMeter",
-            "fsl-semantics/src/model/accounting.rs",
+            "fsl-semantics-model/src/model/accounting.rs",
         );
     }
 
@@ -2006,7 +2006,7 @@ mod tests {
             (
                 "Member",
                 "ClosedOrderMember",
-                "fsl-analyze/src/model_check/hyper/closed/reduction.rs",
+                "fsl-engine-explicit/src/model_check/hyper/closed/reduction.rs",
             ),
             (
                 "Member",

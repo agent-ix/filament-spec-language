@@ -931,7 +931,7 @@ normal = [
     "fsl-route",
     "fsl-semantics",
 ]
-dev = ["filament-canonical", "serde_json"]
+dev = ["filament-canonical"]
 build = []
 exact_normal = [
     "filament-checked",
@@ -966,12 +966,6 @@ normal = [
     "fsl-replay",
     "fsl-route",
     "fsl-semantics",
-    "ix-trace-rs",
-    "num-bigint",
-    "num-integer",
-    "num-traits",
-    "serde_json",
-    "thiserror",
 ]
 dev = [
     "filament-canonical",
@@ -986,8 +980,6 @@ dev = [
     "fsl-package",
     "fsl-replay",
     "fsl-semantics",
-    "base64",
-    "serde_json",
 ]
 build = []
 exact_normal = [
