@@ -98,8 +98,8 @@ mod task_check;
 
 pub use vocabulary::{
     AcceptanceSet, CertEdge, ComponentReason, Components, DivergenceWitness, DivergentTarget,
-    FairnessMember, NonZeno, ProductMark, SilentMove, StateGraphCertificateForm, StateGraphPart,
-    UNDEFINED_POSITION_STATE,
+    FairnessMember, NonZeno, ProductMark, RefinementPart, SilentMove, StateGraphCertificateForm,
+    StateGraphPart, UNDEFINED_POSITION_STATE,
 };
 
 use filament_exact::NodeKey;
@@ -209,24 +209,6 @@ pub struct ZoneCertificate<O> {
     /// FSpec FR-418's independently checked source-plus-task product
     /// closure, present only for a task-derived timed subject.
     pub task_product: Option<super::task_product::TaskProductCertificate>,
-}
-
-/// FR-244's refinement part: the reachability part is read over the
-/// refinement product, each node's `automaton_state` an index into
-/// `positions`, or `positions.len()` for a node of the locked region.
-///
-/// The concrete initial states' nodes are the certificate's own
-/// [`ZoneCertificate::initials`] (FSpec FR-418): the part lists no
-/// `initials` of its own.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RefinementPart {
-    /// FSpec FR-418 `refinement_node`: the refinement node's id.
-    pub refinement_node: NodeKey,
-    /// The product positions, FR-149's type.
-    pub positions: Vec<CertifiedPosition>,
-    /// What `check_step` took on each edge, one per entry of `edges` in
-    /// order; `None` for an edge into or inside the locked region.
-    pub taken: Vec<Option<Taken>>,
 }
 
 /// What FR-245 compares a refinement part's identity by.
