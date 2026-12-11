@@ -41,15 +41,15 @@ pub use failure::{
     Taken, Undetermined,
 };
 pub use history::{initial_history, step_history, HistoryValues};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use liveness::abstract_class_decisions;
 pub use liveness::{
     abstract_class_covers, abstract_class_is_enabled_in, abstract_class_is_taken_along,
     abstract_class_is_taken_by, abstract_classes, candidate_edge_target_ordinal,
     candidate_lasso_has_fair_run, candidate_lasso_has_fair_run_with_recurring_edge,
     candidate_stutter_target_ordinal, AbstractClass,
 };
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use liveness::abstract_class_decisions;
 pub use map::{
     map_state, EvalFailure, HiddenSlot, MappedState, MappingFailure, MappingUndetermined,
 };
