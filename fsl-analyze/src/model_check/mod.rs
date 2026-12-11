@@ -23,7 +23,7 @@ pub use fsl_engine_explicit::model_check::{
     RequestRefusal, RetainError, RetainedEdge, RetainedGraph, RetainedState,
     RetainedTransitionSystem, SettledStateGraphRun, SingleExistentialRequest, SingleExistentialRun,
     SpillStorageError, StateGraphItem, StateGraphPipelineRefusal, StateGraphRequest, StateGraphRun,
-    StateRebuildError, SubjectContext, TableForm,
+    StateRebuildError, SubjectContext, SubjectIdentity, TableForm,
 };
 pub(crate) use fsl_engine_explicit::model_check::{
     check_hyper_capturing_reductions, check_model_relation_input_with_accounting,
