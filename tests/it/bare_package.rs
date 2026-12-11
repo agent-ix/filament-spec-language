@@ -1086,7 +1086,7 @@ fn a_record_typed_capture_projects_with_the_source_identities() {
     let [clause] = clause_ids(&emitted).try_into().expect("one clause");
     let source = read
         .source()
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == "Due")
@@ -1176,13 +1176,12 @@ fn the_reader_refuses_the_packages_that_would_meet_the_defensive_reasons() {
 fn the_supplied_identity_rows_project_a_record_typed_capture_on_the_bare_route() {
     let built = record_capture();
     let read = built.read(&built.emission);
-    let rows = built
-        .emission
-        .identity_rows(
-            read.admitted(),
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("final identity rows");
+    let rows = fsl_package::identity_rows(
+        &built.emission,
+        read.admitted(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("final identity rows");
     let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
     let bare = BarePackage::new(read.admitted())
         .with_canonical_bytes(read.canonical_bytes())
@@ -1208,8 +1207,9 @@ fn the_supplied_identity_rows_project_a_record_typed_capture_on_the_bare_route()
         .captures()
         .map(|(name, ty)| (name.to_owned(), ty.clone()))
         .collect();
-    let graph = read.source().graph();
+    let graph = read.source();
     let source = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == "Due")
@@ -1603,7 +1603,7 @@ fn the_replay_binding_names_the_package_the_source_emits() {
 fn record_rows(
     read: &fsl_package::AdmittedPackageRead<'_>,
 ) -> (ReadIdentityRows, filament_contract_model::NativeJoinCharge) {
-    let graph = read.source().graph();
+    let graph = read.source();
     let rows = ReadIdentityRows::of_rows(
         read.admitted(),
         graph.selected_rows().declarations().to_vec(),
@@ -1756,7 +1756,7 @@ fn witness_defects_stay_deferred_and_a_denial_is_not_an_unknown_witness() {
     use fsl_package::{BareSelectionFailure, IdentityWitnessRefusal};
     let built = record_capture();
     let read = built.read(&built.emission);
-    let graph = read.source().graph();
+    let graph = read.source();
 
     // Unknown: the declaration rows written twice, which IR refuses as
     // competing claims on one declaration.
@@ -2051,15 +2051,13 @@ fn the_writer_refuses_native_join_limits_that_cannot_pay_for_the_identity_join()
     let materialize_dependencies = |budget: &mut filament_contract_model::NativeJoinBudget| {
         let mut files = Vec::new();
         for (index, (_, emission, package)) in dependencies.iter().enumerate() {
-            let identities = emission
-                .identity_rows(package, budget)
+            let identities = fsl_package::identity_rows(&emission, package, budget)
                 .expect("the allowance pays for dependency identities");
             files.push((
                 format!("dependencies/{index}/identities.json"),
                 identities.to_bytes(package).expect("dependency identities"),
             ));
-            let equality = emission
-                .equality_witness(package, budget)
+            let equality = fsl_package::equality_witness(&emission, package, budget)
                 .expect("the allowance pays for dependency equality");
             files.push((
                 format!("dependencies/{index}/equality.json"),
@@ -2071,9 +2069,7 @@ fn the_writer_refuses_native_join_limits_that_cannot_pay_for_the_identity_join()
     let mut measure = filament_contract_model::NativeJoinBudget::new(1 << 30, 1 << 30);
     let dependency_files = materialize_dependencies(&mut measure);
     let dependency_need = measure.consumed();
-    let identities = built
-        .emission
-        .identity_rows(read.admitted(), &mut measure)
+    let identities = fsl_package::identity_rows(&built.emission, read.admitted(), &mut measure)
         .expect("measure the same final emission join the writer performs");
     let need = measure.consumed();
     assert!(need.work > dependency_need.work && need.storage > dependency_need.storage);
@@ -2089,10 +2085,9 @@ fn the_writer_refuses_native_join_limits_that_cannot_pay_for_the_identity_join()
     ] {
         let mut oracle = limits.budget();
         let _ = materialize_dependencies(&mut oracle);
-        let IdentityFileRefusal::Rows(expected) = built
-            .emission
-            .identity_rows(read.admitted(), &mut oracle)
-            .expect_err("one-short root-identity allowance refuses its final copy")
+        let IdentityFileRefusal::Rows(expected) =
+            fsl_package::identity_rows(&built.emission, read.admitted(), &mut oracle)
+                .expect_err("one-short root-identity allowance refuses its final copy")
         else {
             panic!("the root-identity denial retains its compact row cause");
         };
@@ -2154,9 +2149,7 @@ fn the_writer_refuses_native_join_limits_that_cannot_pay_for_the_identity_join()
     }
     // The complete writer continues from identities into equality on this
     // same ledger, including when no equality applications were emitted.
-    let equality = built
-        .emission
-        .equality_witness(read.admitted(), &mut measure)
+    let equality = fsl_package::equality_witness(&built.emission, read.admitted(), &mut measure)
         .expect("measure the writer's equality materialization after identities");
     let complete_need = measure.consumed();
     assert!(complete_need.work > need.work);
@@ -2177,13 +2170,9 @@ fn the_writer_refuses_native_join_limits_that_cannot_pay_for_the_identity_join()
     ] {
         let mut oracle = filament_contract_model::NativeJoinBudget::new(work, storage);
         let _ = materialize_dependencies(&mut oracle);
-        built
-            .emission
-            .identity_rows(read.admitted(), &mut oracle)
+        fsl_package::identity_rows(&built.emission, read.admitted(), &mut oracle)
             .expect("the complete-writer boundary still pays for identities");
-        let expected = built
-            .emission
-            .equality_witness(read.admitted(), &mut oracle)
+        let expected = fsl_package::equality_witness(&built.emission, read.admitted(), &mut oracle)
             .expect_err("one-short complete allowance refuses during equality");
         assert_eq!(expected.code(), code);
         assert_eq!(expected.denied(), oracle.first_unpaid());

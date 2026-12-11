@@ -80,7 +80,8 @@ impl Cells {
 
 /// The reference of the cell `name`.
 fn cell(system: &ProtocolSystem<'_, Sc>, name: &str) -> ObjectReference {
-    let ValueType::Reference(cell) = &system.protocol().slots().scopes().binders()[0].value_type() else {
+    let ValueType::Reference(cell) = &system.protocol().slots().scopes().binders()[0].value_type()
+    else {
         panic!("`k` is a cell");
     };
     system
@@ -187,7 +188,7 @@ fn bounded(
     over: &str,
     state: &ProtocolState<Sc>,
 ) -> ClaimReads {
-    let clause = &unit.checked.graph().temporal_clauses()[0];
+    let clause = &unit.checked.checked().temporal_clauses()[0];
     let atoms = translate(
         clause.clause(),
         1 << 20,

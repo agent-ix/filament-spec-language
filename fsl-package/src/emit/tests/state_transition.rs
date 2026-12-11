@@ -173,7 +173,7 @@ fn compile(clauses: &str) -> Compiled {
 fn compile_with(clauses: &str, protocol: bool) -> Compiled {
     let (package, _) = check(clauses, protocol);
     let emission = emit_checked(&package).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
@@ -753,7 +753,7 @@ fn a_fault_on_the_transition_or_a_derived_node_refuses_the_compile() {
         let refusal = crate::emit(
             &package,
             &crate::EmitRequest::new(crate::EmitLimits::fixture())
-                .regions(&|location| package.graph().region(location))
+                .regions(&|location| package.checker_record().region(location))
                 .fault(&|at| {
                     (*at == id).then(|| EmitRefusal::Encoding {
                         reason: reason.clone(),

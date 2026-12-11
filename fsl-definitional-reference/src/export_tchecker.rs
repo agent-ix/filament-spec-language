@@ -23,7 +23,7 @@ use filament_checked::node::NodeKind;
 use filament_exact::Value;
 use filament_semantic_value::temporal::StateClauseKind;
 
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::interpreter::{
@@ -134,7 +134,7 @@ struct Operation<'graph> {
 }
 
 fn operation<'graph>(
-    graph: &'graph CheckedGraph,
+    graph: &'graph SourceCheckedGraph,
     model: &'graph CheckedTimedModel,
     object: &ReferenceObject,
     operation: &'graph ReferenceOperation,
@@ -144,6 +144,7 @@ fn operation<'graph>(
         return Err(refuse("operation receiver is not the object of the model"));
     }
     let clauses: Vec<_> = graph
+        .checked()
         .state_clauses()
         .iter()
         .filter(|clause| {
@@ -226,7 +227,7 @@ fn operation<'graph>(
 /// Whether the claim's target holds at `state`: for a safety claim, the state
 /// violates it.
 fn is_target(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     claim: ReferenceTimedClaim<'_>,
     instance: &Value,
     state: &ReferenceFiniteState,
@@ -270,7 +271,7 @@ fn is_target(
 
 /// The invariant constraints that apply at the data valuation `state`.
 fn invariants(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     model: &CheckedTimedModel,
     receiver: &Value,
     state: &ReferenceFiniteState,
@@ -306,20 +307,20 @@ fn invariants(
 /// `over` parameter.
 #[implements("FR-1051-AC-29")]
 pub fn export_tchecker(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     claim: ReferenceTimedClaim<'_>,
     object: &ReferenceObject,
     operations: &[ReferenceOperation],
     initial: &ReferenceFiniteState,
     instance: &Value,
 ) -> Result<ReferenceTcheckerExport, ReferenceRefusal> {
-    if !graph.task_sets().task_sets().is_empty() {
+    if !graph.checked().task_sets().task_sets().is_empty() {
         return Err(refuse("task set"));
     }
     if !graph.hybrid_models().is_empty() {
         return Err(refuse("hybrid model"));
     }
-    let [model] = graph.timed_models() else {
+    let [model] = graph.checked().timed_models() else {
         return Err(refuse("other than one timed model"));
     };
     if !model.urgency().is_empty() {

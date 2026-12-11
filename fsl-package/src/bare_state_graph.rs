@@ -3,21 +3,20 @@
 //! node read from its admitted package bytes and its `claim_names` row
 //! (FSpec FR-475, FR-322), never from source.
 
+use filament_checked::model::state_graph::PredicateRole;
 use filament_contract_model::{
     CheckedLiteralValue, CheckedOccurrenceRole, CheckedSemanticNodeV2, LiteralKind,
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::{
-    PackageStateGraphForm, PackageStateGraphKind, PackageStatePredicate, PredicateRole,
-};
+use fsl_semantics::check::{PackageStateGraphForm, PackageStateGraphKind, PackageStatePredicate};
 
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
 use crate::bare_term::{fault, walk_failure, BareClauseRefusal};
-use crate::read::{resolve_state_graph_root, wire_graph, StateGraphKind, StateGraphRoot};
 use crate::protocol_selection::SlotSelectionFailure;
 use crate::protocol_view::{group_member, text};
+use crate::read::{resolve_state_graph_root, wire_graph, StateGraphKind, StateGraphRoot};
 use crate::reader_protocol_projection::{BareWalker, ReaderProtocolProjection, UnsupportedView};
 
 /// One state-graph predicate read for evaluation: its parameters in order,

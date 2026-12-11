@@ -15,7 +15,7 @@ use filament_semantic_value::enumeration::EnumMemberIndex;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::{BareWorld, ReaderProtocolProjection};
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 /// The read operations required by the single checker-owned interpreter.
@@ -31,8 +31,13 @@ pub(super) trait Cursor<'a>: Copy + 'a {
     fn runtime_position(self) -> Option<usize> {
         None
     }
-    fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<(Self, usize)>;
-    fn callee_name(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<&'a str>;
+    fn callee(
+        self,
+        graph: Option<&'a SourceCheckedGraph>,
+        function: usize,
+    ) -> Option<(Self, usize)>;
+    fn callee_name(self, graph: Option<&'a SourceCheckedGraph>, function: usize)
+        -> Option<&'a str>;
     fn children_iter(self) -> Children<'a, Self> {
         Children {
             parent: self,
@@ -75,12 +80,26 @@ impl<'a> Cursor<'a> for CheckedNode<'a> {
     fn location(self) -> Option<&'a ExpressionLocation> {
         Some(self.location())
     }
-    fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<(Self, usize)> {
-        let function = graph?.function_state(function)?;
+    fn callee(
+        self,
+        graph: Option<&'a SourceCheckedGraph>,
+        function: usize,
+    ) -> Option<(Self, usize)> {
+        let function = graph?.checked().functions().function_state(function)?;
         Some((function.body(), function.slots()))
     }
-    fn callee_name(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<&'a str> {
-        Some(graph?.function_state(function)?.name())
+    fn callee_name(
+        self,
+        graph: Option<&'a SourceCheckedGraph>,
+        function: usize,
+    ) -> Option<&'a str> {
+        Some(
+            graph?
+                .checked()
+                .functions()
+                .function_state(function)?
+                .name(),
+        )
     }
 }
 
@@ -125,11 +144,19 @@ impl<'a> Cursor<'a> for BareCursor<'a> {
     fn runtime_position(self) -> Option<usize> {
         self.projection.runtime_position(self.index)
     }
-    fn callee(self, _graph: Option<&'a CheckedGraph>, function: usize) -> Option<(Self, usize)> {
+    fn callee(
+        self,
+        _graph: Option<&'a SourceCheckedGraph>,
+        function: usize,
+    ) -> Option<(Self, usize)> {
         let function = self.projection.function(function)?;
         Some((self.at(function.body), function.slots))
     }
-    fn callee_name(self, _graph: Option<&'a CheckedGraph>, function: usize) -> Option<&'a str> {
+    fn callee_name(
+        self,
+        _graph: Option<&'a SourceCheckedGraph>,
+        function: usize,
+    ) -> Option<&'a str> {
         Some(self.projection.function(function)?.name)
     }
 }
@@ -137,14 +164,14 @@ impl<'a> Cursor<'a> for BareCursor<'a> {
 /// Borrowed declaration storage selected by the authenticated route.
 #[derive(Clone, Copy)]
 pub(super) enum World<'a> {
-    Source(&'a CheckedGraph),
+    Source(&'a SourceCheckedGraph),
     Bare(&'a BareWorld),
 }
 impl<'a> World<'a> {
     #[implements("FR-359-AC-1", "FR-359-AC-2")]
     pub(super) fn record_slot(self, declaration: &NodeKey, field: &RecordField) -> Option<usize> {
         match self {
-            Self::Source(graph) => graph.evaluator_scope().record_slot(declaration, field),
+            Self::Source(graph) => graph.checked().scope().record_slot(declaration, field),
             Self::Bare(world) => {
                 let CompositeShape::Record(fields) =
                     world.types().composite(declaration.clone())?.shape()
@@ -160,23 +187,23 @@ impl<'a> World<'a> {
 
     pub(super) fn types(self) -> &'a TypeEnvironment {
         match self {
-            Self::Source(graph) => graph.evaluator_scope().types(),
+            Self::Source(graph) => graph.checked().scope().types(),
             Self::Bare(world) => world.types(),
         }
     }
     pub(super) fn has_ieee_profile(self) -> bool {
         match self {
-            Self::Source(graph) => graph.evaluator_scope().has_ieee_profile(),
+            Self::Source(graph) => graph.checked().scope().has_ieee_profile(),
             Self::Bare(world) => world.has_ieee_profile(),
         }
     }
     pub(super) fn enum_member_index(self) -> &'a EnumMemberIndex {
         match self {
-            Self::Source(graph) => graph.evaluator_scope().enum_member_index(),
+            Self::Source(graph) => graph.checked().scope().enum_member_index(),
             Self::Bare(world) => world.enum_members(),
         }
     }
-    pub(super) fn graph(self) -> Option<&'a CheckedGraph> {
+    pub(super) fn graph(self) -> Option<&'a SourceCheckedGraph> {
         match self {
             Self::Source(graph) => Some(graph),
             Self::Bare(_) => None,
@@ -184,16 +211,17 @@ impl<'a> World<'a> {
     }
     pub(super) fn dispatch_operations(self) -> &'a [DispatchOperation] {
         match self {
-            Self::Source(graph) => graph.evaluator_scope().dispatch_operations(),
+            Self::Source(graph) => graph.checked().scope().dispatch_operations(),
             Self::Bare(_) => &[],
         }
     }
     pub(super) fn object_type_node(self, id: EffectiveId) -> Option<String> {
         self.graph()?
-            .object_type_key(id)
+            .checked()
+            .object_type_key(&id)
             .map(|key| key.node.clone())
     }
-    pub(super) fn imported(self, callee: &NodeKey) -> Option<&'a CheckedGraph> {
+    pub(super) fn imported(self, callee: &NodeKey) -> Option<&'a SourceCheckedGraph> {
         self.graph()?.scope().imported_graph(callee)
     }
 }

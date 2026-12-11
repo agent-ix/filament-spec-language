@@ -164,7 +164,7 @@ impl PopulationEnumerator<DeclarationKey> for Rows {
 #[test]
 fn a_selection_on_a_navigation_is_located_at_the_referenced_object() {
     let package = orders_package();
-    let types = package.graph().scope().types();
+    let types = package.checked().scope().types();
     let id = |name: &str| -> EffectiveId {
         types
             .object_types()
@@ -241,7 +241,7 @@ fn a_selection_on_a_navigation_is_located_at_the_referenced_object() {
     let observations = AdmittedObservations {
         usage: Default::default(),
         clause: package
-            .graph()
+            .checked()
             .state_clause("TankLevel")
             .expect("the clause is declared")
             .identity()

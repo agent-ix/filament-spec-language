@@ -13,7 +13,7 @@
 //! An expression the checker refuses is discarded, and each family must still
 //! be sampled often enough to mean something.
 
-use fsl_semantics::ExpressionRecord;
+use filament_checked::model::expression::ExpressionRecord;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};

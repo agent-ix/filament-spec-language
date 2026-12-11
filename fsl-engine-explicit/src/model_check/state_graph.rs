@@ -33,6 +33,7 @@ use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::state_graph::PredicateRole;
 use filament_exact::{Cancel, ObjectReference, ValueType};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::selection::DefinitionRef;
@@ -118,7 +119,7 @@ pub struct StateGraphRequest<'a> {
     pub subject: ModelSubject<'a>,
     /// Explicit clock configuration for every configured temporal clause in
     /// the checked package, keyed by exact source and declaration locus.
-    pub temporal_clock_selections: Vec<fsl_package::TemporalClockSelection>,
+    pub temporal_clock_selections: Vec<fsl_package_base::TemporalClockSelection>,
     /// The subject's state-graph items.
     pub items: Vec<StateGraphItem<'a>>,
     /// State-space reductions selected by the request (FR-159, ADR-022 GR-1).
@@ -664,6 +665,14 @@ pub fn check_state_graph(
     check_state_graph_with_accounting(request, output_owner, cancel, None)
 }
 
+/// Whether the item's claim is a `possible` claim.
+fn is_possible(item: &StateGraphItem<'_>) -> bool {
+    matches!(
+        item.claim.form().view(),
+        StateGraphFormView::Possible { .. }
+    )
+}
+
 #[implements("FR-126-AC-26", "FR-169-AC-8", "FR-621-AC-37")]
 fn check_state_graph_with_accounting(
     request: StateGraphRequest<'_>,
@@ -701,12 +710,7 @@ fn check_state_graph_with_accounting(
         for (limit, value) in request.limits.used() {
             record.set_limit(limit.as_str(), value)?;
         }
-        if request.items.iter().any(|item| {
-            matches!(
-                item.claim.form().view(),
-                StateGraphFormView::Possible { .. }
-            )
-        }) {
+        if request.items.iter().any(is_possible) {
             record.set_sampling(seed, Some(request.limits.witness_samples))?;
             record.set_limit(
                 ModelCheckLimit::MaxWalkSteps.as_str(),
@@ -796,12 +800,7 @@ fn check_state_graph_with_accounting(
     let possible: Vec<&InstanceView<'_>> = views
         .iter()
         .zip(&request.items)
-        .filter(|(_, item)| {
-            matches!(
-                item.claim.form().view(),
-                StateGraphFormView::Possible { .. }
-            )
-        })
+        .filter(|(_, item)| is_possible(item))
         .flat_map(|(item, _)| item.iter())
         .collect();
     let check_closure = !declared_symmetry.is_trivial();

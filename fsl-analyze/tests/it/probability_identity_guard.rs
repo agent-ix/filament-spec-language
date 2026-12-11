@@ -22,7 +22,7 @@ fn check_as(item: &ObligationIdentity) -> Result<(), ProbabilityDocumentError> {
     let subject = world.checker();
     subject
         .check_document(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             item,
             &bytes,
             limits(),

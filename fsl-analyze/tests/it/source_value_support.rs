@@ -7,7 +7,7 @@ use fsl_package::CheckedPackage;
 /// The value of `case` of the source `enum Color` that `package` declares.
 pub(crate) fn source_color(package: &CheckedPackage, case: &str) -> Value {
     let shape = package
-        .graph()
+        .checker_record()
         .scope()
         .enums()
         .iter()

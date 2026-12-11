@@ -89,7 +89,7 @@ fn finite_body_calls_the_actual_checked_helper_once_without_a_root_call_charge()
     );
     let package = checked.package();
     let expression = package
-        .graph()
+        .checker_record()
         .finite_hyper_expression("Det")
         .expect("actual checked body");
     let original_limits = expression.effective_limits();
@@ -119,7 +119,7 @@ fn finite_body_recursion_uses_the_same_cumulative_meter_for_the_next_position() 
     );
     let package = checked.package();
     let expression = package
-        .graph()
+        .checker_record()
         .finite_hyper_expression("Det")
         .expect("actual recursive body");
     let objects = ObjectEnvironment::default();
@@ -174,7 +174,7 @@ fn finite_body_cancellation_keeps_the_original_cause_and_charges_nothing() {
     let checked = checked("", "false");
     let package = checked.package();
     let expression = package
-        .graph()
+        .checker_record()
         .finite_hyper_expression("Det")
         .expect("actual literal body");
     let cancel = Cancel::new();
@@ -202,7 +202,7 @@ fn finite_body_foreign_graph_refuses_before_any_charge() {
     let second = checked("", "false");
     let expression = first
         .package()
-        .graph()
+        .checker_record()
         .finite_hyper_expression("Det")
         .expect("actual literal body");
     let cancel = Cancel::new();

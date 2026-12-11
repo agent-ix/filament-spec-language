@@ -300,7 +300,7 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     assert_eq!(
-        base.package.graph().temporal_clauses()[0].clause().name(),
+        base.package.checked().temporal_clauses()[0].clause().name(),
         "NoLateReply"
     );
     let system = refused.system();
@@ -316,7 +316,7 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
         .expect("the initial state expands");
     assert!(expansion.undefined.is_some(), "one guard is undefined");
     assert!(expansion.refused.is_some(), "another guard is refused");
-    let clause_node = &refused.package.graph().temporal_clauses()[0];
+    let clause_node = &refused.package.checked().temporal_clauses()[0];
     let check = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
             subject: fsl_replay::checked_subject(&(refused.request()), Vec::new())
@@ -783,7 +783,7 @@ pub(crate) fn retarget(mut certificate: Certificate, world: &World) -> Certifica
     certificate.obligation = ItemObligation {
         subject: SUBJECT,
         kind: ObligationKind::Authored(fsl_replay::node_occurrence(
-            &world.package.graph().temporal_clauses()[0],
+            &world.package.checked().temporal_clauses()[0],
         )),
         reductions: fsl_route::reductions::ObligationReductions::default(),
     };
@@ -1183,7 +1183,7 @@ fn an_identity_mismatch_names_both_identities() {
         refusal,
         ZoneCertificateRefusal::IdentityMismatch {
             certificate: Box::new(ItemIdentity::Clause(fsl_replay::node_occurrence(
-                &world.package.graph().temporal_clauses()[0],
+                &world.package.checked().temporal_clauses()[0],
             ))),
             recompiled: Box::new(ItemIdentity::DeadlockFreedom),
         }

@@ -18,7 +18,7 @@ fn with_id<'w>(wire: &'w Value, id: &Value) -> &'w Value {
 fn nested_option_element(source: &str) -> Value {
     let (_, package) = package_from_text(source);
     let emission = emit_checked(&package).expect("the package emits");
-    assert_eq!(emission.omitted, [], "nothing is omitted");
+    assert_eq!(emission.omitted(), [], "nothing is omitted");
     let Read::Verified { .. } = read_back(&emission) else {
         panic!("the pinned IR reader admits the emitted package");
     };

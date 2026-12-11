@@ -34,7 +34,7 @@ pub(crate) fn replay_with_hints(
     derived: bool,
     exploration: &ExplorationLimits,
 ) -> Result<(ModelTraceSettlement, Vec<StrongFairnessHint>), ReplayRefusal> {
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let request = world.request();
     let subject =
         fsl_replay::checked_subject(&request, Vec::new()).expect("the native timed subject");
@@ -111,7 +111,7 @@ pub(crate) fn payload(
     lasso: Option<Lasso>,
 ) -> TemporalCounterexample {
     let system = world.system();
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let instance = system
         .instances(&node.clause().over().1)
         .expect("instances")

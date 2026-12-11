@@ -32,7 +32,7 @@ fn verdict(
     start: &[(&str, i64)],
     name: &str,
 ) -> bool {
-    let graph = world.package.graph();
+    let graph = world.package.checker_record();
     let reference = Value::Reference(world.reference(key));
     let objects = [ReferenceObject {
         id: key.to_owned(),
@@ -164,7 +164,7 @@ fn reference_evaluates_disjunction_and_implication_in_claim_predicates() {
 }
 
 /// The checked graph of `unit` over the domain package `document`.
-fn checked(unit: &str, document: &[u8]) -> fsl_semantics::CheckedGraph {
+fn checked(unit: &str, document: &[u8]) -> fsl_semantics::check::SourceCheckedGraph {
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("reference-model", "frames"),
@@ -215,10 +215,13 @@ fn framed_coin() -> crate::prob_world::Model {
 /// The post-states the reference accepts for `set` on the coin `c` from the
 /// all-zero state, over the bits `c.v`, `d.v` and `c.w`.
 fn framed_successors(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
 ) -> Result<Vec<String>, fsl_definitional_reference::ReferenceRefusal> {
     use filament_exact::{NodeKey, ObjectId, ObjectReference, PathSegment, UniverseId};
-    let clause = graph.state_clause("Any").expect("the postcondition");
+    let clause = graph
+        .checked()
+        .state_clause("Any")
+        .expect("the postcondition");
     let receiver = Value::Reference(ObjectReference::new(
         UniverseId::new(
             NodeKey::new("test/tossed", vec![PathSegment::Text("Coin".to_owned())], 0)

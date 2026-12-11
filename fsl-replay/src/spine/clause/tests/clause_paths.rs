@@ -338,7 +338,7 @@ fn sum_out_of_domain_report() -> ClauseRunReport {
             frame_depth: 0,
             peak_live_occurrences: 0,
         },
-        compiled.package.graph(),
+        compiled.package.checker_record(),
         std::slice::from_ref(&compiled.source),
     )
     .expect("a typed undefined outcome maps to a clause outcome");

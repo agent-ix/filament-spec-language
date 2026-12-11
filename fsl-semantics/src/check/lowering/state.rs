@@ -26,7 +26,7 @@ use crate::check::claims::BinderSite;
 use crate::check::family::OccurrenceRole;
 use crate::check::node_key::{
     BindingValue, BodyTerm, FrameDeletesScoped, FrameField, FrameModifies, FrameScope, GroupTerm,
-    LeafTerm, MemberTerm, NodeRef, NodeTag, Operation, Operator,
+    LeafTerm, MemberTerm, NodeRef, NodeTag, Operation,
 };
 use crate::check::refusal::{CheckCause, ExecutionPointRefusal, KeyFault, SemanticCheckRefusal};
 use crate::model::domain_package::DomainPackageRecord;
@@ -35,6 +35,7 @@ use crate::value::member::{AcceptedPoint, Member, PointView};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationDeclaration;
 use filament_checked::model::population::PopulationDomain;
+use filament_checked::model::semantic_graph::Operator;
 use filament_checked::CheckedNode;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as LocationOrigin,

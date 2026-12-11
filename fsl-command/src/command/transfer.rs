@@ -163,7 +163,10 @@ impl Transfer<'_> {
                 self.settle.engines,
                 super::analyze::certification_for_profile(
                     self.certification_override,
-                    self.checked.package().graph().assurance_profile_selected(),
+                    self.checked
+                        .package()
+                        .checker_record()
+                        .assurance_profile_selected(),
                 ),
                 self.settle.negotiate,
                 self.settle.cancel,

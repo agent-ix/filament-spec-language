@@ -90,13 +90,11 @@ fn r50_a_lasso_forged_for_a_true_claim_is_not_reproduced_from_the_package_bytes(
     )
     .expect("the strict reader admits the bytes");
     let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(&admitted, &mut budget)
+    let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
         .expect("identity rows")
         .to_bytes(&admitted)
         .expect("identities.json");
-    let equality = emission
-        .equality_witness(&admitted, &mut budget)
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
         .expect("equality rows")
         .to_bytes(&admitted)
         .expect("equality.json");

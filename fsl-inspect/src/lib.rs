@@ -17,7 +17,8 @@ use fsl_foundation::{
     setting::Setting,
     source::provenance::{SourceRegion, UnresolvedOccurrence},
 };
-use fsl_package::{CheckedPackage, Emission};
+use fsl_package::CheckedPackage;
+use fsl_package_base::Emission;
 use fsl_semantics::check::{RequirementRecord, SemanticNode};
 
 extern crate alloc;
@@ -234,8 +235,8 @@ pub fn inspect_package<'a>(
         budget.charge(cancel)?;
         dependencies.push((identity.clone(), dependency.as_ref()));
     }
-    let graph = package.graph();
-    for _ in graph.model_selections() {
+    let graph = package.checker_record();
+    for _ in graph.checked().model_selections() {
         budget.charge(cancel)?;
     }
     let mut exports = Vec::new();
@@ -250,15 +251,15 @@ pub fn inspect_package<'a>(
         budget.charge(cancel)?;
         requirements.push((key, record));
     }
-    for _ in emission.capability_report() {
+    for _ in Emission::capability_report(emission) {
         budget.charge(cancel)?;
     }
     let view = PackageView {
         dependencies,
-        model_selections: graph.model_selections(),
+        model_selections: graph.checked().model_selections(),
         exports,
         requirements,
-        capability_report: emission.capability_report(),
+        capability_report: Emission::capability_report(emission),
     };
     Ok(Staged::new(View::Package(view)))
 }
@@ -272,8 +273,8 @@ pub fn inspect_node<'a>(
     cancel: &Cancel,
 ) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
     check_cancel(cancel)?;
-    let source_map = emission.source_map();
-    let graph = package.graph();
+    let source_map = Emission::source_map(emission);
+    let graph = package.checker_record();
     let (node_key, selected_occurrence) = match selector {
         NodeSelector::Node(key) => (key, None),
         NodeSelector::Occurrence(key) => (key.node(), Some(key)),
@@ -410,7 +411,7 @@ pub fn unresolved_cause(error: UnresolvedOccurrence, selector: &str) -> InspectC
 /// Whether the omitted node's structural id `id` (it is in no graph, so it
 /// holds no index segment) names the same node as `key`.
 fn id_names_key(id: &CheckedNodeId, key: &NodeKey) -> bool {
-    fsl_package::wire_id::structural_key(id).is_ok_and(|named| named == *key)
+    fsl_package_base::wire_id::structural_key(id).is_ok_and(|named| named == *key)
 }
 
 #[cfg(test)]
@@ -434,7 +435,8 @@ pub(crate) mod tests {
         .expect("a fixture node key is well formed")
     }
 
-    pub(crate) fn emitted_spine_package() -> (fsl_package::CheckedPackage, fsl_package::Emission) {
+    pub(crate) fn emitted_spine_package(
+    ) -> (fsl_package::CheckedPackage, fsl_package_base::Emission) {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         const FIXTURE: &[u8] = include_bytes!("../../tests/fixtures/spine-compile.native");
         let parsed = fsl_cst::parse(
@@ -465,7 +467,7 @@ pub(crate) mod tests {
         let package = fsl_package::CheckedPackage::link(graph);
         let emission = fsl_package::emit(
             &package,
-            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(1 << 32)),
+            &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::new(1 << 32)),
         )
         .expect("the fixture emits");
         assert!(emission.omitted().is_empty());
@@ -487,11 +489,11 @@ pub(crate) mod tests {
             panic!("package request gives package view");
         };
         assert_eq!(view.dependencies.len(), package.dependencies().len());
-        assert_eq!(view.model_selections, package.graph().model_selections());
+        assert_eq!(view.model_selections, package.checked().model_selections());
         assert_eq!(
             view.exports.len(),
             package
-                .graph()
+                .checker_record()
                 .semantic_graph()
                 .nodes()
                 .filter(|node| node.declaration().is_some())
@@ -499,9 +501,12 @@ pub(crate) mod tests {
         );
         assert_eq!(
             view.requirements.len(),
-            package.graph().requirements().len()
+            package.checker_record().requirements().len()
         );
-        assert_eq!(view.capability_report, emission.capability_report());
+        assert_eq!(
+            view.capability_report,
+            fsl_package_base::Emission::capability_report(&emission)
+        );
         let selected_entries = (view.dependencies.len()
             + view.model_selections.len()
             + view.exports.len()
@@ -538,7 +543,7 @@ pub(crate) mod tests {
     fn node_view_uses_checked_identity_and_unknown_node_refusal_is_typed() {
         let (package, emission) = emitted_spine_package();
         let node = package
-            .graph()
+            .checker_record()
             .semantic_graph()
             .nodes()
             .find(|node| {
@@ -635,7 +640,7 @@ pub(crate) mod tests {
     fn outcome_occurrence_locus_resolves_through_its_emission_map() {
         let (package, emission) = emitted_spine_package();
         let node = package
-            .graph()
+            .checker_record()
             .semantic_graph()
             .nodes()
             .find(|node| node.declaration().is_some())
@@ -673,7 +678,12 @@ pub(crate) mod tests {
             panic!("outcome request gives outcome view");
         };
         assert_eq!(view.loci[0].0, document.diagnostics()[0].locus().cloned());
-        assert_eq!(view.loci[0].1, emission.source_map().regions(&key).unwrap());
+        assert_eq!(
+            view.loci[0].1,
+            fsl_package_base::Emission::source_map(&emission)
+                .regions(&key)
+                .unwrap()
+        );
 
         assert!(matches!(
             inspect_outcome(

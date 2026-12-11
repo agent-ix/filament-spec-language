@@ -93,9 +93,12 @@ fn emitted_and_joined(package: &CheckedPackage) -> (Value, Value) {
     let CheckedPackageV2ReadResult::Admitted(checked) = read else {
         panic!("the strict read admits the package: {read:?}");
     };
-    let rows = emission
-        .identity_rows(&checked, &mut NativeJoinBudget::new(10_000_000, 10_000_000))
-        .expect("the identity-row join admits the package");
+    let rows = fsl_package::identity_rows(
+        &emission,
+        &checked,
+        &mut NativeJoinBudget::new(10_000_000, 10_000_000),
+    )
+    .expect("the identity-row join admits the package");
     let constructed = ReadIdentityRows::of_rows_with_source_rows(
         &checked,
         rows.declarations().to_vec(),
@@ -292,7 +295,7 @@ fn a_workload_on_a_source_object_type_is_admitted_with_that_types_operations() {
         "{SWITCH}workload Input on Switch {{ weight Switch::choose = 1; weight Switch::clear = 0; }}\n"
     ))
     .unwrap_or_else(|refusals| panic!("S3 admits the workload: {refusals:?}"));
-    let [workload] = package.graph().probabilistic_model().workloads() else {
+    let [workload] = package.checked().probabilistic_model().workloads() else {
         panic!("one checked workload");
     };
     assert_eq!(workload.name(), "Input");
@@ -349,10 +352,14 @@ fn a_workload_on_a_source_subtype_weighs_and_requires_its_inherited_operations()
     ] {
         let package = check(&format!("{LINEAGE}workload W on Sub {{ {weights} }}\n"))
             .unwrap_or_else(|refusals| panic!("{weights}: S3 admits: {refusals:?}"));
-        let [workload] = package.graph().probabilistic_model().workloads() else {
+        let [workload] = package.checked().probabilistic_model().workloads() else {
             panic!("one checked workload");
         };
-        let mut names: Vec<&str> = workload.operations().iter().map(|(o, _)| o.name()).collect();
+        let mut names: Vec<&str> = workload
+            .operations()
+            .iter()
+            .map(|(o, _)| o.name())
+            .collect();
         names.sort_unstable();
         assert_eq!(names, ["a", "b"], "{weights}");
     }
@@ -397,7 +404,7 @@ fn a_workload_on_a_source_subtype_weighs_a_redefined_operation_once() {
             "{units}workload W on Sub {{ weight Sub::f = 1; weight Sub::g = 1; }}\n"
         ))
         .unwrap_or_else(|refusals| panic!("{base}: S3 admits: {refusals:?}"));
-        let [workload] = package.graph().probabilistic_model().workloads() else {
+        let [workload] = package.checked().probabilistic_model().workloads() else {
             panic!("one checked workload");
         };
         assert_eq!(workload.operations().len(), 2, "{base}");
@@ -434,7 +441,7 @@ fn a_workload_on_a_source_subtype_requires_each_ambiguous_ancestor_operation() {
         "{DIAMOND}workload W on D {{ weight D::y = 1; weight B::x = 1; weight C::x = 1; }}\n"
     ))
     .unwrap_or_else(|refusals| panic!("S3 admits: {refusals:?}"));
-    let [workload] = package.graph().probabilistic_model().workloads() else {
+    let [workload] = package.checked().probabilistic_model().workloads() else {
         panic!("one checked workload");
     };
     assert_eq!(workload.operations().len(), 3);
@@ -757,7 +764,7 @@ fn a_refusal_in_a_later_unit_is_located_in_that_unit() {
     let package = check_units(&[("test:first", FIRST_UNIT), ("test:second", second)])
         .unwrap_or_else(|refusals| panic!("S3 admits: {refusals:?}"));
     let random = package
-        .graph()
+        .checked()
         .probabilistic_model()
         .random_parameters()
         .iter()
@@ -768,10 +775,11 @@ fn a_refusal_in_a_later_unit_is_located_in_that_unit() {
         &random.support()[0].value().0,
         filament_exact::Value::Float(_)
     ));
-    assert!(
-        fsl_semantics::check::random_parameter_node_key(random, package.graph().package_name())
-            .is_none()
-    );
+    assert!(fsl_semantics::check::random_parameter_node_key(
+        random,
+        package.checked().package_name()
+    )
+    .is_none());
     let refusal = emit(
         &package,
         &fsl_package::EmitRequest::new(EmitLimits::new(10_000_000)),

@@ -73,8 +73,8 @@ fn twin_clauses_each_read_their_own_source_facts() {
         &[twin(), twin()],
         &[("a", json!({"value": {"integer": "0"}}))],
     );
-    let graph = world.package.graph();
-    let [first, second] = graph.temporal_clauses() else {
+    let graph = world.package.checker_record();
+    let [first, second] = graph.checked().temporal_clauses() else {
         panic!("two clauses");
     };
     assert_eq!(first.identity(), second.identity(), "the clauses are twins");
@@ -90,7 +90,7 @@ fn twin_clauses_each_read_their_own_source_facts() {
     }
 
     for (selected, missing) in [(first_facts, "C1"), (second_facts, "C0")] {
-        let selection = fsl_package::TemporalClockSelection::new(
+        let selection = fsl_package::temporal_clock_selection(
             graph.source().clone(),
             selected.span(),
             fsl_package::ClockConfiguration::EventPosition {

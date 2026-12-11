@@ -607,7 +607,8 @@ fn check_unit(
     source_identity: &str,
     checked_package: &str,
     emission_owner: Option<&mut fsl_package::UseEmissionBudget>,
-) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>
+{
     let mut declarations = shared_world::declarations(
         unit,
         &UnitSource {
@@ -770,7 +771,7 @@ impl World {
     /// The reference of the object `key` of the world's `Call` type.
     pub(crate) fn reference(&self, key: &str) -> filament_exact::ObjectReference {
         let (effective, universe) = fsl_semantics::model::observation::declared_type_universe_for(
-            self.package.graph().model_selections(),
+            self.package.checked().model_selections(),
             &self.documents.packages,
             ModelNormalizationLimits::default(),
             &DeclarationKey {

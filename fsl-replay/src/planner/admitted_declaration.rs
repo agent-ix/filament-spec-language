@@ -273,7 +273,7 @@ mod admitted_declaration_tests {
             );
             if let Some(mismatch) = &actual.mismatch {
                 assert_eq!(mismatch.component, "Producer");
-                let source_clause = fixture.source.graph().compositions()[0]
+                let source_clause = fixture.source.checker_record().compositions()[0]
                     .clauses()
                     .iter()
                     .find(|clause| {

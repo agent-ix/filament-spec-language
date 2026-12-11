@@ -66,7 +66,7 @@ fn world() -> World {
 /// The keys of the product the claim builds, as text, or `None` when the build
 /// refuses or builds no product.
 fn keys(world: &World, claim: &str) -> Option<Vec<String>> {
-    let claim = crate::claims::claim_ref(world.package.graph(), claim);
+    let claim = crate::claims::claim_ref(world.package.checker_record(), claim);
     match build_product(
         ProductRequest {
             subject: ModelSubject {

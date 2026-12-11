@@ -368,7 +368,7 @@ fn the_precondition_discharges_the_postcondition_range() {
     let compiled = unit_for(bank_unit(), PLAIN.document()).compiled;
     let debited = compiled
         .package
-        .graph()
+        .checked()
         .state_clause("Debited")
         .expect("Debited is declared");
     // The checked coercion to `Int[0, 100]` is the node that carries the
@@ -416,7 +416,7 @@ fn a_precondition_declared_after_the_postcondition_discharges_it_with_the_same_i
         let compiled = unit_for(unit, PLAIN.document()).compiled;
         let requirements: BTreeSet<_> = compiled
             .package
-            .graph()
+            .checker_record()
             .requirements()
             .keys()
             .cloned()
@@ -1053,7 +1053,7 @@ fn an_attempt_outside_the_precondition_records_one_finding_per_candidate_post_st
         bytes,
     )]);
     let simulation = ModelSimulationRequest {
-        emit: fsl_package::EmitLimits::fixture(),
+        emit: fsl_package_base::EmitLimits::fixture(),
         input: fsl_eval::simulation::model::ModelCheckInput::source(&package),
         packages: &packages,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
@@ -1100,7 +1100,7 @@ fn an_attempt_outside_the_precondition_records_one_finding_per_candidate_post_st
         }],
         capacities: Vec::new(),
         memory: package
-            .graph()
+            .checked()
             .protocol("P")
             .map(|checked| ResolvedMemory::resolve(checked, &[]).expect("no selection resolves"))
             .unwrap_or_default(),

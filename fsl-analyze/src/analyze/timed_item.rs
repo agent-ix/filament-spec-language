@@ -9,8 +9,8 @@
 //! as the zone search, its certificate check and the replay of its
 //! counterexample (FR-237, through `replay_model_trace`'s timed reading).
 
-use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::capability::Capability;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, TimedSubjectRefusal,
@@ -49,7 +49,7 @@ use crate::zone_check::{manifest as en6, ZoneCheckItem, ZoneCheckLimits, ZoneChe
 /// timed subject is read under (FR-230); `None` for an untimed package.
 pub(super) fn timed_model(package: &CheckedPackage) -> Option<String> {
     package
-        .graph()
+        .checker_record()
         .time_sources()
         .first()
         .map(|source| source.model.clone())
@@ -69,7 +69,7 @@ pub(super) fn zone_clause_item<'a>(
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let node = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.identity() == key.node() && node.claim() == key.origin())?;
@@ -548,23 +548,25 @@ pub(super) fn zone_derived_item<'a>(
                             fsl_replay::replay_model_subject(
                                 wire,
                                 inputs.binding.packages,
-                                target,
-                                &ModelTraceSubject {
-                                    timed: inputs.timed.clone(),
-                                    initial: inputs.binding.initial.clone(),
-                                    universes: inputs.binding.universes.clone(),
-                                    expansion: ExpansionLimits {
-                                        max_candidates: inputs.max_candidates,
+                                fsl_replay::ModelSubjectReplayEvidence {
+                                    target,
+                                    subject: &ModelTraceSubject {
+                                        timed: inputs.timed.clone(),
+                                        initial: inputs.binding.initial.clone(),
+                                        universes: inputs.binding.universes.clone(),
+                                        expansion: ExpansionLimits {
+                                            max_candidates: inputs.max_candidates,
+                                        },
+                                        stutter_closure: inputs.stutter_closure,
                                     },
-                                    stutter_closure: inputs.stutter_closure,
+                                    envelope: &envelope,
                                 },
-                                &envelope,
                                 inputs.reference_budget.clone(),
                                 inputs.limits.replay,
                                 inputs.cancel,
                             )
                         }),
-                        package.graph().terminal_keys(),
+                        package.checked().terminal_keys(),
                     ),
                 };
                 settle_zone_item_with_claim(index, item, output_owner, cancel, request_claim)

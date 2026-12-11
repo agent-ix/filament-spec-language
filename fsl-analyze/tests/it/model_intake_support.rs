@@ -55,8 +55,7 @@ where
     fsl_replay::replay_model_trace_with_temporal_selections(
         wire,
         &packages,
-        subject,
-        envelope,
+        fsl_replay::ModelTraceEvidence { subject, envelope },
         reference_budget,
         selections,
         limits,

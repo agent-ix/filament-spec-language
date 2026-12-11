@@ -79,7 +79,7 @@ pub(super) fn recheck_protocol(
     let package = item.checked.package();
     let key = &item.claim.item.claim;
     let Some(clause) = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.identity() == key.node() && node.claim() == key.origin())
@@ -89,7 +89,7 @@ pub(super) fn recheck_protocol(
     let binding = match item.claim.subject.binding_with_source_packages(
         item.packages,
         item.documents,
-        package.graph().source_packages(),
+        package.checker_record().source_packages(),
     ) {
         Ok(binding) => binding,
         Err(_) => return refused("evaluator_unsupported", "ambiguous-source-population"),
@@ -126,7 +126,7 @@ pub(super) fn recheck_protocol(
     let Some(over_binding) = protocol_binding.over.as_ref() else {
         return refused("evaluator_unsupported", "protocol-over-not-bound");
     };
-    let Some(protocol) = package.graph().protocol(&protocol_binding.protocol) else {
+    let Some(protocol) = package.checked().protocol(&protocol_binding.protocol) else {
         return refused("evaluator_unsupported", "protocol-not-selectable");
     };
     let memory = match ResolvedMemory::resolve(protocol, &protocol_binding.memory) {

@@ -29,7 +29,7 @@ fn relation_unit() -> String {
     )
 }
 
-pub(super) fn checked_graph() -> fsl_semantics::CheckedGraph {
+pub(super) fn checked_graph() -> fsl_semantics::check::SourceCheckedGraph {
     let packages = fsl_model_intake::package_input([document()]).unwrap();
     assemble_with_models(relation_unit().as_bytes(), &packages)
         .expect("the unit assembles")
@@ -41,7 +41,7 @@ pub(super) fn checked_graph() -> fsl_semantics::CheckedGraph {
         .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"))
 }
 
-fn checked_bound_graph() -> fsl_semantics::CheckedGraph {
+fn checked_bound_graph() -> fsl_semantics::check::SourceCheckedGraph {
     let packages = fsl_model_intake::package_input([document()]).unwrap();
     let unit = format!(
         "{}\
@@ -61,7 +61,7 @@ fn checked_bound_graph() -> fsl_semantics::CheckedGraph {
         .unwrap_or_else(|refusals| panic!("the bound unit checks: {refusals:?}"))
 }
 
-fn checked_bound_graph_with_state_clauses() -> fsl_semantics::CheckedGraph {
+fn checked_bound_graph_with_state_clauses() -> fsl_semantics::check::SourceCheckedGraph {
     let packages = fsl_model_intake::package_input([document()]).unwrap();
     let unit = format!(
         "{}\
@@ -90,7 +90,7 @@ fn checked_bound_graph_with_state_clauses() -> fsl_semantics::CheckedGraph {
 #[test]
 fn a_step_relation_emits_and_reads_back_its_execution_body() {
     let graph = checked_graph();
-    assert_eq!(graph.step_relations().len(), 1);
+    assert_eq!(graph.checked().step_relations().len(), 1);
     assert_eq!(graph.requirements().len(), 1);
     assert_eq!(
         graph
@@ -103,7 +103,7 @@ fn a_step_relation_emits_and_reads_back_its_execution_body() {
         filament_checked::model::capability::Capability::TemporalSatisfaction
     );
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let relation = nodes(&wire)
         .iter()
@@ -260,7 +260,7 @@ fn a_step_relation_emits_and_reads_back_its_execution_body() {
         .insert_domain_package_document(package_identity(document()), document().to_vec())
         .expect("the fixture evidence is unique");
     let admitted = crate::read::read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -312,7 +312,7 @@ fn one_step_relation_claim_occurrence_is_admitted_by_ir() {
 
     let graph = checked_bound_graph();
     assert_eq!(graph.requirements().len(), 2);
-    let [relation] = graph.step_relations() else {
+    let [relation] = graph.checked().step_relations() else {
         panic!("one step relation");
     };
     let claim = relation.occurrence().expect("the model claim occurrence");
@@ -402,7 +402,7 @@ fn one_step_relation_claim_occurrence_is_admitted_by_ir() {
         .insert_domain_package_document(package_identity(document()), document().to_vec())
         .expect("the fixture evidence is unique");
     let admitted = crate::read::read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -435,7 +435,7 @@ fn one_step_relation_claim_occurrence_is_admitted_by_ir() {
 fn a_bound_step_relation_emits_its_execution_clause_and_abstraction_joins() {
     let graph = checked_bound_graph_with_state_clauses();
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let relation = nodes(&wire)
         .iter()
@@ -603,12 +603,8 @@ fn refuse_relation_mutation(
     evidence
         .insert_domain_package_document(package_identity(document()), document().to_vec())
         .expect("the fixture evidence is unique");
-    let read = crate::read::read_checked_package_v2(
-        &bytes,
-        library(),
-        V2ReadLimits::fixture(),
-        &evidence,
-    );
+    let read =
+        crate::read::read_checked_package_v2(&bytes, library(), V2ReadLimits::fixture(), &evidence);
     let Err(fsl_foundation::diagnostic::StageFailure::Refused(refusal)) = read else {
         panic!("the I2 reader refuses the TC-962 mutation");
     };
@@ -853,14 +849,15 @@ fn a_step_relation_satisfies_fr180_ac1() {
 }
 
 /// The relation unit with `bindings` declared as its abstraction relation.
-fn checked_graph_declaring(bindings: &str) -> fsl_semantics::CheckedGraph {
+fn checked_graph_declaring(bindings: &str) -> fsl_semantics::check::SourceCheckedGraph {
     check_declaring(bindings).unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"))
 }
 
 /// The check of the unit declaring `bindings`.
 fn check_declaring(
     bindings: &str,
-) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>
+{
     let packages = fsl_model_intake::package_input([document()]).unwrap();
     let unit = format!(
         "{}abstraction A using v {{\n{bindings}}}\n",
@@ -911,10 +908,10 @@ fn update_binding() -> AuthoredBinding {
 }
 
 /// The step relation's claim key and whether it has the code claim's record.
-fn step_claim(graph: &fsl_semantics::CheckedGraph) -> (filament_exact::NodeKey, bool) {
+fn step_claim(graph: &fsl_semantics::check::SourceCheckedGraph) -> (filament_exact::NodeKey, bool) {
     use filament_checked::model::capability::Capability;
 
-    let [relation] = graph.step_relations() else {
+    let [relation] = graph.checked().step_relations() else {
         panic!("one step relation");
     };
     let claim = relation.occurrence().expect("the claim occurrence");
@@ -1004,12 +1001,15 @@ fn a_rebind_that_drops_a_frame_derives_the_step_relation_again() {
         .bind_abstraction_at(&[history_binding()], sites)
         .expect("the relation binds");
 
-    let (key, code) = step_claim(package.graph());
+    let (key, code) = step_claim(package.checker_record());
     assert!(!code);
-    assert_eq!(package.graph().requirements().len(), 1);
+    assert_eq!(package.checker_record().requirements().len(), 1);
     let fresh = CheckedPackage::link(checked_graph_declaring(HISTORY));
-    assert_eq!(key, step_claim(fresh.graph()).0);
-    assert_eq!(package.graph().requirements(), fresh.graph().requirements());
+    assert_eq!(key, step_claim(fresh.checker_record()).0);
+    assert_eq!(
+        package.checker_record().requirements(),
+        fresh.checker_record().requirements()
+    );
     let (node, implementations) = emitted_step_relation(&package);
     for implementation in implementations {
         assert_eq!(implementation["members"], json!([]));
@@ -1038,12 +1038,15 @@ fn a_rebind_that_changes_the_targets_rekeys_the_implementation() {
     }
     let fresh = CheckedPackage::link(checked_graph_declaring(UPDATE));
     assert_eq!(node, emitted_step_relation(&fresh).0);
-    let (key, code) = step_claim(package.graph());
+    let (key, code) = step_claim(package.checker_record());
     assert!(code);
-    assert_eq!(key, step_claim(fresh.graph()).0);
-    assert_eq!(key, step_claim(original.graph()).0);
+    assert_eq!(key, step_claim(fresh.checker_record()).0);
+    assert_eq!(key, step_claim(original.checker_record()).0);
     assert_ne!(node, emitted_step_relation(&original).0);
-    assert_eq!(package.graph().requirements(), fresh.graph().requirements());
+    assert_eq!(
+        package.checker_record().requirements(),
+        fresh.checker_record().requirements()
+    );
 }
 
 /// FR-306-AC-5: binding a frame to a package whose unit declares no relation
@@ -1052,21 +1055,24 @@ fn a_rebind_that_changes_the_targets_rekeys_the_implementation() {
 #[test]
 fn a_first_binding_derives_the_step_relations_code_claim() {
     let mut package = CheckedPackage::link(checked_graph());
-    let (unbound, code) = step_claim(package.graph());
+    let (unbound, code) = step_claim(package.checker_record());
     assert!(!code);
     package
         .bind_abstraction(&[update_binding()])
         .expect("the relation binds");
-    let (key, code) = step_claim(package.graph());
+    let (key, code) = step_claim(package.checker_record());
     assert!(code);
     assert_eq!(key, unbound);
-    assert_eq!(package.graph().requirements().len(), 2);
+    assert_eq!(package.checker_record().requirements().len(), 2);
     let fresh = CheckedPackage::link(checked_graph_declaring(UPDATE));
-    assert_eq!(key, step_claim(fresh.graph()).0);
-    assert_eq!(package.graph().requirements(), fresh.graph().requirements());
+    assert_eq!(key, step_claim(fresh.checker_record()).0);
     assert_eq!(
-        package.graph().semantic_graph().node(key.clone()),
-        fresh.graph().semantic_graph().node(key)
+        package.checker_record().requirements(),
+        fresh.checker_record().requirements()
+    );
+    assert_eq!(
+        package.checker_record().semantic_graph().node(key.clone()),
+        fresh.checker_record().semantic_graph().node(key)
     );
 }
 
@@ -1099,7 +1105,7 @@ fn assert_empty_segment(refusal: &AbstractionRefusal, at: Option<(usize, usize)>
 #[test]
 fn a_binding_a_step_relation_cannot_read_refuses_with_its_cause() {
     let mut package = CheckedPackage::link(checked_graph_declaring(&format!("{HISTORY}{UPDATE}")));
-    let requirements = package.graph().requirements().clone();
+    let requirements = package.checker_record().requirements().clone();
     let refusals = package
         .bind_abstraction(&[unsegmented_update_binding()])
         .expect_err("the binding refuses");
@@ -1108,8 +1114,8 @@ fn a_binding_a_step_relation_cannot_read_refuses_with_its_cause() {
     };
     // A synthetic binding has no source, so no span.
     assert_empty_segment(refusal, None);
-    assert_eq!(package.graph().requirements(), &requirements);
-    assert!(step_claim(package.graph()).1);
+    assert_eq!(package.checker_record().requirements(), &requirements);
+    assert!(step_claim(package.checker_record()).1);
 }
 
 /// FR-304-AC-6 and FR-306-AC-6: checking a unit that declares that path
@@ -1136,7 +1142,9 @@ fn checking_a_path_a_step_relation_cannot_read_refuses_with_its_cause() {
 }
 
 /// The claim node's occurrences: role, ordinal and location.
-fn claim_occurrences(graph: &fsl_semantics::CheckedGraph) -> Vec<(String, u64, String)> {
+fn claim_occurrences(
+    graph: &fsl_semantics::check::SourceCheckedGraph,
+) -> Vec<(String, u64, String)> {
     let (claim, _) = step_claim(graph);
     graph
         .occurrences()
@@ -1158,14 +1166,14 @@ fn claim_occurrences(graph: &fsl_semantics::CheckedGraph) -> Vec<(String, u64, S
 fn a_rebind_records_the_claim_occurrences_of_a_fresh_check() {
     let (_, package) = rebound(update_binding());
     let fresh = CheckedPackage::link(checked_graph_declaring(UPDATE));
-    let held = claim_occurrences(package.graph());
+    let held = claim_occurrences(package.checker_record());
     assert_eq!(
         held.iter()
             .map(|(role, ordinal, _)| (role.as_str(), *ordinal))
             .collect::<Vec<_>>(),
         [("claim", 0), ("declaration", 0)]
     );
-    assert_eq!(held, claim_occurrences(fresh.graph()));
+    assert_eq!(held, claim_occurrences(fresh.checker_record()));
     let emitted = |package: &CheckedPackage| {
         let wire = wire(&emit_checked(package).expect("the package emits"));
         nodes(&wire)

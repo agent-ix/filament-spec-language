@@ -219,7 +219,7 @@ fn timestamped_role_readback_identity_and_selection_refusals_are_exact() {
     assert_eq!(binding.clock_name.as_ref(), "plant-ms");
     assert_eq!(binding.clock, timestamped_clock());
 
-    let [claim] = checked.package().graph().state_graph_claims() else {
+    let [claim] = checked.package().checked().state_graph_claims() else {
         panic!("one state-graph claim is checked");
     };
     let source_occurrence = claim

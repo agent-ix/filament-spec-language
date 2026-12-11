@@ -83,7 +83,7 @@ fn compile(documents: &ModelDocuments, text: &str, clock: ClockConfiguration) ->
         .iter()
         .find(|form| matches!(form.form(), fsl_forms::DeclarationForm::Temporal(_)))
         .expect("the actual temporal declaration");
-    let selections = [TemporalClockSelection::new(
+    let selections = [fsl_package::temporal_clock_selection(
         cst.source().reference().clone(),
         declaration.span(),
         clock,
@@ -129,8 +129,9 @@ fn authored_uses(
     expected_uses: usize,
     spellings: &[&str],
 ) -> Vec<(usize, spine::RenderedClauseAtom)> {
-    let graph = compiled.unit.package().graph();
+    let graph = compiled.unit.package().checker_record();
     let (node, facts) = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .zip(graph.temporal_clause_facts())
@@ -228,7 +229,7 @@ fn monitor_samples(
 ) -> Result<MonitorOutcome, StageFailure<MonitorRefusal>> {
     let package = compiled.unit.package();
     let sample_type = package
-        .graph()
+        .checked()
         .scope()
         .types()
         .composites()
@@ -405,8 +406,9 @@ fn duration_case() -> (ModelDocuments, Compiled) {
             timestamp_unit: "ix://example/config-version/unit/ms".into(),
         },
     );
-    let graph = compiled.unit.package().graph();
+    let graph = compiled.unit.package().checker_record();
     let (node, facts) = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .zip(graph.temporal_clause_facts())

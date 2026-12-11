@@ -200,15 +200,15 @@ fn identities(
     fsl_package::ReadIdentityRows::read(bytes, package, budget).map_err(|error| {
         let native = match &error {
             fsl_package::IdentityFileRefusal::Native(native) => {
-                Some(fsl_package::NativeJoinFailure::from((**native).clone()))
+                Some(fsl_package_base::NativeJoinFailure::from((**native).clone()))
             }
             fsl_package::IdentityFileRefusal::Rows(rows) => {
-                Some(fsl_package::NativeJoinFailure::from(*rows))
+                Some(fsl_package_base::NativeJoinFailure::from(*rows))
             }
             _ => None,
         };
         if let Some(denial) = native.and_then(|native| {
-            fsl_package::NativeJoinLimits::from_budget(budget).refusal(native, budget)
+            fsl_package_base::NativeJoinLimits::from_budget(budget).refusal(native, budget)
         }) {
             return RunCause::AnalyzePackage {
                 code: fsl_foundation::Code::StageLimitExceeded,
@@ -338,7 +338,7 @@ pub(super) fn admit(
     bytes: Vec<u8>,
     supplied: &fsl_semantics::model::intake::ModelPackageInput,
     definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
-    limits: fsl_package::V2ReadLimits,
+    limits: fsl_package_base::V2ReadLimits,
 ) -> std::result::Result<Admitted, AdmissionFailure> {
     let manifest_bytes = read_file(intake, directory, "dependencies.json", true)?;
     let manifest = Manifest::read(&manifest_bytes).map_err(|error| {
@@ -795,7 +795,7 @@ mod tests {
                     out: None,
                 },
                 corpus: checked_handoff::Corpus::None,
-                native_join: fsl_package::NativeJoinLimits::new(1 << 40, 1 << 24),
+                native_join: fsl_package_base::NativeJoinLimits::new(1 << 40, 1 << 24),
             },
             &directory.join("handoff"),
         )
@@ -804,7 +804,7 @@ mod tests {
 
     #[derive(Debug)]
     struct NativeDenial {
-        native: fsl_package::NativeJoinFailure,
+        native: fsl_package_base::NativeJoinFailure,
         consumed: filament_contract_model::NativeJoinCharge,
         unpaid: filament_contract_model::NativeJoinDeniedCharge,
     }
@@ -819,7 +819,7 @@ mod tests {
 
     fn load(
         directory: &Path,
-        limits: fsl_package::V2ReadLimits,
+        limits: fsl_package_base::V2ReadLimits,
     ) -> std::result::Result<CompletedPass, Box<NativeDenial>> {
         let mut intake = super::super::intake_with_bytes(
             directory,
@@ -854,10 +854,10 @@ mod tests {
                         },
                         &mut loaded.budget,
                     )
-                    .map_err(fsl_package::DependencyJoinRefusal::from)
+                    .map_err(fsl_package_base::DependencyJoinRefusal::from)
             })
             .map_err(|refusal| {
-                let fsl_package::DependencyJoinRefusal::Native(native) = refusal else {
+                let fsl_package_base::DependencyJoinRefusal::Native(native) = refusal else {
                     panic!("an admitted closure has distinct package names: {refusal}");
                 };
                 Box::new(NativeDenial {
@@ -890,7 +890,7 @@ mod tests {
     fn strict_reads_and_own_witness_joins_share_exact_closure_allowances() {
         let directory = tempfile::tempdir().unwrap();
         chain(directory.path());
-        let mut limits = fsl_package::V2ReadLimits::bounded(1 << 40);
+        let mut limits = fsl_package_base::V2ReadLimits::bounded(1 << 40);
         limits.work = 1 << 40;
         let completed_pass =
             load(directory.path(), limits).expect("measure complete root and dependency admission");
@@ -901,7 +901,7 @@ mod tests {
         assert_eq!(load(directory.path(), limits).unwrap(), completed_pass);
         for (shortened, setting, kind, completed) in [
             (
-                fsl_package::V2ReadLimits {
+                fsl_package_base::V2ReadLimits {
                     work: measured.work - 1,
                     ..limits
                 },
@@ -910,7 +910,7 @@ mod tests {
                 measured.work,
             ),
             (
-                fsl_package::V2ReadLimits {
+                fsl_package_base::V2ReadLimits {
                     storage: measured.storage - 1,
                     ..limits
                 },
@@ -926,7 +926,7 @@ mod tests {
                 .limit()
                 .expect("the native owner attaches its typed stage limit");
             assert!(
-                matches!(refusal.native, fsl_package::NativeJoinFailure::Limit(_)),
+                matches!(refusal.native, fsl_package_base::NativeJoinFailure::Limit(_)),
                 "{refusal:?}"
             );
             assert_eq!(refusal.native.setting(), Some(setting), "{refusal:?}");
@@ -945,7 +945,7 @@ mod tests {
             );
             // The closure holds no enum rows, so the pass ends in the
             // identity/type projection, which owns the last charge.
-            let fsl_package::NativeJoinFailure::Projection(projection) = refusal.native.native()
+            let fsl_package_base::NativeJoinFailure::Projection(projection) = refusal.native.native()
             else {
                 panic!("the original projection owner is preserved: {refusal:?}");
             };

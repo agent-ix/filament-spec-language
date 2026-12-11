@@ -19,7 +19,7 @@ fn ordinary_references_clock_preserves_real_allocation_and_retry() {
     let checked = crate::test_native_clock::checked();
     let graph = &checked.graph;
     let table = graph.clock_declaration_table();
-    let selections = ModelSelections::new(graph.model_selections(), graph.source_packages())
+    let selections = ModelSelections::new(graph.checked().model_selections(), graph.source_packages())
         .with_clock_declaration_table(table);
     let views = model_views_for_test(
         selections,

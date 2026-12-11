@@ -108,7 +108,7 @@ fn verdict_edited(
 ) -> Result<Rational, ProbabilityDocumentError> {
     let (identity, bytes) = chain_document(world, optimization, chain, edit);
     world.checker().check_timed_chain_refutation(
-        world.package.graph().probabilistic_model().claims(),
+        world.package.checked().probabilistic_model().claims(),
         &identity,
         &bytes,
         limits(),
@@ -126,7 +126,7 @@ fn chain_document(
     edit: impl FnOnce(&mut ProbabilityCertificateDocument),
 ) -> (ObligationIdentity, Vec<u8>) {
     let system = world.system();
-    let claim = crate::claims::claim_ref(world.package.graph(), "Late");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Late");
     let identity = fsl_analyze::analyze::claim_identity(claim).expect("an identity");
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let route = world
@@ -143,7 +143,7 @@ fn chain_document(
         optimization,
         timed: Some(TimedProbabilityObjective {
             route,
-            unit: timed.source().unit_node.clone(),
+            unit: timed.source().unit_node().clone(),
             // The plain LCD: 3.9 ms has denominator 10.
             scale: 10,
             form: TimedProbabilityForm::ExpectedElapsed,
@@ -385,7 +385,7 @@ fn a_foreign_claim_list_is_refused_by_both_chain_entries() {
     let foreign = models::retry_loop(&claim("<= 3.9 ms"));
     let chain = chain_of(&world, &ratio(49, 25), ratio(98, 25));
     let (identity, bytes) = chain_document(&world, ProbabilityObjective::Maximum, chain, |_| {});
-    let claims = foreign.package.graph().probabilistic_model().claims();
+    let claims = foreign.package.checked().probabilistic_model().claims();
     let checker = world.checker();
     assert!(matches!(
         checker.check_timed_chain_refutation(
@@ -409,7 +409,7 @@ fn a_foreign_claim_list_is_refused_by_both_chain_entries() {
         ),
         Err(ProbabilityDocumentError::IdentityMismatch)
     ));
-    let own = world.package.graph().probabilistic_model().claims();
+    let own = world.package.checked().probabilistic_model().claims();
     checker
         .reproduce_timed_chain_refutation(own, &identity, &bytes, limits(), &Cancel::new(), None)
         .expect("the subject's own claim list reproduces the chain");
@@ -420,7 +420,7 @@ fn a_foreign_claim_list_is_refused_by_both_chain_entries() {
 fn a_chain_document_is_not_a_value_certificate() {
     let world = models::retry_loop(&claim("<= 3.9 ms"));
     let system = world.system();
-    let claim = crate::claims::claim_ref(world.package.graph(), "Late");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Late");
     let identity = fsl_analyze::analyze::claim_identity(claim).expect("an identity");
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let route = world
@@ -437,7 +437,7 @@ fn a_chain_document_is_not_a_value_certificate() {
         optimization: ProbabilityObjective::Maximum,
         timed: Some(TimedProbabilityObjective {
             route,
-            unit: timed.source().unit_node.clone(),
+            unit: timed.source().unit_node().clone(),
             scale: 10,
             form: TimedProbabilityForm::ExpectedElapsed,
             chain: Some(chain_of(&world, &ratio(49, 25), ratio(98, 25))),
@@ -448,7 +448,7 @@ fn a_chain_document_is_not_a_value_certificate() {
     };
     let bytes = write_probability_certificate(&document, limits(), &Cancel::new()).expect("writes");
     let result = world.checker().check_document(
-        world.package.graph().probabilistic_model().claims(),
+        world.package.checked().probabilistic_model().claims(),
         &identity,
         &bytes,
         limits(),
@@ -708,7 +708,7 @@ fn settled_under(bound: &str, limits: ExactProbLimits) -> TerminalValue {
             simulation: world.request(),
             proof_bounds: Vec::new(),
         },
-        claim: crate::claims::claim_ref(world.package.graph(), "Late"),
+        claim: crate::claims::claim_ref(world.package.checker_record(), "Late"),
         limits,
     };
     let engines = Engines::fsl().expect("the linked engines are admitted");

@@ -26,7 +26,7 @@ pub struct GraphReplayResult {
     pub settlement: GraphReplaySettlement,
     /// Each claim predicate replay evaluated and its Boolean value, in
     /// evidence evaluation order.
-    pub evaluated_predicates: Vec<(fsl_semantics::check::PredicateRole, bool)>,
+    pub evaluated_predicates: Vec<(filament_checked::model::state_graph::PredicateRole, bool)>,
     /// The number of states in a replayed trap closure.
     pub closure_nodes: Option<u64>,
     /// The first target state's key in a replayed trap closure.

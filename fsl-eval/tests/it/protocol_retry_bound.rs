@@ -365,7 +365,7 @@ fn subject(fixture: &Fixture) -> ProtocolSubject<'_> {
     };
     let protocol = fixture
         .package
-        .graph()
+        .checked()
         .protocol("Refunds")
         .expect("checked protocol");
     ProtocolSubject {
@@ -419,11 +419,9 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
     )
     .expect("the authentic package admits");
     let budget = || V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(read.admitted(), &mut budget())
+    let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut budget())
         .expect("identity witness");
-    let equality = emission
-        .equality_witness(read.admitted(), &mut budget())
+    let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut budget())
         .expect("equality witness");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
@@ -549,11 +547,9 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
     )
     .expect("the authentic package admits");
     let budget = || V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(read.admitted(), &mut budget())
+    let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut budget())
         .expect("identity witness");
-    let equality = emission
-        .equality_witness(read.admitted(), &mut budget())
+    let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut budget())
         .expect("equality witness");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
@@ -616,7 +612,7 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
     assert_eq!(actual.len(), scheduler.len() + 1);
     assert!(scheduler.iter().all(|member| actual.contains(member)));
 
-    let checked = fixture.package.graph().protocol("Refunds").unwrap();
+    let checked = fixture.package.checked().protocol("Refunds").unwrap();
     let controls = &checked.controls().controls();
     let attempt = controls
         .iter()
@@ -668,7 +664,7 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
     assert!(
         fixture
             .package
-            .graph()
+            .checked()
             .protocol("Refunds")
             .unwrap()
             .controls()
@@ -989,7 +985,7 @@ fn compensation_attempt_bound_admits_n_and_refuses_attempt_n_plus_one() {
             let fixture = fixture_for_template(bound, None, name);
             let keys = fixture
                 .package
-                .graph()
+                .checked()
                 .protocol_node_keys("Refunds")
                 .expect("protocol node keys");
             let read = fsl_package::read_evaluation_package(

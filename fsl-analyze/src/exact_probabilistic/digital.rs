@@ -121,8 +121,8 @@ pub(super) fn build<'s, 'a>(
     {
         return Err(ProductRefusal::TimedFormShape {
             span: claim.facts().span(),
-            claim: claim.facts().occurrence().cloned(),
-            member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
+            claim: claim.claim().occurrence().cloned(),
+            member: fsl_semantics::check::timed_form_member_path(claim.claim()),
         });
     }
     Ok(built)
@@ -346,8 +346,8 @@ fn configured_with_starts<'s, 'a, 'c>(
     if symbolic_elapsed && timed.carries_clocks() {
         return Err(ProductRefusal::TimedFormShape {
             span: claim.facts().span(),
-            claim: claim.facts().occurrence().cloned(),
-            member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
+            claim: claim.claim().occurrence().cloned(),
+            member: fsl_semantics::check::timed_form_member_path(claim.claim()),
         });
     }
     let lattice_elapsed = symbolic_elapsed && super::route::every_delay_given(system, claim);
@@ -1357,11 +1357,8 @@ fn window_reward(
                 .declared_key()
                 .ok_or_else(|| ProductRefusal::TimedFormShape {
                     span: claim.facts().span(),
-                    claim: claim.facts().occurrence().cloned(),
-                    member: fsl_semantics::check::timed_form_member_path(
-                        claim.claim(),
-                        claim.facts(),
-                    ),
+                    claim: claim.claim().occurrence().cloned(),
+                    member: fsl_semantics::check::timed_form_member_path(claim.claim()),
                 })?;
             json!([
                 "declared",
@@ -1374,7 +1371,7 @@ fn window_reward(
     let model = system
         .source_package()
         .ok_or_else(|| fault("window-subject-has-a-package"))?
-        .graph()
+        .checker_record()
         .model_roots()
         .find(|(selection, _)| **selection == claim.subject().package)
         .map(|(_, node)| node)
@@ -1391,13 +1388,13 @@ impl<'c> Form<'c> {
     fn of(claim: fsl_replay::ClaimRef<'c>) -> Result<Self, ProductRefusal> {
         let shape = || ProductRefusal::TimedFormShape {
             span: claim.facts().span(),
-            claim: claim.facts().occurrence().cloned(),
-            member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
+            claim: claim.claim().occurrence().cloned(),
+            member: fsl_semantics::check::timed_form_member_path(claim.claim()),
         };
         let shape_at = |chain: &[usize]| ProductRefusal::TimedFormShape {
             span: claim.facts().span(),
-            claim: claim.facts().occurrence().cloned(),
-            member: fsl_semantics::check::formula_member_path(claim.facts(), chain),
+            claim: claim.claim().occurrence().cloned(),
+            member: fsl_semantics::check::formula_member_path(claim.claim(), claim.facts(), chain),
         };
         let claim_ref = claim;
         let claim = claim.claim();
@@ -2028,7 +2025,7 @@ pub(super) fn timed_measure_objective(
             } else {
                 TimedProbabilityRoute::Digital
             },
-            unit: timed.source().unit_node.clone(),
+            unit: timed.source().unit_node().clone(),
             scale,
             form: TimedProbabilityForm::TimeWindowMeasure,
             chain: None,
@@ -2994,11 +2991,8 @@ impl<'c> Builder<'_, '_, 'c> {
         if !equal {
             return Err(ProductRefusal::TimedFormShape {
                 span: self.claim.facts().span(),
-                claim: self.claim.facts().occurrence().cloned(),
-                member: fsl_semantics::check::timed_form_member_path(
-                    self.claim.claim(),
-                    self.claim.facts(),
-                ),
+                claim: self.claim.claim().occurrence().cloned(),
+                member: fsl_semantics::check::timed_form_member_path(self.claim.claim()),
             }
             .into());
         }
@@ -3043,11 +3037,8 @@ impl<'c> Builder<'_, '_, 'c> {
     fn source_premise_refusal(&self) -> Halt {
         ProductRefusal::TimedFormShape {
             span: self.claim.facts().span(),
-            claim: self.claim.facts().occurrence().cloned(),
-            member: fsl_semantics::check::timed_form_member_path(
-                self.claim.claim(),
-                self.claim.facts(),
-            ),
+            claim: self.claim.claim().occurrence().cloned(),
+            member: fsl_semantics::check::timed_form_member_path(self.claim.claim()),
         }
         .into()
     }
@@ -4471,10 +4462,9 @@ impl<'c> Builder<'_, '_, 'c> {
                     if self.symbolic_elapsed && !step.carries().is_empty() {
                         return Err(ProductRefusal::TimedFormShape {
                             span: self.claim.facts().span(),
-                            claim: self.claim.facts().occurrence().cloned(),
+                            claim: self.claim.claim().occurrence().cloned(),
                             member: fsl_semantics::check::timed_form_member_path(
                                 self.claim.claim(),
-                                self.claim.facts(),
                             ),
                         }
                         .into());
@@ -4664,7 +4654,7 @@ impl<'c> Builder<'_, '_, 'c> {
             &model,
             &self.source_clock_identities,
             None,
-            &self.timed.source().unit_node,
+            &self.timed.source().unit_node(),
             IdentityLimits::default(),
             &mut *admission,
             self.cancel,
@@ -4695,11 +4685,8 @@ impl<'c> Builder<'_, '_, 'c> {
         {
             return Err(ProductRefusal::TimedFormShape {
                 span: self.claim.facts().span(),
-                claim: self.claim.facts().occurrence().cloned(),
-                member: fsl_semantics::check::timed_form_member_path(
-                    self.claim.claim(),
-                    self.claim.facts(),
-                ),
+                claim: self.claim.claim().occurrence().cloned(),
+                member: fsl_semantics::check::timed_form_member_path(self.claim.claim()),
             }
             .into());
         }
@@ -4831,7 +4818,7 @@ impl<'c> Builder<'_, '_, 'c> {
         };
         let unit = json!([
             "declared",
-            fsl_foundation::node_wire::node_key_to_json(&self.timed.source().unit_node)
+            fsl_foundation::node_wire::node_key_to_json(&self.timed.source().unit_node())
                 .map_err(|_| fault("certificate-time-unit-encodes"))?
         ]);
         let clocks = self
@@ -5015,7 +5002,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 );
                 let result = fsl_replay::digital_probability_product_key_with_delay(
                     input,
-                    &self.timed.source().unit_node,
+                    &self.timed.source().unit_node(),
                     &true_sum,
                     &total_sum,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
@@ -6417,7 +6404,8 @@ impl<'c> Builder<'_, '_, 'c> {
                 let magnitude =
                     Rational::new(Integer::from(edge.elapsed_ticks), Integer::from(self.scale))
                         .map_err(|_| fault("elapsed-reward-scale-is-positive"))?;
-                let unit = filament_exact::UnitId::declared(self.timed.source().unit_node.clone());
+                let unit =
+                    filament_exact::UnitId::declared(self.timed.source().unit_node().clone());
                 rewards.push((name, Value::Quantity(Quantity::new(magnitude, unit))));
             }
             if ProductStateStore::state_count(&self.nodes) >= self.max_states
@@ -10255,7 +10243,7 @@ mod current_ready_tests {
         for admitted in [false, true] {
             let world = world();
             let system = world.system();
-            let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+            let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
             let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
             let initial = timed
                 .initial()
@@ -10337,7 +10325,7 @@ mod current_ready_tests {
     fn current_ready_positive_exhaustion_and_native_disable_reenable_preserve_due_order() {
         let world = world();
         let system = world.system();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let initial = timed
             .initial()
@@ -10429,7 +10417,7 @@ mod current_ready_tests {
     fn current_ready_rejects_enabled_foreign_parameter_identity_of_the_same_operation() {
         let world = world();
         let system = world.system();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let initial = timed
             .initial()
@@ -10474,7 +10462,7 @@ mod current_ready_tests {
         for case in 0..3 {
             let world = world();
             let system = world.system();
-            let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+            let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
             let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
             let initial = timed
                 .initial()
@@ -10598,7 +10586,7 @@ mod potential_enabled_tests {
         for reset in [false, true] {
             let world = mixed_world(reset);
             let system = world.system();
-            let claim = crate::test_claims::claim_refs(world.package.graph())[0];
+            let claim = crate::test_claims::claim_refs(world.package.checker_record())[0];
             let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
             let initial = timed
                 .initial()
@@ -10706,7 +10694,7 @@ mod potential_enabled_tests {
     fn potential_enabled_zero_suppressed_or_unselected_mixed_identity_can_be_disabled() {
         let world = mixed_world(false);
         let system = world.system();
-        let claim = crate::test_claims::claim_refs(world.package.graph())[0];
+        let claim = crate::test_claims::claim_refs(world.package.checker_record())[0];
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let initial = timed
             .initial()
@@ -10802,7 +10790,7 @@ mod potential_enabled_tests {
             &body,
         );
         let system = world.system();
-        let claim = crate::test_claims::claim_refs(world.package.graph())[0];
+        let claim = crate::test_claims::claim_refs(world.package.checker_record())[0];
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let initial = timed
             .initial()
@@ -10861,7 +10849,7 @@ mod potential_enabled_tests {
             for case in 0..3 {
                 let world = mixed_world(false);
                 let system = world.system();
-                let claim = crate::test_claims::claim_refs(world.package.graph())[0];
+                let claim = crate::test_claims::claim_refs(world.package.checker_record())[0];
                 let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
                 let initial = timed
                     .initial()

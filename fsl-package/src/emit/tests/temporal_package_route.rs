@@ -71,6 +71,7 @@ fn native_use_slot_corpus(
         prepared_graph(text, EmitLimits::fixture(), &filament_exact::Cancel::new())
             .expect("source preparation is admitted");
     let mut selections = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .filter_map(|clause| {
@@ -79,7 +80,7 @@ fn native_use_slot_corpus(
                     timestamp_unit: unit.into(),
                 })
                 .or_else(|| fixture_clock(clause.clause().profile()))?;
-            Some(crate::emit::TemporalClockSelection::new(
+            Some(crate::emit::temporal_clock_selection(
                 graph.source().clone(),
                 crate::emit::tests::temporal_span(&graph, clause),
                 clock,
@@ -92,7 +93,7 @@ fn native_use_slot_corpus(
                 timestamp_unit: unit.into(),
             })
             .or_else(|| fixture_clock(clause.profile()))?;
-        Some(crate::emit::TemporalClockSelection::new(
+        Some(crate::emit::temporal_clock_selection(
             graph.source().clone(),
             clause.span(),
             clock,
@@ -173,16 +174,16 @@ fn native_use_slot_corpus(
         };
         let identity = operation.identity().unwrap();
         let originals = checked
-            .graph()
+            .checker_record()
             .occurrences()
             .filter(|(key, origin, location)| {
                 origin.role().as_str() == "expression"
                     && checked
-                        .graph()
+                        .checker_record()
                         .region(location)
                         .is_some_and(|region| region.start() == start && region.end() == end)
                     && checked
-                        .graph()
+                        .checker_record()
                         .semantic_graph()
                         .node(key.clone())
                         .is_some_and(|node| match node.body() {
@@ -500,7 +501,7 @@ fn consuming_rows_are_required_by_strict_admission() {
 #[test]
 fn checked_package_admission_recognizes_builtin_temporal_selections() {
     let compiled = compile_with(&unit(EVENT, &declared("Only", BODY)), &authority);
-    let mut wire: Value = serde_json::from_slice(compiled.emission.package.bytes())
+    let mut wire: Value = serde_json::from_slice(compiled.emission.package().bytes())
         .expect("emitted checked package JSON");
     let selections = wire["lock"]["definition_selections"]
         .as_array_mut()
@@ -555,7 +556,7 @@ fn the_emission_returns_the_clause_refs_and_rows_it_wrote() {
     for order in [["First", "Second"], ["Second", "First"]] {
         let compiled = compile_with(&twins(order), &authority);
         let rows = compiled.emission.temporal_rows();
-        let package = admit_bytes(compiled.emission.package.bytes(), &compiled.wire);
+        let package = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
 
         let names = package.temporal_clause_names().expect("name rows");
         assert_eq!(rows.clauses().len(), names.len());
@@ -622,7 +623,7 @@ fn each_node_reads_its_own_clock_row() {
         ),
         &authority,
     );
-    let package = admit_bytes(compiled.emission.package.bytes(), &compiled.wire);
+    let package = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
     let ids = clause_ids(&package);
     assert_eq!(ids.len(), 2, "two nodes");
     let mut seen = Vec::new();
@@ -781,7 +782,7 @@ fn the_formula_graph_lists_each_node_with_its_operand_positions() {
         EVENT,
         &declared("Due", "always[0,30] holds(c.versionNumber <= 1)"),
     ));
-    let package = admit_bytes(compiled.emission.package.bytes(), &compiled.wire);
+    let package = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
     let [node] = clause_ids(&package).try_into().expect("one clause");
     let view = temporal_subject(&package, &node).unwrap();
     let graph: Vec<_> = view
@@ -812,7 +813,7 @@ fn the_formula_graph_lists_each_node_with_its_operand_positions() {
              and holds(c.versionNumber >= 13))",
         ),
     ));
-    let package = admit_bytes(compiled.emission.package.bytes(), &compiled.wire);
+    let package = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
     let [node] = clause_ids(&package).try_into().expect("one clause");
     let view = temporal_subject(&package, &node).unwrap();
     let graph: Vec<_> = view
@@ -858,7 +859,7 @@ fn atoms(order: [usize; 4]) -> String {
 
 fn bound(unit: &str) -> Vec<bool> {
     let compiled = compile(unit);
-    let package = admit_bytes(compiled.emission.package.bytes(), &compiled.wire);
+    let package = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
     let [node] = clause_ids(&package).try_into().expect("one clause");
     let view = temporal_subject(&package, &node).unwrap();
     assert_eq!(view.predicate_leaves().len(), 4, "the guard is no atom");
@@ -891,7 +892,7 @@ fn aggregate_formula_graph_retains_members_and_capture_binding() {
          }}\n"
     );
     let compiled = compile(&source);
-    let package = admit_bytes(compiled.emission.package.bytes(), &compiled.wire);
+    let package = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
     let node = clause_ids(&package).pop().expect("one temporal clause");
     let view = temporal_subject(&package, &node).expect("aggregate is a readable formula atom");
     let aggregate = view
@@ -951,10 +952,11 @@ fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
         let cancel = filament_exact::Cancel::new();
         let (graph, owner) = prepared_graph(&text, limits, &cancel)?;
         let selections = graph
+            .checked()
             .temporal_clauses()
             .iter()
             .map(|node| {
-                TemporalClockSelection::new(
+                crate::emit::temporal_clock_selection(
                     graph.source().clone(),
                     crate::emit::tests::temporal_span(&graph, node),
                     fixture_clock(node.clause().profile()).expect("supported clock"),
@@ -962,7 +964,7 @@ fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
             })
             .collect::<Vec<_>>();
         let package = CheckedPackage::link_prepared(graph, owner)?;
-        let graph = package.graph();
+        let graph = package.checker_record();
         let mut owner = package
             .source_use_owner()
             .expect("original owner")

@@ -274,7 +274,7 @@ fn r21_an_on_each_refutation_forged_for_a_true_claim_is_not_reproduced() {
         .take()
         .expect("the refutation carries a witness");
     let subject = world.checker();
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     let replay = |evidence: &fsl_replay::ProbabilisticCounterexample, name: &str| {
         subject
             .replay_on_each_witness(

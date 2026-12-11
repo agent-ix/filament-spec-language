@@ -691,7 +691,7 @@ impl Documents {
         protocol: &str,
         selection: &[MemorySelection],
     ) -> ProtocolSubject<'a> {
-        let checked = package.graph().protocol(protocol).expect("the protocol");
+        let checked = package.checked().protocol(protocol).expect("the protocol");
         ProtocolSubject {
             model: ModelSubject {
                 simulation: ModelSimulationRequest {

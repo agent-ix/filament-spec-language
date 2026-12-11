@@ -629,7 +629,9 @@ pub(super) fn dispatch(
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
-    if let filament_checked::model::probabilistic::ProbScheduler::Workload(workload) = &original.scheduler() {
+    if let filament_checked::model::probabilistic::ProbScheduler::Workload(workload) =
+        &original.scheduler()
+    {
         return super::workload::dispatch(graph, key, current, choices, workload, source, budget);
     }
     for choice in choices {
@@ -980,11 +982,9 @@ pub(super) fn ordered_tree(
     let alternatives = ordered_trees_with(
         cell.fork(budget)?,
         prefire,
-        None,
-        None,
+        OrderedTreeObservation::Initial(initial_choices),
         ages,
         original,
-        Some(initial_choices),
         source,
         budget,
     )?;
@@ -1028,11 +1028,9 @@ pub(super) fn ordered_trees_at_ready(
     ordered_trees_with(
         cell,
         ready,
-        None,
-        Some(symbolic),
+        OrderedTreeObservation::Ready(symbolic),
         ages,
         due,
-        None,
         source,
         budget,
     )
@@ -1045,6 +1043,19 @@ type PendingTree = (
     Vec<Schedule>,
     bool,
 );
+
+pub(super) enum OrderedTreeObservation<'a> {
+    Initial(&'a [super::PhysicalChoice]),
+    Ready((
+        &'a TimedState,
+        &'a [PhysicalChoice],
+        &'a filament_checked::model::probabilistic::ProbScheduler,
+    )),
+    Actual {
+        point: &'a TimedState,
+        choices: &'a [super::PhysicalChoice],
+    },
+}
 
 struct SymbolicNodeInput<'a> {
     cell: LawCell,
@@ -1110,18 +1121,19 @@ fn fork_point(
 pub(super) fn ordered_trees_with(
     cell: LawCell,
     frame: &Frame,
-    actual: Option<&TimedState>,
-    symbolic: Option<(
-        &TimedState,
-        &[PhysicalChoice],
-        &filament_checked::model::probabilistic::ProbScheduler,
-    )>,
+    observation: OrderedTreeObservation<'_>,
     before: &[law_cell::Age],
     remaining: &[Schedule],
-    initial_choices: Option<&[super::PhysicalChoice]>,
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<LawCell>, Error> {
+    let (actual, symbolic, initial_choices) = match observation {
+        OrderedTreeObservation::Initial(choices) => (None, None, Some(choices)),
+        OrderedTreeObservation::Ready(symbolic) => (None, Some(symbolic), None),
+        OrderedTreeObservation::Actual { point, choices } => {
+            (Some(point), None, Some(choices))
+        }
+    };
     let super::SourceContext {
         timed, caps, scale, ..
     } = *source;
@@ -1926,7 +1938,7 @@ mod tests {
         let system = world.system();
         let claim = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()

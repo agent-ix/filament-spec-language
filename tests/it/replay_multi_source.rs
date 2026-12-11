@@ -135,12 +135,16 @@ fn positive_multi_unit_package() -> Vec<u8> {
     )
     .unwrap()
     .into_value();
-    spine::package(&checked[0], spine::PackageEmissionLimits::default(), &Cancel::new())
-        .unwrap()
-        .into_value()
-        .package()
-        .bytes()
-        .to_vec()
+    spine::package(
+        &checked[0],
+        spine::PackageEmissionLimits::default(),
+        &Cancel::new(),
+    )
+    .unwrap()
+    .into_value()
+    .package()
+    .bytes()
+    .to_vec()
 }
 
 fn request(source_order: Vec<&str>, documents: Vec<Vec<u8>>) -> ReplayRequestWire {
@@ -342,7 +346,7 @@ fn d10_units(reverse: bool) -> D10Units {
     .into_value();
     let clause = checked[0]
         .package()
-        .graph()
+        .checked()
         .state_clause("I")
         .expect("D10 precondition exists");
     let clause_node = clause.identity().clone();
@@ -871,7 +875,7 @@ fn temporal_selection_on_a_library_source_reaches_its_emission() {
     )
     .expect("the library unit parses")
     .into_value();
-    let selection = fsl_package::TemporalClockSelection::new(
+    let selection = fsl_package::temporal_clock_selection(
         library.source().reference().clone(),
         fsl_foundation::source::Span { start: 0, end: 1 },
         fsl_package::ClockConfiguration::EventPosition {

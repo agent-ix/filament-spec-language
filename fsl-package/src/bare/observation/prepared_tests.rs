@@ -93,14 +93,15 @@ fn with_bare(
     )
     .expect("the emitted checked source strictly admits");
     let mut budget = V2ReadLimits::fixture().native_join_budget();
-    let rows = read
-        .emission()
-        .identity_rows(read.admitted(), &mut budget)
-        .expect("the actual emitted native identity rows");
-    let equality = read
-        .emission()
-        .equality_witness(read.admitted(), &mut budget)
-        .expect("the actual emitted equality witness");
+    let rows =
+        crate::emit::identity_rows::identity_rows(&read.emission(), read.admitted(), &mut budget)
+            .expect("the actual emitted native identity rows");
+    let equality = crate::emit::equality_reader::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut budget,
+    )
+    .expect("the actual emitted equality witness");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {

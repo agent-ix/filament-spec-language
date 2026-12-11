@@ -112,7 +112,7 @@ fn exact_item<'a>(
             simulation: world.request(),
             proof_bounds: Vec::new(),
         },
-        claim: crate::claims::claim_ref(world.package.graph(), claim),
+        claim: crate::claims::claim_ref(world.package.checker_record(), claim),
         limits,
     };
     let item = make(RequestIndex::new(0), request);
@@ -189,7 +189,7 @@ pub(super) fn sampled(world: &World, claim: &str) -> Answer {
                 simulation: world.request(),
                 proof_bounds: Vec::new(),
             },
-            claim: crate::claims::claim_ref(world.package.graph(), claim),
+            claim: crate::claims::claim_ref(world.package.checker_record(), claim),
             method: StatisticalMethod::Okamoto,
             seed: 7,
             sampler: DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")

@@ -241,7 +241,8 @@ pub(super) fn build(
     let signature = compiled
         .checked
         .package()
-        .graph()
+        .checked()
+        .functions()
         .callable(function)
         .ok_or_else(|| UnbuildableCause::UnknownFunction(function.to_owned()))?;
     let arguments = request["call"]

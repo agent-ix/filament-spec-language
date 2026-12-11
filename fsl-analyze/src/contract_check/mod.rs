@@ -371,7 +371,7 @@ impl ContractSimulationInput for SourceSimulationInput<'_> {
         let (declaring, name) = self.refinement.facts().step(row)?.concrete_operation()?;
         let anchor = self
             .package
-            .graph()
+            .checker_record()
             .operation_anchor_of(declaring.clone(), name)?
             .clone();
         Some(fsl_replay::contract_check::ContractOperationIdentity {
@@ -393,7 +393,7 @@ impl ContractSimulationInput for SourceSimulationInput<'_> {
 
     #[implements("FR-940-AC-54")]
     fn typed_value_json(&self, value: &filament_exact::Value) -> Option<serde_json::Value> {
-        let scope = self.world.graph().scope();
+        let scope = self.world.checked().scope();
         fsl_eval::simulation::model::typed_value_json(
             value,
             scope.types(),
@@ -420,7 +420,7 @@ fn source_simulation<'a>(
     let package = package?;
     let abstract_subject = request.abstract_subject.as_ref()?;
     let (refinement, facts) = package
-        .graph()
+        .checker_record()
         .refinement_emitting(request.claim.claim().node())?;
     let refinement = fsl_replay::SourceRefinement::new(refinement, facts);
     Some(SourceSimulationInput {

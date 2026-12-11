@@ -213,7 +213,8 @@ fn a_literal_compares_in_a_call_a_binding_and_a_field_read() {
     assert!(truth(&fixture, "viaLet", vec![]));
     let ValueType::Composite(ref key) = fixture
         .package
-        .graph()
+        .checked()
+        .functions()
         .callable("viaField")
         .expect("viaField")
         .parameters()[0]

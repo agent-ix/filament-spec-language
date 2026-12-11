@@ -11,11 +11,11 @@ use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::bound::DomainKind;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     check_clauses, claim_requirements, fsl_population, ClauseCheck, TemporalTraceFamily,
 };
 use fsl_semantics::family::{ClaimExtent, FamilyContract};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -61,7 +61,7 @@ fn reaches_two(declarations: &str) -> (Vec<u8>, ClauseCheck) {
 
 /// The unit's package checked with no temporal clause: the graph that keys
 /// the `config_history` population.
-fn graph(document: &[u8]) -> CheckedGraph {
+fn graph(document: &[u8]) -> SourceCheckedGraph {
     admit_and_assemble(document)
         .expect("the unit assembles")
         .check(

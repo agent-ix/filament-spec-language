@@ -426,7 +426,7 @@ impl Context<'_, '_, '_> {
                 &model,
                 &self.source_clock_identities,
                 None,
-                &self.timed.source().unit_node,
+                self.timed.source().unit_node(),
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
                 self.cancel,
@@ -673,8 +673,11 @@ pub(super) fn memberships(
             || timed.carries_clocks()
             || timed.is_free_delay()
             || timed.tick_period().is_some()
-            || timed.source().source != filament_checked::model::temporal::TimeSourceKind::Dense
-            || !matches!(claim.scheduler(), filament_checked::model::probabilistic::ProbScheduler::Every)
+            || *timed.source().source() != filament_checked::model::temporal::TimeSourceKind::Dense
+            || !matches!(
+                claim.scheduler(),
+                filament_checked::model::probabilistic::ProbScheduler::Every
+            )
             || super::super::super::admission::delays_of(timed.system(), claim)?
                 != fsl_eval::simulation::model::DelayClass::Free
         {
@@ -952,7 +955,7 @@ pub(super) mod tests {
         let system = world.system();
         let original = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -1059,7 +1062,7 @@ pub(super) mod tests {
         let system = world.system();
         let original = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()

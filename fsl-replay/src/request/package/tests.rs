@@ -136,7 +136,7 @@ fn a_package_keeps_the_replay_members_and_the_function_facts_only() {
 #[test]
 fn a_package_keeps_the_clock_and_lock_members_it_reads() {
     use filament_contract_model::ClockConfiguration;
-    use fsl_package::ClockSelectionCause;
+    use fsl_package_base::ClockSelectionCause;
     let bytes = br#"{"name":"p",
         "temporal_bindings":[{"declaration":"a","occurrence":0,"clock_name":"plant-ms",
             "clock":{"kind":"timestamped_event","timestamp_unit":"ms"}}],

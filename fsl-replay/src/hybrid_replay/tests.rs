@@ -8,8 +8,8 @@ use filament_exact::Rational;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::SourceIdentity;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridClaim, HybridTerm, ModeIndex, PackageDeclarations};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use super::expand::Expander;
@@ -79,16 +79,16 @@ const CLAIMS: &str =
      }\n";
 
 /// A checked unit and the declared names of its hybrid claims, in the order
-/// `CheckedGraph::hybrid_claims` lists them (a checked claim keeps no name).
+/// `SourceCheckedGraph::hybrid_claims` lists them (a checked claim keeps no name).
 struct Unit {
-    graph: CheckedGraph,
+    graph: SourceCheckedGraph,
     claims: Vec<String>,
 }
 
 impl std::ops::Deref for Unit {
-    type Target = CheckedGraph;
+    type Target = SourceCheckedGraph;
 
-    fn deref(&self) -> &CheckedGraph {
+    fn deref(&self) -> &SourceCheckedGraph {
         &self.graph
     }
 }
@@ -129,7 +129,7 @@ fn check(declarations: &str) -> Unit {
     Unit { graph, claims }
 }
 
-pub(super) fn graph_for_class_walk() -> CheckedGraph {
+pub(super) fn graph_for_class_walk() -> SourceCheckedGraph {
     check(&braking(FLOW, "v >= 0")).graph
 }
 
@@ -147,7 +147,7 @@ fn claim<'g>(unit: &'g Unit, name: &str) -> &'g CheckedHybridClaim {
 }
 
 fn static_replay(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     claim: &CheckedHybridClaim,
     trace: &HybridTrace,
 ) -> Result<StaticReplay, HybridReplayRefusal> {
@@ -155,7 +155,7 @@ fn static_replay(
 }
 
 fn exact_replay(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     claim: &CheckedHybridClaim,
     trace: &HybridTrace,
 ) -> Result<ExactReplay, HybridReplayRefusal> {
@@ -830,7 +830,7 @@ mod settlement {
     use crate::result::{DisagreementCause, HybridTraceDisagreement};
     use filament_exact::LimitKind;
     use fsl_foundation::{BackendId, RequestIndex};
-    use fsl_package::wire_id::WireGraph;
+    use fsl_package_base::wire_id::WireGraph;
     use fsl_semantics::check::VariableIndex;
     use serde_json::{json, Value};
     use std::collections::BTreeSet;
@@ -1647,7 +1647,7 @@ mod settlement {
             crate::ReplayLimits::default(),
         ))
         .expect("the unit compiles");
-        let wire = fsl_package::wire_id::WireGraph::read_package_bytes(package.package().bytes())
+        let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes(package.package().bytes())
             .expect("the emitted graph");
         let defined = unit
             .claims
@@ -1986,7 +1986,7 @@ mod settlement {
     }
 
     /// The graph of the package emitted for `text`, which spells a `Locus`.
-    fn emitted_wire(text: &str) -> fsl_package::wire_id::WireGraph {
+    fn emitted_wire(text: &str) -> fsl_package_base::wire_id::WireGraph {
         let package = crate::compile_package(crate::CompileRequest::new(
             crate::CompileUnit {
                 source: SourceIdentity::new("test", "hybrid-locus"),
@@ -2000,7 +2000,7 @@ mod settlement {
             crate::ReplayLimits::default(),
         ))
         .expect("the unit compiles");
-        fsl_package::wire_id::WireGraph::read_package_bytes(package.package().bytes())
+        fsl_package_base::wire_id::WireGraph::read_package_bytes(package.package().bytes())
             .expect("the emitted graph")
     }
 

@@ -745,7 +745,7 @@ struct FinishMeasureInterval<'a, 'model> {
     checker: &'a ProbabilityCheckSubject<'model>,
     claim: fsl_replay::ClaimRef<'a>,
     claims: &'a [filament_checked::model::probabilistic::CheckedProbabilisticClaim],
-    item: &'a fsl_package::ObligationIdentity,
+    item: &'a fsl_package_base::ObligationIdentity,
     product: &'a ProbProduct,
     kind: MeasurePayoffKind,
     lower: Vec<Dyadic>,

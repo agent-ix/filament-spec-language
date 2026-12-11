@@ -6,8 +6,7 @@ use crate::bare_term::BareClauseRefusal;
 use crate::protocol_view::{group_member, text};
 use crate::BarePackage;
 use filament_checked::model::probabilistic::{
-    Bound, BoundedMeasure, CheckedPredicate, Event, ProbForm, ReachTarget,
-    Weighting,
+    Bound, BoundedMeasure, CheckedPredicate, Event, ProbForm, ReachTarget, Weighting,
 };
 use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{

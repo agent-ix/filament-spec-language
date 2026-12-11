@@ -32,6 +32,7 @@ fsl-cst = { path = "../fsl-cst" }
 fsl-hybrid-reference = { path = "../fsl-hybrid-reference" }
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-package = { path = "../fsl-package" }
+fsl-package-base = { workspace = true, features = ["std"] }
 fsl-replay = { path = "../fsl-replay" }
 # EN-1 reads the checked temporal clause and the subject's admission
 # failure (layer 3), and the fairness set and property form (SV).

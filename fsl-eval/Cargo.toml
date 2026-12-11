@@ -28,6 +28,7 @@ ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" 
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-eval-kernel = { path = "../fsl-eval-kernel" }
 fsl-package = { path = "../fsl-package" }
+fsl-package-base = { workspace = true }
 fsl-semantics = { path = "../fsl-semantics" }
 filament-exact = { workspace = true }
 # ADR-011 X-8: the owner of the partial-value, completeness, activation and

@@ -262,7 +262,7 @@ fn the_request_writer_restricts_each_item_by_its_reductions() {
         &[[0, 0, 0]],
         &[crate::reduction::infinite("always holds(x.v <= 2)")],
     );
-    let records = world.package.graph().requirements();
+    let records = world.package.checker_record().requirements();
     let items = |registry: &Registry, reductions: Reductions| {
         let items = items_with_reductions(
             records,

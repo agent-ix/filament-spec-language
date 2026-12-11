@@ -5,15 +5,13 @@
 //! a fixed order. Run over TC-458's `ConfigVersion` fixture package
 //! (`crate::model_operations`).
 
+use filament_checked::model::task::{ScheduleClaim, SchedulingPolicy, Wcet};
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::check::{
-    CheckCause, TaskSetDefect, TemporalCause, TimedConstruct,
-};
-use filament_checked::model::task::{ScheduleClaim, SchedulingPolicy, Wcet};
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{CheckCause, TaskSetDefect, TemporalCause, TimedConstruct};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -58,7 +56,7 @@ fn unit_text(declarations: &str) -> String {
 
 fn check(
     declarations: &str,
-) -> Result<CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     admit_and_assemble_with_profiles(&document(), PROFILES, &unit_text(declarations))
         .expect("S2 keeps the task-set forms")
         .check(
@@ -68,7 +66,7 @@ fn check(
         )
 }
 
-fn checked(declarations: &str) -> CheckedGraph {
+fn checked(declarations: &str) -> SourceCheckedGraph {
     check(declarations).unwrap_or_else(|refusals| panic!("{declarations}: {refusals:?}"))
 }
 
@@ -134,7 +132,7 @@ fn ctl_checks_and_its_claims_carry_the_schedulability_kind() {
         "{}schedulable CtlFp on Ctl under fixed_priority;\nschedulable CtlEdf on Ctl under edf;\n",
         ctl(5)
     ));
-    let sets = graph.task_sets();
+    let sets = graph.checked().task_sets();
     let [set] = sets.task_sets() else {
         panic!("one task set: {:?}", sets.task_sets());
     };
@@ -159,7 +157,10 @@ fn ctl_checks_and_its_claims_carry_the_schedulability_kind() {
         *fp.claim(),
         ScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority)
     );
-    assert_eq!(*edf.claim(), ScheduleClaim::Schedulable(SchedulingPolicy::Edf));
+    assert_eq!(
+        *edf.claim(),
+        ScheduleClaim::Schedulable(SchedulingPolicy::Edf)
+    );
     for claim in [fp, edf] {
         assert_eq!(
             fsl_semantics::check::schedule_claim_requirements(claim).kind(),
@@ -182,7 +183,7 @@ fn fixed_work_requires_bcet_to_equal_the_applicable_budget() {
          task variable periodic 4 ms deadline 4 ms bcet 1 ms wcet 2 ms lo;\n\
          }\n",
     );
-    let [lo, hi, variable] = &graph.task_sets().task_sets()[0].tasks()[..] else {
+    let [lo, hi, variable] = &graph.checked().task_sets().task_sets()[0].tasks()[..] else {
         panic!("three checked task rows");
     };
     assert_eq!(fsl_semantics::check::task_fixed_work(lo), Some(&int(1)));
@@ -357,8 +358,7 @@ fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
         ctl(5)
     ));
     assert_eq!(
-        default.task_sets().task_sets()[0]
-            .unit(),
+        default.checked().task_sets().task_sets()[0].unit(),
         Some("ms")
     );
 
@@ -366,7 +366,7 @@ fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
         "{}schedulable CtlFp on Ctl under fixed_priority;\nresponse R on Ctl.c <= 12 ms under fixed_priority;\n",
         ctl(5).replace("task a periodic 4 ms", "task a periodic 4000 us")
     ));
-    let sets = graph.task_sets();
+    let sets = graph.checked().task_sets();
     let set = &sets.task_sets()[0];
     assert_eq!(set.unit(), Some("us"));
     assert_eq!(
@@ -441,12 +441,9 @@ fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
          schedulable CtlFp on Ctl under fixed_priority;\n\
          response R on Ctl.c <= 12 ms under fixed_priority;\n",
     );
-    let reordered_sets = reordered.task_sets();
+    let reordered_sets = reordered.checked().task_sets();
     let reordered_set = &reordered_sets.task_sets()[0];
-    assert_eq!(
-        reordered_set.unit(),
-        Some("us")
-    );
+    assert_eq!(reordered_set.unit(), Some("us"));
     for name in ["a", "b", "c"] {
         let task = set
             .tasks()
@@ -461,7 +458,8 @@ fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
         assert_eq!(reordered_task, task, "all checked values for task {name}");
     }
     assert_eq!(
-        reordered_set.unit(), set.unit(),
+        reordered_set.unit(),
+        set.unit(),
         "the complete unit value is unchanged"
     );
     let reordered_response = reordered_sets
@@ -657,7 +655,7 @@ fn fractional_and_decimal_values_convert_exactly() {
          task b periodic 2500 us deadline 1.25 ms wcet rational(1, 3) ms jitter rational(1, 2000) s lo;\n\
          }\n",
     );
-    let set = &graph.task_sets().task_sets()[0];
+    let set = &graph.checked().task_sets().task_sets()[0];
     assert_eq!(set.unit(), Some("ms"));
     let [a, b] = &set.tasks()[..] else {
         panic!("two tasks");

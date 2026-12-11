@@ -903,7 +903,7 @@ fn temporal_clock_selections(
     identity: &fsl_foundation::SourceIdentity,
     path: &str,
     bytes: &[u8],
-) -> Vec<fsl_package::TemporalClockSelection> {
+) -> Vec<fsl_package_base::TemporalClockSelection> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use fsl_forms::DeclarationForm;
     use fsl_package::{ClockConfiguration, TemporalClockSelection};
@@ -952,7 +952,7 @@ fn temporal_clock_selections(
                 }
                 _ => return None,
             };
-            Some(TemporalClockSelection::new(
+            Some(fsl_package::temporal_clock_selection(
                 parsed.source().reference().clone(),
                 form.span(),
                 clock,
@@ -974,7 +974,7 @@ fn exit_code(report: &ClauseRunReport) -> u8 {
 
 struct ObservedReplayInput {
     wire: ReplayRequestWire,
-    temporal_selections: Vec<fsl_package::TemporalClockSelection>,
+    temporal_selections: Vec<fsl_package_base::TemporalClockSelection>,
 }
 
 impl std::ops::Deref for ObservedReplayInput {
@@ -1597,10 +1597,10 @@ fn observed_replay_request(
     .expect("the temporal fixture compiles with its explicit clock selection");
     let package = compiled.checked.package();
     let (clause_node, clause_facts) = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
-        .zip(package.graph().temporal_clause_facts())
+        .zip(package.checker_record().temporal_clause_facts())
         .find(|(node, _)| node.clause().name() == name)
         .expect("the fixture temporal clause exists");
     let node = clause_node.identity().clone();
@@ -1680,15 +1680,16 @@ fn observed_replay_request(
         loop_start,
         fairness: clause_node.clause().fairness().to_vec(),
         interval: match &kind {
-            crate::ObservedTemporalKind::Formula => clause_facts
-                .operators()
-                .iter()
-                .find_map(|operator| match operator.interval.as_ref() {
-                    Some(filament_checked::model::temporal::CheckedInterval::Steps(interval)) => {
-                        Some(*interval)
+            crate::ObservedTemporalKind::Formula => {
+                clause_facts.operators().iter().find_map(|operator| {
+                    match operator.interval.as_ref() {
+                        Some(filament_checked::model::temporal::CheckedInterval::Steps(
+                            interval,
+                        )) => Some(*interval),
+                        _ => None,
                     }
-                    _ => None,
-                }),
+                })
+            }
             crate::ObservedTemporalKind::UndefinedEvaluation { .. } => None,
         },
         kind,
@@ -5664,7 +5665,7 @@ fn a_lasso_position_wraps_into_its_loop() {
 struct MixedUnitClock {
     checked: crate::spine::CheckedUnit,
     packages: fsl_semantics::model::intake::ModelPackageInput,
-    selections: Vec<fsl_package::TemporalClockSelection>,
+    selections: Vec<fsl_package_base::TemporalClockSelection>,
     millisecond: String,
 }
 
@@ -5739,7 +5740,7 @@ fn mixed_unit_clock_with_declarations(
         .find(|form| matches!(form.form(), fsl_forms::DeclarationForm::Temporal(_)))
         .map(fsl_forms::ParsedForm::span)
         .expect("the clause form");
-    let selections = vec![fsl_package::TemporalClockSelection::new(
+    let selections = vec![fsl_package::temporal_clock_selection(
         parsed.source().reference().clone(),
         span,
         fsl_package::ClockConfiguration::TimestampedEvent {
@@ -5852,7 +5853,7 @@ fn the_model_check_reemit_accepts_a_duration_window_in_another_unit() {
         ..
     } = mixed_unit_clock(true);
     let package = checked.package();
-    let [node] = package.graph().temporal_clauses() else {
+    let [node] = package.checked().temporal_clauses() else {
         panic!("one clause");
     };
     let identity = ClauseIdentity::resolve(
@@ -5861,7 +5862,7 @@ fn the_model_check_reemit_accepts_a_duration_window_in_another_unit() {
         node.clause(),
         &selections,
         &filament_exact::Cancel::new(),
-        fsl_package::EmitLimits::fixture(),
+        fsl_package_base::EmitLimits::fixture(),
     )
     .unwrap_or_else(|refusal| panic!("the re-emit resolves the clause: {refusal}"));
     assert!(identity.over().is_some(), "the clause ranges over `e`");
@@ -5925,7 +5926,7 @@ fn the_model_check_reemit_refuses_a_package_checked_without_the_clock_selection(
         ..
     } = mixed_unit_clock(false);
     let package = checked.package();
-    let [node] = package.graph().temporal_clauses() else {
+    let [node] = package.checked().temporal_clauses() else {
         panic!("one clause");
     };
     let refusal = ClauseIdentity::resolve(
@@ -5934,7 +5935,7 @@ fn the_model_check_reemit_refuses_a_package_checked_without_the_clock_selection(
         node.clause(),
         &selections,
         &filament_exact::Cancel::new(),
-        fsl_package::EmitLimits::fixture(),
+        fsl_package_base::EmitLimits::fixture(),
     )
     .expect_err("a bound in the written unit is no bound in the clock unit");
     let ClauseRootRefusal::Package(message) = refusal else {
@@ -5964,7 +5965,7 @@ fn the_clause_root_read_takes_the_callers_i2_input_bytes() {
         ..
     } = mixed_unit_clock(true);
     let package = checked.package();
-    let [node] = package.graph().temporal_clauses() else {
+    let [node] = package.checked().temporal_clauses() else {
         panic!("one clause");
     };
     let size = emit_original(package, &selections)
@@ -5973,9 +5974,9 @@ fn the_clause_root_read_takes_the_callers_i2_input_bytes() {
         .bytes()
         .len();
     let resolve = |artifact_bytes: usize| {
-        let read = fsl_package::V2ReadLimits {
+        let read = fsl_package_base::V2ReadLimits {
             artifact_bytes,
-            ..fsl_package::V2ReadLimits::bounded(0)
+            ..fsl_package_base::V2ReadLimits::bounded(0)
         };
         ClauseIdentity::resolve(
             package,
@@ -5983,7 +5984,7 @@ fn the_clause_root_read_takes_the_callers_i2_input_bytes() {
             node.clause(),
             &selections,
             &filament_exact::Cancel::new(),
-            fsl_package::EmitLimits::fixture().with_read(read),
+            fsl_package_base::EmitLimits::fixture().with_read(read),
         )
     };
     resolve(size).unwrap_or_else(|refusal| panic!("a bound at the size admits: {refusal}"));
@@ -6071,7 +6072,7 @@ fn reemit_subject<'a>(
                 result_units: 1 << 30,
                 projection_bytes: 1 << 30,
             },
-            emit: fsl_package::EmitLimits::fixture(),
+            emit: fsl_package_base::EmitLimits::fixture(),
         },
         proof_bounds: Vec::new(),
     }
@@ -6094,7 +6095,7 @@ fn item_path_reemits_in(library: &str) {
         ..
     } = mixed_unit_clock_in(library, true);
     let package = checked.package();
-    let [node] = package.graph().temporal_clauses() else {
+    let [node] = package.checked().temporal_clauses() else {
         panic!("one clause");
     };
     let snapshots = std::collections::BTreeMap::new();
@@ -6245,14 +6246,14 @@ fn event_path_forwards_clock_in(library: &str) {
             without.disposition
         );
     };
-    let CompileRefusal::Emit(fsl_package::EmitRefusal::ClockSelection(refusal), _) =
+    let CompileRefusal::Emit(fsl_package_base::EmitRefusal::ClockSelection(refusal), _) =
         failure.as_ref()
     else {
         panic!("the exact clock selection is missing: {failure:?}");
     };
     assert_eq!(
         refusal.cause,
-        fsl_package::ClockSelectionCause::MissingClockSelection
+        fsl_package_base::ClockSelectionCause::MissingClockSelection
     );
     assert_eq!(refusal.clock, "plant-ms");
 }
@@ -6297,7 +6298,7 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
     )
     .expect("the genuine model clause checks with its intrinsic clock");
     let package = unit.package.as_ref();
-    let [node] = package.graph().temporal_clauses() else {
+    let [node] = package.checked().temporal_clauses() else {
         panic!("one model clause");
     };
     let snapshots = BTreeMap::new();
@@ -6376,7 +6377,7 @@ fn closure_path_reemits_in(library: &str) {
     );
     let package = checked.package();
     let node = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == "Model")
@@ -6483,7 +6484,7 @@ fn the_identity_path_places_the_clock_unit_in_its_owning_package() {
         millisecond,
     } = mixed_unit_clock_in(OTHER_LIBRARY, true);
     let package = checked.package();
-    let [node] = package.graph().temporal_clauses() else {
+    let [node] = package.checked().temporal_clauses() else {
         panic!("one clause");
     };
     let identity = ClauseIdentity::resolve(
@@ -6492,7 +6493,7 @@ fn the_identity_path_places_the_clock_unit_in_its_owning_package() {
         node.clause(),
         &selections,
         &filament_exact::Cancel::new(),
-        fsl_package::EmitLimits::fixture(),
+        fsl_package_base::EmitLimits::fixture(),
     )
     .unwrap_or_else(|refusal| panic!("the re-emit resolves the clause: {refusal}"));
     assert!(identity.over().is_some(), "the clause ranges over `e`");

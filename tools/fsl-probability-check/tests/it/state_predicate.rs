@@ -394,8 +394,8 @@ fn every_independent_checker_poll_preserves_cancellation_including_graph_expansi
         &Cancel::new(),
     )
     .unwrap();
-    let graph = checked.package().graph();
-    let claims = graph.probabilistic_model().claims();
+    let graph = checked.package().checker_record();
+    let claims = graph.checked().probabilistic_model().claims();
     let item = claim_identity(fsl_replay::ClaimRef::new(
         &claims[0],
         &graph.probabilistic_facts().claims()[0],

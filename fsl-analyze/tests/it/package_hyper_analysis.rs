@@ -448,7 +448,7 @@ fn check_universal_atoms_and_certificate<'a>(
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
         .expect("source oracle compiles before source deletion");
     let source = compiled.checked();
-    let source_clause = &source.graph().hyper_clauses()[0];
+    let source_clause = &source.checked().hyper_clauses()[0];
     let evaluator_clause = clause;
     let source_evaluator_clause = source_clause;
     let snapshot = std::fs::read(ws.path("start.json")).expect("snapshot");
@@ -537,7 +537,10 @@ fn check_universal_atoms_and_certificate<'a>(
     for left in &states {
         for right in &states {
             for (index, formula) in clause.formula().nodes().iter().enumerate() {
-                if !matches!(formula, filament_checked::model::temporal::FormulaNode::Holds { .. }) {
+                if !matches!(
+                    formula,
+                    filament_checked::model::temporal::FormulaNode::Holds { .. }
+                ) {
                     continue;
                 }
                 let evaluator_atom =
@@ -595,7 +598,6 @@ fn check_universal_atoms_and_certificate<'a>(
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause,
-            facts,
             evaluator_clause: &evaluator_clause,
             subjects: subjects
                 .iter()

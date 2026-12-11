@@ -67,7 +67,7 @@ pub struct PluginReplayContext {
     package: Vec<u8>,
     package_input_bytes: u64,
     dependencies: Vec<DependencySelection>,
-    library_packages: Arc<BTreeMap<crate::LibraryName, fsl_package::EmittedPackage>>,
+    library_packages: Arc<BTreeMap<crate::LibraryName, fsl_package_base::EmittedPackage>>,
     functions: BTreeMap<NodeKey, FunctionDeclaration>,
     /// Every requirement record of the package, with the function whose
     /// application claim it is when `replay` can select that function by
@@ -84,6 +84,31 @@ pub struct PluginReplayContext {
     invocation: crate::InvocationDocumentRef,
     /// The independently selected observation used to root function parameter paths.
     observation: ObservationIdentity,
+}
+
+/// The selected invocation and its pre-snapshot source documents for replay.
+pub struct PluginReplayInvocation {
+    source_invocation: crate::InvocationDocumentRef,
+    invocation: crate::InvocationDocumentRef,
+    observation: ObservationIdentity,
+    source_documents: Vec<Vec<u8>>,
+}
+
+impl PluginReplayInvocation {
+    /// Build the invocation context selected by the source and replay product.
+    pub fn new(
+        source_invocation: crate::InvocationDocumentRef,
+        invocation: crate::InvocationDocumentRef,
+        observation: ObservationIdentity,
+        source_documents: Vec<Vec<u8>>,
+    ) -> Self {
+        Self {
+            source_invocation,
+            invocation,
+            observation,
+            source_documents,
+        }
+    }
 }
 
 /// The reference a replay request names `source` by: its two FR-001 labels
@@ -109,16 +134,19 @@ impl PluginReplayContext {
         emitted: &EmittedUnit,
         models: &AdmittedModels,
         limits: CallerLimits,
-        source_invocation: crate::InvocationDocumentRef,
-        invocation: crate::InvocationDocumentRef,
-        observation: ObservationIdentity,
-        source_documents: Vec<Vec<u8>>,
+        invocation: PluginReplayInvocation,
     ) -> Self {
-        let graph = checked.package().graph();
+        let PluginReplayInvocation {
+            source_invocation,
+            invocation,
+            observation,
+            source_documents,
+        } = invocation;
+        let graph = checked.package().checker_record();
         let functions = (0..)
-            .map_while(|index| graph.function_state(index))
+            .map_while(|index| graph.checked().functions().function_state(index))
             .filter_map(|state| {
-                let callable = graph.callable(state.name())?;
+                let callable = graph.checked().functions().callable(state.name())?;
                 let name = Identifier::new(state.name()).ok();
                 Some((
                     callable.identity().clone(),
@@ -177,7 +205,7 @@ impl PluginReplayContext {
                     let owner = record
                         .owner()
                         .filter(|_| record.requirements().kind() == Capability::ValueValidity)
-                        .filter(|owner| graph.callable(owner).is_some())
+                        .filter(|owner| graph.checked().functions().callable(owner).is_some())
                         .and_then(|owner| Identifier::new(owner).ok());
                     (key.clone(), owner)
                 })

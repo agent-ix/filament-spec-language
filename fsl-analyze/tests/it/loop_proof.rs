@@ -67,7 +67,7 @@ fn sibling_loop_items_follow_tree_order_after_freedom_items() {
             "max 1 invariant { true } variant { 1 } while",
         );
     let checked = crate::fill::package_with(crate::fill::PROTOCOL_PROFILE, &body);
-    let protocol = checked.graph().protocol("P").expect("P");
+    let protocol = checked.checked().protocol("P").expect("P");
     let repeat = |name| {
         protocol
             .controls()
@@ -85,7 +85,7 @@ fn sibling_loop_items_follow_tree_order_after_freedom_items() {
         occurrence: &occurrence,
         subject: &"P",
         protocol,
-        facts: crate::claims::protocol_facts(checked.graph(), protocol),
+        facts: crate::claims::protocol_facts(checked.checker_record(), protocol),
         models: &[],
         non_atomic_access: false,
     };
@@ -187,13 +187,13 @@ fn loop_items_for_request_count(body: &str, request_count: usize) -> Vec<&'stati
     use fsl_route::deadlock::ProtocolTemporalItem;
 
     let checked = crate::fill::package_with(crate::fill::PROTOCOL_PROFILE, body);
-    let protocol = checked.graph().protocol("P").expect("P");
+    let protocol = checked.checked().protocol("P").expect("P");
     let occurrence = protocol_anchor(&checked, "P").1;
     let item = ProtocolTemporalItem {
         occurrence: &occurrence,
         subject: &"P",
         protocol,
-        facts: crate::claims::protocol_facts(checked.graph(), protocol),
+        facts: crate::claims::protocol_facts(checked.checker_record(), protocol),
         models: &[],
         non_atomic_access: false,
     };
@@ -260,7 +260,7 @@ fn analyze_case_items(
     expected_failure: Option<(ItemKind, LoopProofFailure)>,
     kinds: &[ItemKind],
 ) -> Vec<(ItemKind, TerminalValue, bool)> {
-    let protocol = case.checked.graph().protocol("P").expect("P");
+    let protocol = case.checked.checked().protocol("P").expect("P");
     let occurrence = crate::model_settle_support::protocol_anchor(&case.checked, "P").1;
     let subject = case.subject("P");
     let models = subject
@@ -274,7 +274,7 @@ fn analyze_case_items(
             occurrence: &occurrence,
             subject: &subject.protocol,
             protocol,
-            facts: crate::claims::protocol_facts(case.checked.graph(), protocol),
+            facts: crate::claims::protocol_facts(case.checked.checker_record(), protocol),
             models: &models,
             non_atomic_access: false,
         }],
@@ -707,7 +707,7 @@ fn source_loop_proof_documents_settle_both_item_kinds() {
     assert_eq!(run.exit, 0, "{}", run.document());
     assert_eq!(run.document()["items"].as_array().expect("items").len(), 2);
     let checked = crate::fill::package_with(crate::fill::PROTOCOL_PROFILE, &body);
-    let protocol = checked.graph().protocol("P").expect("P");
+    let protocol = checked.checked().protocol("P").expect("P");
     let repeat = protocol
         .controls()
         .controls()
@@ -715,7 +715,7 @@ fn source_loop_proof_documents_settle_both_item_kinds() {
         .find(|control| control.name() == "Retry")
         .expect("Retry repeat");
     let repeat_key = checked
-        .graph()
+        .checked()
         .protocol_node_keys("P")
         .and_then(|keys| keys.nodes().get(&repeat.node()))
         .expect("keyed repeat node");
@@ -943,7 +943,7 @@ fn package_protocol_forms_default_loop_items_follow_tree_order_and_maximum_rules
         let source = analyze(&path);
         let document = source.document();
         let checked = crate::fill::package_with(crate::fill::PROTOCOL_PROFILE, &body);
-        let protocol = checked.graph().protocol("P").expect("P");
+        let protocol = checked.checked().protocol("P").expect("P");
         let ordinal = |name| {
             let control = protocol
                 .controls()

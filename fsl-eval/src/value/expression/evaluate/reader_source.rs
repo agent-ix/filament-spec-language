@@ -100,7 +100,7 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
 
     fn callee(
         self,
-        _graph: Option<&'arena fsl_semantics::CheckedGraph>,
+        _graph: Option<&'arena filament_checked::CheckedGraph>,
         function: usize,
     ) -> Option<Callee<'arena, Self>> {
         let function = self.projection.function(function)?;

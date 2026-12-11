@@ -4,6 +4,8 @@
 use fsl_foundation::Code;
 use ix_trace_rs::implements;
 
+use crate::native_row::NativeRowError;
+
 /// The owner operation that refused native admission. The original typed cause
 /// is retained; equality exhaustion is never relabelled as a projection error.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -19,7 +21,7 @@ pub enum NativeJoinFailure {
     Limit(Box<crate::NativeJoinLimitError>),
     /// FSL producer row materialization refused before an allocation.
     #[error(transparent)]
-    Rows(#[from] crate::NativeRowError),
+    Rows(#[from] NativeRowError),
     /// Enum catalog construction or lookup refused without changing its cause.
     #[error(transparent)]
     SourceEnum(crate::SourceEnumCatalogError),

@@ -311,7 +311,7 @@ pub struct CompileOutcome {
 /// The compilation artifact is either an encoded checked package or a native
 /// model unit. Keeping the artifact lets callers share its owned bytes.
 enum CompileArtifact {
-    Package(fsl_package::EmittedPackage),
+    Package(fsl_package_base::EmittedPackage),
     ModelUnit(fsl_model_intake::CompiledModelUnit),
 }
 
@@ -4891,7 +4891,7 @@ fn write_compile_handoff(
     let writer_request = crate::checked_handoff::CheckedHandoffRequest {
         emit,
         corpus,
-        native_join: fsl_package::NativeJoinLimits::new(
+        native_join: fsl_package_base::NativeJoinLimits::new(
             native_join.work_units,
             native_join.storage,
         ),
@@ -5330,9 +5330,9 @@ fn complete_sources(
 /// checked declarations selected by FR-640's clock-name map.
 fn handoff_clock_selections(
     checked: &fsl_replay::spine::CheckedUnit,
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
 ) -> Vec<crate::package_inputs::ClockSelection> {
-    let graph = checked.package().graph();
+    let graph = checked.package().checker_record();
     // A selection the model derives is derived again on read, so it is not
     // written (FR-640): a hyper clause over two models has one for each trace.
     let derived =
@@ -5349,6 +5349,7 @@ fn handoff_clock_selections(
             continue;
         }
         let name = graph
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| {
@@ -5359,6 +5360,7 @@ fn handoff_clock_selections(
             .map(|node| node.clause().name().to_owned())
             .or_else(|| {
                 graph
+                    .checked()
                     .protocols()
                     .iter()
                     .flat_map(|protocol| {
@@ -5379,6 +5381,7 @@ fn handoff_clock_selections(
             })
             .or_else(|| {
                 graph
+                    .checked()
                     .hyper_clauses()
                     .iter()
                     .find(|hyper| {
@@ -5390,6 +5393,7 @@ fn handoff_clock_selections(
             });
         let Some(name) = name else {
             let awaited = graph
+                .checked()
                 .protocols()
                 .iter()
                 .flat_map(|protocol| {
@@ -7075,7 +7079,10 @@ fn execute_prepared(
             settle,
             analyze::certification_for_profile(
                 prepared.certification_override,
-                checked.package().graph().assurance_profile_selected(),
+                checked
+                    .package()
+                    .checker_record()
+                    .assurance_profile_selected(),
             ),
         )
     })
@@ -7266,12 +7273,12 @@ mod tests {
     fn boxed_error_payloads_stay_downcastable_through_source() {
         use std::error::Error as _;
 
-        let join = AnalyzeReadError::from(fsl_package::NativeJoinFailure::UnitDefinitions {
+        let join = AnalyzeReadError::from(fsl_package_base::NativeJoinFailure::UnitDefinitions {
             setting: fsl_foundation::Setting::EmitOutputBytes,
         });
         assert!(join
             .source()
-            .is_some_and(|source| source.is::<fsl_package::NativeJoinFailure>()));
+            .is_some_and(|source| source.is::<fsl_package_base::NativeJoinFailure>()));
 
         let clause = RunCause::clause_output(fsl_replay::spine::NativeRunResultError::Witness(
             fsl_replay::CauseCodecError::Shape("record"),
@@ -7467,7 +7474,7 @@ mod tests {
         use fsl_analyze::analyze::document::HeldIdentityError;
         use fsl_analyze::analyze::GraphUnavailable;
         let cause = identity_cause(HeldIdentityError::NoGraph(GraphUnavailable::EmitRefused(
-            Box::new(fsl_package::EmitRefusal::OutputLimit(
+            Box::new(fsl_package_base::EmitRefusal::OutputLimit(
                 fsl_foundation::diagnostic::LimitExceeded::new(
                     fsl_foundation::Setting::EmitOutputBytes,
                     1,

@@ -188,7 +188,7 @@ pub fn settle_step_simulations(
     } = item;
     let entries = request
         .package
-        .graph()
+        .checker_record()
         .refinement_emitting(&request.refinement)
         .map(|(_, facts)| facts.step_simulations())
         .filter(|entries| !entries.is_empty())

@@ -30,7 +30,6 @@ use fsl_eval::temporal::{
     TemporalPosition, TimedTrace,
 };
 
-
 use crate::timed_world::World;
 
 /// The grids' divisions of one time unit.
@@ -545,7 +544,7 @@ pub(super) fn extrema(
 fn node<'w>(world: &'w World, name: &str) -> &'w CheckedTemporalClauseNode {
     world
         .package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == name)

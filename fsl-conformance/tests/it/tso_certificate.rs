@@ -28,11 +28,12 @@ use fsl_replay::{
     ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProofCertificate,
     ProtocolCertificateRequest, TemporalCertificateCheck,
 };
-use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
-use fsl_semantics::check::{PackageDeclarations, RewardEvaluationFailure, RewardEvaluator};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
+use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
@@ -72,7 +73,7 @@ struct ZeroReward;
 impl RewardEvaluator for ZeroReward {
     fn evaluate(
         &self,
-        _graph: &fsl_semantics::CheckedGraph,
+        _graph: &filament_checked::CheckedGraph,
         _reward: &filament_checked::model::probabilistic::CheckedReward,
         _arguments: Vec<Value>,
         _meter: &mut Meter,
@@ -228,7 +229,7 @@ impl Documents {
         package: &'a CheckedPackage,
         selection: &'a [MemorySelection],
     ) -> ProtocolSubject<'a> {
-        let checked = package.graph().protocol("Spin").expect("protocol Spin");
+        let checked = package.checked().protocol("Spin").expect("protocol Spin");
         ProtocolSubject {
             model: ModelSubject {
                 simulation: ModelSimulationRequest {
@@ -386,7 +387,7 @@ fn selection() -> [MemorySelection; 1] {
 }
 
 fn clause(package: &CheckedPackage) -> &filament_checked::model::temporal::CheckedTemporalClause {
-    package.graph().temporal_clauses()[0].clause()
+    package.checked().temporal_clauses()[0].clause()
 }
 
 fn item(package: &CheckedPackage) -> ModelCheckItem<'_> {

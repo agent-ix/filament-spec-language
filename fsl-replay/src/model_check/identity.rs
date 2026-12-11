@@ -26,9 +26,10 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::{
     read_import_view, resolve_clause_root, resolve_hyper_root, resolve_state_graph_root,
     AdmittedPackageRead, AdmittedPackages, AnalysisEmission, CheckedPackage, CheckedPackageV2,
-    ClauseRootUnresolved, EmissionGraph, EmissionIdentity, EmissionIdentityKind, EmitRefusal,
-    ImportViewRefusal, TemporalClockSelection, UseEmissionBudget, V2ReadLimits,
+    ClauseRootUnresolved, EmissionIdentityKind, EmitRefusal, ImportViewRefusal,
+    TemporalClockSelection, UseEmissionBudget, V2ReadLimits,
 };
+use fsl_package_base::{EmissionGraph, EmissionIdentity};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
@@ -129,7 +130,7 @@ impl ClauseIdentity {
         clause: &CheckedTemporalClause,
         temporal_clock_selections: &[TemporalClockSelection],
         cancel: &Cancel,
-        emit: fsl_package::EmitLimits,
+        emit: fsl_package_base::EmitLimits,
     ) -> Result<Self, ClauseRootRefusal> {
         Self::resolve_reading(package, clause, || {
             read_back(
@@ -184,18 +185,18 @@ impl ClauseIdentity {
         read: impl FnOnce() -> Result<IdentityRead<'a>, ClauseRootRefusal>,
     ) -> Result<Self, ClauseRootRefusal> {
         let node = package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| node.clause() == clause)
             .ok_or_else(|| ClauseRootRefusal::Undeclared {
                 name: clause.name().to_owned(),
             })?;
-        let facts =
-            package.graph().temporal_clause_facts_of(node).ok_or_else(|| {
-                ClauseRootRefusal::Undeclared {
-                    name: clause.name().to_owned(),
-                }
+        let facts = package
+            .checker_record()
+            .temporal_clause_facts_of(node)
+            .ok_or_else(|| ClauseRootRefusal::Undeclared {
+                name: clause.name().to_owned(),
             })?;
         let triple = node_occurrence(node);
         // FR-1000's pending reference-literal node lowers to a typed literal
@@ -203,7 +204,7 @@ impl ClauseIdentity {
         // This identity and `over` are already in the immutable S3-checked
         // package, so resolve them directly when this clause contains that
         // node instead of round-tripping a representation I2 cannot express.
-        if temporal_clause_has_reference_literal(package.graph(), node) {
+        if temporal_clause_has_reference_literal(package.checker_record(), node) {
             return Ok(Self {
                 occurrence: triple,
                 over: Some(node.over().clone()),
@@ -322,7 +323,7 @@ fn read_back<'a>(
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     temporal_clock_selections: &[TemporalClockSelection],
     cancel: &Cancel,
-    emit: fsl_package::EmitLimits,
+    emit: fsl_package_base::EmitLimits,
 ) -> Result<IdentityRead<'a>, ClauseRootRefusal> {
     // A package that carries its original prepared source owner is emitted by
     // an explicit independent operation: this read supplies its own owner under
@@ -431,7 +432,7 @@ impl StateGraphIdentity {
         claim: &CheckedStateGraphClaim,
         temporal_clock_selections: &[TemporalClockSelection],
         cancel: &Cancel,
-        emit: fsl_package::EmitLimits,
+        emit: fsl_package_base::EmitLimits,
     ) -> Result<Self, ClauseRootRefusal> {
         Self::resolve_reading(claim, || {
             read_back(
@@ -531,7 +532,7 @@ impl ClauseHyperIdentity {
         clause: &CheckedHyperClause,
         temporal_clock_selections: &[TemporalClockSelection],
         cancel: &Cancel,
-        emit: fsl_package::EmitLimits,
+        emit: fsl_package_base::EmitLimits,
     ) -> Result<Self, ClauseRootRefusal> {
         Self::resolve_reading(package, clause, || {
             read_back(
@@ -567,7 +568,7 @@ impl ClauseHyperIdentity {
         read: impl FnOnce() -> Result<IdentityRead<'a>, ClauseRootRefusal>,
     ) -> Result<Self, ClauseRootRefusal> {
         let assembled = package
-            .graph()
+            .checked()
             .hyper_clauses()
             .iter()
             .find(|candidate| {
@@ -587,7 +588,7 @@ impl ClauseHyperIdentity {
         // reference literal in its checked representation. The checked
         // assembled occurrence is package-owned and does not come from the
         // replay request.
-        if hyper_clause_has_reference_literal(package.graph(), clause) {
+        if hyper_clause_has_reference_literal(package.checker_record(), clause) {
             return Ok(Self { occurrence });
         }
         let read = read()?;
@@ -606,7 +607,7 @@ impl ClauseHyperIdentity {
 }
 
 fn node_has_reference_literal(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     root: filament_checked::CheckedNode<'_>,
 ) -> bool {
     let mut visited_functions = std::collections::BTreeSet::new();
@@ -614,7 +615,7 @@ fn node_has_reference_literal(
     while let Some(node) = pending.pop() {
         if let filament_checked::NodeKind::Call { function, .. } = node.kind() {
             if visited_functions.insert(*function) {
-                if let Some(function) = graph.function_state(*function) {
+                if let Some(function) = graph.checked().functions().function_state(*function) {
                     pending.push(function.body());
                 }
             }
@@ -631,7 +632,7 @@ fn node_has_reference_literal(
 }
 
 fn temporal_clause_has_reference_literal(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> bool {
     let clause = node.clause();
@@ -669,7 +670,7 @@ fn temporal_clause_has_reference_literal(
 }
 
 fn hyper_clause_has_reference_literal(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     clause: &CheckedHyperClause,
 ) -> bool {
     (0..clause.formula().nodes().len()).any(|index| {

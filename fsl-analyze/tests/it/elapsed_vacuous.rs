@@ -126,7 +126,8 @@ fn forged_numeric_document(source_world: &World, target_world: &World) -> Value 
         &filament_exact::Cancel::new(),
     )
     .expect("reads the numeric certificate");
-    let target_claim = crate::claims::claim_ref(target_world.package.graph(), "NoActivation");
+    let target_claim =
+        crate::claims::claim_ref(target_world.package.checker_record(), "NoActivation");
     proof.document_mut().identity = claim_identity(target_claim).expect("identity");
     for row in &mut proof.document_mut().values {
         row.value = Rational::from_integer(Integer::from(0_i64));
@@ -230,12 +231,12 @@ fn unreachable_elapsed_at_most_quantile_settles_with_value_free_vacuous_certific
 #[test]
 fn elapsed_vacuous_incomplete_product_enumeration_does_not_accept() {
     let world = unreachable_at_most();
-    let claim = crate::claims::claim_ref(world.package.graph(), "NoActivation");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "NoActivation");
     let identity = claim_identity(claim).expect("identity");
     let vacuous = vacuous_document(&world);
     let bytes = serde_json::to_vec(&vacuous).expect("vacuous JSON");
     let limited = world.checker().check_document(
-        world.package.graph().probabilistic_model().claims(),
+        world.package.checked().probabilistic_model().claims(),
         &identity,
         &bytes,
         fsl_replay::ProbabilityDocumentLimits {

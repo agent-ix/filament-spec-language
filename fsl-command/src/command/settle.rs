@@ -74,7 +74,7 @@ pub(super) struct ValueCallItems {
 #[implements("FR-960-AC-5")]
 pub(super) fn value_call_items(
     view: &dyn AnalysisView,
-    graph: &mut fsl_package::wire_id::WireGraph,
+    graph: &mut fsl_package_base::wire_id::WireGraph,
     function: &str,
     requirements: &Requirements,
     original: &Requirements,
@@ -247,13 +247,14 @@ fn admitted_read<'p>(
 /// emission carries: the one read-back every program route settles over.
 pub(super) fn admitted_read_of<'p>(
     package: &'p fsl_package::CheckedPackage,
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: AnalyzeLimits,
     cancel: &Cancel,
 ) -> Option<fsl_package::AdmittedPackageRead<'p>> {
-    let identity = fsl_semantics::library::LibraryName::new(package.graph().package_name()).ok()?;
-    let fsl_package::AnalysisEmission::Complete(emission) = fsl_package::emit(
+    let identity =
+        fsl_semantics::library::LibraryName::new(package.checked().package_name()).ok()?;
+    let fsl_package_base::AnalysisEmission::Complete(emission) = fsl_package::emit(
         package,
         &fsl_package::EmitRequest {
             temporal_selections: Some(selections),
@@ -361,7 +362,7 @@ fn settle_admitted_call(
 pub(super) fn supply_cause(refusal: fsl_package::SourceSupplyRefusal) -> RunCause {
     match refusal {
         fsl_package::SourceSupplyRefusal::Native(failure) => super::analyze::dependency_join_cause(
-            fsl_package::DependencyJoinRefusal::Native(failure),
+            fsl_package_base::DependencyJoinRefusal::Native(failure),
         ),
         fsl_package::SourceSupplyRefusal::Incomplete(_) => RunCause::AnalyzeFault,
     }
@@ -527,8 +528,8 @@ fn index_segments(claim: &serde_json::Value) -> Vec<(usize, &serde_json::Value)>
 fn resolve_held_claims<'a>(
     checked: &fsl_replay::spine::CheckedUnit,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
-    (emit, read): (fsl_package::EmitLimits, fsl_package::V2ReadLimits),
-    selections: &[fsl_package::TemporalClockSelection],
+    (emit, read): (fsl_package_base::EmitLimits, fsl_package_base::V2ReadLimits),
+    selections: &[fsl_package_base::TemporalClockSelection],
     selection: &'a Requirements,
 ) -> Result<std::borrow::Cow<'a, Requirements>> {
     if selection
@@ -551,7 +552,7 @@ fn resolve_held_claims<'a>(
 
 /// Resolve document-held selection claims against their admitted artifact's graph.
 pub(super) fn resolve_held_claims_in<'a>(
-    graph: &fsl_package::wire_id::WireGraph,
+    graph: &fsl_package_base::wire_id::WireGraph,
     selection: &'a Requirements,
 ) -> Result<std::borrow::Cow<'a, Requirements>> {
     if selection

@@ -67,7 +67,7 @@ fn world() -> crate::timed_world::World {
 #[test]
 fn seed_qsl_3478_the_reference_region_quotient_finds_the_trap() {
     let world = world();
-    let timed = &world.package.graph().timed_models()[0];
+    let timed = &world.package.checked().timed_models()[0];
     let start = fsl_definitional_reference::ReferenceClockState::new(
         timed,
         vec![rational(0, 1), rational(0, 1)],
@@ -115,8 +115,10 @@ fn settle(claim_name: &str) -> Settled {
         .expect("the fixture admits the timed model");
     let claim = world
         .package
-        .graph()
-        .state_graph_claim(claim_name)
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == claim_name)
         .expect("the named authored state-graph claim");
     let occurrence = claim
         .occurrence()
@@ -245,7 +247,7 @@ fn seed_qsl_3478_unique_path_is_decided_violated() {
 #[test]
 fn seed_qsl_3478_the_reference_refuses_a_bound_above_the_maximum_constant() {
     let world = world();
-    let timed = &world.package.graph().timed_models()[0];
+    let timed = &world.package.checked().timed_models()[0];
     let start = fsl_definitional_reference::ReferenceClockState::new(
         timed,
         vec![rational(0, 1), rational(0, 1)],
@@ -265,7 +267,7 @@ fn seed_qsl_3478_the_reference_refuses_a_bound_above_the_maximum_constant() {
 #[test]
 fn seed_qsl_3478_the_reference_decides_clocks_above_the_maximum_constant() {
     let world = world();
-    let timed = &world.package.graph().timed_models()[0];
+    let timed = &world.package.checked().timed_models()[0];
     let beyond = fsl_definitional_reference::ReferenceClockState::new(
         timed,
         vec![rational(3, 1), rational(3, 1)],

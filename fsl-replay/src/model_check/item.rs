@@ -330,7 +330,7 @@ impl ModelCheckItem<'_> {
         &self,
         subject: &ModelSubject<'_>,
         system: &ModelSystem<'_>,
-        temporal_clock_selections: &[fsl_package::TemporalClockSelection],
+        temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
         cancel: &Cancel,
     ) -> Result<Vec<Instance>, ItemRefusal> {
         self.build_instances(
@@ -356,7 +356,7 @@ impl ModelCheckItem<'_> {
         &self,
         subject: &ModelSubject<'_>,
         system: &ModelSystem<'_>,
-        temporal_clock_selections: &[fsl_package::TemporalClockSelection],
+        temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
         cancel: &Cancel,
         subject_kind: SubjectKind,
         max_automaton_states: u64,
@@ -380,7 +380,7 @@ impl ModelCheckItem<'_> {
         &self,
         subject: &ModelSubject<'_>,
         system: &ModelSystem<'_>,
-        temporal_clock_selections: &[fsl_package::TemporalClockSelection],
+        temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
         cancel: &Cancel,
         subject_kind: SubjectKind,
         limits: &super::limits::ModelCheckLimits,
@@ -403,7 +403,7 @@ impl ModelCheckItem<'_> {
         &self,
         subject: &ModelSubject<'_>,
         system: &ModelSystem<'_>,
-        temporal_clock_selections: &[fsl_package::TemporalClockSelection],
+        temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
         cancel: &Cancel,
         tp4: Option<Tp4>,
         identity: IdentityLimits,
@@ -649,7 +649,7 @@ pub(crate) fn invariant_root(
     clause: InvariantClause<'_>,
 ) -> Result<filament_semantic_value::provenance::OccurrenceKey, ClauseRootRefusal> {
     package
-        .graph()
+        .checked()
         .state_clauses()
         .iter()
         .find(|candidate| {

@@ -13,6 +13,7 @@
 use filament_checked::model::timed::CheckedClockWritten;
 use filament_checked::model::timed::ClockId;
 use filament_checked::node::{Connective, NodeKind, Visit};
+use filament_checked::CheckedGraph;
 use filament_checked::CheckedNode;
 use filament_eval::FamilyOutcome;
 use filament_exact::{Outcome, Rational, Value};
@@ -20,7 +21,6 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_semantics::model::object_environment::ReferenceOrigins;
-use fsl_semantics::CheckedGraph;
 use std::marker::PhantomData;
 
 use super::evaluate::Machine;
@@ -81,7 +81,7 @@ enum Short {
 
 /// The write of `field` in `setup`'s clause, `written` its checked record.
 pub(super) fn evaluate(
-    graph: &CheckedGraph,
+    package: &fsl_package::CheckedPackage,
     setup: &ClauseSetup<'_>,
     field: &str,
     written: &CheckedClockWritten,
@@ -93,7 +93,8 @@ pub(super) fn evaluate(
     let mut frame: Vec<Option<Value>> = setup.bindings.iter().cloned().map(Some).collect();
     frame.resize(setup.declaration.slots().max(frame.len()), None);
     let mut walk = Walk {
-        graph,
+        graph: package.checked(),
+        clocks: package.clock_declaration_table(),
         setup,
         meter,
         frame,
@@ -149,6 +150,7 @@ fn written_side<'a>(body: CheckedNode<'a>, field: &str) -> Option<CheckedNode<'a
 
 struct Walk<'w, 'a, 'm> {
     graph: &'w CheckedGraph,
+    clocks: &'w fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
     setup: &'w ClauseSetup<'a>,
     meter: &'m mut Meter,
     /// The clause's frame, each traversal's binder set while its body is
@@ -178,13 +180,14 @@ impl Walk<'_, '_, '_> {
             .map(|(location, observation)| (location.clone(), observation))
             .collect();
         let (evaluation, origins, _) = Machine::with_pre(
-            graph.evaluator_scope(),
+            graph.scope(),
             graph,
+            Some(self.clocks),
             self.setup.current,
             self.setup.pre,
             Some(&reads),
             self.meter,
-            graph.evaluator_dispatch_tables(),
+            graph.dispatch_tables(),
         )
         .with_reference_origins(self.setup.reference_origins.clone())
         .run_frame_preserving::<PRESERVE>(node, self.frame.clone())

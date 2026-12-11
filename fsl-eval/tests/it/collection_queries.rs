@@ -6,8 +6,9 @@
 #[path = "support/cause_assertions.rs"]
 mod cause_assertions;
 
-use fsl_semantics::source::NodeWalk;
-use fsl_semantics::ExpressionRecord;
+use filament_checked::model::expression::ExpressionRecord;
+use filament_checked::node::CollectionLoss;
+use filament_checked::node::CollectionProperty;
 use filament_eval::FamilyOutcome;
 use filament_exact::EffectiveId;
 use filament_exact::NodeKey;
@@ -31,10 +32,11 @@ use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::{Accumulation, BinaryOperator, BinderQuery, Expression, FunctionDeclaration};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckCause, Obligation, OperandText, PackageDeclarations, ProvedInterval, SemanticCheckRefusal};
-use filament_checked::node::CollectionLoss;
-use filament_checked::node::CollectionProperty;
+use fsl_semantics::check::{
+    CheckCause, Obligation, OperandText, PackageDeclarations, ProvedInterval, SemanticCheckRefusal,
+};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::source::NodeWalk;
 use ix_trace_rs::trace;
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
@@ -219,7 +221,7 @@ fn check_as(
         .iter()
         .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
         .collect();
-    package.graph().check_expression(
+    package.checker_record().check_expression(
         parameters,
         expression,
         expected,
@@ -434,7 +436,10 @@ fn q01_map_keeps_the_source_kind_and_derives_its_bound() {
     for (kind, minimum, source, expected, result_minimum) in cases {
         let source_type = integers(kind, minimum, 2);
         let checked = check(&package, &[("c", source_type.clone())], &body).unwrap();
-        assert_eq!(checked.term().body().root().value_type(), &integers(kind, result_minimum, 2));
+        assert_eq!(
+            checked.term().body().root().value_type(),
+            &integers(kind, result_minimum, 2)
+        );
         let result = run(
             &package,
             &[("c", source_type.clone())],
@@ -457,7 +462,10 @@ fn q02_filter_keeps_multiplicity_and_first_occurrence_order() {
         binary(BinaryOperator::Equal, name("x"), literal(1)),
     );
     let checked = check(&package, &[("b", bag.clone())], &kept).unwrap();
-    assert_eq!(checked.term().body().root().value_type(), &integers(CollectionKind::Bag, 0, 3));
+    assert_eq!(
+        checked.term().body().root().value_type(),
+        &integers(CollectionKind::Bag, 0, 3)
+    );
     let result = run(
         &package,
         &[("b", bag.clone())],
@@ -536,7 +544,10 @@ fn q03_flatten_admits_kinds_and_derives_bounds() {
         3,
     );
     let checked = check(&package, &[("c", bounded)], &flatten).unwrap();
-    assert_eq!(checked.term().body().root().value_type(), &integers(CollectionKind::Set, 1, 6));
+    assert_eq!(
+        checked.term().body().root().value_type(),
+        &integers(CollectionKind::Set, 1, 6)
+    );
 
     for (outer, inner) in [
         (CollectionKind::Sequence, CollectionKind::Set),
@@ -555,7 +566,10 @@ fn q03_flatten_admits_kinds_and_derives_bounds() {
         2,
     );
     let checked = check(&package, &[("c", admitted)], &flatten).unwrap();
-    assert_eq!(checked.term().body().root().value_type(), &integers(CollectionKind::Set, 0, 4));
+    assert_eq!(
+        checked.term().body().root().value_type(),
+        &integers(CollectionKind::Set, 0, 4)
+    );
 }
 
 #[trace("FSpec-TC-190", "FSpec-FR-145-AC-2", "TC-1907", "FR-701-AC-3")]
@@ -1140,7 +1154,7 @@ fn check_linked(
         .iter()
         .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
         .collect();
-    package.graph().check_expression(
+    package.checker_record().check_expression(
         parameters,
         expression,
         None,
@@ -1573,7 +1587,11 @@ fn tc_441_flatten_is_unbounded_when_either_level_is() {
     ];
     for (outer, expected) in cases {
         let checked = check(&package, &[("c", outer.clone())], &flatten).unwrap();
-        assert_eq!(checked.term().body().root().value_type(), &expected, "flatten of {outer:?}");
+        assert_eq!(
+            checked.term().body().root().value_type(),
+            &expected,
+            "flatten of {outer:?}"
+        );
     }
 }
 
@@ -1634,7 +1652,9 @@ fn run_three_sum(source: ValueType, values: &[i64]) -> SumRun {
         outcome: evaluation.outcome,
         location: evaluation.location,
         sum: checked.term().body().root().location().clone(),
-        summand: checked.term().body().root().children()[1].location().clone(),
+        summand: checked.term().body().root().children()[1]
+            .location()
+            .clone(),
         charges: crate::support::admitted_charge_points(&meter),
     }
 }
@@ -1756,9 +1776,10 @@ fn coerce_and_count_refusals_carry_the_declared_domain() {
             &mut Meter::new(UNLIMITED),
         )
         .unwrap();
-    let record =
-        fsl_eval::value::refusal_record(&evaluation, |location| package.graph().region(location))
-            .expect("integer_out_of_domain has a record");
+    let record = fsl_eval::value::refusal_record(&evaluation, |location| {
+        package.checker_record().region(location)
+    })
+    .expect("integer_out_of_domain has a record");
     assert_eq!(
         (record.code().code(), record.code().cause()),
         ("integer_out_of_domain", "outside-domain")
@@ -2436,9 +2457,10 @@ fn q14_count_kernel_refusal_records_its_domain_at_the_count() {
         evaluation.location.as_ref(),
         Some(checked.term().body().root().location())
     );
-    let record =
-        fsl_eval::value::refusal_record(&evaluation, |location| package.graph().region(location))
-            .expect("a refused count carries its record");
+    let record = fsl_eval::value::refusal_record(&evaluation, |location| {
+        package.checker_record().region(location)
+    })
+    .expect("a refused count carries its record");
     assert_eq!(
         (record.code().code(), record.code().cause()),
         ("integer_out_of_domain", "outside-domain")

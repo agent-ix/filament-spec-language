@@ -32,8 +32,8 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::RequestIndex;
-use fsl_package::wire_id::WireGraph;
 use fsl_package::{BarePackage, CheckedPackage, CompositionMemberValue, CompositionView};
+use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::planner::{
     composition_premises, DerivedSlot, ItemKey, PackageComposition, PackageCompositionRefusal,
     SlotKey, SlotRole,
@@ -469,7 +469,7 @@ impl CompositionFront for Context<'_> {
             return Ok(GuaranteeResolution::Settled(resolved));
         };
         let owning_model = component
-            .graph()
+            .checker_record()
             .owning_model(claim.item.claim.node())
             .map(str::to_owned);
         Ok(GuaranteeResolution::Claim {
@@ -494,7 +494,7 @@ fn composition_named<'p>(
     name: &str,
 ) -> Option<&'p CheckedComposition> {
     package
-        .graph()
+        .checker_record()
         .compositions()
         .iter()
         .find(|composition| composition.name() == name)
@@ -506,7 +506,7 @@ pub(super) fn composition_at<'p>(
     node: &filament_exact::NodeKey,
 ) -> Option<&'p CheckedComposition> {
     package
-        .graph()
+        .checker_record()
         .compositions()
         .iter()
         .find(|composition| composition.node() == node)
@@ -1040,7 +1040,7 @@ fn restate<F: CompositionFront>(
     index: RequestIndex,
     caller: &Value,
 ) -> Result<Value, Box<ResolvedItem>> {
-    use fsl_package::wire_id::{
+    use fsl_package_base::wire_id::{
         check_component_key_package, component_key_structural, key_holds_index_segment,
         ComponentKeyRefusal,
     };

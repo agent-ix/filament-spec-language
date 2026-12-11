@@ -2868,7 +2868,7 @@ fn a_written_directory_compiles_back_and_a_changed_one_refuses() {
         let (_, clocks) = recipe(kind);
         let mut clauses: Vec<&str> = handoff
             .checked()
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .map(|node| node.clause().name())

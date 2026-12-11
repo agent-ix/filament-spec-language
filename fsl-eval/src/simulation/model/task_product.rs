@@ -1590,7 +1590,7 @@ impl<'a> TaskProductPlan<'a> {
         timed: &TimedSystem<'_, 'a>,
         claim_name: &str,
     ) -> Result<Self, TaskProductPlanRefusal> {
-        if !matches!(timed.source().source, TimeSourceKind::Dense) {
+        if !matches!(timed.source().source(), TimeSourceKind::Dense) {
             return Err(TaskProductPlanRefusal::RequiresDenseTime);
         }
         let checked = timed
@@ -1598,7 +1598,7 @@ impl<'a> TaskProductPlan<'a> {
             .input()
             .source_package()
             .ok_or(TaskProductPlanRefusal::MissingTaskSet)?
-            .graph()
+            .checked()
             .task_sets();
         let claim = checked
             .claims()
@@ -1675,7 +1675,7 @@ impl<'a> TaskProductPlan<'a> {
                     Arrival::Periodic { period } => period,
                     Arrival::Sporadic { min_interarrival } => min_interarrival,
                 };
-                let max_jobs = candidate_max_jobs(interarrival, task.deadline())
+                let max_jobs = candidate_max_jobs(&interarrival, task.deadline())
                     .ok_or(TaskProductPlanRefusal::TaskQueueBoundOverflow)?;
                 let releases = releases
                     .iter()

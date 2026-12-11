@@ -217,7 +217,7 @@ fn the_indexed_v2_read_debug_output_grows_linearly_with_depth() {
                         "the retained emission contributes to package Debug"
                     );
                     let read = crate::read::read_checked_package_v2(
-                        emission.package.bytes(),
+                        emission.package().bytes(),
                         library(),
                         V2ReadLimits::fixture(),
                         &read_evidence(&emission),
@@ -277,7 +277,13 @@ fn canonical_standalone_checked_body_debug_grows_linearly_with_depth() {
                         ),
                     };
                     let package = source_package_for_debug(&expression);
-                    let body = package.graph().function_state(0).unwrap().body().body();
+                    let body = package
+                        .checked()
+                        .functions()
+                        .function_state(0)
+                        .unwrap()
+                        .body()
+                        .body();
                     let clone = body.clone();
                     assert_eq!(&clone, body, "{label}: the body equals its clone");
                     let started = Instant::now();
@@ -343,7 +349,13 @@ fn canonical_record_field_debug_keeps_complete_keys_as_the_body_grows() {
                 &fsl_semantics::check::test_support::ZeroRewardEvaluator,
             )
             .unwrap_or_else(|refusals| panic!("checks: {refusals:?}"));
-        let body = graph.function_state(0).unwrap().body().body();
+        let body = graph
+            .checked()
+            .functions()
+            .function_state(0)
+            .unwrap()
+            .body()
+            .body();
         let started = Instant::now();
         let text = format!("{body:?}");
         eprintln!(

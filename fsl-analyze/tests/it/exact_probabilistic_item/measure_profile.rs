@@ -48,7 +48,7 @@ fn check(
     let subject = world.checker();
     let item = claim_identity(world.claim(name)).unwrap();
     subject.check_document(
-        world.package.graph().probabilistic_model().claims(),
+        world.package.checked().probabilistic_model().claims(),
         &item,
         &serde_json::to_vec(document).unwrap(),
         fsl_replay::ProbabilityDocumentLimits {
@@ -646,7 +646,7 @@ fn the_independent_measure_checker_preserves_caller_limits_and_cancellation() {
     };
     let run = |limits, cancel: &Cancel| {
         subject.check_document(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &item,
             &bytes,
             limits,
@@ -765,7 +765,7 @@ fn p95_quantity_ratio_is_accepted_from_its_emitted_package_and_two_ms_refutes() 
     );
     let reward = world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .rewards()
         .iter()
@@ -977,7 +977,7 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
             .unwrap();
     let binding = world.binding();
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let units = [world.package.graph().source().clone()];
+    let units = [world.package.checker_record().source().clone()];
     let items = resolve_items(
         &world.package,
         &SubjectSelection::default(),
@@ -1028,9 +1028,8 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
     )
     .expect("the package emits");
-    let graph =
-        fsl_package::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
-            .expect("the emitted package has a graph");
+    let graph = fsl_package::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
+        .expect("the emitted package has a graph");
     let mut resolved = graph
         .structural_value(&carrier["document"])
         .expect("the held ids resolve");
@@ -2869,9 +2868,10 @@ fn a_zero_reward_fraction_replays_the_undefined_fraction_value() {
             post,
             &[(
                 match &world.claim("Q").form() {
-                    filament_checked::model::probabilistic::ProbForm::MeanOfFraction { fraction, .. } => {
-                        fraction.predicate()
-                    }
+                    filament_checked::model::probabilistic::ProbForm::MeanOfFraction {
+                        fraction,
+                        ..
+                    } => fraction.predicate(),
                     _ => unreachable!(),
                 },
                 undefined.path.binding.as_ref(),
@@ -2943,9 +2943,10 @@ fn zero_weight_fraction_replays_its_tentative_value_before_an_outside_window_pre
                 post,
                 &[(
                     match &world.claim("Q").form() {
-                        filament_checked::model::probabilistic::ProbForm::MeanOfFraction { fraction, .. } => {
-                            fraction.predicate()
-                        }
+                        filament_checked::model::probabilistic::ProbForm::MeanOfFraction {
+                            fraction,
+                            ..
+                        } => fraction.predicate(),
                         _ => unreachable!(),
                     },
                     undefined.path.binding.as_ref(),

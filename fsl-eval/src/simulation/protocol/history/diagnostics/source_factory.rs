@@ -324,7 +324,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             ))
         })?;
         let keys = source
-            .graph()
+            .checked()
             .diagnostic_protocol_keys_with_work(system.protocol_name, &mut |units| {
                 source_work(self.owner, units)
             })
@@ -335,7 +335,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
                 ))
             })?;
         let points = prepare_program_source_points(
-            source.graph(),
+            source.checked(),
             system.program,
             self.owner,
             producers,

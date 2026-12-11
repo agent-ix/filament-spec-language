@@ -108,9 +108,12 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
             V2ReadLimits::fixture(),
         )
         .expect("admit producer bytes");
-        let identities = emission
-            .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-            .expect("identity rows include the model-union join");
+        let identities = fsl_package::identity_rows(
+            &emission,
+            &admitted,
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("identity rows include the model-union join");
         let clock_union = emission
             .selected_model_union_rows()
             .iter()
@@ -125,9 +128,12 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
                 })
             })
             .expect("the emitted identity table retains the union's Clock case");
-        let equality = emission
-            .equality_witness(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-            .expect("equality witness");
+        let equality = fsl_package::equality_witness(
+            &emission,
+            &admitted,
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("equality witness");
         let handoff = Handoff {
             admitted,
             identities,
@@ -287,12 +293,18 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
         V2ReadLimits::fixture(),
     )
     .expect("admit bytes");
-    let identities = emission
-        .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-        .expect("identities");
-    let equality = emission
-        .equality_witness(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-        .expect("equality");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("identities");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality");
     let handoff = Handoff {
         admitted,
         identities,
@@ -378,14 +390,28 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
         .expect("admissible");
     assert_eq!(source_delayed.clocks().values(), &[delay.clone(), delay]);
     assert_eq!(source_delayed.clocks(), bytes_delayed.clocks());
+    // Evaluation's table holds the source-free reference of the package
+    // reader's time source; spans and nominal nodes stay on the reader's.
+    let package_world = bare.world().expect("the package world");
+    let selections = fsl_package::AnalysisView::model_selections(&bare);
+    let state = fsl_semantics::model::state::StateModel::new(
+        fsl_semantics::model::observation::ModelSelections::new(&selections, &[]),
+        package_world.types(),
+        request.packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("the package state model");
+    let (_, read_sources) = bare
+        .direct_dense_tables(&state)
+        .expect("the admitted dense tables");
+    assert_eq!(input.input().time_sources[0], read_sources[0].checked_ref());
     assert_eq!(
-        input.input().time_sources[0].span,
-        world.package.graph().time_sources()[0].span
+        read_sources[0].span,
+        world.package.checker_record().time_sources()[0].span
     );
-    let table = input.input();
-    let original = &world.package.graph().time_sources()[0].nominal_nodes;
-    assert_eq!(table.time_sources[0].nominal_nodes.len(), 2);
-    for (read, original) in table.time_sources[0].nominal_nodes.iter().zip(original) {
+    let original = &world.package.checker_record().time_sources()[0].nominal_nodes;
+    assert_eq!(read_sources[0].nominal_nodes.len(), 2);
+    for (read, original) in read_sources[0].nominal_nodes.iter().zip(original) {
         assert_eq!(read.key, original.key);
         assert_eq!(read.form, original.form);
         assert_eq!(read.origin, original.origin);
@@ -424,12 +450,18 @@ fn package_direct_dense_reader_refuses_derived_units_and_reads_timed_guards() {
             V2ReadLimits::fixture(),
         )
         .expect("admit bytes");
-        let identities = emission
-            .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-            .expect("identities");
-        let equality = emission
-            .equality_witness(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-            .expect("equality");
+        let identities = fsl_package::identity_rows(
+            &emission,
+            &admitted,
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("identities");
+        let equality = fsl_package::equality_witness(
+            &emission,
+            &admitted,
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("equality");
         let handoff = Handoff {
             admitted,
             identities,
@@ -556,12 +588,18 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         V2ReadLimits::fixture(),
     )
     .expect("admit bytes");
-    let identities = emission
-        .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-        .expect("identities");
-    let equality = emission
-        .equality_witness(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-        .expect("equality");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("identities");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality");
     let handoff = Handoff {
         admitted,
         identities,
@@ -572,8 +610,10 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         .expect("dense tables and complete data declarations");
     let reach = world
         .package
-        .graph()
-        .state_graph_claim("Reach")
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == "Reach")
         .expect("Reach");
     let read = input.state_graph_claim(reach.occurrence().expect("occurrence"), 1000);
     assert!(
@@ -623,8 +663,8 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
             silent: None,
         })
         .collect::<Vec<_>>();
-    let certificate =
-        |claim: &filament_checked::model::state_graph::CheckedStateGraphClaim| fsl_replay::ZoneCertificate {
+    let certificate = |claim: &filament_checked::model::state_graph::CheckedStateGraphClaim| {
+        fsl_replay::ZoneCertificate {
             obligation: ItemObligation {
                 subject: (),
                 kind: ObligationKind::StateGraphAuthored(
@@ -647,7 +687,8 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
             state_graph: None,
             refinement: None,
             task_product: None,
-        };
+        }
+    };
     let replay = |claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
                   certificate,
                   bytes: Option<u64>| {
@@ -721,8 +762,10 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
     };
     let reach = world
         .package
-        .graph()
-        .state_graph_claim("Reach")
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == "Reach")
         .expect("Reach");
     let valid = certificate(reach);
     let over = system
@@ -761,8 +804,8 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         .time_sources
         .first()
         .expect("the package's time source")
-        .model
-        .clone();
+        .model()
+        .to_owned();
     let package_check = |claim: &filament_checked::model::state_graph::CheckedStateGraphClaim| {
         let subject = fsl_replay::checked_subject(&package_request, Vec::new())
             .expect("the package subject names its owner");
@@ -796,8 +839,10 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
     );
     let other = world
         .package
-        .graph()
-        .state_graph_claim("Never")
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == "Never")
         .expect("Never");
     let other = input
         .state_graph_claim(other.occurrence().expect("occurrence"), 1000)
@@ -835,8 +880,10 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
     }
     let never = world
         .package
-        .graph()
-        .state_graph_claim("Never")
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == "Never")
         .expect("Never");
     let fsl_replay::ReplayResult::ModelGraph(actual) =
         replay(never, certificate(never), None).expect("complete false-claim certificate admits")
@@ -893,12 +940,18 @@ fn handoff(package: &CheckedPackage, documents: &ModelDocuments) -> Handoff {
         V2ReadLimits::fixture(),
     )
     .expect("the strict reader admits the written bytes");
-    let identities = emission
-        .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-        .expect("the identity rows");
-    let equality = emission
-        .equality_witness(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-        .expect("the equality rows");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("the identity rows");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("the equality rows");
     Handoff {
         admitted,
         identities,
@@ -1225,11 +1278,11 @@ fn a_package_route_system_steps_the_operations_of_its_domain_packages() {
     .expect("the package holds no unread node");
     assert_eq!(
         input.input().operations,
-        package.graph().scope().operations(),
+        package.checked().scope().operations(),
         "the package route declares the source route's operations"
     );
     assert_ne!(
-        *package.graph().scope().operations(),
+        *package.checked().scope().operations(),
         filament_checked::model::operation::OperationTable::default(),
         "the Counter declares operations"
     );
@@ -1253,15 +1306,17 @@ fn the_source_route_input_reads_the_source_package() {
     let model = document(false);
     let (package, _) = package_with_clauses(&model, CONTRACT, &[]);
     let input = ModelCheckInput::source(&package);
-    let graph = package.graph();
-    assert!(std::ptr::eq(input.types, graph.scope().types()));
-    assert!(std::ptr::eq(input.operations, graph.scope().operations()));
+    let graph = package.checker_record();
+    let scope = package.checked().scope();
+    assert!(std::ptr::eq(input.types, scope.types()));
+    assert!(std::ptr::eq(input.operations, scope.operations()));
     let names: Vec<&str> = input
         .state_clauses
         .iter()
         .map(|clause| clause.name.as_str())
         .collect();
     let checked: Vec<&str> = graph
+        .checked()
         .state_clauses()
         .iter()
         .map(|clause| clause.name())
@@ -1336,7 +1391,7 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
         .map_err(|refusal| format!("{refusal:?}"))
     }
     let mut verdicts = Vec::new();
-    for node in package.graph().temporal_clauses() {
+    for node in package.checked().temporal_clauses() {
         let key = node.identity();
         let (package_source_clause, _package_evaluator_clause) = input
             .temporal_clause_with_source(
@@ -1865,7 +1920,7 @@ fn a_package_route_run_over_another_terminal_declaration_is_refused_as_the_sourc
         derived_model_item(derived, obligation, item).err()
     };
     assert_eq!(join(&when), None, "the written package joins");
-    let when_keys = when.package.graph().terminal_keys();
+    let when_keys = when.package.checked().terminal_keys();
     let refused = join(&none);
     let Some(DerivedItemMismatch::TerminalDeclaration { mismatch, .. }) = refused else {
         panic!("a run over the no-declaration package is refused: {refused:?}");
@@ -1873,7 +1928,7 @@ fn a_package_route_run_over_another_terminal_declaration_is_refused_as_the_sourc
     assert_eq!(mismatch.model, "test/counter");
     assert_eq!(mismatch.recompiled, None);
     assert_eq!(
-        when_keys.mismatch(&none.package.graph().terminal_keys()),
+        when_keys.mismatch(&none.package.checked().terminal_keys()),
         Some(mismatch),
         "the package route names what the source route names"
     );
@@ -2031,8 +2086,10 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
     let replay = |name: &str| {
         let claim = world
             .package
-            .graph()
-            .state_graph_claim(name)
+            .checked()
+            .state_graph_claims()
+            .iter()
+            .find(|claim| claim.name() == name)
             .expect("claim");
         let occurrence = claim.occurrence().expect("occurrence").clone();
         let obligation = fsl_package::ObligationIdentity::new(occurrence.node().clone(), None, 0);
@@ -2092,7 +2149,10 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
             },
             fsl_replay::ReplayLimits::default(),
         );
-        (crate::fixture_ids::state_graph_span(world.package.graph(), claim), replayed)
+        (
+            crate::fixture_ids::state_graph_span(world.package.checker_record(), claim),
+            replayed,
+        )
     };
     for (name, rule) in [
         ("Back", NotDigitisableRule::AlwaysPossible),

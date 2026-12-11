@@ -14,7 +14,7 @@ pub(super) struct CheckedHost<'a, 'p, 's> {
 
 impl SlotHost for CheckedHost<'_, '_, '_> {
     fn types(&self) -> &filament_semantic_value::declaration::TypeEnvironment {
-        self.package.graph().evaluator_scope().types()
+        self.package.checked().scope().types()
     }
 
     fn clock_declarations(
@@ -23,11 +23,11 @@ impl SlotHost for CheckedHost<'_, '_, '_> {
         fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
         CallFailure,
     > {
-        Ok(self.package.graph().clock_declaration_table().clone())
+        Ok(self.package.clock_declaration_table().clone())
     }
 
     fn binder_level(&self, key: &NodeKey) -> usize {
-        let graph = self.package.graph();
+        let graph = self.package.checked();
         graph
             .protocols()
             .iter()
@@ -44,14 +44,14 @@ impl SlotHost for CheckedHost<'_, '_, '_> {
         &filament_checked::key::DeclarationKey,
         &[filament_exact::EffectiveId],
     )> {
-        self.package.graph().protocol_population_types(node)
+        self.package.checked().protocol_population_types(node)
     }
 
     fn holds_model(
         &self,
         model: &filament_checked::model::domain_package::DomainPackageRef,
     ) -> bool {
-        self.package.graph().model_selections().contains(model)
+        self.package.checked().model_selections().contains(model)
     }
 
     fn observation_is_for_view(

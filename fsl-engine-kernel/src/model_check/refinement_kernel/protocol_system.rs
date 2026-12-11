@@ -141,7 +141,7 @@ impl<'a> AbstractProtocolSystem<'a> {
         let mut required_temporal_fairness = Vec::new();
         for requirement in checked_protocol.requirements() {
             let Some(clause) = package
-                .graph()
+                .checked()
                 .temporal_clauses()
                 .get(requirement.temporal())
             else {

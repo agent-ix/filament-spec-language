@@ -9,10 +9,10 @@ use fsl_package::{
     export_bindings, BoundItem, CheckedPackage, ExportRefusal, ResolvedDependency, UnboundElement,
 };
 use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::trace;
 
-fn empty_graph() -> CheckedGraph {
+fn empty_graph() -> SourceCheckedGraph {
     let source = fsl_foundation::Source::read(
         fsl_foundation::SourceIdentity::new("a", "u"),
         "u".to_owned(),
@@ -61,8 +61,8 @@ fn link_builds_a_package_with_no_dependencies_or_selections() {
     assert!(package.dependencies().is_empty());
     assert!(package.dependency_selections().is_empty());
     assert!(package.abstraction().is_none());
-    let _: &CheckedGraph = package.graph();
-    let _shared: std::sync::Arc<CheckedGraph> = package.shared_graph();
+    let _: &SourceCheckedGraph = package.checker_record();
+    let _shared: std::sync::Arc<SourceCheckedGraph> = package.shared_graph();
     let _: Option<&ResolvedDependency> = package.dependency_selections().values().next();
 }
 

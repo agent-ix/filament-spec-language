@@ -425,11 +425,9 @@ fn both_routes(functions: &str, entry: &str, arguments: &[Value]) -> (String, St
     .expect("strict checked-package/v2 admission accepts the native literals");
     let admitted = read.admitted();
     let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(admitted, &mut budget())
-        .expect("identity rows");
-    let equality = emission
-        .equality_witness(admitted, &mut budget())
+    let identities =
+        fsl_package::identity_rows(&emission, admitted, &mut budget()).expect("identity rows");
+    let equality = fsl_package::equality_witness(&emission, admitted, &mut budget())
         .expect("equality witness");
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(
@@ -595,7 +593,11 @@ fn a_duration_parameter_is_the_seconds_quantity_in_equality_conversion_and_arith
          function before using v(d: Duration, e: Duration): Boolean pure {{ d < e }}\n"
     ));
     let parameter = |name: &str, index: usize| {
-        let callable = package.graph().callable(name).expect("a callable");
+        let callable = package
+            .checked()
+            .functions()
+            .callable(name)
+            .expect("a callable");
         let ValueType::Quantity(unit) = &callable.parameters()[index].1 else {
             panic!("{name} takes a quantity");
         };

@@ -110,7 +110,10 @@ fn sampled_and_explored_returned_paths_replay_their_evaluated_targets() {
         ));
         assert_eq!(
             first.evaluated_predicates,
-            [(fsl_semantics::check::PredicateRole::Target, true); 2]
+            [(
+                filament_checked::model::state_graph::PredicateRole::Target,
+                true
+            ); 2]
         );
         let second = world
             .replay_evidence(
@@ -162,7 +165,10 @@ fn truncating_a_returned_path_preserves_admission_but_disagrees_on_its_target() 
     ));
     assert_eq!(
         replay.evaluated_predicates,
-        [(fsl_semantics::check::PredicateRole::Target, false)]
+        [(
+            filament_checked::model::state_graph::PredicateRole::Target,
+            false
+        )]
     );
 }
 

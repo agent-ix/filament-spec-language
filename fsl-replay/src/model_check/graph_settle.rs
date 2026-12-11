@@ -17,7 +17,7 @@ use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_exact::Cancel;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_foundation::budget::OutputAdmission;
-use fsl_package::TemporalClockSelection;
+use fsl_package_base::TemporalClockSelection;
 use ix_trace_rs::implements;
 
 use crate::certificate::closure::TemporalCertificateCheck;
@@ -209,8 +209,10 @@ fn settle_shared_state_graph(
         None => return Ok(record_of(Row::failed(), walks_stopped, method, None, None)),
         Some(package) => {
             let held = package
-                .graph()
-                .state_graph_claim(claim.name())
+                .checked()
+                .state_graph_claims()
+                .iter()
+                .find(|own| own.name() == claim.name())
                 .is_some_and(|own| own.occurrence() == claim.occurrence());
             if !held {
                 return Ok(record_of(Row::failed(), walks_stopped, method, None, None));

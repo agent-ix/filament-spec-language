@@ -47,7 +47,31 @@ pub(super) struct Allowed {
     pub(super) expires: Option<(i64, u32, u32)>,
 }
 
-pub(super) const ALLOWED: [Allowed; 28] = [
+pub(super) const ALLOWED: [Allowed; 32] = [
+    Allowed {
+        file: "fsl-analyze/src/exact_probabilistic.rs",
+        name: "PredicateRole",
+        reason: "which predicate of a probabilistic claim, not of a state-graph claim; another concept, QSL-4446",
+        expires: None,
+    },
+    Allowed {
+        file: "fsl-analyze/src/exact_probabilistic/residual.rs",
+        name: "Operator",
+        reason: "an interval operator occurrence in negation normal form, not an application operator; another concept, QSL-4446",
+        expires: None,
+    },
+    Allowed {
+        file: "fsl-export/src/lower/dense.rs",
+        name: "Operator",
+        reason: "the dense export lowering's temporal operator, exported by its parent module; another concept, QSL-4446",
+        expires: None,
+    },
+    Allowed {
+        file: "fsl-export/src/lower/dense/formula.rs",
+        name: "Operator",
+        reason: "the dense export lowering's temporal operator, not an application operator; another concept, QSL-4446",
+        expires: None,
+    },
     Allowed {
         file: "fsl-analyze/src/analyze/exact/model_graph.rs",
         name: "Node",

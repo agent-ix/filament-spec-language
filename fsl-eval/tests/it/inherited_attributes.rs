@@ -10,6 +10,7 @@
 //! supertype view of a subtype object, `deref(lookup<M::A>(p, rb)).f`, is
 //! in `model_reference_queries.rs`, where `lookup` produces it.
 
+use filament_checked::model::expression::ExpressionRecord;
 use filament_eval::CallFailure;
 use filament_eval::Evaluation;
 use filament_eval::FamilyOutcome;
@@ -28,7 +29,6 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::ExpressionRecord;
 use ix_trace_rs::trace;
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
@@ -115,7 +115,7 @@ fn check(
     static_type: &str,
     field: &str,
 ) -> Result<ExpressionRecord, SemanticCheckRefusal> {
-    package.graph().check_expression(
+    package.checker_record().check_expression(
         vec![("r".to_owned(), ValueType::Reference(effective(static_type)))],
         &attribute(field),
         None,
@@ -133,7 +133,10 @@ fn read(
     object: &ObjectReference,
 ) -> Integer {
     let checked = check(package, static_type, field).unwrap();
-    assert_eq!(*checked.term().body().root().value_type(), ValueType::Integer);
+    assert_eq!(
+        *checked.term().body().root().value_type(),
+        ValueType::Integer
+    );
     let evaluation: Evaluation = package
         .evaluate(
             &checked,
@@ -151,7 +154,10 @@ fn read(
 fn refused_at_check(package: &CheckedPackage, static_type: &str, field: &str) -> CheckCause {
     match check(package, static_type, field) {
         Err(refusal) => *refusal.cause,
-        Ok(checked) => panic!("expected a check refusal, got {:?}", checked.term().body().root().value_type()),
+        Ok(checked) => panic!(
+            "expected a check refusal, got {:?}",
+            checked.term().body().root().value_type()
+        ),
     }
 }
 
@@ -222,7 +228,7 @@ fn an_attribute_read_of_an_object_absent_from_the_current_state_is_a_fault() {
     );
     assert!(!current_state.objects().contains(&removed));
     let checked = package
-        .graph()
+        .checker_record()
         .check_expression(
             vec![("r".to_owned(), ValueType::Reference(effective("M::A")))],
             &Expression::field(

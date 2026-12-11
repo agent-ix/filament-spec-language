@@ -105,7 +105,7 @@ impl Native {
         let claim = self
             .checked
             .package()
-            .graph()
+            .checker_record()
             .finite_hyper_clauses()
             .iter()
             .find(|clause| clause.name() == "Det")

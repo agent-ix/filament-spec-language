@@ -73,7 +73,7 @@ pub fn fixture(count: usize) -> Result<Fixture, String> {
         .and_then(|mut operation| {
             operation.emit(
                 &fsl_package::EmitRequest::new(emit_limits)
-                    .regions(&|location| checked_package.graph().region(location)),
+                    .regions(&|location| checked_package.checker_record().region(location)),
             )
         })
         .map_err(|error| format!("package emission: {error:?}"))?;

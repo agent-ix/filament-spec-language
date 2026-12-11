@@ -13,7 +13,7 @@ use ix_trace_rs::implements;
 
 /// Authenticated claim identity and original timed document metadata.
 pub(super) struct Subject<'a> {
-    pub(super) identity: fsl_package::ObligationIdentity,
+    pub(super) identity: fsl_package_base::ObligationIdentity,
     pub(super) claim: fsl_replay::ClaimRef<'a>,
     pub(super) unit: filament_exact::NodeKey,
     pub(super) scale: u64,

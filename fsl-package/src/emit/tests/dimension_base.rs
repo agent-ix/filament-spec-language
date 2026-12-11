@@ -30,7 +30,7 @@ fn an_emitted_dimension_carries_its_base_flag_to_ir() {
         evidence.support_feature(feature.as_str().unwrap());
     }
     let CheckedPackageDispatchResult::AdmittedV2(package) = read_checked_package(
-        emission.package.bytes(),
+        emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) else {

@@ -10,7 +10,7 @@ use ix_trace_rs::trace;
 
 use super::{assemble, assemble_with, checks, protocol_causes, refusals, HEADER};
 use crate::check::refusal::{ArmFault, ObservationReason, ProtocolAnchorCause, SlotKind};
-use crate::check::{CheckCause, SourceCheckedGraph, SemanticCheckRefusal};
+use crate::check::{CheckCause, SemanticCheckRefusal, SourceCheckedGraph};
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::protocol::{
     CausalEdge, CheckedControl, CheckedControlTree, EdgeKind, Port, PortRef,
@@ -74,6 +74,7 @@ fn port(node: ProtocolNodeId, port: Port) -> PortRef {
 
 fn edges(graph: &SourceCheckedGraph) -> &[CausalEdge] {
     &graph
+        .checked()
         .protocol("Flow")
         .expect("the checked protocol")
         .edges()
@@ -169,6 +170,7 @@ fn three_nested_levels_check_with_their_paths() {
     );
     let graph = checks(&source);
     let tree = &graph
+        .checked()
         .protocol("Flow")
         .expect("the checked protocol")
         .controls();
@@ -246,7 +248,13 @@ fn a_repeat_records_its_parts_and_needs_progress() {
             &format!("repeat Loop by R visible () {head} {body}{exhausted}"),
         );
         let graph = checks(&source);
-        let [repeat] = graph.protocol("Flow").expect("checked").slots().repeats() else {
+        let [repeat] = graph
+            .checked()
+            .protocol("Flow")
+            .expect("checked")
+            .slots()
+            .repeats()
+        else {
             panic!("one checked repeat");
         };
         assert_eq!(repeat.maximum(), max, "{head}");
@@ -431,7 +439,10 @@ fn an_await_matches_an_event_in_a_closed_window_under_a_temporal_profile() {
     let source = awaiting("", "[2,5]", event);
     let (text, graph) = super::check_refusals(&source);
     let graph = graph.expect("the await checks");
-    let protocol = graph.protocol("Flow").expect("the checked protocol");
+    let protocol = graph
+        .checked()
+        .protocol("Flow")
+        .expect("the checked protocol");
     let await_span = graph.protocol_facts()[0].await_span(0).expect("await span");
     assert!(text[await_span.start..await_span.end].starts_with("await Wait"));
     assert_eq!(
@@ -593,7 +604,10 @@ fn an_await_matches_a_receive_and_an_effect_as_it_matches_an_event() {
     for source in [received, applied] {
         let (text, graph) = super::check_refusals(&source);
         let graph = graph.expect("the await checks");
-        let protocol = graph.protocol("Flow").expect("the checked protocol");
+        let protocol = graph
+            .checked()
+            .protocol("Flow")
+            .expect("the checked protocol");
         let await_span = graph.protocol_facts()[0].await_span(0).expect("await span");
         assert!(text[await_span.start..await_span.end].starts_with("await Wait"));
         assert_eq!(
@@ -747,7 +761,13 @@ fn a_choice_owner_is_a_role_and_its_constant_guards_partition() {
     }
 
     let graph = checks(&choice("S", "true and true", "false"));
-    let [checked] = graph.protocol("Flow").expect("checked").slots().choices() else {
+    let [checked] = graph
+        .checked()
+        .protocol("Flow")
+        .expect("checked")
+        .slots()
+        .choices()
+    else {
         panic!("one checked choice");
     };
     assert_eq!(checked.owner(), 1);
@@ -842,7 +862,13 @@ fn a_decision_reads_only_listed_facts_of_its_owner() {
         "rx.ready",
         "not rx.ready",
     )));
-    let [choice] = graph.protocol("Flow").expect("checked").slots().choices() else {
+    let [choice] = graph
+        .checked()
+        .protocol("Flow")
+        .expect("checked")
+        .slots()
+        .choices()
+    else {
         panic!("one checked choice");
     };
     assert_eq!((choice.owner(), choice.visible().len()), (1, 1));
@@ -1207,7 +1233,7 @@ fn repeat_decisions_read_the_latest_body_output_and_classify_the_guard() {
          branch b sequence B { } } join all [a, b];",
     );
     let graph = checks(&source);
-    let checked = graph.protocol("Flow").expect("checked protocol");
+    let checked = graph.checked().protocol("Flow").expect("checked protocol");
     let repeat = checked.slots().repeats().first().expect("checked repeat");
     assert!(repeat.post_test());
     let readers = checked
@@ -1228,6 +1254,7 @@ fn repeat_decisions_read_the_latest_body_output_and_classify_the_guard() {
     );
     let graph = checks(&pre_test);
     assert!(!graph
+        .checked()
         .protocol("Flow")
         .expect("checked protocol")
         .slots()
@@ -1248,6 +1275,7 @@ fn repeat_decisions_read_the_latest_body_output_and_classify_the_guard() {
     );
     let graph = checks(&entry_guard);
     assert!(!graph
+        .checked()
         .protocol("Flow")
         .expect("checked protocol")
         .slots()
@@ -1352,6 +1380,7 @@ fn a_binder_records_the_nodes_that_read_it() {
     let source = fill(&attempt("B"));
     let graph = checks(&source);
     let readers = &graph
+        .checked()
         .protocol("Flow")
         .expect("checked")
         .slots()

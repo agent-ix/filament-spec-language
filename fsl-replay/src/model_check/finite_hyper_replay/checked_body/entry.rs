@@ -16,8 +16,8 @@ use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_package::CheckedPackage;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::CheckedGraph;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[implements(
@@ -30,13 +30,13 @@ use std::collections::{BTreeMap, BTreeSet};
 )]
 pub(in super::super) fn evaluate(
     package: &CheckedPackage,
-    expression: &fsl_semantics::check::ExpressionRecord,
+    expression: &filament_checked::model::expression::ExpressionRecord,
     arguments: Vec<Value>,
     objects: &ObjectEnvironment,
     meter: &mut Meter,
     cancel: &Cancel,
 ) -> Result<Evaluation, CallFailure> {
-    if !expression.is_from_graph(package.graph()) {
+    if !expression.is_from_graph(package.checked()) {
         return Err(CallFailure::Admission(Box::new(
             CallAdmissionFailure::Refused(CallAdmissionRecord {
                 record: AdmissionRecord {
@@ -70,7 +70,7 @@ pub(in super::super) fn evaluate(
         expression.parameters(),
         &arguments,
         objects,
-        package.graph().evaluator_scope().types(),
+        package.checked().scope().types(),
         cancel,
     )?;
     // These are the native expression-session bounds of the original entry.
@@ -113,8 +113,8 @@ impl Closure<'_> {
                 continue;
             }
             if package
-                .graph()
-                .evaluator_functions()
+                .checked()
+                .functions()
                 .callable_by_identity(identity)
                 .is_some()
             {
@@ -125,8 +125,8 @@ impl Closure<'_> {
         None
     }
 
-    fn graph(&self, identity: &NodeKey) -> Option<&CheckedGraph> {
-        self.declaring(identity).map(CheckedPackage::graph)
+    fn graph(&self, identity: &NodeKey) -> Option<&SourceCheckedGraph> {
+        self.declaring(identity).map(CheckedPackage::checker_record)
     }
 }
 
@@ -138,7 +138,8 @@ impl<'a> CheckedClosure for Closure<'a> {
     fn signature(&self, identity: &NodeKey) -> Option<Signature> {
         let function = self
             .graph(identity)?
-            .evaluator_functions()
+            .checked()
+            .functions()
             .callable_by_identity(identity)?;
         Some(Signature::new(
             function
@@ -153,7 +154,8 @@ impl<'a> CheckedClosure for Closure<'a> {
     fn root_call_site(&self, identity: &NodeKey) -> Option<ExpressionLocation> {
         Some(
             self.graph(identity)?
-                .evaluator_functions()
+                .checked()
+                .functions()
                 .function_by_identity(identity)?
                 .body()
                 .location()
@@ -172,13 +174,15 @@ impl<'a> CheckedClosure for Closure<'a> {
             .graph(identity)
             .ok_or_else(|| InputRefusal::UnknownFunction(identity.to_string()))?;
         let function = graph
-            .function_by_identity(identity.clone())
+            .checked()
+            .functions()
+            .function_by_identity(&identity.clone())
             .ok_or_else(|| InputRefusal::UnknownFunction(identity.to_string()))?;
         admission::admit_arguments(
             function.parameters(),
             arguments,
             environment,
-            graph.evaluator_scope().types(),
+            graph.checked().scope().types(),
             self.cancel,
         )
     }
@@ -191,12 +195,14 @@ impl<'a> CheckedClosure for Closure<'a> {
     ) -> Result<(), RequestRefusal> {
         let graph = self.graph(identity).ok_or(RequestRefusal::NotAdmitted)?;
         let function = graph
-            .function_by_identity(identity.clone())
+            .checked()
+            .functions()
+            .function_by_identity(&identity.clone())
             .ok_or(RequestRefusal::NotAdmitted)?;
         if function.parameters().len() != arguments.len() {
             return Err(RequestRefusal::NotAdmitted);
         }
-        let types = graph.evaluator_scope().types();
+        let types = graph.checked().scope().types();
         for (parameter, ((_, ty), argument)) in
             function.parameters().iter().zip(arguments).enumerate()
         {
@@ -270,7 +276,7 @@ impl<'a> CheckedClosure for Closure<'a> {
                 expression,
                 arguments,
             } => Driver::run(
-                self.package.graph(),
+                self.package.checker_record(),
                 expression,
                 arguments,
                 environment,
@@ -286,7 +292,9 @@ impl<'a> CheckedClosure for Closure<'a> {
                     InternalFault::new("S6a", "checked-identity-not-resolved-by-package")
                 })?;
                 let function = graph
-                    .function_by_identity(identity)
+                    .checked()
+                    .functions()
+                    .function_by_identity(&identity)
                     .ok_or_else(|| InternalFault::new("S6a", "evaluation-callable-unresolved"))?;
                 Driver::function(graph, function, arguments, environment, meter, context)
                     .map_err(|fault| fault.identity().clone())?

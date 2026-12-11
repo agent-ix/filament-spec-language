@@ -5,11 +5,11 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, EmitLimits, V2ReadLimits};
 use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
-fn check(declarations: &str) -> CheckedGraph {
+fn check(declarations: &str) -> SourceCheckedGraph {
     let text = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{declarations}\n");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
@@ -63,11 +63,11 @@ fn function_identities_survive_linking_strict_read_and_unrelated_reordering() {
         assert!(graph.function_identity("missing").is_none());
         let package = CheckedPackage::link(graph);
         assert_eq!(
-            package.graph().function_identity("callee"),
+            package.checker_record().function_identity("callee"),
             Some(callee_id.clone())
         );
         assert_eq!(
-            package.graph().function_identity("caller"),
+            package.checker_record().function_identity("caller"),
             Some(caller_id.clone())
         );
         let read = fsl_package::read_evaluation_package(

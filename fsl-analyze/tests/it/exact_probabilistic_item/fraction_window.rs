@@ -157,7 +157,7 @@ fn build_document(
     world
         .checker()
         .check_document(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &item,
             &bytes,
             fsl_replay::ProbabilityDocumentLimits {

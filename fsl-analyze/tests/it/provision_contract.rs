@@ -59,7 +59,7 @@ fn counter() -> World {
 }
 
 fn temporal(world: &World) -> NegotiatedItem {
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let candidate = registered_candidate(Capability::TemporalSatisfaction, None, "en-1");
     NegotiatedItem {
         item: ClaimItem {
@@ -93,7 +93,7 @@ fn exact(world: &prob_world::World, limits: ExactProbLimits) -> NegotiatedItem {
             request_index: RequestIndex::new(0),
             claim: world
                 .claim("Likely")
-                .facts()
+                .claim()
                 .occurrence()
                 .expect("the authored occurrence")
                 .clone(),
@@ -148,9 +148,12 @@ fn missing_source_refuses_analyze_and_declines_provider_items_before_any_engine(
     };
     assert_eq!(
         refusal.authority,
-        world.package.graph().source().authority()
+        world.package.checker_record().source().authority()
     );
-    assert_eq!(refusal.identity, world.package.graph().source().identity());
+    assert_eq!(
+        refusal.identity,
+        world.package.checker_record().source().identity()
+    );
     assert_eq!(refusal.catalog_code().code(), "missing_import");
     let document = AnalyzeRefusal::Provision(refusal.clone()).document();
     let schema: serde_json::Value =
@@ -196,7 +199,8 @@ fn missing_source_refuses_analyze_and_declines_provider_items_before_any_engine(
 #[test]
 fn a_refuted_clause_returns_the_reproduced_counterexample_through_both_entries() {
     let world = counter();
-    let provision = SourceProvision::single(world.package.graph().source(), &world.extra.unit);
+    let provision =
+        SourceProvision::single(world.package.checker_record().source(), &world.extra.unit);
     let request = AnalyzeRequest {
         binding: world.binding(&["c"]),
         provision,
@@ -241,7 +245,7 @@ fn a_refuted_clause_returns_the_reproduced_counterexample_through_both_entries()
     assert_eq!(payload, served_payload);
     assert_eq!(payload.kind, fsl_replay::CounterexampleKind::Formula);
     assert_eq!(outcome.counterexamples[0].backend.as_str(), "en-1");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&limits);
     let subject = fsl_analyze::analyze::ClauseSubject::new(
         &fsl_analyze::analyze::RunInput::source(&world.package),
@@ -381,7 +385,10 @@ fn changed_source_bytes_never_promote_an_unreproduced_candidate_to_refuted() {
     );
     let request = AnalyzeRequest {
         binding: world.binding(&["c"]),
-        provision: SourceProvision::single(world.package.graph().source(), changed.as_bytes()),
+        provision: SourceProvision::single(
+            world.package.checker_record().source(),
+            changed.as_bytes(),
+        ),
         items: vec![temporal(&world)],
         certification: Default::default(),
         invocation: None,
@@ -468,19 +475,22 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
         universes: Vec::new(),
     };
     let function = package
-        .graph()
+        .checker_record()
         .function_identity("Goal")
         .expect("the function identity");
     let body = package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .node(function)
         .and_then(|node| node.function_body())
         .expect("the checked Boolean body");
-    let mut claims = package.graph().occurrences().filter(|(node, origin, _)| {
-        *node == body
-            && origin.role().as_str() == fsl_package::CheckedOccurrenceRole::Claim.as_wire()
-    });
+    let mut claims = package
+        .checker_record()
+        .occurrences()
+        .filter(|(node, origin, _)| {
+            *node == body
+                && origin.role().as_str() == fsl_package::CheckedOccurrenceRole::Claim.as_wire()
+        });
     let (claim_node, claim_origin, _) = claims
         .next()
         .expect("the producer recorded the Boolean body's claim");
@@ -536,9 +546,12 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
             fsl_route::request::ItemKind::Formula,
             &claim
         ),
-        package.graph().semantic_graph().node(claim.node().clone())
+        package
+            .checker_record()
+            .semantic_graph()
+            .node(claim.node().clone())
     );
-    let provision = SourceProvision::single(package.graph().source(), &source);
+    let provision = SourceProvision::single(package.checker_record().source(), &source);
     let request = AnalyzeRequest {
         binding: binding.clone(),
         provision: provision.clone(),
@@ -635,7 +648,7 @@ fn a_contract_claim_reaches_the_existing_contract_arm() {
     let world = counter();
     let clause = world
         .package
-        .graph()
+        .checked()
         .state_clause("CanInc")
         .expect("the precondition is checked");
     let claim = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
@@ -821,7 +834,7 @@ fn exact_refutation_retains_the_reproduced_path_set_through_both_entries() {
 #[test]
 fn claim_construction_resolves_the_complete_checked_occurrence() {
     let world = counter();
-    let clause = &world.package.graph().temporal_clauses()[0];
+    let clause = &world.package.checked().temporal_clauses()[0];
     let claim = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
     let build = |key| {
         ClaimItem::new(
@@ -849,14 +862,14 @@ fn claim_construction_resolves_the_complete_checked_occurrence() {
         "function Other using v(x: Int[0,3]): Boolean pure { x < 2 }",
     );
     let (node, origin, _) = other
-        .graph()
+        .checker_record()
         .occurrences()
         .next()
         .expect("producer-owned occurrence");
     let absent = OccurrenceKey::new(node, origin);
     assert!(!world
         .package
-        .graph()
+        .checker_record()
         .occurrences()
         .any(|(node, _, _)| node == *absent.node()));
     assert!(matches!(build(absent), Err(ClaimRefusal::UnknownClaim)));
@@ -907,7 +920,7 @@ fn a_call_item_fault_is_settled_by_disposition() {
             .register(descriptor.clone())
             .expect("a registered backend");
     }
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let call_item = CallItem {
         claim: OccurrenceKey::generated(node.identity().clone()),
         request_index: RequestIndex::new(0),
@@ -926,7 +939,10 @@ fn a_call_item_fault_is_settled_by_disposition() {
             selections: &[],
             package: &world.package,
             binding: world.binding(&["c"]),
-            provision: SourceProvision::single(world.package.graph().source(), &world.extra.unit),
+            provision: SourceProvision::single(
+                world.package.checker_record().source(),
+                &world.extra.unit,
+            ),
             items: resolved,
             engines: &engines,
             limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),

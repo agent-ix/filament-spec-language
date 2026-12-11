@@ -339,7 +339,7 @@ fn marked_scalar_key(package: &CheckedPackage, model: &Json) -> OccurrenceKey {
     let path = marked_path(&model["body"], marker)
         .unwrap_or_else(|| panic!("the model has no occurrence marker {marker:?}"));
     let matches: Vec<OccurrenceKey> = package
-        .graph()
+        .checker_record()
         .requirements()
         .iter()
         .filter_map(|(key, record)| {
@@ -349,8 +349,9 @@ fn marked_scalar_key(package: &CheckedPackage, model: &Json) -> OccurrenceKey {
                 return None;
             }
             let location = package
-                .graph()
-                .occurrence(key.node().clone(), key.origin())?;
+                .checked()
+                .occurrences()
+                .resolve(&key.node().clone(), key.origin())?;
             (location.path() == path).then(|| key.clone())
         })
         .collect();
@@ -366,11 +367,12 @@ fn package_of_mode(declarations: &str, mode: CheckMode) -> CheckedPackage {
 
 fn wire_of(package: &CheckedPackage, function: &str) -> filament_exact::NodeKey {
     let callable = package
-        .graph()
+        .checked()
+        .functions()
         .callable(function)
         .expect("the function exists");
     package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .node(callable.identity().clone())
         .and_then(|node| node.function_body())
@@ -998,8 +1000,9 @@ fn an_undefined_subexpression_is_located_at_its_own_occurrence() {
         &[0],
     );
     let package_location = package
-        .graph()
-        .occurrence(at.locus.node().clone(), at.locus.origin())
+        .checked()
+        .occurrences()
+        .resolve(&at.locus.node().clone(), at.locus.origin())
         .expect("the locus is an occurrence of the package");
     assert_eq!(package_location, &expected);
     assert_ne!(at.locus, key);
@@ -1040,8 +1043,9 @@ fn an_undefinedness_inside_a_callee_is_located_in_the_callees_body() {
     let found = record.value_check.as_ref().unwrap();
     let at = found.reproduced.violation().undefined.as_ref().unwrap();
     let location = package
-        .graph()
-        .occurrence(at.locus.node().clone(), at.locus.origin())
+        .checked()
+        .occurrences()
+        .resolve(&at.locus.node().clone(), at.locus.origin())
         .unwrap();
     // The call site is not a second locus: the locus lies in the callee.
     assert!(
@@ -1809,7 +1813,7 @@ fn a_location_holds_one_candidate_expression_occurrence() {
         ),
     ];
     for package in &packages {
-        let graph = package.graph();
+        let graph = package.checker_record();
         let mut seen: HashMap<String, (String, u64)> = HashMap::new();
         for (node, origin, location) in graph.occurrences() {
             if origin.role().as_str() != "expression" {
@@ -1885,7 +1889,7 @@ fn a_reported_candidate_outside_the_domain_is_replay_parity_not_a_failure() {
 /// integer `div`.
 fn only_scalar_key(package: &CheckedPackage, function: &str) -> OccurrenceKey {
     let keys: Vec<OccurrenceKey> = package
-        .graph()
+        .checker_record()
         .requirements()
         .iter()
         .filter(|(_, record)| {
@@ -2252,7 +2256,7 @@ fn a_record_claims_routed_item_is_its_record_item_at_the_request_index() {
     )
     .expect("the record's item");
     let record = fsl_route::request::items_from_requirements(
-        package.graph().requirements(),
+        package.checker_record().requirements(),
         &fsl_route::Registry::new(),
         None,
     )

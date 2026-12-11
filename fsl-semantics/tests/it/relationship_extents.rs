@@ -18,6 +18,7 @@ use filament_semantic_value::relationship_extent::{
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::RawSourceRef;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ObjectTypeRecord};
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::observation::{
@@ -25,7 +26,6 @@ use fsl_semantics::model::observation::{
     ObservationOrigin, ObservationRole, PopulationEnumerationFailure, RelationshipExtents,
     ResolveBundle,
 };
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 /// A structural node key for a fixture, distinct per `tag`.
@@ -56,7 +56,7 @@ fn object_type(name: &str, supertypes: &[&str]) -> DomainPackageRecord {
 /// them (a variant only adds relationships and populations, which the tests
 /// below supply directly).
 struct Orders {
-    graph: CheckedGraph,
+    graph: SourceCheckedGraph,
 }
 
 impl Orders {

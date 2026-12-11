@@ -86,8 +86,11 @@ pub(super) fn admit(
     selection: ClauseSelection,
 ) -> AdmittedObservations {
     let packages = fsl_model_intake::package_input([unit.domain_document.as_slice()]).unwrap();
-    let graph = unit.compiled.package.graph();
-    let declaration = graph.state_clause(clause).expect("the clause is declared");
+    let graph = unit.compiled.package.checker_record();
+    let declaration = graph
+        .checked()
+        .state_clause(clause)
+        .expect("the clause is declared");
     admit_clause_observations(
         graph,
         declaration,

@@ -98,11 +98,9 @@ fn admitted_in(profile: &str, name: &str, declarations: &str) -> Owner {
     )
     .expect("the emission admits");
     let mut budget = budget();
-    let identities = emission
-        .identity_rows(&package, &mut budget)
+    let identities = crate::emit::identity_rows::identity_rows(&emission, &package, &mut budget)
         .expect("identity rows");
-    let equality = emission
-        .equality_witness(&package, &mut budget)
+    let equality = crate::emit::equality_reader::equality_witness(&emission, &package, &mut budget)
         .expect("equality rows");
     Owner {
         package,

@@ -52,7 +52,7 @@ fn compile(declarations: &str) -> Compiled {
         )
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     Compiled {
         text,
@@ -84,7 +84,7 @@ fn read_envelope(envelope: &Value, wire: &Value) -> Read {
 /// FSL's I2 read of the emitted bytes: IR's admitted package.
 fn admit(compiled: &Compiled) -> Arc<filament_contract_model::CheckedPackageV2> {
     crate::read::read_checked_package_v2(
-        compiled.emission.package.bytes(),
+        compiled.emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence(&compiled.wire),

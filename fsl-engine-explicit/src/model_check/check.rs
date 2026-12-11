@@ -130,7 +130,7 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
-use fsl_package::TemporalClockSelection;
+use fsl_package_base::TemporalClockSelection;
 use fsl_replay::{
     AppliedReduction, ClauseRootRefusal, ClosureCertificate, Combined, CounterexampleKind,
     IncompleteCause, Instance, InstanceBound, InstanceFold, InstanceRecordStep as FoldStep,
@@ -269,7 +269,7 @@ impl<'a> ModelCheckRequest<'a> {
         subject
             .simulation
             .source_package()?
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| node.clause() == clause)
@@ -342,7 +342,7 @@ fn unavailable_protocol_step_read(
             // refused declarations `protocols()` leaves out.
             let selected_protocol = input
                 .source_package()?
-                .graph()
+                .checker_record()
                 .protocol_order()
                 .iter()
                 .position(|name| name == protocol)?;

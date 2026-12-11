@@ -1217,11 +1217,11 @@ fn a_let_bound_value_keeps_the_binder_it_derives_from() {
 /// graph itself, never from a position in any list.
 fn template_node(package: &CheckedPackage, forward: &str) -> NodeKey {
     use fsl_semantics::check::{BindingValue, BodyTerm, LeafTerm, MemberTerm};
-    let keys = package.graph().protocol_node_keys("Refunds").unwrap();
+    let keys = package.checked().protocol_node_keys("Refunds").unwrap();
     let binder = binder(package, "Refunds", forward);
     let mut owners = keys.compensations().values().filter(|key| {
         let node = package
-            .graph()
+            .checker_record()
             .semantic_graph()
             .node((*key).clone())
             .unwrap();
@@ -1250,7 +1250,7 @@ fn template_node(package: &CheckedPackage, forward: &str) -> NodeKey {
 #[trace("FR-390-AC-1", "TC-1315")]
 fn each_compensation_node_selects_its_own_template_slots() {
     let package = fixture();
-    let checked = package.graph().protocol("Refunds").unwrap();
+    let checked = package.checked().protocol("Refunds").unwrap();
     let declared: Vec<&str> = checked
         .obligations()
         .compensations()

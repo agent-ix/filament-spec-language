@@ -383,7 +383,7 @@ pub use certificate::zone_certificate::{
 pub use certificate::{CertificateLocus, CertificateMember, CertificateRule, QueryPart};
 pub use fsl_foundation::ident::{PopulationName, PopulationRef};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
-pub use fsl_package::wire_id::{structural_key, WireGraph, WireIdError};
+pub use fsl_package_base::wire_id::{structural_key, WireGraph, WireIdError};
 pub use limits::spine_limits::{StageLimitNameRefusal, StageLimits};
 pub use limits::CertificateCheckLimits;
 pub use model_check::limits::ProbabilityDocumentIoLimits;
@@ -561,7 +561,8 @@ pub use model_check::replay::{
     project_native_protocol_output, read_native_protocol_node_key, read_native_protocol_step_owned,
     replay_checked_source_model_trace, replay_model_subject, replay_model_subject_from_package,
     replay_model_trace, replay_model_trace_from_package,
-    replay_model_trace_with_temporal_selections, replay_model_wire,
+    replay_model_trace_with_temporal_selections, replay_model_wire, ModelSubjectReplayEvidence,
+    ModelTraceEvidence,
     replay_protocol_model_subject_from_package,
     replay_protocol_model_subject_with_temporal_selections,
     replay_protocol_trace_from_model_subject, replay_protocol_trace_from_model_subject_package,
@@ -777,7 +778,8 @@ pub use proof_result::{
     EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum,
     FslOnlyCause, HyperTerminalRetentionError, IncompleteCause, InconclusiveCause, InstanceBound,
     MemoryBound, MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused,
-    PluginReplayContext, PluginReplayRefusal, PluginResultRefusal, PremiseOutcome, ProofBasis,
+    PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal, PluginResultRefusal,
+    PremiseOutcome, ProofBasis,
     ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal, Proviso, RecordWarnings,
     RecordedWarning, RecordedWarningView, ReportedInconclusiveCause, RetainedUncertifiedProof,
     RetainedWarningSource, SettlementBasis, SharedCertificateLocus, SpillStorageFailure,

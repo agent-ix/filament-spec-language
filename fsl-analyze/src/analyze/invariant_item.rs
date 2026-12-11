@@ -43,7 +43,7 @@ pub(super) fn invariant_item<'a>(
     form: &TemporalItem,
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
-    let clause = package.graph().state_clauses().iter().find(|clause| {
+    let clause = package.checked().state_clauses().iter().find(|clause| {
         clause.is_invariant()
             && clause.identity() == claim.node()
             && clause.claim() == claim.origin()

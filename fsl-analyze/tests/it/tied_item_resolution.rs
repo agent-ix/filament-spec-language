@@ -200,10 +200,10 @@ fn advertising(
 #[trace("TC-2725", "FR-968-AC-1")]
 #[test]
 fn a_provider_registers_for_the_kinds_it_advertises() {
-    use fsl_route::Mode;
     use filament_checked::model::capability::Capability::{
         OperationContract, Schedulability, TemporalSatisfaction, ValueValidity,
     };
+    use fsl_route::Mode;
     #[derive(Debug)]
     struct Never;
     impl fsl_analyze::provider::ExternalProvider for Never {
@@ -533,7 +533,7 @@ fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict 
         crate::counter::UNLIMITED,
     );
     let clause = package
-        .graph()
+        .checked()
         .state_clauses()
         .iter()
         .find(|clause| clause.name() == "Wrong")

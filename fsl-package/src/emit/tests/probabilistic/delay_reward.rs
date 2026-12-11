@@ -42,7 +42,7 @@ pub(super) fn delay_round_trips() {
     for (family, written) in DELAYS {
         let (document, package) =
             delay_package(&format!("delay ConfigVersion::attemptUpdate ~ {written};"));
-        let [checked] = package.graph().probabilistic_model().delays() else {
+        let [checked] = package.checked().probabilistic_model().delays() else {
             panic!("one checked delay");
         };
         let (wire, read) = emit_and_read(&package, &document);
@@ -78,7 +78,7 @@ pub(super) fn delay_round_trips() {
             .map(|(kind, value, _)| (kind.as_str(), value.as_str()))
             .collect();
         assert_eq!(kinds, expected, "{family}");
-        let unit = package.graph().time_sources()[0].unit_node.clone();
+        let unit = package.checker_record().time_sources()[0].unit_node.clone();
         let unit = serde_json::to_value(crate::wire_id::structural_id(&unit))
             .expect("the unit has a wire id");
         for (kind, _, type_id) in &found {
@@ -88,7 +88,7 @@ pub(super) fn delay_round_trips() {
         }
         let id: CheckedNodeId = serde_json::from_value(node["node_id"].clone()).expect("an id");
         let region = package
-            .graph()
+            .checker_record()
             .region(&fsl_semantics::check::declaration_location(
                 checked.declared(),
             ))
@@ -137,7 +137,7 @@ pub(super) fn a_delay_reads_back_as_the_s3_record() {
     for (_, written) in DELAYS {
         let (document, package) =
             delay_package(&format!("delay ConfigVersion::attemptUpdate ~ {written};"));
-        let unit = package.graph().time_sources()[0].unit_node.clone();
+        let unit = package.checker_record().time_sources()[0].unit_node.clone();
         let units = BTreeMap::from([("ms".to_owned(), filament_exact::UnitId::declared(unit))]);
         assert_reads_back_equal(&package, &document, &units);
     }
@@ -179,7 +179,7 @@ pub(super) fn a_package_delay_that_breaks_fr_253_is_refused_on_read_back() {
     };
     let (document, package) =
         delay_package("delay ConfigVersion::attemptUpdate ~ uniform[1 ms, 4 ms];");
-    let unit = package.graph().time_sources()[0].unit_node.clone();
+    let unit = package.checker_record().time_sources()[0].unit_node.clone();
     let units = BTreeMap::from([("ms".to_owned(), filament_exact::UnitId::declared(unit))]);
     for (family, fault) in [
         (
@@ -283,7 +283,7 @@ pub(super) fn a_delay_beside_a_second_object_type_is_refused_at_the_time_source(
 pub(super) fn the_delay_unit_is_that_of_the_dense_source_of_the_declaring_nodes_root() {
     let (_, package) = delay_package("delay ConfigVersion::attemptUpdate ~ uniform;");
     let (_, (nodes, _)) = emit_checked_with_typed_graph(&package);
-    let [delay] = package.graph().probabilistic_model().delays() else {
+    let [delay] = package.checked().probabilistic_model().delays() else {
         panic!("one checked delay");
     };
     let declaring = crate::wire_id::structural_id(
@@ -294,7 +294,7 @@ pub(super) fn the_delay_unit_is_that_of_the_dense_source_of_the_declaring_nodes_
     );
     let unit = super::super::super::probabilistic::dense_unit(&nodes, &declaring)
         .expect("the root of the declaring node has a dense source");
-    let source = package.graph().time_sources()[0].unit_node.clone();
+    let source = package.checker_record().time_sources()[0].unit_node.clone();
     assert_eq!(
         unit,
         crate::wire_id::structural_id(&source),
@@ -427,7 +427,7 @@ pub(super) fn a_reward_is_emitted_with_its_clause_function() {
 pub(super) fn reward_round_trips() {
     let (document, package) =
         reward_over_parameter("reward cost on ConfigVersion::attemptUpdate = n + 1;");
-    let [checked] = package.graph().probabilistic_model().rewards() else {
+    let [checked] = package.checked().probabilistic_model().rewards() else {
         panic!("one checked reward");
     };
     let (wire, read) = emit_and_read(&package, &document);
@@ -456,7 +456,7 @@ pub(super) fn reward_round_trips() {
         function["semantic_type"]
     );
     let region = package
-        .graph()
+        .checker_record()
         .region(&fsl_semantics::check::declaration_location(
             checked.declared(),
         ))
@@ -475,7 +475,7 @@ pub(super) fn reward_round_trips() {
 pub(super) fn a_reward_reads_back_as_the_s3_record() {
     let (document, package) =
         reward_over_parameter("reward cost on ConfigVersion::attemptUpdate = n + 1;");
-    let checked = package.graph().probabilistic_model();
+    let checked = package.checked().probabilistic_model();
     let read = read_back(&package, &document, &BTreeMap::new());
     let [expected] = checked.rewards() else {
         panic!("one checked reward");
@@ -491,7 +491,7 @@ pub(super) fn a_reward_reads_back_as_the_s3_record() {
     assert_eq!(found.parameters(), expected.parameters());
     assert_eq!(Some(found.function()), expected.function());
     let function = package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .node(found.function().clone())
         .expect("the function node is in the graph");
@@ -918,7 +918,7 @@ pub(super) fn read_bounded_claim(
 ) -> (Read, Emission, OccurrenceKey) {
     let statement = claim_stated("Bounded", "", body);
     let package = claims_package(&[STEADY, &statement]);
-    let claim = package.graph().probabilistic_facts().claims()[0]
+    let claim = package.checked().probabilistic_model().claims()[0]
         .occurrence()
         .unwrap()
         .clone();
@@ -951,7 +951,8 @@ pub(super) fn projected_bounded_claim(
     let (read, emission, claim) = read_bounded_claim(body, profiles);
     let (admitted, _) = admitted_of(read);
     let mut budget = V2ReadLimits::fixture().native_join_budget();
-    let identities = emission.identity_rows(&admitted, &mut budget).unwrap();
+    let identities =
+        crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget).unwrap();
     let bare = crate::BarePackage::new(&admitted)
         .with_supply(
             crate::BareSupply {
@@ -1177,7 +1178,9 @@ pub(super) fn mixed_long_run_profiles_read_each_claims_own_selection() {
             let read = read_v2(&bytes, library(), V2ReadLimits::fixture(), &evidence);
             let (admitted, _) = admitted_of(read);
             let mut budget = V2ReadLimits::fixture().native_join_budget();
-            let identities = emission.identity_rows(&admitted, &mut budget).unwrap();
+            let identities =
+                crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget)
+                    .unwrap();
             let bare = crate::BarePackage::new(&admitted)
                 .with_supply(
                     crate::BareSupply {
@@ -1187,13 +1190,10 @@ pub(super) fn mixed_long_run_profiles_read_each_claims_own_selection() {
                     &mut budget,
                 )
                 .unwrap();
-            let claims = package.graph().probabilistic_model().claims();
+            let claims = package.checked().probabilistic_model().claims();
             assert_eq!(claims.len(), 2);
-            for (claim, facts) in claims
-                .iter()
-                .zip(package.graph().probabilistic_facts().claims())
-            {
-                let occurrence = facts.occurrence().unwrap();
+            for claim in claims {
+                let occurrence = claim.occurrence().unwrap();
                 let expected = if claim.name() == "Claim" {
                     InfiniteTrace
                 } else {
@@ -1878,8 +1878,7 @@ pub(super) fn a_source_random_parameter_and_workload_are_read_back_equal() {
     let evidence = read_evidence(&emission);
     let (admitted, _) = admitted_of(read_with(&emission, &evidence));
     let mut rows_budget = V2ReadLimits::fixture().native_join_budget();
-    let rows = emission
-        .identity_rows(&admitted, &mut rows_budget)
+    let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut rows_budget)
         .expect("the identity rows join the package");
     let mut join_budget = V2ReadLimits::fixture().native_join_budget();
     let bare = crate::BarePackage::new(&admitted)
@@ -1891,14 +1890,14 @@ pub(super) fn a_source_random_parameter_and_workload_are_read_back_equal() {
             &mut join_budget,
         )
         .expect("the bytes view admits its supply");
-    let sources = package.graph().source_packages();
+    let sources = package.checker_record().source_packages();
     let mut selections = crate::AnalysisView::model_selections(&bare);
     selections.extend(sources.iter().map(|source| source.model_selection.clone()));
     let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the package input is empty");
     let model = fsl_semantics::model::state::StateModel::new(
         ModelSelections::new(&selections, sources),
-        package.graph().scope().types(),
+        package.checker_record().scope().types(),
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
@@ -1920,7 +1919,7 @@ pub(super) fn a_source_random_parameter_and_workload_are_read_back_equal() {
         .map(|support| spelling(&support.probability()))
         .collect();
     assert_eq!(probabilities, ["1/4", "3/4"]);
-    let (checked, read) = (package.graph().probabilistic_model(), &read);
+    let (checked, read) = (package.checked().probabilistic_model(), &read);
     let [read_workload] = read.workloads() else {
         panic!("one workload read");
     };

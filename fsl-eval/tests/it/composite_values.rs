@@ -11,7 +11,7 @@
 #[path = "support/cause_assertions.rs"]
 mod cause_assertions;
 
-use fsl_semantics::ExpressionRecord;
+use filament_checked::model::expression::ExpressionRecord;
 use std::cell::Cell;
 
 use filament_exact::EffectiveId;
@@ -870,7 +870,7 @@ mod checked {
         expression: &Expression,
         mode: CheckMode,
     ) -> Result<ExpressionRecord, SemanticCheckRefusal> {
-        package.graph().check_expression(
+        package.checker_record().check_expression(
             owned(parameters),
             expression,
             None,

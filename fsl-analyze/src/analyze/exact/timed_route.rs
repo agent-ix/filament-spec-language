@@ -188,7 +188,7 @@ fn time_lock(
     // enabled at every valuation; no auxiliary graph is needed for this fact.
     if timed.timed_model().is_some_and(|model| {
         matches!(
-            timed.source().source,
+            timed.source().source().clone(),
             filament_checked::model::temporal::TimeSourceKind::Dense
         ) && model.invariants().is_empty()
             && model.urgency().is_empty()

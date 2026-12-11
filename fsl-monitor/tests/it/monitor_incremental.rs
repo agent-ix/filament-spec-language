@@ -103,7 +103,7 @@ fn selections(parsed: &fsl_cst::ParsedSource) -> Vec<TemporalClockSelection> {
                 "filament.temporal.timed/v1" => ClockConfiguration::Timed { unit: "ms".into() },
                 _ => return None,
             };
-            Some(TemporalClockSelection::new(
+            Some(fsl_package::temporal_clock_selection(
                 parsed.source().reference().clone(),
                 form.span(),
                 clock,
@@ -2068,7 +2068,7 @@ fn clause_node<'a>(
     world
         .unit
         .package()
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == name)
@@ -2122,7 +2122,7 @@ fn admitted(world: &World, name: &str, text: &str, index: u64) -> AdmittedPositi
         panic!("a record subject");
     };
     let value = fsl_semantics::model::observation::admit_record_sample(
-        world.unit.package().graph().scope().types(),
+        world.unit.package().checked().scope().types(),
         record,
         text.as_bytes(),
     )
@@ -3802,7 +3802,7 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
     };
     let node = |name: &str| {
         package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| node.clause().name() == name)
@@ -3971,7 +3971,7 @@ fn a_progressed_snapshot_state_reports_the_batch_report() {
     let cancel = Cancel::new();
     for name in ["Bounded", "Small"] {
         let node = package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| node.clause().name() == name)

@@ -21,13 +21,13 @@ use super::*;
 const EXPECTED: &str = include_str!("fr400_emission_parity.expected");
 
 fn record_emission(recording: &mut Recording, name: &str, emission: &Emission) {
-    let bytes = emission.package.bytes();
+    let bytes = emission.package().bytes();
     recording.section(
         &format!("{name}|bytes={}", bytes.len()),
         &[String::from_utf8_lossy(bytes).into_owned()],
     );
     let omitted = emission
-        .omitted
+        .omitted()
         .iter()
         .map(|node| format!("{node:?}"))
         .collect::<Vec<_>>();
@@ -285,7 +285,8 @@ fn dependency_reference(recording: &mut Recording) {
         None,
     );
     assert!(
-        String::from_utf8_lossy(root.package.bytes()).contains("\"term\":\"dependency_reference\""),
+        String::from_utf8_lossy(root.package().bytes())
+            .contains("\"term\":\"dependency_reference\""),
         "the call writes a dependency reference"
     );
     record_emission(recording, "DependencyReferenceLibrary", &dependency);
@@ -542,10 +543,10 @@ fn clock_configurations(recording: &mut Recording) {
             false,
         )
         .unwrap_or_else(|refusal| panic!("the timed role clock checks: {refusal:?}"));
-    let [temporal] = graph.temporal_clauses() else {
+    let [temporal] = graph.checked().temporal_clauses() else {
         panic!("one clause");
     };
-    let selections = [crate::emit::TemporalClockSelection::new(
+    let selections = [crate::emit::temporal_clock_selection(
         graph.source().clone(),
         crate::emit::tests::temporal_span(&graph, temporal),
         timed,

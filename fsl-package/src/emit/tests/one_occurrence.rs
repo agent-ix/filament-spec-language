@@ -37,7 +37,7 @@ fn declared(
 /// application nodes.
 fn read_identities(function: FunctionDeclaration) -> Vec<String> {
     let emission = emit(&package(vec![function]));
-    assert_eq!(emission.omitted, [], "nothing is omitted");
+    assert_eq!(emission.omitted(), [], "nothing is omitted");
     let read = read_back(&emission);
     assert!(
         matches!(read, Read::Verified { .. }),
@@ -211,7 +211,7 @@ fn equality_bodied_clause_keeps_all_three_occurrences(operator: BinaryOperator) 
         Expression::binary(operator, name("a"), name("b")),
     );
     let emission = emit(&package(vec![same]));
-    assert_eq!(emission.omitted, [], "nothing is omitted");
+    assert_eq!(emission.omitted(), [], "nothing is omitted");
     let wire = wire(&emission);
     let equality = nodes(&wire)
         .iter()

@@ -1404,10 +1404,10 @@ pub struct AnalyzeLimits {
     pub deadline: DeadlineSupply,
     /// The ceiling on the canonical bytes of each package emission the
     /// analysis makes (`emit.output_bytes`, FR-264 Behavior 5).
-    pub emit: fsl_package::EmitLimits,
+    pub emit: fsl_package_base::EmitLimits,
     /// The strict reader's ceilings on each package the analysis reads back
     /// (`i2.*`, FR-255 "Lifecycle caller-limit coverage").
-    pub read: fsl_package::V2ReadLimits,
+    pub read: fsl_package_base::V2ReadLimits,
     /// The bound on each replay read the analysis starts
     /// (`replay.input_bytes`, FR-255; FR-940-AC-22).
     pub replay: fsl_replay::ReplayLimits,
@@ -1473,8 +1473,9 @@ impl AnalyzeLimits {
     #[implements("FR-226-AC-13")]
     #[must_use]
     pub fn published(deadline: DeadlineSupply) -> Self {
-        let read =
-            fsl_package::V2ReadLimits::bounded(fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT);
+        let read = fsl_package_base::V2ReadLimits::bounded(
+            fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT,
+        );
         Self {
             diagnostics: None,
             accounting: fsl_replay::spine::default_accounting(
@@ -1494,7 +1495,7 @@ impl AnalyzeLimits {
             deadline,
             // One source for the I2 read limits: `read` states them and `emit`
             // carries them to the model-check read-back (FR-255-AC-24).
-            emit: fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT)
+            emit: fsl_package_base::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT)
                 .with_read(read),
             read,
             replay: fsl_replay::ReplayLimits::default(),
@@ -1628,13 +1629,13 @@ pub struct AnalyzeOutcome {
 #[derive(Clone)]
 pub struct DocumentGraphs {
     /// The graph of the request's own admitted package.
-    pub own: Result<fsl_package::wire_id::WireGraph, GraphUnavailable>,
+    pub own: Result<fsl_package_base::wire_id::WireGraph, GraphUnavailable>,
     /// The graph of each admitted dependency package of the request, by its
     /// package identity text: the graph an item over that dependency, and
     /// every id that names one of its nodes, indexes (FSpec FR-322).
     pub dependencies: std::collections::BTreeMap<
         String,
-        Result<fsl_package::wire_id::WireGraph, GraphUnavailable>,
+        Result<fsl_package_base::wire_id::WireGraph, GraphUnavailable>,
     >,
     /// Unavailable declarations in a retained complete graph: `None` selects
     /// the request graph, `Some(identity)` its named dependency graph.
@@ -1652,7 +1653,7 @@ pub enum GraphUnavailable {
     NotEmitted,
     /// The emitter refused the package, or reached its limit: its own typed
     /// refusal, with the code and cause it carries (FSL FR-621-AC-17).
-    EmitRefused(Box<fsl_package::EmitRefusal>),
+    EmitRefused(Box<fsl_package_base::EmitRefusal>),
     /// The admitted bytes hold no readable `semantic_graph`.
     Unreadable(String),
 }
@@ -1688,15 +1689,17 @@ impl GraphUnavailable {
 
     /// The stop of a package whose read ended without an admission refusal:
     /// the emitter's refusal when it named one.
-    pub(crate) fn of_not_admitted(refusal: Option<Box<fsl_package::EmitRefusal>>) -> Self {
+    pub(crate) fn of_not_admitted(refusal: Option<Box<fsl_package_base::EmitRefusal>>) -> Self {
         refusal.map_or(Self::NotEmitted, Self::EmitRefused)
     }
 }
 
 impl DocumentGraphs {
     /// The graph of the package whose emission is `bytes`.
-    pub fn of_bytes(bytes: &[u8]) -> Result<fsl_package::wire_id::WireGraph, GraphUnavailable> {
-        fsl_package::wire_id::WireGraph::read_package_bytes(bytes)
+    pub fn of_bytes(
+        bytes: &[u8],
+    ) -> Result<fsl_package_base::wire_id::WireGraph, GraphUnavailable> {
+        fsl_package_base::wire_id::WireGraph::read_package_bytes(bytes)
             .map_err(|error| GraphUnavailable::Unreadable(error.to_string()))
     }
 
@@ -1715,9 +1718,9 @@ impl DocumentGraphs {
     pub fn of_package(
         package: &CheckedPackage,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
-        emit: fsl_package::EmitLimits,
-        read: fsl_package::V2ReadLimits,
-    ) -> Result<fsl_package::wire_id::WireGraph, AnalyzeRefusal> {
+        emit: fsl_package_base::EmitLimits,
+        read: fsl_package_base::V2ReadLimits,
+    ) -> Result<fsl_package_base::wire_id::WireGraph, AnalyzeRefusal> {
         Self::of_package_with_temporal_selections(package, packages, emit, read, &[])
     }
 
@@ -1729,10 +1732,10 @@ impl DocumentGraphs {
     pub fn of_package_with_temporal_selections(
         package: &CheckedPackage,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
-        emit: fsl_package::EmitLimits,
-        read: fsl_package::V2ReadLimits,
-        selections: &[fsl_package::TemporalClockSelection],
-    ) -> Result<fsl_package::wire_id::WireGraph, AnalyzeRefusal> {
+        emit: fsl_package_base::EmitLimits,
+        read: fsl_package_base::V2ReadLimits,
+        selections: &[fsl_package_base::TemporalClockSelection],
+    ) -> Result<fsl_package_base::wire_id::WireGraph, AnalyzeRefusal> {
         let (read, retained) =
             crate::provider::read_package_with_graph(package, packages, emit, read, selections);
         match read {
@@ -1746,7 +1749,7 @@ impl DocumentGraphs {
                 Err(AnalyzeRefusal::HostAllocationFailed(failure))
             }
             Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
-                Some(retained) => Ok(retained.into_parts().0),
+                Some(retained) => Ok(fsl_package_base::EmissionGraph::into_parts(retained).0),
                 None => Err(AnalyzeRefusal::Emission(GraphUnavailable::of_not_admitted(
                     refusal,
                 ))),
@@ -4627,7 +4630,7 @@ impl AnalyzeRecord {
                     Err(CounterexampleWireError::Unspelled("value-check scope"))
                 });
             };
-            let scope = package.graph().scope();
+            let scope = package.checked().scope();
             return Some(fsl_replay::assignments_wire_with_enum_members(
                 &found.parameters,
                 found.reproduced.assignment(),

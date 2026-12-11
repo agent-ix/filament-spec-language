@@ -21,7 +21,7 @@ impl CheckedPackage {
     #[string_edge]
     pub fn protocol_activation_relation(&self) -> Vec<CheckedProtocolActivationRow> {
         let mut rows = Vec::new();
-        for node in self.graph().semantic_graph().nodes() {
+        for node in self.checker_record().semantic_graph().nodes() {
             if node.node_tag() != NodeTag::Protocol || node.semantic_form() != "protocol_clause" {
                 continue;
             }

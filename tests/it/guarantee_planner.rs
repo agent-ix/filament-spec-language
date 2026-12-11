@@ -99,7 +99,7 @@ fn guarantee<'p>(
     name: &str,
 ) -> &'p CheckedImplementationGuarantee {
     package
-        .graph()
+        .checker_record()
         .implementation_guarantees()
         .iter()
         .find(|guarantee| guarantee.name() == name)
@@ -392,11 +392,14 @@ fn an_unbound_frame_refuses_the_guarantee_item_alone() {
         })
     );
     // route writes no item for the refused guarantee.
-    let written = RequestWriter::new().declaration_items(package.graph());
+    let written = RequestWriter::new().declaration_items(package.checker_record());
     assert!(written.is_empty());
     // The other items of the package are the bound unit's.
     let bound = checked(&unit(&clauses, RELATION, ""));
-    assert_eq!(package.graph().requirements(), bound.graph().requirements());
+    assert_eq!(
+        package.checker_record().requirements(),
+        bound.checker_record().requirements()
+    );
 }
 
 /// An empty registry: no Verus backend registers `operation-contract`.
@@ -555,7 +558,7 @@ fn a_tested_ten_thousand_step_trace_never_settles_the_item_proved() {
 
 // ---- FR-529-AC-9: the relation stays inert -----------------------------------
 
-fn registry_for(graph: &fsl_semantics::CheckedGraph) -> Registry {
+fn registry_for(graph: &fsl_semantics::check::SourceCheckedGraph) -> Registry {
     let mut registry = Registry::new();
     let mut kinds: Vec<&'static str> = graph
         .requirements()
@@ -593,10 +596,13 @@ fn a_relation_with_no_guarantee_has_the_records_and_route_results_it_has_without
     let without = checked(&unit(&clauses, "", ""));
     assert!(with.abstraction().is_some());
     assert!(without.abstraction().is_none());
-    assert_eq!(with.graph().requirements(), without.graph().requirements());
+    assert_eq!(
+        with.checker_record().requirements(),
+        without.checker_record().requirements()
+    );
     let route_of = |package: &fsl_package::CheckedPackage| {
-        let registry = registry_for(package.graph());
-        items_from_requirements(package.graph().requirements(), &registry, None)
+        let registry = registry_for(package.checker_record());
+        items_from_requirements(package.checker_record().requirements(), &registry, None)
             .iter()
             .map(|item| format!("{:?}", item.candidates()))
             .collect::<Vec<_>>()
@@ -604,7 +610,7 @@ fn a_relation_with_no_guarantee_has_the_records_and_route_results_it_has_without
     assert_eq!(route_of(&with), route_of(&without));
     // route writes no declaration item for the relation alone.
     assert!(RequestWriter::new()
-        .declaration_items(with.graph())
+        .declaration_items(with.checker_record())
         .is_empty());
 }
 
@@ -723,7 +729,7 @@ fn every_derived_item_route_writes_reads_back_with_an_equal_slot_key() {
     }
     // route wrote an item for every item-backed slot, with the FR-331
     // members the slot's role gives it.
-    let written = RequestWriter::new().declaration_items(package.graph());
+    let written = RequestWriter::new().declaration_items(package.checker_record());
     let g = guarantee(&package, "G");
     let expected = g
         .slots(PACKAGE)
@@ -789,12 +795,12 @@ fn the_model_request_writes_and_negotiates_the_declaration_premise_items() {
         RELATION,
         &format!("{CASE_ONE}{SIBLING}"),
     ));
-    let registry = registry_for(package.graph());
+    let registry = registry_for(package.checker_record());
     let request = ModelRequest::<()>::new().derived_with_declarations(
         &registry,
         None,
         &DerivedLimits::default(),
-        package.graph(),
+        package.checker_record(),
     );
     assert!(!request.declared().is_empty());
     for declared in request.declared() {
@@ -817,7 +823,7 @@ fn the_model_request_writes_and_negotiates_the_declaration_premise_items() {
 #[test]
 fn the_package_identity_is_the_checked_packages_not_the_callers() {
     let (_, chain) = liveness_chain();
-    assert_eq!(chain.package.graph().package_name(), PACKAGE);
+    assert_eq!(chain.package.checked().package_name(), PACKAGE);
     let mut request = positive(&chain);
     request["package"] = json!("other");
     assert_eq!(chain.refusal(&request), invalid("/package"));

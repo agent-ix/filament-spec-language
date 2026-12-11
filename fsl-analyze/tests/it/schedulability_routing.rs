@@ -3,18 +3,18 @@
 //! FR-290 kind `schedulability`, and FR-075's request writer routes it to EN-7,
 //! the backend for claims without a checked release-backed task product.
 
-use filament_checked::model::task::CheckedScheduleClaim;
-use filament_checked::model::task::SchedulingPolicy;
 use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 use filament_checked::model::capability::Capability;
+use filament_checked::model::task::CheckedScheduleClaim;
+use filament_checked::model::task::SchedulingPolicy;
 use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::schedulability::manifest;
 use fsl_route::request::items_from_requirements;
 use fsl_route::{CandidateOutcome, ProviderOrigin, Registry};
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{RequirementMap, RequirementRecord, SemanticCheckRefusal};
 use fsl_semantics::family::{ClaimExtent, Requirements};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 /// The requirements the checker routes every schedulability claim by.
@@ -83,7 +83,7 @@ pub(crate) struct RoutingExtra {
 /// provision of its one source.
 pub(crate) type World = crate::shared_world::World<RoutingExtra>;
 
-fn checked_graph(source: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn checked_graph(source: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     shared_world::declarations(
         source,
@@ -124,7 +124,7 @@ impl World {
 
     fn claim(&self, name: &str) -> OccurrenceKey {
         self.package
-            .graph()
+            .checked()
             .task_sets()
             .claims()
             .iter()
@@ -147,7 +147,7 @@ impl World {
         use fsl_route::{CandidateOutcome, NegotiationCause};
         let checked = self
             .package
-            .graph()
+            .checked()
             .task_sets()
             .claims()
             .iter()
@@ -156,7 +156,8 @@ impl World {
         let kind = fsl_semantics::source::schedule_claim_requirements(checked).kind();
         assert_eq!(kind, Capability::Schedulability);
         let claim = self.claim(name);
-        let routed = items_from_requirements(self.package.graph().requirements(), registry, None);
+        let routed =
+            items_from_requirements(self.package.checker_record().requirements(), registry, None);
         let candidates = routed
             .iter()
             .find(|item| item.occurrence() == &claim)
@@ -249,8 +250,8 @@ fn registry_of(engines: &fsl_analyze::analyze::Engines) -> Registry {
 /// EN-7's direct result over `Ctl` with `c`'s response bounded by `bound`:
 /// its outcome and FR-248's settlement of it.
 fn direct(bound: i64) -> (fsl_replay::ClosedFormOutcome, fsl_replay::TerminalValue) {
-    use filament_exact::{Identifier, Integer, Rational};
     use filament_checked::model::task::{Arrival, Criticality, Wcet};
+    use filament_exact::{Identifier, Integer, Rational};
     use fsl_replay::{ClosedFormTask, QualifiedName, ScheduleSubject, TaskSet};
     let n = |value: i64| {
         Rational::new(Integer::from(value), Integer::from(1_i64)).expect("a nonzero divisor")
@@ -505,7 +506,7 @@ fn without_en7_a_schedulability_claim_has_no_engine() {
 #[trace("TC-2961", "FR-246-AC-4")]
 fn task_set_claims_have_requirement_records_that_route_to_en_7() {
     let world = World::new();
-    let records = world.package.graph().requirements();
+    let records = world.package.checker_record().requirements();
     let schedulability: Vec<_> = records
         .iter()
         .filter(|(_, record)| record.requirements().kind() == Capability::Schedulability)
@@ -546,14 +547,11 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
         response R on Ctl.c <= 12 ms under fixed_priority;\n";
 
     let world = World::from_source(SOURCE);
-    let graph = world.package.graph();
-    let claims = graph.task_sets().claims();
+    let graph = world.package.checker_record();
+    let claims = graph.checked().task_sets().claims();
     assert_eq!(claims.len(), 3);
     assert_eq!(
-        claims
-            .iter()
-            .map(|claim| claim.name())
-            .collect::<Vec<_>>(),
+        claims.iter().map(|claim| claim.name()).collect::<Vec<_>>(),
         ["CtlFp", "CtlEdf", "R"]
     );
     assert_eq!(
@@ -571,7 +569,10 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
     let records = graph.requirements();
     let claim_occurrences = claims
         .iter()
-        .map(|claim| fsl_semantics::source::schedule_claim_occurrence(claim).expect("checked claim occurrence"))
+        .map(|claim| {
+            fsl_semantics::source::schedule_claim_occurrence(claim)
+                .expect("checked claim occurrence")
+        })
         .collect::<Vec<_>>();
     for occurrence in &claim_occurrences {
         let record = records
@@ -676,7 +677,7 @@ fn schedulability_candidate_sets_ignore_registration_order() {
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the engines register");
     let world = World::new();
     let claim = fsl_semantics::source::schedule_claim_occurrence(
-        &world.package.graph().task_sets().claims()[0],
+        &world.package.checked().task_sets().claims()[0],
     )
     .expect("the checked claim has an occurrence");
     let descriptors = engines

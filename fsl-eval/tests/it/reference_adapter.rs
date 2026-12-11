@@ -5,7 +5,7 @@
 //! registered host bodies through one scheduler with the results
 //! `CheckedPackage::call` gives.
 
-use fsl_semantics::ExpressionRecord;
+use filament_checked::model::expression::ExpressionRecord;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -122,7 +122,13 @@ fn package(functions: Vec<FunctionDeclaration>) -> CheckedPackage {
 }
 
 fn identity(package: &CheckedPackage, name: &str) -> NodeKey {
-    package.graph().callable(name).expect("declared").identity().clone()
+    package
+        .checked()
+        .functions()
+        .callable(name)
+        .expect("declared")
+        .identity()
+        .clone()
 }
 
 fn completed(evaluation: &Evaluation) -> Option<&Value> {
@@ -767,7 +773,7 @@ fn begin_of_a_call_and_of_an_expression_observes_the_meters_handle() {
     let objects = ObjectEnvironment::default();
     let key = identity(&package, "g");
     let expression = package
-        .graph()
+        .checker_record()
         .check_expression(
             vec![("x".to_owned(), range(0, 9)), ("y".to_owned(), range(0, 9))],
             &Expression::boolean(true),
@@ -947,7 +953,7 @@ fn begin_observes_a_handle_that_trips_during_admission() {
     let objects = ObjectEnvironment::default();
     let key = identity(&package, "g");
     let expression = package
-        .graph()
+        .checker_record()
         .check_expression(
             vec![("x".to_owned(), range(0, 9)), ("y".to_owned(), range(0, 9))],
             &Expression::boolean(true),

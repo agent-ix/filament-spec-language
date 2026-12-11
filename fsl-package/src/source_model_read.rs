@@ -528,17 +528,19 @@ fn direct_fields(
     unit: &str,
     object: &str,
     row: &filament_contract_model::SelectedSourceObjectRow,
-    facts: &[crate::SourceObjectMemberFacts],
+    facts: &[fsl_package_base::SourceObjectMemberFacts],
     node: &CheckedNodeId,
 ) -> Result<Vec<(String, Option<ValueType>, filament_exact::Presence)>, SourceModelFault> {
     let mut fields = Vec::new();
     for (member, fact) in row.members.iter().zip(facts) {
+        let (original_member_identity, _, presence, exact_type) =
+            fsl_package_base::internal::source_object_member_facts(fact);
         let direct_identity = format!("ix://{unit}/{object}/{}", member.name);
-        if fact.original_member_identity.as_ref() != direct_identity {
+        if original_member_identity != direct_identity {
             continue;
         }
-        let Some(exact_type) = fact.value_type.as_ref() else {
-            fields.push((member.name.to_string(), None, fact.presence));
+        let Some(exact_type) = exact_type else {
+            fields.push((member.name.to_string(), None, presence));
             continue;
         };
         let Some(type_node) = member.type_node.as_ref() else {
@@ -566,11 +568,7 @@ fn direct_fields(
                 fault: InternalFault::new("FR-531", "source-object-member-exact-type-agrees"),
             });
         }
-        fields.push((
-            member.name.to_string(),
-            Some(exact_type.clone()),
-            fact.presence,
-        ));
+        fields.push((member.name.to_string(), Some(exact_type.clone()), presence));
     }
     Ok(fields)
 }

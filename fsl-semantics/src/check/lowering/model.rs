@@ -34,14 +34,14 @@ use crate::check::node_key::{
     NodeRef, NodeTag, Owner,
 };
 use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
-use crate::model::variant_declaration::VariantTypeDeclaration;
+use crate::model::clock_reference::PlaceRow;
 use crate::model::domain_package::{
     DomainPackage, DomainPackageRecord, NativeValueType, PopulationRecord, ValueTypeRef,
 };
 use crate::model::key::{model_declaration_key, record_form, record_node_key};
 use crate::model::normalize::EffectiveView;
 use fsl_semantics_model::model::state::ModelDeclarationTable;
-use crate::model::clock_reference::PlaceRow;
+use crate::model::variant_declaration::VariantTypeDeclaration;
 use crate::value::nominal_payload::{
     DimensionEquivalencePayload, DimensionPayload, NominalPayload, UnitPayload,
 };
@@ -3129,9 +3129,12 @@ impl<'a> Lowering<'a> {
             key.clone(),
             model_node_content(owner, node_tag, form),
         )?;
-        self.correspondence
-            .record(key.clone(), declaration.clone())
-            .map_err(|conflict| fault(location, KeyFault::CorrespondenceConflict(conflict)))?;
+        filament_checked::construct::record_correspondence(
+            &mut self.correspondence,
+            key.clone(),
+            declaration.clone(),
+        )
+        .map_err(|conflict| fault(location, KeyFault::CorrespondenceConflict(conflict)))?;
         Ok(key)
     }
 
@@ -3170,9 +3173,12 @@ impl<'a> Lowering<'a> {
             body: BodyTerm::aggregate(Vec::new()),
         };
         self.insert_declared_node(location, key.clone(), content.clone())?;
-        self.correspondence
-            .record(key.clone(), declaration.clone())
-            .map_err(|conflict| fault(location, KeyFault::CorrespondenceConflict(conflict)))?;
+        filament_checked::construct::record_correspondence(
+            &mut self.correspondence,
+            key.clone(),
+            declaration.clone(),
+        )
+        .map_err(|conflict| fault(location, KeyFault::CorrespondenceConflict(conflict)))?;
         self.record(key.clone(), OccurrenceRole::Declaration, location.clone());
 
         let effective = model
