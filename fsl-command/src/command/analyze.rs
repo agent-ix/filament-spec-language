@@ -2608,7 +2608,7 @@ enum AdmittedAttempt<R> {
     Settled(Result<R>),
     /// The package has no complete read-back or its forms do not cover the
     /// request: the source settlement runs, with `visit` untouched.
-    Fallback(std::collections::BTreeMap<filament_exact::NodeKey, u64>),
+    Fallback(std::collections::BTreeMap<filament_exact::NodeKey, Option<u64>>),
 }
 
 /// FR-940-AC-65: relation, refinement, universal hyper, exact probabilistic,
@@ -2710,10 +2710,11 @@ fn settle_over_admitted_package<R>(
 /// Build the source-keyed ordinal map from the exact admitted package that
 /// the package route attempted. Its control ids include templates and
 /// structural branch/case declarations omitted from the compact source ids.
+#[implements("FR-1048-AC-4")]
 fn source_protocol_control_ordinals(
     package: &fsl_package::CheckedPackage,
     read: &fsl_package::AdmittedPackageRead<'_>,
-) -> std::collections::BTreeMap<filament_exact::NodeKey, u64> {
+) -> std::collections::BTreeMap<filament_exact::NodeKey, Option<u64>> {
     use fsl_package::AnalysisView;
 
     let view = fsl_package::BarePackage::new(read.admitted());
@@ -2733,14 +2734,52 @@ fn source_protocol_control_ordinals(
             continue;
         };
         for control in execution.controls {
-            let source_control = source_protocol.controls().controls().iter().find(|candidate| {
-                candidate
-                    .path()
-                    .iter()
-                    .map(String::as_str)
-                    .eq(control.path.iter().map(String::as_str))
-            });
+            let admitted_key = view.node_key(&control.node.node_id);
+            let source_control = admitted_key
+                .as_ref()
+                .and_then(|admitted_key| {
+                    source_keys
+                        .nodes()
+                        .iter()
+                        .find_map(|(id, key)| (key == admitted_key).then_some(id))
+                        .and_then(|id| {
+                            source_protocol
+                                .controls()
+                                .controls()
+                                .iter()
+                                .find(|candidate| candidate.node() == *id)
+                        })
+                })
+                .or_else(|| {
+                    let mut matches = source_protocol
+                        .controls()
+                        .controls()
+                        .iter()
+                        .filter(|candidate| {
+                            candidate
+                                .path()
+                                .iter()
+                                .map(String::as_str)
+                                .eq(control.path.iter().map(String::as_str))
+                        });
+                    let unique = matches.next()?;
+                    matches.next().is_none().then_some(unique)
+                });
             let Some(source_control) = source_control else {
+                // Preserve an explicit ambiguity marker for matching source
+                // controls. The resolver must refuse instead of substituting
+                // a compact source ordinal for an unknown emitted identity.
+                for candidate in source_protocol.controls().controls().iter().filter(|candidate| {
+                    candidate
+                        .path()
+                        .iter()
+                        .map(String::as_str)
+                        .eq(control.path.iter().map(String::as_str))
+                }) {
+                    if let Some(key) = source_keys.nodes().get(&candidate.node()) {
+                        ordinals.entry(key.clone()).or_insert(None);
+                    }
+                }
                 continue;
             };
             let Some(key) = source_keys.nodes().get(&source_control.node()) else {
@@ -2749,7 +2788,7 @@ fn source_protocol_control_ordinals(
             let Ok(ordinal) = u64::try_from(control.id.index()) else {
                 continue;
             };
-            ordinals.insert(key.clone(), ordinal);
+            ordinals.insert(key.clone(), Some(ordinal));
         }
     }
     ordinals

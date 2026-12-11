@@ -2281,7 +2281,7 @@ pub fn resolve_items_with_protocol_ordinals(
     units: &[RawSourceRef],
     binding: &SubjectBinding<'_>,
     limits: &AnalyzeLimits,
-    protocol_ordinals: &BTreeMap<filament_exact::NodeKey, u64>,
+    protocol_ordinals: &BTreeMap<filament_exact::NodeKey, Option<u64>>,
 ) -> Vec<ResolvedItem> {
     match selections {
         Some(selections) => {
@@ -2739,7 +2739,7 @@ fn resolve_one_at_occurrence_with_protocol_ordinals(
     registry: &Registry,
     binding: &SubjectBinding<'_>,
     occurrence: Option<OccurrenceKey>,
-    protocol_ordinals: &BTreeMap<filament_exact::NodeKey, u64>,
+    protocol_ordinals: &BTreeMap<filament_exact::NodeKey, Option<u64>>,
 ) -> ResolvedItem {
     let name = selection.claim.as_deref();
     let Some(name) = name else {
@@ -3885,7 +3885,7 @@ fn resolve_protocol_freedom(
     selection: &ItemSelection,
     registry: &Registry,
     name: &str,
-    protocol_ordinals: &BTreeMap<filament_exact::NodeKey, u64>,
+    protocol_ordinals: &BTreeMap<filament_exact::NodeKey, Option<u64>>,
 ) -> Option<ResolvedItem> {
     let temporal = selection.temporal.as_ref()?;
     let kind = temporal.item_kind?.kind();
@@ -3907,13 +3907,17 @@ fn resolve_protocol_freedom(
         ItemKind::LoopInvariant | ItemKind::LoopTermination => {
             let (_, path) = name.split_once("::")?;
             let path = path.split("::").collect::<Vec<_>>();
-            let control = checked.controls().controls().iter().find(|control| {
+            let mut controls = checked.controls().controls().iter().filter(|control| {
                 control
                     .path()
                     .iter()
                     .map(String::as_str)
                     .eq(path.iter().copied())
-            })?;
+            });
+            let control = controls.next()?;
+            if controls.next().is_some() {
+                return Some(invalid_value(index, name, "claim"));
+            }
             let repeat =
                 checked.slots().repeats().iter().find(|repeat| {
                     repeat.node() == control.node() && repeat.loop_proof().is_some()
@@ -3986,10 +3990,11 @@ fn resolve_protocol_freedom(
                 repeat_node.clone(),
                 filament_exact::Origin::new(
                     filament_exact::Role::new("declaration"),
-                    protocol_ordinals
-                        .get(repeat_node)
-                        .copied()
-                        .unwrap_or(source_ordinal),
+                    match protocol_ordinals.get(repeat_node).copied() {
+                        Some(Some(ordinal)) => ordinal,
+                        Some(None) => return Some(invalid_value(index, name, "claim")),
+                        None => source_ordinal,
+                    },
                 ),
             )
         }
@@ -4327,7 +4332,7 @@ fn default_items(
     units: &[RawSourceRef],
     binding: &SubjectBinding<'_>,
     limits: &AnalyzeLimits,
-    protocol_ordinals: &BTreeMap<filament_exact::NodeKey, u64>,
+    protocol_ordinals: &BTreeMap<filament_exact::NodeKey, Option<u64>>,
 ) -> Vec<ResolvedItem> {
     let graph = package.checker_record();
     let records = requirement_items(package, registry, None);
@@ -4727,7 +4732,7 @@ fn protocol_derived_items(
     (admission, limits): (&SubjectBinding<'_>, &AnalyzeLimits),
     authored: &[ResolvedItem],
     first: usize,
-    protocol_ordinals: &BTreeMap<filament_exact::NodeKey, u64>,
+    protocol_ordinals: &BTreeMap<filament_exact::NodeKey, Option<u64>>,
 ) -> Vec<ResolvedItem> {
     let graph = package.checker_record();
     let Some(binding) = subject
@@ -4826,10 +4831,17 @@ fn protocol_derived_items(
                     let node = nodes
                         .get(&repeat)
                         .expect("checked protocol loop proof has a keyed repeat node");
-                    let source_ordinal = protocol_ordinals
-                        .get(node)
-                        .copied()
-                        .unwrap_or_else(|| u64::try_from(repeat.index()).unwrap_or(0));
+                    let source_ordinal = match protocol_ordinals.get(node).copied() {
+                        Some(Some(ordinal)) => ordinal,
+                        Some(None) => {
+                            return invalid_value(
+                                RequestIndex::new(first + offset),
+                                &binding.protocol,
+                                "claim",
+                            );
+                        }
+                        None => u64::try_from(repeat.index()).unwrap_or(0),
+                    };
                     Some(OccurrenceKey::new(
                         node.clone(),
                         filament_exact::Origin::new(
