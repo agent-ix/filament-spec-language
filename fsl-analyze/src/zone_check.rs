@@ -30,28 +30,25 @@ use fsl_replay::{
 };
 use ix_trace_rs::implements;
 
-test_support_public!(pub(crate),
 /// The wire `built` writes and the certificate the checker reads from it, or
 /// `None` when the reading is not `built`: a different identity, `admitted`
 /// witness (start, path and divergent target: the wire carries no target, so
 /// a changed one shows only in the decoded value) or respelling. Transitions
 /// are equal by wire spelling, never structurally.
 #[implements("FSpec-FR-418-AC-14")]
-fn read_back_unchanged(
+pub(crate) fn read_back_unchanged(
     built: &StoredZoneCertificate<OccurrenceKey>,
     identity: serde_json::Value,
     claim: &OccurrenceKey,
 ) -> Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)> {
     read_back(built, identity, claim, None)
 }
-);
 
-test_support_public!(pub(crate),
 /// Reads the emitted task certificate with genuine source clock identities.
 /// Its LU bounds, guard fragments, delay edges and admission witness must all
 /// survive the round trip unchanged before the independent check runs.
 #[implements("FSpec-FR-418-AC-14")]
-fn read_back_unchanged_with_source(
+pub(crate) fn read_back_unchanged_with_source(
     built: &StoredZoneCertificate<OccurrenceKey>,
     identity: serde_json::Value,
     claim: &OccurrenceKey,
@@ -59,7 +56,6 @@ fn read_back_unchanged_with_source(
 ) -> Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)> {
     read_back(built, identity, claim, Some(source))
 }
-);
 
 #[implements("FSpec-FR-418-AC-14")]
 fn read_back(
