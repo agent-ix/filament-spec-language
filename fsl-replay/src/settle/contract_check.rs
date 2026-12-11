@@ -4,7 +4,8 @@
 use crate::contract_check::{ContractCheckUnsupported, ContractForm, ReproducedContractViolation};
 use crate::contract_check::{ContractCounterexample, ReadDocument};
 use crate::outcome::engine::ContractOutcome;
-use crate::{IncompleteCause, InconclusiveCause, ModelCheckLimit, TerminalRecord, TerminalValue};
+use crate::proof_result::settling::refuted_record;
+use crate::{IncompleteCause, InconclusiveCause, ModelCheckLimit, TerminalRecord};
 use fsl_eval::simulation::ExpansionLimit;
 use fsl_foundation::{BackendId, RequestIndex};
 
@@ -26,7 +27,7 @@ fn refuted_by_contract(
     backend: BackendId,
     _reproduced: &crate::contract_check::ReproducedContractViolation,
 ) -> TerminalRecord {
-    TerminalRecord::with_backend(request_index, backend, TerminalValue::Refuted)
+    refuted_record(request_index, backend, None)
 }
 
 /// Settle one operation-contract outcome as its FR-331 terminal record.

@@ -3,80 +3,43 @@
 //! cross-check, row for row with FSpec FR-349's cross-check table. The
 //! backend runs both solvers; this module settles what they reported.
 
-use super::cross_check_vocabulary::{tool_name, CrossCheckRefused};
+use super::cross_check_vocabulary::CrossCheckRefused;
 use super::cross_check_vocabulary::{
-    CrossCheck, CrossCheckRefusal, CrossCheckRun, CrossCheckVerdict, SmtCrossCheckTool,
+    CrossCheck, CrossCheckRefusal, CrossCheckRun, CrossCheckVerdict,
+};
+use super::settling::{
+    cross_check_disagreement, refuted_record, set_cross_check, settled_record, SettledEvidence,
 };
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
-use serde::{Deserialize, Serialize};
 
 use super::{Certification, InconclusiveCause, ProofBasis, TerminalRecord, TerminalValue};
 use crate::SmtProofSettlement;
 
-impl TerminalRecord {
+/// FR-290's table applied to a terminal record: the SMT backend's settlement
+/// of one item, settled beside its independent cross-check.
+pub trait TerminalRecordCrossCheck: Sized {
     /// A temporal SMT proof accepted by FR-314's certificate checker.
     ///
     /// A record is produced only from the matching certified settlement;
     /// callers cannot label an uncertified result as an accepted SMT proof.
-    #[implements("FR-290-AC-16")]
-    pub fn proved_by_smt_proof(
+    fn proved_by_smt_proof(
         request_index: RequestIndex,
         backend: BackendId,
         settlement: SmtProofSettlement,
-    ) -> Option<Self> {
-        if settlement.checker() != Some(crate::CertificateChecker::SmtProof)
-            || !matches!(
-                settlement.value(),
-                TerminalValue::Proved {
-                    certification: Certification::Certified,
-                    ..
-                }
-            )
-        {
-            return None;
-        }
-        // A cross-check the table refuses yields no record: the caller faults
-        // rather than settling a proof whose cross-check was lost.
-        let (value, _, _, cross_check) = settlement.into_parts();
-        Self::with_backend(request_index, backend, value)
-            .settled_beside_handed_cross_check(cross_check)
-            .ok()
-    }
+    ) -> Option<Self>;
 
     /// The record of the SMT backend's proof settlement: its value, with the
     /// certification FR-314's check alone gave it, under `backend`.
-    #[implements("FR-290-AC-16", "FR-290-AC-17")]
-    pub fn from_smt_settlement(
-        request_index: RequestIndex,
-        backend: BackendId,
-        settlement: SmtProofSettlement,
-    ) -> Result<Self, Box<CrossCheckRefused>> {
-        let (value, _, _, cross_check) = settlement.into_parts();
-        let record = Self::with_backend(request_index, backend, value);
-        record.settled_beside_handed_cross_check(cross_check)
-    }
-
-    /// FR-290's table applied to the cross-check the handoff carried;
-    /// nothing handed leaves the record as it was.
     ///
     /// # Errors
     ///
-    /// [`CrossCheckRefused`] when the table refuses the handed run (an
-    /// unnamed tool, or no row for the result). The refusal surfaces to the
-    /// caller, with the settlement as it was in `record`, so the absence or
-    /// verdict is never lost without a trace; FSpec FR-331's one record per
-    /// item stays the caller's to settle.
-    #[implements("FR-290-AC-16", "FR-290-AC-17")]
-    pub(super) fn settled_beside_handed_cross_check(
-        self,
-        cross_check: Option<CrossCheckRun>,
-    ) -> Result<Self, Box<CrossCheckRefused>> {
-        match cross_check {
-            Some(run) => self.with_cross_check(run),
-            None => Ok(self),
-        }
-    }
+    /// [`CrossCheckRefused`] when the handed cross-check is refused.
+    fn from_smt_settlement(
+        request_index: RequestIndex,
+        backend: BackendId,
+        settlement: SmtProofSettlement,
+    ) -> Result<Self, Box<CrossCheckRefused>>;
 
     /// This record, the SMT backend's own settlement of one item, settled
     /// beside its cross-check by FR-290's table.
@@ -96,102 +59,168 @@ impl TerminalRecord {
     /// result the table has no row for. It returns the record unchanged:
     /// FSpec FR-331 gives each item exactly one terminal record, so a
     /// refused cross-check never costs the settlement.
+    fn with_cross_check(self, run: CrossCheckRun) -> Result<Self, Box<CrossCheckRefused>>;
+}
+
+impl TerminalRecordCrossCheck for TerminalRecord {
     #[implements("FR-290-AC-16")]
-    pub fn with_cross_check(self, run: CrossCheckRun) -> Result<Self, Box<CrossCheckRefused>> {
-        self.settle_beside(run)
+    fn proved_by_smt_proof(
+        request_index: RequestIndex,
+        backend: BackendId,
+        settlement: SmtProofSettlement,
+    ) -> Option<Self> {
+        if settlement.checker() != Some(crate::CertificateChecker::SmtProof)
+            || !matches!(
+                settlement.value(),
+                TerminalValue::Proved {
+                    certification: Certification::Certified,
+                    ..
+                }
+            )
+        {
+            return None;
+        }
+        // A cross-check the table refuses yields no record: the caller faults
+        // rather than settling a proof whose cross-check was lost.
+        let (value, _, _, cross_check) = settlement.into_parts();
+        settled_beside_handed_cross_check(
+            settled_record(request_index, backend, value, SettledEvidence::default()),
+            cross_check,
+        )
+        .ok()
     }
 
-    #[implements("FR-290-AC-16", "FR-226-AC-6", "FR-529-AC-12", "FSpec-FR-492-AC-8")]
-    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-82")]
-    fn settle_beside(mut self, run: CrossCheckRun) -> Result<Self, Box<CrossCheckRefused>> {
-        let (CrossCheckRun::Ran(CrossCheck { tool, .. }) | CrossCheckRun::Absent { tool }) = &run;
-        if tool.is_empty() {
-            return Err(Box::new(CrossCheckRefused {
-                refusal: CrossCheckRefusal::EmptyTool,
-                record: self,
-            }));
-        }
-        let check = match run {
-            CrossCheckRun::Ran(check) => check,
-            CrossCheckRun::Absent { tool } => {
-                self.cross_check = Some(CrossCheckRun::Absent { tool });
-                return Ok(self);
-            }
+    #[implements("FR-290-AC-16", "FR-290-AC-17")]
+    fn from_smt_settlement(
+        request_index: RequestIndex,
+        backend: BackendId,
+        settlement: SmtProofSettlement,
+    ) -> Result<Self, Box<CrossCheckRefused>> {
+        let (value, _, _, cross_check) = settlement.into_parts();
+        let record = if matches!(value.native_value(), TerminalValue::Refuted) {
+            refuted_record(request_index, backend, None)
+        } else {
+            settled_record(request_index, backend, value, SettledEvidence::default())
         };
-        if matches!(
-            self.value.native_value(),
-            TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
-        ) {
-            if check.verdict != CrossCheckVerdict::Proved {
-                self.cross_check = Some(CrossCheckRun::Ran(check));
-            }
-            return Ok(self);
+        settled_beside_handed_cross_check(record, cross_check)
+    }
+
+    #[implements("FR-290-AC-16")]
+    fn with_cross_check(self, run: CrossCheckRun) -> Result<Self, Box<CrossCheckRefused>> {
+        settle_beside(self, run)
+    }
+}
+
+/// FR-290's table applied to the cross-check the handoff carried;
+/// nothing handed leaves the record as it was.
+///
+/// # Errors
+///
+/// [`CrossCheckRefused`] when the table refuses the handed run (an
+/// unnamed tool, or no row for the result). The refusal surfaces to the
+/// caller, with the settlement as it was in `record`, so the absence or
+/// verdict is never lost without a trace; FSpec FR-331's one record per
+/// item stays the caller's to settle.
+#[implements("FR-290-AC-16", "FR-290-AC-17")]
+fn settled_beside_handed_cross_check(
+    record: TerminalRecord,
+    cross_check: Option<CrossCheckRun>,
+) -> Result<TerminalRecord, Box<CrossCheckRefused>> {
+    match cross_check {
+        Some(run) => settle_beside(record, run),
+        None => Ok(record),
+    }
+}
+
+#[implements("FR-290-AC-16", "FR-226-AC-6", "FR-529-AC-12", "FSpec-FR-492-AC-8")]
+#[implements("FR-226-AC-13", "FSpec-FR-331-AC-82")]
+fn settle_beside(
+    mut record: TerminalRecord,
+    run: CrossCheckRun,
+) -> Result<TerminalRecord, Box<CrossCheckRefused>> {
+    let (CrossCheckRun::Ran(CrossCheck { tool, .. }) | CrossCheckRun::Absent { tool }) = &run;
+    if tool.is_empty() {
+        return Err(Box::new(CrossCheckRefused {
+            refusal: CrossCheckRefusal::EmptyTool,
+            record,
+        }));
+    }
+    let check = match run {
+        CrossCheckRun::Ran(check) => check,
+        CrossCheckRun::Absent { tool } => {
+            set_cross_check(&mut record, CrossCheckRun::Absent { tool });
+            return Ok(record);
         }
-        let primary = match self.value.native_value() {
-            TerminalValue::Shared(_) => unreachable!("native_value resolves shared storage"),
-            TerminalValue::Proved { .. } | TerminalValue::ProofView(_) => {
-                let (basis, _) = self.value.proof_view().expect("the value is a proof");
-                if matches!(
-                    basis,
-                    ProofBasis::BoundedComplete { .. } | ProofBasis::Inductive { .. }
-                ) {
-                    CrossCheckVerdict::Proved
-                } else {
-                    return Err(Box::new(CrossCheckRefused {
-                        refusal: CrossCheckRefusal::NotAnSmtProof,
-                        record: self,
-                    }));
-                }
-            }
-            TerminalValue::Refuted => CrossCheckVerdict::Refuted,
-            // FSpec FR-349-AC-8: any other cvc5 result keeps its settlement
-            // beside each Z3 verdict, with no `cross_check` and no refusal; a
-            // `replay-parity` the core settled keeps its own cause whatever
-            // Z3 says.
-            TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
-            | TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(_))
-            | TerminalValue::Declined { .. }
-            | TerminalValue::Unsupported(_)
-            | TerminalValue::Incomplete(_)
-            | TerminalValue::IncompleteShared(_)
-            | TerminalValue::Failed
-            | TerminalValue::SpillStorageFailed(_)
-            | TerminalValue::ToolFailed(_) => return Ok(self),
-            TerminalValue::Inconclusive(_) => CrossCheckVerdict::Inconclusive,
-            TerminalValue::Tested | TerminalValue::Measured(_) => {
+    };
+    if matches!(
+        record.value(),
+        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
+    ) {
+        if check.verdict != CrossCheckVerdict::Proved {
+            set_cross_check(&mut record, CrossCheckRun::Ran(check));
+        }
+        return Ok(record);
+    }
+    let primary = match record.value() {
+        TerminalValue::Shared(_) => unreachable!("native_value resolves shared storage"),
+        TerminalValue::Proved { .. } | TerminalValue::ProofView(_) => {
+            let (basis, _) = record.value().proof_view().expect("the value is a proof");
+            if matches!(
+                basis,
+                ProofBasis::BoundedComplete { .. } | ProofBasis::Inductive { .. }
+            ) {
+                CrossCheckVerdict::Proved
+            } else {
                 return Err(Box::new(CrossCheckRefused {
-                    refusal: CrossCheckRefusal::NoTableRow,
-                    record: self,
+                    refusal: CrossCheckRefusal::NotAnSmtProof,
+                    record,
                 }));
             }
-        };
-        let certified = self
-            .value
-            .proof_view()
-            .is_some_and(|(_, certification)| certification == Certification::Certified);
-        if certified || check.verdict == primary {
-            if primary == CrossCheckVerdict::Proved {
-                self.cross_check = Some(CrossCheckRun::Ran(check));
-            }
-            return Ok(self);
         }
-        let disagreement = TerminalValue::Inconclusive(InconclusiveCause::CrossCheckDisagreement {
-            tool: check.tool,
-            primary,
-            cross_check: check.verdict,
-        });
-        let mut record = Self::from_value(self.request_index, disagreement);
-        record.backend = self.backend;
-        record.warnings = self.warnings;
-        record.load_buffering_diagnostics = self.load_buffering_diagnostics;
-        record.verdict_cancellation = self.verdict_cancellation;
-        Ok(record)
+        TerminalValue::Refuted => CrossCheckVerdict::Refuted,
+        // FSpec FR-349-AC-8: any other cvc5 result keeps its settlement
+        // beside each Z3 verdict, with no `cross_check` and no refusal; a
+        // `replay-parity` the core settled keeps its own cause whatever
+        // Z3 says.
+        TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
+        | TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(_))
+        | TerminalValue::Declined { .. }
+        | TerminalValue::Unsupported(_)
+        | TerminalValue::Incomplete(_)
+        | TerminalValue::IncompleteShared(_)
+        | TerminalValue::Failed
+        | TerminalValue::SpillStorageFailed(_)
+        | TerminalValue::ToolFailed(_) => return Ok(record),
+        TerminalValue::Inconclusive(_) => CrossCheckVerdict::Inconclusive,
+        TerminalValue::Tested | TerminalValue::Measured(_) => {
+            return Err(Box::new(CrossCheckRefused {
+                refusal: CrossCheckRefusal::NoTableRow,
+                record,
+            }));
+        }
+    };
+    let certified = record
+        .value()
+        .proof_view()
+        .is_some_and(|(_, certification)| certification == Certification::Certified);
+    if certified || check.verdict == primary {
+        if primary == CrossCheckVerdict::Proved {
+            set_cross_check(&mut record, CrossCheckRun::Ran(check));
+        }
+        return Ok(record);
     }
+    let disagreement = InconclusiveCause::CrossCheckDisagreement {
+        tool: check.tool,
+        primary,
+        cross_check: check.verdict,
+    };
+    Ok(cross_check_disagreement(record, disagreement))
 }
 
 #[cfg(test)]
 mod shared_value_tests {
     use super::*;
+    use crate::proof_result::settling::storage_value;
     use crate::proof_result::SharedCertificateLocus;
     use crate::{CertificateLocus, CertificateRule, QueryPart, ReplayResultVerdict};
     use filament_semantic_value::catalog::Category;
@@ -223,14 +252,18 @@ mod shared_value_tests {
                 panic!("the fixture must exercise admitted shared native storage");
             };
             let prefix = (owner.work_units(), owner.output_bytes());
-            let record =
-                TerminalRecord::with_backend(RequestIndex::new(7), BackendId::new("cvc5"), value)
-                    .with_cross_check(CrossCheckRun::Ran(CrossCheck {
-                        tool: "z3".into(),
-                        verdict,
-                    }))
-                    .unwrap();
-            let TerminalValue::Shared(actual) = &record.value else {
+            let record = settled_record(
+                RequestIndex::new(7),
+                BackendId::new("cvc5"),
+                value,
+                SettledEvidence::default(),
+            )
+            .with_cross_check(CrossCheckRun::Ran(CrossCheck {
+                tool: "z3".into(),
+                verdict,
+            }))
+            .unwrap();
+            let TerminalValue::Shared(actual) = storage_value(&record) else {
                 panic!("replay parity must keep the original retained storage");
             };
             assert!(Arc::ptr_eq(actual, &original));
@@ -289,12 +322,13 @@ mod shared_value_tests {
             CrossCheckVerdict::Refuted,
             CrossCheckVerdict::Inconclusive,
         ] {
-            let record = TerminalRecord::with_backend(
+            let record = settled_record(
                 RequestIndex::new(7),
                 BackendId::new("cvc5"),
                 TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(
                     retained.replay_parity_handle().unwrap(),
                 )),
+                SettledEvidence::default(),
             )
             .with_cross_check(CrossCheckRun::Ran(CrossCheck {
                 tool: "z3".into(),
@@ -348,14 +382,18 @@ mod shared_value_tests {
             let original = Arc::new(native);
             let value = TerminalValue::Shared(Arc::clone(&original));
             let prefix = (owner.work_units(), owner.output_bytes());
-            let record =
-                TerminalRecord::with_backend(RequestIndex::new(9), BackendId::new("cvc5"), value)
-                    .with_cross_check(CrossCheckRun::Ran(CrossCheck {
-                        tool: "z3".into(),
-                        verdict,
-                    }))
-                    .unwrap();
-            let TerminalValue::Shared(actual) = &record.value else {
+            let record = settled_record(
+                RequestIndex::new(9),
+                BackendId::new("cvc5"),
+                value,
+                SettledEvidence::default(),
+            )
+            .with_cross_check(CrossCheckRun::Ran(CrossCheck {
+                tool: "z3".into(),
+                verdict,
+            }))
+            .unwrap();
+            let TerminalValue::Shared(actual) = storage_value(&record) else {
                 panic!("certificate rejection must keep the original retained storage");
             };
             assert!(Arc::ptr_eq(actual, &original));
@@ -408,13 +446,17 @@ mod proof_view_tests {
                 Some(ProofBasis::BoundedComplete { depth: 5 })
             ));
             let prefix = (owner.work_units(), owner.output_bytes());
-            let record =
-                TerminalRecord::with_backend(RequestIndex::new(7), BackendId::new("cvc5"), value)
-                    .with_cross_check(CrossCheckRun::Ran(CrossCheck {
-                        tool: "z3".into(),
-                        verdict,
-                    }))
-                    .unwrap();
+            let record = settled_record(
+                RequestIndex::new(7),
+                BackendId::new("cvc5"),
+                value,
+                SettledEvidence::default(),
+            )
+            .with_cross_check(CrossCheckRun::Ran(CrossCheck {
+                tool: "z3".into(),
+                verdict,
+            }))
+            .unwrap();
             assert_eq!(record.request_index(), RequestIndex::new(7));
             assert_eq!(record.backend(), Some(&BackendId::new("cvc5")));
             if verdict == CrossCheckVerdict::Proved {
