@@ -1271,7 +1271,7 @@ fn admitted_fixture(
 }
 
 /// The typed graph nodes and source map of a read package.
-pub(crate) type FixtureGraph = (
+pub type FixtureGraph = (
     Vec<filament_contract_model::CheckedSemanticNodeV2>,
     Vec<filament_contract_model::CheckedSourceMapEntry>,
 );
@@ -1281,7 +1281,8 @@ pub(crate) type FixtureGraph = (
 /// the typed graph nodes and source map it admits, or the refusal code and
 /// the primary locus pointer. Tests read typed nodes this way:
 /// `CheckedTerm` has no serde decoder.
-pub(crate) fn read_fixture_graph(
+/// Reads one published FSpec fixture graph for tests that compare producer and reader behavior.
+pub fn read_fixture_graph(
     fixture: &str,
     patch: Option<&Value>,
 ) -> Result<FixtureGraph, (CheckedPackageRefusalCode, Option<String>)> {
@@ -1311,7 +1312,8 @@ pub(crate) fn read_fixture_graph(
 }
 
 /// [`read_fixture_graph`] of a fixture the reader admits.
-pub(crate) fn admitted_fixture_graph(fixture: &str, patch: Option<&Value>) -> FixtureGraph {
+/// Reads a fixture expected to be admitted for a cross-crate test-support caller.
+pub fn admitted_fixture_graph(fixture: &str, patch: Option<&Value>) -> FixtureGraph {
     read_fixture_graph(fixture, patch)
         .unwrap_or_else(|refusal| panic!("{fixture} is admitted: {refusal:?}"))
 }
@@ -1822,7 +1824,7 @@ fn a_no_clock_dense_timed_model_needs_no_integer_literal_type() {
 }
 
 mod readback;
-pub(crate) use readback::fspec_directory;
+pub use readback::fspec_directory;
 use readback::locus_pointer;
 pub(super) use readback::{
     apply_json_patch, retain_nodes, unknown_temporal_profile_is_unknown_profile,

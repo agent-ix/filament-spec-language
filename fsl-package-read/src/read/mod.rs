@@ -38,8 +38,14 @@ mod hyper_root;
 mod model_correspondence;
 mod schedulability_root;
 mod state_graph_root;
-#[cfg(test)]
-pub(crate) mod tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod tests;
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod test_support {
+    pub use super::tests::{admitted_fixture_graph, fspec_directory, read_fixture_graph};
+}
 mod timed_model;
 
 pub use clause_root::ClauseRootUnresolved;
@@ -79,21 +85,21 @@ pub(crate) fn direct_union_presence_path(
 
 /// A test's view of one [`read_checked_package_v2`] outcome, T-4's
 /// `Result` unpacked so a test matches every arm by pattern.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Eq, PartialEq)]
-pub(crate) enum Read {
+pub enum Read {
     /// The read admitted the bytes.
     Verified {
         /// See [`V2Read::package`].
-        package: ImportView,
+        pub package: ImportView,
         /// See [`V2Read::source_map`].
-        source_map: PackageSourceMap,
+        pub source_map: PackageSourceMap,
         /// See [`V2Read::effective_limits`].
-        effective_limits: V2ReadLimits,
+        pub effective_limits: V2ReadLimits,
         /// The complete IR-admitted graph retained by the reader.
-        admitted: Arc<CheckedPackageV2>,
+        pub admitted: Arc<CheckedPackageV2>,
         /// Typed timed-model projections reconstructed from the admitted graph.
-        timed_models: Vec<TimedModelNodes>,
+        pub timed_models: Vec<TimedModelNodes>,
     },
     /// `StageFailure::Refused`.
     Refused(V2ReadRefusal),
@@ -106,8 +112,8 @@ pub(crate) enum Read {
 }
 
 /// [`read_checked_package_v2`], viewed as a [`Read`].
-#[cfg(test)]
-pub(crate) fn read_v2(
+#[cfg(any(test, feature = "test-support"))]
+pub fn read_v2(
     bytes: &[u8],
     identity: LibraryName,
     limits: V2ReadLimits,
@@ -207,22 +213,22 @@ thread_local! {
 /// How many strict I2 reads ([`read_checked_package_v2_at`]) this thread has
 /// started.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn strict_read_count() -> usize {
+pub fn strict_read_count() -> usize {
     STRICT_READ_COUNT.with(std::cell::Cell::get)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static WIRE_GRAPH_BUILD_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
-pub(crate) fn reset_wire_graph_build_count() {
+#[cfg(any(test, feature = "test-support"))]
+pub fn reset_wire_graph_build_count() {
     WIRE_GRAPH_BUILD_COUNT.with(|count| count.set(0));
 }
 
-#[cfg(test)]
-pub(crate) fn wire_graph_build_count() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn wire_graph_build_count() -> usize {
     WIRE_GRAPH_BUILD_COUNT.with(std::cell::Cell::get)
 }
 
@@ -352,7 +358,7 @@ impl std::fmt::Debug for V2Read {
 /// I2's own outcome, ADR-013 T-4's stage result (FR-322-AC-9): a verified
 /// package, a refusal of the input, or a reached limit with no partial
 /// package.
-pub(crate) type V2ReadOutcome = Result<Staged<V2Read>, StageFailure<V2ReadRefusal>>;
+pub type V2ReadOutcome = Result<Staged<V2Read>, StageFailure<V2ReadRefusal>>;
 
 /// A refused read.
 fn refused(refusal: V2ReadRefusal) -> V2ReadOutcome {
@@ -522,8 +528,8 @@ pub fn read_checked_package_v2_at(
 
 /// Test-only convenience for fixtures whose bytes have no FR-001 caller
 /// binding. Production reads must use [`read_checked_package_v2_at`].
-#[cfg(test)]
-pub(crate) fn read_checked_package_v2(
+#[cfg(any(test, feature = "test-support"))]
+pub fn read_checked_package_v2(
     bytes: &[u8],
     identity: LibraryName,
     limits: V2ReadLimits,
@@ -538,8 +544,8 @@ pub(crate) fn read_checked_package_v2(
     )
 }
 
-#[cfg(test)]
-pub(crate) fn fixture_artifact_identity() -> RawSourceRef {
+#[cfg(any(test, feature = "test-support"))]
+pub fn fixture_artifact_identity() -> RawSourceRef {
     RawSourceRef::new("fsl-package-test", "fixture").expect("static identity is valid")
 }
 

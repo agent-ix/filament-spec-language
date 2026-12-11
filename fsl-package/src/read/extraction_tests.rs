@@ -54,7 +54,7 @@ fn conformance_tank_reads_back_with_a_bare_variable_rate_and_reset() {
         "positive-all-families",
     )
     .expect("static artifact identity");
-    let admitted = super::read_checked_package_v2_at(
+    let read = super::read_checked_package_v2_at(
         &bytes,
         identity,
         artifact,
@@ -63,7 +63,7 @@ fn conformance_tank_reads_back_with_a_bare_variable_rate_and_reset() {
     )
     .unwrap_or_else(|failure| panic!("the published fixture is admitted: {failure:?}"))
     .into_value();
-    let read = super::read_hybrids(&admitted, 10_000).expect("the fixture reads back");
+    let read = super::read_hybrids(&read.admitted, 10_000).expect("the fixture reads back");
     let name = |text: &str| filament_exact::Identifier::new(text).expect("an identifier");
     let [tank] = read.models.as_slice() else {
         panic!("one model: {:?}", read.models);
@@ -110,10 +110,7 @@ fn conformance_tank_reads_back_with_a_bare_variable_rate_and_reset() {
 
 fn published_json(path: &str) -> Value {
     let bytes = filament_specification::published_files("proposals/")
-        .find_map(|(published_path, bytes)| {
-            (std::path::Path::new(published_path.as_ref()) == std::path::Path::new(path))
-                .then_some(bytes)
-        })
+        .find_map(|(published_path, bytes)| (published_path == path).then_some(bytes))
         .unwrap_or_else(|| panic!("published FSpec file {path} exists"));
     serde_json::from_slice(&bytes).unwrap_or_else(|error| panic!("{path} is JSON: {error}"))
 }
@@ -158,11 +155,8 @@ fn fixture_evidence(envelope: &Value) -> CheckedPackageEvidence {
     evidence
 }
 
-fn published_bytes(path: &str) -> Vec<u8> {
+fn published_bytes(path: &str) -> &'static [u8] {
     filament_specification::published_files("proposals/")
-        .find_map(|(published_path, bytes)| {
-            (std::path::Path::new(published_path.as_ref()) == std::path::Path::new(path))
-                .then_some(bytes)
-        })
+        .find_map(|(published_path, bytes)| (published_path == path).then_some(bytes))
         .unwrap_or_else(|| panic!("published FSpec file {path} exists"))
 }

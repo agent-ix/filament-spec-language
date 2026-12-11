@@ -66,7 +66,7 @@ pub enum PackageAdmissionReaderFailure {
 /// selected domain package, a supplied document its selection does not admit,
 /// or a read ceiling reached.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn admit_checked_package(
+pub fn admit_checked_package(
     bytes: &[u8],
     documents: &BTreeMap<String, Vec<u8>>,
     limits: V2ReadLimits,
@@ -80,7 +80,7 @@ pub(crate) fn admit_checked_package(
 /// # Errors
 /// Returns the original strict reader refusal or a conflicting evidence refusal.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn admit_checked_package_with_dependencies(
+pub fn admit_checked_package_with_dependencies(
     bytes: &[u8],
     documents: &BTreeMap<String, Vec<u8>>,
     dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
@@ -167,7 +167,7 @@ fn host_allocation_failed(
 /// # Errors
 /// Preserves strict-reader refusals and cumulative typed budget denials.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn admit_checked_package_with_budget(
+pub fn admit_checked_package_with_budget(
     bytes: &[u8],
     documents: &BTreeMap<String, Vec<u8>>,
     dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
@@ -661,7 +661,8 @@ impl PackageAdmissionRefusal {
     }
 }
 
-pub(crate) struct CauseSpellingSerializer;
+/// Serializer that extracts the spelling of an upstream unit variant.
+pub struct CauseSpellingSerializer;
 
 macro_rules! reject_non_unit_variant_methods {
     ($(fn $name:ident($($argument:ident: $kind:ty),*);)+) => {
@@ -796,7 +797,8 @@ impl serde::Serializer for CauseSpellingSerializer {
     }
 }
 
-pub(crate) fn cause_spelling(
+/// Returns the serde spelling of an upstream unit-variant cause.
+pub fn cause_spelling(
     cause: CheckedPackageRefusalCause,
 ) -> Result<&'static str, serde_json::Error> {
     serde::Serialize::serialize(&cause, CauseSpellingSerializer)

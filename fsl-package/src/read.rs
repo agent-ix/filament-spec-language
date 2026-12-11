@@ -12,9 +12,16 @@ use fsl_foundation::diagnostic::{Code, StageFailure, Staged};
 use fsl_foundation::source::provenance::PackageSourceMap;
 use fsl_package_base::wire_id::WireIdError;
 use fsl_package_base::{Emission, EmitLimits, EmitRefusal, TemporalClockSelection};
+#[cfg(test)]
+pub(crate) use fsl_package_read::internal::read::tests;
 pub(crate) use fsl_package_read::internal::read::{
     emitted_hyper_identity, emitted_hyper_wrapper, emitted_state_graph_identity, hyper_wrappers,
     raw_source_ref, read_checked_package_v2_at, source_region, wire_graph, wire_graph_with, V2Read,
+};
+#[cfg(test)]
+pub(crate) use fsl_package_read::internal::read::{
+    read_checked_package_v2, read_v2, reset_wire_graph_build_count, strict_read_count,
+    wire_graph_build_count, Read,
 };
 pub use fsl_package_read::{
     checked_package_refusal_code, hyper_roots, resolve_hyper_root, resolve_schedulability_root,
@@ -38,6 +45,8 @@ pub(crate) use clause_root::{
     emitted_identity as emitted_clause_identity, resolve_clause_root_base,
 };
 mod hybrid;
+#[cfg(test)]
+pub(crate) use hybrid::value_type_of as hybrid_value_type_of;
 pub(crate) use hybrid::{decimal_range_type_using, float_rounding_type_using};
 pub use hybrid::{read_hybrids, HybridRead, HybridReadError, ReadHybridClaim, ReadHybridModel};
 mod terminal;

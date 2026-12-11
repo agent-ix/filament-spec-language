@@ -697,6 +697,10 @@ mod dependency_artifact;
 #[cfg(feature = "std")]
 mod package_admission {
     pub(crate) use fsl_package_read::internal::package_admission::*;
+    #[cfg(test)]
+    pub(crate) use fsl_package_read::internal::test_support::package_admission::{
+        cause_spelling, CauseSpellingSerializer,
+    };
 }
 #[cfg(feature = "std")]
 mod source_supply;
