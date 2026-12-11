@@ -5,7 +5,7 @@
 //! The producer keys the node structurally under FSpec FR-322's
 //! `{package, path, ordinal}` rule: path `["claim", "probabilistic_claim", name, ...]`, the nodes the claim reads
 //! following the name (FSpec FR-640), and an ordinal that ranks the claims sharing that path by their
-//! written content ([`fsl_forms::SignificantContent`]). No span, source position
+//! written content ([`fsl_foundation::SignificantContent`]). No span, source position
 //! or declaration order enters the key, so permuting the declarations keys
 //! every claim as before; claims written identically are indistinguishable,
 //! so which of them takes which rank is unobservable. The node's body is written by S4 from the nodes the claim reads.

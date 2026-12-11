@@ -46,6 +46,7 @@ pub mod selection;
 pub mod semantic_incomplete;
 pub mod serde_object;
 pub mod setting;
+pub mod significant_content;
 pub mod source;
 pub mod source_map;
 /// Gated on 64-bit atomics: the total is a `u64` that a shared reference adds
@@ -65,6 +66,7 @@ pub use diagnostic::{Code, Diagnostic, Phase, SyntaxLimit};
 pub use ident::{PopulationName, PopulationRef};
 pub use nonempty::{EmptyCollection, NonEmptyVec, PairedItem};
 pub use qualified_name::{InvalidQualifiedName, QualifiedName};
+pub use significant_content::SignificantContent;
 /// FR-286: catalog pairs produced by this crate's typed diagnostic causes.
 pub const CATALOG_PAIRS: &[diagnostic::CatalogCode] = &[
     diagnostic::CatalogCode::new("invalid_model_transition", "noncanonical-text"),
