@@ -193,12 +193,11 @@ fn metadata_amounts(
         })
         .sum::<u128>()
         + form.name.len() as u128;
-    let amounts = MetadataAmounts {
+    MetadataAmounts {
         work_before_rows: controls + 1,
         rows,
         storage: rows + text,
-    };
-    amounts
+    }
 }
 
 fn recording_metadata_refusal(
