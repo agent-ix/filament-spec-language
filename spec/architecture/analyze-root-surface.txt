@@ -1,5 +1,4 @@
 mod analyze
-use contract_check
 mod exact_probabilistic
 mod hybrid_plan_adapter
 mod hybrid_plan_rendering
@@ -19,11 +18,12 @@ mod tie_rule
 mod tl_adapter
 mod tl_lowering_result
 mod transfer_adapter
-use value_check
 mod zone_check
 use claim_family
+use contract_check
 use monitor
 use monitor_entries
 use monitor_plan
 use monitor_session
 use read_package_refinement
+use value_check
