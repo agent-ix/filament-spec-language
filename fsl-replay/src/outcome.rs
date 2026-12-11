@@ -25,10 +25,10 @@
 
 pub use crate::proof_result::RecordingObservationStorage;
 pub mod accounting;
-pub mod recording_accounting;
 pub(crate) mod diagnostic;
 pub mod engine;
 pub(crate) mod front_end_values;
+pub mod recording_accounting;
 pub use self::diagnostic::{
     native_allocation_details, ItemDiagnostic, OutcomeDiagnostic, RecordingDiagnostic,
     RecordingDocumentDiagnostics,
@@ -61,10 +61,8 @@ mod recording_header;
 mod schema;
 pub(crate) mod spine_stage;
 mod unspelled;
+pub use recording::read_recording_result_entry;
 pub(crate) use recording::{is_recording_result_entry, is_recording_result_member};
-pub use recording::{
-    read_recording_result_entry,
-};
 use recording_header::{RecordingHeaderDetail, RecordingHeaderScalar, RecordingHeaderValue};
 use schema::outcome_schema;
 pub use unspelled::UnspelledMember;
@@ -2167,7 +2165,8 @@ impl RecordingHeaderStorage {
         item.cause = cause;
         item.diagnostics =
             ItemDiagnostics::from_recording(record.recording_document_diagnostics().cloned());
-        item.accounting = recording_accounting::OutcomeAccounting::from_partial_recording_failure(original);
+        item.accounting =
+            recording_accounting::OutcomeAccounting::from_partial_recording_failure(original);
         Some(item)
     }
 
@@ -4540,7 +4539,8 @@ impl OutcomeItem {
         mut self,
         original: Result<accounting::ItemAccounting, accounting::AccountingError>,
     ) -> Self {
-        self.accounting = recording_accounting::OutcomeAccounting::from_original_recording(original);
+        self.accounting =
+            recording_accounting::OutcomeAccounting::from_original_recording(original);
         self
     }
 
@@ -4570,7 +4570,8 @@ impl OutcomeItem {
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, OutcomeItemError> {
         let mut item = Self::from_terminal_using(record, owner)?;
-        item.accounting = recording_accounting::OutcomeAccounting::from_graph(record.request_index(), graph);
+        item.accounting =
+            recording_accounting::OutcomeAccounting::from_graph(record.request_index(), graph);
         let output_record = item
             .record
             .as_mut()

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The FR-364 fairness member and the strong-fairness warning that carries it.
 
+use filament_checked::key::DeclarationKey;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
-use filament_checked::key::DeclarationKey;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -249,7 +249,8 @@ impl From<&DeclarationKey> for DeclarationKeyWire {
     }
 }
 
-fn nullable<'de, D, T>(decoder: D) -> Result<Option<T>, D::Error>
+/// A member that must be present and may be `null`.
+pub(crate) fn nullable<'de, D, T>(decoder: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,

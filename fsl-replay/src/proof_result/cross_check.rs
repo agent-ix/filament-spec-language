@@ -11,8 +11,8 @@ use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
-use super::{Certification, InconclusiveCause, ProofBasis, TerminalRecord, TerminalValue};
 use super::recorded_warning::RecordedWarning;
+use super::{Certification, InconclusiveCause, ProofBasis, TerminalRecord, TerminalValue};
 use crate::SmtProofSettlement;
 
 impl TerminalRecord {

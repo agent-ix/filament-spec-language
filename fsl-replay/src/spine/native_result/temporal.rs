@@ -9,15 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::Value;
 
-use super::wire::{
-    present, CallLocation, Category, Disposition, DocumentRefWire, Outcome, Stage,
-};
+use super::wire::{present, CallLocation, Category, Disposition, DocumentRefWire, Outcome, Stage};
 use super::{NativeRunReadError, NativeRunResultError};
-pub(crate) use crate::shared_wire::fairness::{fairness_wire, DeclarationKeyWire};
-pub use crate::shared_wire::fairness::{
-    EffectiveIdRead, FairnessGranularityRead, FairnessKindRead, FairnessOperationRead,
-    FairnessRead,
-};
 use crate::limits::AccountingLimits;
 use crate::model_check::counterexample::{
     CounterexampleKind, ObservedTemporalCounterexample, ObservedTemporalKind, UndefinedLocus,
@@ -25,6 +18,11 @@ use crate::model_check::counterexample::{
 use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
 use crate::result::CauseCodecError;
+use crate::shared_wire::fairness::nullable;
+pub(crate) use crate::shared_wire::fairness::{fairness_wire, DeclarationKeyWire};
+pub use crate::shared_wire::fairness::{
+    EffectiveIdRead, FairnessGranularityRead, FairnessKindRead, FairnessOperationRead, FairnessRead,
+};
 use crate::spine::{
     ContradictedDimension, ObservedPosition, ProgressClosure, ProgressCompleteness,
     ProgressContradiction, ProgressLimitReached, ProgressRefusal, ProgressValue,
@@ -1655,15 +1653,6 @@ impl StepRead {
 struct IntervalRead {
     lower: String,
     upper: String,
-}
-
-/// A member that must be present and may be `null`.
-fn nullable<'de, D, T>(decoder: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::<T>::deserialize(decoder)
 }
 
 /// A limit value is a canonical unsigned decimal string, not a JSON number.
