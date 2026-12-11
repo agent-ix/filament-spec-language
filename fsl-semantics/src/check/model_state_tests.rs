@@ -11,6 +11,7 @@ mod retained_owner_tests {
     use crate::model::observation::admit_current_snapshot_with_provenance;
     use crate::model::observation::{DocumentRef, ObservationLimits};
     use fsl_semantics_model::model::state::*;
+    use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
     use filament_contract_model::{NativeJoinBudget, NativeJoinChargeKind};
     use filament_semantic_value::declaration::TypeEnvironment;
@@ -68,6 +69,51 @@ mod retained_owner_tests {
         .expect("real snapshot producer retains its model");
         assert_eq!(owners.len(), 1);
         owners.remove(0)
+    }
+
+    #[test]
+    #[trace("FR-104-AC-5", "FR-336-AC-7")]
+    fn population_reads_select_stored_domains_and_keep_ordinal_and_bound() {
+        use filament_exact::{EffectiveId, OriginalDeclarationKey};
+
+        let object = EffectiveId::new(None, OriginalDeclarationKey::new("example/model", "Object"));
+        let other = EffectiveId::new(None, OriginalDeclarationKey::new("example/model", "Other"));
+        let declaration = |node: &str| DeclarationKey {
+            package: "example/model".to_owned(),
+            node: node.to_owned(),
+        };
+        let mut model = StateModel::from_views(
+            [],
+            &TypeEnvironment::default(),
+            ModelNormalizationLimits::default(),
+        );
+        model.retain_population_domains(vec![
+            (
+                declaration("z_population"),
+                vec![object.clone()],
+                filament_checked::construct::population_domain(object.clone(), 7, Some(3)),
+            ),
+            (
+                declaration("a_population"),
+                vec![object.clone(), other],
+                filament_checked::construct::population_domain(object.clone(), 2, None),
+            ),
+        ]);
+
+        let ambiguity = model
+            .covering_population(object.clone())
+            .expect_err("two selected populations cover the object");
+        assert_eq!(
+            ambiguity,
+            vec![declaration("a_population"), declaration("z_population")]
+        );
+
+        let overlapping = model.overlapping_populations(object);
+        assert_eq!(overlapping.len(), 2);
+        assert_eq!(overlapping[0].ordinal(), 2);
+        assert_eq!(overlapping[0].maximum(), None);
+        assert_eq!(overlapping[1].ordinal(), 7);
+        assert_eq!(overlapping[1].maximum(), Some(3));
     }
 
     #[trace("FR-940-AC-61")]

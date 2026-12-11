@@ -1056,9 +1056,21 @@ pub struct StateModel {
     pub limits: ModelNormalizationLimits,
     pub observation_facts: OnceLock<Result<ModelFacts, AdmissionFailure>>,
     pub normalized_models: Option<Arc<Vec<NormalizedModel>>>,
+    // Population domains are checked once by the checker and retained here.
+    // The declaration key and all member identities preserve the selection
+    // behavior of the checker-side catalog while allowing runtime reads to
+    // choose domains for their evaluation-time effective identity.
+    population_domains: Vec<PopulationDomainEntry>,
     // Only actual original fields() products enter this native owner cache.
     // Effective identity is the same first-view resolution used by state_fields.
     shared_fields: Mutex<BTreeMap<EffectiveId, Arc<Vec<StateField>>>>,
+}
+
+#[derive(Clone, Debug)]
+struct PopulationDomainEntry {
+    declaration: DeclarationKey,
+    member_types: Vec<EffectiveId>,
+    domain: PopulationDomain,
 }
 
 /// Selected declaration tables needed by the check layer's population joins.
@@ -1161,6 +1173,76 @@ impl StateModel {
     /// The type environment admitted with this model and its selected packages.
     pub fn type_environment(&self) -> &TypeEnvironment {
         &self.types
+    }
+
+    /// Retain population domains that the checker has already established.
+    /// Each domain remains tied to its selected declaration and member types;
+    /// runtime reads use those stored values with their evaluation-time type.
+    #[implements("FR-104-AC-5", "FR-336-AC-7")]
+    pub fn retain_population_domains(
+        &mut self,
+        domains: Vec<(DeclarationKey, Vec<EffectiveId>, PopulationDomain)>,
+    ) {
+        self.population_domains = domains
+            .into_iter()
+            .map(|(declaration, member_types, domain)| PopulationDomainEntry {
+                declaration,
+                member_types,
+                domain,
+            })
+            .collect();
+    }
+
+    /// The selected population covering `object` by conformance.
+    ///
+    /// # Errors
+    /// Returns the ascending declaration keys when several populations cover
+    /// the object.
+    #[implements("FR-104-AC-5")]
+    pub fn covering_population(
+        &self,
+        object: EffectiveId,
+    ) -> Result<Option<PopulationDomain>, Vec<DeclarationKey>> {
+        let found: Vec<_> = self
+            .population_domains
+            .iter()
+            .filter(|entry| {
+                entry.member_types.iter().any(|identity| {
+                    identity == &object || self.types.conforms(object.clone(), identity.clone())
+                })
+            })
+            .collect();
+        match found.as_slice() {
+            [] => Ok(None),
+            [entry] => Ok(Some(entry.domain.clone())),
+            many => {
+                let mut declarations: Vec<_> =
+                    many.iter().map(|entry| entry.declaration.clone()).collect();
+                declarations.sort();
+                Err(declarations)
+            }
+        }
+    }
+
+    /// The selected populations whose member types overlap `object`.
+    #[implements("FR-336-AC-7")]
+    pub fn overlapping_populations(&self, object: EffectiveId) -> Vec<PopulationDomain> {
+        let mut found: Vec<_> = self
+            .population_domains
+            .iter()
+            .filter(|entry| {
+                entry.member_types.iter().any(|identity| {
+                    identity == &object
+                        || self.types.conforms(object.clone(), identity.clone())
+                        || self.types.conforms(identity.clone(), object.clone())
+                })
+            })
+            .collect();
+        found.sort_by(|left, right| left.declaration.cmp(&right.declaration));
+        found
+            .into_iter()
+            .map(|entry| entry.domain.clone())
+            .collect()
     }
 
     /// How many state-machine and process object types the selected domain
@@ -1399,6 +1481,7 @@ impl StateModel {
             limits: limits.map_or_else(ModelNormalizationLimits::default, |(_, limits)| limits),
             observation_facts: OnceLock::new(),
             normalized_models: Some(owners.clone()),
+            population_domains: Vec::new(),
             shared_fields: Mutex::new(BTreeMap::new()),
         })
     }
@@ -1649,6 +1732,7 @@ impl StateModel {
             limits,
             observation_facts: OnceLock::new(),
             normalized_models: None,
+            population_domains: Vec::new(),
             shared_fields: Mutex::new(BTreeMap::new()),
         })
     }
@@ -1667,6 +1751,7 @@ impl StateModel {
             limits,
             observation_facts: OnceLock::new(),
             normalized_models: None,
+            population_domains: Vec::new(),
             shared_fields: Mutex::new(BTreeMap::new()),
         }
     }
