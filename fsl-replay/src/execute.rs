@@ -69,9 +69,7 @@ use std::collections::BTreeSet;
 
 use crate::call_site::value_identity::{callable_parameter_keys, declaration_occurrence};
 mod argument;
-pub(crate) mod frame;
 mod object_environment;
-pub use frame::{replay_frame, FrameReplayResult};
 
 mod composite_domain;
 mod composite_parity;
@@ -108,11 +106,8 @@ pub use value_parity::{replay_value_parity, ValueParityReport, ValueParityResult
 
 mod state_clause;
 pub(crate) use state_clause::{
-    clone_witness_with_funding, prepare_state_clause, separating_records_equal_with_funding,
-    separation_refusal,
+    clone_witness_with_funding, separating_records_equal_with_funding, separation_refusal,
 };
-pub use state_clause::{replay_state_clause, StateClauseReplayResult};
-#[cfg(test)]
 pub(crate) use state_clause::{separate, settle_separation, stopped_reason, SeparationOutcome};
 
 /// FR-531 producer-side handoff mapping for identity-row admission.

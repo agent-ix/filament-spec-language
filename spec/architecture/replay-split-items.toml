@@ -1312,12 +1312,6 @@ held_by = ["#4555"]
 note = "clause -> engine, envelopes -> engine; function or constant, body not checked"
 
 [[item]]
-item = "model_check::derivation::DerivationRefusal"
-class = "invert"
-held_by = ["#4555"]
-note = "envelopes -> engine"
-
-[[item]]
 item = "model_check::derivation::derive_package_separating_witness"
 class = "move-down"
 held_by = ["#4555"]
@@ -1328,12 +1322,6 @@ item = "model_check::derivation::derive_separating_witness"
 class = "move-down"
 held_by = ["#4555"]
 note = "clause -> engine, envelopes -> engine; function or constant, body not checked"
-
-[[item]]
-item = "model_check::derivation::derive_state_clause_witness"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> engine; function or constant, body not checked"
 
 [[item]]
 item = "model_check::derivation::Derived"
