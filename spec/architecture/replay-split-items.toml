@@ -239,7 +239,7 @@ note = "envelopes -> engine"
 
 [[item]]
 item = "refinement::protocol_witness::RefinementWitness"
-class = "invert"
+class = "move-down"
 held_by = []
 note = "certificate -> engine; re-export, leaves with the facade at extraction"
 
@@ -302,18 +302,6 @@ item = "result::wire::expression_location_json"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> settle; function or constant, body not checked"
-
-[[item]]
-item = "result::wire::ProtocolWitnessWire"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle"
-
-[[item]]
-item = "result::wire::RecordWire"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle, spine -> settle"
 
 [[item]]
 item = "spine::call::CallIncomplete"
@@ -1031,7 +1019,7 @@ note = "envelopes -> spine"
 
 [[item]]
 item = "spine::native_result::protocol::ProtocolAnalysisRecord"
-class = "invert"
+class = "move-down"
 note = "spine -> engine"
 
 [[item]]

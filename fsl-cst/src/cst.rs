@@ -2,7 +2,7 @@
 //! The lossless complete-V1 concrete syntax tree: the recovering node/token
 //! tree and incremental whitespace-only editing. The definition/model
 //! selection values the parser recovers are `fsl_foundation::selection`'s.
-use fsl_foundation::{Source, Span};
+use fsl_foundation::{SignificantContent, Source, Span};
 use ix_trace_rs::implements;
 
 /// Public lossless leaf classification; token spellings remain exact bytes.
@@ -380,20 +380,6 @@ impl NodeIndex {
     }
 }
 
-/// A node's written content: the exact spellings of its significant tokens in
-/// source order ([`LosslessCst::significant_content`]). It carries no span,
-/// trivia or parse position, so it is independent of where the node is
-/// written; its order is a total order on written content.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct SignificantContent(Vec<Box<[u8]>>);
-
-impl SignificantContent {
-    /// The significant token spellings, in source order.
-    pub fn tokens(&self) -> impl ExactSizeIterator<Item = &[u8]> {
-        self.0.iter().map(|spelling| &**spelling)
-    }
-}
-
 /// One source edit between two revisions: `range` of the earlier revision's
 /// bytes was replaced by `inserted` bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -613,6 +599,7 @@ impl LosslessCst {
     /// with no span, whitespace, comment or parse position. Moving a node
     /// within its source, or reformatting it, leaves its content equal;
     /// changing any token it is written with changes it.
+    #[implements("FR-498-AC-2")]
     pub fn significant_content(&self, node: &CstNode) -> SignificantContent {
         let mut spellings = Vec::new();
         let mut pending: Vec<CstElement> = node.children.iter().rev().copied().collect();
@@ -624,7 +611,7 @@ impl LosslessCst {
                         .get(token)
                         .filter(|token| token.class == TokenClass::Token)
                     {
-                        spellings.push(token.spelling().into());
+                        spellings.push(token.spelling());
                     }
                 }
                 CstElement::Node(child) => {
@@ -634,7 +621,7 @@ impl LosslessCst {
                 }
             }
         }
-        SignificantContent(spellings)
+        SignificantContent::from_tokens(spellings)
     }
     /// The node `identity` names in this revision, if it names one here.
     pub fn resolve(&self, identity: &NodeIdentity) -> Option<&CstNode> {
