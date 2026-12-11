@@ -876,7 +876,7 @@ impl ItemAccounting {
     pub fn from_terminal(
         record: &crate::proof_result::TerminalRecord,
     ) -> Result<Self, AccountingError> {
-        if retained_warning_count(&record) != 0 {
+        if retained_warning_count(record) != 0 {
             return Err(AccountingError::OutputOwnerRequired);
         }
         Self::from_admitted_terminal(record)
@@ -900,7 +900,7 @@ impl ItemAccounting {
         record: &crate::proof_result::TerminalRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<(), AccountingError> {
-        let count = retained_warning_count(&record);
+        let count = retained_warning_count(record);
         if count != 0 {
             let bytes = count
                 .checked_mul(std::mem::size_of::<crate::proof_result::RecordedWarning>())

@@ -17,7 +17,7 @@ settling_items = [
     # QSL-4421: the base settling kit (`fsl-replay-base`, `proof_result::settling`).
     "settled_record", "refuted_record", "SettledEvidence", "RetainedProvenance",
     "record_provenance", "set_cross_check", "cross_check_disagreement",
-    "trusted_proof", "invalid_not_markov", "proof_source", "attach_warnings",
+    "trusted_proof", "invalid_not_markov", "attach_warnings",
 ]
 forbidden_crates = [
     "fsl-engine-kernel", "fsl-engine-explicit", "fsl-engine-probabilistic",

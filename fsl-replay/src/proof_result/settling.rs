@@ -224,3 +224,70 @@ pub(crate) fn retained_warning_count(record: &TerminalRecord) -> usize {
 pub(crate) fn invalid_not_markov(value: &TerminalValue) -> bool {
     value.invalid_not_markov()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::result::WitnessArmResult;
+    use ix_trace_rs::trace;
+    use std::sync::Arc;
+
+    fn violating_replay() -> ReplayResult {
+        ReplayResult::Witness(WitnessArmResult::settle_range_violation(
+            None,
+            Vec::new(),
+            crate::spine::default_accounting(0),
+        ))
+    }
+
+    fn refused(value: TerminalValue) {
+        let record = settled_record(
+            RequestIndex::new(4),
+            BackendId::new("kit-backend"),
+            value,
+            SettledEvidence::default(),
+        );
+        assert!(matches!(record.value(), TerminalValue::Failed));
+        assert_eq!(
+            record.diagnostic(),
+            Some(CatalogCode::new(
+                "runtime_invariant",
+                "established-invariant-broken"
+            ))
+        );
+        assert!(record.replay_result().is_none());
+    }
+
+    /// The kit's `settled_record` is not a way to a `refuted` record.
+    #[trace("TC-773", "FR-289-AC-3")]
+    #[test]
+    fn settled_record_refuses_a_plain_refuted_value() {
+        refused(TerminalValue::Refuted);
+    }
+
+    /// A shared handle to `refuted` is refused the same way as the plain value.
+    #[trace("TC-773", "FR-289-AC-3")]
+    #[test]
+    fn settled_record_refuses_a_shared_refuted_value() {
+        refused(TerminalValue::Shared(Arc::new(TerminalValue::Refuted)));
+    }
+
+    /// `refuted_record` keeps the replay result it is given.
+    #[trace("TC-773", "FR-289-AC-3")]
+    #[test]
+    fn refuted_record_retains_the_replay_it_receives() {
+        let replay = violating_replay();
+        let charges = replay.charges();
+        let record = refuted_record(
+            RequestIndex::new(4),
+            BackendId::new("kit-backend"),
+            Some(replay),
+        );
+        assert!(matches!(record.value(), TerminalValue::Refuted));
+        assert_eq!(record.backend().map(BackendId::as_str), Some("kit-backend"));
+        let Some(ReplayResult::Witness(kept)) = record.replay_result() else {
+            panic!("the replay result must be retained");
+        };
+        assert_eq!(kept.charges(), charges);
+    }
+}

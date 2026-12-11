@@ -615,7 +615,7 @@ impl BasisPreparation {
             TerminalValue::Proved { basis, .. }
                 if ItemLabel::of(record.value()) == ItemLabel::Proved
                     && record.backend_basis().is_none()
-                    && proof_source(&record).is_none() =>
+                    && proof_source(record).is_none() =>
             {
                 Some(basis)
             }
@@ -4025,7 +4025,7 @@ impl OutcomeItem {
                 if result == ItemLabel::Proved {
                     (
                         Some(record.backend_basis().map_or_else(
-                            || match proof_source(&record) {
+                            || match proof_source(record) {
                                 Some(source) => {
                                     ProofBasisOutput::SharedSource(std::sync::Arc::clone(source))
                                 }

@@ -474,8 +474,15 @@ moved or widened: the settle entry points still take them.
 | `proof_source`, `take_load_buffering_diagnostics`, `retained_warning_count` (and `storage_value`, for unit tests only) | Readers that make no verdict; `proof_source` is the free form of the base getter the outcome writer calls | outcome |
 | `attach_warnings(warnings, record)` | The free form of `RecordWarnings::attach_to_terminal`: an owned list moves into the record, an admitted source is forwarded | settle |
 
-The engine crates are forbidden to name the kit (`engine-homes.toml`
-`settling_items`). The planner reader assembles a result entry it reads back:
+The engine crates are forbidden to name the kit functions that build or change a
+record or decide a verdict check: `settled_record`, `refuted_record`,
+`SettledEvidence`, `RetainedProvenance`, `record_provenance`, `set_cross_check`,
+`cross_check_disagreement`, `trusted_proof`, `invalid_not_markov` and
+`attach_warnings` (`engine-homes.toml` `settling_items`). The readers
+(`proof_source`, `take_load_buffering_diagnostics`, `retained_warning_count`,
+and the unit-test `storage_value`) make no verdict and change no record, so
+they are not verdict code and are not held there. The planner reader assembles a
+result entry it reads back:
 `refuted` goes through `refuted_record` and `proved` through `settled_record`,
 so the planner is the only caller outside settle that makes a `refuted`
 record. It does so for an entry a producer already settled; the reader has no
@@ -492,9 +499,6 @@ replay result, as before: both route that one value through `refuted_record`
 and every other value through `settled_record`. `statistical::settle` belongs to
 the settle crate (ADR-040), so `StatisticalRecord::into_terminal` needs no
 engine widening.
-
-`statistical::settle` is ranked engine in `replay-split.toml` and settle here
-(ADR-040); the replay lane decides which, and this block changes neither.
 
 **Tests above rank 0 that call a base member the kit does not widen.** Left for
 the checked lane's test-move work, each building a record without a backend
