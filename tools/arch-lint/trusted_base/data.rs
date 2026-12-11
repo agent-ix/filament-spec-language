@@ -307,6 +307,7 @@ const CLASSES: Classes = Classes {
     producer_crates: &[
         "fsl-analyze",
         "fsl-engine-kernel",
+        "fsl-engine-explicit",
         "fsl-engine-plan",
         "fsl-engine-zone",
         "fsl-monitor",

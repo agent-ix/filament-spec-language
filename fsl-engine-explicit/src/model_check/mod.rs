@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! ADR-018 EN-1: the explicit-state model checker.
+//!
+//! [`check_model`] decides a reachable invariant (TP-1) or the
+//! deadlock-freedom item over every behaviour of a model subject (FR-126's
+//! first phase) and a liveness clause (TP-4) under weak fairness (its second
+//! phase, in `liveness`); `fsl-replay` settles its outcome (FR-127). A
+//! universal hyperproperty (HP-2, FR-176) is decided over the self-composition
+//! product by [`check_hyper`], and a single-existential one (HP-5, FR-181)
+//! through the possible family by [`check_single_existential`]. The retained graph, the generic product and
+//! the SCC decomposition are the reusable machinery; a graph outcome alone is
+//! FR-101's exploration outcome, never a proof of a temporal property.
+
+mod ample;
+mod check;
+mod concretise;
+mod cycle_reads;
+pub mod digital;
+#[doc(hidden)]
+pub mod digitisable;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub use fsl_engine_kernel::model_check::scripted;
+#[cfg(test)]
+#[path = "scripted_tests.rs"]
+mod scripted_tests;
+#[doc(hidden)]
+pub use fsl_engine_kernel::model_check::{
+    fair_summary, fair_walk, false_extension, fingerprint, graph, instance_end, product, reduce,
+    refinement_kernel, refusal, scc, spill,
+};
+mod hyper;
+mod initial;
+mod liveness;
+pub mod manifest;
+#[cfg(feature = "engine-probe")]
+mod probe;
+mod quotient;
+mod refine;
+mod relation;
+mod request;
+mod state_graph;
+#[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "the collision fixture tests this standalone index helper"
+)]
+mod state_key_index;
+mod zero_progress;
+
+pub use ample::{Atoms, Por};
+#[cfg(feature = "engine-probe")]
+pub use check::check_model_with_probe_counters;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use check::check_protocol_finalizing;
+#[cfg(feature = "test-support")]
+pub use check::choose_protocol_ample_for_test;
+#[cfg(not(feature = "test-support"))]
+#[doc(hidden)]
+pub use check::ProtocolFinalizer;
+pub use check::{
+    check_model, check_protocol, check_protocol_constrained, protocol_certificate_request,
+    ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,
+};
+#[doc(hidden)]
+pub use check::{
+    check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
+    check_protocol_finalizing_with_accounting,
+};
+#[cfg(feature = "test-support")]
+pub use check::{
+    check_protocol_finalizing_published, check_protocol_with_cycle_reads,
+    every_protocol_step_is_visible_for_test, ProtocolFinalizer,
+};
+pub use fingerprint::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+pub use fsl_replay::SubjectIdentity;
+pub use graph::{
+    retain, retain_reduced, Ample, Choice, GraphExploration, ProductStateId, RetainError,
+    RetainedEdge, RetainedGraph, RetainedState, RetainedTransitionSystem, StateRebuildError,
+};
+#[doc(hidden)]
+pub use hyper::check_hyper_capturing_reductions;
+#[doc(hidden)]
+pub use hyper::check_single_existential_capturing;
+pub use hyper::{
+    alias_provisions, alias_system, check_hyper, check_single_existential, HyperCheckRequest,
+    SingleExistentialRequest, SingleExistentialRun,
+};
+#[cfg(feature = "test-support")]
+pub use hyper::{read_closed_undefined, ClosedRead};
+#[cfg(feature = "test-support")]
+pub use initial::keyed_initial_states;
+#[cfg(feature = "engine-probe")]
+pub use probe::{ModelCheckProbe, ModelCheckProbeSnapshot};
+pub use product::{
+    Product, ProductFinding, ProductKey, ProductReconstruction, ProductState, ProductTransition,
+    PropertyComponent,
+};
+pub use reduce::{
+    admit, closure, generators, instance_groups, not_preserving, preserves, unoffered,
+    ClosureRefusal, InstanceGroup, TableForm,
+};
+#[doc(hidden)]
+pub use refine::check_refinement_with_accounting;
+pub use refine::{check_refinement, AbstractProtocolBinding, RefinementCheckRequest};
+pub use refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
+#[doc(hidden)]
+pub use relation::check_model_relation_input_with_accounting;
+pub use relation::{
+    check_model_relation, check_model_relation_input, ModelRelationCheckRequest,
+    ModelRelationInput, ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats,
+};
+pub use request::{RequestRefusal, SubjectContext};
+pub(crate) use scc::component_visits;
+#[cfg(feature = "test-support")]
+pub use spill::inject_failure_once as inject_spill_failure_once;
+pub use spill::SpillStorageError;
+pub use state_graph::{
+    check_and_settle_state_graph, check_and_settle_state_graph_with_accounting, check_state_graph,
+    ExploredStateGraph, GraphEdge, GraphNode, GraphStats, NodeIndex, PredicateLabel,
+    SettledStateGraphRun, StateGraphItem, StateGraphPipelineRefusal, StateGraphRequest,
+    StateGraphRun,
+};
