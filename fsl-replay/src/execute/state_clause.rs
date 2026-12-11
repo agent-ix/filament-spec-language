@@ -5,8 +5,10 @@ use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{Meter, Outcome};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::value::{CheckedPackageEvaluation, Separation, WitnessClaim};
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::source::Source;
+use fsl_foundation::witness::SeparationStep;
 use fsl_foundation::QualifiedName;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::observation::AdmittedObservations;
@@ -14,8 +16,8 @@ use ix_trace_rs::implements;
 
 use crate::execute::ReplayRefusal;
 use crate::result::{
-    DecidingElement, SeparatingWitnessRecord, SeparationReason, SeparationRefusal, SeparationStep,
-    WitnessCheck, WitnessFailure,
+    DecidingElement, SeparatingWitnessRecord, SeparationReason, SeparationRefusal, WitnessCheck,
+    WitnessFailure,
 };
 use crate::spine::{convert_outcome, CallOutcome, CallRefusal};
 

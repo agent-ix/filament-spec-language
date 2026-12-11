@@ -2469,7 +2469,7 @@ pub(crate) fn consumed(meter: &Meter) -> ScalarLimits {
 
 /// Per-counter consumed totals as a replay result's charges: one
 /// [`ScalarLimits`] member per [`LimitKind`], zero where none is given.
-fn charges(consumed: impl IntoIterator<Item = (LimitKind, u64)>) -> ScalarLimits {
+pub(crate) fn charges(consumed: impl IntoIterator<Item = (LimitKind, u64)>) -> ScalarLimits {
     let mut charges = ScalarLimits {
         integer_bits: 0,
         decimal_digits: 0,
