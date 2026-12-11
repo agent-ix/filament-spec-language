@@ -28,7 +28,7 @@ use super::{
     request_limits, select, Claim, ReplayRefusal, ScalarIdentityMismatch, Selected,
 };
 use crate::bounds::ReplayLimits;
-use crate::call_site::value_identity::{
+use crate::request::call_site::value_identity::{
     declaration_occurrence, value_parity_obligation, value_parity_preimage,
 };
 use crate::proof_result::{IncompleteCause, InconclusiveCause, TerminalValue};

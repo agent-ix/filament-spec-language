@@ -347,7 +347,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::call_site::value_identity::callable_parameter_keys;
+    use crate::request::call_site::value_identity::callable_parameter_keys;
     use crate::spine::{self, default_accounting, ParseRequest};
     use crate::witness::WitnessValue;
     use crate::ReplayLimits;

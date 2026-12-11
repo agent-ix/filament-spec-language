@@ -124,7 +124,6 @@ pub mod backends;
 mod bounds;
 mod build_inventory;
 mod call_replay_context;
-mod call_site;
 /// Canonical checked-expression atom labels shared by lowering and reporting.
 pub mod canonical_atom;
 mod certificate;
@@ -290,7 +289,7 @@ pub use request::call_requirements::{
     call_requirements_for, run_with_requirements, CallRequirement, CallRequirements,
     RunWithRequirements,
 };
-pub use call_site::{
+pub use request::call_site::{
     call_site, locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal, CallSiteSelection,
     CallSiteUnit, ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite, ImportedFunctionName,
     ImportedFunctionSite, OperationSite, PopulationSite, ValueParitySite,
@@ -390,7 +389,7 @@ pub use crate::proof_result::solver_basis::SolverHorizon;
 pub use crate::proof_result::solver_basis::SolverMethod;
 pub use crate::proof_result::solver_basis::SolverOutcome;
 pub use crate::proof_result::solver_basis::SolverStop;
-pub use call_site::value_identity::{
+pub use request::call_site::value_identity::{
     value_parity_obligation, IdentityEncodeError, ValueParityArgument, ValueParityPreimage,
 };
 pub use compile::{CompileRequest, CompileUnit};

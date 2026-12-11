@@ -926,7 +926,7 @@ fn declaration(fixture: &Fixture, name: &str) -> (OccurrenceKey, NodeKey) {
         .functions()
         .callable(name)
         .expect("declared");
-    let parameter = &crate::call_site::value_identity::callable_parameter_keys(
+    let parameter = &crate::request::call_site::value_identity::callable_parameter_keys(
         fixture.checked.package(),
         &callable,
     )
