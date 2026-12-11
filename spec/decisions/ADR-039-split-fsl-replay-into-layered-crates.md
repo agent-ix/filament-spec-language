@@ -18,7 +18,9 @@ into the crates below. Amended 2026-12-10 (QSL-4421): the outcome document
 crate, settled cut 2, criterion 3 and the extraction plan. Amended 2026-12-10
 (QSL-4425): settled cuts 1 and 2 keep `protocol_analysis` in the engine rank.
 Amended 2026-12-10 (QSL-4421): the rows for the certificate data that base
-modules read.
+modules read. Admitted context transport is generic in the spine lifecycle;
+the admitted facade owns its context accessors and refusal-to-outcome adapter,
+keeping production references directed from admitted into spine.
 
 The timed forward-closure checker and its embedded tests live in
 `certificate::timed_explore` at rank 2. Its timed model inputs remain rank 0;
@@ -47,7 +49,7 @@ first:
 | Rank | Crate | Holds |
 | --- | --- | --- |
 | 0 | `fsl-replay-base` | The envelopes: result, witness, proof-result, request-independent limits and identity types, wire shapes; `target::FrameOperation` is owned here and re-exported by `witness`; the hybrid counterexample, its codec and the exact real numbers it holds (`hybrid_replay::{counterexample, locus, poly, real, trace}`) |
-| 1 | `fsl-replay-spine` | Compile and request admission, the spine stages, call sites, object environments and object-reference witness construction |
+| 1 | `fsl-replay-spine` | Compile and request admission, the spine stages, call sites, object environments, object-reference witness construction and generic emitted-unit lifecycle |
 | 2 | `fsl-replay-certificate-check` | The independent certificate checkers: `certificate`, `hybrid`, `hybrid_replay` except its base modules, `probability_certificate*` |
 | 3 | `fsl-replay-engine` | The producers: `execute`, `model_check`, `refinement`, `composite`, `statistical`, `protocol_analysis`, `scalar` and the other analyses; the compile entries (`compile_entry`), which return the recompile's `ReplayRefusal` |
 | 4 | `fsl-replay-clause`, `fsl-replay-settle` | The clause runner, including frame and state-clause replay callers, state-clause outcome derivation and the canonical atom printer (`canonical_atom`); settlement of results, including the same-run plugin replay context (`call_replay_context`). Equal rank, no reference between them (see the extraction plan) |
