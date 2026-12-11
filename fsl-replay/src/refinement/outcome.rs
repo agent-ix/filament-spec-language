@@ -27,7 +27,9 @@ pub enum SafetyUndecided {
     Undetermined(Undetermined),
     /// A protocol refinement could not establish its environment-assumption
     /// implication (FR-148); it is never a refutation or proof.
-    ProtocolAssumptionNotEstablished(Box<super::failure::ProtocolAssumptionWitness>),
+    ProtocolAssumptionNotEstablished(
+        Box<crate::proof_result::assumption_witness::ProtocolAssumptionWitness>,
+    ),
 }
 
 impl SafetyUndecided {

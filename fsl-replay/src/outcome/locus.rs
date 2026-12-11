@@ -127,8 +127,12 @@ pub(super) fn hex_bytes(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut encoded = String::with_capacity(bytes.len().saturating_mul(2));
     for byte in bytes {
-        encoded.push(char::from(HEX[usize::from(*byte >> 4)]));
-        encoded.push(char::from(HEX[usize::from(*byte & 0x0f)]));
+        encoded.extend(
+            [*byte >> 4, *byte & 0x0f]
+                .iter()
+                .filter_map(|nibble| HEX.get(usize::from(*nibble)))
+                .map(|digit| char::from(*digit)),
+        );
     }
     encoded
 }

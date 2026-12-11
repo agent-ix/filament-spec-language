@@ -42,10 +42,11 @@ pub use wire::{
 mod label;
 pub use label::{read_labelled, read_route_result, FormatMarker, Label, Labelled, RouteResult};
 mod protocol;
-pub use protocol::{
-    ProtocolAnalysisKind, ProtocolAnalysisRecord, ProtocolIncompleteCause,
-    ProtocolInconclusiveCause, ProtocolProofBasis, ProtocolRecordError, ProtocolSettlementEntry,
-    UnsupportedDiagnostic,
+pub use protocol::ProtocolAnalysisRecord;
+mod protocol_entry;
+pub use protocol_entry::{
+    ProtocolAnalysisKind, ProtocolIncompleteCause, ProtocolInconclusiveCause, ProtocolProofBasis,
+    ProtocolRecordError, ProtocolSettlementEntry, UnsupportedDiagnostic,
 };
 mod temporal;
 pub(crate) use crate::shared_wire::model_step::ModelStepRead;
@@ -2845,26 +2846,27 @@ impl Disposition {
                                 }
                                 fields
                             }
-                            fsl_package_base::SourceEnumCatalogError::UnsupportedSourceScope(scope) => {
-                                BTreeMap::from([
-                                    (
-                                        "declaration",
-                                        serde_json::to_string(scope.declaration()).expect(
-                                            "admitted enum declaration metadata serializes",
-                                        ),
-                                    ),
-                                    (
-                                        "qualified_declaration",
-                                        serde_json::to_string(scope.qualified_declaration())
-                                            .expect("qualified enum declaration text serializes"),
-                                    ),
-                                ])
-                            }
+                            fsl_package_base::SourceEnumCatalogError::UnsupportedSourceScope(
+                                scope,
+                            ) => BTreeMap::from([
+                                (
+                                    "declaration",
+                                    serde_json::to_string(scope.declaration())
+                                        .expect("admitted enum declaration metadata serializes"),
+                                ),
+                                (
+                                    "qualified_declaration",
+                                    serde_json::to_string(scope.qualified_declaration())
+                                        .expect("qualified enum declaration text serializes"),
+                                ),
+                            ]),
                             fsl_package_base::SourceEnumCatalogError::Allocation
                             | fsl_package_base::SourceEnumCatalogError::InvalidJoinedInvariant {
                                 ..
                             }
-                            | fsl_package_base::SourceEnumCatalogError::ConflictingMember { .. }
+                            | fsl_package_base::SourceEnumCatalogError::ConflictingMember {
+                                ..
+                            }
                             | fsl_package_base::SourceEnumCatalogError::MissingNativePermission
                             | fsl_package_base::SourceEnumCatalogError::MissingIdentityWitness => {
                                 BTreeMap::new()

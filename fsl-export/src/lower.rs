@@ -21,7 +21,7 @@ use super::map::PopulationBound;
 use super::map::{mangle, Graph};
 use crate::Target;
 use filament_walk::{walk, Children, Walk};
-use fsl_replay::protocol_analysis::node_text;
+use fsl_replay::shared_wire::node_id_text::node_text;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};

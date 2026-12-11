@@ -201,7 +201,7 @@ fn read_deciding(
 ) -> Result<DecidingElement, CauseCodecError> {
     match node.node() {
         Node::String(text) => {
-            crate::protocol_analysis::read_node_text(text)
+            crate::shared_wire::node_id_text::read_node_text(text)
                 .map_err(|_| CauseCodecError::Shape("deciding_element"))?;
             Ok(DecidingElement::Protocol(text.to_owned()))
         }
@@ -544,7 +544,7 @@ impl RecordWire<Box<RawValue>> {
                 if comparison.is_some() {
                     return Err(CauseCodecError::Shape("deciding_comparison"));
                 }
-                crate::protocol_analysis::read_node_text(node)
+                crate::shared_wire::node_id_text::read_node_text(node)
                     .map_err(|_| CauseCodecError::Shape("deciding_element"))?;
                 RawValue::from_string(serde_json::to_string(node)?)?
             }
@@ -818,7 +818,7 @@ impl ProtocolWitnessWire {
     /// representation only; the original recording owner proves applicability.
     #[implements("FR-895-AC-60", "FR-895-AC-61")]
     pub(crate) fn validate_recording(&self) -> Result<(), CauseCodecError> {
-        crate::protocol_analysis::read_node_text(&self.deciding_element)
+        crate::shared_wire::node_id_text::read_node_text(&self.deciding_element)
             .map_err(|_| CauseCodecError::Shape("deciding_element"))?;
         if !self.value_path.is_object_root_without_steps() {
             return Err(CauseCodecError::Shape("value_path"));
@@ -960,7 +960,7 @@ impl ProtocolWitnessWire {
 
     /// The deciding node, `None` for a record that did not validate.
     pub(crate) fn deciding_node(&self) -> Option<filament_contract_model::CheckedNodeId> {
-        crate::protocol_analysis::read_node_text(&self.deciding_element).ok()
+        crate::shared_wire::node_id_text::read_node_text(&self.deciding_element).ok()
     }
 
     /// The trace position, `None` for a record that did not validate.

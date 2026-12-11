@@ -3974,7 +3974,7 @@ impl OutcomeItem {
                         item.models = Some(models.clone());
                     }
                     UnavailabilityCause::ProtocolAnalysis(unsupported) => {
-                        item.at = crate::protocol_analysis::node_text(&unsupported.node)
+                        item.at = crate::shared_wire::node_id_text::node_text(&unsupported.node)
                             .ok()
                             .map(ItemWhere::Text);
                         item.message.clone_from(&unsupported.detail);

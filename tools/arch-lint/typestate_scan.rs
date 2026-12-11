@@ -633,10 +633,11 @@ pub const S3_ENTRY_NAMES: [&str; 6] = [
 ];
 
 /// The layer crates ADR-011 §6.1 places the canonical stage types in:
-/// layer 3 `fsl-semantics`, layer 4 `fsl-package`, layer 5 `fsl-eval` and
-/// layer 6 `fsl-replay`.
-pub const LAYER_CRATES: [&str; 4] = [
+/// layer 3 `fsl-semantics` and its `fsl-semantics-library` member, layer 4
+/// `fsl-package`, layer 5 `fsl-eval` and layer 6 `fsl-replay`.
+pub const LAYER_CRATES: [&str; 5] = [
     "fsl-semantics/src",
+    "fsl-semantics-library/src",
     "fsl-package/src",
     "fsl-eval/src",
     "fsl-replay/src",
@@ -646,13 +647,14 @@ pub const LAYER_CRATES: [&str; 4] = [
 /// crate and every workspace library crate. Not scanned: `xtask` and
 /// `tools/arch-lint` (developer tooling) and `fsl-bench` (the benchmark
 /// harness, which builds its fixture keys directly and ships nothing).
-pub const FSL_CRATES: [&str; 11] = [
+pub const FSL_CRATES: [&str; 12] = [
     "src",
     "fsl-foundation/src",
     "fsl-cst/src",
     "fsl-source/src",
     "fsl-forms/src",
     "fsl-semantics/src",
+    "fsl-semantics-library/src",
     "fsl-package/src",
     "fsl-route/src",
     "fsl-eval/src",
@@ -698,7 +700,7 @@ mod tests {
         ("SourceCheckedGraph", "fsl-semantics/src/check/mod.rs"),
         ("CheckedPackage", "fsl-package/src/checked.rs"),
         ("EmittedPackage", "fsl-package/src/checked.rs"),
-        ("ImportView", "fsl-semantics/src/library/mod.rs"),
+        ("ImportView", "fsl-semantics-library/src/library/mod.rs"),
     ];
 
     /// FR-087-AC-1 (TC-243 steps 1-3) and ADR-013 T-1: each stage-output
@@ -839,7 +841,11 @@ mod tests {
         // checked package (FR-087-AC-2).
         ("fsl-analyze/src/provider.rs", None, "admitted_bytes"),
         // I2: the import view over a library package.
-        ("fsl-semantics/src/library/mod.rs", Some("ImportView"), "of"),
+        (
+            "fsl-semantics-library/src/library/mod.rs",
+            Some("ImportView"),
+            "of",
+        ),
         // A shared handle to the graph `link` or `link_with` took, which an
         // importing package's E3 types an imported name from (ADR-015 D-5);
         // it builds no graph.
