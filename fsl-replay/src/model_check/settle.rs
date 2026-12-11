@@ -1961,66 +1961,6 @@ impl Row {
     }
 }
 
-/// The binding a run's `simulation` request carries: its provisions,
-/// initial states and universes, as plain data (FR-1051 "No producer
-/// objects").
-#[implements("FR-1051-AC-4")]
-pub fn subject_binding<'a>(
-    simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'a>,
-) -> crate::certificate::subject::SubjectBinding<'a> {
-    crate::certificate::subject::SubjectBinding {
-        packages: simulation.packages,
-        snapshots: simulation.snapshots,
-        initial: simulation.initial.clone(),
-        universes: simulation.universes.clone(),
-    }
-}
-
-/// The limits a run's `simulation` request runs under, as plain data.
-#[implements("FR-1051-AC-4")]
-pub fn subject_run_limits(
-    simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'_>,
-) -> crate::certificate::subject::SubjectRunLimits {
-    crate::certificate::subject::SubjectRunLimits {
-        normalization: simulation.normalization,
-        observation: simulation.observation,
-        expansion: simulation.expansion,
-        meter: simulation.meter,
-        emit: simulation.emit,
-    }
-}
-
-/// The checked subject of a run's `simulation` request (FR-1051 "No
-/// producer objects"): the package its input names (the source package with
-/// the run's held read, or the package route's owner), its binding, its
-/// limits and `proof_bounds`. The input itself, with its evaluator and
-/// tables, is not kept: the checker reads its own from the package. `None`
-/// when the input names no package.
-#[implements("FR-1051-AC-4")]
-pub fn checked_subject<'a>(
-    simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'a>,
-    proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
-) -> Option<crate::certificate::subject::CheckedSubject<'a>> {
-    use crate::certificate::subject::{CheckedSubject, SubjectPackage};
-    let input = &simulation.input;
-    let package = match input.source {
-        Some(package) => SubjectPackage::Source {
-            package,
-            read: input.source_read,
-        },
-        None => SubjectPackage::Package(input.package_owner()?),
-    };
-    Some(CheckedSubject {
-        package,
-        binding: subject_binding(simulation),
-        limits: subject_run_limits(simulation),
-        proof_bounds,
-        reference_budget: input
-            .reference_budget()
-            .map(|(budget, identity)| (std::sync::Arc::clone(budget), identity)),
-    })
-}
-
 #[cfg(test)]
 fn unlimited_test_output_owner() -> OutputAdmission {
     OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {

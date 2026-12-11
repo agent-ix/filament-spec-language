@@ -13,7 +13,7 @@ use ix_trace_rs::implements;
 use serde_json::Value as Json;
 
 use crate::certificate::subject::SubjectBinding;
-use crate::execute::ReplayRefusal;
+use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::replay::ModelTraceRefusal;
 
 pub(crate) mod checked_body;

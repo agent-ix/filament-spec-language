@@ -11,6 +11,7 @@
 //! one (ADR-014 §1), and a harness bound covers a position when it reaches
 //! the declared bound (ADR-014 §8).
 
+use super::ParityBoundRefusal;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 use std::rc::Rc;
@@ -19,7 +20,6 @@ use filament_exact::{IntegerInterval, NodeKey, ValueType};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::declaration::CompositeShape;
 use fsl_foundation::bound::{FiniteBound, FiniteBoundKind, ProofBound};
-use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
 use ix_trace_rs::implements;
 
@@ -27,105 +27,6 @@ use super::argument::{declaration_of, enum_declarations};
 use super::refusal::fault;
 use super::ReplayRefusal;
 use crate::identity::DeclaredDomain;
-
-/// What a request, a claim or a derivation got wrong about a claim's
-/// bounds, naming the domain key where there is one.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum ParityBoundRefusal {
-    /// A request `DeclaredDomain` is keyed at no derived position.
-    #[error("the declared domain at {key} is no position of the claim's operands")]
-    DeclaredUnknownKey {
-        /// The declared domain's key.
-        key: DomainKey,
-    },
-    /// A request `DeclaredDomain` is over a position with an authored bound:
-    /// ADR-014 B-4 replaces only an unbounded domain.
-    #[error("the declared domain at {key} is over a position with an authored bound")]
-    DeclaredOverAuthored {
-        /// The declared domain's key.
-        key: DomainKey,
-    },
-    /// Two request `DeclaredDomain`s share a key.
-    #[error("two declared domains share the key {key}")]
-    DeclaredDuplicate {
-        /// The shared key.
-        key: DomainKey,
-    },
-    /// A request `DeclaredDomain`'s kind differs from its position's.
-    #[error(
-        "the declared domain at {key} is a {supplied:?} bound, and the position takes {expected:?}"
-    )]
-    DeclaredKind {
-        /// The declared domain's key.
-        key: DomainKey,
-        /// The kind the position takes.
-        expected: FiniteBoundKind,
-        /// The kind the declared domain has.
-        supplied: FiniteBoundKind,
-    },
-    /// A harness bound is keyed at no derived position.
-    #[error("the harness bound at {key} is no position of the claim's operands")]
-    HarnessUnknownKey {
-        /// The harness bound's key.
-        key: DomainKey,
-    },
-    /// Two harness bounds share a key.
-    #[error("two harness bounds share the key {key}")]
-    HarnessDuplicate {
-        /// The shared key.
-        key: DomainKey,
-    },
-    /// A harness bound's kind differs from its position's, or the position
-    /// takes no bound kind at all.
-    #[error(
-        "the harness bound at {key} is a {supplied:?} bound, and the position takes {expected:?}"
-    )]
-    HarnessKind {
-        /// The harness bound's key.
-        key: DomainKey,
-        /// The kind the position takes, or `None` for a position no bound
-        /// kind describes.
-        expected: Option<FiniteBoundKind>,
-        /// The kind the harness bound has.
-        supplied: FiniteBoundKind,
-    },
-    /// A `Variants` harness bound names a variant the declared enum does not
-    /// admit.
-    #[error(
-        "the harness bound at {key} names variant {variant:?}, which the declared enum does not admit"
-    )]
-    HarnessUnknownVariant {
-        /// The harness bound's key.
-        key: DomainKey,
-        /// The variant it names.
-        variant: String,
-    },
-    /// The operands' types hold more positions than the check stage's node
-    /// limit allows.
-    #[error("the claim's operand types hold more than {limit} positions")]
-    PositionLimit {
-        /// The limit.
-        limit: u64,
-    },
-}
-
-impl ParityBoundRefusal {
-    /// The catalog code of this refusal: a position ceiling is a stage
-    /// limit, and every other refusal is invalid input to the claim.
-    pub fn code(&self) -> Code {
-        match self {
-            Self::PositionLimit { .. } => Code::StageLimitExceeded,
-            Self::DeclaredUnknownKey { .. }
-            | Self::DeclaredOverAuthored { .. }
-            | Self::DeclaredDuplicate { .. }
-            | Self::DeclaredKind { .. }
-            | Self::HarnessUnknownKey { .. }
-            | Self::HarnessDuplicate { .. }
-            | Self::HarnessKind { .. }
-            | Self::HarnessUnknownVariant { .. } => Code::InvalidRuntimeInput,
-        }
-    }
-}
 
 fn refuse(refusal: ParityBoundRefusal) -> ReplayRefusal {
     ReplayRefusal::ParityBound(Box::new(refusal))

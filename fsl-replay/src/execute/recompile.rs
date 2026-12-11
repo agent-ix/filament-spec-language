@@ -1,0 +1,1051 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-098's recompile, a service FR-1051 admits to checker code (B-11): the
+//! request's limits, the recompile of its source unit against its
+//! dependency input, and the recorded check modes it must reproduce.
+
+use super::refusal::{DependencySelectionsCause, ReplayRefusal};
+use crate::bounds::{BoundExceeded, ReplayLimits};
+use crate::identity::DefinitionSourceRef;
+use crate::limits::spine_limits::LimitAboveReader;
+use crate::limits::CallerLimits;
+use crate::request::StageLimits;
+use crate::request::{ReplayPackage, ReplayRequest, ReplayRequestRefusal};
+use crate::spine::{
+    self, CompileRefusal, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary,
+};
+use filament_exact::{Cancel, ScalarLimits};
+use filament_semantic_value::catalog::InternalFault;
+use fsl_foundation::Setting;
+use fsl_foundation::SourceIdentity;
+use fsl_package::CheckedPackage;
+use fsl_semantics::library::LibraryName;
+use ix_trace_rs::implements;
+use std::collections::BTreeSet;
+use std::mem::size_of;
+
+pub(super) trait ParseCallCounter {
+    fn record_source_parse(&mut self);
+    fn record_package_parses(&mut self, count: usize);
+}
+
+pub(super) struct NoopParseCallCounter;
+
+const _: () = assert!(size_of::<NoopParseCallCounter>() == 0);
+
+#[cfg(test)]
+thread_local! {
+    static NOOP_PARSE_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn reset_noop_parse_calls() {
+    NOOP_PARSE_CALLS.with(|calls| calls.set(0));
+}
+
+#[cfg(test)]
+pub(super) fn noop_parse_call_count() -> u64 {
+    NOOP_PARSE_CALLS.with(std::cell::Cell::get)
+}
+
+impl ParseCallCounter for NoopParseCallCounter {
+    #[inline(always)]
+    fn record_source_parse(&mut self) {
+        #[cfg(test)]
+        NOOP_PARSE_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
+    }
+
+    fn record_package_parses(&mut self, _count: usize) {}
+}
+
+/// The limits a request replays under: every stage at the request's
+/// `stage_limits` entry for its setting, or at its published default, and
+/// `replay.input_bytes` from the library entry's own limits. An `s1.input_bytes`
+/// entry above `replay.input_bytes` refuses before the recompile.
+pub(crate) fn request_limits(
+    stage_limits: &StageLimits,
+    accounting: ScalarLimits,
+    replay: ReplayLimits,
+) -> Result<CallerLimits, ReplayRefusal> {
+    let limits = CallerLimits::for_request(stage_limits, accounting, replay);
+    if let Some(requested) = stage_limits.bound(Setting::S1InputBytes) {
+        if requested > replay.input_bytes {
+            return Err(ReplayRefusal::LimitAboveReader(LimitAboveReader {
+                requested,
+                reader: replay.input_bytes,
+            }));
+        }
+    }
+    Ok(limits)
+}
+
+/// The recompile of a request's unit: its checked package and the bytes it
+/// emits.
+pub(crate) struct Recompiled {
+    /// The recompiled in-process package, with the sources it came from.
+    pub(crate) checked: spine::CheckedUnit,
+    /// The recompiled package's v2 bytes.
+    pub(crate) emitted: spine::EmittedUnit,
+    /// The package the unit declares, by its source identity.
+    pub(crate) package: LibraryName,
+    /// The domain packages the recompile read, by package identity.
+    pub(crate) packages: fsl_semantics::model::intake::ModelPackageInput,
+    /// The limits the models were normalized under.
+    pub(crate) model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
+}
+
+impl Recompiled {
+    /// The unit's own package, the one a one-segment function name resolves in.
+    pub(crate) fn own(&self) -> Declaring<'_> {
+        Declaring {
+            package: self.checked.package(),
+            library: &self.package,
+            imported: false,
+        }
+    }
+
+    /// The package that declares a `function` target's function: the unit's
+    /// own, or the checked package of the direct import `owner` names (FR-121:
+    /// `CheckedPackage::dependencies` holds only direct imports, built from the
+    /// request's dependency lock).
+    pub(crate) fn declaring<'a>(
+        &'a self,
+        owner: Option<&'a LibraryName>,
+    ) -> Result<Declaring<'a>, ReplayRefusal> {
+        let Some(owner) = owner else {
+            return Ok(self.own());
+        };
+        let package = self
+            .checked
+            .package()
+            .dependencies()
+            .get(owner)
+            .ok_or_else(|| ReplayRefusal::UnknownOwner {
+                owner: owner.clone(),
+                package: self.package.clone(),
+            })?;
+        Ok(Declaring {
+            package,
+            library: owner,
+            imported: true,
+        })
+    }
+}
+
+/// The checked package a replayed function is declared in, with the name its
+/// refusals pair the function with.
+#[derive(Clone, Copy)]
+pub(crate) struct Declaring<'a> {
+    pub(crate) package: &'a CheckedPackage,
+    pub(crate) library: &'a LibraryName,
+    /// The package is a direct import's, not the unit's own.
+    pub(crate) imported: bool,
+}
+
+/// The one source unit a spine run recompiles: its identity, the library name
+/// its nodes are keyed under, its display path and its bytes.
+pub(crate) struct SpineUnit<'a> {
+    pub(crate) identity: &'a SourceIdentity,
+    pub(crate) package: &'a LibraryName,
+    pub(crate) path: &'a str,
+    pub(crate) bytes: &'a [u8],
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "spine inputs plus selected temporal clocks"
+)]
+pub(crate) fn run_spine_with_temporal_selections_and_execution_points(
+    unit: SpineUnit<'_>,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    dependencies: &DependencyInput,
+    execution_points: &spine::StateClauseExecutionPoints,
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
+    integer_division: Option<filament_checked::integer_division::AdmittedIntegerDivision>,
+    function_modes: Option<
+        &std::collections::BTreeMap<String, filament_semantic_value::checking::CheckMode>,
+    >,
+    limits: SpineLimits,
+) -> Result<Recompiled, ReplayRefusal> {
+    let SpineUnit {
+        identity: unit,
+        package,
+        path,
+        bytes,
+    } = unit;
+    #[cfg(test)]
+    SPINE_RUNS.with(|runs| runs.set(runs.get() + 1));
+    let cancel = Cancel::new();
+    let refusal = |failure: spine::FrontEndFailure| match failure {
+        fsl_foundation::diagnostic::StageFailure::RefusedWithPayload(refusal, protocol_results)
+            if !protocol_results.protocol_results.is_empty() =>
+        {
+            ReplayRefusal::RecompileWithProtocolResults {
+                refusal: *refusal,
+                protocol_results: protocol_results.protocol_results,
+                pointer: None,
+            }
+        }
+        fsl_foundation::diagnostic::StageFailure::LimitWithPayload(limit, protocol_results)
+            if !protocol_results.protocol_results.is_empty() =>
+        {
+            ReplayRefusal::RecompileWithProtocolResults {
+                refusal: Box::new(CompileRefusal::Limit(limit)),
+                protocol_results: protocol_results.protocol_results,
+                pointer: None,
+            }
+        }
+        failure => match spine::refusal_or_fault(failure) {
+            Ok(refusal) => ReplayRefusal::Recompile {
+                refusal,
+                pointer: None,
+            },
+            Err(fault) => ReplayRefusal::Fault(fault),
+        },
+    };
+    let parsed = spine::parse_for_continuation(
+        &ParseRequest {
+            source: unit,
+            path,
+            bytes,
+        },
+        limits.source,
+        &cancel,
+    )
+    .map_err(refusal)?
+    .into_value();
+    let models = spine::select(&parsed, packages, limits.model, &cancel)
+        .map_err(refusal)?
+        .into_value();
+    let checked = spine::check_for_continuation(
+        spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(execution_points),
+        },
+        spine::UnitCheckOptions {
+            integer_division,
+            temporal_selections,
+            ..spine::UnitCheckOptions::new(
+                package.as_str().to_owned(),
+                &models,
+                dependencies,
+                limits,
+                &cancel,
+            )
+        },
+        function_modes,
+    )
+    .map_err(refusal)?
+    .into_value();
+    let emitted = spine::package_with_temporal_selections(
+        &checked,
+        temporal_selections,
+        limits.package,
+        &cancel,
+    )
+    .map_err(refusal)?
+    .into_value();
+    Ok(Recompiled {
+        checked,
+        emitted,
+        package: package.clone(),
+        packages: packages.clone(),
+        model_limits: limits.model,
+    })
+}
+
+#[cfg(test)]
+thread_local! {
+    static SPINE_RUNS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn spine_run_count() -> u64 {
+    SPINE_RUNS.with(std::cell::Cell::get)
+}
+
+/// Recompile the request's one source unit from the byte provision against
+/// the dependency input its `dependencies` entries build, with every domain
+/// package the provision carries under its package identity as I1's
+/// package input, applying ADR-015 D-4's seven rules in order: each rule
+/// over every entry, in entry order, before the next.
+pub(crate) fn recompile(
+    request: &ReplayRequest,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    limits: &CallerLimits,
+) -> Result<Recompiled, ReplayRefusal> {
+    recompile_with_temporal_selections(request, packages, limits, &[])
+}
+
+pub(crate) fn recompile_with_temporal_selections(
+    request: &ReplayRequest,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    limits: &CallerLimits,
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
+) -> Result<Recompiled, ReplayRefusal> {
+    recompile_with_temporal_selections_and_counter(
+        request,
+        packages,
+        limits,
+        temporal_selections,
+        &mut NoopParseCallCounter,
+    )
+}
+
+#[implements("NFR-141-AC-5")]
+#[implements("NFR-141-AC-30")]
+pub(super) fn recompile_with_temporal_selections_and_counter<C: ParseCallCounter>(
+    request: &ReplayRequest,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    limits: &CallerLimits,
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
+    parse_calls: &mut C,
+) -> Result<Recompiled, ReplayRefusal> {
+    // Rule 1: strictly ascending identities, before anything is built.
+    for (index, pair) in request.dependencies().windows(2).enumerate() {
+        if let [before, entry] = pair {
+            if entry.identity() <= before.identity() {
+                return Err(ReplayRefusal::DependencySelections(
+                    DependencySelectionsCause::Unordered {
+                        index: index + 1,
+                        identity: entry.identity().clone(),
+                    },
+                ));
+            }
+        }
+    }
+    // Rule 2: the proved package's and each dependency's sources name
+    // non-empty sets of unique source units, independent of request order.
+    // Parse package documents once for this request and reuse the same
+    // request-local input for owner checks and later admission.
+    let definition_documents = DefinitionDocumentOwners::from_request(request, Some(packages));
+    let sources = package_sources(request, &definition_documents)?;
+    let library_sources = request
+        .dependencies()
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            canonical_dependency_sources(index, entry.sources(), &definition_documents)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let provided = |reference: &DefinitionSourceRef| {
+        request.byte_provision().get(reference).ok_or_else(|| {
+            // `ReplayRequest::decode` refuses an incomplete provision.
+            ReplayRefusal::Fault(InternalFault::new(
+                "replay",
+                "decoded-request-byte-provision-complete",
+            ))
+        })
+    };
+    // Rule 3: the dependency input.
+    let libraries = request
+        .dependencies()
+        .iter()
+        .zip(library_sources)
+        .map(|(entry, references)| {
+            references
+                .into_iter()
+                .map(|reference| {
+                    Ok(SuppliedLibrary {
+                        identity: entry.identity().as_str().to_owned(),
+                        source: labels(reference),
+                        path: reference.identity().to_owned(),
+                        bytes: provided(reference)?.to_vec(),
+                    })
+                })
+                .collect::<Result<Vec<_>, ReplayRefusal>>()
+        })
+        .collect::<Result<Vec<_>, ReplayRefusal>>()?;
+    let dependencies = DependencyInput::new(libraries.iter().map(|units| {
+        units
+            .first()
+            .expect("dependency sources are non-empty")
+            .clone()
+    }))
+    .map_err(ReplayRefusal::DependencyInput)?;
+    let dependencies = request.dependencies().iter().zip(libraries).try_fold(
+        dependencies,
+        |dependencies, (entry, units)| {
+            dependencies
+                .with_library_units(entry.identity().as_str(), units)
+                .map_err(ReplayRefusal::DependencyInput)
+        },
+    )?;
+    let supplied_internals = request
+        .dependencies()
+        .iter()
+        .filter_map(|entry| {
+            entry.refinement_internals().map(|rows| {
+                internals_value(rows).map(|value| (entry.identity().as_str().to_owned(), value))
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let dependencies = dependencies
+        .with_refinement_internals(supplied_internals)
+        .map_err(ReplayRefusal::DependencyInput)?;
+    for source in &sources {
+        dependencies
+            .check_unit_owner(&labels(source))
+            .map_err(ReplayRefusal::DependencyInput)?;
+    }
+    parse_calls.record_package_parses(packages.parse_count());
+    // Rule 4: the recompile.
+    let package_name =
+        LibraryName::new(request.package_name()).map_err(ReplayRefusal::InvalidPackageName)?;
+    let units = sources
+        .iter()
+        .map(|source| {
+            Ok::<_, ReplayRefusal>((
+                labels(source),
+                source.identity().to_owned(),
+                provided(source)?,
+            ))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    // FR-640-AC-8: without explicit selections the recompile reads its
+    // clocks from the proving package's `temporal_bindings` rows; a replay
+    // request carries no `clocks` member of its own.
+    let read;
+    let clocks = if temporal_selections.is_empty() {
+        read = request.package().clocks()?;
+        RecompileClocks::ByName(&read)
+    } else {
+        RecompileClocks::Explicit(temporal_selections)
+    };
+    let (compiled, evidence) = run_spine_units(
+        SpineUnitRun {
+            units: &units,
+            package: &package_name,
+            packages,
+            dependencies: &dependencies,
+            clocks,
+            limits: limits.spine,
+            refinement_internals: request.refinement_internals(),
+            check_mode: request.package().check_mode(),
+            function_modes: &request.package().function_modes(),
+            external_package_bytes: request.external_package_allowance(),
+        },
+        parse_calls,
+    )
+    .map_err(|failure| {
+        locate_dependency_clock_refusal(
+            request.package(),
+            locate_refinement_internals(request, failure),
+        )
+    })?;
+    // Rule 6: every entry names a selection of the recompiled closure.
+    let selections = compiled.checked.package().dependency_selections();
+    for entry in request.dependencies() {
+        if !selections.contains_key(entry.identity()) {
+            return Err(ReplayRefusal::DependencySelections(
+                DependencySelectionsCause::Unselected {
+                    identity: entry.identity().clone(),
+                },
+            ));
+        }
+    }
+    check_recorded_modes(request.package().functions(), compiled.emitted.emission())?;
+    request
+        .package()
+        .admit(&evidence, limits.spine.imports.for_ir())
+        .map_err(|refusal| ReplayRefusal::PackageWithIdentity {
+            refusal,
+            identity: request.sources().first().and_then(|source| {
+                fsl_foundation::source::provenance::RawSourceRef::new(
+                    source.authority().to_owned(),
+                    source.identity().to_owned(),
+                )
+                .ok()
+            }),
+        })?;
+    Ok(compiled)
+}
+
+/// Compose the request location only when the genuine compiler owner path
+/// identifies an explicitly supplied list. Ordinary compile failures stay intact.
+pub(super) fn locate_refinement_internals(
+    request: &ReplayRequest,
+    failure: ReplayRefusal,
+) -> ReplayRefusal {
+    let (refusal, protocol_results) = match failure {
+        ReplayRefusal::Recompile { refusal, .. } => (refusal, None),
+        ReplayRefusal::RecompileWithProtocolResults {
+            refusal,
+            protocol_results,
+            ..
+        } => (refusal, Some(protocol_results)),
+        other => return other,
+    };
+    let pointer = refinement_internals_pointer(request, &refusal);
+    match pointer {
+        Some(pointer) => ReplayRefusal::RefinementInternals {
+            refusal,
+            pointer,
+            protocol_results,
+        },
+        None => match protocol_results {
+            Some(protocol_results) => ReplayRefusal::RecompileWithProtocolResults {
+                refusal,
+                protocol_results,
+                pointer: None,
+            },
+            None => ReplayRefusal::Recompile {
+                refusal,
+                pointer: None,
+            },
+        },
+    }
+}
+
+fn locate_dependency_clock_refusal(
+    package: &ReplayPackage,
+    failure: ReplayRefusal,
+) -> ReplayRefusal {
+    let (refusal, protocol_results) = match failure {
+        ReplayRefusal::Recompile { refusal, .. } => (refusal, None),
+        ReplayRefusal::RecompileWithProtocolResults {
+            refusal,
+            protocol_results,
+            ..
+        } => (refusal, Some(protocol_results)),
+        other => return other,
+    };
+    let mut current = refusal.as_ref();
+    let mut nested_dependency = false;
+    let mut clock_refusal = None;
+    loop {
+        match current {
+            CompileRefusal::Dependency { refusal, .. } => {
+                nested_dependency = true;
+                current = refusal;
+            }
+            CompileRefusal::Emit(
+                fsl_package_base::EmitRefusal::ClockSelection(selection),
+                region,
+            ) => {
+                clock_refusal = Some((selection, region));
+                break;
+            }
+            _ => break,
+        }
+    }
+    let fsl_replay_clock = clock_refusal.and_then(|(selection, region)| {
+        let dependency_locus = nested_dependency
+            || region
+                .as_ref()
+                .is_some_and(|region| !package.is_program_source(region.source()));
+        let (cause, clock) = fsl_package_base::internal::clock_selection_refusal_fields(&selection);
+        let unused_dependency_row =
+            *cause == fsl_package_base::ClockSelectionCause::UnusedClockSelection;
+        (dependency_locus || unused_dependency_row)
+            .then(|| package.dependency_clock_pointer(clock, *cause))
+            .flatten()
+    });
+    match fsl_replay_clock {
+        Some(pointer) => ReplayRefusal::Recompile {
+            refusal,
+            pointer: Some(pointer),
+        },
+        None => match protocol_results {
+            Some(protocol_results) => ReplayRefusal::RecompileWithProtocolResults {
+                refusal,
+                protocol_results,
+                pointer: None,
+            },
+            None => ReplayRefusal::Recompile {
+                refusal,
+                pointer: None,
+            },
+        },
+    }
+}
+
+fn refinement_internals_pointer(
+    request: &ReplayRequest,
+    refusal: &CompileRefusal,
+) -> Option<String> {
+    let (owner, refusal) = match refusal {
+        CompileRefusal::Dependency { path, refusal } => (Some(path.last()?), refusal.as_ref()),
+        refusal => (None, refusal),
+    };
+    let CompileRefusal::Check { refusals } = refusal else {
+        return None;
+    };
+    let fsl_semantics::check::CheckCause::Refinement(refinement) = &*refusals.head().refusal.cause
+    else {
+        return None;
+    };
+    let fsl_semantics::check::RefinementCause::InternalList(defect) = &refinement.cause else {
+        return None;
+    };
+    let prefix = match owner {
+        Some(owner) => {
+            // ADR-015 rule 1 has already rejected duplicate identities. The
+            // compiler's actual dependency path names this unique supplied row.
+            let (index, entry) = request
+                .dependencies()
+                .iter()
+                .enumerate()
+                .find(|(_, entry)| entry.identity() == owner)?;
+            entry.refinement_internals()?;
+            format!("/dependencies/{index}/refinement_internals")
+        }
+        None => {
+            request.refinement_internals()?;
+            "/package/lock/refinement_internals".to_owned()
+        }
+    };
+    Some(format!("{prefix}{}", defect.pointer))
+}
+
+fn internals_value(
+    rows: &[filament_contract_model::CheckedRefinementInternal],
+) -> Result<serde_json::Value, ReplayRefusal> {
+    serde_json::to_value(rows).map_err(|_| {
+        ReplayRefusal::Fault(InternalFault::new(
+            "replay",
+            "typed-refinement-internals-serialize",
+        ))
+    })
+}
+
+/// A dependency entry's source references in canonical owner order, else
+/// the entry's [`ReplayRefusal::DependencySources`].
+fn canonical_dependency_sources<'a>(
+    index: usize,
+    references: &'a [DefinitionSourceRef],
+    definition_documents: &DefinitionDocumentOwners,
+) -> Result<Vec<&'a DefinitionSourceRef>, ReplayRefusal> {
+    canonical_sources(references, definition_documents, |reason| {
+        ReplayRefusal::DependencySources { index, reason }
+    })
+}
+
+/// Validate a non-empty list of unique, non-definition-document source
+/// references and return it in canonical authority and identity order.
+fn canonical_sources<'a>(
+    references: &'a [DefinitionSourceRef],
+    definition_documents: &DefinitionDocumentOwners,
+    refuse: impl Fn(&'static str) -> ReplayRefusal,
+) -> Result<Vec<&'a DefinitionSourceRef>, ReplayRefusal> {
+    if references.is_empty() {
+        return Err(refuse("the list is empty"));
+    }
+    for (second, source) in references.iter().enumerate() {
+        if references[..second].iter().any(|earlier| {
+            earlier.authority() == source.authority() && earlier.identity() == source.identity()
+        }) {
+            return Err(refuse("an owner is repeated"));
+        }
+        if definition_documents.contains(source) {
+            return Err(refuse("a source reference names a definition document"));
+        }
+    }
+    let mut canonical = references.iter().collect::<Vec<_>>();
+    canonical.sort_by(|left, right| {
+        left.authority()
+            .as_bytes()
+            .cmp(right.authority().as_bytes())
+            .then_with(|| left.identity().as_bytes().cmp(right.identity().as_bytes()))
+    });
+    Ok(canonical)
+}
+struct DefinitionDocumentOwners {
+    source_owners: BTreeSet<(String, String)>,
+    package_identities: BTreeSet<String>,
+}
+impl DefinitionDocumentOwners {
+    fn from_request(
+        request: &ReplayRequest,
+        packages: Option<&fsl_semantics::model::intake::ModelPackageInput>,
+    ) -> Self {
+        let source_owners = request
+            .byte_provision()
+            .documents()
+            .filter_map(fsl_semantics::model::observation::document_reference)
+            .map(|document| (document.authority, document.identity))
+            .collect();
+        let package_identities = packages
+            .map(|packages| packages.keys().cloned().collect())
+            .unwrap_or_default();
+        Self {
+            source_owners,
+            package_identities,
+        }
+    }
+
+    fn contains(&self, source: &DefinitionSourceRef) -> bool {
+        self.source_owners
+            .contains(&(source.authority().to_owned(), source.identity().to_owned()))
+            || self.package_identities.contains(source.identity())
+    }
+}
+/// The proved package's source references in canonical owner order.
+fn package_sources<'a>(
+    request: &'a ReplayRequest,
+    definition_documents: &DefinitionDocumentOwners,
+) -> Result<Vec<&'a DefinitionSourceRef>, ReplayRefusal> {
+    canonical_sources(
+        request.sources(),
+        definition_documents,
+        ReplayRefusal::PackageSources,
+    )
+}
+
+/// The clock configurations a recompile compiles under: the caller's
+/// explicit selections, keyed by declaration locus, or the `clocks` by clock
+/// name read from the proving package (FR-640-AC-8).
+#[derive(Clone, Copy)]
+enum RecompileClocks<'a> {
+    Explicit(&'a [fsl_package_base::TemporalClockSelection]),
+    ByName(&'a spine::RequestClocks),
+}
+
+struct SpineUnitRun<'a> {
+    units: &'a [(SourceIdentity, String, &'a [u8])],
+    package: &'a LibraryName,
+    packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+    dependencies: &'a DependencyInput,
+    clocks: RecompileClocks<'a>,
+    limits: SpineLimits,
+    refinement_internals: Option<&'a [filament_contract_model::CheckedRefinementInternal]>,
+    check_mode: filament_semantic_value::checking::CheckMode,
+    function_modes:
+        &'a std::collections::BTreeMap<String, filament_semantic_value::checking::CheckMode>,
+    /// The `replay.input_bytes` allowance the closure's library packages are
+    /// charged against as each is emitted.
+    external_package_bytes: spine::ExternalPackageBytes,
+}
+
+/// A library-package charge that crossed `replay.input_bytes` is the
+/// request's [`BoundExceeded`] refusal, not a recompile refusal.
+fn external_package_bound(refusal: ReplayRefusal) -> ReplayRefusal {
+    let ReplayRefusal::Recompile {
+        refusal: compile, ..
+    } = &refusal
+    else {
+        return refusal;
+    };
+    match replay_input_limit(compile) {
+        Some(limit) => ReplayRequestRefusal::BoundExceeded(BoundExceeded {
+            bound: limit.configured_bound(),
+            actual: limit.actual(),
+        })
+        .into(),
+        None => refusal,
+    }
+}
+
+/// The `replay.input_bytes` limit `refusal` reports, seen through a library
+/// path that wraps it.
+fn replay_input_limit(
+    refusal: &CompileRefusal,
+) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
+    let mut refusal = refusal;
+    while let CompileRefusal::Dependency { refusal: inner, .. } = refusal {
+        refusal = inner.as_ref();
+    }
+    match refusal {
+        CompileRefusal::Limit(limit) if limit.setting() == Setting::ReplayInputBytes => Some(limit),
+        _ => None,
+    }
+}
+
+fn run_spine_units<C: ParseCallCounter>(
+    input: SpineUnitRun<'_>,
+    parse_calls: &mut C,
+) -> Result<(Recompiled, filament_contract_model::CheckedPackageEvidence), ReplayRefusal> {
+    let SpineUnitRun {
+        units,
+        package,
+        packages,
+        dependencies,
+        clocks,
+        limits,
+        refinement_internals,
+        check_mode,
+        function_modes,
+        external_package_bytes,
+    } = input;
+    #[cfg(test)]
+    SPINE_RUNS.with(|runs| runs.set(runs.get() + 1));
+    let cancel = Cancel::new();
+    let refusal = |failure: spine::FrontEndFailure| match failure {
+        fsl_foundation::diagnostic::StageFailure::RefusedWithPayload(refusal, protocol_results)
+            if !protocol_results.protocol_results.is_empty() =>
+        {
+            ReplayRefusal::RecompileWithProtocolResults {
+                refusal: *refusal,
+                protocol_results: protocol_results.protocol_results,
+                pointer: None,
+            }
+        }
+        fsl_foundation::diagnostic::StageFailure::LimitWithPayload(limit, protocol_results)
+            if !protocol_results.protocol_results.is_empty() =>
+        {
+            ReplayRefusal::RecompileWithProtocolResults {
+                refusal: Box::new(CompileRefusal::Limit(limit)),
+                protocol_results: protocol_results.protocol_results,
+                pointer: None,
+            }
+        }
+        failure => match spine::refusal_or_fault(failure) {
+            Ok(refusal) => ReplayRefusal::Recompile {
+                refusal,
+                pointer: None,
+            },
+            Err(fault) => ReplayRefusal::Fault(fault),
+        },
+    };
+    let requests = units
+        .iter()
+        .map(|(identity, path, bytes)| ParseRequest {
+            source: identity,
+            path,
+            bytes,
+        })
+        .collect::<Vec<_>>();
+    spine::preflight_unit_list(&requests, dependencies).map_err(|refusal| {
+        ReplayRefusal::Recompile {
+            refusal,
+            pointer: None,
+        }
+    })?;
+    let parsed = requests
+        .iter()
+        .map(|request| {
+            parse_calls.record_source_parse();
+            spine::parse_for_continuation(request, limits.source, &cancel)
+                .map(|parsed| parsed.into_value())
+                .map_err(&refusal)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let admitted = spine::admit_parsed_unit_list(parsed, dependencies).map_err(|refusal| {
+        ReplayRefusal::Recompile {
+            refusal,
+            pointer: None,
+        }
+    })?;
+    let models = spine::select_units(&admitted, packages, limits.model, limits.source, &cancel)
+        .map_err(&refusal)?
+        .into_value();
+    let check_selections: Vec<_> = match clocks {
+        RecompileClocks::Explicit(selections) => selections.to_vec(),
+        RecompileClocks::ByName(clocks) => admitted
+            .units()
+            .iter()
+            .flat_map(|unit| clocks.check_selections(unit))
+            .collect(),
+    };
+    let checked = spine::check_units_controlled(
+        &admitted,
+        spine::UnitCheckOptions {
+            temporal_selections: &check_selections,
+            clocks: match clocks {
+                RecompileClocks::Explicit(_) => None,
+                RecompileClocks::ByName(clocks) => Some(clocks),
+            },
+            refinement_internals: refinement_internals
+                .map(internals_value)
+                .transpose()?
+                .as_ref(),
+            check_mode: Some(check_mode),
+            ..spine::UnitCheckOptions::new(
+                package.as_str().to_owned(),
+                &models,
+                dependencies,
+                limits,
+                &cancel,
+            )
+        },
+        spine::CheckControls {
+            external_package_bytes: Some(external_package_bytes),
+            continue_protocol_refusals: true,
+            function_modes: Some(function_modes),
+            extension_catalog: None,
+        },
+    )
+    .map_err(&refusal)
+    .map_err(external_package_bound)?
+    .into_value();
+    let checked = checked.into_iter().next().ok_or_else(|| {
+        ReplayRefusal::Fault(InternalFault::new(
+            "replay",
+            "non-empty-package-has-checked-unit",
+        ))
+    })?;
+    let package_selections = match clocks {
+        RecompileClocks::Explicit(selections) => selections.to_vec(),
+        RecompileClocks::ByName(clocks) => {
+            let units: Vec<_> = admitted.units().iter().collect();
+            clocks
+                .package_selections(&checked, &units)
+                .map_err(|refusal| ReplayRefusal::Recompile {
+                    refusal,
+                    pointer: None,
+                })?
+        }
+    };
+    let emitted = spine::package_with_temporal_selections(
+        &checked,
+        &package_selections,
+        limits.package,
+        &cancel,
+    )
+    .map_err(&refusal)?
+    .into_value();
+    let evidence = spine::admission_evidence(
+        &models,
+        &checked,
+        &emitted,
+        limits.imports,
+        limits.package.emit(),
+    )
+    .map_err(ReplayRefusal::PackageEvidence)?;
+    Ok((
+        Recompiled {
+            checked,
+            emitted,
+            package: package.clone(),
+            packages: packages.clone(),
+            model_limits: limits.model,
+        },
+        evidence,
+    ))
+}
+
+/// A source reference's two FR-001 labels.
+fn labels(reference: &DefinitionSourceRef) -> SourceIdentity {
+    SourceIdentity::new(reference.authority(), reference.identity())
+}
+
+/// FR-098-AC-34: [`verify_recorded_modes`] over the recompile's function nodes,
+/// read from its typed nodes (not its bytes) with each id spelled as the
+/// emitted bytes spell it, the form `function_records` reads from the
+/// proving package.
+#[implements("FR-098-AC-34")]
+pub(super) fn check_recorded_modes(
+    recorded: &[crate::request::FunctionRecord],
+    recompiled: &fsl_package_base::Emission,
+) -> Result<(), ReplayRefusal> {
+    let recompiled_modes = recompiled
+        .function_check_modes()
+        .iter()
+        .map(|(id, mode)| {
+            (
+                filament_canonical::to_vec(id, filament_canonical::Limits::new(u64::MAX))
+                    .unwrap_or_default(),
+                mode.map(str::to_owned),
+            )
+        })
+        .collect();
+    verify_recorded_modes(recorded, &recompiled_modes)
+}
+
+/// FR-098-AC-34: every function the proving package records is rechecked
+/// under exactly the mode it records; a function whose recompile records
+/// another mode, or none, is refused at its node. `recompiled_modes` is the
+/// recompile's recorded mode by canonical node id.
+#[implements("FR-098-AC-34")]
+fn verify_recorded_modes(
+    recorded: &[crate::request::FunctionRecord],
+    recompiled_modes: &std::collections::BTreeMap<Vec<u8>, Option<String>>,
+) -> Result<(), ReplayRefusal> {
+    for record in recorded {
+        if recompiled_modes.get(&record.node_id) != Some(&record.mode) {
+            return Err(ReplayRefusal::Request(
+                crate::ReplayRequestRefusal::PackageMember {
+                    pointer: format!(
+                        "/package/semantic_graph/nodes/{}/check_mode",
+                        record.position
+                    ),
+                    cause: crate::PackageMemberCause::CheckModeMismatch,
+                },
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod external_package_bound_tests {
+    use crate::bounds::BoundExceeded;
+    use crate::execute::recompile::{external_package_bound, CompileRefusal, ReplayRequestRefusal};
+    use crate::execute::refusal::ReplayRefusal;
+    use fsl_foundation::diagnostic::LimitExceeded;
+    use fsl_foundation::Setting;
+    use fsl_semantics::library::LibraryName;
+
+    fn crossing() -> LimitExceeded {
+        LimitExceeded::new(Setting::ReplayInputBytes, 10, 25)
+    }
+
+    fn expected() -> BoundExceeded {
+        BoundExceeded {
+            bound: 10,
+            actual: 25,
+        }
+    }
+
+    /// QSL-2849, FR-255-AC-1: the library-package charge that crosses
+    /// `replay.input_bytes` surfaces as the request's `BoundExceeded`, with the
+    /// same message, whether or not a library path wraps it.
+    #[test]
+    fn a_library_package_charge_surfaces_as_the_request_bound_refusal() {
+        let direct = ReplayRefusal::Recompile {
+            refusal: Box::new(CompileRefusal::Limit(crossing())),
+            pointer: None,
+        };
+        let nested = ReplayRefusal::Recompile {
+            refusal: Box::new(CompileRefusal::Dependency {
+                path: vec![LibraryName::new("test/z").expect("a library name")],
+                refusal: crate::spine::NestedRefusal::new(CompileRefusal::Limit(crossing())),
+            }),
+            pointer: None,
+        };
+        for refusal in [direct, nested] {
+            let mapped = external_package_bound(refusal);
+            assert_eq!(
+                mapped.to_string(),
+                ReplayRequestRefusal::BoundExceeded(expected()).to_string()
+            );
+            assert!(matches!(
+                mapped,
+                ReplayRefusal::Request(ReplayRequestRefusal::BoundExceeded(found))
+                    if found == expected()
+            ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod deep_dependency_tests {
+    use crate::execute::recompile::replay_input_limit;
+    use crate::spine::CompileRefusal;
+    use fsl_foundation::diagnostic::LimitExceeded;
+    use fsl_foundation::setting::Setting;
+    use ix_trace_rs::trace;
+
+    /// FR-356-AC-5: `replay_input_limit` sees through a 100,000-deep
+    /// dependency chain on a 512 KiB stack, and dropping the chain is
+    /// iterative too (FR-356-AC-8).
+    #[trace("FR-356-AC-5", "FR-356-AC-8")]
+    #[test]
+    fn replay_input_limit_walks_a_deep_dependency_chain_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut refusal =
+                    CompileRefusal::Limit(LimitExceeded::new(Setting::ReplayInputBytes, 1, 2));
+                for _ in 0..100_000 {
+                    refusal = CompileRefusal::Dependency {
+                        path: Vec::new(),
+                        refusal: crate::spine::NestedRefusal::new(refusal),
+                    };
+                }
+                assert!(replay_input_limit(&refusal).is_some());
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the walk does not overflow the stack");
+    }
+}

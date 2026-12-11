@@ -94,28 +94,10 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
 
 [[item]]
-item = "execute::recompile"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "certificate -> engine; function or constant, body not checked"
-
-[[item]]
 item = "execute::ReplayRefusal"
 class = "invert"
 held_by = ["#4555", "#4939"]
 note = "certificate -> engine, envelopes -> engine, spine -> engine"
-
-[[item]]
-item = "execute::refusal::ReplayRefusal"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "certificate -> engine"
-
-[[item]]
-item = "execute::request_limits"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "certificate -> engine, spine -> engine; function or constant, body not checked"
 
 [[item]]
 item = "hybrid_replay::HybridCounterexample"
@@ -146,18 +128,6 @@ item = "model_check::graph_settle::StateGraphRecord"
 class = "invert"
 held_by = ["#4555", "#4939"]
 note = "engine -> settle, envelopes -> settle"
-
-[[item]]
-item = "model_check::hyper_replay::subject::hyper_clause"
-class = "move-down"
-held_by = ["#4555"]
-note = "certificate -> engine; function or constant, body not checked"
-
-[[item]]
-item = "model_check::hyper_replay::subject::relation_descriptor"
-class = "move-down"
-held_by = ["#4555"]
-note = "certificate -> engine; function or constant, body not checked"
 
 [[item]]
 item = "model_check::hyper_settle::HyperRecord"
@@ -202,12 +172,6 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> settle"
 
 [[item]]
-item = "model_check::settle::checked_subject"
-class = "move-down"
-held_by = ["#4555", "#4556"]
-note = "engine -> settle; function or constant, body not checked"
-
-[[item]]
 item = "model_check::settle::Execution"
 class = "move-down"
 held_by = ["#4555"]
@@ -223,12 +187,6 @@ note = "engine -> settle, envelopes -> settle"
 item = "model_check::settle::Truth"
 class = "move-down"
 held_by = ["#4555"]
-note = "engine -> settle"
-
-[[item]]
-item = "outcome::accounting::AccountingCount"
-class = "move-down"
-held_by = ["#4555", "#5054"]
 note = "engine -> settle"
 
 [[item]]
@@ -382,22 +340,58 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> certificate"
 
 [[item]]
-item = "refinement::StepVerdict"
-class = "move-down"
+item = "refinement::protocol_witness::RefinementWitness"
+class = "invert"
 held_by = []
-note = "certificate -> engine"
+note = "certificate -> engine; re-export, leaves with the facade at extraction"
 
 [[item]]
-item = "refinement::SubjectRefusal"
+item = "refinement::protocol_witness::RefinementWitnessError"
 class = "move-down"
 held_by = []
-note = "certificate -> engine"
+note = "certificate -> engine; re-export, leaves with the facade at extraction"
 
 [[item]]
-item = "refinement::Taken"
+item = "refinement::step_view::ProtocolStep"
 class = "move-down"
 held_by = []
-note = "certificate -> engine"
+note = "certificate -> engine; re-export, leaves with the facade at extraction"
+
+[[item]]
+item = "refinement::step_view::ProtocolStepView"
+class = "move-down"
+held_by = []
+note = "certificate -> engine; re-export, leaves with the facade at extraction"
+
+[[item]]
+item = "refinement::step_view::ProtocolSteps"
+class = "move-down"
+held_by = []
+note = "certificate -> engine; re-export, leaves with the facade at extraction"
+
+[[item]]
+item = "refinement::step_view::StateIndex"
+class = "move-down"
+held_by = []
+note = "certificate -> engine; re-export, leaves with the facade at extraction"
+
+[[item]]
+item = "refinement::step_view::StepViewRefusal"
+class = "move-down"
+held_by = []
+note = "certificate -> engine; re-export, leaves with the facade at extraction"
+
+[[item]]
+item = "refinement::step_view::UnsteppedConstruct"
+class = "move-down"
+held_by = []
+note = "certificate -> engine; re-export, leaves with the facade at extraction"
+
+[[item]]
+item = "refinement::step_view::step_view_over"
+class = "move-down"
+held_by = []
+note = "certificate -> engine; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "request::ReplayRequestRefusal"

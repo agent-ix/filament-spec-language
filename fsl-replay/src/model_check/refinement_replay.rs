@@ -38,7 +38,7 @@ use ix_trace_rs::implements;
 
 use crate::certificate::protocol_fairness::class_of;
 use crate::certificate::simulation::CertifiedEdge;
-use crate::execute::ReplayRefusal;
+use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus,
 };
