@@ -627,6 +627,27 @@ exact_normal = [
 ]
 
 [[packages]]
+name = "fsl-engine-explicit"
+layer = "A"
+core = false
+normal = [
+    "filament-checked",
+    "filament-contract-model",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-engine-kernel",
+    "fsl-eval",
+    "fsl-foundation",
+    "fsl-package",
+    "fsl-replay",
+    "fsl-route",
+    "fsl-semantics",
+]
+dev = ["filament-specification-qualification", "fsl-cst", "fsl-forms", "fsl-model-intake"]
+build = []
+
+[[packages]]
 name = "fsl-engine-plan"
 layer = "A"
 core = false

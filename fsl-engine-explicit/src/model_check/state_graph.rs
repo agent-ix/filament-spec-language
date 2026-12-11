@@ -67,14 +67,14 @@ pub(super) fn capture_accounting(
     apply: impl FnOnce(&mut ItemAccounting) -> Result<(), AccountingError>,
 ) {
     if let Some(accounting) = accounting {
-        crate::analyze::accounting::update(accounting, apply);
+        fsl_engine_kernel::analyze::accounting::update(accounting, apply);
     }
 }
 
 #[implements("FR-621-AC-37")]
 fn capture_stop(accounting: Option<&mut Result<ItemAccounting, AccountingError>>, halt: &Halt) {
     capture_accounting(accounting, |record| {
-        crate::analyze::accounting::reached(record, halt.limit)
+        fsl_engine_kernel::analyze::accounting::reached(record, halt.limit)
     });
 }
 
@@ -1261,7 +1261,7 @@ fn check_and_settle_state_graph_until(
                 }
             };
             capture_accounting(accounting.as_deref_mut(), |core| {
-                crate::analyze::accounting::reached(core, record.limit_reached)?;
+                fsl_engine_kernel::analyze::accounting::reached(core, record.limit_reached)?;
                 core.set_method(AccountingMethod::Exploration, record.max_depth)?;
                 Ok(())
             });

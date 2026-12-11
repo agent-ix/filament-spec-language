@@ -254,7 +254,8 @@ pub fn check_hyper(
 }
 
 #[implements("FR-621-AC-37")]
-pub(crate) fn check_hyper_capturing_reductions(
+#[doc(hidden)]
+pub fn check_hyper_capturing_reductions(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
     used: &std::cell::Cell<bool>,

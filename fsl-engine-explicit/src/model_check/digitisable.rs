@@ -210,7 +210,7 @@ pub(crate) fn digitisation_decline(
     // (f): a disabled constrained operation can be a strict clock region the
     // integer grid misses.
     let fair = !clause.fairness().is_empty() || !clause.protocol_fairness().is_empty();
-    if fair && !crate::exact_probabilistic::model_constraints::model_constraints(subject).is_empty() {
+    if fair && !fsl_engine_kernel::exact_probabilistic::model_constraints::model_constraints(subject).is_empty() {
         return Ok(Some(NotDigitisable {
             rule: NotDigitisableRule::FairnessOverClockConstraint,
             span: facts.first_fairness_span().ok_or(NO_SPAN)?,

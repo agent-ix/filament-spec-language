@@ -942,7 +942,8 @@ impl ModelCheckRun<'_> {
 
 /// Retain the original model runtime and actual search accounting through native failures.
 #[implements("FR-621-AC-37")]
-pub(crate) fn check_model_retaining_system_with_accounting<'a>(
+#[doc(hidden)]
+pub fn check_model_retaining_system_with_accounting<'a>(
     request: ModelCheckRequest<'a>,
     cancel: &Cancel,
     stutter_closure: bool,
@@ -962,7 +963,8 @@ pub(crate) fn check_model_retaining_system_with_accounting<'a>(
 
 /// Decide a model item while retaining actual entered-search metadata on its caller's core.
 #[implements("FR-621-AC-37")]
-pub(crate) fn check_model_with_stutter_closure_with_accounting(
+#[doc(hidden)]
+pub fn check_model_with_stutter_closure_with_accounting(
     request: ModelCheckRequest<'_>,
     cancel: &Cancel,
     stutter_closure: bool,
@@ -1662,7 +1664,8 @@ test_support_public!(pub(crate),
 /// Settle a protocol outcome while its exact admitted native system is alive.
 /// An implementation performs all work that borrows the system before returning;
 /// the output cannot retain this check's local subject borrow.
-trait ProtocolFinalizer {
+#[doc(hidden)]
+pub trait ProtocolFinalizer {
     /// The settlement owned after this one original native check.
     type Output;
 
@@ -1765,7 +1768,8 @@ impl ProtocolFinalizer for OutcomeOnly {
 }
 
 #[implements("FR-226-AC-13")]
-pub(crate) fn check_protocol_finalizing<F: ProtocolFinalizer>(
+#[doc(hidden)]
+pub fn check_protocol_finalizing<F: ProtocolFinalizer>(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
     reductions: &Reductions,
@@ -1779,7 +1783,8 @@ pub(crate) fn check_protocol_finalizing<F: ProtocolFinalizer>(
 }
 
 #[implements("FR-226-AC-13", "FR-621-AC-37")]
-pub(crate) fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
+#[doc(hidden)]
+pub fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
     reductions: &Reductions,
@@ -4673,7 +4678,7 @@ where
     #[implements("FR-621-AC-37")]
     fn capture_search_entry(&mut self) {
         if let Some(accounting) = self.accounting.as_deref_mut() {
-            crate::analyze::accounting::update(accounting, |record| {
+            fsl_engine_kernel::analyze::accounting::update(accounting, |record| {
                 record.set_limit("max_candidates", self.max_candidates)?;
                 if let Some(bytes) = self.spill_memory_ceiling_bytes {
                     record.set_spill_memory_ceiling(bytes)?;
@@ -5705,7 +5710,7 @@ where
             if let (Some(options), Some(accounting)) =
                 (self.fingerprint, self.accounting.as_deref_mut())
             {
-                crate::analyze::accounting::update(accounting, |record| {
+                fsl_engine_kernel::analyze::accounting::update(accounting, |record| {
                     record.add_fingerprint_key_inputs(options.bits.get(), &options.seed.bytes(), 1)
                 });
             }

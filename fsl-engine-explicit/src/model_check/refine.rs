@@ -250,7 +250,8 @@ pub fn check_refinement(
 
 /// Preserve actual native search setup and key-input events through every refinement exit.
 #[implements("FR-621-AC-37")]
-pub(crate) fn check_refinement_with_accounting(
+#[doc(hidden)]
+pub fn check_refinement_with_accounting(
     request: RefinementCheckRequest<'_>,
     cancel: &Cancel,
     accounting: &mut Result<ItemAccounting, AccountingError>,
@@ -411,7 +412,7 @@ fn check_opened(
     check_model_bounds(&concrete, BOUND_POSITIONS).map_err(not_simulated)?;
     check_model_bounds(&abstract_system, BOUND_POSITIONS).map_err(not_simulated)?;
     if let Some(accounting) = accounting.as_deref_mut() {
-        crate::analyze::accounting::update(accounting, |core| {
+        fsl_engine_kernel::analyze::accounting::update(accounting, |core| {
             if let Some(options) = request.fingerprint {
                 core.add_fingerprint_key_inputs(options.bits.get(), &options.seed.bytes(), 0)?;
             }
@@ -2789,7 +2790,7 @@ impl Run<'_, '_> {
         let identity = if let Some(options) = self.fingerprint {
             self.fingerprint_key_inputs = self.fingerprint_key_inputs.saturating_add(1);
             if let Some(accounting) = self.accounting.as_deref_mut() {
-                crate::analyze::accounting::update(accounting, |core| {
+                fsl_engine_kernel::analyze::accounting::update(accounting, |core| {
                     core.add_fingerprint_key_inputs(options.bits.get(), &options.seed.bytes(), 1)
                 });
             }
