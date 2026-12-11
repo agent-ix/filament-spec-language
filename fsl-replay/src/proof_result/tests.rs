@@ -1,5 +1,5 @@
 use super::*;
-use crate::call_site::CallSiteRefusal;
+use crate::outcome::call_site_refusal::CallSiteRefusal;
 use crate::execute::ReplayRefusal;
 use fsl_semantics::model::observation::AdmissionFailure;
 

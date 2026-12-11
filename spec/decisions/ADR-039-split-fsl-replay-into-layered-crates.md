@@ -59,7 +59,7 @@ The checker sits below the engine because the engine calls it: the producer
 hands its run to the checker, which shares nothing with the producer's
 internals (CE-7, CF-3 and CF-6 of the independent-checker design). Behaviour
 submodules of a result type (`proof_result::plugin*`, `witness::derivation`,
-`result::wire`, `outcome::accounting`) belong to settle and are mapped by path
+`result::wire`) belong to settle and are mapped by path
 in `replay-split.toml`. The plugin member reader `proof_result::plugin_read`
 belongs to the certificate rank instead (QSL-4425): the hybrid provider reads
 its entries with it, and it names checker types of `hybrid`. A behaviour submodule goes up whole only for types it
@@ -103,9 +103,10 @@ while its `InstanceRecord` implementation remains in the engine. The
 compatibility re-exports. FR-1051's class-by-file assignment is unchanged.
 
 The outcome vocabulary that lower crates use (locus, diagnostic, item label,
-counterexample wire) belongs to the base crate. The rest of `outcome` is the
-rank-5 document crate, except `outcome::engine` and `outcome::accounting`,
-which belong to settle.
+counterexample wire) belongs to the base crate, and so do `outcome::accounting`
+and `outcome::engine` (the rank ADR-040 gives an engine outcome type), except
+`outcome::engine::zone`, which is the engine rank. The rest of `outcome` is the
+rank-5 document crate.
 
 ### Settled cuts (QSL-4407)
 
@@ -209,8 +210,9 @@ reading settlement.
 `outcome::{counterexample, diagnostic, front_end_values, hint, label, locus,
 recording_header, schema, spine_stage, statistical_wire, unspelled,
 wire_values}`.
-`outcome::engine` and `outcome::accounting` are mapped to settle and the rest
-of `outcome` to the outcome document crate. `expression_location_json` is in
+`outcome::engine` and `outcome::accounting` are mapped to the base crate,
+`outcome::engine::zone` to the engine rank and the rest of `outcome` to the
+outcome document crate. `expression_location_json` is in
 the base module `result`, and `RecordingHeaderStorage::FIELDS` is written in
 `outcome::recording_header`. `move_load_buffering_diagnostics_to_outcome` is a
 free function beside the outcome document; its test in

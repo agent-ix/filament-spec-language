@@ -28,12 +28,6 @@
 
 
 [[item]]
-item = "call_site::CallSiteRefusal"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
 item = "certificate::CertificateLocus"
 class = "move-down"
 held_by = []
@@ -727,7 +721,7 @@ note = "spine -> clause"
 item = "spine::clause::TemporalValuation"
 class = "move-down"
 held_by = ["#4555"]
-note = "envelopes -> clause, spine -> clause"
+note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::trace_refusal::profile_reads"
@@ -782,12 +776,6 @@ item = "spine::clause::ValueInvariantsBatchRequest"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause"
-
-[[item]]
-item = "spine::CompileRefusal"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
 
 [[item]]
 item = "spine::protocol_proof::ProtocolProofCause"

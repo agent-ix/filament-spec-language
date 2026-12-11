@@ -35,6 +35,8 @@ pub use self::diagnostic::{
 };
 use diagnostic::ItemDiagnosticDetail;
 pub(crate) mod call_record;
+pub(crate) mod call_site_refusal;
+pub(crate) mod front_end_refusal;
 pub(crate) mod label;
 pub use self::label::{
     undefined_reason, ItemLabel, Operation, ResultLimit, Stop, OUTCOME_FORMAT, OUTCOME_SCHEMA_1,

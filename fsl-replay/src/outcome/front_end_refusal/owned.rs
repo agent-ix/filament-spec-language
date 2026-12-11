@@ -168,7 +168,8 @@ impl fmt::Debug for NestedRefusal {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{ImportRefusal, LocatedAssemblyRefusal, RawSourceRef, SourceRegion};
+    use super::super::{ImportRefusal, LocatedAssemblyRefusal};
+    use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
     use super::{CompileRefusal, LibraryName, NestedRefusal};
     use fsl_foundation::diagnostic::{LimitExceeded, RequestKind};
     use fsl_foundation::setting::Setting;
@@ -227,7 +228,7 @@ mod tests {
                 refusal: NestedRefusal<'a>,
             },
             Limit(&'a super::LimitExceeded),
-            Omitted(&'a Vec<super::super::super::OmittedNode>),
+            Omitted(&'a Vec<fsl_package::OmittedNode>),
             Import {
                 refusal: &'a super::ImportRefusal,
                 region: &'a Option<super::SourceRegion>,
@@ -381,8 +382,8 @@ mod tests {
                     chain.limit().expect("leaf limit").setting(),
                     Setting::S1InputBytes
                 );
-                assert_eq!(chain.code(), super::super::Code::StageLimitExceeded);
-                assert_eq!(chain.stage(), super::super::SpineStage::Source);
+                assert_eq!(chain.code(), fsl_foundation::Code::StageLimitExceeded);
+                assert_eq!(chain.stage(), crate::outcome::spine_stage::SpineStage::Source);
                 assert!(chain.cause().is_some());
                 assert_eq!(chain.fields(), expected_fields);
                 assert!(chain.selection().is_none());
