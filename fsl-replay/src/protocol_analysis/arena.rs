@@ -455,7 +455,7 @@ fn observation_nodes_equal(
     filament_contract_model::compare_checked_node_ids(
         left,
         right,
-        &mut crate::id_text::funded::IdentityAdmission::new(owner),
+        &mut crate::result::identity_admission::IdentityAdmission::new(owner),
         locus,
     )
     .map(|order| order.is_eq())
