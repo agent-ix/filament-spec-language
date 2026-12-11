@@ -34,7 +34,7 @@ use super::{
     HintState, ItemReads, LetterRead, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue,
     Position, StrongFairnessHint, UndefinedLetter,
 };
-use crate::execute::ReplayRefusal;
+use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
 };

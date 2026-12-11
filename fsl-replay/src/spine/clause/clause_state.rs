@@ -56,15 +56,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
 use super::package_authentication::PackageAuthentication;
-use super::progress::{
-    ProgressAssertion, ProgressClosure, ProgressCompleteness, ProgressLedger, ProgressLowerBoundary,
-};
 use super::temporal::with_subject_counterexample;
 use super::temporal::{
     clause_trace_binding, run_package_temporal_over, streamed_sample_report, AdmissionMark,
-    CarriedAdmission, PackageTemporalRequest, TapeInput, TemporalBounds, TimestampedCover,
-    TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
-    TraceBinding, TraceInput,
+    CarriedAdmission, PackageTemporalRequest, TapeInput, TemporalBounds,
 };
 use super::trace_subject::{
     decisive_reach, push_subject_sample, read_subject_letter, reread_subject_stop, subject_report,
@@ -72,8 +67,15 @@ use super::trace_subject::{
 };
 use super::NativeConstructionFailure;
 use super::{
-    ClauseDisposition, ClauseRunReport, ClauseRunUsage, ConsequentSourceEvents, OverObject,
-    TemporalVerdict,
+    ClauseDisposition, ClauseRunReport, ClauseRunUsage, ConsequentSourceEvents, TemporalVerdict,
+};
+use crate::spine::progress::{
+    ProgressAssertion, ProgressClosure, ProgressCompleteness, ProgressLedger, ProgressLowerBoundary,
+};
+use crate::spine::trace_input::{
+    indexed_sample, sample_index, LateInputs, OverObject, TimedObservation, TimestampedCover,
+    TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
+    TraceBinding, TraceInput,
 };
 
 /// The format member of [`ClauseState::to_bytes`].
@@ -1011,7 +1013,7 @@ impl<'a> ClauseState<'a> {
         } else {
             None
         };
-        let cited = super::temporal::sample_index(index, fingerprint.as_deref());
+        let cited = sample_index(index, fingerprint.as_deref());
         // A refused run reads no sample, so its text is never needed.
         if self.reading != Reading::Refused {
             self.texts.insert(index, reference.identity);
@@ -1072,7 +1074,7 @@ impl<'a> ClauseState<'a> {
         }
         // A streamed reading reads a `Finite` trace, which carries no ledger.
         let reference = if self.indexed() {
-            super::temporal::sample_index(index, None)
+            sample_index(index, None)
         } else {
             position.reference
         };
@@ -1502,7 +1504,7 @@ impl<'a> ClauseState<'a> {
                     *prefix = positions
                         .iter()
                         .zip(&self.timed_stamps)
-                        .map(|(position, stamp)| super::temporal::TimedObservation {
+                        .map(|(position, stamp)| TimedObservation {
                             document: position.reference.clone(),
                             stamp: timed_value(*stamp),
                         })
@@ -1555,7 +1557,7 @@ impl<'a> ClauseState<'a> {
                     ),
                     cover: self.open.cover,
                     missing_valuations: Vec::new(),
-                    late: super::LateInputs::default(),
+                    late: LateInputs::default(),
                 }),
             },
             _ => TraceInput::Finite(refs()),
@@ -2059,7 +2061,7 @@ impl<'a> ClauseState<'a> {
                         &position.absent,
                     )
                     .map_err(ClauseRefusal::Fault)?;
-                    let cited = super::temporal::sample_index(place, Some(&fingerprint));
+                    let cited = sample_index(place, Some(&fingerprint));
                     let named = std::mem::replace(&mut position.reference, cited);
                     if let Some(text) = texts.get_mut(*index) {
                         *text = Some(named.identity);
@@ -2335,11 +2337,10 @@ impl<'a> ClauseState<'a> {
                 };
                 // FR-993: a sample's identity is its index; its content
                 // fingerprint is a member of its own, never part of the identity.
-                let (identity, fingerprint) =
-                    match super::temporal::indexed_sample(&position.reference) {
-                        Some((index, fingerprint)) => (index.to_string(), fingerprint),
-                        None => (position.reference.identity.clone(), None),
-                    };
+                let (identity, fingerprint) = match indexed_sample(&position.reference) {
+                    Some((index, fingerprint)) => (index.to_string(), fingerprint),
+                    None => (position.reference.identity.clone(), None),
+                };
                 json!({
                     "authority": position.reference.authority,
                     "identity": identity,
@@ -2500,11 +2501,11 @@ impl<'a> ClauseState<'a> {
             match &position["fingerprint"] {
                 Json::Null => {}
                 Json::String(fingerprint) => {
-                    let index = super::temporal::indexed_sample(&reference)
+                    let index = indexed_sample(&reference)
                         .filter(|(_, held)| held.is_none())
                         .map(|(index, _)| index)
                         .ok_or_else(mismatch)?;
-                    reference = super::temporal::sample_index(index, Some(fingerprint));
+                    reference = sample_index(index, Some(fingerprint));
                 }
                 _ => return Err(mismatch()),
             }
