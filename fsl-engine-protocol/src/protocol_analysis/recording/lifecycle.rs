@@ -12,7 +12,7 @@ use super::{key_units, Observation, ObservationKind, RecordingRefusal};
 /// Original admitted recording fields moved from the raw assessor, before wire output.
 /// Closure and decided rows remain owned by the same RecordingAssessment.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct AdmittedRecording {
+pub struct AdmittedRecording {
     pub(super) original_indices: Option<Vec<usize>>,
     pub(super) original_count: usize,
     pub(super) join_tables: Option<super::JoinTables>,
@@ -29,7 +29,7 @@ pub(crate) struct AdmittedRecording {
 impl AdmittedRecording {
     /// The actual local observation count of this admitted prefix owner.
     #[implements("FR-895-AC-61")]
-    pub(crate) fn observation_count(&self) -> usize {
+    pub fn observation_count(&self) -> usize {
         self.observations.len()
     }
 }
@@ -127,7 +127,7 @@ impl RecordingNativeFacts {
     }
 
     /// Share the original funded supplement without copying instance keys or rows.
-    pub(crate) fn instance_recovery_handle(
+    pub fn instance_recovery_handle(
         &self,
     ) -> Option<&std::sync::Arc<Vec<fsl_replay::ConformanceInstanceRecoveryOutput>>> {
         match &self.authority {

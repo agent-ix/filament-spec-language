@@ -4,7 +4,7 @@
 //! hands the protocol subject to the producer's step view, which reads
 //! the one `fsl-eval` protocol system.
 
-use crate::model_check::refinement_kernel::step_view_over;
+use fsl_engine_kernel::model_check::refinement_kernel::step_view_over;
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_package::protocol_view::{

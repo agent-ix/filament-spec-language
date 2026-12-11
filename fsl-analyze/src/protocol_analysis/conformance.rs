@@ -3944,8 +3944,8 @@ mod tests {
     #[test]
     fn recording_assessment_maps_to_the_shared_conformance_output() {
         let output = recording_output(
-            super::super::recording::RecordingAssessment {
-                obligations: vec![super::super::recording::RecordingObligation {
+            super::super::recording::RecordingAssessment::from_test_parts(
+                vec![super::super::recording::RecordingObligation {
                     publication_key: super::super::obligation_order::PublicationKey::new(
                         super::super::obligation_order::Subject::Enabledness(
                             super::super::obligation_order::NodeSubject {
@@ -3979,25 +3979,20 @@ mod tests {
                     violations: Vec::new(),
                     awaiting: vec!["commit".to_owned()],
                 }],
-                closure: super::super::recording::RecordingClosure {
+                super::super::recording::RecordingClosure {
                     state: "open".to_owned(),
                     premises: Vec::new(),
                     producer: "recording",
                 },
-                facts: Vec::new(),
-                global: super::super::recording::RecordingGlobalResult {
+                Vec::new(),
+                super::super::recording::RecordingGlobalResult {
                     label: "refuted".to_owned(),
                     basis: "violation".to_owned(),
                     complete: false,
                     cause: Some("violation".to_owned()),
                 },
-                trace_position: Some(3),
-                decisive_obligation: None,
-                closure_scope_complete: false,
-                decisive_finish_absence: false,
-                native: None,
-                safe_output: None,
-            },
+                Some(3),
+            ),
             &fsl_semantics::model::observation::DocumentRef {
                 authority: "test".to_owned(),
                 identity: "recording".to_owned(),
