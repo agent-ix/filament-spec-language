@@ -13,6 +13,7 @@
 
 use filament_exact::NodeKey;
 use std::collections::BTreeMap;
+use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use super::{InconclusiveCause, TerminalRecord, TerminalValue};
@@ -35,6 +36,25 @@ use fsl_foundation::source::{Source, SourceLabel};
 use fsl_foundation::QualifiedName;
 use fsl_foundation::{BackendId, Code, RequestIndex, SettingLimits};
 use ix_trace_rs::implements;
+
+/// Opaque process-unique identity for one replay-context run.
+#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct ReplayRunToken(NonZeroU64);
+
+impl ReplayRunToken {
+    /// Build a token from the allocator's checked, nonzero sequence value.
+    #[implements("FR-404-AC-10", "FR-404-AC-11")]
+    pub(crate) const fn from_issued(value: NonZeroU64) -> Self {
+        Self(value)
+    }
+}
+
+impl std::fmt::Debug for ReplayRunToken {
+    #[implements("FR-404-AC-9")]
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ReplayRunToken(..)")
+    }
+}
 
 /// The occurrence role and ordinal of a function's declaration (ADR-013 O-09).
 const DECLARATION_ROLE: &str = "declaration";
@@ -432,9 +452,9 @@ pub enum PluginReplayRefusal {
     #[error("invalid-request: run token {received:?} does not match run token {run:?}")]
     ForeignRun {
         /// The run token received with the item.
-        received: crate::call_replay_context::ReplayRunToken,
+        received: ReplayRunToken,
         /// The run token that produced this context.
-        run: crate::call_replay_context::ReplayRunToken,
+        run: ReplayRunToken,
     },
     /// An invariant of the checked package failed: consistent inputs never
     /// reach it. The item settles `failed`.

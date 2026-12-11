@@ -24,22 +24,11 @@ use crate::compile::CompileUnit;
 use crate::identity::PackageId;
 use crate::limits::CallerLimits;
 use crate::proof_result::plugin_replay::{
-    PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal,
+    PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal, ReplayRunToken,
 };
 use crate::request::ReplayRequestWire;
 use crate::spine::{run_reading, Call, CallOutcome, DependencyInput, RunRefusal, RunRequest};
 use crate::witness::CanonicalAssignment;
-
-/// Opaque process-unique identity for one replay-context run.
-#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct ReplayRunToken(NonZeroU64);
-
-impl std::fmt::Debug for ReplayRunToken {
-    #[implements("FR-404-AC-9")]
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("ReplayRunToken(..)")
-    }
-}
 
 /// Monotonic token issuer. It never wraps or reissues a token: the token
 /// domain is the counter's own, and is exhausted at its last value.
@@ -64,7 +53,7 @@ impl RunTokenAllocator {
             .ok()
             .and_then(|issued| issued.checked_add(1))
             .and_then(NonZeroU64::new)
-            .map(ReplayRunToken)
+            .map(ReplayRunToken::from_issued)
     }
 }
 
@@ -687,7 +676,7 @@ mod tests {
             filament_semantic_value::catalog::Category::Refusal
         );
         assert!(refusal.details().is_none(), "the refusal has no payload");
-        assert_eq!(issued, ReplayRunToken(NonZeroU64::MAX));
+        assert_eq!(issued, ReplayRunToken::from_issued(NonZeroU64::MAX));
     }
 
     /// A member's request carries the run's source and limits (FR-404-AC-6), and replays and settles.
