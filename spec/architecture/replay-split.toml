@@ -118,6 +118,9 @@ paths = [
     # FR-418's stored task-product values; certificate construction and
     # checking stay at the certificate rank.
     "certificate::task_product::vocabulary",
+    # Plain zone certificate data; the checker and its zones stay at
+    # certificate rank.
+    "certificate::zone_certificate::vocabulary",
     # Model-trace subject, settlement, value and result records consumed by
     # the protocol engine; replay behavior remains at certificate rank.
     "model_check::replay::vocabulary",
