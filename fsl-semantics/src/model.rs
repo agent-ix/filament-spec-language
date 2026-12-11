@@ -127,10 +127,12 @@ pub mod key {
         declaration_equal_with_work, declaration_identity_text, declaring_node_key,
         effective_id_of, hex, model_declaration_key, model_node_key, node_key_refusal,
         object_type_node_key, population_node_identity, population_node_key, record_form,
-        record_node_key, universe_identity_refusal, DerivationDefect, EffectiveDeclarationPreimage,
-        EffectiveId, Fact, ModelNodeIdentity, PopulationKey, RuleRef, RULES_IDENTITY, RULE_INHERIT,
+        record_node_key, universe_identity_refusal, EffectiveDeclarationPreimage, EffectiveId,
+        Fact, ModelNodeIdentity, PopulationKey, RuleRef, RULES_IDENTITY, RULE_INHERIT,
         RULE_QUALIFY, RULE_REDEFINE, RULE_SUBSET,
     };
+    #[cfg(feature = "test-support")]
+    pub use fsl_semantics_model::model::key::DerivationDefect;
 }
 pub mod links {
     pub use fsl_semantics_model::model::links::{ExpandError, Links, PathFact};
