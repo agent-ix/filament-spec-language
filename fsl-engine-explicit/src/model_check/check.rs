@@ -1665,7 +1665,7 @@ test_support_public!(pub,
 /// An implementation performs all work that borrows the system before returning;
 /// the output cannot retain this check's local subject borrow.
 #[doc(hidden)]
-pub trait ProtocolFinalizer {
+trait ProtocolFinalizer {
     /// The settlement owned after this one original native check.
     type Output;
 

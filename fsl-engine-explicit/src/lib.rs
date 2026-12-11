@@ -4,6 +4,15 @@
 #![forbid(unsafe_code)]
 
 macro_rules! test_support_public {
+    ($fallback:vis, $(#[$attr:meta])* fn $($item:tt)*) => {
+        #[cfg(feature = "test-support")]
+        $(#[$attr])*
+        pub fn $($item)*
+
+        #[cfg(not(feature = "test-support"))]
+        $(#[$attr])*
+        $fallback fn $($item)*
+    };
     ($fallback:vis, $(#[$attr:meta])* enum $($item:tt)*) => {
         #[cfg(feature = "test-support")]
         $(#[$attr])*
