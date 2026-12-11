@@ -2281,6 +2281,55 @@ mod tests {
     use std::fs;
     use std::io::Write;
 
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn an_external_facade_use_reaches_the_definition_through_chained_reexports() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let write = |relative: &str, contents: &str| {
+            let path = root.path().join(relative);
+            fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+            fs::write(path, contents).expect("fixture file");
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"provider\", \"consumer\"]\nresolver = \"2\"\n",
+        );
+        write(
+            "provider/Cargo.toml",
+            "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write(
+            "provider/src/lib.rs",
+            "pub mod definition;\npub mod intermediate;\npub use intermediate::Item;\n",
+        );
+        write("provider/src/definition.rs", "pub struct Item;\n");
+        write(
+            "provider/src/intermediate.rs",
+            "pub use crate::definition::Item;\n",
+        );
+        write(
+            "consumer/Cargo.toml",
+            "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nprovider = { path = \"../provider\" }\n",
+        );
+        write(
+            "consumer/src/lib.rs",
+            "pub fn use_facade(_: provider::Item) {}\n",
+        );
+
+        let scan = scan_public_surface(root.path()).expect("source scan");
+        let definition = ApiKey {
+            package: "provider".to_owned(),
+            kind: "struct".to_owned(),
+            path: "definition::Item".to_owned(),
+        };
+        assert!(scan.items.contains(&definition), "definition is discovered");
+        assert!(
+            !scan.unused.contains_key(&definition),
+            "an external use through the facade and intermediate re-export must use the canonical definition; unused: {:?}",
+            scan.unused.keys().collect::<Vec<_>>()
+        );
+    }
+
     /// A moved item kept at its old path: `old::Item` now re-exports
     /// `new::Item`, whose row replaces the old one. The re-export adds no row,
     /// and the same re-export without the replacement row is reported.
