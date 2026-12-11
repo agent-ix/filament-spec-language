@@ -95,10 +95,10 @@ use super::run_vocabulary::OperationContractViolation;
 use super::temporal_verdict::FiniteWindowAssessment;
 use super::{
     ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
-    NativeConstructionFailure, ProgressLedger, ProgressRefusal, TemporalIndeterminateReason,
+    ClauseRunStage, CompileRefusal, DependencyInput, NativeConstructionFailure, OperationName,
+    ProgressLedger, ProgressRefusal, RequestClocks, SpineLimits, TemporalIndeterminateReason,
     TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict,
 };
-use fsl_foundation::progress::ProgressContradiction;
 use crate::model_check::derive_separating_witness;
 use crate::proof_result::SettlementBasis;
 use crate::result::SeparatingWitnessRecord;
@@ -106,9 +106,7 @@ pub use fsl_foundation::consequent::{
     ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservationLimits,
     ConsequentState,
 };
-use super::{
-    ClauseRunStage, CompileRefusal, DependencyInput, OperationName, RequestClocks, SpineLimits,
-};
+use fsl_foundation::progress::ProgressContradiction;
 
 /// The number of clauses an extracted unit declares, or `None` for a program
 /// source. A clause is a state clause or a temporal clause. It reads the
