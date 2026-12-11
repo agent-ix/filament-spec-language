@@ -2,10 +2,7 @@
 //! Checker-local view of the base certificate transport.
 
 use filament_exact::{Cancel, Rational};
-use fsl_eval::simulation::model::{
-    ClauseOutcome, ModelCheckInput, ModelSimState, ModelSimulationRequest, ModelSystem,
-    SharedClauseOutcome,
-};
+use fsl_eval::simulation::model::{ClauseOutcome, ModelSimState, ModelSystem, SharedClauseOutcome};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::budget::Budget;
 use fsl_foundation::setting::Setting;
@@ -19,8 +16,8 @@ use super::types::{
 
 mod vocabulary;
 pub use vocabulary::{
-    PlanCertificateBinding, PlanCertificateCheckFailure, PlanCertificateCheckRequest,
-    PlanCertificateCheckStop, PlanCertificateOutcome, PlanCertificateRule,
+    PlanCertificateCheckFailure, PlanCertificateCheckRequest, PlanCertificateCheckStop,
+    PlanCertificateOutcome, PlanCertificateRule,
 };
 
 pub(super) type CertificateRule = PlanCertificateRule;
@@ -252,44 +249,24 @@ pub fn check_plan_certificate(
     let PlanCertificateCheckRequest {
         package,
         synthesis,
-        binding,
+        system,
         policies,
-        scalar_limits,
         transport,
         budget,
         cancel,
         plan_value,
     } = request;
-    let model = synthesis
-        .grammar_model()
-        .and_then(|alias| package.checked().model_package_identity(alias))
-        .ok_or_else(|| {
-            native_failure(PlanSearchError::CheckerInput(
-                "checked plan has no admitted model".to_owned(),
-            ))
-        })?;
-    let request = ModelSimulationRequest {
-        input: ModelCheckInput::source(package),
-        packages: binding.packages,
-        normalization: binding.normalization,
-        snapshots: binding.snapshots,
-        initial: binding.initial.clone(),
-        universes: binding.universes.clone(),
-        observation: binding.observation,
-        expansion: binding.expansion,
-        meter: scalar_limits,
-        emit: binding.emit,
-    };
-    let system = ModelSystem::over_model(request, model).map_err(|failure| {
-        native_failure(PlanSearchError::CheckerInput(format!(
-            "checker model admission failed: {failure}"
-        )))
-    })?;
     system.cancel_plan_with(cancel);
-    let mut rules =
-        super::reader::CheckedPlanReader::new(package, synthesis, &system, policies, scalar_limits)
-            .map_err(|error| native_failure(PlanSearchError::CheckerInput(error.to_string())))?;
-    check_with_rules(&system, &mut rules, transport, budget, cancel, plan_value)
+    let scalar_limits = system.meter_limits();
+    let mut rules = super::reader::CheckedPlanReader::with_shared_meter(
+        package,
+        synthesis,
+        system,
+        policies,
+        scalar_limits,
+    )
+    .map_err(|error| native_failure(PlanSearchError::CheckerInput(error.to_string())))?;
+    check_with_rules(system, &mut rules, transport, budget, cancel, plan_value)
 }
 
 /// Check the base transport through a checker-owned rule implementation.
