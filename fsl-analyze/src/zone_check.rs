@@ -100,7 +100,7 @@ mod transport_tests {
     use filament_exact::{Integer, NodeKey, Origin, PathSegment, Role};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_replay::{
-        CertEdge, DivergenceWitness, DivergentTarget, LuBounds, StoredCertNode, StoredZone,
+        DivergenceWitness, DivergentTarget, LuBounds, StoredCertNode, StoredZone,
         StoredZoneCertificate, ZoneCertificateWire,
     };
     use ix_trace_rs::trace;
@@ -127,24 +127,16 @@ mod transport_tests {
                 lower: Vec::new(),
                 upper: Vec::new(),
             },
-            nodes: vec![node(b"[0,[]]"), node(b"[1,[]]")],
-            edges: vec![CertEdge {
-                from: 0,
-                transition: None,
-                task_transition: None,
-                part: None,
-                horizon: None,
-                to: 1,
-                silent: None,
-            }],
+            nodes: vec![node(b"[0,[]]")],
+            edges: Vec::new(),
             initials: vec![0],
             components: None,
             non_zeno: None,
             divergence: None,
             admitted: Some(DivergenceWitness {
                 start: 0,
-                path: vec![0],
-                target: DivergentTarget::Quiescent(1),
+                path: Vec::new(),
+                target: DivergentTarget::Quiescent(0),
             }),
             state_graph: None,
             refinement: None,
@@ -152,7 +144,7 @@ mod transport_tests {
         };
         let (honest_wire, _) = super::read_back_unchanged(&certificate, json!({}), &occurrence)
             .expect("the honest witness reads back unchanged");
-        certificate.admitted.as_mut().expect("witness").target = DivergentTarget::Quiescent(0);
+        certificate.admitted.as_mut().expect("witness").target = DivergentTarget::Quiescent(1);
         let forged_wire = fsl_replay::read_stored_certificate(&certificate)
             .expect("stored matrices")
             .to_wire(json!({}))
