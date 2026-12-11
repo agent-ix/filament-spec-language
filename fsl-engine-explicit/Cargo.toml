@@ -40,10 +40,12 @@ test-support = ["fsl-engine-kernel/test-support", "fsl-eval/test-support", "fsl-
 [dev-dependencies]
 filament-canonical = { workspace = true }
 filament-specification = { workspace = true }
+fsl-engine-kernel = { path = "../fsl-engine-kernel", features = ["test-support"] }
 fsl-cst = { path = "../fsl-cst" }
 fsl-forms = { path = "../fsl-forms" }
 fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
+fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 
 [lints.rust]
 unsafe_code = "forbid"

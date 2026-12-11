@@ -16,7 +16,8 @@ mod check;
 mod concretise;
 mod cycle_reads;
 pub mod digital;
-pub(crate) mod digitisable;
+#[doc(hidden)]
+pub mod digitisable;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use fsl_engine_kernel::model_check::scripted;
@@ -46,9 +47,12 @@ mod zero_progress;
 pub use ample::{Atoms, Por};
 #[cfg(feature = "engine-probe")]
 pub use check::check_model_with_probe_counters;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use check::check_protocol_finalizing;
+#[cfg(all(test, not(feature = "test-support")))]
+#[doc(hidden)]
+pub(crate) use check::check_protocol_finalizing;
 #[cfg(feature = "test-support")]
 pub use check::choose_protocol_ample_for_test;
 #[cfg(not(feature = "test-support"))]

@@ -419,7 +419,15 @@ normal = [
     "fsl-semantics",
     "filament-canonical",
 ]
-dev = ["filament-specification-qualification", "fsl-cst", "fsl-forms", "fsl-model-intake"]
+dev = [
+    "filament-specification-qualification",
+    "fsl-cst",
+    "fsl-engine-kernel",
+    "fsl-forms",
+    "fsl-model-intake",
+    "fsl-package",
+    "fsl-semantics",
+]
 build = []
 exact_normal = [
     "filament-contract-model",

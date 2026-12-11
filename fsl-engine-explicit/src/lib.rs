@@ -34,3 +34,19 @@ macro_rules! test_support_public {
 }
 
 pub mod model_check;
+
+#[cfg(test)]
+#[path = "../../fsl-analyze/tests/support/counter.rs"]
+mod counter;
+#[cfg(test)]
+#[path = "../../fsl-analyze/tests/support/letters.rs"]
+mod letters;
+#[cfg(test)]
+#[path = "../../fsl-analyze/tests/support/world.rs"]
+mod shared_world;
+#[cfg(test)]
+#[path = "../../fsl-analyze/tests/support/timed_world.rs"]
+mod timed_world;
+#[cfg(test)]
+#[path = "../../fsl-analyze/tests/support/units.rs"]
+mod units;

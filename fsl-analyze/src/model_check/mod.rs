@@ -30,8 +30,7 @@ pub(crate) use fsl_engine_explicit::model_check::{
     check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
     check_protocol_finalizing_with_accounting, check_refinement_with_accounting,
     check_single_existential_capturing, digitisable, fair_summary, fair_walk, false_extension,
-    fingerprint, graph, initial, instance_end, product, reduce, refinement_kernel, refusal,
-    relation, scc, spill,
+    graph, instance_end, reduce, refinement_kernel, refusal,
 };
 #[cfg(feature = "test-support")]
 pub use fsl_engine_explicit::model_check::{
