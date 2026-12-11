@@ -29,7 +29,7 @@ pub enum ReferenceOutputError {
     ZoneWire(#[from] crate::ZoneCertificateWireError),
     /// A nested task-product member retained its original native shape refusal.
     #[error(transparent)]
-    TaskShape(#[from] crate::TaskProductShapeRefusal),
+    TaskShape(#[from] crate::task_transition::TaskProductShapeRefusal),
     /// The native task-product writer had no spelling for its value.
     #[error(transparent)]
     TaskWire(#[from] crate::TaskProductWireError),
@@ -259,7 +259,7 @@ pub enum ReferenceOutputKind {
 pub enum TaskProductReferenceError {
     /// Closed certificate metadata was refused.
     #[error(transparent)]
-    Shape(#[from] crate::TaskProductShapeRefusal),
+    Shape(#[from] crate::task_transition::TaskProductShapeRefusal),
     /// The native certificate has no wire spelling.
     #[error(transparent)]
     Wire(#[from] crate::TaskProductWireError),
@@ -282,11 +282,11 @@ pub enum ZoneCertificateWireError {
     Transition(#[from] crate::TaskProductWireError),
     /// The wire is not a task-product `ZoneCertificate`.
     #[error("{}: {:?}", .0.pointer, .0.reason)]
-    Shape(crate::TaskProductShapeRefusal),
+    Shape(crate::task_transition::TaskProductShapeRefusal),
 }
 
-impl From<crate::TaskProductShapeRefusal> for ZoneCertificateWireError {
-    fn from(refusal: crate::TaskProductShapeRefusal) -> Self {
+impl From<crate::task_transition::TaskProductShapeRefusal> for ZoneCertificateWireError {
+    fn from(refusal: crate::task_transition::TaskProductShapeRefusal) -> Self {
         Self::Shape(refusal)
     }
 }
@@ -305,28 +305,13 @@ pub enum ZoneCertificateReferenceError {
     Reference(#[from] ReferenceCodecError),
 }
 
-impl From<crate::TaskProductShapeRefusal> for ZoneCertificateReferenceError {
-    fn from(value: crate::TaskProductShapeRefusal) -> Self {
+impl From<crate::task_transition::TaskProductShapeRefusal> for ZoneCertificateReferenceError {
+    fn from(value: crate::task_transition::TaskProductShapeRefusal) -> Self {
         Self::Wire(value.into())
     }
 }
 
 impl ReferenceScope<'_, '_, '_, '_> {
-    /// Retain the existing typed certificate writer's complete output, using
-    /// its original timed-source authority and this scope for every nested arm.
-    ///
-    /// # Errors
-    /// Preserves native certificate shape, codec and resource refusals.
-    #[implements("FR-940-AC-61", "FR-277-AC-14")]
-    pub fn retain_zone_certificate<O>(
-        &mut self,
-        certificate: &crate::ZoneCertificate<O>,
-        identity: Value,
-        source: Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>>,
-    ) -> Result<ReferenceOutput, ReferenceOutputError> {
-        let value = certificate.to_wire_with_references(identity, source, self)?;
-        self.retain_value(value).map_err(Into::into)
-    }
     /// Convert a nested carrier at its known schema pointer. The enclosing
     /// writer performs the one complete-carrier byte check after every
     /// component has used its actual runtime's context.
@@ -387,7 +372,10 @@ impl ReferenceScope<'_, '_, '_, '_> {
         self.retain_value(value)
     }
 
-    fn retain_value(&mut self, value: Value) -> Result<ReferenceOutput, ReferenceCodecError> {
+    pub(crate) fn retain_value(
+        &mut self,
+        value: Value,
+    ) -> Result<ReferenceOutput, ReferenceCodecError> {
         let value = super::json::DeepJson(Some(value));
         let bytes = std::mem::size_of::<super::json::DeepJson>()
             .checked_add(2 * std::mem::size_of::<usize>())

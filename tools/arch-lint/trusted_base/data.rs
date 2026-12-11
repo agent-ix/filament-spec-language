@@ -100,6 +100,7 @@ const CLASSES: Classes = Classes {
         "compile.rs",
         "compile_entry.rs",
         "composite.rs",
+        "exact_probabilistic.rs",
         "execute/argument.rs",
         "execute/composite_domain.rs",
         "execute/composite_parity.rs",

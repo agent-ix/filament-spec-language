@@ -593,7 +593,7 @@ impl RegionKey {
             metadata: None,
             bytes: u64::MAX,
         };
-        let key = ProbabilityProductKey(
+        let key = ProbabilityProductKey::from_canonical_bytes(
             filament_canonical::to_vec(&events, filament_canonical::Limits::new(u64::MAX))
                 .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?,
         );
@@ -837,7 +837,7 @@ impl RegionKey {
                 scope,
             )?;
         }
-        Ok(ProbabilityProductKey(bytes))
+        Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
     }
 }
 
