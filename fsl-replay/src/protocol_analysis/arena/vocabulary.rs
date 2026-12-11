@@ -11,20 +11,41 @@ use crate::protocol_analysis::strategy::{Observed, StrategyAction};
 /// The names the arena's steps resolve to in the linked package.
 pub struct ArenaNames {
     /// Each control by its declared name; `None` for a shared name.
-    pub(super) controls: BTreeMap<String, Option<CheckedNodeId>>,
+    controls: BTreeMap<String, Option<CheckedNodeId>>,
     /// Each channel by its declared name; `None` for a shared name.
-    pub(super) channels: BTreeMap<String, Option<CheckedNodeId>>,
+    channels: BTreeMap<String, Option<CheckedNodeId>>,
     /// Each channel's (sender, receiver) roles, by channel node.
-    pub(super) ends: BTreeMap<CheckedNodeId, (usize, usize)>,
+    ends: BTreeMap<CheckedNodeId, (usize, usize)>,
     /// The roles, ascending.
-    pub(super) roles: Vec<CheckedNodeId>,
+    roles: Vec<CheckedNodeId>,
     /// The progress and terminal obligation: the `finish` member.
-    pub(super) finish: CheckedNodeId,
+    finish: CheckedNodeId,
     /// The holder of the safety obligations: the clause.
-    pub(super) clause: CheckedNodeId,
+    clause: CheckedNodeId,
 }
 
 impl ArenaNames {
+    /// Store supplied name maps, channel ends, ordered roles and obligation nodes.
+    /// The caller resolves ambiguity, orders the roles and derives channel ends.
+    #[must_use]
+    pub fn from_members(
+        controls: BTreeMap<String, Option<CheckedNodeId>>,
+        channels: BTreeMap<String, Option<CheckedNodeId>>,
+        ends: BTreeMap<CheckedNodeId, (usize, usize)>,
+        roles: Vec<CheckedNodeId>,
+        finish: CheckedNodeId,
+        clause: CheckedNodeId,
+    ) -> Self {
+        Self {
+            controls,
+            channels,
+            ends,
+            roles,
+            finish,
+            clause,
+        }
+    }
+
     /// The roles, ascending by node.
     #[must_use]
     pub fn roles(&self) -> &[CheckedNodeId] {
@@ -45,6 +66,11 @@ impl ArenaNames {
     /// Borrow the stored channel-name entries, including their ambiguity marks.
     pub fn channel_members(&self) -> &BTreeMap<String, Option<CheckedNodeId>> {
         &self.channels
+    }
+
+    /// Borrow the stored channel ends, indexed by channel node.
+    pub fn end_members(&self) -> &BTreeMap<CheckedNodeId, (usize, usize)> {
+        &self.ends
     }
 
     /// The clause: the holder of the safety obligations.

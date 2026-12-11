@@ -100,14 +100,14 @@ pub(crate) fn arena_names_from_parts(
             ends.insert(channel.channel.clone(), (sender, receiver));
         }
     }
-    ArenaNames {
-        controls: by_name(named_controls),
-        channels: by_name(named_channels),
+    ArenaNames::from_members(
+        by_name(named_controls),
+        by_name(named_channels),
         ends,
         roles,
         finish,
         clause,
-    }
+    )
 }
 
 /// The control `fsl-eval` names by the path `path`: `fsl-eval` exposes
@@ -117,7 +117,7 @@ pub(crate) fn arena_names_from_parts(
 pub(crate) fn node<'a>(names: &'a ArenaNames, path: &str) -> Result<&'a CheckedNodeId, ArenaError> {
     let name = path.rsplit('/').next().unwrap_or(path);
     names
-        .controls
+        .control_members()
         .get(name)
         .and_then(Option::as_ref)
         .ok_or_else(|| ArenaError::UnnamedNode(path.to_owned()))
@@ -133,7 +133,7 @@ pub(crate) fn channel_node<'a>(
 ) -> Result<&'a CheckedNodeId, ArenaError> {
     let name = qualified.rsplit("::").next().unwrap_or(qualified);
     names
-        .channels
+        .channel_members()
         .get(name)
         .and_then(Option::as_ref)
         .ok_or_else(|| ArenaError::UnnamedNode(qualified.to_owned()))
@@ -144,7 +144,7 @@ pub(crate) fn channel_node<'a>(
 #[implements("FR-571-AC-4")]
 fn channel(names: &ArenaNames, qualified: &str) -> Result<(usize, usize), ArenaError> {
     names
-        .ends
+        .end_members()
         .get(channel_node(names, qualified)?)
         .copied()
         .ok_or_else(|| ArenaError::UnnamedNode(qualified.to_owned()))
@@ -589,7 +589,7 @@ impl Arena<'_, '_> {
         let (action, event) = match receive_from {
             Some(sender) => (
                 StrategyAction::Receive {
-                    peer: self.names.roles[sender].clone(),
+                    peer: self.names.roles()[sender].clone(),
                 },
                 Observed::Received { node, payload },
             ),

@@ -443,6 +443,12 @@ beside `ArenaNames` at base rank. The product checks stay above. The new
 (`certificate/**`). The refinement step view resolves its control and
 channel names independently from the base getters, without calling the
 arena's deciding lookups.
+`ArenaNames` keeps its fields private. Its base-owned `from_members` only
+stores the maps, roles and nodes computed above; it derives no name,
+ambiguity, ordering or endpoint. This constructor and its stored-field
+getters, including `end_members`, are public at the base boundary, so the
+engine can assemble and borrow the data after extraction without field
+access across crates.
 
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at
