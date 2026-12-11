@@ -7,6 +7,7 @@ mod diagnostic_transport;
 mod ordinary_items;
 mod plugin_causes;
 mod read_proof_cap;
+mod recording_results;
 mod retention;
 mod terminal_records;
 mod warning_retention;

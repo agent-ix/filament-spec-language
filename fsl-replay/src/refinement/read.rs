@@ -22,6 +22,11 @@ use fsl_semantics::check::{AbstractSide, AbstractStepClass};
 use fsl_semantics::source::SourceRefinement;
 use ix_trace_rs::implements;
 
+mod vocabulary;
+pub use vocabulary::{
+    MappingExpressionView, ObjectMappingView, RefinementMemberView, StepMappingView,
+};
+
 pub(crate) mod sealed {
     pub trait Sealed {}
 }
@@ -67,14 +72,6 @@ impl RefinementWorld for PackageModelInput<'_> {
     fn package_model_input(&self) -> Option<&PackageModelInput<'_>> {
         Some(self)
     }
-}
-
-/// A borrowed original row expression, without evaluating or projecting it.
-pub enum MappingExpressionView<'a> {
-    /// The checked source row.
-    Source(&'a CheckedRow),
-    /// The admitted package row and its stored evaluation bindings.
-    Package(&'a super::package::Expression<'a>),
 }
 
 /// An authenticated mapping expression, read under its model system's meter.
@@ -146,14 +143,6 @@ impl FieldMapping for CheckedFieldRow {
     }
 }
 
-/// A borrowed object association and its visible and hidden fields.
-pub enum ObjectMappingView<'a> {
-    /// The original checked source object row.
-    Source(&'a CheckedObjectRow),
-    /// The original admitted package object row.
-    Package(&'a super::package::Object<'a>),
-}
-
 /// Borrowed members of an original object mapping.
 pub trait ObjectMapping: sealed::Sealed {
     /// Borrow the original native row without assembling its fields.
@@ -217,14 +206,6 @@ pub enum MappingTarget<'a> {
     Any,
 }
 
-/// One borrowed concrete class and its original abstract target.
-pub enum StepMappingView<'a> {
-    /// The original checked source step row.
-    Source(&'a CheckedStepRow),
-    /// The original admitted package step row.
-    Package(&'a super::package::RefinementPackageStep<'a>),
-}
-
 /// Borrowed members of an original step mapping.
 pub trait StepMapping: sealed::Sealed {
     /// Borrow the original native row without assembling its target.
@@ -276,14 +257,6 @@ impl StepMapping for CheckedStepRow {
             CheckedStepTarget::Any => MappingTarget::Any,
         }
     }
-}
-
-/// The one rule read interface used by mapping, step decisions and replay.
-pub enum RefinementMemberView<'a> {
-    /// The original checked source declaration.
-    Source(&'a SourceRefinement<'a>),
-    /// The original admitted package declaration.
-    Package(&'a super::package::PackageRefinement<'a>),
 }
 
 /// Borrowed members of an original refinement declaration.

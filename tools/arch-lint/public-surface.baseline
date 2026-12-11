@@ -34494,17 +34494,17 @@ baseline	fsl-replay	enum	probability_certificate::document::ProbabilityCondition
 origin	fsl-replay	enum	probability_certificate::document::ProbabilityDocumentError
 baseline	fsl-replay	enum	probability_certificate::document::ProbabilityDocumentError
 origin	fsl-replay	enum	probability_certificate::document::ProbabilityDocumentLimit
-baseline	fsl-replay	enum	probability_certificate::document::ProbabilityDocumentLimit
+baseline	fsl-replay	enum	probability_certificate::document::vocabulary::ProbabilityDocumentLimit	replaces	fsl-replay	enum	probability_certificate::document::ProbabilityDocumentLimit
 origin	fsl-replay	enum	probability_certificate::document::ProbabilityDocumentPathSegment
 baseline	fsl-replay	enum	probability_certificate::document::ProbabilityDocumentPathSegment
 origin	fsl-replay	enum	probability_certificate::document::ProbabilityStateEvent
 baseline	fsl-replay	enum	probability_certificate::document::ProbabilityStateEvent
 origin	fsl-replay	enum	probability_certificate::document::TimedProbabilityForm
-baseline	fsl-replay	enum	probability_certificate::document::TimedProbabilityForm
+baseline	fsl-replay	enum	probability_certificate::document::vocabulary::TimedProbabilityForm	replaces	fsl-replay	enum	probability_certificate::document::TimedProbabilityForm
 origin	fsl-replay	enum	probability_certificate::document::TimedProbabilityRoute
-baseline	fsl-replay	enum	probability_certificate::document::TimedProbabilityRoute
+baseline	fsl-replay	enum	probability_certificate::document::vocabulary::TimedProbabilityRoute	replaces	fsl-replay	enum	probability_certificate::document::TimedProbabilityRoute
 origin	fsl-replay	enum	probability_certificate::document::WorkloadFreeDelayRefusal
-baseline	fsl-replay	enum	probability_certificate::document::WorkloadFreeDelayRefusal
+baseline	fsl-replay	enum	probability_certificate::document::vocabulary::WorkloadFreeDelayRefusal	replaces	fsl-replay	enum	probability_certificate::document::WorkloadFreeDelayRefusal
 origin	fsl-replay	enum	probability_certificate::document::fairness::BoundedFairProbabilityPhase
 baseline	fsl-replay	enum	probability_certificate::document::fairness::BoundedFairProbabilityPhase
 origin	fsl-replay	enum	probability_certificate::document::general_long_run::GeneralLongRunControl
@@ -37439,17 +37439,17 @@ baseline	fsl-replay	field	probability_certificate::document::ProbabilityCertific
 origin	fsl-replay	field	probability_certificate::document::ProbabilityDocumentIoLimits::bytes
 origin	fsl-replay	field	probability_certificate::document::ProbabilityDocumentIoLimits::storage_bytes
 origin	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::accounting
-baseline	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::accounting
+baseline	fsl-replay	field	probability_certificate::document::vocabulary::ProbabilityDocumentLimits::accounting	replaces	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::accounting
 origin	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::bytes
-baseline	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::bytes
+baseline	fsl-replay	field	probability_certificate::document::vocabulary::ProbabilityDocumentLimits::bytes	replaces	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::bytes
 origin	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::edges
-baseline	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::edges
+baseline	fsl-replay	field	probability_certificate::document::vocabulary::ProbabilityDocumentLimits::edges	replaces	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::edges
 origin	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::scalar_bits
-baseline	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::scalar_bits
+baseline	fsl-replay	field	probability_certificate::document::vocabulary::ProbabilityDocumentLimits::scalar_bits	replaces	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::scalar_bits
 origin	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::states
-baseline	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::states
+baseline	fsl-replay	field	probability_certificate::document::vocabulary::ProbabilityDocumentLimits::states	replaces	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::states
 origin	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::storage_bytes
-baseline	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::storage_bytes
+baseline	fsl-replay	field	probability_certificate::document::vocabulary::ProbabilityDocumentLimits::storage_bytes	replaces	fsl-replay	field	probability_certificate::document::ProbabilityDocumentLimits::storage_bytes
 origin	fsl-replay	field	probability_certificate::document::ProbabilityDocumentWireLocus::path
 baseline	fsl-replay	field	probability_certificate::document::ProbabilityDocumentWireLocus::path
 origin	fsl-replay	field	probability_certificate::document::ProbabilityRewardObjective::model
@@ -42684,17 +42684,17 @@ baseline	fsl-replay	method	probability_certificate::ProbabilityValueFreeAcceptan
 origin	fsl-replay	method	probability_certificate::document::ProbabilityDocumentError::retain_reference_output
 baseline	fsl-replay	method	probability_certificate::document::ProbabilityDocumentError::retain_reference_output
 origin	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimit::model_limit
-baseline	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimit::model_limit
+baseline	fsl-replay	method	probability_certificate::document::vocabulary::ProbabilityDocumentLimit::model_limit	replaces	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimit::model_limit
 origin	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimit::setting
-baseline	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimit::setting
+baseline	fsl-replay	method	probability_certificate::document::vocabulary::ProbabilityDocumentLimit::setting	replaces	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimit::setting
 origin	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimits::for_exact
-baseline	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimits::for_exact
+baseline	fsl-replay	method	probability_certificate::document::vocabulary::ProbabilityDocumentLimits::for_exact	replaces	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimits::for_exact
 origin	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimits::for_interval
-baseline	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimits::for_interval
+baseline	fsl-replay	method	probability_certificate::document::vocabulary::ProbabilityDocumentLimits::for_interval	replaces	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimits::for_interval
 origin	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimits::interval_scalar_setting
-baseline	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimits::interval_scalar_setting
+baseline	fsl-replay	method	probability_certificate::document::vocabulary::ProbabilityDocumentLimits::interval_scalar_setting	replaces	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimits::interval_scalar_setting
 origin	fsl-replay	method	probability_certificate::document::WorkloadFreeDelayRefusal::code
-baseline	fsl-replay	method	probability_certificate::document::WorkloadFreeDelayRefusal::code
+baseline	fsl-replay	method	probability_certificate::document::vocabulary::WorkloadFreeDelayRefusal::code	replaces	fsl-replay	method	probability_certificate::document::WorkloadFreeDelayRefusal::code
 origin	fsl-replay	method	probability_certificate::document::fairness::Record::from_canonical_bytes
 baseline	fsl-replay	method	probability_certificate::document::fairness::Record::from_canonical_bytes
 origin	fsl-replay	method	probability_certificate::document::fairness::Record::new
@@ -53382,7 +53382,7 @@ origin	fsl-replay	struct	probability_certificate::document::ProbabilityCertifica
 baseline	fsl-replay	struct	probability_certificate::document::ProbabilityCertificateDocument
 origin	fsl-replay	struct	probability_certificate::document::ProbabilityDocumentIoLimits
 origin	fsl-replay	struct	probability_certificate::document::ProbabilityDocumentLimits
-baseline	fsl-replay	struct	probability_certificate::document::ProbabilityDocumentLimits
+baseline	fsl-replay	struct	probability_certificate::document::vocabulary::ProbabilityDocumentLimits	replaces	fsl-replay	struct	probability_certificate::document::ProbabilityDocumentLimits
 origin	fsl-replay	struct	probability_certificate::document::ProbabilityDocumentWireLocus
 baseline	fsl-replay	struct	probability_certificate::document::ProbabilityDocumentWireLocus
 origin	fsl-replay	struct	probability_certificate::document::ProbabilityRewardObjective
@@ -56711,17 +56711,17 @@ baseline	fsl-replay	variant	probability_certificate::document::ProbabilityDocume
 origin	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentError::ZeroWeightComponent
 baseline	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentError::ZeroWeightComponent
 origin	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentLimit::Bytes
-baseline	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentLimit::Bytes
+baseline	fsl-replay	variant	probability_certificate::document::vocabulary::ProbabilityDocumentLimit::Bytes	replaces	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentLimit::Bytes
 origin	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentLimit::Edges
-baseline	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentLimit::Edges
+baseline	fsl-replay	variant	probability_certificate::document::vocabulary::ProbabilityDocumentLimit::Edges	replaces	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentLimit::Edges
 origin	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentLimit::Rank
-baseline	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentLimit::Rank
+baseline	fsl-replay	variant	probability_certificate::document::vocabulary::ProbabilityDocumentLimit::Rank	replaces	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentLimit::Rank
 origin	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentLimit::RationalBits
-baseline	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentLimit::RationalBits
+baseline	fsl-replay	variant	probability_certificate::document::vocabulary::ProbabilityDocumentLimit::RationalBits	replaces	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentLimit::RationalBits
 origin	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentLimit::States
-baseline	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentLimit::States
+baseline	fsl-replay	variant	probability_certificate::document::vocabulary::ProbabilityDocumentLimit::States	replaces	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentLimit::States
 origin	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentLimit::StorageBytes
-baseline	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentLimit::StorageBytes
+baseline	fsl-replay	variant	probability_certificate::document::vocabulary::ProbabilityDocumentLimit::StorageBytes	replaces	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentLimit::StorageBytes
 origin	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentPathSegment::Index
 baseline	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentPathSegment::Index
 origin	fsl-replay	variant	probability_certificate::document::ProbabilityDocumentPathSegment::Member
@@ -56731,31 +56731,31 @@ baseline	fsl-replay	variant	probability_certificate::document::ProbabilityStateE
 origin	fsl-replay	variant	probability_certificate::document::ProbabilityStateEvent::Until
 baseline	fsl-replay	variant	probability_certificate::document::ProbabilityStateEvent::Until
 origin	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::Always
-baseline	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::Always
+baseline	fsl-replay	variant	probability_certificate::document::vocabulary::TimedProbabilityForm::Always	replaces	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::Always
 origin	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::BoundedMeasure
-baseline	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::BoundedMeasure
+baseline	fsl-replay	variant	probability_certificate::document::vocabulary::TimedProbabilityForm::BoundedMeasure	replaces	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::BoundedMeasure
 origin	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::BoundedWindow
-baseline	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::BoundedWindow
+baseline	fsl-replay	variant	probability_certificate::document::vocabulary::TimedProbabilityForm::BoundedWindow	replaces	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::BoundedWindow
 origin	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::Deadline
-baseline	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::Deadline
+baseline	fsl-replay	variant	probability_certificate::document::vocabulary::TimedProbabilityForm::Deadline	replaces	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::Deadline
 origin	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::ElapsedQuantile
-baseline	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::ElapsedQuantile
+baseline	fsl-replay	variant	probability_certificate::document::vocabulary::TimedProbabilityForm::ElapsedQuantile	replaces	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::ElapsedQuantile
 origin	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::ExpectedElapsed
-baseline	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::ExpectedElapsed
+baseline	fsl-replay	variant	probability_certificate::document::vocabulary::TimedProbabilityForm::ExpectedElapsed	replaces	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::ExpectedElapsed
 origin	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::Reach
-baseline	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::Reach
+baseline	fsl-replay	variant	probability_certificate::document::vocabulary::TimedProbabilityForm::Reach	replaces	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::Reach
 origin	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::TimeWindowMeasure
-baseline	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::TimeWindowMeasure
+baseline	fsl-replay	variant	probability_certificate::document::vocabulary::TimedProbabilityForm::TimeWindowMeasure	replaces	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::TimeWindowMeasure
 origin	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::Until
-baseline	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::Until
+baseline	fsl-replay	variant	probability_certificate::document::vocabulary::TimedProbabilityForm::Until	replaces	fsl-replay	variant	probability_certificate::document::TimedProbabilityForm::Until
 origin	fsl-replay	variant	probability_certificate::document::TimedProbabilityRoute::Digital
-baseline	fsl-replay	variant	probability_certificate::document::TimedProbabilityRoute::Digital
+baseline	fsl-replay	variant	probability_certificate::document::vocabulary::TimedProbabilityRoute::Digital	replaces	fsl-replay	variant	probability_certificate::document::TimedProbabilityRoute::Digital
 origin	fsl-replay	variant	probability_certificate::document::TimedProbabilityRoute::Region
-baseline	fsl-replay	variant	probability_certificate::document::TimedProbabilityRoute::Region
+baseline	fsl-replay	variant	probability_certificate::document::vocabulary::TimedProbabilityRoute::Region	replaces	fsl-replay	variant	probability_certificate::document::TimedProbabilityRoute::Region
 origin	fsl-replay	variant	probability_certificate::document::WorkloadFreeDelayRefusal::ClosesBeforeFiring
-baseline	fsl-replay	variant	probability_certificate::document::WorkloadFreeDelayRefusal::ClosesBeforeFiring
+baseline	fsl-replay	variant	probability_certificate::document::vocabulary::WorkloadFreeDelayRefusal::ClosesBeforeFiring	replaces	fsl-replay	variant	probability_certificate::document::WorkloadFreeDelayRefusal::ClosesBeforeFiring
 origin	fsl-replay	variant	probability_certificate::document::WorkloadFreeDelayRefusal::ManyFreeEnabled
-baseline	fsl-replay	variant	probability_certificate::document::WorkloadFreeDelayRefusal::ManyFreeEnabled
+baseline	fsl-replay	variant	probability_certificate::document::vocabulary::WorkloadFreeDelayRefusal::ManyFreeEnabled	replaces	fsl-replay	variant	probability_certificate::document::WorkloadFreeDelayRefusal::ManyFreeEnabled
 origin	fsl-replay	variant	probability_certificate::document::fairness::BoundedFairProbabilityPhase::Declaration
 baseline	fsl-replay	variant	probability_certificate::document::fairness::BoundedFairProbabilityPhase::Declaration
 origin	fsl-replay	variant	probability_certificate::document::fairness::BoundedFairProbabilityPhase::Equality
@@ -73226,4 +73226,4 @@ baseline	fsl-package-base	reexport	NativeJoinLimits::budget	replaces	fsl-package
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_probabilistic_facts	replaces	fsl-eval	method	simulation::model::input::ModelCheckInput::probabilistic_facts
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x726e9b31cf1cb9c7
+# active fingerprint: 0xe1843f4354274d84

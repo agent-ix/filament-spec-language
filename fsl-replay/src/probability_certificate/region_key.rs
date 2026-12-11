@@ -23,95 +23,23 @@ use filament_exact::Cancel;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
 
-/// Where one clock lies, in base units.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ClockPlace {
-    /// The clock equals the integer; at most the cap minus one.
-    Integer(u64),
-    /// The clock lies strictly between `integer` and `integer + 1`, at most
-    /// the cap minus two below the upper end. `class` is the 1-based rank of
-    /// its fractional part among the key's distinct nonzero fractions.
-    Open {
-        /// The integer part.
-        integer: u64,
-        /// The fraction class, 1-based.
-        class: u32,
-    },
-    /// The clock is above its largest compared constant: encoded as the cap
-    /// with fraction class 0.
-    Saturated,
-}
+mod types;
+pub use types::{ClaimClock, ClockPlace, Corner, RegionClock};
 
-/// One model clock in a region key.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RegionClock {
-    /// The legacy declaring-type/field/receiver triple, or the original
-    /// authenticated `clock_place` object under the General projection.
-    pub identity: Value,
-    /// The clock's cap: its largest compared constant plus one, in base units.
-    pub cap: u64,
-    /// Where the clock lies.
-    pub place: ClockPlace,
-}
-
-/// A clock the claim adds: a list in the key type so that step 7 adds no wire
-/// change. At most one entry is encodable today.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ClaimClock {
-    /// Elapsed time since the current General plan; its cap is `bound + 1`.
-    Commit {
-        /// Least current Given delay, or zero for an all-free plan.
-        bound: u64,
-        /// The COMMIT clock's joint region place.
-        place: ClockPlace,
-    },
-    /// The never-reset deadline clock; its cap is `limit + 1`.
-    Deadline {
-        /// The closed deadline bound in base units.
-        limit: u64,
-        /// Where the clock lies.
-        place: ClockPlace,
-    },
-    /// The elapsed-time measure clock; `None` before activation. Its cap is
-    /// `window + 1`.
-    Elapsed {
-        /// The measure window in base units.
-        window: u64,
-        /// Where the clock lies, `None` before activation.
-        place: Option<ClockPlace>,
-    },
-}
-
-impl ClaimClock {
-    fn cap(self) -> Option<u64> {
-        match self {
-            Self::Commit { bound, .. } => bound.checked_add(1),
-            Self::Deadline { limit, .. } => limit.checked_add(1),
-            Self::Elapsed { window, .. } => window.checked_add(1),
-        }
-    }
-
-    fn place(self) -> Option<ClockPlace> {
-        match self {
-            Self::Commit { place, .. } => Some(place),
-            Self::Deadline { place, .. } => Some(place),
-            Self::Elapsed { place, .. } => place,
-        }
+fn claim_clock_cap(claim: ClaimClock) -> Option<u64> {
+    match claim {
+        ClaimClock::Commit { bound, .. } => bound.checked_add(1),
+        ClaimClock::Deadline { limit, .. } => limit.checked_add(1),
+        ClaimClock::Elapsed { window, .. } => window.checked_add(1),
     }
 }
 
-/// The vertex of the closure of a region a boundary-region key names.
-///
-/// The coordinates follow the clock entries in input order: the model clocks
-/// as listed in [`RegionKey::clocks`], then a deadline or COMMIT claim clock. Each is a
-/// count of `ticks_per_unit` ticks per base unit (1 once the corner is a
-/// vertex in base units); the key writes the counts as decimal strings.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Corner {
-    /// One coordinate per clock entry.
-    pub coordinates: Vec<u64>,
-    /// Ticks per base unit in which the coordinates are counted.
-    pub ticks_per_unit: u64,
+fn claim_clock_place(claim: ClaimClock) -> Option<ClockPlace> {
+    match claim {
+        ClaimClock::Commit { place, .. } => Some(place),
+        ClaimClock::Deadline { place, .. } => Some(place),
+        ClaimClock::Elapsed { place, .. } => place,
+    }
 }
 
 /// The checked semantic components of one region or boundary-region key.
@@ -227,11 +155,8 @@ fn validate_geometry(
         return Err(invalid);
     }
     for claim in claims {
-        let cap = claim.cap().ok_or(invalid)?;
-        if claim
-            .place()
-            .is_some_and(|place| !place_is_valid(place, cap))
-        {
+        let cap = claim_clock_cap(*claim).ok_or(invalid)?;
+        if claim_clock_place(*claim).is_some_and(|place| !place_is_valid(place, cap)) {
             return Err(invalid);
         }
     }
@@ -239,7 +164,7 @@ fn validate_geometry(
         clocks
             .iter()
             .map(|(_, place)| Some(*place))
-            .chain(claims.iter().map(|claim| claim.place()))
+            .chain(claims.iter().map(|claim| claim_clock_place(*claim)))
     };
     let class = |place| match place {
         Some(ClockPlace::Open { class, .. }) => Some(class),
@@ -267,7 +192,7 @@ fn validate_geometry(
             clocks
                 .iter()
                 .map(|(cap, _)| Some(*cap))
-                .chain(claims.iter().map(|claim| claim.cap())),
+                .chain(claims.iter().map(|claim| claim_clock_cap(*claim))),
         ) {
             let limit = cap
                 .and_then(|cap| cap.checked_mul(corner.ticks_per_unit))
@@ -936,8 +861,8 @@ impl Encode for RegionEvents<'_> {
                 };
                 writer.string(tag)?;
                 decimal(bound, writer)?;
-                let cap = claim.cap().ok_or_else(malformed)?;
-                match claim.place() {
+                let cap = claim_clock_cap(claim).ok_or_else(malformed)?;
+                match claim_clock_place(claim) {
                     Some(place) => {
                         let (integer, class) = place_counts(place, cap);
                         decimal(integer, writer)?;

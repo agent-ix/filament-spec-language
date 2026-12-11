@@ -9,16 +9,15 @@
 //! outcome with no terminal record. No record carries an FR-242 truth or an
 //! FR-243 basis: the record has neither.
 
-use filament_exact::ScalarLimits;
 use filament_semantic_value::catalog::{CatalogCode, Category};
-use fsl_eval::simulation::model::{ClauseOutcome, ExpansionLimits};
+use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 
 use super::{
-    ClaimForm, Decision, OnEachRead, StatisticalLimit, StatisticalMethod, StatisticalOutcome,
-    StatisticalRefusal, StatisticalStop, StatisticalUnsupported, UndecidedCause,
+    Decision, OnEachRead, StatisticalLimit, StatisticalOutcome, StatisticalRefusal,
+    StatisticalStop, StatisticalUnsupported, UndecidedCause,
 };
 use crate::model_check::limits::{meter_bound, ModelCheckLimit};
 use crate::proof_result::{
@@ -27,21 +26,13 @@ use crate::proof_result::{
 };
 use crate::{ExactProbabilityGraphError, ProbabilityDocumentError};
 
+mod vocabulary;
+pub use vocabulary::{NotStatisticalRequest, SubjectLimits};
+
 /// `runtime_invariant`/`established-invariant-broken`: the diagnostic of an
 /// internal failure (ADR-013 O-16).
 const BROKEN: CatalogCode = CatalogCode::new("runtime_invariant", "established-invariant-broken");
 const NOT_YET: CatalogCode = CatalogCode::new("unsupported_construct", "not-yet-implemented");
-
-/// The FR-120 limits of a statistical request's subject: the configured
-/// bound a `Stopped` by an expansion that names a limit takes as its value,
-/// since the stop carries only its cause and limit.
-#[derive(Clone, Copy, Debug)]
-pub struct SubjectLimits<'a> {
-    /// The per-expansion candidate bound.
-    pub expansion: ExpansionLimits,
-    /// The evaluation meter budget.
-    pub meter: &'a ScalarLimits,
-}
 
 /// One EN-4 item's terminal record (FR-192).
 #[derive(Debug)]
@@ -102,25 +93,6 @@ impl StatisticalRecord {
         let record = TerminalRecord::with_backend(request_index, backend, self.value);
         let diagnostic = self.diagnostic.or(record.diagnostic());
         record.with_diagnostic(diagnostic)
-    }
-}
-
-/// FR-192's `NotStatistical` row: the method does not decide the claim's
-/// form, so the request is a negotiation `invalid-request` with no terminal
-/// record (FSpec FR-408 Admission, FR-331).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("{method:?} does not decide a {form:?} claim")]
-pub struct NotStatisticalRequest {
-    /// The requested method.
-    pub method: StatisticalMethod,
-    /// The claim's form.
-    pub form: ClaimForm,
-}
-
-impl NotStatisticalRequest {
-    /// The negotiation diagnostic, `invalid_capability`/`not-statistical`.
-    pub const fn diagnostic(&self) -> CatalogCode {
-        CatalogCode::new("invalid_capability", "not-statistical")
     }
 }
 
@@ -494,18 +466,19 @@ fn predicate_record(outcome: &ClauseOutcome) -> Option<StatisticalRecord> {
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::{CancelCause, Integer, Rational};
+    use filament_exact::{CancelCause, Integer, Rational, ScalarLimits};
     use filament_semantic_value::catalog::InternalFault;
     use filament_semantic_value::model_transition::ModelTransition;
     use filament_semantic_value::selection::DefinitionRef;
+    use fsl_eval::simulation::model::ExpansionLimits;
     use fsl_foundation::AccountingSetting;
     use ix_trace_rs::trace;
 
     use super::*;
     use crate::outcome::{Operation, OutcomeDocument, OutcomeItem};
     use crate::statistical::{
-        Coverage, StatisticalBasis, StatisticalConfidence, StatisticalLimit, StatisticalProvenance,
-        StatisticalVerdict, TestResult, UndecidedCause,
+        ClaimForm, Coverage, StatisticalBasis, StatisticalConfidence, StatisticalLimit,
+        StatisticalMethod, StatisticalProvenance, StatisticalVerdict, TestResult, UndecidedCause,
     };
 
     #[test]
