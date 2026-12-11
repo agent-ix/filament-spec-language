@@ -120,8 +120,10 @@ fn with_target<R>(
                 };
                 return with_simulation(request, claim, Some(package), &simulation, read);
             }
-            let concrete = ModelSystem::new(request.subject.simulation())
-                .map_err(|_| ContractRefusal::Admission)?;
+            let concrete = ModelSystem::new(crate::certificate::subject::subject_simulation(
+                &request.subject,
+            ))
+            .map_err(|_| ContractRefusal::Admission)?;
             let target = ContractTarget::new(claim, package, &concrete, None)
                 .map_err(ContractRefusal::Fault)?
                 .map_err(|reason| {
@@ -215,7 +217,7 @@ fn with_simulation<R>(
     let data = simulation.data();
     let systems = crate::refinement::open_systems(
         data.refinement,
-        &request.subject.simulation(),
+        &crate::certificate::subject::subject_simulation(&request.subject),
         data.world,
         data.abstract_initial.to_vec(),
     )

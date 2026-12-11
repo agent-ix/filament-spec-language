@@ -100,7 +100,7 @@ pub(crate) fn with_systems_accounted<R: ReplayCompletion>(
         Declared::Source(package, _) => *package,
         Declared::Package(owner, _) => *owner,
     };
-    let concrete = request.subject.concrete.simulation();
+    let concrete = crate::certificate::subject::subject_simulation(&request.subject.concrete);
     super::subject::with_refinement_abstract_world(
         refinement,
         &concrete,
@@ -395,7 +395,8 @@ mod cancellation_tests {
                 &request,
                 |_| (),
                 |_, _| {
-                    let mut simulation = request.subject.concrete.simulation();
+                    let mut simulation =
+                        crate::certificate::subject::subject_simulation(&request.subject.concrete);
                     simulation.observation.document_bytes = 0;
                     let failure = match fsl_eval::simulation::model::ModelSystem::new_with_cancel(
                         simulation, &cancel,

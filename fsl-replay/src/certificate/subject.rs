@@ -35,49 +35,45 @@ pub use vocabulary::{
 use crate::model_check::identity::{node_occurrence, ClauseRootRefusal};
 use crate::model_check::item::{CheckItem, InvariantClause, ItemRefusal, ModelCheckItem};
 
-impl<'p> SubjectPackage<'p> {
-    /// The checker's own model input: every table and the evaluator read
-    /// from this one package.
-    pub(crate) fn input(&self) -> ModelCheckInput<'p> {
-        match *self {
-            Self::Source { package, read } => {
-                let mut input = ModelCheckInput::source(package);
-                input.source_read = read;
-                input
-            }
-            Self::Package(owner) => owner.input(),
+/// The checker's own model input: every table and the evaluator read
+/// from this one package.
+pub(crate) fn subject_input<'p>(package: &SubjectPackage<'p>) -> ModelCheckInput<'p> {
+    match *package {
+        SubjectPackage::Source { package, read } => {
+            let mut input = ModelCheckInput::source(package);
+            input.source_read = read;
+            input
         }
+        SubjectPackage::Package(owner) => owner.input(),
     }
 }
 
-impl<'a> CheckedSubject<'a> {
-    /// FR-120's simulation request over the checker's own model input.
-    #[implements("FR-1051-AC-4", "FR-531-AC-69")]
-    pub(crate) fn simulation(&self) -> ModelSimulationRequest<'a> {
-        let mut input = self.package.input();
-        if let Some((budget, identity)) = &self.reference_budget {
-            input = input.with_reference_budget(std::sync::Arc::clone(budget), *identity);
-        }
-        ModelSimulationRequest {
-            input,
-            packages: self.binding.packages,
-            normalization: self.limits.normalization,
-            snapshots: self.binding.snapshots,
-            initial: self.binding.initial.clone(),
-            universes: self.binding.universes.clone(),
-            observation: self.limits.observation,
-            expansion: self.limits.expansion,
-            meter: self.limits.meter,
-            emit: self.limits.emit,
-        }
+/// FR-120's simulation request over the checker's own model input.
+#[implements("FR-1051-AC-4", "FR-531-AC-69")]
+pub(crate) fn subject_simulation<'a>(subject: &CheckedSubject<'a>) -> ModelSimulationRequest<'a> {
+    let mut input = subject_input(&subject.package);
+    if let Some((budget, identity)) = &subject.reference_budget {
+        input = input.with_reference_budget(std::sync::Arc::clone(budget), *identity);
     }
+    ModelSimulationRequest {
+        input,
+        packages: subject.binding.packages,
+        normalization: subject.limits.normalization,
+        snapshots: subject.binding.snapshots,
+        initial: subject.binding.initial.clone(),
+        universes: subject.binding.universes.clone(),
+        observation: subject.limits.observation,
+        expansion: subject.limits.expansion,
+        meter: subject.limits.meter,
+        emit: subject.limits.emit,
+    }
+}
 
-    /// FR-125's model subject over the checker's own model input.
-    pub(crate) fn model_subject(&self) -> ModelSubject<'a> {
-        ModelSubject {
-            simulation: self.simulation(),
-            proof_bounds: self.proof_bounds.clone(),
-        }
+/// FR-125's model subject over the checker's own model input.
+pub(crate) fn subject_model<'a>(subject: &CheckedSubject<'a>) -> ModelSubject<'a> {
+    ModelSubject {
+        simulation: subject_simulation(subject),
+        proof_bounds: subject.proof_bounds.clone(),
     }
 }
 
@@ -85,7 +81,7 @@ impl<'a> CheckedSubject<'a> {
 #[implements("FR-1051-AC-4", "FR-338-AC-1")]
 pub(crate) fn protocol_subject<'a>(subject: &ProtocolCheckSubject<'a>) -> ProtocolSubject<'a> {
     ProtocolSubject {
-        model: subject.model.model_subject(),
+        model: subject_model(&subject.model),
         protocol: subject.protocol.clone(),
         over: subject.over.clone(),
         roles: subject.roles.clone(),
@@ -374,11 +370,10 @@ mod tests {
     fn the_source_input_is_the_named_package_s_own() {
         let a = package();
         let b = package();
-        let input = SubjectPackage::Source {
+        let input = subject_input(&SubjectPackage::Source {
             package: &a,
             read: None,
-        }
-        .input();
+        });
         assert!(same(input.evaluator, &a));
         assert!(!same(input.evaluator, &b));
         assert!(input.source.is_some_and(|source| std::ptr::eq(source, &a)));
@@ -437,11 +432,10 @@ mod tests {
     #[test]
     fn the_invariant_is_named_from_the_checker_s_own_entry() {
         let a = package();
-        let mut input = SubjectPackage::Source {
+        let mut input = subject_input(&SubjectPackage::Source {
             package: &a,
             read: None,
-        }
-        .input();
+        });
         input.state_clauses = vec![
             entry("A", "nA", true),
             entry("B", "nB", true),

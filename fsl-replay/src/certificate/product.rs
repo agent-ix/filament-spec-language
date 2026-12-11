@@ -117,7 +117,7 @@ impl<'a> ProductClosureRequest<'a> {
         self.subject
             .subjects
             .iter()
-            .map(CheckedSubject::model_subject)
+            .map(crate::certificate::subject::subject_model)
             .collect()
     }
 
@@ -143,7 +143,9 @@ impl<'a> ProductClosureRequest<'a> {
             .ok_or(ProductClosureRefusal::Input("hyper-subject"))?;
         read(&HyperOriginals {
             clause: &clause,
-            evaluator: first.simulation().input.evaluator,
+            evaluator: crate::certificate::subject::subject_simulation(first)
+                .input
+                .evaluator,
             subjects: &subjects,
             meter: self.meter,
         })
@@ -177,7 +179,9 @@ pub fn check_model_relation_closure(
         .first()
         .ok_or(ProductClosureRefusal::Input("relation-subject"))?;
     let originals = RelationOriginals {
-        evaluator: first.simulation().input.evaluator,
+        evaluator: crate::certificate::subject::subject_simulation(first)
+            .input
+            .evaluator,
         subjects: &subjects,
         meter: request.meter,
     };

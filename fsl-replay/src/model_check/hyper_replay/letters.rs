@@ -28,7 +28,7 @@ use fsl_eval::temporal::AtomReading;
 use fsl_semantics::model::key::PopulationKey;
 use ix_trace_rs::implements;
 
-use crate::certificate::subject::SubjectPackage;
+use crate::certificate::subject::{subject_input, SubjectPackage};
 use crate::model_check::finite_hyper_replay::checked_body;
 
 /// Why the atoms of a clause cannot be read over its systems.
@@ -513,7 +513,7 @@ mod tests {
             read: None,
         };
         let cancel = Cancel::new();
-        let evaluator = package.input().evaluator;
+        let evaluator = subject_input(&package).evaluator;
         let letters =
             ReplayLetters::new(&package, evaluator, clause, vec![&first, &second], &cancel)
                 .expect("the letters admit");
@@ -555,7 +555,7 @@ mod tests {
         let cancel = Cancel::new();
         let letters = ReplayLetters::new(
             &package,
-            package.input().evaluator,
+            subject_input(&package).evaluator,
             clause,
             vec![&only, &only],
             &cancel,
@@ -591,7 +591,7 @@ mod tests {
         let cancel = Cancel::new();
         let letters = ReplayLetters::new(
             &package,
-            package.input().evaluator,
+            subject_input(&package).evaluator,
             clause,
             vec![&own, &own],
             &cancel,
@@ -624,7 +624,7 @@ mod tests {
         let cancel = Cancel::new();
         let letters = ReplayLetters::new(
             &package,
-            package.input().evaluator,
+            subject_input(&package).evaluator,
             clause,
             vec![&only, &only],
             &cancel,
@@ -664,7 +664,7 @@ mod tests {
             read: None,
         };
         let cancel = Cancel::new();
-        let evaluator = package.input().evaluator;
+        let evaluator = subject_input(&package).evaluator;
         let refusal = ReplayLetters::new(
             &package,
             evaluator,

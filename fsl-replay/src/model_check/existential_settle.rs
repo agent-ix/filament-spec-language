@@ -107,8 +107,7 @@ impl ExistentialRequest<'_, '_> {
     }
 
     fn evaluator(&self) -> &dyn ModelEvaluator {
-        self.original.subject.subjects[0]
-            .simulation()
+        crate::certificate::subject::subject_simulation(&self.original.subject.subjects[0])
             .input
             .evaluator
     }
