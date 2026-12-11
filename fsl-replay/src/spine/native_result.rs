@@ -45,8 +45,9 @@ mod protocol;
 pub use protocol::ProtocolAnalysisRecord;
 mod protocol_entry;
 pub use protocol_entry::{
-    ProtocolAnalysisKind, ProtocolIncompleteCause, ProtocolInconclusiveCause, ProtocolProofBasis,
-    ProtocolRecordError, ProtocolSettlementEntry, UnsupportedDiagnostic,
+    ProtocolAnalysisKind, ProtocolAnalysisSettlement, ProtocolIncompleteCause,
+    ProtocolInconclusiveCause, ProtocolProofBasis, ProtocolRecordError, ProtocolSettlementEntry,
+    UnsupportedDiagnostic,
 };
 mod temporal;
 pub(crate) use crate::shared_wire::model_step::ModelStepRead;

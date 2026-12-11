@@ -22,46 +22,29 @@ use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{ArithmeticOp, CheckedFunctionRef, CompareOp, HybridTerm, LogicOp};
 use ix_trace_rs::implements;
 
+use super::counterexample::TermLocus;
 use super::{HybridReplayMeter, HybridReplayRefusal};
 
-/// Where, inside one expression of the model or claim, an evaluation is:
-/// the path of child positions from the expression's root `HybridTerm`
-/// (`Negate`, `Not`: 0; `Arithmetic`, `Compare`, `Logic`: 0 and 1;
-/// `Conditional`: 0 to 2; `Call`: the argument's position), and, inside a
-/// called function's checked body, each called function and the node's
-/// index in its body, outermost first.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct TermLocus {
-    /// The path from the expression's root to the outermost `Call`, or to
-    /// the node itself when it is outside every call.
-    pub term: Vec<usize>,
-    /// Each called function entered and the node's index in its checked
-    /// body, outermost first.
-    pub body: Vec<(CheckedFunctionRef, usize)>,
+fn child_locus(locus: &TermLocus, position: usize) -> TermLocus {
+    let mut child = locus.clone();
+    if child.body.is_empty() {
+        child.term.push(position);
+    }
+    child
 }
 
-impl TermLocus {
-    fn child(&self, position: usize) -> Self {
-        let mut child = self.clone();
-        if child.body.is_empty() {
-            child.term.push(position);
-        }
-        child
-    }
+fn in_body_locus(locus: &TermLocus, function: CheckedFunctionRef, node: usize) -> TermLocus {
+    let mut inner = locus.clone();
+    inner.body.push((function, node));
+    inner
+}
 
-    fn in_body(&self, function: CheckedFunctionRef, node: usize) -> Self {
-        let mut inner = self.clone();
-        inner.body.push((function, node));
-        inner
+fn node_locus(locus: &TermLocus, node: usize) -> TermLocus {
+    let mut at = locus.clone();
+    if let Some(last) = at.body.last_mut() {
+        last.1 = node;
     }
-
-    fn at_node(&self, node: usize) -> Self {
-        let mut at = self.clone();
-        if let Some(last) = at.body.last_mut() {
-            last.1 = node;
-        }
-        at
-    }
+    at
 }
 
 /// The value range of a numeric type, either end absent when unbounded.
@@ -871,7 +854,7 @@ impl<'g> Expander<'g> {
                             }));
                             pending.push(Task::Term {
                                 term: child,
-                                locus: locus.child(0),
+                                locus: child_locus(&locus, 0),
                             });
                         }
                         HybridTerm::Arithmetic(op, left, right) => {
@@ -881,7 +864,7 @@ impl<'g> Expander<'g> {
                             {
                                 pending.push(Task::Term {
                                     term: child,
-                                    locus: locus.child(position),
+                                    locus: child_locus(&locus, position),
                                 });
                             }
                         }
@@ -892,7 +875,7 @@ impl<'g> Expander<'g> {
                             {
                                 pending.push(Task::Term {
                                     term: child,
-                                    locus: locus.child(position),
+                                    locus: child_locus(&locus, position),
                                 });
                             }
                         }
@@ -903,7 +886,7 @@ impl<'g> Expander<'g> {
                             {
                                 pending.push(Task::Term {
                                     term: child,
-                                    locus: locus.child(position),
+                                    locus: child_locus(&locus, position),
                                 });
                             }
                         }
@@ -916,7 +899,7 @@ impl<'g> Expander<'g> {
                             {
                                 pending.push(Task::Term {
                                     term: child,
-                                    locus: locus.child(position),
+                                    locus: child_locus(&locus, position),
                                 });
                             }
                         }
@@ -929,7 +912,7 @@ impl<'g> Expander<'g> {
                             for (position, argument) in arguments.iter().enumerate().rev() {
                                 pending.push(Task::Term {
                                     term: argument,
-                                    locus: locus.child(position),
+                                    locus: child_locus(&locus, position),
                                 });
                             }
                         }
@@ -942,7 +925,7 @@ impl<'g> Expander<'g> {
                     locus,
                 } => {
                     Self::charge(meter)?;
-                    let locus = locus.at_node(node.id().index());
+                    let locus = node_locus(&locus, node.id().index());
                     let unsupported = ExpansionGap::UnsupportedBodyForm {
                         function,
                         node: node.id().index(),
@@ -1238,7 +1221,7 @@ impl<'g> Expander<'g> {
             function,
             node: state.body(),
             frame,
-            locus: locus.in_body(function, state.body().id().index()),
+            locus: in_body_locus(&locus, function, state.body().id().index()),
         });
         Ok(())
     }
@@ -1317,7 +1300,7 @@ impl<'g> Expander<'g> {
                 function,
                 node: state.body(),
                 frame: 0,
-                locus: locus.in_body(function, state.body().id().index()),
+                locus: in_body_locus(&locus, function, state.body().id().index()),
             },
             meter,
             vec![Frame { slots }],

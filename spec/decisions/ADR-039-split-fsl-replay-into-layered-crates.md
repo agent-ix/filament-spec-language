@@ -20,6 +20,12 @@ crate, settled cut 2, criterion 3 and the extraction plan. Amended 2026-12-10
 Amended 2026-12-10 (QSL-4421): the rows for the certificate data that base
 modules read.
 
+The timed forward-closure checker and its embedded tests live in
+`certificate::timed_explore` at rank 2. Its timed model inputs remain rank 0;
+`timed` retains only shared timed-model helpers. Existing callers import the
+checker from its certificate owner. FR-1051 continues to classify the checker
+file as checker code.
+
 ## Context
 
 `fsl-replay` holds 59 top-level modules and about 442,000 lines. One cycle of
@@ -40,9 +46,9 @@ first:
 
 | Rank | Crate | Holds |
 | --- | --- | --- |
-| 0 | `fsl-replay-base` | The envelopes: result, witness, proof-result, request-independent limits and identity types, wire shapes, canonical atoms; `target::FrameOperation` is owned here and re-exported by `witness` |
+| 0 | `fsl-replay-base` | The envelopes: result, witness, proof-result, request-independent limits and identity types, wire shapes, canonical atoms; `target::FrameOperation` is owned here and re-exported by `witness`; the hybrid counterexample, its codec and the exact real numbers it holds (`hybrid_replay::{counterexample, locus, poly, real, trace}`) |
 | 1 | `fsl-replay-spine` | Compile and request admission, the spine stages, call sites, object environments and object-reference witness construction |
-| 2 | `fsl-replay-certificate-check` | The independent certificate checkers: `certificate`, `hybrid`, `hybrid_replay`, `probability_certificate*` |
+| 2 | `fsl-replay-certificate-check` | The independent certificate checkers: `certificate`, `hybrid`, `hybrid_replay` except its base modules, `probability_certificate*` |
 | 3 | `fsl-replay-engine` | The producers: `execute`, `model_check`, `refinement`, `composite`, `statistical`, `protocol_analysis`, `scalar` and the other analyses; the compile entries (`compile_entry`), which return the recompile's `ReplayRefusal` |
 | 4 | `fsl-replay-clause`, `fsl-replay-settle` | The clause runner, including frame and state-clause replay callers and state-clause outcome derivation; settlement of results, including the same-run plugin replay context (`call_replay_context`). Equal rank, no reference between them (see the extraction plan) |
 | 5 | `fsl-replay-outcome` | The outcome document reader and writer, which assembles documents from spine, engine, clause and settlement values |
@@ -56,12 +62,30 @@ submodules of a result type (`proof_result::plugin*`, `witness::derivation`,
 `result::wire`, `outcome::accounting`) belong to settle and are mapped by path
 in `replay-split.toml`. The plugin member reader `proof_result::plugin_read`
 belongs to the certificate rank instead (QSL-4425): the hybrid provider reads
-its entries with it, and it reads a hybrid trace into checker types. A behaviour submodule goes up whole only for types it
+its entries with it, and it names checker types of `hybrid`. A behaviour submodule goes up whole only for types it
 defines. An inherent method on a lower-crate type either moves down with its
 type, when it needs only lower items, or becomes a free function or an
 extension trait in the higher crate. Decision tables (settlement, soundness,
-coverage) stay in the crate that owns the decision. Only wire codecs and
-invariant-guarding constructors move down with a data type.
+coverage) stay in the crate that owns the decision. Only wire codecs,
+invariant-guarding constructors and a number type's own arithmetic move down
+with a data type. That arithmetic is what defines the type's equality and
+order and the rest of its number library, including sign determination and
+root isolation, even where a higher crate is the only caller.
+
+The hybrid counterexample vocabulary and its codec
+(`hybrid_replay::{counterexample, locus, trace}`) are base-owned, with the
+trace admission that the reader runs. A counterexample holds exact real
+numbers whose equality is algebraic (a common factor and root refinement), so
+the exact real-number library (`hybrid_replay::{real, poly}`) is base-owned
+arithmetic too, including the sign determination and root isolation that the
+exact replay calls. All five files stay under `hybrid_replay/**` and stay
+FR-1051 checker-class code. No verdict, settlement or replay decision moves
+down; rational functions (`hybrid_replay::rat_func`) stay in the certificate
+rank.
+
+`result::identity_admission` is base codec support alongside `CauseCodecError`:
+it owns the request-funded canonical identity reads and comparisons used by
+result producers. `result::wire` remains in settle.
 
 The clause-specific replay callers in `execute/frame.rs` and
 `execute/state_clause.rs`, together with `prepare_state_clause` and the
@@ -217,6 +241,7 @@ its body.
 | `TerminalRecord::proved_by_smt_proof`, `from_smt_settlement` | `SmtProofSettlement` | Settle, with the cross-check table |
 | `TerminalRecord::{with_cross_check, settle_beside, settled_beside_handed_cross_check}` | the FR-290 table | Settle, as an extension trait that the facade re-exports. The accessors and the data types stay in base |
 | `TerminalRecord::of_protocol_analysis` | `ProtocolAnalysisSettlement` | Stays in base and takes the settlement's `TerminalValue`; it reads no other member of the settlement |
+| `ProtocolAnalysisSettlement::of` | `ProtocolAnalysisResult` | Stays written in `protocol_analysis::settle`; at extraction a free function or extension trait in the engine crate. The tests in `spine::native_result::protocol::tests` that call it, and that use `crate::protocol_analysis::*`, move up or change |
 | `TerminalRecord::of_model_settlement` | `TemporalCounterexample` | Free function in the crate that owns the argument |
 | `TerminalRecord::from_plugin_counterexample` | `ReplayRefusal` | Free function in settle |
 | `TerminalRecord::from_hybrid_plugin_proof`, `SolverMethod::is_sound_for`, `SolverCoverage::covers` | hybrid decisions | Certificate crate; only the data moves down |
@@ -226,18 +251,30 @@ its body.
 | `InconclusiveCause::ScalarAgrees` | `ScalarAgreement`, whose claim and outcome are scalar replay types | `ScalarAgreement` is base and holds the claim and outcome behind a base crate trait that the scalar replay implements, so the cause still names both (FR-357-AC-10). `claim` and `outcome` are written in the scalar module and return `Option`. At extraction they become an extension trait, `ScalarAgreement::new` becomes a free function, and the base trait, `ScalarAgreement::retaining` and `ScalarAgreement::agreed` are widened to the engine crate (criterion 3). The public-surface inventory drops the `ScalarAgreement::claim` and `ScalarAgreement::outcome` re-export rows because the scanner names an inherent method by the module of its impl block; the surface did not shrink, and the two method rows remain. Rejected: moving the claim types down (more than 20 field types, criterion 2); a digest or rendered summary (loses the claim identity FR-357 requires); a second payload type beside the engine's (adds public items); an encoded claim (a new encoding and new work charges) |
 | `MatchWitnessCheck` variant `Refused` | `ReplayRefusal` | No base item names `MatchWitnessCheck`, so it moves whole to `model_check::hyper_replay`, which returns it |
 | `TerminalRecord::{proved_by_exact_certificate, proved_by_value_bounds, proved_by_partial_value_bounds}`, `ProofBasis::{from_exact_probability, from_probability_bounds, from_partial_probability_bounds}` | `ExactProbabilityCertificateCheck` | Settle, written in `proof_result::settlement` |
-| `TerminalRecord::{refuted_by_assignment, refuted_by_contract, refuted_by_finite_hyper, refuted_by_probability_witness, refuted_by_timed_chain}` | a reproduced refutation token, which is not widened (criterion 3) | Settle, written in `proof_result::settlement` |
+| `TerminalRecord::{refuted_by_contract, refuted_by_finite_hyper, refuted_by_probability_witness, refuted_by_timed_chain}` | a reproduced refutation token, which is not widened (criterion 3) | Settle, written in `proof_result::settlement` |
+| `TerminalRecord::refuted_by_assignment` | a `ReproducedViolation` token, which is not widened (criterion 3) | Settle, written in `settle::value_check` |
 | `TerminalRecord::{of_hyper, of_hybrid}`, `HyperTerminalRetentionError` | `HyperRecord`, `HybridCounterexample` | Settle, written in `proof_result::settlement`. At extraction the methods of these three rows become extension traits that the facade re-exports, and the record constructor and members they use are widened to settle. The tests below that rank that call these methods (`of_hybrid` in the tests of `proof_result::retention`, `of_hyper` and `HyperTerminalRetentionError` in `proof_result::hyper_retention_tests`, `proved_by_exact_certificate` in `probability_certificate_tests`) move up with them or change |
-| `HybridTrace` and its state, jump and interval types; the FR-148 assumption evidence (`ProtocolAssumptionWitness` and its field types) | data of a solver outcome and of an `inconclusive` cause | Base (`proof_result::{hybrid_trace, assumption_witness}`). The trace reader, writer and admission stay written in `hybrid_replay::trace`; at extraction they become extension traits or free functions in the certificate crate |
+| `HybridTrace` and its state, jump and interval types; the FR-148 assumption evidence (`ProtocolAssumptionWitness` and its field types) | data of a solver outcome and of an `inconclusive` cause | Base (`proof_result::{hybrid_trace, assumption_witness}`). The trace reader, writer and admission stay written in `hybrid_replay::trace`, which is base, so they stay inherent |
 | `RecordedWarning`, `RecordedWarningView` | `StrongFairnessHint`, whose codec reads the spine's `FairnessRead` | Move down after `FairnessRead` does, which takes its read types with it, among them `DeclarationKeyWire` of the native result wire and the `Drop` and `Debug` of `EffectiveIdRead` |
+| `SeparatingWitnessRecord::recording_wire_funded` | the native protocol prefix scope of `model_check::replay` | Stays written in `model_check::replay::native_wire`; at extraction an extension trait in the certificate crate that the facade re-exports |
 | `PluginReplayContext`, `PluginReplayInvocation`, `PluginReplayRefusal` | built from checked units and an `execute` obligation | Stay in settle. `call_replay_context`, their one lower caller, is settle too, and `PackageId`, which `request` reads, is in `identity` (base). The base-ranked tests in `proof_result::plugin_tests` that build them move up with them |
 | `ProtocolAnalysisKey` with its bounds, premises, drafts and read refusals; `ProtocolAnalysisEvidence` with the projection counterexample; `ProtocolReplayResult` | data of a proof result, a witness envelope and a replay result | Base (`proof_result::{protocol_key, protocol_evidence}`). `ProtocolPremises::from_view` and `ProjectionCounterexample::to_wire` stay written in the engine rank; at extraction they become free functions or extension traits there, and the engine crate that calls `from_view` names that rank's form |
 | `CertificateRule` and the hybrid `Rule` | an `inconclusive` cause | Base (`proof_result::certificate_rule`). The decision tables `CertificateRule::listed_at` and `Rule::is_proof_rule`, which it calls, stay written in `certificate` and `hybrid_replay::certificate`. The base readers call `listed_at`, so the `CertificateLocus` move has to settle how they reach it |
 
-`CompileRefusal` and `CallRefusal` move down as classified, so the
-`OutcomeDiagnostic` constructors that take them stay inherent in base.
-`ReplayResult::to_function_json` and `HyperProductIdentity::of` become free
-functions in the higher crate.
+`CompileRefusal` moves down as classified, so the `OutcomeDiagnostic`
+constructors that take it stay inherent in base.
+`ReplayResult::to_function_json` becomes a free function in the higher crate.
+
+**Diagnostic and identity data that base modules read.**
+
+| Item | Verdict |
+| --- | --- |
+| `CallRefusal`, `CallLocus`, `CallIncomplete` | Base (`outcome::call_record`); the spine re-exports them. `OutcomeDiagnostic::from_call_refusal` and `From<&CallIncomplete> for ResultLimit` stay in base |
+| `kernel_undefined_reason` | Base (`outcome::label`). At extraction it is widened to the spine and the engine that call it (criterion 3) |
+| `is_effective_form` | Base (`identity`), with the one reader of an effective id's owner chain. That reader returns a base `FormDefect`, which `spine::identity_form` turns into its read stop. At extraction the reader, the member check and the defect types are widened to the spine (criterion 3) |
+| `HyperProductIdentity` | Base (`model_check::hyper_smt_outcome`), with its accessors, `of`, the checks `of` runs and `HyperQueryRequest`. No field or constructor is widened, so only `of` and `encode_hyper_query`, which calls it, make one (FR-315-AC-14) |
+| `CompileRefusal`, `CallSiteRefusal` | Open. `OutcomeDiagnostic::from_compile_refusal` and `from_call_site_refusal` are public methods of a base type that other packages call. Writing them in the spine does not survive extraction: it needs a trait that callers import (criterion 4) or public members of `OutcomeDiagnostic` (criterion 3). The cut is the move down, as classified, of both refusals with the field types and message writers they carry |
+| `TemporalValuation` | Open until extraction. It holds `BehaviourValuations`, a certificate-rank type, so it cannot move down, and a re-export of the public `canonical_atom::source_labels` inside this crate is itself an upward reference. At extraction `source_labels` and `CanonicalRows::from_valuation` move to the clause crate, the facade re-exports `source_labels` at its `canonical_atom` path, and the printer entry points they use are widened to the clause crate (criterion 3) |
 
 **Certificate data that base modules read.**
 
@@ -249,6 +286,24 @@ functions in the higher crate.
 | `TaskProductShapeRefusal` | `reference_codec::output` | Moved to `task_transition` (base) with `TaskProductShapeReason`. `rejection` returns a checker type, so it stays written in `certificate::task_product::wire` and becomes an extension trait in the certificate crate |
 | `ZoneCertificate`, `CertEdge`, `CertNode` | `model_check::state_graph`, `reference_codec::output` | Inverted (criterion 2): `GraphEvidenceEnvelope` holds the certificate behind the base trait `RetainedZoneCertificate`, which `certificate::zone_certificate::retention` implements, and takes the retained size from it, so `CertNode` and `CertEdge` are no longer named below the checker. `with_zone_certificate`, `zone_certificate` and `ReferenceScope::retain_zone_certificate` are written in that module. Producer code calls two of them as method calls, which the trusted-base scan does not see, so they are recorded as codec functions: `GraphEvidenceEnvelope::with_zone_certificate` as C-2, it stores the certificate its caller built and derives no member value; `ReferenceScope::retain_zone_certificate` as C-1, it writes the typed certificate to its wire value through `ZoneCertificate::to_wire_with_references` and keeps that value. The writer places the stored members (the stored LU bounds once for each distinct node state and clock, the clock names as the supplied source spells them, `automaton` as 0, the only admitted value), refuses the forms it cannot write, and judges no claim. At extraction the three methods become extension traits that the facade re-exports, and the base trait and the envelope's two slot methods become `pub`. `request` asks whether the slot is filled and `model_check::graph_replay` asks whether it gives back a zone certificate; with one implementor the answers are equal. Rust cannot seal a trait that another crate implements, so the extraction change makes `graph_replay` refuse an envelope whose slot is filled with anything else, and the two reads then differ only on a refused request |
 | `ProbabilityProductKey` | `product_action`, `proof_result` | Moved to `product_action` (base) with `from_canonical_bytes` and `as_bytes`; the trusted-base codec record names that path. The other methods call checker codecs, so they stay written in `probability_certificate` and become an extension trait in the certificate crate that the facade re-exports |
+
+**Hybrid evidence below the checker.** The certificate rank names these
+crate-private items of the base modules of `hybrid_replay`. Each is widened at
+extraction (criterion 3); until then no visibility changes and no `widened`
+row exists, because a row names a `#[doc(hidden)] pub` item of a split crate.
+
+| Module | Items widened to the certificate crate |
+| --- | --- |
+| `hybrid_replay::counterexample` | `HybridCounterexampleKind::from_wire` (called by `proof_result::plugin_read`) |
+| `hybrid_replay::trace` | `HybridTrace::{tolerance, from_wire_at}`, `state_pointer`, `jump_pointer`, `before_pointer`, `loop_pointer`, `zero`. The pointer functions stay here because `admit` calls them |
+| `hybrid_replay::real` | `ExactReal::{between, shifted, sign_of, sign_with, size}` |
+| `hybrid_replay::poly` | `midpoint`, `sign`, `one`, `square_of_words`, `Poly` and `Poly::{add, as_constant, coefficients, constant, degree, derivative, eval, exact_div, gcd, gcd_work, horner_work, integral, is_zero, lead, mul, neg, new, real_roots_by, rem, roots_between_by, roots_in, roots_in_by, scale, shifted, sign_at, size, square_free, sturm, sub, words, zero}`. `roots_in` is named by certificate-rank tests only |
+
+The `deep_tests` modules of `hybrid_replay::{real, poly, locus}` import the
+stack helpers of `hybrid_replay::deep` (`on_stack`, `on_small_stack`, `DEPTH`,
+`TIGHT_STACK`), which is a certificate-rank test module. They test private
+functions of their files, so at extraction those helpers move to base with
+them.
 
 **Clause run report readers below clause rank.** `native_result` and
 `refinement` are spine modules whose public entries take a `ClauseRunReport`.

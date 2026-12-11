@@ -15,7 +15,9 @@
 # submodules of the result types (`proof_result::plugin*`, `witness::derivation`,
 # `result::wire`, `outcome::accounting`) are owned by settle, except the plugin
 # member reader `proof_result::plugin_read`, which the hybrid provider calls and
-# the certificate checker owns; `request` by the
+# the certificate checker owns; the hybrid counterexample modules
+# `hybrid_replay::{counterexample, locus, poly, real, trace}`, which result and
+# witness types hold, are owned by the envelopes; `request` by the
 # spine; the spine protocol modules by the engine. The result-side module
 # `refinement_query`, which only lib.rs re-exports, is owned by the engine.
 
@@ -27,10 +29,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 23
+upward = 12
 sideways = 0
-scc_modules = 32
-items_upward = 139
+scc_modules = 29
+items_upward = 127
 items_sideways = 0
 
 [[crates]]
@@ -40,7 +42,8 @@ rank = 0
 # FrameOperation is target-owned; witness re-exports its existing public path.
 paths = [
     "axes", "bounds", "canonical_atom", "fault", "heavy_test", "id_text", "identity",
-    "limits", "proof_result", "reference_budget", "result", "written_operation",
+    "limits", "proof_result", "reference_budget", "result", "result::identity_admission",
+    "written_operation",
     "shared_wire", "solver_status", "supplied_limits", "target", "test_clock_reference",
     "witness", "witness_entry_name",
     "exact_probabilistic", "plan_certificate_transport", "product_action", "reference_codec",
@@ -51,10 +54,12 @@ paths = [
     "model_check::hyper_smt_outcome", "model_check::identity", "model_check::item",
     "model_check::limits", "model_check::outcome", "model_check::state_graph",
     "model_check::subject_identity", "statistical::claim", "statistical::verdict",
-    "outcome::counterexample", "outcome::diagnostic", "outcome::front_end_values",
+    "outcome::call_record", "outcome::counterexample", "outcome::diagnostic", "outcome::front_end_values",
     "outcome::hint", "outcome::label", "outcome::locus", "outcome::recording_header",
     "outcome::schema", "outcome::spine_stage", "outcome::statistical_wire",
     "outcome::unspelled", "outcome::wire_values",
+    "outcome::accounting", "outcome::attempt_outcome", "outcome::engine",
+    "outcome::recording_vocabulary",
     # The `outcome` re-exports of those modules: a `Type::member` path written
     # through the re-export is matched by name.
     "outcome::CounterexampleWireError", "outcome::ItemLabel", "outcome::OutcomeDiagnostic",
@@ -62,6 +67,14 @@ paths = [
     "outcome::StateGraphInstance", "outcome::Stop", "outcome::TaskTransitionWire",
     "outcome::TemporalCounterexampleReadRefusal", "outcome::UnspelledMember",
     "outcome::WireLocus", "outcome::statistical_verdict_wire",
+    "outcome::ConformanceAttemptOutcomeOutput", "outcome::ConformanceClosureOutput",
+    "outcome::ConformanceInstanceRecoveryOutput", "outcome::ConformanceObligationOutput",
+    "outcome::ConformanceRecordingIdentity", "outcome::ConformanceRecoveryOutcome",
+    "outcome::OutcomeReadError", "outcome::RecordingResultCause",
+    # The hybrid counterexample vocabulary, its codec and the exact real
+    # numbers it holds. The rest of `hybrid_replay` is the certificate rank.
+    "hybrid_replay::counterexample", "hybrid_replay::locus", "hybrid_replay::poly",
+    "hybrid_replay::real", "hybrid_replay::trace",
 ]
 
 [[crates]]
@@ -85,7 +98,6 @@ paths = [
     "model_check", "monitor_plan", "protocol_analysis",
     "scalar", "scalar_smt", "statistical", "value_check",
     "spine::protocol_premises", "spine::protocol_proof", "spine::protocol_structure",
-    "spine::native_result::protocol",
 ]
 
 [[crates]]
@@ -95,7 +107,7 @@ rank = 2
 paths = [
     "certificate", "hybrid", "hybrid_replay", "probability_certificate",
     "probability_certificate_wire", "probability_certificate_tests", "smt",
-    "timed::explore", "proof_result::plugin_read",
+    "certificate::timed_explore", "proof_result::plugin_read",
     "refinement", "contract_check", "not_digitisable",
     "execute::recompile", "execute::refusal",
     "model_check::finite_hyper_replay", "model_check::graph_evidence_read",
@@ -120,9 +132,9 @@ paths = [
     "model_check::existential_settle", "model_check::graph_settle",
     "model_check::hyper_settle", "model_check::refinement_settle", "model_check::settle",
     "model_check::step_safety", "model_check::step_settle",
-    "outcome::accounting", "outcome::engine", "proof_result::cross_check", "proof_result::plugin",
+    "proof_result::cross_check", "proof_result::plugin",
     "proof_result::plugin_replay", "proof_result::settlement", "call_replay_context",
-    "result::wire", "settle",
+    "outcome::recording_accounting", "result::wire", "settle", "settle::value_check",
 ]
 
 [[crates]]

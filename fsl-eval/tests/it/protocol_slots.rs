@@ -1636,7 +1636,7 @@ fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
     let snapshots = [(selected.clone(), serde_json::to_vec(&snapshot).unwrap())]
         .into_iter()
         .collect();
-    let observation = package.evaluation_view().admit_protocol_observation(
+    let observation = fsl_package::evaluation_view::evaluation_view(&package).admit_protocol_observation(
         &package.checked().model_selections()[0],
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),

@@ -48,8 +48,7 @@ mod production_capture_lane_tests {
         )
         .expect("strict package read");
         let mut budget = limits.native_join_limits().budget();
-        let supply = read
-            .source_supply(&mut budget)
+        let supply = fsl_package::source_supply(&read, &mut budget)
             .expect("original source witnesses");
         let bare = supply.bare(&read, &mut budget).expect("witnesses join");
         let owner =

@@ -11,7 +11,8 @@ use fsl_semantics::check::{
 };
 use std::ops::ControlFlow;
 
-use super::expand::{Exp, Expander, TermLocus};
+use super::counterexample::TermLocus;
+use super::expand::{Exp, Expander};
 use super::{ExpressionSite, HybridReplayMeter, HybridReplayRefusal};
 use crate::hybrid::UnsupportedConstruct;
 

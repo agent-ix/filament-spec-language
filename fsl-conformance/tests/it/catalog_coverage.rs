@@ -787,9 +787,7 @@ fn try_compile_supplied_inspecting(
     .map_err(|error| Refusal::new("check", error))?
     .into_value();
     let emit_limits = || EmitLimits::new(16_777_216);
-    let mut source_operation = checked
-        .package()
-        .original_source_operation()
+    let mut source_operation = fsl_package::original_source_operation(checked.package())
         .map_err(|error| Refusal::new("admit", error))?;
     let emission = if supplies.clocks.is_empty() {
         source_operation.emit(&fsl_package::EmitRequest::new(emit_limits()))

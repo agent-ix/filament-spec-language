@@ -846,7 +846,7 @@ mod typed {
     }
 
     fn effective_id(value: &Value, pointer: &str) -> Result<(), WireDefect> {
-        if crate::spine::is_effective_form(value) {
+        if crate::identity::is_effective_form(value) {
             Ok(())
         } else {
             refuse(pointer, WireDefectKind::WrongKind)

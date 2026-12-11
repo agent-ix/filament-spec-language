@@ -11,8 +11,9 @@ use fsl_semantics::check::{ArithmeticOp, CompareOp};
 use ix_trace_rs::trace;
 
 use super::*;
+use crate::hybrid_replay::counterexample::TermLocus;
 use crate::hybrid_replay::eval::{Bi, Env};
-use crate::hybrid_replay::expand::{Exp, TermLocus};
+use crate::hybrid_replay::expand::Exp;
 use crate::hybrid_replay::poly::Poly;
 use crate::hybrid_replay::poly2::{projection, Poly2};
 use crate::hybrid_replay::real::ExactReal;

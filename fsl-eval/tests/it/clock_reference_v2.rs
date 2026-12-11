@@ -650,7 +650,7 @@ fn capture(
     index: usize,
     name: &str,
 ) -> Value {
-    let view = package.evaluation_view();
+    let view = fsl_package::evaluation_view::evaluation_view(&package);
     let observation = view.admit_protocol_observation(
         &filament_checked::model::domain_package::DomainPackageRef {
             identity: CLOCKS.to_owned(),
@@ -931,7 +931,7 @@ fn supplied_clock_data_validates_owner_population_on_source_and_bare() {
         document["populations"][0]["complete"] = json!(complete);
         let snapshots =
             BTreeMap::from([(identity(), serde_json::to_vec(&document).expect("snapshot"))]);
-        let view = package.evaluation_view();
+        let view = fsl_package::evaluation_view::evaluation_view(&package);
         let source_observation = view.admit_protocol_observation(
             &model,
             &checked.packages,
@@ -1014,7 +1014,7 @@ fn external_clock_reference_supply_without_declared_membership_is_typed_dangling
     let model = filament_checked::model::domain_package::DomainPackageRef {
         identity: CLOCKS.to_owned(),
     };
-    let source_observation = package.evaluation_view().admit_protocol_observation(
+    let source_observation = fsl_package::evaluation_view::evaluation_view(&package).admit_protocol_observation(
         &model,
         &checked.packages,
         ModelNormalizationLimits::default(),
@@ -1632,7 +1632,7 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
     let selection = filament_checked::model::domain_package::DomainPackageRef {
         identity: CLOCKS.to_owned(),
     };
-    let source_view = package.evaluation_view();
+    let source_view = fsl_package::evaluation_view::evaluation_view(&package);
     let source = source_view.admit_protocol_observation(
         &selection,
         &checked.packages,
@@ -1878,7 +1878,7 @@ fn raw_clock_data_admits_declared_and_refuses_undeclared_identities() {
         let selected = filament_checked::model::domain_package::DomainPackageRef {
             identity: CLOCKS.to_owned(),
         };
-        let source = package.evaluation_view().admit_protocol_observation(
+        let source = fsl_package::evaluation_view::evaluation_view(&package).admit_protocol_observation(
             &selected,
             &checked.packages,
             ModelNormalizationLimits::default(),
@@ -2731,7 +2731,7 @@ fn observe<'p>(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
 ) -> ObservationAdmission<fsl_package::AdmittedProtocolObservation<'p>> {
-    package.evaluation_view().admit_protocol_observation(
+    fsl_package::evaluation_view::evaluation_view(&package).admit_protocol_observation(
         &filament_checked::model::domain_package::DomainPackageRef {
             identity: CLOCKS.to_owned(),
         },
