@@ -8,7 +8,6 @@ use serde_json::Value;
 use crate::result::CauseCodecError;
 use crate::shared_wire::StateLocus;
 use crate::shared_wire::fairness::fairness_wire;
-use crate::spine::TemporalUndefinedCause;
 use fsl_semantics::model::observation::DocumentRef;
 use fsl_eval::temporal::{ObservedLocus, TemporalOutcome};
 use ix_trace_rs::implements;
@@ -362,7 +361,7 @@ pub(crate) enum StepWire {
 impl StepWire {
     #[ix_trace_rs::string_edge]
     pub(crate) fn of(document: &fsl_semantics::model::observation::DocumentRef) -> Self {
-        if document.authority == crate::spine::SAMPLE_AUTHORITY {
+        if document.authority == crate::shared_wire::SAMPLE_AUTHORITY {
             Self::Sample {
                 sample: document.identity.clone(),
             }
@@ -577,11 +576,6 @@ pub(crate) fn semantic_incomplete_fields(
 pub(crate) fn replay_locus_wire(locus: &ObservedLocus) -> Result<Value, CauseCodecError> {
     let wire = UndefinedLocusRead::from(locus);
     Ok(serde_json::to_value(wire)?)
-}
-
-/// The undefined value's FR-100 reason.
-pub(crate) fn undefined_reason(cause: &TemporalUndefinedCause) -> &'static str {
-    cause.reason()
 }
 
 #[cfg(test)]

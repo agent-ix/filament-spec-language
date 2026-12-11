@@ -23,6 +23,9 @@ mod state;
 mod transition;
 pub(crate) mod witness_record;
 
+/// The authority label of a position that carries a record sample.
+pub(crate) const SAMPLE_AUTHORITY: &str = "record-sample";
+
 use ix_trace_rs::implements;
 use serde::de::{Deserializer, Error as _, MapAccess, Visitor};
 use serde_json::{Map, Value};
