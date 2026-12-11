@@ -328,7 +328,7 @@ mod tests {
         let path = [];
 
         for (taken, expected_taken) in taken_inputs.iter().zip([false, true, true, false]) {
-            let checker = fsl_replay::test_support::abstract_class_decisions(
+            let checker = fsl_replay::refinement::abstract_class_decisions(
                 &class.0,
                 &transition,
                 &enabled,

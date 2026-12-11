@@ -26,6 +26,25 @@ use crate::refinement::vocabulary::{
 
 pub use super::vocabulary::AbstractClassData as AbstractClass;
 
+/// Read checker decisions for the parity test against the independent kernel
+/// implementation. This surface exists only for development tests.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn abstract_class_decisions(
+    class: &AbstractClassData,
+    transition: &ModelTransition,
+    enabled: &[ModelTransition],
+    taken: &Taken,
+    path: &[ProtocolTransition],
+) -> (bool, bool, bool, bool) {
+    (
+        abstract_class_covers(class, transition),
+        abstract_class_is_enabled_in(class, enabled),
+        abstract_class_is_taken_by(class, taken),
+        abstract_class_is_taken_along(class, path),
+    )
+}
+
 /// Resolve a candidate row's destination ordinal from its occurrence among
 /// ordered relation rows with the same post-state. Duplicate keys retain
 /// destination order even when distinct source keys converge to them.
