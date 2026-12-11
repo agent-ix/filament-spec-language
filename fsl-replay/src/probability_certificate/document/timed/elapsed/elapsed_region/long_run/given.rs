@@ -1010,15 +1010,17 @@ pub(super) fn ordered_tree(
 pub(super) fn ordered_trees_at_ready(
     cell: LawCell,
     ready: &Frame,
-    actual_ready: &TimedState,
+    symbolic: (
+        &TimedState,
+        &[PhysicalChoice],
+        &filament_checked::model::probabilistic::ProbScheduler,
+    ),
     ages: &[law_cell::Age],
     due: &[Schedule],
-    inventory: &[PhysicalChoice],
-    scheduler: &filament_checked::model::probabilistic::ProbScheduler,
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<LawCell>, Error> {
-    super::plans::authenticate_ready(ready, actual_ready, source, budget)?;
+    super::plans::authenticate_ready(ready, symbolic.0, source, budget)?;
     if due.is_empty() {
         return Err(unavailable());
     }
@@ -1027,7 +1029,7 @@ pub(super) fn ordered_trees_at_ready(
         cell,
         ready,
         None,
-        Some((actual_ready, inventory, scheduler)),
+        Some(symbolic),
         ages,
         due,
         None,
