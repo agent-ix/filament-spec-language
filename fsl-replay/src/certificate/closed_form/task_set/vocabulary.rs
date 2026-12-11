@@ -5,6 +5,35 @@ use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet
 use filament_exact::{Identifier, Rational};
 use fsl_foundation::QualifiedName;
 
+impl TaskSet {
+    /// The task set's name.
+    pub fn name(&self) -> &QualifiedName {
+        &self.name
+    }
+
+    /// The tasks, in declared order.
+    pub fn tasks(&self) -> &[ClosedFormTask] {
+        &self.tasks
+    }
+
+    /// The task named `name`.
+    pub fn task(&self, name: &Identifier) -> Option<&ClosedFormTask> {
+        self.tasks.iter().find(|task| &task.name == name)
+    }
+}
+
+impl ScheduleSubject {
+    /// The task set.
+    pub fn task_set(&self) -> &TaskSet {
+        &self.task_set
+    }
+
+    /// The claim.
+    pub fn claim(&self) -> &ClosedFormScheduleClaim {
+        &self.claim
+    }
+}
+
 /// One task of a task set (RT-1). A smaller `priority` is a higher
 /// priority (FSpec FR-419).
 #[derive(Clone, Debug, Eq, PartialEq)]

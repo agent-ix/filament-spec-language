@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-248: the closed-form checker rejects claimed response evidence above its bound.
 
-use filament_exact::{Integer, Rational};
 use filament_checked::model::task::{Arrival, Criticality, Wcet};
+use filament_exact::{Integer, Rational};
 use fsl_replay::{
-    recompute, Cancel, ClosedFormCheck, ClosedFormDisagreement, ClosedFormEvidence,
-    ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, JobIterates, ScheduleSubject,
-    TaskFixpoint, TaskSet,
+    admit_schedule_subject, admit_task_set, recompute, Cancel, ClosedFormCheck,
+    ClosedFormDisagreement, ClosedFormEvidence, ClosedFormOutcome, ClosedFormScheduleClaim,
+    ClosedFormTask, JobIterates, ScheduleSubject, TaskFixpoint,
 };
 use ix_trace_rs::trace;
 
@@ -32,8 +32,8 @@ fn a_response_time_one_too_small_is_rejected() {
         filament_exact::Identifier::new("set").expect("valid test identifier")
     ])
     .expect("non-empty qualified name");
-    let task_set = TaskSet::new(set_name, vec![task]).expect("valid task set");
-    let subject = ScheduleSubject::new(
+    let task_set = admit_task_set(set_name, vec![task]).expect("valid task set");
+    let subject = admit_schedule_subject(
         task_set,
         ClosedFormScheduleClaim::Response {
             task: task_id.clone(),

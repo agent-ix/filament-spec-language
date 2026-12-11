@@ -60,73 +60,57 @@ impl WcetBudgets for Wcet {
     }
 }
 
-impl TaskSetRefusal {
-    /// The catalog code of this refusal.
-    pub fn code(&self) -> Code {
-        match self {
-            Self::DuplicateTask { .. } => Code::ConflictingDeclaration,
-            Self::UnknownTask { .. } => Code::MissingDeclaration,
-            Self::Empty { .. }
-            | Self::NotPositive { .. }
-            | Self::Negative { .. }
-            | Self::BudgetOrder { .. }
-            | Self::LoDualBudgets { .. }
-            | Self::MissingPriority { .. }
-            | Self::PriorityClash { .. }
-            | Self::EdfIgnoresTerm { .. }
-            | Self::AmcDeadlineBeyondPeriod { .. } => Code::InvalidTimedModel,
-        }
-    }
-
-    /// The catalog cause under [`Self::code`].
-    pub fn cause(&self) -> &'static str {
-        match self {
-            Self::DuplicateTask { .. } => "duplicate-declaration",
-            Self::UnknownTask { .. } => "missing-name",
-            Self::Empty { .. }
-            | Self::NotPositive { .. }
-            | Self::Negative { .. }
-            | Self::BudgetOrder { .. }
-            | Self::LoDualBudgets { .. }
-            | Self::MissingPriority { .. }
-            | Self::PriorityClash { .. }
-            | Self::EdfIgnoresTerm { .. }
-            | Self::AmcDeadlineBeyondPeriod { .. } => "invalid-task-set",
-        }
+/// The catalog code of a task-set refusal.
+pub fn refusal_code(refusal: &TaskSetRefusal) -> Code {
+    match refusal {
+        TaskSetRefusal::DuplicateTask { .. } => Code::ConflictingDeclaration,
+        TaskSetRefusal::UnknownTask { .. } => Code::MissingDeclaration,
+        TaskSetRefusal::Empty { .. }
+        | TaskSetRefusal::NotPositive { .. }
+        | TaskSetRefusal::Negative { .. }
+        | TaskSetRefusal::BudgetOrder { .. }
+        | TaskSetRefusal::LoDualBudgets { .. }
+        | TaskSetRefusal::MissingPriority { .. }
+        | TaskSetRefusal::PriorityClash { .. }
+        | TaskSetRefusal::EdfIgnoresTerm { .. }
+        | TaskSetRefusal::AmcDeadlineBeyondPeriod { .. } => Code::InvalidTimedModel,
     }
 }
 
-impl TaskSet {
-    /// Admit `tasks` as the task set `name`.
-    pub fn new(name: QualifiedName, tasks: Vec<ClosedFormTask>) -> Result<Self, TaskSetRefusal> {
-        if tasks.is_empty() {
-            return Err(TaskSetRefusal::Empty { task_set: name });
+/// The catalog cause for a task-set refusal.
+pub fn refusal_cause(refusal: &TaskSetRefusal) -> &'static str {
+    match refusal {
+        TaskSetRefusal::DuplicateTask { .. } => "duplicate-declaration",
+        TaskSetRefusal::UnknownTask { .. } => "missing-name",
+        TaskSetRefusal::Empty { .. }
+        | TaskSetRefusal::NotPositive { .. }
+        | TaskSetRefusal::Negative { .. }
+        | TaskSetRefusal::BudgetOrder { .. }
+        | TaskSetRefusal::LoDualBudgets { .. }
+        | TaskSetRefusal::MissingPriority { .. }
+        | TaskSetRefusal::PriorityClash { .. }
+        | TaskSetRefusal::EdfIgnoresTerm { .. }
+        | TaskSetRefusal::AmcDeadlineBeyondPeriod { .. } => "invalid-task-set",
+    }
+}
+
+/// Admit `tasks` as the task set `name`.
+pub fn admit_task_set(
+    name: QualifiedName,
+    tasks: Vec<ClosedFormTask>,
+) -> Result<TaskSet, TaskSetRefusal> {
+    if tasks.is_empty() {
+        return Err(TaskSetRefusal::Empty { task_set: name });
+    }
+    for (index, task) in tasks.iter().enumerate() {
+        if tasks[..index].iter().any(|seen| seen.name == task.name) {
+            return Err(TaskSetRefusal::DuplicateTask {
+                task: task.name.clone(),
+            });
         }
-        for (index, task) in tasks.iter().enumerate() {
-            if tasks[..index].iter().any(|seen| seen.name == task.name) {
-                return Err(TaskSetRefusal::DuplicateTask {
-                    task: task.name.clone(),
-                });
-            }
-            check_task(task)?;
-        }
-        Ok(Self { name, tasks })
+        check_task(task)?;
     }
-
-    /// The task set's name.
-    pub fn name(&self) -> &QualifiedName {
-        &self.name
-    }
-
-    /// The tasks, in declared order.
-    pub fn tasks(&self) -> &[ClosedFormTask] {
-        &self.tasks
-    }
-
-    /// The task named `name`.
-    pub fn task(&self, name: &Identifier) -> Option<&ClosedFormTask> {
-        self.tasks.iter().find(|task| &task.name == name)
-    }
+    Ok(TaskSet { name, tasks })
 }
 
 fn check_task(task: &ClosedFormTask) -> Result<(), TaskSetRefusal> {
@@ -168,118 +152,99 @@ fn check_task(task: &ClosedFormTask) -> Result<(), TaskSetRefusal> {
     }
 }
 
-impl ScheduleSubject {
-    /// Admit `claim` over `task_set`: a fixed-priority, AMC or response
-    /// claim needs a distinct priority on every task, a response claim
-    /// names a task of the set, and an `edf` claim reads no priority and
-    /// refuses a task with jitter or blocking, which its test ignores.
-    pub fn new(task_set: TaskSet, claim: ClosedFormScheduleClaim) -> Result<Self, TaskSetRefusal> {
-        match &claim {
-            ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf) => {
-                let zero = Rational::from_integer(filament_exact::Integer::zero());
-                for task in task_set.tasks() {
-                    for (member, value) in [
-                        (TimeMember::Jitter, &task.jitter),
-                        (TimeMember::Blocking, &task.blocking),
-                    ] {
-                        if *value != zero {
-                            return Err(TaskSetRefusal::EdfIgnoresTerm {
-                                task: task.name.clone(),
-                                member,
-                            });
-                        }
-                    }
-                }
-            }
-            ClosedFormScheduleClaim::Schedulable(policy) => {
-                check_priorities(&task_set)?;
-                if *policy == SchedulingPolicy::Amc {
-                    if let Some(task) = task_set
-                        .tasks()
-                        .iter()
-                        .find(|task| task.deadline > *task.arrival.interval())
-                    {
-                        return Err(TaskSetRefusal::AmcDeadlineBeyondPeriod {
+/// Admit `claim` over `task_set`, checking the analysis preconditions.
+pub fn admit_schedule_subject(
+    task_set: TaskSet,
+    claim: ClosedFormScheduleClaim,
+) -> Result<ScheduleSubject, TaskSetRefusal> {
+    match &claim {
+        ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf) => {
+            let zero = Rational::from_integer(filament_exact::Integer::zero());
+            for task in task_set.tasks() {
+                for (member, value) in [
+                    (TimeMember::Jitter, &task.jitter),
+                    (TimeMember::Blocking, &task.blocking),
+                ] {
+                    if *value != zero {
+                        return Err(TaskSetRefusal::EdfIgnoresTerm {
                             task: task.name.clone(),
+                            member,
                         });
                     }
                 }
             }
-            ClosedFormScheduleClaim::Response { task, .. } => {
-                check_priorities(&task_set)?;
-                if task_set.task(task).is_none() {
-                    return Err(TaskSetRefusal::UnknownTask { task: task.clone() });
+        }
+        ClosedFormScheduleClaim::Schedulable(policy) => {
+            check_priorities(&task_set)?;
+            if *policy == SchedulingPolicy::Amc {
+                if let Some(task) = task_set
+                    .tasks()
+                    .iter()
+                    .find(|task| task.deadline > *task.arrival.interval())
+                {
+                    return Err(TaskSetRefusal::AmcDeadlineBeyondPeriod {
+                        task: task.name.clone(),
+                    });
                 }
             }
         }
-        Ok(Self { task_set, claim })
-    }
-
-    /// The task set.
-    pub fn task_set(&self) -> &TaskSet {
-        &self.task_set
-    }
-
-    /// The claim.
-    pub fn claim(&self) -> &ClosedFormScheduleClaim {
-        &self.claim
-    }
-
-    /// The closed-form analysis the claim names (RT-7).
-    pub fn analysis(&self) -> ClosedFormAnalysis {
-        match &self.claim {
-            ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf) => {
-                ClosedFormAnalysis::EdfQpa
-            }
-            ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Amc) => {
-                ClosedFormAnalysis::AmcRtb
-            }
-            ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority)
-            | ClosedFormScheduleClaim::Response { .. } => ClosedFormAnalysis::FixedPriorityRta,
-        }
-    }
-
-    /// The tasks a fixed-priority or AMC analysis visits, highest priority
-    /// first. Every task of such a subject has a priority.
-    pub fn by_priority(&self) -> Vec<&ClosedFormTask> {
-        let mut tasks: Vec<&ClosedFormTask> = self.task_set.tasks().iter().collect();
-        tasks.sort_by_key(|task| task.priority);
-        tasks
-    }
-
-    /// The tasks of higher priority than `task`.
-    pub fn higher_priority<'a>(
-        &'a self,
-        task: &'a ClosedFormTask,
-    ) -> impl Iterator<Item = &'a ClosedFormTask> {
-        self.task_set
-            .tasks()
-            .iter()
-            .filter(move |other| other.priority < task.priority)
-    }
-
-    /// The bound a task's response time is held to: the claim's `d` for the
-    /// task a response claim names, the task's deadline otherwise.
-    pub fn bound<'a>(&'a self, task: &'a ClosedFormTask) -> &'a Rational {
-        match &self.claim {
-            ClosedFormScheduleClaim::Response { task: named, bound } if *named == task.name => {
-                bound
-            }
-            ClosedFormScheduleClaim::Response { .. } | ClosedFormScheduleClaim::Schedulable(_) => {
-                &task.deadline
+        ClosedFormScheduleClaim::Response { task, .. } => {
+            check_priorities(&task_set)?;
+            if task_set.task(task).is_none() {
+                return Err(TaskSetRefusal::UnknownTask { task: task.clone() });
             }
         }
     }
+    Ok(ScheduleSubject { task_set, claim })
+}
 
-    /// The tasks the claim's fixed-priority analysis covers: the named task
-    /// for a response claim, every task otherwise, highest priority first.
-    pub fn analysed(&self) -> Vec<&ClosedFormTask> {
-        match &self.claim {
-            ClosedFormScheduleClaim::Response { task, .. } => {
-                self.task_set.task(task).into_iter().collect()
-            }
-            ClosedFormScheduleClaim::Schedulable(_) => self.by_priority(),
+/// The closed-form analysis the claim names (RT-7).
+pub fn analysis(subject: &ScheduleSubject) -> ClosedFormAnalysis {
+    match subject.claim() {
+        ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf) => ClosedFormAnalysis::EdfQpa,
+        ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Amc) => ClosedFormAnalysis::AmcRtb,
+        ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority)
+        | ClosedFormScheduleClaim::Response { .. } => ClosedFormAnalysis::FixedPriorityRta,
+    }
+}
+
+/// The tasks a fixed-priority or AMC analysis visits, highest priority first.
+pub fn by_priority(subject: &ScheduleSubject) -> Vec<&ClosedFormTask> {
+    let mut tasks: Vec<&ClosedFormTask> = subject.task_set().tasks().iter().collect();
+    tasks.sort_by_key(|task| task.priority);
+    tasks
+}
+
+/// The tasks of higher priority than `task`.
+pub fn higher_priority<'a>(
+    subject: &'a ScheduleSubject,
+    task: &'a ClosedFormTask,
+) -> impl Iterator<Item = &'a ClosedFormTask> {
+    subject
+        .task_set()
+        .tasks()
+        .iter()
+        .filter(move |other| other.priority < task.priority)
+}
+
+/// The bound a task's response time is held to: the claim's `d` for the
+/// task a response claim names, the task's deadline otherwise.
+pub fn bound<'a>(subject: &'a ScheduleSubject, task: &'a ClosedFormTask) -> &'a Rational {
+    match subject.claim() {
+        ClosedFormScheduleClaim::Response { task: named, bound } if *named == task.name => bound,
+        ClosedFormScheduleClaim::Response { .. } | ClosedFormScheduleClaim::Schedulable(_) => {
+            &task.deadline
         }
+    }
+}
+
+/// The tasks the claim's fixed-priority analysis covers, in analysis order.
+pub fn analysed(subject: &ScheduleSubject) -> Vec<&ClosedFormTask> {
+    match subject.claim() {
+        ClosedFormScheduleClaim::Response { task, .. } => {
+            subject.task_set().task(task).into_iter().collect()
+        }
+        ClosedFormScheduleClaim::Schedulable(_) => by_priority(subject),
     }
 }
 

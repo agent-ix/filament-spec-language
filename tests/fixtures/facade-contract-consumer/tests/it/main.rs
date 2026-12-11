@@ -369,8 +369,8 @@ function f using v(x: Integer): Integer pure { x }\n";
             )
             .expect("nonzero denominator")
         };
-        let subject = fsl_replay::ScheduleSubject::new(
-            fsl_replay::TaskSet::new(
+        let subject = fsl_replay::admit_schedule_subject(
+            fsl_replay::admit_task_set(
                 fsl_replay::QualifiedName::new(vec![
                     filament_exact::Identifier::new("Ctl").expect("task-set name")
                 ])
@@ -389,7 +389,9 @@ function f using v(x: Integer): Integer pure { x }\n";
                 }],
             )
             .expect("task set is admitted"),
-            fsl_replay::ClosedFormScheduleClaim::Schedulable(filament_checked::model::task::SchedulingPolicy::FixedPriority),
+            fsl_replay::ClosedFormScheduleClaim::Schedulable(
+                filament_checked::model::task::SchedulingPolicy::FixedPriority,
+            ),
         )
         .expect("schedulability claim is admitted");
         let cancel = filament_exact::Cancel::new();

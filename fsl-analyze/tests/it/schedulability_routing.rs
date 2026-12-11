@@ -252,7 +252,9 @@ fn registry_of(engines: &fsl_analyze::analyze::Engines) -> Registry {
 fn direct(bound: i64) -> (fsl_replay::ClosedFormOutcome, fsl_replay::TerminalValue) {
     use filament_checked::model::task::{Arrival, Criticality, Wcet};
     use filament_exact::{Identifier, Integer, Rational};
-    use fsl_replay::{ClosedFormTask, QualifiedName, ScheduleSubject, TaskSet};
+    use fsl_replay::{
+        admit_schedule_subject, admit_task_set, ClosedFormTask, QualifiedName, ScheduleSubject,
+    };
     let n = |value: i64| {
         Rational::new(Integer::from(value), Integer::from(1_i64)).expect("a nonzero divisor")
     };
@@ -267,12 +269,12 @@ fn direct(bound: i64) -> (fsl_replay::ClosedFormOutcome, fsl_replay::TerminalVal
         jitter: n(0),
         blocking: n(0),
     };
-    let set = TaskSet::new(
+    let set = admit_task_set(
         QualifiedName::new(vec![id("Ctl")]).expect("one segment"),
         vec![task("a", 1, 4, 1), task("b", 2, 6, 2), task("c", 5, 12, 3)],
     )
     .expect("an admitted task set");
-    let subject = ScheduleSubject::new(
+    let subject = admit_schedule_subject(
         set,
         fsl_replay::ClosedFormScheduleClaim::Response {
             task: id("c"),

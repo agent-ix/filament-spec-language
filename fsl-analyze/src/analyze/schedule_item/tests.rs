@@ -7,9 +7,10 @@ use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet
 use filament_exact::{Cancel, CancelCause, Identifier, Integer, Rational};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
 use fsl_replay::{
-    settle, Certification, ClosedFormCheck, ClosedFormEvidence, ClosedFormOutcome,
-    ClosedFormScheduleClaim, ClosedFormTask, ExactRational, IncompleteCause, InconclusiveCause,
-    JobIterates, ProofBasis, QualifiedName, ScheduleSubject, TaskFixpoint, TaskSet, TerminalValue,
+    admit_schedule_subject, admit_task_set, settle, Certification, ClosedFormCheck,
+    ClosedFormEvidence, ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, ExactRational,
+    IncompleteCause, InconclusiveCause, JobIterates, ProofBasis, QualifiedName, ScheduleSubject,
+    TaskFixpoint, TerminalValue,
 };
 use ix_trace_rs::trace;
 
@@ -28,12 +29,12 @@ fn subject() -> ScheduleSubject {
         jitter: integer(0),
         blocking: integer(0),
     };
-    let set = TaskSet::new(
+    let set = admit_task_set(
         QualifiedName::new(vec![Identifier::new("set").unwrap()]).unwrap(),
         vec![task],
     )
     .unwrap();
-    ScheduleSubject::new(
+    admit_schedule_subject(
         set,
         ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority),
     )

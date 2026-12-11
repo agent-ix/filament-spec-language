@@ -17,8 +17,9 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    ClosedFormAnalysis, ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, DeclineCode,
-    MissEvidence, ProofRefusalCause, QualifiedName, ScheduleSubject, TaskSetRefusal, TerminalValue,
+    closed_form_analysis, ClosedFormAnalysis, ClosedFormOutcome, ClosedFormScheduleClaim,
+    ClosedFormTask, DeclineCode, MissEvidence, ProofRefusalCause, QualifiedName, ScheduleSubject,
+    TaskSetRefusal, TerminalValue,
 };
 use fsl_route::Mode;
 
@@ -198,7 +199,7 @@ pub(super) fn settle_analyzed(
                 Category::Success,
                 TerminalValue::Proved {
                     basis: ProofBasis::ClosedForm {
-                        analysis: subject.analysis(),
+                        analysis: closed_form_analysis(subject),
                     },
                     certification: Certification::Certified,
                 },
