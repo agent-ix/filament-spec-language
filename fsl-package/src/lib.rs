@@ -179,7 +179,7 @@ mod read;
 mod source_model_read;
 #[cfg(feature = "std")]
 mod term_scan;
-#[cfg(all(feature = "std", feature = "test-support"))]
+#[cfg(feature = "std")]
 pub use fsl_package_base::number;
 #[cfg(feature = "std")]
 pub use probabilistic_read::ProbabilisticReadFault;

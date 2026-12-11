@@ -2198,7 +2198,6 @@ pub(super) fn settle_items<'u>(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     units: impl IntoIterator<Item = &'u FormalSource>,
     selections: &[fsl_package_base::TemporalClockSelection],
-    catalog: Option<&fsl_semantics::library::bundle::DefinitionCatalog>,
     routed: &RoutedItems,
     settle: &Settle<'_>,
 ) -> Result<SettledRun> {
