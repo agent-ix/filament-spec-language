@@ -2,6 +2,9 @@
 //! The clause rank's side of the native writer: what `native-run-result/2`
 //! and a monitor item read from a [`ClauseRunReport`].
 
+#[cfg(test)]
+mod tests;
+
 use fsl_foundation::budget::OutputAdmission;
 use ix_trace_rs::implements;
 
