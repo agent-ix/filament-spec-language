@@ -3,11 +3,11 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use filament_checked::model::probabilistic::Bound;
 use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use fsl_foundation::budget::Budget;
 use fsl_replay::ExactProbLimits;
+use filament_checked::model::probabilistic::Bound;
 use ix_trace_rs::implements;
 
 use super::rows::Evaluation;
@@ -519,7 +519,6 @@ pub(crate) fn decide_fair_reachability_with_budget(
     meter: &mut filament_exact::Meter,
     budget: &Budget,
 ) -> Result<FairUnboundedResult, FairProductError> {
-    let SolveControl { limits, cancel } = control;
     decide_fair_reachability_internal(
         product,
         from,
@@ -540,7 +539,6 @@ fn decide_fair_reachability_internal(
     meter: &mut filament_exact::Meter,
     shared_budget: Option<&Budget>,
 ) -> Result<FairUnboundedResult, FairProductError> {
-    let SolveControl { limits, cancel } = control;
     if target.len() != product.states.len()
         || from.is_some_and(|labels| labels.len() != product.states.len())
     {
@@ -799,7 +797,6 @@ pub(crate) fn decide_fair_long_run_mdp_with_budget_and_meter(
     refinement_meter: &mut filament_exact::Meter,
     budget: &Budget,
 ) -> Result<FairLongRunResult, FairProductError> {
-    let SolveControl { limits, cancel } = control;
     decide_fair_long_run_mdp_internal(
         product,
         predicate,

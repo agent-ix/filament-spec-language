@@ -1695,7 +1695,9 @@ impl GraphUnavailable {
 
 impl DocumentGraphs {
     /// The graph of the package whose emission is `bytes`.
-    pub fn of_bytes(bytes: &[u8]) -> Result<fsl_package::wire_id::WireGraph, GraphUnavailable> {
+    pub fn of_bytes(
+        bytes: &[u8],
+    ) -> Result<fsl_package::wire_id::WireGraph, GraphUnavailable> {
         fsl_package::wire_id::WireGraph::read_package_bytes(bytes)
             .map_err(|error| GraphUnavailable::Unreadable(error.to_string()))
     }

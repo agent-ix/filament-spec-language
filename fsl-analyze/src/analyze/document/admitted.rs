@@ -198,7 +198,7 @@ mod native_limit_tests {
 
 #[cfg(test)]
 mod retained_authority_tests {
-    use super::AdmittedAnalyze;
+    use super::{AdmittedAnalyze, AnalyzeSelection};
     use filament_contract_model::{
         NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
     };

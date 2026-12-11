@@ -521,11 +521,11 @@ where
 mod eligible_map_tests {
     use super::super::{key, Source};
     use super::*;
-    use filament_checked::model::probabilistic::ProbForm;
     use filament_exact::{Cancel, WorkScope};
     use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
     use fsl_replay::{ProbabilityDocumentLimits, ProbabilityKeyAdmission};
+    use filament_checked::model::probabilistic::ProbForm;
     use ix_trace_rs::trace;
 
     fn exercise(maximum: u64, all_ineligible: bool) {

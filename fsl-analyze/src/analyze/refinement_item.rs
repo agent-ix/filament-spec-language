@@ -16,7 +16,6 @@ use ix_trace_rs::implements;
 use crate::model_check::refinement_kernel::open_systems;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
-use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelSubject;

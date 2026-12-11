@@ -1360,7 +1360,6 @@ pub(crate) fn decide_long_run_mdp_with_budget_and_meter(
     meter: &mut Meter,
     budget: &Budget,
 ) -> Result<LongRunResult, UnboundedError> {
-    let SolveControl { limits, cancel } = control;
     decide_long_run_mdp_internal(
         product,
         predicate,
@@ -1381,7 +1380,6 @@ fn decide_long_run_mdp_internal(
     meter: &mut Meter,
     shared_budget: Option<&Budget>,
 ) -> Result<LongRunResult, UnboundedError> {
-    let SolveControl { limits, cancel } = control;
     long_run_mdp(
         product,
         predicate,
