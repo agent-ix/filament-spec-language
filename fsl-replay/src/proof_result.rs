@@ -75,6 +75,7 @@ pub(crate) mod scalar_agreement;
 pub(crate) mod settlement;
 pub(crate) mod solver_basis;
 pub(crate) mod state_graph_certificate;
+pub(crate) mod state_graph_record;
 pub(crate) mod verdict_label;
 pub(crate) mod warning_retention;
 pub(crate) use warning_retention::RecordWarning;
@@ -3021,6 +3022,40 @@ impl TerminalRecord {
             backend,
             TerminalValue::SpillStorageFailed(cause),
         )
+    }
+
+    /// The record of a settled state-graph instance (FR-169) produced by
+    /// `backend`, retaining its original native report under the same owner.
+    ///
+    /// # Errors
+    /// Returns the original report and the actual shared-storage denial.
+    #[implements("FSpec-FR-331-AC-87")]
+    #[allow(
+        clippy::result_large_err,
+        reason = "Return the original native report on denial"
+    )]
+    pub fn of_state_graph(
+        request_index: RequestIndex,
+        backend: BackendId,
+        mut record: crate::proof_result::state_graph_record::StateGraphRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        (Self, crate::proof_result::state_graph_record::StateGraphRecord),
+        (
+            crate::proof_result::state_graph_record::StateGraphRecord,
+            fsl_foundation::budget::OutputAdmissionFailure,
+        ),
+    > {
+        match record.value.try_split_for_retention(owner) {
+            Ok((native, terminal)) => {
+                record.value = native;
+                Ok((Self::with_backend(request_index, backend, terminal), record))
+            }
+            Err((original, failure)) => {
+                record.value = original;
+                Err((record, failure))
+            }
+        }
     }
 
     /// The record of `value`, a model-check settlement map's (FR-127's,

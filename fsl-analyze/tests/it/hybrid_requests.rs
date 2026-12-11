@@ -43,7 +43,7 @@ fn replay(
         },
     );
     fsl_replay::replay(fsl_replay::ReplayJob::new(
-        wire,
+        fsl_replay::ReplayRequest::decode(wire, limits),
         &packages,
         limits,
         &mut output_owner,

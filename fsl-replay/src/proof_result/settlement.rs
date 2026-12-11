@@ -358,40 +358,6 @@ impl TerminalRecord {
         Self::with_backend(request_index, backend, TerminalValue::Refuted)
     }
 
-    /// The record of a settled state-graph instance (FR-169) produced by
-    /// `backend`, retaining its original native report under the same owner.
-    ///
-    /// # Errors
-    /// Returns the original report and the actual shared-storage denial.
-    #[implements("FSpec-FR-331-AC-87")]
-    #[allow(
-        clippy::result_large_err,
-        reason = "Return the original native report on denial"
-    )]
-    pub fn of_state_graph(
-        request_index: RequestIndex,
-        backend: BackendId,
-        mut record: crate::StateGraphRecord,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<
-        (Self, crate::StateGraphRecord),
-        (
-            crate::StateGraphRecord,
-            fsl_foundation::budget::OutputAdmissionFailure,
-        ),
-    > {
-        match record.value.try_split_for_retention(owner) {
-            Ok((native, terminal)) => {
-                record.value = native;
-                Ok((Self::with_backend(request_index, backend, terminal), record))
-            }
-            Err((original, failure)) => {
-                record.value = original;
-                Err((record, failure))
-            }
-        }
-    }
-
     /// The terminal value of a settled hyperproperty item. A refutation
     /// requires the counterexample retained by the replay-gated settlement.
     ///

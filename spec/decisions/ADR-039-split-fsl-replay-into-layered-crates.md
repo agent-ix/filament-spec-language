@@ -61,6 +61,14 @@ extension trait in the higher crate. Decision tables (settlement, soundness,
 coverage) stay in the crate that owns the decision. Only wire codecs and
 invariant-guarding constructors move down with a data type.
 
+The verdict vocabulary (`Execution`, `ResultLabel`, and `Truth`) is base-owned
+data in `proof_result::verdict_label`; `model_check::settle` retains its facade
+re-exports. The state-graph terminal payload (`StateGraphRecord`, `RunEnd`, and
+`GraphUndefined`) is also base-owned in `proof_result::state_graph_record`,
+while its `InstanceRecord` implementation remains in the engine. The
+`model_check::graph_settle` and `model_check::state_graph` paths remain as
+compatibility re-exports. FR-1051's class-by-file assignment is unchanged.
+
 The outcome vocabulary that lower crates use (locus, diagnostic, item label,
 counterexample wire) belongs to the base crate. The rest of `outcome` is the
 rank-5 document crate, except `outcome::engine` and `outcome::accounting`,
@@ -195,7 +203,7 @@ spine function, which `from_check` also calls.
 | `MatchWitnessCheck` variant `Refused` | `ReplayRefusal` | No base item names `MatchWitnessCheck`, so it moves whole to `model_check::hyper_replay`, which returns it |
 | `TerminalRecord::{proved_by_exact_certificate, proved_by_value_bounds, proved_by_partial_value_bounds}`, `ProofBasis::{from_exact_probability, from_probability_bounds, from_partial_probability_bounds}` | `ExactProbabilityCertificateCheck` | Settle, written in `proof_result::settlement` |
 | `TerminalRecord::{refuted_by_assignment, refuted_by_contract, refuted_by_finite_hyper, refuted_by_probability_witness, refuted_by_timed_chain}` | a reproduced refutation token, which is not widened (criterion 3) | Settle, written in `proof_result::settlement` |
-| `TerminalRecord::{of_state_graph, of_hyper, of_hybrid}`, `HyperTerminalRetentionError` | `StateGraphRecord`, `HyperRecord`, `HybridCounterexample` | Settle, written in `proof_result::settlement`. At extraction the methods of these three rows become extension traits that the facade re-exports, and the record constructor and members they use are widened to settle |
+| `TerminalRecord::{of_hyper, of_hybrid}`, `HyperTerminalRetentionError` | `HyperRecord`, `HybridCounterexample` | Settle, written in `proof_result::settlement`. At extraction the methods of these three rows become extension traits that the facade re-exports, and the record constructor and members they use are widened to settle |
 | `HybridTrace` and its state, jump and interval types; the FR-148 assumption evidence (`ProtocolAssumptionWitness` and its field types) | data of a solver outcome and of an `inconclusive` cause | Base (`proof_result::{hybrid_trace, assumption_witness}`). The trace reader, writer and admission stay written in `hybrid_replay::trace`; at extraction they become extension traits or free functions in the certificate crate |
 | `RecordedWarning`, `RecordedWarningView` | `StrongFairnessHint`, whose codec reads the spine's `FairnessRead` | Move down after `FairnessRead` does |
 
