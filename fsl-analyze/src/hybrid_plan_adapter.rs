@@ -30,7 +30,12 @@ pub enum HybridCandidateValidationFailure {
     Admission,
     /// The provider returned a trace that violates the input bounds.
     #[error("provider trace {code} at {pointer} violates its bounds")]
-    InvalidTrace { code: String, pointer: String },
+    InvalidTrace {
+        /// The trace-bounds failure code.
+        code: String,
+        /// Where in the trace the bound was violated.
+        pointer: String,
+    },
 }
 
 /// Whether the hybrid provider validated a final-mode candidate.
@@ -77,7 +82,12 @@ impl HybridCandidateCounts {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HybridCandidateStop {
     /// A caller limit was exhausted.
-    Limit { limit: &'static str, value: u64 },
+    Limit {
+        /// The wire name of the exhausted limit.
+        limit: &'static str,
+        /// The configured value of that limit.
+        value: u64,
+    },
     /// The caller's deadline elapsed.
     Deadline,
     /// The caller cancelled the operation.
@@ -99,10 +109,15 @@ pub enum HybridCandidateSearch<T> {
         counts: HybridCandidateCounts,
     },
     /// The complete candidate space was searched without a proof.
-    Exhausted { counts: HybridCandidateCounts },
+    Exhausted {
+        /// Work charged by search.
+        counts: HybridCandidateCounts,
+    },
     /// Search stopped at a finite bound.
     Stopped {
+        /// Work charged by search before it stopped.
         counts: HybridCandidateCounts,
+        /// The bound that stopped the search.
         cause: HybridCandidateStop,
     },
 }
@@ -560,10 +575,15 @@ impl HybridPlanStep {
 #[derive(Debug)]
 pub enum HybridPlanExecution {
     /// The adapter cannot produce an outcome because a capability is absent.
-    Unsupported { reason: Value },
+    Unsupported {
+        /// The typed unsupported reason, in its result wire form.
+        reason: Value,
+    },
     /// A plan result and optional rendering for the command outcome writer.
     Plan {
+        /// The typed plan search result.
         result: Box<PlanResult>,
+        /// The plan's modes and steps; absent when no plan was proved.
         rendered: Option<HybridPlanRender>,
     },
 }
@@ -576,7 +596,12 @@ pub enum HybridPlanExecutionFailure {
     Invariant(&'static str),
     /// The provider returned a trace outside the request's declared bounds.
     #[error("provider trace {code} at {pointer} violates its bounds")]
-    InvalidTrace { code: String, pointer: String },
+    InvalidTrace {
+        /// The trace-bounds failure code.
+        code: String,
+        /// Where in the trace the bound was violated.
+        pointer: String,
+    },
 }
 
 /// Run the checked hybrid-plan adapter and return a typed plan result.

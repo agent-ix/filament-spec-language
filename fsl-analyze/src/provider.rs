@@ -761,16 +761,21 @@ pub enum ScalarQueryInconclusiveCause {
 pub enum ScalarQuerySettlement {
     /// The primary invocation returned unsat; this remains uncertified.
     Proved {
+        /// The status of the Z3 cross-check run, when one was supplied.
         z3: Option<fsl_replay::SolverStatus>,
     },
     /// Native replay reproduced the decoded assignment's selected violation.
     Refuted {
+        /// The decoded parameter values, in parameter order.
         assignment: Vec<Value>,
+        /// The status of the Z3 cross-check run, when one was supplied.
         z3: Option<fsl_replay::SolverStatus>,
     },
     /// No proof or refutation is authorized by the captured evidence.
     Inconclusive {
+        /// Why the evidence did not settle the query.
         cause: ScalarQueryInconclusiveCause,
+        /// The status of the Z3 cross-check run, when one was supplied.
         z3: Option<fsl_replay::SolverStatus>,
     },
 }
