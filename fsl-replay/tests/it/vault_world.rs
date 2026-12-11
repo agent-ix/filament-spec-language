@@ -919,6 +919,7 @@ mod tp4 {
     };
     use fsl_eval::simulation::model::ModelSystem;
     use fsl_eval::smt::{encode_smt_query, SmtItem, SmtQueryKind};
+    use fsl_replay::settle::TerminalRecordCrossCheck;
     use fsl_replay::ClauseIdentity;
     use fsl_replay::{
         check_components, check_smt_proof, settle_smt_proof, settle_smt_proof_with_evidence,

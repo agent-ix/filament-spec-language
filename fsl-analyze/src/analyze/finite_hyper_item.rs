@@ -8,6 +8,7 @@ use fsl_eval::hyper::{
     FiniteTrace, FiniteTraceClosure, FiniteTracePopulation, FiniteTupleOutcome,
 };
 use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_replay::settle::TerminalRecordSettlement;
 use fsl_replay::{FiniteHyperReplayFailure, FiniteHyperReplayRequest, PopulationDocument};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use serde_json::Value as Json;

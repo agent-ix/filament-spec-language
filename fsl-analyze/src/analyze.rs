@@ -85,6 +85,7 @@ use fsl_foundation::budget::{Budget, DiagnosticBudget, DiagnosticGrant};
 use fsl_foundation::diagnostic::exit_category_of;
 use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_package::CheckedPackage;
+use fsl_replay::settle::TerminalRecordSettlement;
 use fsl_replay::statistical::StatisticalRecord;
 use fsl_replay::CertificationPolicy;
 use fsl_replay::{

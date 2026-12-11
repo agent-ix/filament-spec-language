@@ -3,7 +3,9 @@
 
 use ix_trace_rs::implements;
 
+pub use crate::proof_result::cross_check::TerminalRecordCrossCheck;
 pub use crate::proof_result::plugin::plugin_counterexample_record;
+pub use crate::proof_result::settlement::{ProofBasisSettlement, TerminalRecordSettlement};
 
 mod contract_check;
 pub(crate) mod exact_probabilistic;

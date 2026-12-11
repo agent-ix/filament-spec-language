@@ -62,6 +62,7 @@ use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TimedSyst
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::budget::Budget;
 use fsl_foundation::{BackendId, RequestIndex};
+use fsl_replay::settle::{ProofBasisSettlement, TerminalRecordSettlement};
 use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::{
     write_probability_certificate, write_probability_proof_document_with_work_scope,
