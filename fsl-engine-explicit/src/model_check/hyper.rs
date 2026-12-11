@@ -351,14 +351,13 @@ fn check_hyper_inner(
     } else {
         instances
     };
-    let evaluator_clause = clause;
     let copy = clause.fairness_preserving_copy_group();
     let run = Run {
         accounting: accounting.map(RefCell::new),
         used_reductions,
         request: &request,
         systems,
-        group: copy_symmetry(&copy),
+        group: copy_symmetry(copy),
         keys,
         admitted,
         symmetric,
