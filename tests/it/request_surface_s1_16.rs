@@ -3111,38 +3111,60 @@ fn tl_cross_evaluation_agrees_on_the_snapshot_behaviours() {
     assert_eq!(cross["faults"], json!([]));
 }
 
-/// FR-931-AC-5: only `fsl-command` names the TL crates.
+/// FR-931-AC-5, ADR-043: `fsl-analyze` owns production TL lowering; the
+/// command crate keeps the TL crates only for its temporal-owner test fixture.
 #[test]
 #[trace("TC-2603", "FR-931-AC-5")]
-fn only_fsl_command_names_the_tl_crates() {
+fn tl_crate_dependencies_follow_adr_043_owners() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let manifest = |crate_dir: &str| {
-        std::fs::read_to_string(root.join(crate_dir).join("Cargo.toml")).expect("a manifest")
-    };
+    let metadata = std::process::Command::new("cargo")
+        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .current_dir(root)
+        .output()
+        .expect("Cargo metadata is available");
     assert!(
-        manifest("fsl-command").contains("tl-mltl"),
-        "fsl-command holds the TL edge"
+        metadata.status.success(),
+        "cargo metadata failed: {}",
+        String::from_utf8_lossy(&metadata.stderr)
     );
-    for other in [
-        ".",
-        "fsl-foundation",
-        "fsl-cst",
-        "fsl-source",
-        "fsl-forms",
-        "fsl-semantics",
-        "fsl-semantics-library",
-        "fsl-semantics-check",
-        "fsl-package",
-        "fsl-route",
-        "fsl-eval",
-        "fsl-replay",
-        "fsl-analyze",
-        "fsl-inspect",
-    ] {
-        let text = manifest(other);
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&metadata.stdout).expect("Cargo metadata is JSON");
+    let packages = metadata["packages"].as_array().expect("workspace packages");
+
+    for dependency in ["tl-mltl", "tl-syntax"] {
+        let mut normal_owners: Vec<_> = packages
+            .iter()
+            .filter_map(|package| {
+                let package_name = package["name"].as_str()?;
+                let dependencies = package["dependencies"].as_array()?;
+                dependencies
+                    .iter()
+                    .any(|entry| {
+                        entry["name"].as_str() == Some(dependency) && entry["kind"].is_null()
+                    })
+                    .then_some(package_name)
+            })
+            .collect();
+        normal_owners.sort_unstable();
         assert!(
-            !text.contains("tl-syntax") && !text.contains("tl-mltl"),
-            "{other} names no TL crate"
+            normal_owners == ["fsl-analyze"],
+            "ADR-043 assigns the only production {dependency} edge to fsl-analyze; found {normal_owners:?}"
+        );
+
+        let command = packages
+            .iter()
+            .find(|package| package["name"].as_str() == Some("fsl-command"))
+            .expect("fsl-command is a workspace package");
+        assert!(
+            command["dependencies"]
+                .as_array()
+                .is_some_and(|dependencies| {
+                    dependencies.iter().any(|entry| {
+                        entry["name"].as_str() == Some(dependency)
+                            && entry["kind"].as_str() == Some("dev")
+                    })
+                }),
+            "fsl-command's temporal-owner integration fixture uses this dev dependency"
         );
     }
 }
