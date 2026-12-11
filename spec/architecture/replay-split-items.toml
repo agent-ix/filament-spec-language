@@ -46,6 +46,12 @@ held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
+item = "certificate::product::ProductClosureCertificate"
+class = "move-down"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
 item = "certificate::subject::CheckedSubject"
 class = "move-down"
 held_by = []
@@ -283,6 +289,12 @@ note = "envelopes -> certificate"
 item = "probability_certificate::ProbabilityUndefinedWitness"
 class = "move-down"
 held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilityWitnessError"
+class = "move-down"
+held_by = ["#4555"]
 note = "envelopes -> certificate"
 
 [[item]]

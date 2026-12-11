@@ -42,10 +42,11 @@ paths = [
     "limits", "outcome", "proof_result", "reference_budget", "result", "written_operation",
     "shared_wire", "solver_status", "supplied_limits", "target", "test_clock_reference",
     "witness", "witness_entry_name",
-    "plan_certificate_transport", "product_action", "reference_codec",
+    "exact_probabilistic", "plan_certificate_transport", "product_action", "reference_codec",
     "task_transition", "timed",
     "test_support", "outcome_selection_pair_test",
-    "model_check::counterexample", "model_check::hyper_counterexample",
+    "model_check::counterexample", "model_check::existential_outcome",
+    "model_check::hyper_counterexample", "model_check::hyper_outcome",
     "model_check::hyper_smt_outcome", "model_check::identity", "model_check::item",
     "model_check::limits", "model_check::outcome", "model_check::state_graph",
     "model_check::subject_identity", "statistical::claim", "statistical::verdict",
@@ -87,7 +88,7 @@ paths = [
     "refinement::failure", "refinement::history", "refinement::liveness", "refinement::map",
     "refinement::outcome", "refinement::package", "refinement::protocol_system",
     "refinement::read", "refinement::step", "refinement::subject",
-    "model_check::replay::identity", "exact_probabilistic",
+    "model_check::replay::identity",
 ]
 
 [[crates]]
