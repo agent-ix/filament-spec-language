@@ -813,7 +813,7 @@ struct TransferPremise {
 }
 
 /// Execute selection, premise admission, analysis, and transfer settlement.
-#[implements("FR-1052-AC-17")]
+#[implements("FR-1052-AC-17", "FR-1030-AC-2")]
 pub fn execute_transfer(
     input: TransferExecutionInput<'_>,
 ) -> Result<TransferExecutionResult, TransferExecutionFailure> {
@@ -1239,8 +1239,8 @@ pub(crate) fn analyze_transfer_items(
     Ok(analyzed.0.get("items").and_then(Value::as_array).cloned())
 }
 
-/// Build and settle one transfer from checked declarations and admitted premises.
-#[implements("FR-1030-AC-1", "FR-1030-AC-2")]
+/// Settle one transfer from its checked facts and the two admitted premises.
+#[implements("FR-1030-AC-1")]
 pub(crate) fn settle_clause(
     facts: TransferFacts,
     stutter_closure: bool,
