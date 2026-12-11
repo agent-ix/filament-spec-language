@@ -503,6 +503,7 @@ const BASE: &[BaseRow] = &[
             "shared_wire::rational",
             "shared_wire::state",
             "shared_wire::transition",
+            "shared_wire::witness_record",
         ],
         prefix: "fsl_replay::",
         extent: Extent::TypeItems,
