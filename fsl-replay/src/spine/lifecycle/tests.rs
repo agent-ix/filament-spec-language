@@ -2333,7 +2333,7 @@ fn syntax_refusal_does_not_suppress_clean_protocol_emission() {
         protocol_source("Z", true)
     ));
     let failure = crate::compile_package(crate::CompileRequest::new(
-        crate::compile::CompileUnit {
+        crate::spine::compile::CompileUnit {
             source: identity(),
             package_name: "fixture".to_owned(),
             path: "unit.native",
@@ -2673,7 +2673,7 @@ fn state_clause_refusal_keeps_protocol_result_cleared() {
     );
 
     let compile_failure = crate::compile_package(crate::CompileRequest::new(
-        crate::compile::CompileUnit {
+        crate::spine::compile::CompileUnit {
             source: identity(),
             package_name: "fixture".to_owned(),
             path: "unit.native",

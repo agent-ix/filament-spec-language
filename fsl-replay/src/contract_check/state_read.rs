@@ -11,37 +11,7 @@ pub use fsl_eval::simulation::model::{ReadLink, ReadStateRecord};
 use ix_trace_rs::implements;
 use serde_json::Value as Json;
 
-/// Why a record is no state record (FSpec FR-485-AC-19).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StateRecordRefusal {
-    /// The value is no FR-181 `record`, or its name is not the context's.
-    Record,
-    /// Fewer than `T` entries follow the object fields.
-    TooFewMembers,
-    /// A member is not of the right name.
-    MemberName,
-    /// A population is not a `map`, or an extent not a `set` of link records.
-    MemberForm,
-    /// A map key is not a `reference`.
-    KeyNotReference,
-    /// A map key repeats.
-    KeyRepeated,
-    /// Map keys are not in RFC 8785 byte order.
-    KeyOrder,
-    /// An object record is not named by the declaration-key text of its key's
-    /// `object_type.original`.
-    ObjectName,
-    /// An object record's type is unknown to the reader.
-    ObjectUnknown,
-    /// An object record's fields are not its type's, in declared order.
-    FieldOrder,
-    /// An object is of a type its population does not cover.
-    TypeNotCovered,
-    /// A population holds more objects than its authored maximum.
-    OverMaximum,
-    /// A link end is no object of the state.
-    LinkEnd,
-}
+pub use super::vocabulary::StateRecordRefusal;
 
 fn bytes(value: &Json) -> Option<Vec<u8>> {
     filament_canonical::to_vec(value, filament_canonical::Limits::new(u64::MAX)).ok()

@@ -67,7 +67,7 @@ fn a_safety_certificate_rejects_an_unexpected_non_zeno_member() {
 /// lowered by 1000, stored as given and so not its own closure.
 fn with_unclosed_zone(certificate: &Certificate, target: usize) -> Certificate {
     let mut forged = certificate.clone();
-    let zone = &forged.nodes[target].zone;
+    let zone = crate::timed_world::zone_of(&forged.nodes[target].zone);
     let dim = zone.dim();
     let mut bounds = Vec::new();
     let mut lowered = false;
@@ -85,8 +85,8 @@ fn with_unclosed_zone(certificate: &Certificate, target: usize) -> Certificate {
         }
     }
     assert!(lowered, "a zone with a finite bound");
-    forged.nodes[target].zone = Zone::from_stored_bounds(dim, bounds).expect("dim * dim bounds");
-    assert!(!forged.nodes[target].zone.is_canonical());
+    forged.nodes[target].zone = fsl_replay::StoredZone::new(dim, bounds).expect("dim * dim bounds");
+    assert!(!crate::timed_world::zone_of(&forged.nodes[target].zone).is_canonical());
     forged
 }
 
@@ -136,7 +136,7 @@ fn an_unclosed_zone_does_not_change_the_obligation_or_limit_outcome() {
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &other,
-        &forged,
+        &fsl_replay::read_stored_certificate(&forged).expect("a matrix"),
         CertificateCheckLimits::default(),
         &Cancel::new(),
     )
@@ -334,7 +334,7 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
             },
         },
         &certificate.obligation,
-        &certificate,
+        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
         CertificateCheckLimits::default(),
         &Cancel::new(),
     );
@@ -385,7 +385,8 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
         .find(|edge| edge.from == 0 && edge.to != 0)
         .expect("an edge out of the initial node")
         .to;
-    shrunk.nodes[send].zone = Zone::zero(shrunk.nodes[send].zone.dim());
+    shrunk.nodes[send].zone =
+        crate::timed_world::stored_of(&Zone::zero(shrunk.nodes[send].zone.dim()));
     assert_verdict(
         &(verdict(&world, &shrunk)),
         &(rejected(
@@ -478,7 +479,7 @@ fn identity_and_budgets_are_checked_first() {
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &other,
-        &certificate,
+        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
         CertificateCheckLimits::default(),
         &Cancel::new(),
     )
@@ -866,7 +867,9 @@ fn a_deadlock_is_not_hidden_by_coverage() {
     certificate.obligation.kind = ObligationKind::DeadlockFreedom;
     let scale = certificate.scale.clone();
     for listed in &mut certificate.nodes {
-        listed.zone.constrain(1, 0, &scale, false).expect("a clock");
+        crate::timed_world::edit_zone(&mut listed.zone, |zone| {
+            zone.constrain(1, 0, &scale, false).expect("a clock");
+        });
     }
     assert!(matches!(
         verdict(&guarded, &certificate),
@@ -1182,7 +1185,7 @@ fn an_identity_mismatch_names_both_identities() {
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &certificate.obligation,
-        &certificate,
+        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
         CertificateCheckLimits::default(),
         &Cancel::new(),
     )

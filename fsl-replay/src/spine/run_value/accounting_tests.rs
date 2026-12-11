@@ -2,6 +2,7 @@
 //! Genuine call-world acceptance for canonical conversion accounting.
 
 use crate::reference_codec::ReferenceCodec;
+use crate::TaskTransitionTemplateWire;
 use filament_exact::{Cancel, IntegerDecimalBudget, Reservation, ReservationDenied, Value};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedPhase, SuppliedRun};
 use fsl_eval::execution::{

@@ -112,16 +112,15 @@ use crate::certificate::protocol_fairness::{ClauseConstraints, FairnessInputs};
 use crate::certificate::recording::Recording;
 use crate::certificate::scc::{check_partition, Component, ComponentCertificate};
 use crate::certificate::subject::{
-    own_item, own_item_clause, protocol_subject, CheckedSubject, OwnClause, ProtocolCheckSubject,
-    SubjectPackage,
+    own_item, own_item_clause, protocol_subject, OwnClause, SubjectPackage,
 };
 use crate::certificate::{CertificateLocus, CertificateMember, CertificateRule};
 use crate::model_check::identity::ClauseRootRefusal;
 use crate::model_check::item::{CheckItem, ItemRefusal, ModelCheckItem};
-use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits};
+use crate::limits::model_check_limits::ModelCheckLimits;
+use crate::model_check::limits::ModelCheckLimit;
 pub(crate) use crate::proof_result::proof_certificate::{ClosureCertificate, ProductStateRef};
 use crate::proof_result::{IncompleteCause, InstanceBound, MemoryBound, MemoryBoundMember};
-use fsl_eval::smt::SmtEncodingLimits;
 use fsl_package_base::{PackageProvision, TemporalClockSelection};
 use ix_trace_rs::implements;
 
@@ -131,32 +130,9 @@ use zero_progress::{ZeroGraph, ZeroProgressStop};
 mod zero_progress;
 
 pub(crate) mod vocabulary;
-pub use vocabulary::{CertificateRejection, TemporalCertificateCheck};
-
-
-/// FR-338's certificate request: the model subject, re-admitted by the
-/// checker itself from its own model input, and the item, which the checker
-/// rebuilds from the checked package (FR-1051 "No producer objects").
-pub struct CertificateRequest<'a> {
-    /// The model subject (FR-125): the package handle, binding, limits and
-    /// proof bounds; the checker reads the model input from the package.
-    pub subject: CheckedSubject<'a>,
-    /// Producer-supplied emission evidence for a source-package root lookup.
-    /// Typed errors are interpreted only when this request resolves to a
-    /// Clause path that needs the provision; other items preserve their
-    /// existing result without consulting this field.
-    pub package_provision: Result<Option<PackageProvision>, fsl_package::ImportViewRefusal>,
-    /// Explicit clock configurations selected for this subject's checked
-    /// temporal declarations. The subject's package was checked with these
-    /// same selections ([`crate::model_check::identity::ClauseIdentity::resolve`]).
-    pub temporal_clock_selections: &'a [TemporalClockSelection],
-    /// The item, by its claim occurrence: the checker reads the clause or
-    /// the invariant's name and builds the letters itself.
-    pub item: CheckItem<'a>,
-    /// The encoding limits used by the backend for this item's queries
-    /// (FR-315); certificate checks rebuild queries under these same limits.
-    pub smt_encoding: SmtEncodingLimits,
-}
+pub use vocabulary::{
+    CertificateRejection, CertificateRequest, ProtocolCertificateRequest, TemporalCertificateCheck,
+};
 
 /// Why [`check_closure`] checked nothing: the request, not the certificate,
 /// is at fault.
@@ -423,34 +399,6 @@ fn package_provision_for_clause<'a>(
         Ok(provision) => Ok(provision.as_ref()),
         Err(_) => Err(ClauseRootRefusal::MissingProvision),
     }
-}
-
-/// FR-338's certificate request over a protocol subject (FR-215, ADR-027
-/// TS-6): the protocol subject, re-admitted by the checker itself, and the
-/// item.
-pub struct ProtocolCertificateRequest<'a> {
-    /// The protocol subject (FR-205).
-    pub subject: ProtocolCheckSubject<'a>,
-    /// Producer-supplied emission evidence for a source-package root lookup.
-    /// Typed errors are interpreted only when this request resolves to a
-    /// Clause path that needs the provision; other items preserve their
-    /// existing result without consulting this field.
-    pub package_provision: Result<Option<PackageProvision>, fsl_package::ImportViewRefusal>,
-    /// Explicit clock configurations selected for this subject's checked
-    /// temporal declarations. The subject's package was checked with these
-    /// same selections ([`crate::model_check::identity::ClauseIdentity::resolve`]).
-    pub temporal_clock_selections: &'a [TemporalClockSelection],
-    /// The item.
-    pub item: crate::model_check::item::OwnedCheckItem,
-    /// The `max_store_buffer` the run used; `None` for the default 4
-    /// (FR-225).
-    pub max_store_buffer: Option<u64>,
-    /// The `max_messages` the run used; `None` runs with the default 4
-    /// (FR-225).
-    pub max_messages: Option<u64>,
-    /// The `max_live_instances` the run used; `None` for the default 3
-    /// (ADR-027 AE-4).
-    pub max_live_instances: Option<u64>,
 }
 
 /// FR-338 over a protocol subject: [`check_closure`]'s check, with the

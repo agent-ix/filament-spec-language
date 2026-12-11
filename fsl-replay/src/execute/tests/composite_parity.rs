@@ -23,6 +23,7 @@ use crate::execute::ParityBoundRefusal;
 use crate::identity::DeclaredDomain;
 use crate::scalar::{OperandIdentity, ScalarClaim};
 use crate::witness::{WitnessField, WitnessSlot};
+use crate::ScalarAgreementView;
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::{SuppliedLimitKind, SuppliedLimits};
 

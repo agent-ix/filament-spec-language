@@ -259,6 +259,7 @@ use DigitalDeadlineKey
 use DigitalGraphEdge
 use DigitalGraphLimit
 use DigitalProductKeyInput
+use DigitalProductKeyRead
 use DigitalStateGraph
 use DigitalTail
 use DisagreementCause
@@ -868,6 +869,7 @@ use STEP_INDUCTION_DEPTH
 use SafetyOutcome
 use SafetyUndecided
 use ScalarAgreement
+use ScalarAgreementView
 use ScalarClaim
 use ScalarIdentityMismatch
 use ScalarLimits
@@ -966,6 +968,9 @@ use StepSimulationSettlement
 use StepSite
 use StepVerdict
 use StepViewRefusal
+use StoredCertNode
+use StoredZone
+use StoredZoneCertificate
 use StrongFairnessHint
 use SubformulaId
 use SubjectBinding
@@ -1009,6 +1014,7 @@ use TaskSetRefusal
 use TaskSubtraction
 use TaskTimeProgress
 use TaskTransitionTemplate
+use TaskTransitionTemplateWire
 use TemporalCertificateCheck
 use TemporalCounterexample
 use TemporalCounterexampleReadRefusal
@@ -1111,6 +1117,7 @@ use ZoneCertificateReferenceError
 use ZoneCertificateRefusal
 use ZoneCertificateRequest
 use ZoneCertificateVerdict
+use ZoneCertificateWire
 use ZoneCertificateWireError
 use ZoneError
 use ZoneObligation
@@ -1187,6 +1194,7 @@ use graph_evidence_wire_for_parameters
 use graph_undefined_occurrence
 use hybrid_locus_site
 use hybrid_locus_wire
+use hybrid_plugin_proof_record
 use hyper_counterexample_wire
 use incomplete_fields_json
 use is_digital_timed_key
@@ -1248,6 +1256,7 @@ use read_recording_result_entry
 use read_reset_long_run_probability_certificate
 use read_result_entry
 use read_settlement_request
+use read_stored_certificate
 use read_supplied_limits
 use read_task_temporal_counterexample
 use read_task_temporal_document

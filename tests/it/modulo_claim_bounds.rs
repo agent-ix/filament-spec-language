@@ -7,6 +7,7 @@ use filament_exact::{Cancel, Integer, IntegerInterval, NodeKey, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::{BackendId, SourceIdentity};
+use fsl_replay::settle::plugin_counterexample_record;
 use fsl_replay::spine::default_accounting;
 use fsl_replay::{
     run_with_replay_context, Call, CallArgument, CallerLimits, CanonicalAssignment,
@@ -547,8 +548,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             Some(EvaluatedValue::Boolean(true)),
             "{function} replay value"
         );
-        let terminal =
-            TerminalRecord::from_plugin_counterexample(member.request_index(), plugin, replayed);
+        let terminal = plugin_counterexample_record(member.request_index(), plugin, replayed);
         assert_eq!(
             terminal.backend(),
             Some(&BackendId::new("acme")),

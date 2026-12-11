@@ -25,6 +25,7 @@ use crate::bounds::ReplayLimits;
 use crate::execute::{process_provider_obligation, BoundEntries};
 use crate::limits::CallerLimits;
 use crate::result::ReplayResult;
+use crate::settle::plugin_counterexample_record;
 use crate::spine::{compose_in_mode, ComposeModes, DependencyInput};
 use crate::witness::{CanonicalAssignment, WitnessValue};
 
@@ -926,7 +927,7 @@ fn declaration(fixture: &Fixture, name: &str) -> (OccurrenceKey, NodeKey) {
         .functions()
         .callable(name)
         .expect("declared");
-    let parameter = &crate::call_site::value_identity::callable_parameter_keys(
+    let parameter = &crate::request::call_site::value_identity::callable_parameter_keys(
         fixture.checked.package(),
         &callable,
     )
@@ -963,7 +964,7 @@ fn settle(
     match context.request(key, bounds, &plugin(), assignments) {
         Ok(wire) => {
             let replayed = crate::replay_with_fixture_packages(wire, ReplayLimits::default());
-            TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), replayed)
+            plugin_counterexample_record(RequestIndex::new(0), plugin(), replayed)
         }
         Err(refusal) => refusal.record(RequestIndex::new(0), plugin()),
     }

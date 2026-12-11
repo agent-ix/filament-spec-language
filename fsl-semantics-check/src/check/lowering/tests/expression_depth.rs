@@ -10,6 +10,7 @@
 
 use super::*;
 use crate::check::depth_forms::{declarations, Form, FORMS};
+use crate::check::test_support::debug_text;
 use crate::check::Obligation;
 use filament_semantic_value::call::WrongSnapshotCause;
 use filament_semantic_value::checking::CheckMode;
@@ -44,12 +45,13 @@ pub(super) fn check_on_small_stack(
 /// What a check gives: checked, or the distinct causes it refused on.
 fn outcome(
     checked: Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>>,
-) -> Result<(), Vec<CheckCause>> {
+) -> Result<(), Vec<String>> {
     checked.map(|_| ()).map_err(|refusals| {
-        let mut causes: Vec<CheckCause> = Vec::new();
+        let mut causes: Vec<String> = Vec::new();
         for refusal in refusals {
-            if !causes.contains(refusal.cause.as_ref()) {
-                causes.push(*refusal.cause);
+            let text = debug_text(refusal.cause.as_ref());
+            if !causes.contains(&text) {
+                causes.push(text);
             }
         }
         causes
@@ -67,7 +69,10 @@ fn every_nested_form_checks_at_1000_levels_as_at_2_on_a_small_stack() {
         let shallow = outcome(check_on_small_stack(form, 2, CheckingLimits::default()));
         match (form, &shallow) {
             (Form::Field, Err(causes)) => {
-                assert_eq!(causes, &[CheckCause::Unproved(Obligation::Presence)]);
+                assert_eq!(
+                    causes,
+                    &[debug_text(&CheckCause::Unproved(Obligation::Presence))]
+                );
             }
             (Form::Field, Ok(())) => panic!("an unguarded `value` is unproved"),
             (_, Ok(())) => {}
@@ -150,7 +155,9 @@ fn a_postcondition_pre_over_1000_levels_refuses_on_a_small_stack() {
             .expect("the check completes on a 512 KiB stack")
     });
     assert_eq!(
-        *refused.expect_err("no eligible read").cause,
-        CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead)
+        debug_text(&*refused.expect_err("no eligible read").cause),
+        debug_text(&CheckCause::WrongSnapshot(
+            WrongSnapshotCause::ForbiddenPreRead
+        ))
     );
 }

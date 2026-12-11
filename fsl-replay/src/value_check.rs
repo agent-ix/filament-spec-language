@@ -15,7 +15,7 @@
 //!   [`ValueCheckVerdict`];
 //! * [`ValueTarget::replay`] re-evaluates a violating assignment and returns
 //!   a [`ReproducedViolation`] only when the same violation recurs. That
-//!   token is the only evidence [`crate::TerminalRecord::refuted_by_assignment`]
+//!   token is the only evidence `settle::value_check::refuted_by_assignment`
 //!   accepts, so an arm cannot report `refuted` for a candidate its native
 //!   replay did not reproduce (FR-483 "Counterexample and evidence kind").
 //!
@@ -57,8 +57,8 @@ use ix_trace_rs::implements;
 mod domain_walk;
 mod vocabulary;
 pub use vocabulary::{
-    Assignment, ParameterDomain, UndefinedAt, UnsupportedDomain, ValueCheckVerdict, Violation,
-    DEFAULT_MAX_CASES,
+    Assignment, ParameterDomain, ReproducedViolation, UndefinedAt, UnsupportedDomain,
+    ValueCheckVerdict, Violation, DEFAULT_MAX_CASES,
 };
 
 /// Why a claim selects no evaluable target.
@@ -111,15 +111,6 @@ impl TargetParameter {
     pub fn domain(&self) -> &ParameterDomain {
         &self.domain
     }
-}
-
-/// A violation the native replay reproduced: the only evidence of a
-/// `refuted` arm outcome.
-#[derive(Clone, Debug)]
-pub struct ReproducedViolation {
-    assignment: Assignment,
-    violation: Violation,
-    package_wire: Option<Result<serde_json::Value, crate::CounterexampleWireError>>,
 }
 
 impl ReproducedViolation {

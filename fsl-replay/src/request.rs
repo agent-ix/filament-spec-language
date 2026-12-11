@@ -35,6 +35,8 @@ use fsl_package_base::ObligationIdentity;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
+pub(crate) mod call_requirements;
+pub(crate) mod call_site;
 mod package;
 use filament_contract_model::CheckedRefinementInternal;
 pub(crate) use package::FunctionRecord;
@@ -1248,7 +1250,7 @@ impl ReplayRequest {
         // runs under and any claim binds (FR-255 Behavior 10).
         let accounting_limits = wire.effective_accounting_limits();
         let model_graph_certificate = match &wire.source {
-            ReplaySource::ModelGraph(envelope) => envelope.retained_certificate().is_some(),
+            ReplaySource::ModelGraph(envelope) => envelope.zone_certificate().is_some(),
             _ => false,
         };
         let stage_limits = StageLimits::decode(wire.stage_limits, model_graph_certificate)

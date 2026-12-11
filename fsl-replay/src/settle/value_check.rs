@@ -14,16 +14,14 @@ use fsl_foundation::{BackendId, RequestIndex};
 type ValueOutcomeInput =
     ValueOutcome<Box<ReproducedViolation>, Stop, ClaimForm, crate::ValueCheckUnsupported>;
 
-impl TerminalRecord {
-    /// FSpec FR-483: a `refuted` record whose violating assignment the
-    /// native replay reproduced. The token is the only evidence accepted.
-    pub(crate) fn refuted_by_assignment(
-        request_index: RequestIndex,
-        backend: BackendId,
-        _reproduced: &crate::value_check::ReproducedViolation,
-    ) -> Self {
-        Self::with_backend(request_index, backend, TerminalValue::Refuted)
-    }
+/// FSpec FR-483: a `refuted` record whose violating assignment the
+/// native replay reproduced. The token is the only evidence accepted.
+fn refuted_by_assignment(
+    request_index: RequestIndex,
+    backend: BackendId,
+    _reproduced: &crate::value_check::ReproducedViolation,
+) -> TerminalRecord {
+    TerminalRecord::with_backend(request_index, backend, TerminalValue::Refuted)
 }
 
 /// Settle one value-validity engine outcome as its FR-331 terminal record.
@@ -35,7 +33,7 @@ pub(super) fn settle_value_outcome(
     let (record, reproduced) = match outcome {
         ValueOutcome::Proved { .. } => (TerminalRecord::exhaustive(index, backend), None),
         ValueOutcome::Refuted(reproduced) => (
-            TerminalRecord::refuted_by_assignment(index, backend, &reproduced),
+            refuted_by_assignment(index, backend, &reproduced),
             Some(*reproduced),
         ),
         ValueOutcome::ReplayParity => (

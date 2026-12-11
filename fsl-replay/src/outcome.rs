@@ -10009,7 +10009,7 @@ mod tests {
             ),
             (
                 TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(
-                    crate::proof_result::scalar_agreement::ScalarAgreement::new(
+                    crate::scalar::scalar_agreement(
                         crate::scalar::ScalarClaim::Function(Box::new(crate::ValueIdentity {
                             obligation: fsl_package_base::ObligationIdentity::new(
                                 crate::fixture_node(1),

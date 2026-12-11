@@ -18,9 +18,9 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ClockRole, TaskAutomaton, TaskProductSystem};
 use fsl_eval::simulation::StateKey;
 use fsl_replay::{
-    CertEdge, CertNode, DivergenceWitness, DivergentTarget, TaskClockCeiling,
-    TaskDiagonalConstraint, TaskDiagonalOperator, TaskProductCertificate, TaskSubtraction, Zone,
-    ZoneCertificate,
+    CertEdge, DivergenceWitness, DivergentTarget, StoredCertNode, StoredZone,
+    StoredZoneCertificate, TaskClockCeiling, TaskDiagonalConstraint, TaskDiagonalOperator,
+    TaskProductCertificate, TaskSubtraction,
 };
 use num_bigint::BigInt;
 
@@ -42,7 +42,7 @@ pub fn no_release_task_product_certificate(
     obligation: OccurrenceKey,
     limits: super::ZoneCheckLimits,
     cancel: &filament_exact::Cancel,
-) -> Result<Option<ZoneCertificate<OccurrenceKey>>, super::ZoneCheckRefusal> {
+) -> Result<Option<StoredZoneCertificate<OccurrenceKey>>, super::ZoneCheckRefusal> {
     use super::search::{Halt, Judged, Run, Searched};
     let mut run = Run::new(
         product.source(),
@@ -153,14 +153,14 @@ fn looser(left: &Cell, right: &Cell) -> Cell {
 }
 
 /// The all-zero zone a node holds until its hull replaces it.
-fn placeholder_zone(dim: usize) -> Option<Zone> {
+fn placeholder_zone(dim: usize) -> Option<StoredZone> {
     stored_zone(
         dim,
         vec![Some((BigInt::from(0), false)); dim.checked_mul(dim)?],
     )
 }
 
-fn core_zone(dim: usize, cells: Vec<Cell>) -> Option<Zone> {
+fn core_zone(dim: usize, cells: Vec<Cell>) -> Option<StoredZone> {
     stored_zone(dim, cells)
 }
 
@@ -248,7 +248,7 @@ pub fn task_product_certificate(
     automaton: &TaskAutomaton<'_, '_, '_>,
     graph: &SymbolicGraph,
     obligation: OccurrenceKey,
-) -> Result<ZoneCertificate<OccurrenceKey>, TaskCertificateRefusal> {
+) -> Result<StoredZoneCertificate<OccurrenceKey>, TaskCertificateRefusal> {
     use TaskCertificateRefusal as Refusal;
     if graph.vertices.iter().any(|vertex| vertex.missed) {
         return Err(Refusal::Missed);
@@ -256,7 +256,7 @@ pub fn task_product_certificate(
     let dim = automaton.clocks().len() + 1;
     let mut node_of_key = BTreeMap::new();
     let mut hulls: Vec<Vec<Cell>> = Vec::new();
-    let mut nodes: Vec<CertNode> = Vec::new();
+    let mut nodes: Vec<StoredCertNode> = Vec::new();
     let mut node_of_vertex = Vec::with_capacity(graph.vertices.len());
     for vertex in &graph.vertices {
         let own = cells(&vertex.zone).ok_or(Refusal::Shape)?;
@@ -268,7 +268,7 @@ pub fn task_product_certificate(
         } else {
             let node = nodes.len();
             hulls.push(own.clone());
-            nodes.push(CertNode {
+            nodes.push(StoredCertNode {
                 state_key: vertex.key.clone(),
                 automaton_state: 0,
                 zone: placeholder_zone(dim).ok_or(Refusal::Shape)?,
@@ -342,7 +342,7 @@ pub fn task_product_certificate(
         })
         .collect();
     let admitted = witness(graph, &node_of_vertex, &edge_of).ok_or(Refusal::NoDivergence)?;
-    Ok(ZoneCertificate {
+    Ok(StoredZoneCertificate {
         obligation,
         scale: Integer::from_big(graph.scale.clone()),
         lu_bounds: fsl_replay::LuBounds {
@@ -502,67 +502,6 @@ fn witness(
         }
     }
     None
-}
-
-/// The wire `built` writes and the certificate the checker reads from it, or
-/// `None` when the reading is not `built`: a different identity, `admitted`
-/// witness (start, path and divergent target: the wire carries no target, so
-/// a changed one shows only in the decoded value) or respelling. Transitions
-/// are equal by wire spelling, never structurally.
-pub fn read_back_unchanged(
-    built: &ZoneCertificate<OccurrenceKey>,
-    identity: serde_json::Value,
-    claim: &OccurrenceKey,
-) -> Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)> {
-    read_back(built, identity, claim, None)
-}
-
-/// Reads the emitted task certificate with genuine source clock identities.
-/// Its LU bounds, guard fragments, delay edges and admission witness must all
-/// survive the round trip unchanged before the independent check runs.
-pub fn read_back_unchanged_with_source(
-    built: &ZoneCertificate<OccurrenceKey>,
-    identity: serde_json::Value,
-    claim: &OccurrenceKey,
-    source: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
-) -> Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)> {
-    read_back(built, identity, claim, Some(source))
-}
-
-fn read_back(
-    built: &ZoneCertificate<OccurrenceKey>,
-    identity: serde_json::Value,
-    claim: &OccurrenceKey,
-    source: Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>>,
-) -> Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)> {
-    let wire = match source {
-        Some(source) => built.to_wire_with_source(identity.clone(), source),
-        None => built.to_wire(identity.clone()),
-    }
-    .ok()?;
-    let (read, read_identity) = match source {
-        Some(source) => ZoneCertificate::from_wire_with_source(&wire, claim.clone(), source),
-        None => ZoneCertificate::from_wire(&wire, claim.clone()),
-    }
-    .ok()?;
-    let written = match source {
-        Some(source) => read.to_wire_with_source(read_identity.clone(), source),
-        None => read.to_wire(read_identity.clone()),
-    }
-    .ok()?;
-    (read_identity == identity
-        && read.admitted == built.admitted
-        && read.lu_bounds == built.lu_bounds
-        && read.edges.len() == built.edges.len()
-        && read.edges.iter().zip(&built.edges).all(|(read, built)| {
-            read.from == built.from
-                && read.to == built.to
-                && read.part == built.part
-                && read.horizon == built.horizon
-                && read.silent == built.silent
-        })
-        && written == wire)
-        .then_some((wire, read))
 }
 
 /// The reading of a wire edge list `flat` from `start`, as

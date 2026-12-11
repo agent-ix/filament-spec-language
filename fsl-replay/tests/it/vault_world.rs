@@ -743,22 +743,19 @@ impl World {
 /// Source-route closure requests carry the producer's emitted bytes and
 /// dependency closure. The checker binds and reads this evidence itself.
 fn closure_request<'a>(world: &'a World) -> fsl_replay::CertificateRequest<'a> {
-    let limits = fsl_package::EmitLimits::fixture();
-    let emission = fsl_package::emit(
-        &world.package,
-        &fsl_package::EmitRequest::new(limits).analysis(),
-    );
-    let closure = fsl_package::provide_closure(&world.package, limits)
-        .expect("the fixture dependency closure emits");
     fsl_replay::CertificateRequest {
         subject: world.checked_subject(),
         temporal_clock_selections: &[],
         item: fsl_replay::CheckItem::Clause {
             claim: world.temporal_claim(),
         },
-        package_provision: Ok(Some(fsl_package_base::PackageProvision::new(
-            emission, closure,
-        ))),
+        package_provision: fsl_package::provide_package(
+            &world.package,
+            &[],
+            fsl_package::EmitLimits::fixture(),
+            &filament_exact::Cancel::new(),
+        )
+        .map(Some),
         smt_encoding: Default::default(),
     }
 }
@@ -938,15 +935,7 @@ mod tp4 {
     use super::{Json, World, FORALL_EXISTS};
 
     fn temporal_request<'a>(world: &'a World) -> CertificateRequest<'a> {
-        CertificateRequest {
-            subject: world.checked_subject(),
-            temporal_clock_selections: &[],
-            item: fsl_replay::CheckItem::Clause {
-                claim: world.temporal_claim(),
-            },
-            package_provision: Ok(None),
-            smt_encoding: Default::default(),
-        }
+        super::closure_request(world)
     }
 
     fn tp2_request<'a>(world: &'a World) -> CertificateRequest<'a> {
@@ -2413,15 +2402,7 @@ mod tp4 {
             ),
             "unexpected encoder result: {rebuilt:?}"
         );
-        let request = CertificateRequest {
-            subject: world.checked_subject(),
-            temporal_clock_selections: &[],
-            item: fsl_replay::CheckItem::Clause {
-                claim: world.temporal_claim(),
-            },
-            package_provision: Ok(None),
-            smt_encoding: Default::default(),
-        };
+        let request = super::closure_request(&world);
         let certificate = SmtProofCertificate::Inductive {
             format: ProofFormat::Alethe,
             base: RefutedQuery {

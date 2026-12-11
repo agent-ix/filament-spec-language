@@ -10,7 +10,7 @@ use fsl_semantics::model::intake::ModelPackageInput;
 use crate::admitted::{classify, context_of, AdmittedContext, AdmittedRefusal, AdmittedResource};
 use crate::application::{retain_compiled_closure, CheckedClosureCompilation};
 use crate::bounds::ReplayLimits;
-use crate::compile::{CompileRequest, CompileUnit};
+use crate::spine::compile::{CompileRequest, CompileUnit};
 use crate::execute::{
     request_limits, run_spine_with_temporal_selections_and_execution_points, Recompiled,
     ReplayRefusal, SpineUnit,

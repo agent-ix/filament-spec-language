@@ -8,6 +8,7 @@
 //! checked. The caller supplies both: `check` runs the certificate checker
 //! and `replay` the replay.
 
+use crate::certificate::zone_certificate::{read_stored_certificate, StoredZoneCertificate};
 use crate::{
     CertificateRejection, CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit,
     ModelTraceReplayResult, ModelTraceSettlement, NonZeno, ProofBasis, ReachedLimit,
@@ -168,7 +169,7 @@ impl ZoneCheckRecord {
 /// - FR-160: a symmetry-reduced `Holds` is `Proved{Reduced, Uncertified}`,
 ///   and `SymmetryBroken` is `Inconclusive`.
 #[implements("FSpec-FR-331-AC-87")]
-pub fn settle_zone_check<S>(
+pub fn settle_zone_check<S: Clone>(
     item: ZoneItem<'_, S>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
@@ -193,9 +194,11 @@ pub fn settle_zone_check<S>(
         ZoneItem::Outcome(outcome) => outcome,
     };
     Ok(match outcome {
-        ZoneCheckOutcome::Holds { certificate, .. } => {
-            certified(check(certificate), certificate.non_zeno, output_owner)?
-        }
+        ZoneCheckOutcome::Holds { certificate, .. } => certified(
+            check(&checked_form(certificate)?),
+            certificate.non_zeno,
+            output_owner,
+        )?,
         // FR-160 (FSpec FR-430): a symmetry-reduced proof, which no core
         // checker reads. FR-235's map has no reduced row (spec gap
         // STD-493); FR-160's is used.
@@ -449,7 +452,7 @@ fn certified<O>(
 /// lasso; an `Unsupported` one is V-8 with its cause (ADR-020 AX-5); and
 /// otherwise it takes the safety half's rows.
 #[implements("FSpec-FR-331-AC-87")]
-pub fn settle_timed_refinement<S>(
+pub fn settle_timed_refinement<S: Clone>(
     outcome: &TimedRefinementOutcome<S>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
@@ -463,7 +466,7 @@ pub fn settle_timed_refinement<S>(
 ) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
     let liveness = match (&outcome.safety, &outcome.liveness) {
         (TimedSafetyOutcome::Holds { certificate, .. }, Some(liveness)) => {
-            let safety = certified(check(certificate), None, output_owner)?;
+            let safety = certified(check(&checked_form(certificate)?), None, output_owner)?;
             if !matches!(safety.value.native_value(), TerminalValue::Proved { .. }) {
                 return Ok(safety);
             }
@@ -503,7 +506,7 @@ pub fn settle_timed_refinement<S>(
 }
 
 /// The safety half's record, by FR-144's rows over EN-6's causes.
-fn timed_safety<S>(
+fn timed_safety<S: Clone>(
     outcome: &TimedSafetyOutcome<S>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
@@ -517,7 +520,7 @@ fn timed_safety<S>(
 ) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
     Ok(match outcome {
         TimedSafetyOutcome::Holds { certificate, .. } => {
-            return certified(check(certificate), None, output_owner)
+            return certified(check(&checked_form(certificate)?), None, output_owner)
         }
         TimedSafetyOutcome::Violated { counterexample, .. } => {
             return violated(counterexample, replay, output_owner)
@@ -526,6 +529,14 @@ fn timed_safety<S>(
         TimedSafetyOutcome::Stopped { cause, .. } => timed_stopped(*cause, cancel),
         TimedSafetyOutcome::Fault { .. } => ZoneCheckRecord::failed(),
     })
+}
+
+/// The checker's reading of the certificate an engine stored.
+fn checked_form<S: Clone>(
+    certificate: &StoredZoneCertificate<ItemObligation<S>>,
+) -> Result<ZoneCertificate<ItemObligation<S>>, ZoneCheckRefusal> {
+    read_stored_certificate(&certificate)
+        .map_err(|_| ZoneCheckRefusal::Fault("zone-certificate-shape"))
 }
 
 /// A half's counterexample: `refuted`, `decisive-counterexample`, only when

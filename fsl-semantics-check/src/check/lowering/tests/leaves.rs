@@ -3,6 +3,7 @@
 //! walk over declared records, unions and recursion groups.
 
 use super::*;
+use crate::check::test_support::debug_text;
 use filament_semantic_value::checking::CheckMode;
 
 fn text(max: u64, profile: TextProfile) -> ValueType {
@@ -1021,14 +1022,14 @@ fn a_text_reachable_cluster_refuses_on_the_default_node_ceiling() {
     let refusals = eq_over(text_cluster(9), "R0", CheckingLimits::default())
         .expect_err("the nine-record cluster's leaves pass the default node ceiling");
     assert_eq!(
-        *refusals[0].cause,
-        CheckCause::ResourceExhausted(Box::new(StageLimitCause {
+        debug_text(&*refusals[0].cause),
+        debug_text(&CheckCause::ResourceExhausted(Box::new(StageLimitCause {
             stage: CheckingStage::Typing,
             kind: CheckingLimitKind::Nodes,
             limit: 100_000,
             actual: 100_001,
             region: None,
-        }))
+        })))
     );
     assert_eq!(refusals[0].cause.code().as_str(), "stage_limit_exceeded");
     assert_eq!(refusals[0].cause.cause(), Some("node-count-exceeded"));

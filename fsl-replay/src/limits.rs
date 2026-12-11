@@ -23,17 +23,16 @@ use fsl_semantics::model::population::PopulationAdmissionLimits;
 use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
+pub(crate) mod model_check_limits;
 pub(crate) mod plan_search;
-
 pub(crate) mod spine_limits;
 pub(crate) mod statistical_limits;
 
 use crate::bounds::ReplayLimits;
-use crate::model_check::limits::{ExactProbLimits, ModelCheckLimits};
-use crate::statistical::claim::TimedSampling;
+use model_check_limits::{ExactProbLimits, ModelCheckLimits};
 use fsl_eval::smt::SmtEncodingLimits;
 use spine_limits::{default_accounting, SpineLimits, DEFAULT_WORK_UNITS};
-use statistical_limits::StatisticalLimits;
+use statistical_limits::{StatisticalLimits, TimedSampling};
 
 /// The call's accounting limits (`filament.value.accounting/v1`): each of the
 /// ten counters is an [`AccountingSetting`] named `accounting.<counter>` (FR-255's
@@ -1394,7 +1393,7 @@ impl Default for CertificateCheckLimits {
         Self {
             max_certificate_edges: 1 << 24,
             max_certificate_bytes: 1 << 30,
-            max_automaton_states: crate::model_check::limits::DEFAULT_MAX_AUTOMATON_STATES,
+            max_automaton_states: model_check_limits::DEFAULT_MAX_AUTOMATON_STATES,
             max_check_work: fsl_foundation::setting::DEFAULT_ZONE_CHECK_MAX_CHECK_WORK,
         }
     }

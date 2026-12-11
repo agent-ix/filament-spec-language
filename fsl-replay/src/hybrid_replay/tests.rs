@@ -16,6 +16,7 @@ use super::expand::Expander;
 use super::interval::{IValue, Interval, IntervalEvaluator};
 use super::poly::Poly;
 use super::*;
+use crate::hybrid_plugin_proof_record;
 
 mod activation_tests;
 mod certificate_tests;
@@ -1285,13 +1286,8 @@ mod settlement {
         };
         let plugin = || BackendId::new("acme");
         let record = |name: &str, basis| {
-            TerminalRecord::from_hybrid_plugin_proof(
-                RequestIndex::new(0),
-                plugin(),
-                basis,
-                claim(&unit, name),
-            )
-            .expect("admitted")
+            hybrid_plugin_proof_record(RequestIndex::new(0), plugin(), basis, claim(&unit, name))
+                .expect("admitted")
         };
         assert!(matches!(
             record("SlowEnough", basis(1)).value(),
@@ -1411,13 +1407,8 @@ mod settlement {
 
         let unit = braking_unit(FLOW, "v = 0");
         let hybrid = |name: &str, basis| {
-            TerminalRecord::from_hybrid_plugin_proof(
-                RequestIndex::new(2),
-                plugin(),
-                basis,
-                claim(&unit, name),
-            )
-            .expect("admitted")
+            hybrid_plugin_proof_record(RequestIndex::new(2), plugin(), basis, claim(&unit, name))
+                .expect("admitted")
         };
         let covering = read(solver(
             "delta-complete",

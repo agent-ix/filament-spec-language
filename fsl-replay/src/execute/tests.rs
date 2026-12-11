@@ -30,6 +30,7 @@ use crate::witness::{
     CanonicalAssignment, DecodeRefusal, Witness, WitnessBinding, WitnessValue, WitnessValueType,
 };
 use crate::DependencySelectionsCause;
+use crate::ScalarAgreementView;
 
 fn replay_operator_parity_with_input(
     wire: ReplayRequestWire,
