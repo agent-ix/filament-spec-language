@@ -3800,8 +3800,10 @@ pub fn evaluate_source_operation_clause(
     objects: &ObjectEnvironment,
     meter: &mut Meter,
 ) -> Result<Evaluation, CallFailure> {
-    let function = fsl_package::select_source_operation_clause(package, anchor, clause)
-        .map_err(protocol_slot::resolve::selection_failure)?;
+    let function = fsl_package_read::source_operation::select_source_operation_clause(
+        package, anchor, clause,
+    )
+    .map_err(protocol_slot::resolve::selection_failure)?;
     let graph = package.checked();
     admit_arguments_under_meter(
         function.parameters(),
