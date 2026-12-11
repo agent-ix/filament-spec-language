@@ -141,6 +141,115 @@ fn timed_abstract_world() -> Refining {
     .unwrap_or_else(|refusals| panic!("{refusals:?}"))
 }
 
+/// The same refinement with a second, empty package source unit for the
+/// diagnostic-locus-only provision identity.
+fn timed_abstract_world_with_secondary_source() -> Refining {
+    let abstract_model =
+        renamed_package(&document(&["y"], &[("send", &["inflight"])]), "test/treq2");
+    let concrete = treq();
+    crate::timed_world::refining_with_secondary_source(
+        &abstract_model,
+        &concrete,
+        &format!(
+            "{DENSE}time A dense unit ms;\n\
+             post ASend using v on A::Call::send {{ self.inflight }}\n\
+             pre ASend2 using v on A::Call::send {{ self.y >= 1 ms }}\n\
+             pre MSend using v on M::Call::send {{ self.x >= 2 ms }}\n\
+             post MSent using v on M::Call::send {{ self.inflight }}\n{}",
+            refinement("self.inflight")
+        ),
+    )
+    .unwrap_or_else(|refusals| panic!("{refusals:?}"))
+}
+
+/// FR-245 accepts the same refinement and writes the same certificate bytes
+/// when its diagnostic locus names either admitted source unit.
+#[trace("TC-700", "FR-245-AC-8")]
+#[test]
+fn changing_refinement_diagnostic_source_preserves_verdict_and_certificate_bytes() {
+    let world = timed_abstract_world_with_secondary_source();
+    let sources = world.package.checker_record().sources();
+    assert_eq!(
+        sources.len(),
+        2,
+        "the package has both admitted source units"
+    );
+    assert_ne!(sources[0], sources[1]);
+
+    let certificate = certified(&world);
+    let certificate_bytes = serde_json::to_vec(
+        &certificate
+            .to_wire(serde_json::json!({"obligation": "same"}))
+            .expect("the certificate writes"),
+    )
+    .expect("the wire value serializes");
+
+    let primary = check_with(&world, certificate_request(&world), &certificate)
+        .expect("the primary diagnostic source is admitted");
+    let mut secondary_request = certificate_request(&world);
+    let fsl_replay::CertifiedItem::Refinement {
+        abstract_package: Ok(abstract_package),
+        ..
+    } = &mut secondary_request.item
+    else {
+        panic!("the request carries refinement package evidence");
+    };
+    abstract_package.artifact_identity = sources[1].clone();
+    let secondary = check_with(&world, secondary_request, &certificate)
+        .expect("the secondary diagnostic source is admitted");
+
+    assert_eq!(primary, ZoneCertificateVerdict::Accepted);
+    assert_eq!(secondary, primary);
+    assert_eq!(
+        serde_json::to_vec(
+            &certificate
+                .to_wire(serde_json::json!({"obligation": "same"}))
+                .expect("the certificate writes"),
+        )
+        .expect("the wire value serializes"),
+        certificate_bytes,
+    );
+
+    let reader_refusal = |artifact_identity: &fsl_foundation::source::provenance::RawSourceRef| {
+        let mut request = certificate_request(&world);
+        let fsl_replay::CertifiedItem::Refinement {
+            abstract_package: Ok(abstract_package),
+            ..
+        } = &mut request.item
+        else {
+            panic!("the request carries refinement package evidence");
+        };
+        let mut emission = fsl_package::emit(
+            &world.package,
+            &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::default()),
+        )
+        .expect("the abstract package emits");
+        let mut wire: serde_json::Value =
+            serde_json::from_slice(emission.package().bytes()).expect("emitted JSON");
+        wire["package"]["identity"] = serde_json::json!("test/different-package");
+        emission = emission
+            .with_package_bytes(serde_json::to_vec(&wire).expect("the modified wire serializes"));
+        abstract_package.package = emission.package().clone();
+        abstract_package.artifact_identity = artifact_identity.clone();
+        match check_with(&world, request, &certificate) {
+            Err(ZoneCertificateRefusal::Provision(refusal)) => {
+                (refusal.code(), format!("{refusal:?}"))
+            }
+            other => panic!("the package name mismatch is a reader refusal: {other:?}"),
+        }
+    };
+    let (primary_code, primary_locus) = reader_refusal(sources[0]);
+    let (secondary_code, secondary_locus) = reader_refusal(sources[1]);
+    assert_eq!(primary_code, secondary_code);
+    assert!(primary_locus.contains(sources[0].identity()));
+    assert!(secondary_locus.contains(sources[1].identity()));
+    assert_eq!(
+        primary_locus.replace(sources[0].identity(), "<diagnostic-source>"),
+        secondary_locus.replace(sources[1].identity(), "<diagnostic-source>"),
+        "only the reader's diagnostic artifact identity changes",
+    );
+}
+
 /// FR-900-AC-1: the abstract clock is present in the zone certificate and
 /// FR-245 recomputes and accepts its guards and resets.
 #[trace("TC-2538", "FR-900-AC-1")]

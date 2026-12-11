@@ -294,12 +294,13 @@ pub struct RefinementIdentity {
 
 /// The abstract side's byte evidence and source identity for a zone
 /// refinement. The identity is accepted only when the admitted package's
-/// lock and source map both contain it.
+/// lock and source map both contain it. It is used only for reader diagnostic
+/// loci; certificate identity and verdict logic use the admitted package.
 #[derive(Clone)]
 pub struct AbstractPackageProvision {
     /// The canonical package bytes supplied by the producer.
     pub package: EmittedPackage,
-    /// The source identity used for reader diagnostics.
+    /// The source identity used only for reader diagnostic loci.
     pub artifact_identity: RawSourceRef,
 }
 
@@ -817,6 +818,8 @@ fn bind_refinement_artifact_identity(
     package: &CheckedPackageV2,
     offered: &RawSourceRef,
 ) -> Result<(), crate::model_check::identity::PackageProvisionBindingRefusal> {
+    // The source reference chooses the read's diagnostic locus. The lock and
+    // source map only establish that it belongs to this admitted package.
     bind_source_identities(
         offered,
         package

@@ -230,9 +230,13 @@ facade. Every site in the Context table is cut before the writer is extracted:
      as a sorted set and does not preserve which one was the graph's primary
      source. Thus `lock.sources.first()` is not equivalent for a multi-unit
      package; it is only the rule for `emit_timed_models`. The producer passes
-     the original identity so reader diagnostics retain the same locus. The
-     checker requires it to occur in both the admitted lock and source map
-     before opening the package.
+     the original identity so reader diagnostics retain the same locus. This
+     field is used only for diagnostic loci. It does not affect a verdict,
+     certificate bytes, item or certificate identity comparisons, or strict
+     package admission. After admission, a separate boundary guard requires
+     the identity to occur in both the admitted lock and source map. If the
+     package contains multiple valid unit identities, choosing among them
+     remains a producer choice for diagnostic attribution.
 
    `emit_owned_for_analysis` leaves checker code.
 2. **The checker reads with base and read only.** It calls the reader's
@@ -260,7 +264,9 @@ facade. Every site in the Context table is cut before the writer is extracted:
    is `SourceCheckedGraph::source()`. The producer therefore carries that one
    plain-data identity beside the bytes. The checker verifies it is present
    in both the admitted lock and admitted source map; other entries may name
-   the package's other source units.
+   the package's other source units. Eliminating this residual producer
+   choice requires a primary-source marker in the wire and is outside this
+   restructure; a wire revision that adds that marker is the follow-up.
 
 To agree on QSL-4425 before the rank-2 extraction:
 

@@ -899,6 +899,32 @@ pub(crate) fn refining_from(
     body: &str,
     abstract_inflight: bool,
 ) -> Result<Refining, Vec<(String, String, String)>> {
+    refining_from_units(
+        abstract_document,
+        concrete_document,
+        body,
+        abstract_inflight,
+        false,
+    )
+}
+
+/// [`refining_from`] with a second, empty native unit in the same checked
+/// package, for source-map identity tests.
+pub(crate) fn refining_with_secondary_source(
+    abstract_document: &[u8],
+    concrete_document: &[u8],
+    body: &str,
+) -> Result<Refining, Vec<(String, String, String)>> {
+    refining_from_units(abstract_document, concrete_document, body, false, true)
+}
+
+fn refining_from_units(
+    abstract_document: &[u8],
+    concrete_document: &[u8],
+    body: &str,
+    abstract_inflight: bool,
+    secondary_source: bool,
+) -> Result<Refining, Vec<(String, String, String)>> {
     let packages = fsl_model_intake::package_input([abstract_document, concrete_document]).unwrap();
     let abstract_package = serde_json::from_slice::<Json>(abstract_document).expect("JSON")
         ["package"]["identity"]
@@ -913,19 +939,82 @@ pub(crate) fn refining_from(
          model A = \"{abstract_package}\";\n\
          model M = \"{PACKAGE}\";\n{body}",
     );
-    let declarations = shared_world::declarations(
-        &unit,
-        &UnitSource {
-            authority: "test",
-            identity: "fr-430",
-            path: "fr-430.native",
-        },
-        "package",
-        &packages,
-        OperationClauses::Parsed,
-        Vec::new(),
-    )
-    .expect("the unit assembles")
+    let declarations = if secondary_source {
+        let secondary = format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.model.complete/v1\";\n\
+             profile t = \"filament.temporal.complete/v1\";\n\
+             profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+             model A = \"{abstract_package}\";\n\
+             model M = \"{PACKAGE}\";\n"
+        );
+        let context = fsl_cst::ParserContext::new();
+        let units = [
+            (
+                unit.as_str(),
+                UnitSource {
+                    authority: "test",
+                    identity: "fr-430",
+                    path: "fr-430.native",
+                },
+            ),
+            (
+                secondary.as_str(),
+                UnitSource {
+                    authority: "test",
+                    identity: "fr-430-secondary",
+                    path: "fr-430-secondary.native",
+                },
+            ),
+        ]
+        .into_iter()
+        .map(|(text, source)| {
+            shared_world::parse_unit(&context, text, &source).expect("each source unit parses")
+        })
+        .collect::<Vec<_>>();
+        let selections = units
+            .iter()
+            .map(|(_, unit)| unit.selections().models.as_slice())
+            .collect::<Vec<_>>();
+        let models = fsl_semantics::model::intake::admit_units_with_cancel(
+            &selections,
+            &packages,
+            ModelNormalizationLimits::default(),
+            &filament_exact::Cancel::new(),
+        )
+        .expect("both units select admitted models")
+        .with_parsed_operation_clauses(|text| {
+            fsl_forms::parse_clause_text(&context, text, fsl_cst::SyntaxLimits::default())
+        })
+        .expect("the model operations parse");
+        let declarations = fsl_semantics::check::PackageDeclarations::assemble_units(
+            "package".to_owned(),
+            units
+                .into_iter()
+                .map(|(parsed, unit)| (parsed.source().reference().clone(), unit))
+                .collect(),
+            models,
+            Vec::new(),
+            fsl_semantics::check::AssemblyLimits::default(),
+            &filament_exact::Cancel::new(),
+        )
+        .expect("the source units assemble");
+        declarations
+    } else {
+        shared_world::declarations(
+            &unit,
+            &UnitSource {
+                authority: "test",
+                identity: "fr-430",
+                path: "fr-430.native",
+            },
+            "package",
+            &packages,
+            OperationClauses::Parsed,
+            Vec::new(),
+        )
+        .expect("the unit assembles")
+    }
     .with_unwritten_timed_members()
     .with_unwritten_refinements();
     let regions = declarations.regions();
