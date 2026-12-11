@@ -27,10 +27,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 62
+upward = 58
 sideways = 0
 scc_modules = 34
-items_upward = 225
+items_upward = 223
 items_sideways = 0
 
 [[crates]]
@@ -68,10 +68,10 @@ name = "engine"
 package = "fsl-replay-engine"
 rank = 3
 paths = [
-    "refinement_query",
-    "compile_entry", "composite", "contract_check", "execute", "instance_records", "outcome::engine::zone",
-    "model_check", "monitor_plan", "not_digitisable", "protocol_analysis",
-    "refinement", "scalar", "scalar_smt", "statistical", "value_check",
+    "refinement_query", "refinement::protocol_witness", "refinement::step_view",
+    "compile_entry", "composite", "execute", "instance_records", "outcome::engine::zone",
+    "model_check", "monitor_plan", "protocol_analysis",
+    "scalar", "scalar_smt", "statistical", "value_check",
     "spine::protocol_premises", "spine::protocol_proof", "spine::protocol_structure",
     "spine::native_result::protocol",
 ]
@@ -84,11 +84,11 @@ paths = [
     "certificate", "hybrid", "hybrid_replay", "probability_certificate",
     "probability_certificate_wire", "probability_certificate_tests", "smt",
     "timed::explore", "proof_result::plugin_read",
-    "refinement::clock_enabled", "refinement::clock_rows", "refinement::data",
-    "refinement::failure", "refinement::history", "refinement::liveness", "refinement::map",
-    "refinement::outcome", "refinement::package", "refinement::protocol_system",
-    "refinement::read", "refinement::step", "refinement::subject",
-    "model_check::replay::identity",
+    "refinement", "contract_check", "not_digitisable",
+    "execute::recompile", "execute::refusal",
+    "model_check::finite_hyper_replay", "model_check::graph_evidence_read",
+    "model_check::graph_hyper", "model_check::graph_replay", "model_check::hyper_replay",
+    "model_check::race_replay", "model_check::refinement_replay", "model_check::replay",
 ]
 
 [[crates]]
