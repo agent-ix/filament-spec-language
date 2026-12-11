@@ -277,7 +277,9 @@ impl ItemKey {
     /// occurrence ordinal. The model owning the claim is not on the wire, so
     /// the subject member carries it.
     #[implements("FR-201-AC-87")]
-    pub fn identity(&self) -> Result<ObligationIdentity, fsl_package_base::ObligationIdentityError> {
+    pub fn identity(
+        &self,
+    ) -> Result<ObligationIdentity, fsl_package_base::ObligationIdentityError> {
         ObligationIdentity::from_claim_occurrence(&self.claim)
     }
 }

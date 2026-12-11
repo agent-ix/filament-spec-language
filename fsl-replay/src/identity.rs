@@ -14,6 +14,7 @@
 //! The shared name type carries a typed (never bare-`&str`) vocabulary.
 use filament_semantic_value::bound::DomainKey;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
+use ix_trace_rs::implements;
 
 /// The wire shape a [`DefinitionSourceRef`] decodes from: `(authority,
 /// identity)` -- FR-001's two source labels. Named once here and reused by
@@ -166,6 +167,57 @@ impl TracePosition {
     /// The trace position's descriptor.
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+/// A checked package's identity and document-type contract version,
+/// independent of its contents. `version` is the wire's fixed
+/// `contract_version` tag, not a source-package revision.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct PackageId {
+    identity: Box<str>,
+    version: Box<str>,
+}
+
+impl PackageId {
+    #[implements("FR-404-AC-1", "FR-404-AC-5")]
+    pub(crate) fn from_checked_package(package: &fsl_package::CheckedPackage) -> Self {
+        Self::from_identity(package.checked().package_name())
+    }
+
+    #[implements("FR-404-AC-1", "FR-404-AC-5")]
+    pub(crate) fn from_identity(identity: &str) -> Self {
+        Self {
+            identity: identity.into(),
+            version: fsl_package::CHECKED_PACKAGE_V2.into(),
+        }
+    }
+
+    #[implements("FR-404-AC-2", "FR-404-AC-5")]
+    pub(crate) fn from_package_members(identity: String, version: String) -> Self {
+        Self {
+            identity: identity.into_boxed_str(),
+            version: version.into_boxed_str(),
+        }
+    }
+
+    /// The checked package's library identity.
+    #[implements("FR-404-AC-1", "FR-404-AC-5")]
+    pub fn identity(&self) -> &str {
+        &self.identity
+    }
+
+    /// The checked-package document-type tag (`contract_version`), not a
+    /// source-package revision.
+    #[implements("FR-404-AC-1", "FR-404-AC-5")]
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+}
+
+impl std::fmt::Display for PackageId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}@{}", self.identity, self.version)
     }
 }
 

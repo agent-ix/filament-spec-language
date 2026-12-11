@@ -609,17 +609,16 @@ fn restore_named(
 {
     let malformed = || ProbabilityDocumentError::MalformedMember("values");
     poll(admission.cancel())?;
-    let parsed =
-        filament_canonical::read_with_reservation(key.as_bytes(), limits.bytes, admission)
-            .map_err(|error| match error {
-                filament_canonical::ReadError::ReservationDenied { .. } => {
-                    admission.refusal(ModelKeyError::Denied)
-                }
-                filament_canonical::ReadError::Limit(limit) => {
-                    exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
-                }
-                _ => malformed(),
-            })?;
+    let parsed = filament_canonical::read_with_reservation(key.as_bytes(), limits.bytes, admission)
+        .map_err(|error| match error {
+            filament_canonical::ReadError::ReservationDenied { .. } => {
+                admission.refusal(ModelKeyError::Denied)
+            }
+            filament_canonical::ReadError::Limit(limit) => {
+                exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
+            }
+            _ => malformed(),
+        })?;
     let Node::Array(parts) = parsed.root().node() else {
         return Err(malformed());
     };
@@ -2650,12 +2649,7 @@ pub(super) fn check(
         &graph,
         &document,
         limits,
-        &mut ProbabilityKeyAdmission::new(
-            &mut meter,
-            &mut storage,
-            limits.storage_bytes,
-            cancel,
-        ),
+        &mut ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, cancel),
     )?;
     let partial_lower =
         partial_lower || (claim_lower && document.values.len() < graph.states.len());

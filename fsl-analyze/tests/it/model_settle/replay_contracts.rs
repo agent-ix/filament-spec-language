@@ -18,6 +18,7 @@ fn record(case: Case, output: &mut OutputAdmission) -> fsl_replay::ModelCheckRec
         subject: fsl_analyze::analyze::checked_model_subject(&original)
             .expect("the subject names its package"),
         item: fsl_replay::CheckItem::DeadlockFreedom,
+        package_provision: Ok(None),
         smt_encoding: fsl_replay::SmtEncodingLimits::default(),
     };
     let replay_subject = trace_subject(&case);

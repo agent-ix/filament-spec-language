@@ -486,6 +486,7 @@ fn single(
                     simulation: &simulation,
                     clause,
                     document,
+                    cancel,
                 };
                 match replay.run(accounting, output_owner) {
                     Ok(true) => {}
@@ -998,6 +999,7 @@ struct ReplayEnvelope<'r, 'a> {
     simulation: &'r ModelSimulationRequest<'a>,
     clause: &'r filament_checked::model::hyper::CheckedHyperClause,
     document: &'r serde_json::Value,
+    cancel: &'r Cancel,
 }
 
 #[implements("FR-621-AC-37")]
@@ -1037,8 +1039,17 @@ impl ReplayEnvelope<'_, '_> {
             .ok_or_else(|| fault("hyper-occurrence"))?;
         let node = occurrence.node().clone();
         let selections = super::clause_item::clock_selections(self.package, self.provision);
-        let emission = crate::provider::emit_selected(self.package, &selections, self.limits.emit)
-            .map_err(|_| fault("package-emission"))?;
+        let package_provision = crate::provider::package_provision_for_analysis(
+            self.package,
+            &selections,
+            self.cancel,
+            self.limits.emit,
+        )
+        .map_err(|_| fault("package-emission"))?;
+        let fsl_package_base::AnalysisEmission::Complete(emission) = &package_provision.emission
+        else {
+            return Err(fault("package-emission"));
+        };
         super::accounting::update(accounting, |core| {
             core.set_limit("input_bytes", self.limits.replay.input_bytes)
         });
@@ -1106,6 +1117,7 @@ impl ReplayEnvelope<'_, '_> {
             self.binding.packages,
             &subject,
             &selections,
+            &package_provision,
             self.limits.replay,
         )
         .inspect_err(|error| capture_replay_stop(accounting, error))

@@ -997,9 +997,9 @@ fn encoding_refusal(refusal: &SmtEncodingRefusal) -> Result<Row, HyperSettleRefu
         SmtEncodingRefusal::Refused(SmtRefusal::QueryKind { kind, .. }) => {
             Err(HyperSettleRefusal::QueryKind { kind })
         }
-        SmtEncodingRefusal::Refused(_) => Err(HyperSettleRefusal::ItemIdentity(Box::new(
-            refusal.clone(),
-        ))),
+        SmtEncodingRefusal::Refused(_) => {
+            Err(HyperSettleRefusal::ItemIdentity(Box::new(refusal.clone())))
+        }
     }
 }
 

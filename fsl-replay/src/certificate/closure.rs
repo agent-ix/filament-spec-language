@@ -122,7 +122,7 @@ use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits};
 pub(crate) use crate::proof_result::proof_certificate::{ClosureCertificate, ProductStateRef};
 use crate::proof_result::{IncompleteCause, InstanceBound, MemoryBound, MemoryBoundMember};
 use fsl_eval::smt::SmtEncodingLimits;
-use fsl_package_base::TemporalClockSelection;
+use fsl_package_base::{PackageProvision, TemporalClockSelection};
 use ix_trace_rs::implements;
 
 mod captures;
@@ -180,6 +180,11 @@ pub struct CertificateRequest<'a> {
     /// The model subject (FR-125): the package handle, binding, limits and
     /// proof bounds; the checker reads the model input from the package.
     pub subject: CheckedSubject<'a>,
+    /// Producer-supplied emission evidence for a source-package root lookup.
+    /// Typed errors are interpreted only when this request resolves to a
+    /// Clause path that needs the provision; other items preserve their
+    /// existing result without consulting this field.
+    pub package_provision: Result<Option<PackageProvision>, fsl_package::ImportViewRefusal>,
     /// Explicit clock configurations selected for this subject's checked
     /// temporal declarations. The subject's package was checked with these
     /// same selections ([`crate::model_check::identity::ClauseIdentity::resolve`]).
@@ -440,6 +445,7 @@ fn check_model(
         &request.item,
         &request.subject.package,
         clause.as_ref(),
+        &request.package_provision,
         request.temporal_clock_selections,
         proof,
         limits,
@@ -448,12 +454,27 @@ fn check_model(
     )
 }
 
+#[implements("FR-1051-AC-4")]
+fn package_provision_for_clause<'a>(
+    provision: &'a Result<Option<PackageProvision>, fsl_package::ImportViewRefusal>,
+) -> Result<Option<&'a PackageProvision>, ClauseRootRefusal> {
+    match provision {
+        Ok(provision) => Ok(provision.as_ref()),
+        Err(_) => Err(ClauseRootRefusal::MissingProvision),
+    }
+}
+
 /// FR-338's certificate request over a protocol subject (FR-215, ADR-027
 /// TS-6): the protocol subject, re-admitted by the checker itself, and the
 /// item.
 pub struct ProtocolCertificateRequest<'a> {
     /// The protocol subject (FR-205).
     pub subject: ProtocolCheckSubject<'a>,
+    /// Producer-supplied emission evidence for a source-package root lookup.
+    /// Typed errors are interpreted only when this request resolves to a
+    /// Clause path that needs the provision; other items preserve their
+    /// existing result without consulting this field.
+    pub package_provision: Result<Option<PackageProvision>, fsl_package::ImportViewRefusal>,
     /// Explicit clock configurations selected for this subject's checked
     /// temporal declarations. The subject's package was checked with these
     /// same selections ([`crate::model_check::identity::ClauseIdentity::resolve`]).
@@ -551,9 +572,7 @@ pub(crate) fn admit_capacity_rule(
     // A source protocol's activation is read from its checked form; a
     // package protocol's from its admitted trigger.
     let on_each = match &definition {
-        ProtocolDefinition::Source(source) => {
-            on_each_activation(source.obligations().activation())
-        }
+        ProtocolDefinition::Source(source) => on_each_activation(source.obligations().activation()),
         ProtocolDefinition::Package(form) => input
             .admitted_package()
             .and_then(|package| {
@@ -810,6 +829,7 @@ fn check_protocol_system<M: MemoryModel>(
         &request.item.as_ref(),
         &request.subject.model.package,
         clause.as_ref(),
+        &request.package_provision,
         request.temporal_clock_selections,
         proof,
         limits,
@@ -881,6 +901,7 @@ fn check_system<S: ClauseConstraints>(
     check_item: &CheckItem<'_>,
     package: &SubjectPackage<'_>,
     clause: Option<&OwnClause<'_>>,
+    package_provision: &Result<Option<PackageProvision>, fsl_package::ImportViewRefusal>,
     temporal_clock_selections: &[TemporalClockSelection],
     proof: Proof<'_>,
     limits: &ModelCheckLimits,
@@ -892,15 +913,20 @@ fn check_system<S: ClauseConstraints>(
     let budgets = Budgets::of(&subject.simulation);
     let prepared = (|| -> Result<_, ItemRefusal> {
         let (over, capture_nodes) = match (check_item, clause) {
-            (CheckItem::Clause { claim }, Some(clause)) => over_for_run(
-                &subject.simulation,
-                package,
-                clause,
-                claim,
-                temporal_clock_selections,
-                cancel,
-            )
-            .map_err(ItemRefusal::ClauseRoot)?,
+            (CheckItem::Clause { claim }, Some(clause)) => {
+                let package_provision = package_provision_for_clause(package_provision)
+                    .map_err(ItemRefusal::ClauseRoot)?;
+                over_for_run(
+                    &subject.simulation,
+                    package,
+                    clause,
+                    claim,
+                    temporal_clock_selections,
+                    cancel,
+                    package_provision,
+                )
+                .map_err(ItemRefusal::ClauseRoot)?
+            }
             _ => (None, Vec::new()),
         };
         let instances = instances_for(

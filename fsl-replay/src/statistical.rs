@@ -11,6 +11,11 @@
 pub use self::claim::{
     Coverage, IdleTailReason, IdleTailUndecided, MeasureHorizon, MeasureValue, StatisticalMethod,
 };
+pub use self::verdict::{
+    ConfidenceRefusal, SampledWitness, StatisticalBasis, StatisticalConfidence,
+    StatisticalProvenance, StatisticalVerdict, TestProvenance, TestResult, TraceRange,
+    WitnessValue,
+};
 use filament_exact::{CancelCause, Integer, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::selection::DefinitionRef;
@@ -19,11 +24,6 @@ use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
 use fsl_eval::simulation::{Draw, ExpansionStop, RequiresBound, SampleEnd, SampledStep};
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
-pub use self::verdict::{
-    ConfidenceRefusal, SampledWitness, StatisticalBasis, StatisticalConfidence,
-    StatisticalProvenance, StatisticalVerdict, TestProvenance, TestResult, TraceRange,
-    WitnessValue,
-};
 
 pub use crate::limits::statistical_limits::{StatisticalLimit, StatisticalLimits};
 use crate::proof_result::SymmetryRefusal;

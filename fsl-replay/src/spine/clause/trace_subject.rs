@@ -372,10 +372,7 @@ pub(crate) fn read_subject_letter(
     let formula = clause.formula();
     let mut atoms = Vec::new();
     for (index, formula_node) in formula.nodes().iter().enumerate() {
-        if matches!(
-            formula_node,
-            FormulaNode::Holds | FormulaNode::Aggregate
-        ) {
+        if matches!(formula_node, FormulaNode::Holds | FormulaNode::Aggregate) {
             let id = formula.node_id(index)?;
             let reading = letters.read_atom(id, at, meter).ok()?;
             atoms.push((index, TapeReading::of(&reading)?));

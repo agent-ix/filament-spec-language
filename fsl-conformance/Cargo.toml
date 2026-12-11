@@ -22,6 +22,7 @@ fsl-eval = { path = "../fsl-eval" }
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-route = { path = "../fsl-route" }
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
+fsl-package-base = { path = "../fsl-package-base" }
 fsl-replay = { path = "../fsl-replay" }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 filament-checked = { workspace = true }
