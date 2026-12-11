@@ -67,7 +67,7 @@ fn finite_replay_report_fault(error: super::finite_replay::ReplayFault) -> Engin
                 failure.as_ref()
             {
                 if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED {
-                    return crate::analyze::document::effect_decision::allocation_report(record);
+                    return crate::analyze::document::effect_decision::allocation_report(&record);
                 }
             }
             EngineReport::Refused(crate::analyze::admission(&failure))

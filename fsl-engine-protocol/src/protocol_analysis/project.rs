@@ -101,7 +101,7 @@ pub fn project(
 
 #[implements("FR-621-AC-37")]
 #[implements("FR-276-AC-7")]
-pub(super) fn project_accounted(
+pub fn project_accounted(
     package: &CheckedPackageV2,
     request: ProjectionRequest,
     cancel: &Cancel,
