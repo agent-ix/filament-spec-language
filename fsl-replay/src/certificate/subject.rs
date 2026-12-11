@@ -392,6 +392,61 @@ pub(crate) fn own_item<'s>(
     })
 }
 
+/// The binding a run's `simulation` request carries: its provisions,
+/// initial states and universes, as plain data (FR-1051 "No producer
+/// objects").
+#[implements("FR-1051-AC-4")]
+pub fn subject_binding<'a>(simulation: &ModelSimulationRequest<'a>) -> SubjectBinding<'a> {
+    SubjectBinding {
+        packages: simulation.packages,
+        snapshots: simulation.snapshots,
+        initial: simulation.initial.clone(),
+        universes: simulation.universes.clone(),
+    }
+}
+
+/// The limits a run's `simulation` request runs under, as plain data.
+#[implements("FR-1051-AC-4")]
+pub fn subject_run_limits(simulation: &ModelSimulationRequest<'_>) -> SubjectRunLimits {
+    SubjectRunLimits {
+        normalization: simulation.normalization,
+        observation: simulation.observation,
+        expansion: simulation.expansion,
+        meter: simulation.meter,
+        emit: simulation.emit,
+    }
+}
+
+/// The checked subject of a run's `simulation` request (FR-1051 "No
+/// producer objects"): the package its input names (the source package with
+/// the run's held read, or the package route's owner), its binding, its
+/// limits and `proof_bounds`. The input itself, with its evaluator and
+/// tables, is not kept: the checker reads its own from the package. `None`
+/// when the input names no package.
+#[implements("FR-1051-AC-4")]
+pub fn checked_subject<'a>(
+    simulation: &ModelSimulationRequest<'a>,
+    proof_bounds: Vec<ProofBound>,
+) -> Option<CheckedSubject<'a>> {
+    let input = &simulation.input;
+    let package = match input.source {
+        Some(package) => SubjectPackage::Source {
+            package,
+            read: input.source_read,
+        },
+        None => SubjectPackage::Package(input.package_owner()?),
+    };
+    Some(CheckedSubject {
+        package,
+        binding: subject_binding(simulation),
+        limits: subject_run_limits(simulation),
+        proof_bounds,
+        reference_budget: input
+            .reference_budget()
+            .map(|(budget, identity)| (std::sync::Arc::clone(budget), identity)),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use filament_exact::NodeKey;

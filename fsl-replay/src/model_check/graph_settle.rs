@@ -251,9 +251,10 @@ fn settle_shared_state_graph(
     // The checker reads its own model input from the package the run's
     // input names (FR-1051 "No producer objects"); the run's input itself
     // is not passed.
-    let Some(checked) =
-        super::settle::checked_subject(&subject.simulation, subject.proof_bounds.clone())
-    else {
+    let Some(checked) = crate::certificate::subject::checked_subject(
+        &subject.simulation,
+        subject.proof_bounds.clone(),
+    ) else {
         return Ok(record_of(Row::failed(), walks_stopped, method, None, None));
     };
     let check = Certified {

@@ -359,8 +359,9 @@ pub use certificate::smt::{
 };
 pub use certificate::state_graph::{check_state_graph, StateGraphCertificateRequest};
 pub use certificate::subject::{
-    CheckedProductSubject, CheckedSubject, ModelTraceSubject, ProtocolCheckSubject, SubjectBinding,
-    SubjectPackage, SubjectRunLimits, TimedReplay,
+    checked_subject, subject_binding, subject_run_limits, CheckedProductSubject, CheckedSubject,
+    ModelTraceSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
+    TimedReplay,
 };
 pub use certificate::task_product::{
     TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling, TaskClosureEvidence, TaskClosureMethod,
@@ -574,11 +575,10 @@ pub use model_check::replay::{
     ProtocolTraceRun, ProtocolTraceSubject, StrongFairnessHint,
 };
 pub use model_check::settle::{
-    checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
-    settle_protocol_check, settle_protocol_verdict_before_diagnostics, settle_smt_proof,
-    settle_smt_proof_with_evidence, smt_query_digest, subject_binding, subject_run_limits,
-    ModelCheckRecord, ModelCheckTerminalRetentionError, SmtProofSettlement, Truth, EXPLICIT_STATE,
-    K_INDUCTION,
+    settle_model_check, settle_model_check_over_stutter_closure, settle_protocol_check,
+    settle_protocol_verdict_before_diagnostics, settle_smt_proof, settle_smt_proof_with_evidence,
+    smt_query_digest, ModelCheckRecord, ModelCheckTerminalRetentionError, SmtProofSettlement,
+    Truth, EXPLICIT_STATE, K_INDUCTION,
 };
 #[cfg(feature = "test-support")]
 pub use model_check::settle::{

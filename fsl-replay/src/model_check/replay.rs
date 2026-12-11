@@ -872,17 +872,12 @@ fn read_hint_identity<'de, D: serde::Deserializer<'de>>(
 
 #[implements("FR-621-AC-37")]
 fn write_hint_position<S: serde::Serializer>(position: &u64, writer: S) -> Result<S::Ok, S::Error> {
-    use serde::Serialize;
-    crate::outcome::accounting::AccountingCount::new(*position)
-        .map_err(serde::ser::Error::custom)?
-        .serialize(writer)
+    crate::shared_wire::write_safe_count(*position, writer)
 }
 
 #[implements("FR-621-AC-38")]
 fn read_hint_position<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<u64, D::Error> {
-    use serde::Deserialize;
-    crate::outcome::accounting::AccountingCount::deserialize(reader)
-        .map(crate::outcome::accounting::AccountingCount::get)
+    crate::shared_wire::read_safe_count(reader)
 }
 
 impl StrongFairnessHint {

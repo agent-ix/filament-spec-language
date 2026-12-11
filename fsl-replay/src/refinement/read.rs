@@ -567,8 +567,11 @@ mod tests {
             &crate::RefinementReplayRequest {
                 cancel: &filament_exact::Cancel::new(),
                 subject: crate::SimulationCertificateRequest {
-                    concrete: crate::checked_subject(&concrete_request, Vec::new())
-                        .expect("the original checked owner is retained"),
+                    concrete: crate::certificate::subject::checked_subject(
+                        &concrete_request,
+                        Vec::new(),
+                    )
+                    .expect("the original checked owner is retained"),
                     refinement: world.refinement().name().to_owned(),
                     abstract_initial: crate::AbstractInitial::Snapshots(vec![
                         world.abstract_initial()

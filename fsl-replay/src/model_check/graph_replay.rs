@@ -517,11 +517,10 @@ fn state_graph_truth<S>(
         let over = graph_over(system, claim, evidence)?;
         let (verdict, decision) = check_state_graph_certificate(
             ZoneCertificateRequest {
-                subject: crate::checked_subject(&simulation, Vec::new()).ok_or(
-                    ReplayRefusal::ModelGraphMismatch {
+                subject: crate::certificate::subject::checked_subject(&simulation, Vec::new())
+                    .ok_or(ReplayRefusal::ModelGraphMismatch {
                         member: "zone_subject",
-                    },
-                )?,
+                    })?,
                 model: &reading.model,
                 max_clocks: reading.max_clocks,
                 item: CertifiedItem::StateGraph {
