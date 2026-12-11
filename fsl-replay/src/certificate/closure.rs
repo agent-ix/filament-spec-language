@@ -181,8 +181,10 @@ pub struct CertificateRequest<'a> {
     /// proof bounds; the checker reads the model input from the package.
     pub subject: CheckedSubject<'a>,
     /// Producer-supplied emission evidence for a source-package root lookup.
-    /// Package-route subjects do not need it.
-    pub package_provision: Option<PackageProvision>,
+    /// Typed errors are interpreted only when this request resolves to a
+    /// Clause path that needs the provision; other items preserve their
+    /// existing result without consulting this field.
+    pub package_provision: Result<Option<PackageProvision>, fsl_package::ImportViewRefusal>,
     /// Explicit clock configurations selected for this subject's checked
     /// temporal declarations. The subject's package was checked with these
     /// same selections ([`crate::model_check::identity::ClauseIdentity::resolve`]).
@@ -443,13 +445,23 @@ fn check_model(
         &request.item,
         &request.subject.package,
         clause.as_ref(),
-        request.package_provision.as_ref(),
+        &request.package_provision,
         request.temporal_clock_selections,
         proof,
         limits,
         cancel,
         stutter_closure,
     )
+}
+
+#[implements("FR-1051-AC-4")]
+fn package_provision_for_clause<'a>(
+    provision: &'a Result<Option<PackageProvision>, fsl_package::ImportViewRefusal>,
+) -> Result<Option<&'a PackageProvision>, ClauseRootRefusal> {
+    match provision {
+        Ok(provision) => Ok(provision.as_ref()),
+        Err(_) => Err(ClauseRootRefusal::MissingProvision),
+    }
 }
 
 /// FR-338's certificate request over a protocol subject (FR-215, ADR-027
@@ -459,8 +471,10 @@ pub struct ProtocolCertificateRequest<'a> {
     /// The protocol subject (FR-205).
     pub subject: ProtocolCheckSubject<'a>,
     /// Producer-supplied emission evidence for a source-package root lookup.
-    /// Package-route subjects do not need it.
-    pub package_provision: Option<PackageProvision>,
+    /// Typed errors are interpreted only when this request resolves to a
+    /// Clause path that needs the provision; other items preserve their
+    /// existing result without consulting this field.
+    pub package_provision: Result<Option<PackageProvision>, fsl_package::ImportViewRefusal>,
     /// Explicit clock configurations selected for this subject's checked
     /// temporal declarations. The subject's package was checked with these
     /// same selections ([`crate::model_check::identity::ClauseIdentity::resolve`]).
@@ -815,7 +829,7 @@ fn check_protocol_system<M: MemoryModel>(
         &request.item.as_ref(),
         &request.subject.model.package,
         clause.as_ref(),
-        request.package_provision.as_ref(),
+        &request.package_provision,
         request.temporal_clock_selections,
         proof,
         limits,
@@ -887,7 +901,7 @@ fn check_system<S: ClauseConstraints>(
     check_item: &CheckItem<'_>,
     package: &SubjectPackage<'_>,
     clause: Option<&OwnClause<'_>>,
-    package_provision: Option<&PackageProvision>,
+    package_provision: &Result<Option<PackageProvision>, fsl_package::ImportViewRefusal>,
     temporal_clock_selections: &[TemporalClockSelection],
     proof: Proof<'_>,
     limits: &ModelCheckLimits,
@@ -899,16 +913,20 @@ fn check_system<S: ClauseConstraints>(
     let budgets = Budgets::of(&subject.simulation);
     let prepared = (|| -> Result<_, ItemRefusal> {
         let (over, capture_nodes) = match (check_item, clause) {
-            (CheckItem::Clause { claim }, Some(clause)) => over_for_run(
-                &subject.simulation,
-                package,
-                clause,
-                claim,
-                temporal_clock_selections,
-                cancel,
-                package_provision,
-            )
-            .map_err(ItemRefusal::ClauseRoot)?,
+            (CheckItem::Clause { claim }, Some(clause)) => {
+                let package_provision = package_provision_for_clause(package_provision)
+                    .map_err(ItemRefusal::ClauseRoot)?;
+                over_for_run(
+                    &subject.simulation,
+                    package,
+                    clause,
+                    claim,
+                    temporal_clock_selections,
+                    cancel,
+                    package_provision,
+                )
+                .map_err(ItemRefusal::ClauseRoot)?
+            }
             _ => (None, Vec::new()),
         };
         let instances = instances_for(

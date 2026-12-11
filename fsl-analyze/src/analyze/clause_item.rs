@@ -290,15 +290,13 @@ impl<'a> ClauseSubject<'a> {
                 else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
-                let package_provision = match crate::provider::package_provision_for_analysis(
+                let package_provision = crate::provider::package_provision_for_analysis(
                     subject.package,
                     &subject.selections,
                     cancel,
                     subject.limits.emit,
-                ) {
-                    Ok(provision) => provision,
-                    Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
-                };
+                )
+                .map(Some);
                 let certificate_claim = fsl_replay::node_occurrence(subject.node);
                 let report = settle_model_item(
                     index,
@@ -342,7 +340,7 @@ impl<'a> ClauseSubject<'a> {
                         certificate: CertificateRequest {
                             temporal_clock_selections: &subject.selections,
                             subject: certificate_subject,
-                            package_provision: Some(package_provision),
+                            package_provision,
                             item: fsl_replay::CheckItem::Clause {
                                 claim: &certificate_claim,
                             },
@@ -1421,7 +1419,7 @@ impl<'a> PackageClauseSubject<'a> {
                         },
                         certificate: fsl_replay::ZoneCertificateRequest {
                             subject: certificate_subject,
-                            package_provision: None,
+                            package_provision: Ok(None),
                             model: binding.model(),
                             max_clocks,
                             item: fsl_replay::CertifiedItem::Clause {
@@ -1508,15 +1506,6 @@ impl<'a> PackageClauseSubject<'a> {
                 else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
-                let package_provision = match crate::provider::package_provision_for_analysis(
-                    subject.package,
-                    &[],
-                    cancel,
-                    subject.limits.emit,
-                ) {
-                    Ok(provision) => provision,
-                    Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
-                };
                 let report = settle_model_item(
                     index,
                     ModelItem {
@@ -1559,7 +1548,7 @@ impl<'a> PackageClauseSubject<'a> {
                         certificate: CertificateRequest {
                             temporal_clock_selections: &[],
                             subject: certificate_subject,
-                            package_provision: Some(package_provision),
+                            package_provision: Ok(None),
                             item: fsl_replay::CheckItem::Clause {
                                 claim: &subject.occurrence,
                             },

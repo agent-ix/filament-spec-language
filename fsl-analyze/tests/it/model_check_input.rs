@@ -777,10 +777,10 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
             fsl_replay::ZoneCertificateRequest {
                 subject: fsl_replay::checked_subject(&(request.clone()), Vec::new())
                     .expect("the zone subject names its package"),
-                package_provision: Some(crate::timed_world::package_provision(
+                package_provision: Ok(Some(crate::timed_world::package_provision(
                     &world.package,
                     request.emit,
-                )),
+                ))),
                 model: "M",
                 max_clocks: DEFAULT_MAX_CLOCKS,
                 item: fsl_replay::CertifiedItem::StateGraph {
@@ -821,7 +821,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         fsl_replay::check_zone_certificate(
             fsl_replay::ZoneCertificateRequest {
                 subject,
-                package_provision: None,
+                package_provision: Ok(None),
                 model: &package_model,
                 max_clocks: DEFAULT_MAX_CLOCKS,
                 item: fsl_replay::CertifiedItem::StateGraph {

@@ -80,7 +80,6 @@ impl<'context, 'subject> StateGraphSettlementContext<'context, 'subject> {
 
 pub use crate::proof_result::state_graph_record::StateGraphRecord;
 
-
 /// FR-169: settle `instance`, decided by a run under `method`, as one
 /// terminal record. A `Witnessed` or `Holds` outcome's certificate is checked
 /// by [`check_state_graph`] over `subject` for `claim`'s instance. Evidence is

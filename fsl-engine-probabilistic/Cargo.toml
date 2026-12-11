@@ -40,6 +40,7 @@ fsl-forms = { path = "../fsl-forms" }
 fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-replay = { path = "../fsl-replay", features = ["test-support"] }
 fsl-package = { path = "../fsl-package" }
+fsl-package-base = { path = "../fsl-package-base" }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 
 [lints.rust]

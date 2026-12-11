@@ -1034,13 +1034,13 @@ pub(super) fn zone_certificate_with_provision<'a>(
     cancel: &Cancel,
 ) -> Result<ZoneCertificateRequest<'a>, fsl_package::ImportViewRefusal> {
     if let SubjectPackage::Source { package, .. } = request.subject.package {
-        let provision = crate::provider::package_provision_for_analysis(
+        request.package_provision = crate::provider::package_provision_for_analysis(
             package,
             &[],
             cancel,
             request.subject.limits.emit,
-        )?;
-        request.package_provision = Some(provision);
+        )
+        .map(Some);
     }
     Ok(request)
 }

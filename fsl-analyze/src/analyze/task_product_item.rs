@@ -999,7 +999,7 @@ fn prove<'a>(
     let certificate = match super::items::zone_certificate_with_provision(
         fsl_replay::ZoneCertificateRequest {
             subject,
-            package_provision: None,
+            package_provision: Ok(None),
             model,
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::Schedulability {

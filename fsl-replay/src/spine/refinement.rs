@@ -703,7 +703,9 @@ mod deep_cause_tests {
     use super::check_limit;
     use fsl_foundation::Setting;
     use fsl_semantics::check::Edge;
-    use fsl_semantics::check::{CheckCause, CheckingLimitKind, CheckingStage, StageLimitCause, TerminalRefusal};
+    use fsl_semantics::check::{
+        CheckCause, CheckingLimitKind, CheckingStage, StageLimitCause, TerminalRefusal,
+    };
     use ix_trace_rs::trace;
 
     /// FR-356-AC-5: `check_limit` unwraps a 100,000-deep chain of terminal

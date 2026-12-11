@@ -90,10 +90,10 @@ pub(crate) fn certificate_request(world: &Refining) -> ZoneCertificateRequest<'_
     ZoneCertificateRequest {
         subject: fsl_replay::checked_subject(&(world.concrete_request()), Vec::new())
             .expect("the zone subject names its package"),
-        package_provision: Some(crate::timed_world::package_provision(
+        package_provision: Ok(Some(crate::timed_world::package_provision(
             &world.package,
             world.concrete_request().emit,
-        )),
+        ))),
         model: "M",
         max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         item: CertifiedItem::Refinement {
@@ -108,7 +108,7 @@ pub(crate) fn certificate_request(world: &Refining) -> ZoneCertificateRequest<'_
 pub(crate) fn abstract_package_provision(
     package: &fsl_package::CheckedPackage,
 ) -> fsl_replay::AbstractPackageProvision {
-    let limits = fsl_package_base::EmitLimits::default();
+    let limits = fsl_package::EmitLimits::fixture();
     let emission = fsl_package::emit(package, &fsl_package::EmitRequest::new(limits))
         .expect("the abstract package emits");
     fsl_replay::AbstractPackageProvision {

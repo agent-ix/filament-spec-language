@@ -2445,8 +2445,7 @@ fn general_given_source_publishes_whole_vectors_then_waits_and_keeps_original_du
         .iter()
         .find(|claim| claim.name() == "Given")
         .unwrap();
-    let foreign_timed =
-        TimedSystem::for_subject(&foreign_system, foreign_claim.subject()).unwrap();
+    let foreign_timed = TimedSystem::for_subject(&foreign_system, foreign_claim.subject()).unwrap();
     let initial = foreign_timed
         .initial()
         .expect("the foreign timed initial states construct")

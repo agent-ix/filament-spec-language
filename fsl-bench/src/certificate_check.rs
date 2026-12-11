@@ -146,6 +146,7 @@ fn closure(mutation: u8, index: usize) {
             .expect("ring subject names its checked package"),
         temporal_clock_selections: &[],
         item: fsl_replay::CheckItem::Clause { claim: &claim },
+        package_provision: Ok(Some(package_provision(&world))),
         smt_encoding: Default::default(),
     };
     let check = |certificate: &_| {
@@ -264,7 +265,7 @@ fn zone(mutation: u8, index: usize) {
             ZoneCertificateRequest {
                 subject: fsl_replay::checked_subject(&simulation(&world), Vec::new())
                     .expect("zone subject names its checked package"),
-                package_provision: Some(package_provision(&world)),
+                package_provision: Ok(Some(package_provision(&world))),
                 model: "M",
                 max_clocks: clock_limit,
                 item: CertifiedItem::Clause {

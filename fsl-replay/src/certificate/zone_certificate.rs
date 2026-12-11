@@ -588,8 +588,10 @@ pub struct ZoneCertificateRequest<'a> {
     /// The package, binding and limits from which the checker reads its subject.
     pub subject: CheckedSubject<'a>,
     /// Producer-supplied bytes and dependency closure for the source route.
-    /// Package-route subjects already carry admitted package bytes.
-    pub package_provision: Option<PackageProvision>,
+    /// Package-route subjects return `Ok(None)`. A typed producer refusal is
+    /// retained and consulted only by the refinement path that reads this
+    /// provision; other certificate items preserve their existing result.
+    pub package_provision: Result<Option<PackageProvision>, fsl_package::ImportViewRefusal>,
     /// The alias of the model whose time source and timed model the
     /// subject is read under (FR-230).
     pub model: &'a str,
@@ -1331,10 +1333,11 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                     recompiled: Box::new(recompiled),
                 });
             };
-            let source_provision = request
-                .package_provision
-                .as_ref()
-                .ok_or(ZoneCertificateRefusal::UnsupportedItem)?;
+            let source_provision = match request.package_provision.as_ref() {
+                Ok(Some(provision)) => provision,
+                Ok(None) => return Err(ZoneCertificateRefusal::UnsupportedItem),
+                Err(_) => return Err(ZoneCertificateRefusal::UnsupportedItem),
+            };
             let source_emission = match &source_provision.emission {
                 AnalysisEmission::Complete(emission) => emission,
                 AnalysisEmission::GraphOnly { refusal, .. }

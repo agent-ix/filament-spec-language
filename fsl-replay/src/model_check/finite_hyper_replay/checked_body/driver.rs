@@ -83,14 +83,7 @@ impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
         meter: &'run mut filament_exact::Meter,
         live: &'run mut LiveContext,
     ) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
-        Self::new(
-            World::Source(graph),
-            objects,
-            meter,
-            live,
-            None,
-        )
-        .cursor_root(
+        Self::new(World::Source(graph), objects, meter, live, None).cursor_root(
             expression.body().root(),
             expression.slots(),
             Some(expression.formed_units()),
@@ -106,14 +99,7 @@ impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
         meter: &'run mut filament_exact::Meter,
         live: &'run mut LiveContext,
     ) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
-        Self::new(
-            World::Source(graph),
-            objects,
-            meter,
-            live,
-            None,
-        )
-        .cursor_root(
+        Self::new(World::Source(graph), objects, meter, live, None).cursor_root(
             function.body(),
             function.slots(),
             Some(function.formed_units()),

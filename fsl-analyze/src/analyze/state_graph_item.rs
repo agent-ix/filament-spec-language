@@ -1531,7 +1531,7 @@ fn run_timed(
         let certificate_request = match super::items::zone_certificate_with_provision(
             ZoneCertificateRequest {
                 subject,
-                package_provision: None,
+                package_provision: Ok(None),
                 model: &model,
                 max_clocks,
                 item: CertifiedItem::StateGraph {

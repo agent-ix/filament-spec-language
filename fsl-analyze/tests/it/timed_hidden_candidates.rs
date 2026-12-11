@@ -96,10 +96,10 @@ fn request(world: &Refining) -> ZoneCertificateRequest<'_> {
     ZoneCertificateRequest {
         subject: fsl_replay::checked_subject(&(world.concrete_request()), Vec::new())
             .expect("the zone subject names its package"),
-        package_provision: Some(crate::timed_world::package_provision(
+        package_provision: Ok(Some(crate::timed_world::package_provision(
             &world.package,
             world.concrete_request().emit,
-        )),
+        ))),
         model: "M",
         max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         item: CertifiedItem::Refinement {

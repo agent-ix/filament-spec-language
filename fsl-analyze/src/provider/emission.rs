@@ -65,10 +65,11 @@ pub(crate) fn package_provision_for_analysis(
         fsl_package::emit(package, &request.analysis())
     } else {
         let mut owner = fsl_package::UseEmissionBudget::new(limits, cancel);
-        match package.source_emission_operation(&mut owner) {
+        let emission = match package.source_emission_operation(&mut owner) {
             Ok(mut operation) => operation.emit(&request.analysis()),
             Err(refusal) => AnalysisEmission::Refused(refusal),
-        }
+        };
+        emission
     };
     let closure = if matches!(&emission, AnalysisEmission::Complete(_)) {
         fsl_package::provide_closure(package, limits)?

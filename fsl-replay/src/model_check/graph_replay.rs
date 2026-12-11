@@ -537,7 +537,7 @@ fn state_graph_truth<S>(
                     .ok_or(ReplayRefusal::ModelGraphMismatch {
                         member: "zone_subject",
                     })?,
-                package_provision: provision.cloned(),
+                package_provision: Ok(provision.cloned()),
                 model: &reading.model,
                 max_clocks: reading.max_clocks,
                 item: CertifiedItem::StateGraph {

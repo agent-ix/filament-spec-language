@@ -30,7 +30,7 @@ pub(crate) const PACKAGE: &str = "test/timed";
 /// The source package's byte evidence for a replay checker in timed fixtures.
 pub(crate) fn package_provision(
     package: &CheckedPackage,
-    limits: fsl_package_base::EmitLimits,
+    limits: fsl_package::EmitLimits,
 ) -> fsl_package_base::PackageProvision {
     let emission = fsl_package::emit(package, &fsl_package::EmitRequest::new(limits).analysis());
     fsl_package_base::PackageProvision::new(emission, fsl_package_base::ClosureProvision::default())

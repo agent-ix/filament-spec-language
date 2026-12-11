@@ -211,8 +211,8 @@ fn changing_refinement_diagnostic_source_preserves_verdict_and_certificate_bytes
     let secondary = check_with(&world, secondary_request, &certificate)
         .expect("the secondary diagnostic source is admitted");
 
-    assert_eq!(primary, ZoneCertificateVerdict::Accepted);
-    assert_eq!(secondary, primary);
+    assert!(matches!(primary, ZoneCertificateVerdict::Accepted));
+    assert!(matches!(secondary, ZoneCertificateVerdict::Accepted));
     let reader_locus = |artifact_identity: &RawSourceRef| {
         let mut request = certificate_request(&world);
         let fsl_replay::CertifiedItem::Refinement {
@@ -224,7 +224,7 @@ fn changing_refinement_diagnostic_source_preserves_verdict_and_certificate_bytes
         };
         let mut emission = fsl_package::emit(
             &world.package,
-            &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::default()),
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
         )
         .expect("the abstract package emits");
         let mut wire: serde_json::Value =

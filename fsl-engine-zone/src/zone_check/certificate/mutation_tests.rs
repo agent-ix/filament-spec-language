@@ -249,15 +249,15 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
             },
         })
     };
-    let verdict_of = |certificate: &ZoneCertificate<ItemObligation<()>>| {
+    let verdict_of_with_provision = |
+        certificate: &ZoneCertificate<ItemObligation<()>>,
+        package_provision,
+    | {
         check_zone_certificate(
             ZoneCertificateRequest {
                 subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                     .expect("the zone subject names its package"),
-                package_provision: Some(crate::timed_world::package_provision(
-                    &world.package,
-                    world.request().emit,
-                )),
+                package_provision,
                 model: "M",
                 max_clocks: DEFAULT_MAX_CLOCKS,
                 item: CertifiedItem::StateGraph {
@@ -269,6 +269,15 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
             certificate,
             CertificateCheckLimits::default(),
             &Cancel::new(),
+        )
+    };
+    let verdict_of = |certificate: &ZoneCertificate<ItemObligation<()>>| {
+        verdict_of_with_provision(
+            certificate,
+            Ok(Some(crate::timed_world::package_provision(
+                &world.package,
+                world.request().emit,
+            ))),
         )
     };
     let check = |mutated: &AdapterCertificate| {
@@ -328,6 +337,17 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
             check(&read),
             MutationCheckVerdict::Accepted,
             "{claim_name}: the certificate read back from its wire, its operations read as names, is accepted"
+        );
+        let broken_provision = verdict_of_with_provision(
+            &read.certificate,
+            Err(fsl_package::ImportViewRefusal::UnheldDependency {
+                identity: fsl_semantics::library::LibraryName::new("Missing")
+                    .expect("valid library name"),
+            }),
+        );
+        assert!(
+            matches!(broken_provision, Ok(ZoneCertificateVerdict::Accepted)),
+            "{claim_name}: a state-graph check that does not read the provision preserves its result: {broken_provision:?}"
         );
         return;
     }
