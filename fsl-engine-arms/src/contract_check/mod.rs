@@ -376,6 +376,7 @@ fn request_package<'a>(request: &ContractRequest<'a>) -> Option<&'a CheckedPacka
     }
 }
 
+#[implements("FR-940-AC-54")]
 fn source_simulation<'a>(
     request: &'a ContractRequest<'a>,
     package: Option<&'a CheckedPackage>,
