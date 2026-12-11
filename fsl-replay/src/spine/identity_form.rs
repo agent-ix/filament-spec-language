@@ -263,3 +263,76 @@ mod deep_node_tests {
             .expect("the writer and reader do not overflow the stack");
     }
 }
+
+#[cfg(test)]
+mod effective_defect_tests {
+    use super::*;
+
+    /// The reader's defect becomes the read stop at the same code, cause and
+    /// pointer, at the root and below an owner link.
+    #[test]
+    fn effective_id_defects_name_their_position() {
+        let original = json!({"package": "p", "node": "n"});
+        let leaf = json!({"owner_effective_type": null, "original": original});
+        for (form, cause, pointer) in [
+            (json!([]), "wrong-value-kind", "/type"),
+            (json!({"original": original}), "missing-member", "/type"),
+            (
+                json!({"owner_effective_type": null, "original": original, "zzz": 0}),
+                "unknown-member",
+                "/type/zzz",
+            ),
+            (
+                json!({"owner_effective_type": null, "original": null}),
+                "wrong-value-kind",
+                "/type/original",
+            ),
+            (
+                json!({"owner_effective_type": null, "original": {"package": "p"}}),
+                "missing-member",
+                "/type/original",
+            ),
+            (
+                json!({"owner_effective_type": null, "original": {"package": 7, "node": "n"}}),
+                "wrong-value-kind",
+                "/type/original",
+            ),
+            (
+                json!({"owner_effective_type": "bad", "original": original}),
+                "wrong-value-kind",
+                "/type/owner_effective_type",
+            ),
+            (
+                json!({"owner_effective_type": {}, "original": original}),
+                "missing-member",
+                "/type/owner_effective_type",
+            ),
+            (
+                json!({
+                    "owner_effective_type": {"owner_effective_type": null, "original": 0},
+                    "original": original,
+                }),
+                "wrong-value-kind",
+                "/type/owner_effective_type/original",
+            ),
+        ] {
+            let mut path = Path::new();
+            path.push("type");
+            let Err(ReadStop::Defect(found)) = read_effective(&form, &path) else {
+                panic!("{form} is read");
+            };
+            assert_eq!(found.code, Code::InvalidRuntimeInput, "{form}");
+            assert_eq!(
+                (found.cause, found.path.as_str()),
+                (cause, pointer),
+                "{form}"
+            );
+            assert!(!crate::identity::is_effective_form(&form), "{form}");
+        }
+        assert!(crate::identity::is_effective_form(&leaf));
+        assert!(!crate::identity::is_effective_form(&Json::Null));
+        let nested = json!({"owner_effective_type": leaf, "original": original});
+        let read = read_effective(&nested, &Path::new()).expect("a nested id reads");
+        assert_eq!(effective_form(&read), nested);
+    }
+}

@@ -1972,7 +1972,7 @@ mod tests {
     }
 
     /// FR-100-AC-9 (TC-452 step 4): each kernel `Undefined` reason
-    /// (`fsl_replay::spine::call::kernel_undefined_reason`) renders
+    /// (`fsl_replay::outcome::label::kernel_undefined_reason`) renders
     /// `{"kind":"undefined","reason":...}` and exits 10, FR-285's code for
     /// undefined.
     #[test]
