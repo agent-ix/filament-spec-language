@@ -260,10 +260,11 @@ fsl-forms = { path = "fsl-forms" }
 # (QSL-1564) stay at opt-level 0. Below opt-level 2 a crate reuses the
 # unoptimized generic instances of the opt-level 0 crates it depends on
 # (QSL-1472 measured fsl-eval at opt-level 1 at 1.8x LT-16's instructions).
-# fsl-semantics compiles at opt-level 1; fsl-foundation and the dependencies
-# without an explicit level above stay at opt-level 0. Debug assertions stay
-# on.
-[profile.dev.package.fsl-semantics]
+# fsl-semantics-check, the checker, compiles at opt-level 1: at opt-level 0
+# its frames overflow the 512 KiB stacks of the deep-input tests (QSL-4514).
+# fsl-foundation and the dependencies without an explicit level above stay at
+# opt-level 0. Debug assertions stay on.
+[profile.dev.package.fsl-semantics-check]
 opt-level = 1
 [profile.dev.package.fsl-eval]
 opt-level = 3
