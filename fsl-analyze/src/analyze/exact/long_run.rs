@@ -6,7 +6,8 @@ use super::long_run_document::{long_run_document, weighted_long_run_document};
 use super::*;
 use crate::exact_probabilistic::{
     build_retaining_monitor_in_scope, build_retaining_monitor_with_budget_in_scope,
-    decide_long_run_workload, BudgetedProductError, LongRunResult, ProductKind,
+    decide_long_run_workload, BudgetedProductError, FairRandomizedWitness, LongRunResult,
+    ProductKind,
 };
 use fsl_replay::{
     read_long_run_probability_certificate, write_long_run_probability_certificate,
@@ -617,7 +618,12 @@ fn every_scheduler(
         } => Some(name.as_str()),
         _ => None,
     };
-    let (values, policy, solution, fair_witness) = if claim.fairness().is_empty() {
+    let (values, policy, solution, fair_witness): (
+        Vec<ExtRational>,
+        Option<Vec<Option<usize>>>,
+        Option<LongRunResult>,
+        Option<FairRandomizedWitness>,
+    ) = if claim.fairness().is_empty() {
         match crate::exact_probabilistic::decide_long_run_mdp_with_budget_and_meter(
             product,
             predicate,
