@@ -906,8 +906,10 @@ mod tests {
         assert_eq!(*requested, 8193);
         assert_eq!(location, &point);
         assert!(location.shares_chain_with(&point));
-        let document = serde_json::to_value(error.outcome_document(fsl_replay::Operation::Execute))
-            .expect("native error output");
+        let document = crate::outcome_format::outcome_document_value(
+            &error.outcome_document(fsl_replay::Operation::Execute),
+        )
+        .expect("native error output");
         assert_eq!(document["category"], "incomplete");
         assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
         assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");
@@ -1011,9 +1013,10 @@ mod tests {
                 assert_eq!(location.depth(), 2);
                 assert_eq!(location.last_index(), Some(1));
             }
-            let document =
-                serde_json::to_value(error.outcome_document(fsl_replay::Operation::Analyze))
-                    .unwrap();
+            let document = crate::outcome_format::outcome_document_value(
+                &error.outcome_document(fsl_replay::Operation::Analyze),
+            )
+            .unwrap();
             assert_eq!(document["last_stage"], serde_json::Value::Null);
             assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
             assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");
@@ -1055,8 +1058,10 @@ mod tests {
         };
         assert!(std::ptr::eq(&**actual, Arc::as_ptr(&original)));
         assert!(super::super::output::error(&error, false).is_err());
-        let document =
-            serde_json::to_value(error.outcome_document(fsl_replay::Operation::Analyze)).unwrap();
+        let document = crate::outcome_format::outcome_document_value(
+            &error.outcome_document(fsl_replay::Operation::Analyze),
+        )
+        .unwrap();
         assert_eq!(document["category"], "internal-failure");
         assert_eq!(document["diagnostics"][0]["code"], "runtime_invariant");
         assert_eq!(

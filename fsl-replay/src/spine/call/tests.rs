@@ -2,6 +2,7 @@
 use super::*;
 use crate::limits::spine_limits::default_accounting;
 use crate::spine::{compose, DependencyInput};
+use crate::Operation;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     BoundViolation, CardinalityBound, CollectionKind, Incomplete, Integer, Undefined, Value,
@@ -719,14 +720,16 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
         crate::Operation::Execute,
         refusal.as_ref(),
     );
-    let projected: serde_json::Value =
-        serde_json::from_slice(&projected.to_bytes().expect("the refusal projects"))
-            .expect("the refusal document is JSON");
-    assert_eq!(projected["category"], "incomplete");
-    assert_eq!(projected["result"]["kind"], "incomplete");
-    assert_eq!(projected["result"]["limit"], "admission.population_members");
+    assert_eq!(projected.category(), Category::Incomplete);
+    let projected_result: serde_json::Value =
+        serde_json::to_value(projected.result_data()).expect("typed result serializes");
+    assert_eq!(projected_result["kind"], "incomplete");
+    assert_eq!(projected_result["limit"], "admission.population_members");
+    let [diagnostic] = projected.diagnostics() else {
+        panic!("one population admission diagnostic");
+    };
     assert_eq!(
-        projected["diagnostics"][0]["details"],
+        diagnostic.details(),
         serde_json::json!({
             "position": 0,
             "limit_kind": "population_members",
@@ -736,6 +739,7 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
             "next_charge": 1,
             "charge_point": "binding.member"
         })
+        .as_object()
     );
     let expected = AdmissionIncomplete {
         limit_kind: AdmissionLimitKind::PopulationMembers,
@@ -3107,19 +3111,12 @@ fn tc_792_reference_completions_serialize_the_returned_reference() {
     };
     let document_of = |result: &mut Result<CallOutcome, Box<RunRefusal>>,
                        expected: &filament_exact::ObjectReference| {
-        let document: serde_json::Value = serde_json::from_slice(
-            &OutcomeDocument::from_run(result, None)
-                .expect("non-semantic run outcome serializes")
-                .to_bytes()
-                .expect("encodes"),
-        )
-        .expect("is JSON");
-        assert_eq!(document["format"], "filament-outcome/1");
-        assert_eq!(document["operation"], "execute");
-        assert_eq!(document["category"], "success");
-        assert_eq!(document["artifacts"], serde_json::json!([]));
+        let document =
+            OutcomeDocument::from_run(result, None).expect("non-semantic run outcome serializes");
+        assert_eq!(document.operation(), Operation::Execute);
+        assert_eq!(document.category(), Category::Success);
         assert_eq!(
-            document["result"],
+            serde_json::to_value(document.result_data()).expect("typed result serializes"),
             serde_json::json!({"kind": "completed", "value": crate::spine::run_value::reference_form(expected)})
         );
     };

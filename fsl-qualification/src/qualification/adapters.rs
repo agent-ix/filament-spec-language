@@ -542,8 +542,7 @@ fn object<'a>(
 
 fn from_document(document: OutcomeDocument, actual: Option<Deep>) -> Result<Execution, Failure> {
     let partition = partition(document.category());
-    let bytes = document
-        .to_bytes()
+    let bytes = fsl_command::outcome_format::outcome_document_bytes(&document)
         .map_err(|error| Failure::decode("", error.to_string()))?;
     let encoded: Value =
         serde_json::from_slice(&bytes).map_err(|error| Failure::decode("", error.to_string()))?;

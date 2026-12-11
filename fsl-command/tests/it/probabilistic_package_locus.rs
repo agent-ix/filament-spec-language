@@ -50,10 +50,10 @@ fn a_package_stage_refusal_of_a_random_parameter_carries_its_locus() {
         .err()
         .expect("the package stage refuses a random parameter over a String");
     let outcome: Value = serde_json::from_slice(
-        &error
-            .outcome_document(Operation::Package)
-            .to_bytes()
-            .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &error.outcome_document(Operation::Package),
+        )
+        .unwrap(),
     )
     .unwrap();
     let diagnostic = &outcome["diagnostics"][0];
@@ -90,10 +90,10 @@ fn a_delay_on_a_timed_source_object_compiles_at_the_package_stage() {
     let directory = tempfile::tempdir().unwrap();
     let path = compile_request(directory.path(), DELAY_UNIT);
     if let Err(error) = command::compile(&fsl_command::command::CompileRequest::new(&path)) {
-        let outcome = error
-            .outcome_document(Operation::Package)
-            .to_bytes()
-            .unwrap();
+        let outcome = fsl_command::outcome_format::outcome_document_bytes(
+            &error.outcome_document(Operation::Package),
+        )
+        .unwrap();
         panic!("the delay compiles: {}", String::from_utf8_lossy(&outcome));
     }
 }

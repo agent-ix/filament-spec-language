@@ -740,6 +740,29 @@ impl World {
     }
 }
 
+/// Source-route closure requests carry the producer's emitted bytes and
+/// dependency closure. The checker binds and reads this evidence itself.
+fn closure_request<'a>(world: &'a World) -> fsl_replay::CertificateRequest<'a> {
+    let limits = fsl_package::EmitLimits::fixture();
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(limits).analysis(),
+    );
+    let closure = fsl_package::provide_closure(&world.package, limits)
+        .expect("the fixture dependency closure emits");
+    fsl_replay::CertificateRequest {
+        subject: world.checked_subject(),
+        temporal_clock_selections: &[],
+        item: fsl_replay::CheckItem::Clause {
+            claim: world.temporal_claim(),
+        },
+        package_provision: Ok(Some(fsl_package_base::PackageProvision::new(
+            emission, closure,
+        ))),
+        smt_encoding: Default::default(),
+    }
+}
+
 /// FR-1000: replay identities retain the checked source occurrence when a
 /// called function body contains a reference literal that I2 cannot encode.
 #[test]
@@ -2476,15 +2499,7 @@ mod tp4 {
         }
 
         pub fn request(&self) -> CertificateRequest<'_> {
-            CertificateRequest {
-                temporal_clock_selections: &[],
-                subject: self.world.checked_subject(),
-                item: fsl_replay::CheckItem::Clause {
-                    claim: self.world.temporal_claim(),
-                },
-                package_provision: Ok(None),
-                smt_encoding: Default::default(),
-            }
+            super::closure_request(&self.world)
         }
 
         /// Check `certificate` as the closure of a component certificate: a
@@ -2781,7 +2796,7 @@ mod en1_closure_certificate {
     };
     use ix_trace_rs::trace;
 
-    use super::{World, FORALL_EXISTS};
+    use super::{closure_request, World, FORALL_EXISTS};
 
     fn world() -> World {
         let temporal = "temporal Invariant using inf over (v: V::Vault) clock \"model-steps\" on origin { always holds(v.l = v.l) }";
@@ -2789,15 +2804,7 @@ mod en1_closure_certificate {
     }
 
     fn request(world: &World) -> CertificateRequest<'_> {
-        CertificateRequest {
-            subject: world.checked_subject(),
-            temporal_clock_selections: &[],
-            item: fsl_replay::CheckItem::Clause {
-                claim: world.temporal_claim(),
-            },
-            package_provision: Ok(None),
-            smt_encoding: Default::default(),
-        }
+        closure_request(world)
     }
 
     /// The state set the closure checker itself asks for: each state it

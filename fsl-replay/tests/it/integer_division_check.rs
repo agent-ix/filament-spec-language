@@ -242,16 +242,11 @@ fn every_fence_takes_the_supplied_law() {
         fsl_replay::OutcomeDocument::from_native_fences(&report).native_fences(),
         Some(&report)
     );
-    let document: serde_json::Value = serde_json::from_slice(
-        &fsl_replay::OutcomeDocument::from_native_fences(&report)
-            .to_bytes()
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(document["operation"], "check");
-    assert_eq!(document["items"].as_array().unwrap().len(), 2);
+    let document = fsl_replay::OutcomeDocument::from_native_fences(&report);
+    assert_eq!(document.operation(), fsl_replay::Operation::Check);
+    assert_eq!(document.native_fences().unwrap().fences.len(), 2);
     assert_eq!(
-        document["items"][0]["unit"]["body"]["identity"],
+        document.native_fences().unwrap().fences[0].body.identity,
         "doc#First"
     );
     request.integer_division = None;
@@ -326,11 +321,14 @@ fn refused_fence_keeps_body_span_and_original_coordinates() {
     assert_eq!(Some(span.end), original.position(original_end));
     let document = fsl_replay::OutcomeDocument::from_native_fences(&report);
     assert_eq!(document.category(), Category::Refusal);
-    let wire: serde_json::Value = serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
-    assert_eq!(wire["operation"], "check");
-    assert_eq!(wire["items"].as_array().unwrap().len(), 2);
-    assert_eq!(wire["items"][1]["diagnostics"][0]["code"], "ill_typed");
-    assert_eq!(wire["category"], "refusal");
+    assert_eq!(document.operation(), fsl_replay::Operation::Check);
+    assert_eq!(document.native_fences().unwrap().fences.len(), 2);
+    assert_eq!(
+        document.native_fences().unwrap().fences[1].diagnostics[0]
+            .diagnostic
+            .code(),
+        "ill_typed"
+    );
 }
 
 #[cfg(feature = "filament-extraction")]

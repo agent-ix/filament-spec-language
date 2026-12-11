@@ -19,11 +19,8 @@ fn document(diagnostic: OutcomeDiagnostic) -> OutcomeDocument {
 }
 
 fn diagnostic_value(document: &OutcomeDocument) -> Value {
-    let value: Value =
-        serde_json::from_slice(&document.to_bytes().expect("typed document encodes"))
-            .expect("outcome is JSON");
-    assert_eq!(value["diagnostics"].as_array().unwrap().len(), 1);
-    value["diagnostics"][0].clone()
+    assert_eq!(document.diagnostics().len(), 1);
+    serde_json::to_value(&document.diagnostics()[0]).expect("typed diagnostic projects")
 }
 
 fn assert_projections(diagnostic: &CompleteDiagnostic, expected: &Value) {
@@ -205,7 +202,9 @@ fn actual_source_reads_and_parse_refusals_use_the_same_projection_bytes() {
             matches!(&result, Err(StageFailure::Refused(refusal)) if matches!(refusal.as_ref(), CompileRefusal::Source(_)))
         );
         let actual = OutcomeDocument::from_parse(&result);
-        assert_eq!(actual.to_bytes().unwrap(), expected.to_bytes().unwrap());
+        assert_eq!(actual.operation(), expected.operation());
+        assert_eq!(actual.category(), expected.category());
+        assert_eq!(diagnostic_value(&actual), diagnostic_value(&expected));
         assert_eq!(actual.category(), Category::Refusal);
         assert_eq!(actual.category().exit_code(), 20);
     }

@@ -24,8 +24,11 @@ fn refusal(diagnostic: OutcomeDiagnostic) -> Value {
         filament_semantic_value::catalog::Category::Refusal,
     )
     .with_diagnostics(vec![diagnostic]);
-    serde_json::from_slice(&document.to_bytes().expect("the document serializes"))
-        .expect("the document is JSON")
+    serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document)
+            .expect("the document serializes"),
+    )
+    .expect("the document is JSON")
 }
 
 fn missing_import(selection: Option<MissingSelection>) -> OutcomeDiagnostic {
@@ -84,17 +87,17 @@ fn schema_admits_missing_and_accepted_details() {
 fn schema_describes_the_packaged_result() {
     let schema = schema();
     let document = |result: Value| {
-        let mut document = serde_json::from_slice::<Value>(
-            &OutcomeDocument::new(
-                Operation::Package,
-                Some(fsl_replay::OutcomeStage::S4),
-                filament_semantic_value::catalog::Category::Success,
-            )
-            .with_packaged(7, Some("reqs/p.json".to_owned()), None)
-            .to_bytes()
-            .unwrap(),
+        let typed = OutcomeDocument::new(
+            Operation::Package,
+            Some(fsl_replay::OutcomeStage::S4),
+            filament_semantic_value::catalog::Category::Success,
         )
-        .unwrap();
+        .with_packaged(7, Some("reqs/p.json".to_owned()), None);
+        let mut document: Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&typed)
+                .expect("outcome document writes"),
+        )
+        .expect("outcome document is JSON");
         document["result"] = result;
         document
     };

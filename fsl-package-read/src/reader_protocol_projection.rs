@@ -1481,9 +1481,9 @@ fn admit_equality_decisions_impl(
 ) -> Result<EqualityDecisions, fsl_package_base::NativeJoinFailure> {
     let mut decisions = BTreeMap::new();
     let rows = match &source {
-        ProjectionSource::Source { emission } => Some(crate::source_read::equality_reader::equality_rows(
-            emission, budget,
-        )?),
+        ProjectionSource::Source { emission } => {
+            Some(crate::source_read::equality_rows(emission, budget)?)
+        }
         _ => None,
     };
     let Some(data) = admitted.checked_term_data() else {
@@ -1492,7 +1492,7 @@ fn admit_equality_decisions_impl(
     for decision in &data.equality_decisions {
         let result = match &source {
             ProjectionSource::Source { emission } => {
-                let result = crate::source_read::equality_reader::admitted_equality_from(
+                let result = crate::source_read::admitted_equality_from(
                     emission,
                     rows.as_ref().expect("source rows were retained"),
                     admitted,

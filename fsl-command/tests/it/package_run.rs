@@ -126,9 +126,13 @@ fn run_with_read_storage_limit(
     }) {
         Ok(result) => (result.exit_code, result.value.as_value().clone(), None),
         Err(error) => {
-            let outcome =
-                serde_json::to_value(error.outcome_document(fsl_replay::Operation::Execute))
-                    .unwrap();
+            let outcome: serde_json::Value = serde_json::from_slice(
+                &fsl_command::outcome_format::outcome_document_bytes(
+                    &error.outcome_document(fsl_replay::Operation::Execute),
+                )
+                .unwrap(),
+            )
+            .unwrap();
             (
                 error.category().exit_code(),
                 error.value().unwrap(),

@@ -342,10 +342,10 @@ fn constraint_request_key_truth_and_invalid_selections_are_typed() {
         Ok(_) => panic!("Bad cannot anchor a state constraint at an operation"),
     };
     let diagnostic: Value = serde_json::from_slice(
-        &refusal
-            .outcome_document(fsl_replay::Operation::Package)
-            .to_bytes()
-            .expect("the typed refusal serializes"),
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &refusal.outcome_document(fsl_replay::Operation::Package),
+        )
+        .expect("the typed refusal serializes"),
     )
     .expect("the refusal document is JSON");
     let source_diagnostic = &diagnostic["diagnostics"][0];

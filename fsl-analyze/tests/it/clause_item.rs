@@ -401,7 +401,10 @@ fn an_unspelled_counterexample_fails_its_item_and_not_the_document() {
     let document =
         fsl_analyze::analyze::analyze_document(&mut terminals, &found, &mut document_output)
             .expect("a failed item is an item");
-    let written = serde_json::to_value(&document).expect("a document is JSON");
+    let written: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document).expect("a document writes"),
+    )
+    .expect("a document is JSON");
     assert_eq!(written["items"][0]["result"], "failed");
     assert!(written["items"][0].get("counterexample").is_none());
 }

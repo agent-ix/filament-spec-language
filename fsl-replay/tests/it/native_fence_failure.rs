@@ -18,7 +18,13 @@ const DOCUMENT: &str =
     "## Invariants\n### Only\n```ix:native\nlanguage \"ix:native\" edition \"1-draft\";\n```\n";
 
 fn document_json(document: &OutcomeDocument) -> Value {
-    serde_json::from_slice(&document.to_bytes().unwrap()).unwrap()
+    json!({
+        "operation": document.operation(),
+        "category": document.category().as_str(),
+        "last_stage": document.last_stage(),
+        "items": document.items(),
+        "diagnostics": document.diagnostics(),
+    })
 }
 
 fn check(limits: CheckLimits, cancel: &Cancel) -> Result<(), StageFailure<FenceCheckCause>> {

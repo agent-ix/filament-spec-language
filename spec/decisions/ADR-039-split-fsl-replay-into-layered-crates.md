@@ -48,11 +48,11 @@ first:
 
 | Rank | Crate | Holds |
 | --- | --- | --- |
-| 0 | `fsl-replay-base` | The envelopes: result, witness, proof-result, request-independent limits and identity types, wire shapes, canonical atoms; `target::FrameOperation` is owned here and re-exported by `witness`; the hybrid counterexample, its codec and the exact real numbers it holds (`hybrid_replay::{counterexample, locus, poly, real, trace}`) |
+| 0 | `fsl-replay-base` | The envelopes: result, witness, proof-result, request-independent limits and identity types, wire shapes; `target::FrameOperation` is owned here and re-exported by `witness`; the hybrid counterexample, its codec and the exact real numbers it holds (`hybrid_replay::{counterexample, locus, poly, real, trace}`) |
 | 1 | `fsl-replay-spine` | Compile and request admission, the spine stages, call sites, object environments, object-reference witness construction and generic emitted-unit lifecycle |
 | 2 | `fsl-replay-certificate-check` | The independent certificate checkers: `certificate`, `hybrid`, `hybrid_replay` except its base modules, `probability_certificate*` |
 | 3 | `fsl-replay-engine` | The producers: `execute`, `model_check`, `refinement`, `composite`, `statistical`, `protocol_analysis`, `scalar` and the other analyses; the compile entries (`compile_entry`), which return the recompile's `ReplayRefusal` |
-| 4 | `fsl-replay-clause`, `fsl-replay-settle` | The clause runner, including frame and state-clause replay callers and state-clause outcome derivation; settlement of results, including the same-run plugin replay context (`call_replay_context`). Equal rank, no reference between them (see the extraction plan) |
+| 4 | `fsl-replay-clause`, `fsl-replay-settle` | The clause runner, including frame and state-clause replay callers, state-clause outcome derivation and the canonical atom printer (`canonical_atom`); settlement of results, including the same-run plugin replay context (`call_replay_context`). Equal rank, no reference between them (see the extraction plan) |
 | 5 | `fsl-replay-outcome` | The outcome document reader and writer, which assembles documents from spine, engine, clause and settlement values |
 | 6 | `fsl-replay-planner` | The planner, which reads outcome documents |
 | top | `fsl-replay` | The facade: re-exports only |
@@ -61,7 +61,7 @@ The checker sits below the engine because the engine calls it: the producer
 hands its run to the checker, which shares nothing with the producer's
 internals (CE-7, CF-3 and CF-6 of the independent-checker design). Behaviour
 submodules of a result type (`proof_result::plugin*`, `witness::derivation`,
-`result::wire`, `outcome::accounting`) belong to settle and are mapped by path
+`result::wire`) belong to settle and are mapped by path
 in `replay-split.toml`. The plugin member reader `proof_result::plugin_read`
 belongs to the certificate rank instead (QSL-4425): the hybrid provider reads
 its entries with it, and it names checker types of `hybrid`. A behaviour submodule goes up whole only for types it
@@ -111,9 +111,10 @@ view, the openers and the lasso check stay at their ranks. The file stays
 under `refinement/**` and stays FR-1051 checker-class code.
 
 The outcome vocabulary that lower crates use (locus, diagnostic, item label,
-counterexample wire) belongs to the base crate. The rest of `outcome` is the
-rank-5 document crate, except `outcome::engine` and `outcome::accounting`,
-which belong to settle.
+counterexample wire) belongs to the base crate, and so do `outcome::accounting`
+and `outcome::engine` (the rank ADR-040 gives an engine outcome type), except
+`outcome::engine::zone`, which is the engine rank. The rest of `outcome` is the
+rank-5 document crate.
 
 ### Settled cuts (QSL-4407)
 
@@ -214,11 +215,12 @@ reading settlement.
 | `witness::derivation::Derived`, `decisive_stop`, `decisive_package_stop`, `derive_separating_witness`, `derive_package_separating_witness` | `witness::derivation` calls `execute`, so it cannot move below the clause runner. The clause runner is ranked above settle when it is extracted (measured: sideways 0, upward unchanged) |
 
 **The outcome split inside `fsl-replay`.** The base vocabulary is in
-`outcome::{counterexample, diagnostic, front_end_values, hint, label, locus,
-recording_header, schema, spine_stage, statistical_wire, unspelled,
-wire_values}`.
-`outcome::engine` and `outcome::accounting` are mapped to settle and the rest
-of `outcome` to the outcome document crate. `expression_location_json` is in
+`outcome::{call_record, call_site_refusal, counterexample, diagnostic,
+front_end_refusal, front_end_values, hint, label, locus, recording_header,
+schema, spine_stage, statistical_wire, unspelled, wire_values}`.
+`outcome::engine` and `outcome::accounting` are mapped to the base crate,
+`outcome::engine::zone` to the engine rank and the rest of `outcome` to the
+outcome document crate. `expression_location_json` is in
 the base module `result`, and `RecordingHeaderStorage::FIELDS` is written in
 `outcome::recording_header`. `move_load_buffering_diagnostics_to_outcome` is a
 free function beside the outcome document; its test in
@@ -253,7 +255,7 @@ its body.
 | `TerminalRecord::of_model_settlement` | `TemporalCounterexample` | Free function in the crate that owns the argument |
 | `TerminalRecord::from_plugin_counterexample` | `ReplayRefusal` | Free function in settle |
 | `TerminalRecord::from_hybrid_plugin_proof`, `SolverMethod::is_sound_for`, `SolverCoverage::covers` | hybrid decisions | Certificate crate; only the data moves down |
-| `TerminalValue::from_call_site_refusal` | `CallSiteRefusal` | `From<&CallSiteRefusal>` in the spine crate |
+| `TerminalValue::from_call_site_refusal` | `CallSiteRefusal` | `From<&CallSiteRefusal>` in base, beside `CallSiteRefusal` |
 | `InconclusiveCause::from_replay_refusal`, `TerminalValue::from_replay_refusal` | `ReplayRefusal` | `From<&ReplayRefusal>` in the crate that owns `ReplayRefusal` |
 | `InconclusiveCause::RetainedRefinementReplayParity` | `RetainedRefinementReplayParity` (move-down: its field types stay at or below base) | Moves down with its field types |
 | `InconclusiveCause::ScalarAgrees` | `ScalarAgreement`, whose claim and outcome are scalar replay types | `ScalarAgreement` is base and holds the claim and outcome behind a base crate trait that the scalar replay implements, so the cause still names both (FR-357-AC-10). `claim` and `outcome` are written in the scalar module and return `Option`. At extraction they become an extension trait, `ScalarAgreement::new` becomes a free function, and the base trait, `ScalarAgreement::retaining` and `ScalarAgreement::agreed` are widened to the engine crate (criterion 3). The public-surface inventory drops the `ScalarAgreement::claim` and `ScalarAgreement::outcome` re-export rows because the scanner names an inherent method by the module of its impl block; the surface did not shrink, and the two method rows remain. Rejected: moving the claim types down (more than 20 field types, criterion 2); a digest or rendered summary (loses the claim identity FR-357 requires); a second payload type beside the engine's (adds public items); an encoded claim (a new encoding and new work charges) |
@@ -282,8 +284,9 @@ constructors that take it stay inherent in base.
 | `kernel_undefined_reason` | Base (`outcome::label`). At extraction it is widened to the spine and the engine that call it (criterion 3) |
 | `is_effective_form` | Base (`identity`), with the one reader of an effective id's owner chain. That reader returns a base `FormDefect`, which `spine::identity_form` turns into its read stop. At extraction the reader, the member check and the defect types are widened to the spine (criterion 3) |
 | `HyperProductIdentity` | Base (`model_check::hyper_smt_outcome`), with its accessors, `of`, the checks `of` runs and `HyperQueryRequest`. No field or constructor is widened, so only `of` and `encode_hyper_query`, which calls it, make one (FR-315-AC-14) |
-| `CompileRefusal`, `CallSiteRefusal` | Open. `OutcomeDiagnostic::from_compile_refusal` and `from_call_site_refusal` are public methods of a base type that other packages call. Writing them in the spine does not survive extraction: it needs a trait that callers import (criterion 4) or public members of `OutcomeDiagnostic` (criterion 3). The cut is the move down, as classified, of both refusals with the field types and message writers they carry |
-| `TemporalValuation` | Open until extraction. It holds `BehaviourValuations`, a certificate-rank type, so it cannot move down, and a re-export of the public `canonical_atom::source_labels` inside this crate is itself an upward reference. At extraction `source_labels` and `CanonicalRows::from_valuation` move to the clause crate, the facade re-exports `source_labels` at its `canonical_atom` path, and the printer entry points they use are widened to the clause crate (criterion 3) |
+| `CompileRefusal`, `CallSiteRefusal` | Base (`outcome::front_end_refusal`, `outcome::call_site_refusal`) with their field types, message writers and `causes()`; the spine and `call_site` re-export them. The `OutcomeDiagnostic` constructors stay inherent in base. At extraction `CompileRefusal::is_closure_level`, `LocatedAssemblyRefusal` with its `new` and `iter`, and the two `from_compile_refusal*_for_operation` methods are widened to the spine (the latter also to the outcome crate), and `RefusalCause::{new, reaching, INVARIANT}` to the spine and the clause crate (criterion 3). Widening `LocatedAssemblyRefusal::new` lets a crate outside `fsl-replay` build an `Assembly` refusal; that is accepted, since the refusal carries no evidence |
+| `OutcomeDiagnostic::from_source_diagnostic` | Open. It is a public method of a base type written in the spine, so it must leave the spine before extraction, but it takes S1's pre-check diagnostic and `arch-lint checked-input` (ADR-032 CK-3) admits that only in the spine. Base code calls `project_source_diagnostic`, which it wraps |
+| `TemporalValuation` | `canonical_atom` belongs to the clause rank, so no base module names it. The spine's re-export of `TemporalValuation` remains |
 
 **Certificate data that base modules read.**
 
@@ -308,6 +311,17 @@ claim, the subject, the cases, the counterexample, its wire document and
 builds the token (criterion 3). `ContractClaim::refusal` stays written in
 `contract_check`; at extraction it is an extension trait or free function of
 the certificate crate.
+
+**Package-refinement and plan data (QSL-4419).**
+`refinement::package::vocabulary` holds the rows read from an admitted package
+and `PackageRefinementRefusal`; it stays FR-1051 checker code
+(`refinement/**`). Their row interfaces stay in `refinement::read`, which the
+certificate crate implements for the base types. `PackageRefinement::read`
+stays written in `refinement::package`; at extraction it is a free function of
+the certificate crate. `plan_certificate::types::vocabulary` holds the plan
+data that holds no rule and stays FR-1051 producer code. `PlanStep`,
+`RetainedPlanSemanticIncomplete`, and `PlanView` and `RuleStop` which hold
+them, do not move: their constructors guard what they retain.
 
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at

@@ -77,9 +77,7 @@ fn a_refused_replay_outcome_has_no_result_line() {
             None,
             "the request carries a clocks member",
         )]);
-    let json: serde_json::Value = serde_json::from_slice(&document.to_bytes().expect("JSON"))
-        .expect("the outcome document is JSON");
-    assert_eq!(json["result"], serde_json::Value::Null);
+    assert!(!document.has_result());
 
     let rendered = text(&document);
     let lines: Vec<&str> = rendered.lines().collect();

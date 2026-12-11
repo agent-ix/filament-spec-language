@@ -2,7 +2,7 @@
 //! Full planner requests settled by the host's original admitted operation.
 
 use fsl_analyze::analyze::document::CompositionSettlementRefusal;
-use fsl_command::command::{RunLimits, RunCause};
+use fsl_command::command::{RunCause, RunLimits};
 use fsl_foundation::unique_json::Deep;
 use fsl_replay::planner::{Budget, DischargeSource, PlannerResult, ReadLimits};
 use ix_trace_rs::implements;
