@@ -660,7 +660,7 @@ fn a_refused_protocol_keeps_a_later_protocols_step_reads_available() {
         other => panic!("Chat's own read is available: {other:?}"),
     };
     assert!(
-        refusal.contains("require a protocol-results emission"),
+        refusal.contains("require emit_checked_with_protocol_results"),
         "{refusal}"
     );
 }
