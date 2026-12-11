@@ -54208,7 +54208,6 @@ baseline	fsl-replay	trait-item	call_site::sealed::Locate::Site
 origin	fsl-replay	trait-item	call_site::sealed::Locate::locate
 baseline	fsl-replay	trait-item	call_site::sealed::Locate::locate
 baseline	fsl-replay	trait-item	certificate::product::ProductClosureRelationBytes::relation_bytes	replaces	fsl-replay	method	certificate::product::ProductClosureCertificate::relation_bytes
-baseline	fsl-replay	trait-item	certificate::task_product::wire::TaskProductShapeRejection::rejection	replaces	fsl-replay	method	certificate::task_product::wire::TaskProductShapeRefusal::rejection
 baseline	fsl-replay	trait-item	certificate::task_product::wire::TaskTransitionTemplateWire::from_wire	replaces	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::from_wire
 baseline	fsl-replay	trait-item	certificate::task_product::wire::TaskTransitionTemplateWire::same_identity	replaces	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::same_identity
 baseline	fsl-replay	trait-item	certificate::task_product::wire::TaskTransitionTemplateWire::to_wire	replaces	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::to_wire

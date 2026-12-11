@@ -1000,7 +1000,6 @@ use TaskProductQuotient
 use TaskProductReferenceError
 use TaskProductShapeReason
 use TaskProductShapeRefusal
-use TaskProductShapeRejection
 use TaskProductWireError
 use TaskQueueBound
 use TaskReplayResourceRefusal

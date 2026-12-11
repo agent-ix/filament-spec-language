@@ -28,10 +28,7 @@ pub(crate) use wire::{
     child, member, read_task_transition_template, refuse, source_transition,
     source_transition_wire, WireResources,
 };
-pub use wire::{
-    TaskProductShapeReason, TaskProductShapeRefusal, TaskProductShapeRejection,
-    TaskTransitionTemplateWire,
-};
+pub use wire::{TaskProductShapeReason, TaskProductShapeRefusal, TaskTransitionTemplateWire};
 
 // Certificate construction and checking stay in this module. The plain
 // FR-418 value vocabulary is owned by rank 0 in `vocabulary`.

@@ -39,7 +39,11 @@ const MAX_COUNT: u64 = 9_007_199_254_740_991;
 const IDENTITY_LIMITS: Limits = Limits::new(1 << 20);
 
 /// The certificate rejection of a [`TaskProductShapeRefusal`].
-pub trait TaskProductShapeRejection {
+#[allow(
+    dead_code,
+    reason = "the certificate crate's tests read the rejection; the checker maps it itself"
+)]
+pub(crate) trait TaskProductShapeRejection {
     /// The certificate rejection FSpec FR-418 gives it: `malformed` at the
     /// certificate member `{member: task_product}`.
     fn rejection(&self) -> CertificateRejection;

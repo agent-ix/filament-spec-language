@@ -345,8 +345,8 @@ pub use certificate::task_product::{
     TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling, TaskClosureEvidence, TaskClosureMethod,
     TaskDiagonalConstraint, TaskDiagonalOperator, TaskJobPhase, TaskLiveJob,
     TaskPendingBudgetChange, TaskProductCertificate, TaskProductShapeReason,
-    TaskProductShapeRefusal, TaskProductShapeRejection, TaskQueueBound, TaskSchedulerControl,
-    TaskSubtraction, TaskTimeProgress, TaskTransitionTemplateWire,
+    TaskProductShapeRefusal, TaskQueueBound, TaskSchedulerControl, TaskSubtraction,
+    TaskTimeProgress, TaskTransitionTemplateWire,
 };
 pub use certificate::zone::{LuBounds, Zone, ZoneError};
 #[cfg(feature = "test-support")]
