@@ -224,17 +224,26 @@ impl World {
         item: CheckItem<'w>,
         meter: ScalarLimits,
     ) -> CertificateRequest<'w> {
+        let subject = checked_model_subject(&subject(
+            package,
+            &self.documents,
+            self.initial.clone(),
+            &self.extra.keys,
+            meter,
+        ))
+        .expect("the subject names its package");
+        // The producer's half of the check (ADR-043).
+        let package_provision = fsl_package::provide_package(
+            package,
+            &[],
+            subject.limits.emit,
+            &filament_exact::Cancel::new(),
+        )
+        .map(Some);
         CertificateRequest {
             temporal_clock_selections: &[],
-            subject: checked_model_subject(&subject(
-                package,
-                &self.documents,
-                self.initial.clone(),
-                &self.extra.keys,
-                meter,
-            ))
-            .expect("the subject names its package"),
-            package_provision: Ok(None),
+            subject,
+            package_provision,
             item,
             smt_encoding: fsl_replay::SmtEncodingLimits::default(),
         }
