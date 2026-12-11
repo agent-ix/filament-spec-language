@@ -30,6 +30,7 @@ use crate::result::{same_element, value_bytes};
 use crate::witness::ReplaySource;
 use fsl_foundation::QualifiedName;
 use fsl_package::ObligationIdentity;
+use ix_trace_rs::implements;
 
 pub(crate) mod operator;
 
@@ -430,6 +431,7 @@ impl std::fmt::Debug for Agreed {
 }
 
 impl AgreedScalar for Agreed {
+    #[implements("FR-357-AC-10")]
     fn measured_bytes(&self) -> usize {
         let claim = match &self.claim {
             ScalarClaim::Operator(identity) => {
@@ -459,6 +461,7 @@ impl ScalarAgreement {
 
     /// The claim that did not reproduce. A scalar replay retains one in every
     /// agreement it builds.
+    #[implements("FR-357-AC-10")]
     pub fn claim(&self) -> Option<&ScalarClaim> {
         self.agreed()
             .downcast_ref::<Agreed>()
@@ -466,6 +469,7 @@ impl ScalarAgreement {
     }
 
     /// The outcome both sides reached.
+    #[implements("FR-357-AC-10")]
     pub fn outcome(&self) -> Option<&ScalarOutcome> {
         self.agreed()
             .downcast_ref::<Agreed>()
