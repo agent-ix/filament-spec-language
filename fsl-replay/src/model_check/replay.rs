@@ -913,6 +913,16 @@ pub struct ModelTraceEvidence<'a, P: FamilyPayload> {
     pub envelope: &'a WitnessEnvelope<P>,
 }
 
+/// The selected model subject and witness for a typed model-subject replay.
+pub struct ModelSubjectReplayEvidence<'a, P: FamilyPayload> {
+    /// The typed model-root selector for this replay.
+    pub target: ModelSubjectTarget,
+    /// The subject state and universe being replayed.
+    pub subject: &'a ModelTraceSubject,
+    /// The admitted witness checked against the selected subject.
+    pub envelope: &'a WitnessEnvelope<P>,
+}
+
 /// The disagreement of a replay that reads `replayed` where a model
 /// counterexample refutes its item: the proved verdict is `violation`.
 pub(super) fn disagreement(replayed: Category) -> DisagreementCause {
@@ -1765,9 +1775,7 @@ pub fn replay_model_trace_with_temporal_selections<
 pub fn replay_model_subject<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
-    target: ModelSubjectTarget,
-    subject: &ModelTraceSubject,
-    envelope: &WitnessEnvelope<P>,
+    evidence: ModelSubjectReplayEvidence<'_, P>,
     reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
     cancel: &Cancel,
@@ -1775,9 +1783,9 @@ pub fn replay_model_subject<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     replay_model_trace_with_target(
         wire,
         packages,
-        Some(target),
-        subject,
-        envelope,
+        Some(evidence.target),
+        evidence.subject,
+        evidence.envelope,
         reference_budget,
         &[],
         replay_limits,
