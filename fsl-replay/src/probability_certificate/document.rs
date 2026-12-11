@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-201's closed probability document profiles and strict JCS codec.
 
-pub(crate) use crate::model_check::limits::ProbabilityDocumentIoLimits;
+pub(crate) use crate::limits::model_check_limits::ProbabilityDocumentIoLimits;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use ix_trace_rs::implements;

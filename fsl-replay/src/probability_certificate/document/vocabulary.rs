@@ -3,7 +3,8 @@
 //! objective metadata and refusals. The certificate reader, writer and
 //! checker are in the parent module.
 
-use crate::model_check::limits::{ExactProbLimits, ModelCheckLimit};
+use crate::limits::model_check_limits::ExactProbLimits;
+use crate::model_check::limits::ModelCheckLimit;
 use filament_exact::{Cancel, CancelCause};
 
 use crate::probability_certificate::timed_chain::vocabulary::{ChainRefusal, TimedChain};
