@@ -4330,7 +4330,6 @@ baseline	fsl-analyze	reexport	monitor_root::admit_progress_view
 origin	fsl-analyze	reexport	plan_search::Certificate
 baseline	fsl-analyze	reexport	plan_search::Certificate
 origin	fsl-analyze	reexport	plan_search::CertificateKind
-baseline	fsl-analyze	reexport	plan_search::CertificateKind
 origin	fsl-analyze	reexport	plan_search::CertificateRule
 baseline	fsl-analyze	reexport	plan_search::CertificateRule
 origin	fsl-analyze	reexport	plan_search::CheckedPackagePlanCertificateChecker
@@ -10336,7 +10335,6 @@ baseline	fsl-definitional-reference	variant	export_tchecker::ReferenceTimedClaim
 origin	fsl-definitional-reference	variant	export_tchecker::ReferenceTimedClaim::Safety
 baseline	fsl-definitional-reference	variant	export_tchecker::ReferenceTimedClaim::Safety
 origin	fsl-engine-plan	enum	plan_search::certificate::CertificateKind
-baseline	fsl-engine-plan	enum	plan_search::certificate::CertificateKind
 origin	fsl-engine-plan	enum	plan_search::certificate::CertificateOutcome
 baseline	fsl-engine-plan	enum	plan_search::certificate::CertificateOutcome
 origin	fsl-engine-plan	enum	plan_search::certificate::CertificateRule
@@ -10402,7 +10400,6 @@ baseline	fsl-engine-plan	method	plan_search::ReportedPlan::view
 origin	fsl-engine-plan	method	plan_search::certificate::Certificate::entries
 baseline	fsl-engine-plan	method	plan_search::certificate::Certificate::entries
 origin	fsl-engine-plan	method	plan_search::certificate::CertificateKind::name
-baseline	fsl-engine-plan	method	plan_search::certificate::CertificateKind::name
 origin	fsl-engine-plan	method	plan_search::certificate::CertificateRule::name
 baseline	fsl-engine-plan	method	plan_search::certificate::CertificateRule::name
 origin	fsl-engine-plan	method	plan_search::certificate::CheckedPackagePlanCertificateChecker::new
@@ -10488,9 +10485,7 @@ baseline	fsl-engine-plan	variant	plan_search::PlanStopCause::NativeFailure
 origin	fsl-engine-plan	variant	plan_search::PlanStopCause::RetainedFamilySemanticIncomplete
 baseline	fsl-engine-plan	variant	plan_search::PlanStopCause::RetainedFamilySemanticIncomplete
 origin	fsl-engine-plan	variant	plan_search::certificate::CertificateKind::Closure
-baseline	fsl-engine-plan	variant	plan_search::certificate::CertificateKind::Closure
 origin	fsl-engine-plan	variant	plan_search::certificate::CertificateKind::Potential
-baseline	fsl-engine-plan	variant	plan_search::certificate::CertificateKind::Potential
 origin	fsl-engine-plan	variant	plan_search::certificate::CertificateOutcome::Accepted
 baseline	fsl-engine-plan	variant	plan_search::certificate::CertificateOutcome::Accepted
 origin	fsl-engine-plan	variant	plan_search::certificate::CertificateOutcome::Rejected
@@ -42513,6 +42508,7 @@ origin	fsl-replay	method	plan_certificate::types::StepTotal::from_rational
 baseline	fsl-replay	method	plan_certificate::types::StepTotal::from_rational
 origin	fsl-replay	method	plan_certificate::types::StepTotal::value
 baseline	fsl-replay	method	plan_certificate::types::StepTotal::value
+baseline	fsl-replay	method	plan_certificate_transport::CertificateKind::name
 origin	fsl-replay	method	planner::admitted_declaration::PlannerDeclaration::from_admitted
 baseline	fsl-replay	method	planner::admitted_declaration::PlannerDeclaration::from_admitted
 origin	fsl-replay	method	planner::admitted_declaration::PlannerDeclaration::from_admitted_node

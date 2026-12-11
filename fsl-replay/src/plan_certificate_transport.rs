@@ -18,6 +18,16 @@ pub enum CertificateKind {
     Closure,
 }
 
+impl CertificateKind {
+    /// The stable wire name used by plan-certificate reports.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Potential => "potential",
+            Self::Closure => "closure",
+        }
+    }
+}
+
 /// The objective mode recorded by the producer for checker interpretation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CertificateObjective {
