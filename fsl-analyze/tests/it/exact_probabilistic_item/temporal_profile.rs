@@ -93,7 +93,7 @@ fn bounded_nested_eventually_always_uses_the_literal_horizon_110() {
             .iter()
             .position(|claim| claim.name() == "Nested")
             .expect("both routes retain the qualified nested formula");
-        let claim = fsl_replay::ClaimRef::new(&claims[position], &facts.claims()[position]);
+        let claim = fsl_replay::ClaimRef::new(&claims[position], &facts[position]);
         let item = claim_identity(claim).unwrap();
         let checked = subject.check_document(claims, &item, bytes, document_limits, &Cancel::new());
         let Ok(ExactProbabilityCertificateCheck::Accepted(accepted)) = checked else {
