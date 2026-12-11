@@ -11,7 +11,7 @@ surface = "spec/architecture/semantics-root-surface.txt"
 [ratchet]
 upward = 0
 sideways = 0
-scc_modules = 2
+scc_modules = 1
 
 [[crates]]
 name = "value"

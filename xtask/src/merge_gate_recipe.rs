@@ -15,6 +15,7 @@ use ix_trace_rs::implements;
 use crate::error::{Error, Result};
 
 mod driver;
+mod facade;
 mod roots;
 
 use roots::{ANALYZE_IT_ROOTS, COMMAND_IT_ROOTS, EVAL_IT_ROOTS, ROOT_IT_ROOTS, SEMANTICS_IT_ROOTS};
@@ -1192,12 +1193,11 @@ const RULES: &[Rule] = &[
         lib: Some(LibRule::SourceModule),
         it_filters: TIMED_CONSUMER,
         large_input: &[],
-        note: Some(
-            "unknown fsl-semantics-check source path: add a consumer route after reviewing its tests",
-        ),
+        note: Some("unknown fsl-semantics-check source path: add a consumer route"),
         skips: &[],
         threads: None,
     },
+    facade::RULE,
     Rule {
         prefix: "xtask/",
         package: Some("xtask"),

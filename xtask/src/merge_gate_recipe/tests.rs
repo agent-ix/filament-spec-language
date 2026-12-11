@@ -1932,6 +1932,31 @@ fn run_fails_closed_when_an_explicit_table_filter_has_no_nonignored_match() {
 }
 
 #[test]
+fn facade_paths_select_the_check_crates_tests() {
+    for (path, filter) in [
+        ("fsl-semantics/src/check.rs", "check::"),
+        ("fsl-semantics/src/family.rs", "family::"),
+        ("fsl-semantics/src/source/mod.rs", "source::"),
+    ] {
+        let recipe = plan(workspace_root(), &[path]);
+        assert!(
+            recipe.selectors.iter().any(|item| {
+                item.package == "fsl-semantics-check"
+                    && item.target == TestTarget::Library
+                    && item.filter.as_deref() == Some(filter)
+            }),
+            "{path} {filter}"
+        );
+        assert!(
+            integration_runs(&recipe, "fsl-analyze")
+                .iter()
+                .any(|(_, run)| run == "timed_"),
+            "{path}"
+        );
+    }
+}
+
+#[test]
 fn empty_unknown_manifest_fixture_deleted_and_root_paths_have_fallbacks() {
     assert!(plan_paths(workspace_root(), &[])
         .expect("empty planning")
