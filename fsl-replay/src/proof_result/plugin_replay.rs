@@ -17,7 +17,7 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use super::{InconclusiveCause, TerminalRecord, TerminalValue};
-use crate::call_site::value_identity::IdentityEncodeError;
+use crate::request::call_site::value_identity::IdentityEncodeError;
 use crate::execute::{process_provider_obligation, BoundEntries};
 use crate::identity::{DeclaredDomain, DefinitionSourceRef};
 use crate::limits::spine_limits::is_replay_wire_stage_setting;

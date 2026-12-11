@@ -36,6 +36,7 @@ use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
 pub(crate) mod call_requirements;
+pub(crate) mod call_site;
 mod package;
 use filament_contract_model::CheckedRefinementInternal;
 pub(crate) use package::FunctionRecord;
