@@ -48,7 +48,7 @@ first:
 
 | Rank | Crate | Holds |
 | --- | --- | --- |
-| 0 | `fsl-replay-base` | The envelopes: result, witness, proof-result, request-independent limits and identity types, wire shapes, and shared canonical model-key admission (`product_action::key_scope`); `target::FrameOperation` is owned here and re-exported by `witness`; the hybrid counterexample, its codec and the exact real numbers it holds (`hybrid_replay::{counterexample, locus, poly, real, trace}`) |
+| 0 | `fsl-replay-base` | The envelopes: result, witness, proof-result (including `proof_result::axes`), request-independent limits and identity types, wire shapes, and shared canonical model-key admission (`product_action::key_scope`); `target::FrameOperation` is owned here and re-exported by `witness`; the hybrid counterexample, its codec and the exact real numbers it holds (`hybrid_replay::{counterexample, locus, poly, real, trace}`) |
 | 1 | `fsl-replay-spine` | Compile and request admission, the spine stages, call sites, object environments, object-reference witness construction and generic emitted-unit lifecycle |
 | 2 | `fsl-replay-certificate-check` | The independent certificate checkers: `certificate`, `hybrid`, `hybrid_replay` except its base modules, `probability_certificate*` |
 | 3 | `fsl-replay-engine` | The producers: `execute`, `model_check`, `refinement`, `composite`, `statistical`, `protocol_analysis`, `scalar` and the other analyses; the compile entries (`compile_entry`), which return the recompile's `ReplayRefusal` |
