@@ -116,7 +116,7 @@ pub enum NativeProtocolPrefixRefusal {
     },
     /// The original protocol wrapper's structural refusal, without native authority.
     #[error(transparent)]
-    StepWire(#[from] crate::TemporalCounterexampleReadRefusal),
+    StepWire(#[from] crate::outcome::TemporalCounterexampleReadRefusal),
     /// A supported owner invariant failed without a supplied state to trust.
     #[error("native prefix owner fault: {0}")]
     Fault(&'static str),

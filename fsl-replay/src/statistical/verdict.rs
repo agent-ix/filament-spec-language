@@ -9,8 +9,8 @@ use fsl_eval::simulation::{Draw, SampleEnd, SampledStep};
 use ix_trace_rs::implements;
 
 use super::claim::{Coverage, MeasureValue, StatisticalMethod, VerdictBound};
+use crate::model_check::counterexample::UndefinedEvaluation;
 use crate::shared_wire::bound::verdict::{Decision, SampledUndefined};
-use crate::UndefinedEvaluation;
 
 /// A claim's confidence parameters (ADR-024 PF-10): the error bounds `α`
 /// and `β` and the indifference half-width `ι`, each in `(0, 1)`.
@@ -207,10 +207,10 @@ pub struct SampledWitness {
     /// What the claim evaluated to on the sample.
     pub value: WitnessValue,
     /// The sample's FSpec FR-410 spelling, or the first member with none,
-    /// written by [`crate::sampled_witness_wire`] while the sampled
+    /// written by [`crate::outcome::counterexample::sampled_witness_wire`] while the sampled
     /// subject's declarations are at hand. `None` on a witness no run over
     /// a model subject spelled.
-    pub wire: Option<Result<serde_json::Value, crate::UnspelledMember>>,
+    pub wire: Option<Result<serde_json::Value, crate::outcome::UnspelledMember>>,
 }
 
 /// A completed run's verdict (FR-192 `StatisticalVerdict`).

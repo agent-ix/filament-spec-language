@@ -26,13 +26,13 @@ pub enum ReferenceOutputError {
     Codec(#[from] ReferenceCodecError),
     /// The native certificate writer refused its original non-reference shape.
     #[error(transparent)]
-    ZoneWire(#[from] crate::ZoneCertificateWireError),
+    ZoneWire(#[from] ZoneCertificateWireError),
     /// A nested task-product member retained its original native shape refusal.
     #[error(transparent)]
     TaskShape(#[from] crate::task_transition::TaskProductShapeRefusal),
     /// The native task-product writer had no spelling for its value.
     #[error(transparent)]
-    TaskWire(#[from] crate::TaskProductWireError),
+    TaskWire(#[from] crate::proof_result::certificate_refusals::TaskProductWireError),
 }
 
 impl ReferenceOutputError {
@@ -89,8 +89,9 @@ impl ReferenceOutputError {
             Self::UseForm(_) => "/checked_term_data/use_locations",
             Self::UseSource(_) => "/checked_term_data/use_locations",
             Self::Codec(cause) => super::refusal::reference_error_pointer(cause),
-            Self::ZoneWire(crate::ZoneCertificateWireError::Shape(cause))
-            | Self::TaskShape(cause) => &cause.pointer,
+            Self::ZoneWire(ZoneCertificateWireError::Shape(cause)) | Self::TaskShape(cause) => {
+                &cause.pointer
+            }
             Self::ZoneWire(_) | Self::TaskWire(_) => "",
         }
     }
@@ -108,15 +109,15 @@ impl ReferenceOutputError {
     }
 }
 
-impl From<crate::ZoneCertificateReferenceError> for ReferenceOutputError {
-    fn from(cause: crate::ZoneCertificateReferenceError) -> Self {
+impl From<ZoneCertificateReferenceError> for ReferenceOutputError {
+    fn from(cause: ZoneCertificateReferenceError) -> Self {
         match cause {
-            crate::ZoneCertificateReferenceError::Reference(cause) => Self::Codec(cause),
-            crate::ZoneCertificateReferenceError::Wire(cause) => Self::ZoneWire(cause),
-            crate::ZoneCertificateReferenceError::TaskProduct(cause) => match cause {
-                crate::TaskProductReferenceError::Reference(cause) => Self::Codec(cause),
-                crate::TaskProductReferenceError::Shape(cause) => Self::TaskShape(cause),
-                crate::TaskProductReferenceError::Wire(cause) => Self::TaskWire(cause),
+            ZoneCertificateReferenceError::Reference(cause) => Self::Codec(cause),
+            ZoneCertificateReferenceError::Wire(cause) => Self::ZoneWire(cause),
+            ZoneCertificateReferenceError::TaskProduct(cause) => match cause {
+                TaskProductReferenceError::Reference(cause) => Self::Codec(cause),
+                TaskProductReferenceError::Shape(cause) => Self::TaskShape(cause),
+                TaskProductReferenceError::Wire(cause) => Self::TaskWire(cause),
             },
         }
     }
@@ -159,7 +160,7 @@ pub fn with_model_output_context<T>(
         }
     };
     let codec = super::ReferenceCodec::new(&catalog, system)?;
-    let mut budget = crate::NormalizationReferenceBudget::snapshot(&catalog);
+    let mut budget = crate::reference_budget::NormalizationReferenceBudget::snapshot(&catalog);
     let mut scope = codec.scope(
         &mut budget,
         cancel,
@@ -262,7 +263,7 @@ pub enum TaskProductReferenceError {
     Shape(#[from] crate::task_transition::TaskProductShapeRefusal),
     /// The native certificate has no wire spelling.
     #[error(transparent)]
-    Wire(#[from] crate::TaskProductWireError),
+    Wire(#[from] crate::proof_result::certificate_refusals::TaskProductWireError),
     /// Canonical conversion stopped under the original caller's resources.
     #[error(transparent)]
     Reference(#[from] ReferenceCodecError),
@@ -279,7 +280,7 @@ pub enum ZoneCertificateWireError {
     Unspelled,
     /// A source/template arm requires the original reference context.
     #[error(transparent)]
-    Transition(#[from] crate::TaskProductWireError),
+    Transition(#[from] crate::proof_result::certificate_refusals::TaskProductWireError),
     /// The wire is not a task-product `ZoneCertificate`.
     #[error("{}: {:?}", .0.pointer, .0.reason)]
     Shape(crate::task_transition::TaskProductShapeRefusal),

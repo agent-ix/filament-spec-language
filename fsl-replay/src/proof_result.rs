@@ -10,11 +10,11 @@
 use fsl_semantics::check::NegotiationOutcome;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
-use crate::certificate::CertificateLocus;
 use crate::hybrid::SolverMethod;
 use crate::hybrid_replay::ReplayRecord;
 use crate::model_check::limits::ModelCheckLimit;
 use crate::model_check::state_graph::{StateGraphPropertyForm, WitnessSource};
+use crate::proof_result::certificate_locus::CertificateLocus;
 use crate::proof_result::certificate_rule::CertificateRule;
 use crate::proof_result::claim_forms::ClosedFormAnalysis;
 use crate::proof_result::hybrid_trace::HybridTrace;
@@ -44,12 +44,14 @@ use std::collections::BTreeSet;
 
 pub(crate) mod assumption_witness;
 mod basis_wire;
+pub(crate) mod certificate_locus;
 pub(crate) mod certificate_refusals;
 pub(crate) mod certificate_rule;
 pub(crate) mod claim_forms;
 pub(crate) mod closed_form_outcome;
 mod cross_check;
 pub(crate) mod cross_check_vocabulary;
+pub(crate) mod failed_step;
 pub(crate) mod hybrid_record;
 pub(crate) mod hybrid_trace;
 pub(crate) use basis_wire::serialize_bounded_solver;

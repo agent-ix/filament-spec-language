@@ -34,24 +34,6 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
 
 [[item]]
-item = "certificate::CertificateLocus"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::subject::CheckedSubject"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::subject::SubjectPackage"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
 item = "model_check::settle::ResultLabel"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -94,36 +76,6 @@ held_by = ["#4555"]
 note = "Base-owned verdict vocabulary; compatibility re-export remains at model_check::settle."
 
 [[item]]
-item = "probability_certificate::ExactProbabilityCertificate"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::ProbabilisticCounterexample"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::ProbabilityUndefinedWitness"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "proof_result::cross_check::RecordedWarning"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle"
-
-[[item]]
-item = "proof_result::cross_check::RecordedWarningView"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> settle"
-
-[[item]]
 item = "refinement::protocol_witness::RefinementWitness"
 class = "move-down"
 held_by = []
@@ -131,42 +83,6 @@ note = "certificate -> engine; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "refinement::protocol_witness::RefinementWitnessError"
-class = "move-down"
-held_by = []
-note = "certificate -> engine; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "refinement::step_view::ProtocolStep"
-class = "move-down"
-held_by = []
-note = "certificate -> engine; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "refinement::step_view::ProtocolStepView"
-class = "move-down"
-held_by = []
-note = "certificate -> engine; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "refinement::step_view::ProtocolSteps"
-class = "move-down"
-held_by = []
-note = "certificate -> engine; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "refinement::step_view::StateIndex"
-class = "move-down"
-held_by = []
-note = "certificate -> engine; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "refinement::step_view::StepViewRefusal"
-class = "move-down"
-held_by = []
-note = "certificate -> engine; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "refinement::step_view::UnsteppedConstruct"
 class = "move-down"
 held_by = []
 note = "certificate -> engine; re-export, leaves with the facade at extraction"

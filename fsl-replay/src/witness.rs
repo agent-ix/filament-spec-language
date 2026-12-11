@@ -460,7 +460,7 @@ pub enum ReplaySource {
     ObservedTemporal(Box<ObservedTemporalEnvelope>),
     /// A hybrid counterexample replayed through its `state_clause` target
     /// (FSpec FR-323, FR-193).
-    Hybrid(Box<crate::HybridCounterexample>),
+    Hybrid(Box<crate::hybrid_replay::counterexample::HybridCounterexample>),
     /// State-graph evidence replayed by FR-170. Its claim identity is carried
     /// by the graph envelope, so it has no generic replay target.
     ModelGraph(Box<GraphEvidenceEnvelope>),

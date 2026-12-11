@@ -18,7 +18,7 @@
 
 mod certificate;
 mod class;
-mod counterexample;
+pub(crate) mod counterexample;
 #[cfg(test)]
 pub(crate) mod deep;
 mod eval;

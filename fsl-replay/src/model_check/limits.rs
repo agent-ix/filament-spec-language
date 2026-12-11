@@ -98,7 +98,7 @@ impl Default for ModelCheckLimits {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ExactProbLimits {
     /// Certificate transport byte and working-storage ceilings (FR-201, FR-282).
-    pub document: crate::ProbabilityDocumentIoLimits,
+    pub document: crate::model_check::limits::ProbabilityDocumentIoLimits,
     /// The product state, transition and automaton limits.
     pub model: ModelCheckLimits,
     /// Maximum interval-iteration sweeps.
@@ -127,7 +127,7 @@ pub struct ExactProbLimits {
 impl Default for ExactProbLimits {
     fn default() -> Self {
         Self {
-            document: crate::ProbabilityDocumentIoLimits::default(),
+            document: crate::model_check::limits::ProbabilityDocumentIoLimits::default(),
             model: ModelCheckLimits::default(),
             max_iterations: DEFAULT_EXACT_PROB_MAX_ITERATIONS,
             precision_bits: DEFAULT_EXACT_PROB_PRECISION_BITS,
@@ -1148,7 +1148,7 @@ pub struct ProbabilityDocumentIoLimits {
 
 impl Default for ProbabilityDocumentIoLimits {
     fn default() -> Self {
-        let bytes = crate::CertificateCheckLimits::default().max_certificate_bytes;
+        let bytes = crate::limits::CertificateCheckLimits::default().max_certificate_bytes;
         Self {
             bytes,
             storage_bytes: bytes,
