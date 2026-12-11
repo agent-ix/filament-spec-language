@@ -19,12 +19,14 @@ use ix_trace_rs::implements;
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::call_requirements::{associate, package_name_of, CallRequirement, CallRequirements};
 use crate::compile::CompileUnit;
 use crate::identity::PackageId;
 use crate::limits::CallerLimits;
 use crate::proof_result::plugin_replay::{
     PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal, ReplayRunToken,
+};
+use crate::request::call_requirements::{
+    associate, package_name_of, CallRequirement, CallRequirements,
 };
 use crate::request::ReplayRequestWire;
 use crate::spine::{run_reading, Call, CallOutcome, DependencyInput, RunRefusal, RunRequest};
@@ -453,7 +455,7 @@ mod tests {
         )
         .expect("the call runs");
         let library_name = package_name_of("fixture").expect("library name");
-        let members = crate::call_requirements::associate(
+        let members = crate::request::call_requirements::associate(
             checked.package().checker_record().requirements(),
             checked.package().checker_record(),
             &call.function,

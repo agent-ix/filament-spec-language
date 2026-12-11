@@ -124,7 +124,6 @@ pub mod backends;
 mod bounds;
 mod build_inventory;
 mod call_replay_context;
-mod call_requirements;
 mod call_site;
 /// Canonical checked-expression atom labels shared by lowering and reporting.
 pub mod canonical_atom;
@@ -287,7 +286,7 @@ pub use call_replay_context::{
     run_with_replay_context, CallReplayContext, ReplayContextRun, RunWithReplayContext,
 };
 pub use proof_result::plugin_replay::ReplayRunToken;
-pub use call_requirements::{
+pub use request::call_requirements::{
     call_requirements_for, run_with_requirements, CallRequirement, CallRequirements,
     RunWithRequirements,
 };
