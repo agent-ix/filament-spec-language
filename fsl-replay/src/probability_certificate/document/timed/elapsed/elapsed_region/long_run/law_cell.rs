@@ -7,8 +7,8 @@ mod causal_assignment;
 
 use std::collections::BTreeSet;
 
-use filament_exact::{Cancel, Integer, Meter, Rational};
 use filament_checked::model::task::ClockOp;
+use filament_exact::{Cancel, Integer, Meter, Rational};
 use fsl_eval::simulation::model::{ClockValuation, GuardedStep, PlaceConstraint, TimedSystem};
 use ix_trace_rs::implements;
 

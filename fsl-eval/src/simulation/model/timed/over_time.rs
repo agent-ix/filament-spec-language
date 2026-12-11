@@ -17,11 +17,11 @@ use filament_exact::{Integer, NonZeroInteger, Rational};
 use std::convert::Infallible;
 
 use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::CheckedClockConstraint;
 use filament_checked::model::timed::CheckedClockGuardPart;
 use filament_checked::model::timed::CheckedClockWritten;
 use filament_checked::model::timed::ClockPlaceStep;
-use filament_checked::model::task::ClockOp;
 use ix_trace_rs::implements;
 
 use super::{zero, GuardedStep, PlaceConstraint, TimedState, TimedStop, TimedSystem};

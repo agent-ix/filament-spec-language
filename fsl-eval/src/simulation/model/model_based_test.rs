@@ -20,7 +20,6 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_foundation::Setting;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::source::AbstractionKey;
 use serde::{Deserialize, Serialize};
 
 mod graph_reads;
@@ -914,21 +913,19 @@ fn bound_operation(
     declaring: EffectiveId,
     name: &str,
 ) -> bool {
-    let Some(relation) = package.abstraction() else {
-        return false;
-    };
     package
         .checked()
         .object_type_key(&declaring)
         .cloned()
         .zip(Identifier::new(name).ok())
         .is_some_and(|(declaring, operation)| {
-            relation
-                .get(&AbstractionKey::Frame(OperationKey {
+            fsl_package::CheckedPackage::abstraction_binds_operation(
+                package,
+                OperationKey {
                     declaring,
                     operation,
-                }))
-                .is_some()
+                },
+            )
         })
 }
 

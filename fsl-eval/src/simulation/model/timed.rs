@@ -36,7 +36,6 @@ use filament_exact::{EffectiveId, Integer, ObjectReference, Rational, Value};
 use filament_semantic_value::catalog::UndefinedReason;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
-use filament_checked::model::task::ClockOp;
 use fsl_eval_kernel::PlaceConstraint;
 use ix_trace_rs::implements;
 

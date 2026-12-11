@@ -13,6 +13,7 @@
 use ix_trace_rs::trace;
 use std::collections::HashMap;
 
+use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
@@ -20,7 +21,6 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_exact::{ChargePoint, Integer, Meter, Rational, ScalarLimits, Undefined};
 use fsl_eval::automaton::{translate_position_negation, Atom, Letter, TimedClaim};
-use filament_checked::model::task::ClockOp;
 use fsl_eval::temporal::{
     evaluate, evaluate_timed_at, AtomReading, LetterStop, PositionRefusal, TemporalLetters,
     TemporalOutcome, TemporalPosition, TemporalRefusal, TemporalTrace, TimedTrace, UndefinedCause,

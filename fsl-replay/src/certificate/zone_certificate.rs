@@ -101,6 +101,7 @@ use std::fmt;
 
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_checked::model::state_graph::{CheckedStatePredicateView, StateGraphFormView};
+use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimedPropertyForm;
@@ -112,8 +113,10 @@ use fsl_eval::automaton::{
     WindowRefusal,
 };
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
-use filament_checked::model::task::ClockOp;
-use fsl_eval::simulation::model::{claim_start, GuardedStep, ModelSimState, ModelSystem, PlaceConstraint, TerminalClass, TimedSubjectRefusal, TimedSystem, TimedVacuity};
+use fsl_eval::simulation::model::{
+    claim_start, GuardedStep, ModelSimState, ModelSystem, PlaceConstraint, TerminalClass,
+    TimedSubjectRefusal, TimedSystem, TimedVacuity,
+};
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
 use fsl_package::{CheckedPackage, EmitRefusal, EmittedPackage};
@@ -4839,10 +4842,7 @@ fn computed_bounds(
         ) {
             lower[clock].push(bound.clone());
         }
-        if matches!(
-            op,
-            ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal
-        ) {
+        if matches!(op, ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal) {
             upper[clock].push(bound.clone());
         }
     };

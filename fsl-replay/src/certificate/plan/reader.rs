@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::plan::{CheckedPlan, PlanOperation};
+use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::CheckedTemporalClauseNode as TemporalClauseNode;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::timed::CheckedTimedModel;
@@ -29,7 +30,6 @@ use filament_semantic_value::stop::Stop as ValueStop;
 use fsl_eval::automaton::{PolicyContext, PolicyState, PolicyStateError, StepPolicy};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::model_subject::{AtomStop, ModelLetters};
-use filament_checked::model::task::ClockOp;
 use fsl_eval::simulation::model::{read_clause, ClauseReading, PreparedClauseLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::{ConflictingIdentity, NotSimulated};
@@ -403,7 +403,7 @@ impl<'a> CheckedPlanReader<'a> {
             synthesis,
             plan,
             scope,
-            evaluator_scope: scope.evaluator_view(),
+            evaluator_scope: scope.scope_view(),
             operation_enum,
             time_source,
             has_probability,

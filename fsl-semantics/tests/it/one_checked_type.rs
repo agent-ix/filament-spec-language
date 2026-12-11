@@ -5,7 +5,6 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ix_trace_rs::trace;
 use syn::visit::Visit;
@@ -147,15 +146,6 @@ fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
-/// The scope projection kept until QSL-4446: the only `evaluator_view` that
-/// may remain, held by the checker's scope, not by a body or a record. Its
-/// file and its owner.
-const SCOPE_VIEW: (&str, &str) = ("fsl-semantics/src/check/check.rs", "Scope");
-
-/// 2027-04-01T00:00:00Z, in seconds since 1970: the allowance for
-/// [`SCOPE_VIEW`] ends with 2027-03-31.
-const SCOPE_VIEW_ENDS: u64 = 1_806_537_600;
-
 #[test]
 #[trace("TC-400", "FR-400-AC-5")]
 fn no_body_or_record_has_an_evaluator_view() {
@@ -177,13 +167,8 @@ fn no_body_or_record_has_an_evaluator_view() {
     }
     assert_eq!(
         findings,
-        [(SCOPE_VIEW.0.to_owned(), SCOPE_VIEW.1.to_owned())],
-        "bodies and records are provider types and have no evaluator view; \
-         remove the allowance when the scope projection is gone"
-    );
-    assert!(
-        SystemTime::now() < UNIX_EPOCH + Duration::from_secs(SCOPE_VIEW_ENDS),
-        "the allowance for the scope projection has expired"
+        Vec::<(String, String)>::new(),
+        "bodies and records are provider types and have no evaluator view"
     );
 }
 

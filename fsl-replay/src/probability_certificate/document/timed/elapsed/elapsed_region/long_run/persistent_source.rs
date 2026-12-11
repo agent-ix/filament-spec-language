@@ -2,8 +2,8 @@
 //! A sufficient lock proof from one preserved, uniformly bounded source clock.
 
 use super::*;
-use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_checked::model::task::ClockOp;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::implements;
 
 /// Inspect every original frame/post, including inactive and P-false frames.
