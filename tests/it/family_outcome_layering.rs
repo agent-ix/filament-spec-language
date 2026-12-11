@@ -43,7 +43,7 @@ const BELOW_CORE: [&str; 9] = [
     "fsl-cst/src",
     "fsl-forms/src",
     "fsl-semantics/src/model",
-    "fsl-semantics/src/library",
+    "fsl-semantics-library/src",
     "fsl-semantics/src/value/definition.rs",
     "fsl-semantics/src/value/enumeration.rs",
     "fsl-semantics/src/value/unit.rs",
@@ -68,6 +68,7 @@ fn family_outcome_types_are_defined_in_no_fsl_crate() {
             "fsl-cst/src",
             "fsl-forms/src",
             "fsl-semantics/src",
+            "fsl-semantics-library/src",
             "fsl-package/src",
             "fsl-eval/src",
             "fsl-replay/src",
@@ -524,6 +525,7 @@ fn filament_eval_placement_violations(packages: &[PackageDependencies]) -> Vec<S
         "fsl-source",
         "fsl-forms",
         "fsl-semantics",
+        "fsl-semantics-library",
         "fsl-package",
         "fsl-route",
     ] {
@@ -573,6 +575,7 @@ fn a_lower_layer_naming_filament_eval_fails_the_placement_check() {
         "fsl-cst",
         "fsl-source",
         "fsl-forms",
+        "fsl-semantics-library",
         "fsl-package",
         "fsl-route",
     ]

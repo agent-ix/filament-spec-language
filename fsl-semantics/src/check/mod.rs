@@ -82,6 +82,8 @@ mod model_state_tests;
 mod document_admission_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod model_owned_operation_tests;
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod retained_debug_tests;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::node::CollectionLoss;
 #[cfg(any(test, feature = "test-support"))]

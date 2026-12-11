@@ -1372,6 +1372,7 @@ pub(crate) fn fsl_scan_src_roots(role: Role, scan_root: &Path) -> Vec<PathBuf> {
             "fsl-source/src",
             "fsl-forms/src",
             "fsl-semantics/src",
+            "fsl-semantics-library/src",
             "fsl-package/src",
             "fsl-eval/src",
             "fsl-route/src",
@@ -1728,6 +1729,7 @@ mod tests {
             "fsl-source/src",
             "fsl-forms/src",
             "fsl-semantics/src",
+            "fsl-semantics-library/src",
             "fsl-package/src",
             "fsl-eval/src",
             "fsl-route/src",
@@ -1817,7 +1819,11 @@ mod tests {
     fn tc_arch_lint_api_surface_003_disallowed_caller_is_a_violation() {
         let dir = tempfile::tempdir().unwrap();
         ensure_fsl_roots(dir.path());
-        write(dir.path(), "fsl-semantics/src/library/mod.rs", CONSTRUCT);
+        write(
+            dir.path(),
+            "fsl-semantics-library/src/library/mod.rs",
+            CONSTRUCT,
+        );
         let outcome = evaluate(t12g(), dir.path(), Some(dir.path())).unwrap();
         assert_eq!(outcome.status, RuleStatus::Live);
         assert_eq!(outcome.violations.len(), 1);
@@ -2058,7 +2064,11 @@ mod tests {
     fn tc_arch_lint_api_surface_015_missing_fsl_foundation_crate_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join("src")).unwrap();
-        write(dir.path(), "fsl-semantics/src/library/mod.rs", CONSTRUCT);
+        write(
+            dir.path(),
+            "fsl-semantics-library/src/library/mod.rs",
+            CONSTRUCT,
+        );
         let error = evaluate(t12g(), dir.path(), Some(dir.path())).unwrap_err();
         assert!(error.to_string().contains("fsl-foundation/src"), "{error}");
     }
@@ -2117,7 +2127,10 @@ mod tests {
             ("fsl-replay/src/identity.rs", "identity"),
             ("fsl-source/src/preflight.rs", "preflight"),
             ("fsl-forms/src/dispatch.rs", "dispatch"),
-            ("fsl-semantics/src/library/identity.rs", "library::identity"),
+            (
+                "fsl-semantics-library/src/library/identity.rs",
+                "library::identity",
+            ),
             ("fsl-route/src/lib.rs", ""),
         ] {
             let dir = tempfile::tempdir().unwrap();
@@ -2181,7 +2194,7 @@ mod tests {
         ensure_fsl_roots(dir.path());
         write(
             dir.path(),
-            "fsl-semantics/src/library/mod.rs",
+            "fsl-semantics-library/src/library/mod.rs",
             "fn glob() -> &'static str {\n    \"src/*.rs\"\n}\n\
              fn a_new_function() {\n    filament_checked::construct::term(p);\n}\n",
         );
@@ -2201,7 +2214,7 @@ mod tests {
         ensure_fsl_roots(dir.path());
         write(
             dir.path(),
-            "fsl-semantics/src/library/mod.rs",
+            "fsl-semantics-library/src/library/mod.rs",
             "fn f() {\n    filament_checked\n        ::\n        construct\n        ::\n        term\n        (p);\n}\n",
         );
         let outcome = evaluate(t12g(), dir.path(), Some(dir.path())).unwrap();
@@ -2225,7 +2238,7 @@ mod tests {
         write(dir.path(), "fsl-package/src/emit.rs", call);
         write(dir.path(), "fsl-semantics/src/model/key.rs", call);
         write(dir.path(), "fsl-semantics/src/check/deep/node.rs", call);
-        write(dir.path(), "fsl-semantics/src/library/mod.rs", call);
+        write(dir.path(), "fsl-semantics-library/src/library/mod.rs", call);
         write(dir.path(), "fsl-semantics/src/value/definition.rs", call);
         write(dir.path(), "fsl-semantics/src/value/other.rs", call);
         write(
@@ -2251,7 +2264,7 @@ mod tests {
                 ("fsl-eval/src/run.rs".to_owned(), 2, "run".to_owned()),
                 ("fsl-package/src/emit.rs".to_owned(), 2, "emit".to_owned()),
                 (
-                    "fsl-semantics/src/library/mod.rs".to_owned(),
+                    "fsl-semantics-library/src/library/mod.rs".to_owned(),
                     2,
                     "library".to_owned()
                 ),
@@ -2301,7 +2314,7 @@ mod tests {
                 "fn f() { m!(filament_checked::construct::admitted_integer_division(p)); }\n",
             ),
             (
-                "fsl-semantics/src/library/mod.rs",
+                "fsl-semantics-library/src/library/mod.rs",
                 "use filament_checked::construct::admitted_integer_division;\n",
             ),
             (
@@ -2339,7 +2352,7 @@ mod tests {
             ("fsl-eval/src/macro_arg.rs", 1),
             ("fsl-eval/src/module.rs", 1),
             ("fsl-eval/src/rename.rs", 1),
-            ("fsl-semantics/src/library/mod.rs", 1),
+            ("fsl-semantics-library/src/library/mod.rs", 1),
             ("fsl-semantics/src/value/definition.rs", 1),
         ]
         .into_iter()
