@@ -286,7 +286,7 @@ pub fn sample_position(canonical: &str) -> DocumentRef {
 
 /// FR-330-AC-18, FR-643 Decision, FR-993: the record sample at `index` of a
 /// trace, cited by its index, never by its value. A progress-carrying trace
-/// also carries the sample's content `fingerprint` ([`sample_fingerprint_with`])
+/// also carries the sample's content `fingerprint` (`sample_fingerprint_with`)
 /// for its ledger entry: the run holds it after the index (`<index>#<fp>`),
 /// and every identity, citation and order reads the index alone
 /// ([`indexed_sample`]).

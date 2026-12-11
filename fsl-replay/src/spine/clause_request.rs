@@ -103,8 +103,9 @@ pub enum ClauseRunSelection {
     },
     /// FR-641: a temporal clause over a declared record trace subject, run over
     /// a trace of record samples. Each position of `trace` is a sample carried
-    /// as [`sample_position`](super::sample_position); the clause's subject parameter is bound to the
-    /// sample at each position and no `over` object exists.
+    /// as [`sample_position`](super::sample_position); the clause's subject
+    /// parameter is bound to the sample at each position and no `over` object
+    /// exists.
     SampledTemporal {
         /// The temporal clause's declared name.
         name: String,

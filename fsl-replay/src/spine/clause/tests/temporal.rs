@@ -1645,7 +1645,10 @@ fn observed_replay_request(
                 .nodes()
                 .iter()
                 .position(|node| {
-                    matches!(node, filament_checked::model::temporal::FormulaNode::Holds)
+                    matches!(
+                        node,
+                        filament_checked::model::temporal::FormulaNode::Holds
+                    )
                 })
                 .and_then(|index| clause_node.clause().formula().node_id(index))
                 .map(|node| {

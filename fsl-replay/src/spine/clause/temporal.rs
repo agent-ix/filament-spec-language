@@ -13,9 +13,9 @@ use filament_exact::{Meter, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::temporal::{
     evaluate_observed_decisive, DecisiveAtom, DecisiveSearch, DecisiveStop, FirstUndefined,
-    HoldsStop, ObservedPositions, PositionRefusal, ProgressedRefusal, TemporalOutcome,
-    TemporalOutcomeView, TemporalPosition, TemporalRefusal, TemporalTrace, TimestampedTrace,
-    UndefinedCause, UndefinedEvaluation, WindowRefusal,
+    HoldsStop, ObservedPositions, ProgressedRefusal, TemporalOutcome, TemporalOutcomeView,
+    TemporalPosition, TemporalRefusal, TemporalTrace, TimestampedTrace, UndefinedCause,
+    UndefinedEvaluation,
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::Source;
@@ -30,15 +30,17 @@ use ix_trace_rs::implements;
 use super::trace_refusal::{ClauseSite, TraceSite};
 use super::{
     convert_call_failure, convert_outcome, ClauseDisposition, ClauseRunReport, ClauseRunUsage,
-    CompiledRun, ConsequentEventRefusal, ConsequentSourceEvents, IdentityEncodingRefusal,
-    NativeConstructionFailure, RunRefusal, TemporalIndeterminateReason, TemporalPositionRefusal,
-    TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict, TemporalWindowRefusal,
+    CompiledRun, ConsequentEventRefusal, ConsequentSourceEvents, NativeConstructionFailure,
+    RunRefusal, TemporalIndeterminateReason, TemporalTraceRefusal, TemporalUndefinedCause,
+    TemporalVerdict,
 };
 use crate::proof_result::SettlementBasis;
 use crate::spine::progress::{
-    ContradictedDimension, LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure,
-    ProgressCompleteness, ProgressContradiction, ProgressLedger, ProgressLedgerEntry,
-    ProgressLowerBoundary, ProgressValue, Refusal,
+    LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure, ProgressCompleteness,
+    ProgressLedger, ProgressLedgerEntry, ProgressLowerBoundary, Refusal,
+};
+use crate::spine::temporal_verdict::{
+    trace_refusal, verdict, FiniteWindowAssessment, SharedWindowEvaluation,
 };
 use crate::spine::trace_input::{
     observation_identity, ordered_timestamped_positions, sample_index, OverObject, Timestamped,
@@ -217,64 +219,6 @@ pub struct AdmittedLate {
     pub position: u64,
     /// The observation's identity.
     pub observation: String,
-}
-
-/// A progress contradiction as the spine reports it (FR-330, FR-502 Outputs):
-/// the typed contradiction and the `invalid_runtime_input`/`invalid-value`
-/// record that carries `contradicted_dimension`, `clock`, `retained` and
-/// `asserted` as fields.
-#[derive(Clone, Debug)]
-pub struct ProgressRefusal {
-    /// The contradiction.
-    pub contradiction: ProgressContradiction,
-    /// Its record.
-    pub record: AdmissionRecord,
-}
-
-/// One value of a contradiction as a record field.
-fn progress_field(value: &ProgressValue) -> String {
-    let closure = |closure: &ProgressClosure| match closure {
-        ProgressClosure::Closed => "Closed",
-        ProgressClosure::Open => "Open",
-    };
-    match value {
-        ProgressValue::Watermark(watermark) => watermark.to_string(),
-        ProgressValue::Completeness(ProgressCompleteness::Complete { through }) => {
-            format!("Complete{{through: {through}}}")
-        }
-        ProgressValue::Completeness(ProgressCompleteness::Incomplete) => "Incomplete".to_owned(),
-        ProgressValue::DecisionScope(value) => format!("scope {}", closure(value)),
-        ProgressValue::SurroundingExecution(value) => format!("execution {}", closure(value)),
-        ProgressValue::Position(position) => {
-            format!("position {} stamped {}", position.identity, position.stamp)
-        }
-    }
-}
-
-impl From<ProgressContradiction> for ProgressRefusal {
-    fn from(contradiction: ProgressContradiction) -> Self {
-        let dimension = match contradiction.dimension {
-            ContradictedDimension::Watermark => "Watermark",
-            ContradictedDimension::Completeness => "Completeness",
-            ContradictedDimension::Closure => "Closure",
-        };
-        let fields = BTreeMap::from([
-            ("contradicted_dimension", dimension.to_owned()),
-            ("clock", contradiction.clock.clone()),
-            ("retained", progress_field(&contradiction.retained)),
-            ("asserted", progress_field(&contradiction.asserted)),
-        ]);
-        let record = AdmissionRecord {
-            catalog: CatalogCode::new(Code::InvalidRuntimeInput.as_str(), "invalid-value"),
-            fields,
-            path: Vec::new(),
-            kernel: None,
-        };
-        Self {
-            contradiction,
-            record,
-        }
-    }
 }
 
 /// FR-502: admit one request's progress into its ledger. FR-501 and FR-504
@@ -4113,15 +4057,6 @@ fn shared_window_verdict<E>(
     }))
 }
 
-/// Whether the evaluator produced an outcome (FR-501 "Result report").
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FiniteWindowAssessment {
-    /// The evaluator produced an outcome.
-    Completed,
-    /// The evaluator returned `Incomplete` or a refusal.
-    Failed,
-}
-
 /// One `(position, atom)` pair of a decision support.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct FiniteWindowSupport {
@@ -4222,80 +4157,6 @@ pub struct SharedFiniteWindowReport {
     pub correction: Option<super::correction::CorrectionRecord>,
     /// The obligation instance whose evidence this report retains.
     pub key: crate::spine::evidence_ledger::EvidenceKey,
-}
-
-/// Private evaluator storage kept behind the replay-owned public view.
-#[derive(Debug)]
-struct SharedWindowEvaluationStorage(std::sync::Arc<fsl_eval::temporal::WindowEvaluation>);
-
-/// A replay-owned view of a carried finite-window evaluation.
-///
-/// The evaluator result remains retained internally, while its public API
-/// exposes only replay-owned values and primitive support identities.
-#[derive(Clone, Debug)]
-pub struct SharedWindowEvaluation {
-    inner: std::sync::Arc<SharedWindowEvaluationStorage>,
-}
-
-impl SharedWindowEvaluation {
-    fn from_arc(inner: std::sync::Arc<fsl_eval::temporal::WindowEvaluation>) -> Self {
-        Self {
-            inner: std::sync::Arc::new(SharedWindowEvaluationStorage(inner)),
-        }
-    }
-
-    pub(crate) fn as_inner(&self) -> &fsl_eval::temporal::WindowEvaluation {
-        &self.inner.0
-    }
-
-    /// The retained content identity.
-    #[implements("FR-100-AC-8")]
-    pub fn identity(&self) -> &str {
-        &self.inner.0.identity.0
-    }
-
-    /// The finite-window settlement basis.
-    #[implements("FR-100-AC-8")]
-    pub fn basis(&self) -> SettlementBasis {
-        window_basis(self.inner.0.basis)
-    }
-
-    /// The retained premise assessment.
-    #[implements("FR-100-AC-8")]
-    pub fn assessment(&self) -> FiniteWindowAssessment {
-        match self.inner.0.premises.assessment {
-            fsl_eval::temporal::Assessment::Completed => FiniteWindowAssessment::Completed,
-            fsl_eval::temporal::Assessment::Failed => FiniteWindowAssessment::Failed,
-        }
-    }
-
-    /// Support position and producer atom indices, in evaluator order.
-    #[implements("FR-100-AC-8")]
-    pub fn support_positions(&self) -> impl ExactSizeIterator<Item = (u64, usize)> + '_ {
-        self.inner
-            .0
-            .support
-            .iter()
-            .map(|pair| (pair.position.index(), pair.atom.index()))
-    }
-
-    /// The carried undefined position, when this is an undefined terminal.
-    #[implements("FR-100-AC-8")]
-    pub fn undefined_position(&self) -> Option<u64> {
-        match &self.inner.0.verdict {
-            fsl_eval::temporal::WindowVerdict::Undefined(undefined) => Some(undefined.at.index()),
-            _ => None,
-        }
-    }
-
-    /// Whether the carried terminal is family-incomplete.
-    #[implements("FR-100-AC-8")]
-    pub fn is_family_incomplete(&self) -> bool {
-        matches!(
-            &self.inner.0.verdict,
-            fsl_eval::temporal::WindowVerdict::FamilyIncomplete(_)
-        )
-    }
 }
 
 impl FiniteWindowReportView {
@@ -4409,146 +4270,12 @@ impl FiniteWindowReportView {
     }
 }
 
-fn window_basis(basis: fsl_eval::temporal::Basis) -> SettlementBasis {
-    match basis {
-        fsl_eval::temporal::Basis::ClosedScope => SettlementBasis::ClosedScope,
-        fsl_eval::temporal::Basis::DecisiveWitness => SettlementBasis::DecisiveWitness,
-        fsl_eval::temporal::Basis::DecisiveCounterexample => {
-            SettlementBasis::DecisiveCounterexample
-        }
-        fsl_eval::temporal::Basis::Unsettled => SettlementBasis::Unsettled,
-        fsl_eval::temporal::Basis::Unavailable => SettlementBasis::Unavailable,
-    }
-}
-
-/// The spine's own form of the evaluator's outcome (FR-100-AC-8).
-#[implements("FR-100-AC-8", "FSpec-FR-331-AC-87")]
-pub(crate) fn verdict(outcome: TemporalOutcome) -> TemporalVerdict {
-    match outcome {
-        TemporalOutcome::Holds => TemporalVerdict::Holds,
-        TemporalOutcome::Violated { at } => TemporalVerdict::Violated { at: at.index() },
-        TemporalOutcome::Undefined(UndefinedEvaluation { at, cause }) => {
-            TemporalVerdict::Undefined {
-                at: at.index(),
-                cause: match cause {
-                    UndefinedCause::Kernel(undefined) => TemporalUndefinedCause::Kernel(undefined),
-                    UndefinedCause::Family(record) => TemporalUndefinedCause::Family(record),
-                    UndefinedCause::InsufficientData(data) => {
-                        TemporalUndefinedCause::InsufficientData {
-                            atom: 0,
-                            count: data.count,
-                            min_count: data.min_count,
-                        }
-                    }
-                },
-            }
-        }
-        TemporalOutcome::InsufficientData(insufficient) => TemporalVerdict::Undefined {
-            at: insufficient.at.index(),
-            cause: TemporalUndefinedCause::InsufficientData {
-                atom: insufficient.atom.index(),
-                count: insufficient.data.count,
-                min_count: insufficient.data.min_count,
-            },
-        },
-        TemporalOutcome::Pending => TemporalVerdict::Pending,
-        TemporalOutcome::MissingFairnessPremise { constraint } => {
-            TemporalVerdict::MissingFairnessPremise { constraint }
-        }
-        TemporalOutcome::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete),
-        TemporalOutcome::FamilyIncomplete(cause) => {
-            TemporalVerdict::FamilyIncomplete(Box::new(*cause))
-        }
-        TemporalOutcome::FamilyIncompleteShared(cause) => {
-            TemporalVerdict::SharedFamilyIncomplete(cause)
-        }
-        TemporalOutcome::WindowLimitReached(reached) => TemporalVerdict::WindowLimitReached {
-            limit: "max_window_values",
-            value: reached.limit,
-            setting: reached.setting,
-        },
-    }
-}
-
 #[implements("FR-100-AC-8")]
 fn verdict_view(outcome: TemporalOutcomeView) -> TemporalVerdict {
     match outcome {
         TemporalOutcomeView::Owned(outcome) => verdict(outcome),
         TemporalOutcomeView::FamilyIncomplete(cause) => {
             TemporalVerdict::SharedFamilyIncomplete(cause)
-        }
-    }
-}
-
-/// The spine's own form of the evaluator's trace refusal (FR-100-AC-8).
-#[implements("FR-259-AC-6", "FR-259-AC-7")]
-pub(crate) fn trace_refusal(refusal: TemporalRefusal) -> TemporalTraceRefusal {
-    match refusal {
-        TemporalRefusal::NativeConstruction(outcome) => TemporalTraceRefusal::NativeConstruction(
-            NativeConstructionFailure::from_outcome(*outcome),
-        ),
-        TemporalRefusal::Encoding(error) => {
-            TemporalTraceRefusal::Encoding(IdentityEncodingRefusal::from_refusal(error))
-        }
-        TemporalRefusal::EmptyTrace => TemporalTraceRefusal::EmptyTrace,
-        TemporalRefusal::TupleArity { expected, found } => {
-            TemporalTraceRefusal::TupleArity { expected, found }
-        }
-        TemporalRefusal::AlignSkipNotLockstep => TemporalTraceRefusal::AlignSkipNotLockstep,
-        TemporalRefusal::NotProjectionAligned => TemporalTraceRefusal::NotProjectionAligned,
-        TemporalRefusal::EmptyLoop => TemporalTraceRefusal::EmptyLoop,
-        TemporalRefusal::TraceTooLong => TemporalTraceRefusal::TraceTooLong,
-        TemporalRefusal::LassoUnderBoundedProfile { profile } => {
-            TemporalTraceRefusal::LassoUnderBoundedProfile { profile: profile }
-        }
-        TemporalRefusal::ProfileNotEvaluated { profile } => {
-            TemporalTraceRefusal::ProfileNotEvaluated { profile: profile }
-        }
-        TemporalRefusal::Position(position) => TemporalTraceRefusal::Position(match position {
-            PositionRefusal::NotDecimal => TemporalPositionRefusal::NotDecimal,
-            PositionRefusal::LeadingZero => TemporalPositionRefusal::LeadingZero,
-            PositionRefusal::Overflow => TemporalPositionRefusal::Overflow,
-            PositionRefusal::OutsideTrace { position } => TemporalPositionRefusal::OutsideTrace {
-                position: position.index(),
-            },
-        }),
-        TemporalRefusal::Window(window) => TemporalTraceRefusal::Window(match window {
-            WindowRefusal::OutsideTrace { position } => {
-                TemporalWindowRefusal::OutsideTrace { position }
-            }
-            WindowRefusal::WindowKindMismatch => TemporalWindowRefusal::WindowKindMismatch,
-            WindowRefusal::TimestampsDecrease => TemporalWindowRefusal::TimestampsDecrease,
-        }),
-        TemporalRefusal::UnorderedTie { position } => {
-            TemporalTraceRefusal::SameStampOrderUnavailable {
-                position: position.index(),
-            }
-        }
-        TemporalRefusal::Fault(fault) => TemporalTraceRefusal::Fault(fault),
-        // The observed letters keep every refused condition whole, and the
-        // caller reports that stop before it reads this refusal.
-        TemporalRefusal::ConditionRefused { .. } => {
-            TemporalTraceRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
-                "temporal",
-                "refused-condition-keeps-its-evaluation",
-            ))
-        }
-        // The timed evaluator's refusals: the spine reads a clause through
-        // the step evaluator only, which never returns them.
-        TemporalRefusal::NotTimedProfile { .. }
-        | TemporalRefusal::NotFiniteWindowProfile { .. }
-        | TemporalRefusal::TraceCarriesNoStamps { .. }
-        | TemporalRefusal::NegativeStamp { .. }
-        | TemporalRefusal::DecreasingStamp { .. }
-        | TemporalRefusal::ThroughBeforeLastStamp
-        | TemporalRefusal::LockBeforeLastStamp
-        | TemporalRefusal::LockedLasso
-        | TemporalRefusal::NonPositiveLoopDelay
-        | TemporalRefusal::LoopReentersBeforeLastStamp => {
-            TemporalTraceRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
-                "temporal",
-                "step-evaluator-refusal",
-            ))
         }
     }
 }

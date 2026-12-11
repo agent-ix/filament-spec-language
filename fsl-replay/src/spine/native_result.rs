@@ -1082,7 +1082,7 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
                             .and_then(|fields| fields.get("reason"))
                             .and_then(FieldValue::text)
                             .is_some_and(|reason| {
-                                super::clause::TRACE_REFUSAL_REASONS.contains(&reason)
+                                super::run_vocabulary::TRACE_REFUSAL_REASONS.contains(&reason)
                             })
                 });
             if trace_refusal {
@@ -3478,7 +3478,7 @@ pub fn temporal_disposition_json(
     use super::{TemporalUndefinedCause, TemporalVerdict};
     let (category, basis, truth, outcome, temporal) = match result {
         Ok(evaluated) => {
-            let verdict = super::clause::verdict(evaluated);
+            let verdict = super::temporal_verdict::verdict(evaluated);
             let category = verdict.category();
             let basis = verdict.basis().as_str();
             match &verdict {
@@ -3522,7 +3522,7 @@ pub fn temporal_disposition_json(
             }
         }
         Err(refused) => {
-            let refusal = super::clause::trace_refusal(refused);
+            let refusal = super::temporal_verdict::trace_refusal(refused);
             let category = Code::from_code(refusal.catalog_code().code()).map_or(
                 filament_semantic_value::catalog::Category::InternalFailure,
                 |code| code.category(),

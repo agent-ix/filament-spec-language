@@ -59,7 +59,7 @@ use ix_trace_rs::implements;
 
 pub(crate) mod analysis_key;
 mod clocks;
-mod run_vocabulary;
+pub(crate) mod run_vocabulary;
 pub use run_vocabulary::{
     ClauseRunStage, OperationName, PackageAtomAttributionFailure, DEFAULT_MODEL_MAX_CANDIDATES,
     SAMPLE_AUTHORITY,
@@ -285,6 +285,13 @@ pub use progress::{
     ProgressCompleteness, ProgressContradiction, ProgressLedger, ProgressLedgerEntry,
     ProgressLimitReached, ProgressLowerBoundary, ProgressValue,
 };
+mod native_failure;
+pub use native_failure::{IdentityEncodingRefusal, NativeConstructionFailure};
+pub(crate) mod temporal_verdict;
+pub use temporal_verdict::{
+    FiniteWindowAssessment, ProgressRefusal, TemporalIndeterminateReason, TemporalPositionRefusal,
+    TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict, TemporalWindowRefusal,
+};
 pub(crate) mod trace_input;
 pub use trace_input::{
     sample_position, LateInputs, OverObject, TimedObservation, TimestampedCover,
@@ -309,18 +316,15 @@ pub use clause::{
     ClauseRunRefusal, ClauseRunReport, ClauseRunUsage, ClauseState, ClauseTraceKind,
     ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentEventRefusal,
     ConsequentObservationLimits, ConsequentSourceEvent, ConsequentSourceEvents, ConsequentState,
-    CorrectionRecord, FiniteWindowAssessment, FiniteWindowPremises, FiniteWindowReport,
-    FiniteWindowReportView, FiniteWindowSupport, IdentityEncodingRefusal, LateEntry,
-    NativeConstructionFailure, PackageAuthentication, PackageBehaviours, PackageSampledRequest,
-    PackageSelectionNotRead, PackageSnapshotRequest, PackageStateClauseRequest,
-    PackageTemporalRequest, PackageTraceSubjectRequest, PackagesStage, ProgramBatchCallOutcome,
-    ProgramBatchItemResult, ProgramBatchOutcome, ProgramBatchRefusal, ProgramBatchSelection,
-    ProgramCompilationRequest, ProgressRefusal, RenderedClauseAtom, RunBinding,
-    SharedFiniteWindowReport, TemporalAuthentication, TemporalBounds, TemporalIndeterminateReason,
-    TemporalPositionRefusal, TemporalTraceRefusal, TemporalUndefinedCause, TemporalValuation,
-    TemporalVerdict, TemporalWindowRefusal, TraceRefusal, TraceSubjectClauseRequest,
-    ValueInvariantsBatchFailure, ValueInvariantsBatchOutcome, ValueInvariantsBatchRequest,
-    CLAUSE_STATE_FORMAT,
+    CorrectionRecord, FiniteWindowPremises, FiniteWindowReport, FiniteWindowReportView,
+    FiniteWindowSupport, LateEntry, PackageAuthentication, PackageBehaviours,
+    PackageSampledRequest, PackageSelectionNotRead, PackageSnapshotRequest,
+    PackageStateClauseRequest, PackageTemporalRequest, PackageTraceSubjectRequest, PackagesStage,
+    ProgramBatchCallOutcome, ProgramBatchItemResult, ProgramBatchOutcome, ProgramBatchRefusal,
+    ProgramBatchSelection, ProgramCompilationRequest, RenderedClauseAtom, RunBinding,
+    SharedFiniteWindowReport, TemporalAuthentication, TemporalBounds, TemporalValuation,
+    TraceRefusal, TraceSubjectClauseRequest, ValueInvariantsBatchFailure,
+    ValueInvariantsBatchOutcome, ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT,
 };
 pub(crate) use refusal_types::LocatedAssemblyRefusal;
 mod refinement;

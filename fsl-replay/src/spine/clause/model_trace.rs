@@ -375,9 +375,9 @@ pub(super) fn run_model(
                 ));
             }
             Some(Err(DecisiveStop::Encoding(error))) => {
-                disposition = ClauseDisposition::TemporalRefusal(super::temporal::trace_refusal(
-                    TemporalRefusal::Encoding(error),
-                ));
+                disposition = ClauseDisposition::TemporalRefusal(
+                    crate::spine::temporal_verdict::trace_refusal(TemporalRefusal::Encoding(error)),
+                );
             }
             Some(Err(DecisiveStop::Fault(internal))) => {
                 disposition = ClauseDisposition::EvaluateFault(internal);

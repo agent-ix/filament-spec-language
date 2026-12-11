@@ -1036,8 +1036,8 @@ pub(super) struct OperationContract {
     pub member: String,
 }
 
-impl From<&crate::spine::clause::OperationContractViolation> for OperationContract {
-    fn from(value: &crate::spine::clause::OperationContractViolation) -> Self {
+impl From<&crate::spine::run_vocabulary::OperationContractViolation> for OperationContract {
+    fn from(value: &crate::spine::run_vocabulary::OperationContractViolation) -> Self {
         Self {
             operation: DeclarationKeyWire::from(&value.operation),
             name: value.operation_name.clone(),
