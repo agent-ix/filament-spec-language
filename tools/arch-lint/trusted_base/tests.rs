@@ -552,7 +552,7 @@ fn qsl_4417_kernel_automaton_data_keeps_the_recorded_base_extent() {
         .iter()
         .find(|row| row.id == "B-12")
         .expect("B-12 native interface row is present");
-    assert_eq!(b12.type_items.len(), 140);
+    assert_eq!(b12.type_items.len(), 137);
     for item in [
         "fsl_eval_kernel::automaton::capture_vector::CaptureBound",
         "fsl_eval_kernel::automaton::capture_vector::CaptureVector",
@@ -564,6 +564,16 @@ fn qsl_4417_kernel_automaton_data_keeps_the_recorded_base_extent() {
         .type_items
         .iter()
         .any(|item| item.starts_with("fsl_eval::automaton::capture_vector::")));
+    let b15 = data::FSL
+        .base
+        .iter()
+        .find(|row| row.id == "B-15")
+        .expect("B-15 shared task-transition data row is present");
+    assert_eq!(b15.type_items.len(), 3);
+    assert_eq!(b12.type_items.len() + b15.type_items.len(), 140);
+    assert!(b15
+        .type_items
+        .contains(&"fsl_foundation::task_transition::TaskTransitionAction"));
 }
 
 #[trace("FR-1051-AC-1", "FR-1051-AC-8")]
@@ -609,9 +619,9 @@ pub fn probe() {
     });
     assert!(outcome.errors.is_empty(), "{}", outcome.report());
     assert_eq!(outcome.findings, [
-        "checker code names fsl_eval::probabilistic::MeasurePlan::start outside the trusted base: fsl-replay/src/certificate.rs:6",
+        "checker code names fsl_eval::probabilistic::MeasurePlan::start outside the trusted base: fsl-replay/src/certificate.rs:4",
         "checker code names fsl_eval::probabilistic::key::MeasureProductKey::encode_into outside the trusted base: fsl-replay/src/certificate.rs:6",
-        "checker code names fsl_eval::probabilistic::key::MeasureProductKey::validate outside the trusted base: fsl-replay/src/certificate.rs:6",
+        "checker code names fsl_eval::probabilistic::key::MeasureProductKey::validate outside the trusted base: fsl-replay/src/certificate.rs:5",
     ]);
 }
 
@@ -717,7 +727,42 @@ fn moved_probabilistic_types_are_admitted_without_admitting_kernel_logic() {
     assert!(outcome.errors.is_empty(), "{}", outcome.report());
     assert_eq!(
         outcome.findings,
-        ["checker code names fsl_eval_kernel::probabilistic::advance outside the trusted base: fsl-replay/src/certificate.rs:5"]
+        ["checker code names fsl_eval_kernel::probabilistic::advance outside the trusted base: fsl-replay/src/certificate.rs:4"]
+    );
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
+fn shared_task_transition_types_admit_data_but_not_methods() {
+    const TASK_TRANSITION_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-15",
+        modules: &["fsl_foundation::task_transition"],
+        prefix: "",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &[
+            "fsl_foundation::task_transition::TaskProductTransition",
+            "fsl_foundation::task_transition::TaskTransitionAction",
+            "fsl_foundation::task_transition::TaskTransitionIdentity",
+        ],
+    }];
+    let fixture = Fixture::new();
+    fixture.write(
+        "fsl-foundation/src/lib.rs",
+        "pub mod task_transition {\n    pub struct TaskTransitionIdentity;\n    pub enum TaskTransitionAction { Activate }\n    impl TaskTransitionAction { pub fn validate() {} }\n    pub enum TaskProductTransition { TerminalStutter }\n}",
+    );
+    fixture.checker(
+        "use fsl_foundation::task_transition::{TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity};\npub fn probe(_: (TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity)) {\n    TaskTransitionAction::validate();\n}\n",
+    );
+    let outcome = fixture.run(&Policy {
+        base: TASK_TRANSITION_DATA,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(
+        outcome.findings,
+        ["checker code names fsl_foundation::task_transition::TaskTransitionAction::validate outside the trusted base: fsl-replay/src/certificate.rs:3"]
     );
 }
 

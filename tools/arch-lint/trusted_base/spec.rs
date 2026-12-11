@@ -154,6 +154,11 @@ fn base_differences(differences: &mut Vec<String>, text: &str, policy: &Policy) 
             "#### Moved model StateKey type (B-14)",
             "B-14 moved model StateKey type items",
         ),
+        (
+            "B-15",
+            "#### Shared task-transition data (B-15)",
+            "B-15 shared task-transition data type items",
+        ),
     ] {
         let types = policy
             .base

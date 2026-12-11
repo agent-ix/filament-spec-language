@@ -193,6 +193,7 @@ tests (AC-8).
 | B-12 | Replay codecs and result data | `reference_codec`, `product_action`, `outcome`, `outcome::counterexample`, `probability_certificate::document`, `probability_certificate::document::value_bounds`, `result`, `result::wire`, `proof_result`, `witness`, `task_transition`, `exact_probabilistic`, `hybrid`, `protocol_analysis`, `model_check::counterexample`, `model_check::hyper_counterexample`, `model_check::graph_settle`, `model_check::outcome`, `model_check::state_graph`, `model_check::item`, `not_digitisable`, `written_operation`, `shared_wire`, `shared_wire::bound`, `shared_wire::dbm`, `shared_wire::graph_evidence`, `shared_wire::rational`, `shared_wire::state`, `shared_wire::transition` | type items |
 | B-13 | Plan certificate evaluation | `fsl_eval::automaton::policy`, `fsl_eval::semantic_incomplete`, `fsl_eval::value::collections`, `fsl_eval::value::expression` | the items the check's data records |
 | B-14 | Moved model StateKey | `fsl_eval_kernel` | the items the check's data records |
+| B-15 | Shared task-transition data | `fsl_foundation::task_transition` | type items |
 
 B-11's recorded `request::ReplayRequest::decode_model_subject` admits the
 same request members as the source/package request readers and checks only
@@ -250,6 +251,22 @@ exact operations compute no translation, judgement, context or state key.
 No other method is admitted by these type items: context derivation, key
 derivation, translation and monitor construction, step and terminal rules
 remain checker-owned.
+
+#### Shared task-transition data (B-15)
+
+B-15 admits the three plain task-transition data types shared by evaluator,
+producer and replay. `fsl-foundation::task_transition` defines their fields
+and variants only; evaluator validation and replay projection remain in their
+own crates. The type-only extent admits no associated functions or trait
+implementations.
+
+- `fsl_foundation::task_transition::TaskProductTransition`
+- `fsl_foundation::task_transition::TaskTransitionAction`
+- `fsl_foundation::task_transition::TaskTransitionIdentity`
+
+The checker guard tests that these types are accepted while a method on one
+of them is still rejected. B-12 now holds 137 type items; B-15 holds 3; the
+combined count remains 140.
 
 #### Native interface data (B-12)
 
@@ -367,9 +384,6 @@ interface data definition:
 - `fsl_eval::simulation::model::task_product::TaskProductStateKeyRefusal`
 - `fsl_eval::simulation::model::task_product::TaskProductTask`
 - `fsl_eval::simulation::model::task_product::TaskProductTrace`
-- `fsl_foundation::task_transition::TaskProductTransition`
-- `fsl_foundation::task_transition::TaskTransitionAction`
-- `fsl_foundation::task_transition::TaskTransitionIdentity`
 - `fsl_eval::value::collections::ValueCollectionHalt`
 - `fsl_eval::value::collections::Shape`
 - `fsl_eval::value::collections::Spec`
