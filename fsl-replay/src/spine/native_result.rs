@@ -3477,18 +3477,6 @@ pub enum ItemRunOutcome {
     InternalFault(fsl_foundation::diagnostic::FaultEnvelope),
 }
 
-impl TryFrom<crate::admitted::AdmittedRefusal> for ItemRunOutcome {
-    type Error = crate::admitted::AdmittedRefusal;
-
-    #[implements("FR-090-AC-28")]
-    fn try_from(refusal: crate::admitted::AdmittedRefusal) -> Result<Self, Self::Error> {
-        match refusal {
-            crate::admitted::AdmittedRefusal::Fault(fault) => Ok(Self::InternalFault(fault)),
-            other => Err(other),
-        }
-    }
-}
-
 // Keep full native results and embedded item dispositions on one mapping.
 #[implements("FR-267-AC-41", "FR-100-AC-26", "FR-941-AC-8")]
 fn item_run_parts(

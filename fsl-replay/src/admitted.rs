@@ -29,9 +29,10 @@ use fsl_package_base::wire_id::WireGraph;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::value::nominal_payload::NominalPayload;
+use ix_trace_rs::implements;
 
 use crate::limits::spine_limits::LimitAboveReader;
-use crate::spine::CompileRefusal;
+use crate::spine::{CompileRefusal, EmittedUnit, ItemRunOutcome};
 
 /// One case of an admitted enum: its identifier and the key the checker
 /// minted for its member node.
@@ -623,6 +624,30 @@ pub enum AdmittedRefusal {
     /// An FSL invariant the compile relies on did not hold.
     #[error("internal fault in {}: {}", .0.stage(), .0.invariant())]
     Fault(#[source] FaultEnvelope),
+}
+
+impl EmittedUnit<AdmittedContext> {
+    /// The admitted lookup context produced by [`compile_admitted`](crate::compile_admitted).
+    pub fn context(&self) -> &AdmittedContext {
+        self.context_ref()
+    }
+
+    /// Separate an admitted unit from its context.
+    pub fn into_parts(self) -> (EmittedUnit<()>, AdmittedContext) {
+        self.into_context_parts()
+    }
+}
+
+impl TryFrom<AdmittedRefusal> for ItemRunOutcome {
+    type Error = AdmittedRefusal;
+
+    #[implements("FR-090-AC-28")]
+    fn try_from(refusal: AdmittedRefusal) -> Result<Self, Self::Error> {
+        match refusal {
+            AdmittedRefusal::Fault(fault) => Ok(Self::InternalFault(fault)),
+            other => Err(other),
+        }
+    }
 }
 
 pub(crate) fn classify(refusal: CompileRefusal) -> AdmittedRefusal {
