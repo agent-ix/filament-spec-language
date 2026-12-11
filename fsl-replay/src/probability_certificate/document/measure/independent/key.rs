@@ -230,31 +230,31 @@ impl<B: ProbabilisticKeyBudget> Encode for Encoding<'_, '_, '_, B> {
         }
         writer.end_array()?;
         writer.begin_array()?;
-        match key.accumulator.clone() {
+        match key.accumulator {
             Accumulator::Steps {
                 activated,
                 amount: sum,
             } => {
                 writer.string("steps")?;
-                writer.bool(activated)?;
-                amount(key, &sum, true, writer)?;
+                writer.bool(*activated)?;
+                amount(key, sum, true, writer)?;
             }
             Accumulator::Reward {
                 activated,
                 amount: sum,
             } => {
                 writer.string("reward")?;
-                writer.bool(activated)?;
+                writer.bool(*activated)?;
                 reward(key, writer)?;
-                amount(key, &sum, false, writer)?;
+                amount(key, sum, false, writer)?;
             }
             Accumulator::CountFraction {
                 true_count,
                 position_count,
             } => {
                 writer.string("count-fraction")?;
-                integer(key, &Integer::from(true_count), writer)?;
-                integer(key, &Integer::from(position_count), writer)?;
+                integer(key, &Integer::from(*true_count), writer)?;
+                integer(key, &Integer::from(*position_count), writer)?;
             }
             Accumulator::WeightedFraction {
                 true_sum,
@@ -262,8 +262,8 @@ impl<B: ProbabilisticKeyBudget> Encode for Encoding<'_, '_, '_, B> {
             } => {
                 writer.string("weighted-fraction")?;
                 reward(key, writer)?;
-                rational(key, &true_sum, writer)?;
-                rational(key, &total_sum, writer)?;
+                rational(key, true_sum, writer)?;
+                rational(key, total_sum, writer)?;
             }
         }
         writer.end_array()?;
