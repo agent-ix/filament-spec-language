@@ -4,16 +4,17 @@
 //! verdict settles. The fixtures are ADR-026 §12's `Ctl` and the sets the
 //! acceptance criteria name.
 
+use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use filament_semantic_value::catalog::Category;
 use fsl_engine_zone::schedulability::{analyze, ScheduleLimits};
-use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
 use fsl_replay::{
-    recompute, settle, AmcEvidence, Certification, ClosedFormAnalysis, ClosedFormCheck,
-    ClosedFormDisagreement, ClosedFormEvidence, ClosedFormOutcome, ClosedFormScheduleClaim,
-    ClosedFormTask, Code, DisagreementCause, Identifier, InconclusiveCause, JobIterates,
-    MissEvidence, ProofBasis, QualifiedName, ScheduleSubject, TaskFixpoint, TaskSet,
-    TaskSetRefusal, TerminalValue, TimeMember,
+    admit_schedule_subject, admit_task_set, closed_form_analysis, recompute, settle,
+    task_set_refusal_cause, task_set_refusal_code, AmcEvidence, Certification, ClosedFormAnalysis,
+    ClosedFormCheck, ClosedFormDisagreement, ClosedFormEvidence, ClosedFormOutcome,
+    ClosedFormScheduleClaim, ClosedFormTask, Code, DisagreementCause, Identifier,
+    InconclusiveCause, JobIterates, MissEvidence, ProofBasis, QualifiedName, ScheduleSubject,
+    TaskFixpoint, TaskSet, TaskSetRefusal, TerminalValue, TimeMember,
 };
 use fsl_replay::{IncompleteCause, ModelCheckLimit};
 use ix_trace_rs::trace;
@@ -64,7 +65,7 @@ fn hi_task(name: &str, lo: i64, hi: i64, period: i64, priority: u64) -> ClosedFo
 /// ADR-026 §12's `Ctl`: `(C, T = D)` of `(1, 4)`, `(2, 6)` and `(c, 12)`,
 /// priorities by period.
 fn ctl(third: i64) -> TaskSet {
-    TaskSet::new(
+    admit_task_set(
         set_name("Ctl"),
         vec![
             task("a", 1, 4, 1),
@@ -76,7 +77,7 @@ fn ctl(third: i64) -> TaskSet {
 }
 
 fn b_set(third: i64, periods: [i64; 3]) -> TaskSet {
-    TaskSet::new(
+    admit_task_set(
         set_name("B"),
         vec![
             task("t1", 1, periods[0], 1),
@@ -90,7 +91,7 @@ fn b_set(third: i64, periods: [i64; 3]) -> TaskSet {
 /// ADR-026 §12's Ctl in microseconds, with every millisecond-valued input
 /// converted exactly by 1000.
 fn ctl_microseconds() -> TaskSet {
-    TaskSet::new(
+    admit_task_set(
         set_name("Ctl"),
         vec![
             task("a", 1000, 4000, 1),
@@ -177,7 +178,7 @@ fn b_reduced_has_the_approved_response_time_results() {
 }
 
 fn subject(set: TaskSet, claim: ClosedFormScheduleClaim) -> ScheduleSubject {
-    ScheduleSubject::new(set, claim).expect("an admitted claim")
+    admit_schedule_subject(set, claim).expect("an admitted claim")
 }
 
 fn schedulable(set: TaskSet, policy: SchedulingPolicy) -> ScheduleSubject {
@@ -314,11 +315,11 @@ fn jitter_and_blocking() -> TaskSet {
         blocking: n(3),
         ..task("b", 2, 6, 2)
     };
-    TaskSet::new(set_name("Jb"), vec![task("a", 1, 4, 1), b]).expect("an admitted task set")
+    admit_task_set(set_name("Jb"), vec![task("a", 1, 4, 1), b]).expect("an admitted task set")
 }
 
 fn mc(high_budget: i64, low_budget: i64) -> TaskSet {
-    TaskSet::new(
+    admit_task_set(
         set_name("Mc"),
         vec![
             task("a", 1, 4, 1),
@@ -340,8 +341,11 @@ fn ctl_is_admitted_under_both_policies_and_its_premises_are_its_identity() {
         schedulable(ctl(6), SchedulingPolicy::FixedPriority),
         "the third WCET is a premise of the subject"
     );
-    assert_eq!(fixed.analysis(), ClosedFormAnalysis::FixedPriorityRta);
-    assert_eq!(edf.analysis(), ClosedFormAnalysis::EdfQpa);
+    assert_eq!(
+        closed_form_analysis(&fixed),
+        ClosedFormAnalysis::FixedPriorityRta
+    );
+    assert_eq!(closed_form_analysis(&edf), ClosedFormAnalysis::EdfQpa);
 }
 
 /// Retained closed-form admission; S3's task-set tests cover source spans,
@@ -350,12 +354,13 @@ fn ctl_is_admitted_under_both_policies_and_its_premises_are_its_identity() {
 #[test]
 fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
     let name = || set_name("S");
-    let refusal = |tasks: Vec<ClosedFormTask>| TaskSet::new(name(), tasks).expect_err("a refusal");
+    let refusal =
+        |tasks: Vec<ClosedFormTask>| admit_task_set(name(), tasks).expect_err("a refusal");
 
     let empty = refusal(vec![]);
     assert_eq!(empty, TaskSetRefusal::Empty { task_set: name() });
-    assert_eq!(empty.code(), Code::InvalidTimedModel);
-    assert_eq!(empty.cause(), "invalid-task-set");
+    assert_eq!(task_set_refusal_code(&empty), Code::InvalidTimedModel);
+    assert_eq!(task_set_refusal_cause(&empty), "invalid-task-set");
     assert_eq!(
         empty.to_string(),
         "invalid_timed_model/invalid-task-set: task set S declares no task"
@@ -427,15 +432,18 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
     ] {
         let refused = refusal(vec![invalid]);
         assert_eq!(refused, expected);
-        assert_eq!(refused.code(), Code::InvalidTimedModel);
-        assert_eq!(refused.cause(), "invalid-task-set");
+        assert_eq!(task_set_refusal_code(&refused), Code::InvalidTimedModel);
+        assert_eq!(task_set_refusal_cause(&refused), "invalid-task-set");
         assert!(refused.to_string().contains("task a"));
     }
 
     let duplicate = refusal(vec![task("a", 1, 4, 1), task("a", 1, 5, 2)]);
     assert_eq!(duplicate, TaskSetRefusal::DuplicateTask { task: id("a") });
-    assert_eq!(duplicate.code(), Code::ConflictingDeclaration);
-    assert_eq!(duplicate.cause(), "duplicate-declaration");
+    assert_eq!(
+        task_set_refusal_code(&duplicate),
+        Code::ConflictingDeclaration
+    );
+    assert_eq!(task_set_refusal_cause(&duplicate), "duplicate-declaration");
 
     for (tasks, expected, message) in [
         (
@@ -456,7 +464,7 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
             "tasks a and b share priority 1",
         ),
     ] {
-        let set = TaskSet::new(name(), tasks).expect("priorities are the claim's");
+        let set = admit_task_set(name(), tasks).expect("priorities are the claim's");
         for claim in [
             ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority),
             ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Amc),
@@ -465,10 +473,11 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
                 bound: n(4),
             },
         ] {
-            let refused = ScheduleSubject::new(set.clone(), claim).expect_err("invalid priorities");
+            let refused =
+                admit_schedule_subject(set.clone(), claim).expect_err("invalid priorities");
             assert_eq!(refused, expected);
-            assert_eq!(refused.code(), Code::InvalidTimedModel);
-            assert_eq!(refused.cause(), "invalid-task-set");
+            assert_eq!(task_set_refusal_code(&refused), Code::InvalidTimedModel);
+            assert_eq!(task_set_refusal_cause(&refused), "invalid-task-set");
             assert_eq!(
                 refused.to_string(),
                 format!("invalid_timed_model/invalid-task-set: {message}")
@@ -478,7 +487,7 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
         assert!(matches!(run(&edf), ClosedFormOutcome::Schedulable(_)));
     }
 
-    let beyond = TaskSet::new(
+    let beyond = admit_task_set(
         name(),
         vec![ClosedFormTask {
             deadline: n(5),
@@ -486,17 +495,20 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
         }],
     )
     .expect("deadline above period is policy-dependent");
-    let refused = ScheduleSubject::new(beyond, ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Amc))
-        .expect_err("AMC requires constrained deadlines");
+    let refused = admit_schedule_subject(
+        beyond,
+        ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Amc),
+    )
+    .expect_err("AMC requires constrained deadlines");
     assert_eq!(
         refused,
         TaskSetRefusal::AmcDeadlineBeyondPeriod { task: id("a") }
     );
-    assert_eq!(refused.code(), Code::InvalidTimedModel);
-    assert_eq!(refused.cause(), "invalid-task-set");
+    assert_eq!(task_set_refusal_code(&refused), Code::InvalidTimedModel);
+    assert_eq!(task_set_refusal_cause(&refused), "invalid-task-set");
     assert!(refused.to_string().contains("task a"));
 
-    let unknown = ScheduleSubject::new(
+    let unknown = admit_schedule_subject(
         ctl(5),
         ClosedFormScheduleClaim::Response {
             task: id("zz"),
@@ -504,8 +516,8 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
         },
     )
     .expect_err("a task the set lacks");
-    assert_eq!(unknown.code(), Code::MissingDeclaration);
-    assert_eq!(unknown.cause(), "missing-name");
+    assert_eq!(task_set_refusal_code(&unknown), Code::MissingDeclaration);
+    assert_eq!(task_set_refusal_cause(&unknown), "missing-name");
 }
 
 #[trace("TC-702", "FR-247-AC-1", "FSpec-FR-419-AC-1")]
@@ -628,7 +640,7 @@ fn amc_decides_schedulable_sufficient_test_failed_and_a_low_mode_miss() {
 #[test]
 fn qpa_stops_at_the_demand_point_limit_naming_it() {
     // Utilization 19/20 < 1; QPA checks 16, 15, 14, 9, 7.
-    let set = TaskSet::new(
+    let set = admit_task_set(
         set_name("Many"),
         vec![
             ClosedFormTask {
@@ -806,7 +818,7 @@ fn busy_period_set() -> ScheduleSubject {
         ..task("b", 1, 3, 2)
     };
     schedulable(
-        TaskSet::new(set_name("Bp"), vec![task("a", 1, 2, 1), b]).expect("an admitted task set"),
+        admit_task_set(set_name("Bp"), vec![task("a", 1, 2, 1), b]).expect("an admitted task set"),
         SchedulingPolicy::FixedPriority,
     )
 }
@@ -925,10 +937,10 @@ fn an_edf_claim_refuses_jitter_and_blocking() {
             blocking: n(blocking),
             ..task("t", 1, 2, 1)
         };
-        TaskSet::new(set_name("E"), vec![t]).expect("an admitted task set")
+        admit_task_set(set_name("E"), vec![t]).expect("an admitted task set")
     };
     for (jitter, blocking, member) in [(1, 0, TimeMember::Jitter), (0, 1, TimeMember::Blocking)] {
-        let refused = ScheduleSubject::new(
+        let refused = admit_schedule_subject(
             with(jitter, blocking),
             ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf),
         )
@@ -940,8 +952,8 @@ fn an_edf_claim_refuses_jitter_and_blocking() {
                 member,
             }
         );
-        assert_eq!(refused.code(), Code::InvalidTimedModel);
-        assert_eq!(refused.cause(), "invalid-task-set");
+        assert_eq!(task_set_refusal_code(&refused), Code::InvalidTimedModel);
+        assert_eq!(task_set_refusal_cause(&refused), "invalid-task-set");
         assert!(refused.to_string().contains("task t"));
         let fixed = schedulable(with(jitter, blocking), SchedulingPolicy::FixedPriority);
         assert!(matches!(run(&fixed), ClosedFormOutcome::Miss(_)));

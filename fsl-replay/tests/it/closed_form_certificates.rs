@@ -6,7 +6,7 @@ use filament_exact::{Integer, Rational};
 use fsl_replay::{
     admit_schedule_subject, admit_task_set, recompute, Cancel, ClosedFormCheck,
     ClosedFormDisagreement, ClosedFormEvidence, ClosedFormOutcome, ClosedFormScheduleClaim,
-    ClosedFormTask, JobIterates, ScheduleSubject, TaskFixpoint,
+    ClosedFormTask, JobIterates, TaskFixpoint,
 };
 use ix_trace_rs::trace;
 
