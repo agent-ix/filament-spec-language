@@ -17,7 +17,6 @@ use fsl_replay::{
     RefinementTraceSettlement, SafetyOutcome, Taken, TemporalCounterexample, UndecidedCause,
 };
 use ix_trace_rs::trace;
-use sha2::{Digest, Sha256};
 
 use crate::refinement_aux::{
     halting_refinement, hidden_register_history, pair_refinement, probe_contracts,
@@ -108,8 +107,11 @@ fn temporal_wire_bytes_for_abstract_class_divergence_remain_pinned() {
     let wire = fsl_replay::temporal_wire(&counterexample, None, None)
         .expect("the liveness counterexample has a valid temporal wire");
     let bytes = serde_json::to_vec(&wire).expect("the temporal wire serializes");
-    let digest = format!("{:x}", Sha256::digest(bytes));
-    assert_eq!(digest, "415961301b26a47626106de20143f642d3a3a54e8ae19ff3425d98f002229764");
+    let expected = include_bytes!("../fixtures/abstract-class-divergence-temporal-wire.json");
+    let expected = expected
+        .strip_suffix(b"\n")
+        .expect("the temporal wire fixture ends with a newline");
+    assert_eq!(bytes, expected);
 }
 
 /// FR-126-AC-34: the refinement's safety exploration and its liveness phase
