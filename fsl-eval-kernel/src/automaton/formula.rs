@@ -19,7 +19,7 @@ use filament_semantic_value::bound::TemporalUpper;
 use crate::automaton::error::AutomatonError;
 use crate::automaton::key_state::{Occurrence, PastOperator, Polarity};
 use crate::automaton::letter::Atom;
-use crate::simulation::model::encode::Enc;
+use crate::Enc;
 
 /// One node of the arena, by index. Operands have smaller indexes than their
 /// operators.

@@ -97,6 +97,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use crate::{ClockOp, PlaceConstraint};
 use filament_checked::model::temporal::{
     Activation, BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause,
     FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
@@ -104,7 +105,6 @@ use filament_checked::model::temporal::{
 use filament_exact::{Integer, NonZeroInteger, Rational};
 use filament_semantic_value::bound::TimedInterval;
 use filament_walk::drop_children;
-use fsl_eval_kernel::{ClockOp, PlaceConstraint};
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Flow, Fold, Kids};
 use ix_trace_rs::implements;
 
@@ -2325,7 +2325,7 @@ impl PositionAutomaton {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 /// Test-support access to checked-formula lowering differential assertions.
 pub mod test_support {
     use super::*;

@@ -384,6 +384,7 @@ pub use certificate::{CertificateLocus, CertificateMember, CertificateRule, Quer
 pub use fsl_foundation::ident::{PopulationName, PopulationRef};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
 pub use fsl_package::wire_id::{structural_key, WireGraph, WireIdError};
+pub use limits::spine_limits::{StageLimitNameRefusal, StageLimits};
 pub use limits::CertificateCheckLimits;
 pub use model_check::limits::ProbabilityDocumentIoLimits;
 // FR-491: the state-clause evaluation entry and its typed result, at the root
@@ -489,13 +490,14 @@ pub use model_check::graph_replay::{
 pub use model_check::graph_settle::{settle_state_graph, StateGraphMethod, StateGraphRecord};
 pub use model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace,
-    HyperUndefined, MatchWitness, MatchWitnessCheck, StepMark,
+    HyperUndefined, MatchWitness, StepMark,
 };
 pub use model_check::hyper_outcome::{
     BoundCovers, HyperOutcome, HyperReducedScope, HyperReductionCause,
 };
 pub use model_check::hyper_replay::{
     check_match_witness, replay_hyper_trace_tuple, replay_model_relation_tuple, HyperReplayRequest,
+    MatchWitnessCheck,
 };
 pub use model_check::hyper_settle::{
     settle_hyper_check, settle_hyper_check_with_source, settle_hyper_form, settle_hyper_smt,
@@ -864,7 +866,7 @@ pub use object_environment::{
 pub use request::{
     ByteProvision, DependencyEntry, DependencyEntryWire, InvocationIdentityCause,
     PackageMemberCause, ReplayPackage, ReplayPackageAdmissionRefusal, ReplayRequest,
-    ReplayRequestRefusal, ReplayRequestWire, StageLimitNameRefusal, StageLimits, StateEnvironment,
+    ReplayRequestRefusal, ReplayRequestWire, StateEnvironment,
 };
 pub use result::{
     incomplete_fields_json, projected_fields_json, read_bounded, runtime_value_path_json,

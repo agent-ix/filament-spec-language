@@ -1,19 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The carried state of `PackageDeclarations::check_retaining_protocols`
-//! (QSL-4184): every local that crosses a stage boundary, one field each.
-//! A stage takes the fields it reads out of the state, runs the original
-//! statements on them as locals, and puts back the ones a later stage reads.
+//! The carried state of `PackageDeclarations::check_retaining_protocols`:
+//! one field for each value assembly reads. Assembly takes them out and runs
+//! on them as locals.
 
 use super::super::*;
-use super::claim_drafts::{ClaimDrafts, ClaimScope, ReleasedTaskSets};
-use super::clauses::Clauses;
+use super::claim_drafts::{ClaimScope, ReleasedTaskSets};
 use super::environment::{Declarations, Environment, ModelRoots, ModelTables, Remaining, Spans};
-use super::functions::Functions;
-use super::lowering::{
-    AnchoredTimeSources, Lowered, LoweredClaimDrafts, LoweredClauses, LoweredProbabilisticClaim,
-    LoweredProtocols, LoweredTerminal,
-};
-use super::protocols::Protocols;
+use super::functions::PublishedFunctions;
+use super::lowering::{AnchoredTimeSources, Lowered};
+use super::records::{PublishedClaims, RecordedClauses, RecordedProtocols, Records};
 use super::{Budget, CheckRun};
 use crate::check::abstraction::ModelNames;
 use crate::model::domain_package::DomainPackage;
@@ -71,7 +66,6 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) self_function_sources: Late<BTreeMap<usize, Option<RawSourceRef>>>,
     pub(in crate::check) self_guarantees: Late<Vec<GuaranteeDeclarationForm>>,
     pub(in crate::check) self_inductions: Late<Vec<fsl_forms::InductionDeclarationForm>>,
-    pub(in crate::check) self_hybrid_claims: Late<Vec<HybridClaimDeclaration>>,
     pub(in crate::check) self_profile_selections: Late<Vec<AuthoredProfileSelection>>,
     pub(in crate::check) self_protocols: Late<Vec<ProtocolDeclarationForm>>,
     pub(in crate::check) self_refinements: Late<Vec<RefinementDeclaration>>,
@@ -129,17 +123,8 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) synthesized_spans: Late<BTreeMap<usize, Span>>,
     pub(in crate::check) temporal_subject_aliases: Late<BTreeMap<String, String>>,
     pub(in crate::check) type_spans: Late<BTreeMap<String, Span>>,
-    pub(in crate::check) claims: Late<Vec<claims::ValueClaim>>,
     pub(in crate::check) time_units: Late<crate::check::time_units::TimeUnits>,
     pub(in crate::check) hybrid_claim_sites: Late<Vec<crate::check::ClauseSite>>,
-    pub(in crate::check) clause_populations:
-        Late<BTreeMap<NodeKey, std::collections::BTreeSet<PopulationDomain>>>,
-    pub(in crate::check) contract_populations: Late<
-        BTreeMap<
-            (filament_exact::EffectiveId, String),
-            std::collections::BTreeSet<PopulationDomain>,
-        >,
-    >,
     pub(in crate::check) finite_hyper_nodes:
         Late<Vec<crate::check::hyper_clause::CheckedFiniteHyperClause>>,
     pub(in crate::check) hyper_nodes: Late<Vec<filament_checked::model::hyper::CheckedHyperClause>>,
@@ -160,8 +145,6 @@ pub(in crate::check) struct Cx<'a> {
         Late<Vec<filament_checked::model::temporal::CheckedTemporalClauseNode>>,
     pub(in crate::check) temporal_clause_facts:
         Late<Vec<crate::check::source_facts::TemporalClauseFacts>>,
-    pub(in crate::check) settled_temporal_keys: Late<Option<Vec<NodeKey>>>,
-    pub(in crate::check) binders: Late<BTreeMap<claims::BinderSite, NodeKey>>,
     pub(in crate::check) checked_node_keys:
         Late<BTreeMap<filament_checked::BodyLookupKey, crate::check::lowering::CheckedNodeKeys>>,
     pub(in crate::check) dispatch_producer_decisions:
@@ -171,68 +154,34 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) equality_producer_identities:
         Late<BTreeMap<(NodeKey, Location), ir::EqualityProducerIdentity>>,
     pub(in crate::check) identities: Late<Vec<Option<NodeKey>>>,
-    pub(in crate::check) lowered_clause_keys: Late<Vec<NodeKey>>,
     pub(in crate::check) lowered_protocol_members:
         Late<BTreeMap<String, crate::check::lowering::AdmittedProtocolMembers>>,
     pub(in crate::check) model_correspondence: Late<identity::ModelCorrespondence>,
     pub(in crate::check) operation_frames: Late<Vec<CheckedOperationFrame>>,
     pub(in crate::check) parameter_spans: Late<BTreeMap<(NodeKey, filament_exact::Origin), Span>>,
     pub(in crate::check) semantic_graph: Late<SemanticGraph>,
-    pub(in crate::check) settled_attempts: Late<Vec<Vec<crate::check::lowering::LoweredAttempt>>>,
-    pub(in crate::check) settled_clauses: Late<Vec<crate::check::lowering::LoweredClause>>,
-    pub(in crate::check) settled_templates: Late<Vec<Vec<crate::check::lowering::LoweredAttempt>>>,
     pub(in crate::check) source_parameter_nodes: Late<BTreeMap<(NodeKey, String, String), NodeKey>>,
     pub(in crate::check) use_captures: Late<crate::check::lowering::use_capture::Captures>,
-    pub(in crate::check) lowered_finite_hyper:
-        Late<Vec<crate::check::lowering::LoweredFiniteHyperClause>>,
-    pub(in crate::check) lowered_hybrid_claims:
-        Late<Vec<(usize, crate::check::lowering::LoweredHybridClaim)>>,
-    pub(in crate::check) lowered_hyper: Late<Vec<crate::check::lowering::LoweredHyperClause>>,
-    pub(in crate::check) lowered_probabilistic: Late<Option<Vec<LoweredProbabilisticClaim>>>,
-    pub(in crate::check) lowered_rewards: Late<Vec<Option<crate::check::lowering::LoweredReward>>>,
-    pub(in crate::check) lowered_state_graph:
-        Late<Vec<crate::check::lowering::LoweredStateGraphClaim>>,
     pub(in crate::check) lowered_syntheses: Late<Vec<NodeKey>>,
-    pub(in crate::check) lowered_terminals: Late<Vec<LoweredTerminal>>,
-    pub(in crate::check) refinement_booleans: Late<BTreeMap<String, NodeKey>>,
-    pub(in crate::check) attempt_locations: Late<Vec<Vec<Location>>>,
     pub(in crate::check) lowered_relations: Late<Vec<crate::check::lowering::LoweredStepRelation>>,
-    pub(in crate::check) template_locations: Late<Vec<Vec<Location>>>,
-    pub(in crate::check) lowered_temporal:
-        Late<Vec<Option<crate::check::lowering::LoweredTemporalClause>>>,
     pub(in crate::check) evaluation_units: Late<FormedUnits>,
     pub(in crate::check) function_formed: Late<Vec<FormedUnits>>,
     pub(in crate::check) occurrences: Late<family::DeclarationOccurrences<Location>>,
-    pub(in crate::check) checked_finite_hyper: Late<Vec<hyper_clause::CheckedFiniteHyperClause>>,
     pub(in crate::check) checked_hybrid_claim_list: Late<Vec<hybrid::CheckedHybridClaim>>,
     pub(in crate::check) checked_hybrid_models: Late<Vec<hybrid::CheckedHybridModel>>,
     pub(in crate::check) checked_hybrid_syntheses:
         Late<Vec<hybrid_synthesis::CheckedHybridSynthesis>>,
-    pub(in crate::check) checked_hyper: Late<Vec<hyper_clause::HyperClauseDraft>>,
     pub(in crate::check) checked_relations: Late<Vec<hyper_clause::RelationDraft>>,
-    pub(in crate::check) checked_state_graph_claims:
-        Late<Vec<crate::check::state_graph_claim::StateGraphClaimDraft>>,
-    pub(in crate::check) checked_temporal: Late<
-        Vec<(
-            usize,
-            temporal_clause::ClauseCheck,
-            temporal_clause::condition::TypedConditions,
-        )>,
-    >,
     pub(in crate::check) probabilistic_model: Late<probabilistic::ProbabilisticModelDraft>,
-    pub(in crate::check) access_views: Late<Option<Vec<crate::model::normalize::EffectiveView>>>,
     pub(in crate::check) checked_protocols: Late<Vec<protocol_clause::ProtocolDraft>>,
     pub(in crate::check) protocol_bindings: Late<Vec<Vec<protocol_clause::BoundAttempt>>>,
     pub(in crate::check) protocol_places: Late<Vec<Option<usize>>>,
     pub(in crate::check) refinements: Late<Vec<RefinementDraft>>,
-    pub(in crate::check) selected_protocols: Late<Vec<Option<refinement::SelectedProtocol>>>,
     pub(in crate::check) timed_models: Late<Vec<super::super::timed_model::TimedModelDraft>>,
     pub(in crate::check) operation_clauses:
         Late<Vec<filament_checked::model::operation_clause::CheckedOperationClause>>,
-    pub(in crate::check) state_clause_forms: Late<Vec<StateClauseDeclaration>>,
     pub(in crate::check) terminals: Late<Vec<terminal::TerminalDraft>>,
     pub(in crate::check) type_invariants: Late<Vec<type_invariant::TypeInvariantDraft>>,
-    pub(in crate::check) typed_clauses: Late<Vec<state_clause::TypedStateClause>>,
     pub(in crate::check) contract_diagnostics: Late<crate::family::DiagnosticSink>,
     pub(in crate::check) function_check_modes: Late<BTreeMap<usize, CheckMode>>,
     pub(in crate::check) type_nodes: Late<Vec<(NodeKey, CheckedTypeNode)>>,
@@ -240,7 +189,7 @@ pub(in crate::check) struct Cx<'a> {
 
 impl<'a> Cx<'a> {
     pub(in crate::check) fn new(
-        remaining: Remaining,
+        remaining: Remaining<()>,
         run: CheckRun<'a>,
         protocol_check_refusals: &'a mut Vec<ProtocolCheckRefusal>,
     ) -> Self {
@@ -270,7 +219,7 @@ impl<'a> Cx<'a> {
             guarantees: self_guarantees,
             inductions: self_inductions,
             held_extensions: _,
-            hybrid_claims: self_hybrid_claims,
+            hybrid_claims: _,
             hybrids: _,
             hyper_clauses: _,
             native_names: _,
@@ -292,7 +241,7 @@ impl<'a> Cx<'a> {
             temporal_clauses: _,
             temporal_selections: _,
             terminals: _,
-            time_sources: _,
+            time_sources: (),
             unit_alias_names: self_unit_alias_names,
             units: _,
             verification_plans: self_verification_plans,
@@ -308,7 +257,6 @@ impl<'a> Cx<'a> {
             self_function_sources: Late::new(self_function_sources),
             self_guarantees: Late::new(self_guarantees),
             self_inductions: Late::new(self_inductions),
-            self_hybrid_claims: Late::new(self_hybrid_claims),
             self_profile_selections: Late::new(self_profile_selections),
             self_protocols: Late::new(self_protocols),
             self_refinements: Late::new(self_refinements),
@@ -428,16 +376,17 @@ impl<'a> Cx<'a> {
         self.type_spans = Late::new(type_spans);
     }
 
-    /// Move the Functions stage's output and the budget it opened into the
-    /// fields the later stages read.
-    pub(in crate::check) fn take_functions(&mut self, functions: Functions, budget: Budget) {
-        let Functions {
+    /// Move the published functions and the budget the Functions stage opened
+    /// into the fields assembly reads.
+    pub(in crate::check) fn take_functions(
+        &mut self,
+        functions: PublishedFunctions,
+        budget: Budget,
+    ) {
+        let PublishedFunctions {
             drafts,
-            function_kinds: _,
             function_check_modes,
-            hybrid_bodies: _,
             type_nodes,
-            claims,
         } = functions;
         let Budget {
             contract_meter,
@@ -449,46 +398,34 @@ impl<'a> Cx<'a> {
         self.drafts = Late::new(drafts);
         self.function_check_modes = Late::new(function_check_modes);
         self.type_nodes = Late::new(type_nodes);
-        self.claims = Late::new(claims);
         self.contract_meter = Late::new(contract_meter);
         self.contract_diagnostics = Late::new(contract_diagnostics);
     }
 
-    /// Move the Protocols stage's output, the clauses it gated and the
-    /// refusals it kept on the unit into the fields the later stages read.
+    /// Move the protocols and clauses the Records stage returned, and the
+    /// refusals kept on the unit, into the fields assembly reads.
     pub(in crate::check) fn take_protocols(
         &mut self,
-        protocols: LoweredProtocols,
-        clauses: LoweredClauses,
+        protocols: RecordedProtocols,
+        clauses: RecordedClauses,
         unit_refusals: Vec<SemanticCheckRefusal>,
     ) {
-        let Protocols {
+        let RecordedProtocols {
             checked_protocols,
             protocol_bindings,
             protocol_places,
-            access_views,
             refinements,
-            selected_protocols,
-        } = protocols.into_protocols();
-        let Clauses {
-            typed_clauses,
-            state_clause_forms,
-            state_clause_names: _,
+        } = protocols;
+        let RecordedClauses {
             operation_clauses,
             type_invariants,
-            type_invariant_carried: _,
             terminals,
-            precondition_reads: _,
             timed_models,
-        } = clauses.into_clauses();
+        } = clauses;
         self.checked_protocols = Late::new(checked_protocols);
         self.protocol_bindings = Late::new(protocol_bindings);
         self.protocol_places = Late::new(protocol_places);
-        self.access_views = Late::new(access_views);
         self.refinements = Late::new(refinements);
-        self.selected_protocols = Late::new(selected_protocols);
-        self.typed_clauses = Late::new(typed_clauses);
-        self.state_clause_forms = Late::new(state_clause_forms);
         self.operation_clauses = Late::new(operation_clauses);
         self.type_invariants = Late::new(type_invariants);
         self.terminals = Late::new(terminals);
@@ -496,38 +433,54 @@ impl<'a> Cx<'a> {
         self.unit_refusals = Late::new(unit_refusals);
     }
 
-    /// Move the claim drafts and the released task sets into the fields the
-    /// later stages read.
+    /// Move the published claim drafts and the released task sets into the
+    /// fields assembly reads.
     pub(in crate::check) fn take_claims(
         &mut self,
-        claims: LoweredClaimDrafts,
+        claims: PublishedClaims,
         task_sets: ReleasedTaskSets,
     ) {
-        let ClaimDrafts {
-            checked_temporal,
-            checked_hyper,
+        let PublishedClaims {
             checked_relations,
-            checked_finite_hyper,
-            checked_state_graph_claims,
             checked_hybrid_models,
             checked_hybrid_claim_list,
             checked_hybrid_syntheses,
-            checked_extension_forms: _,
-            probabilistic_model,
-            probabilistic_formed_units: _,
             time_units,
-        } = claims.into_claims();
-        self.checked_temporal = Late::new(checked_temporal);
-        self.checked_hyper = Late::new(checked_hyper);
+        } = claims;
         self.checked_relations = Late::new(checked_relations);
-        self.checked_finite_hyper = Late::new(checked_finite_hyper);
-        self.checked_state_graph_claims = Late::new(checked_state_graph_claims);
         self.checked_hybrid_models = Late::new(checked_hybrid_models);
         self.checked_hybrid_claim_list = Late::new(checked_hybrid_claim_list);
         self.checked_hybrid_syntheses = Late::new(checked_hybrid_syntheses);
-        self.probabilistic_model = Late::new(probabilistic_model);
         self.time_units = Late::new(time_units);
         self.checked_task_sets = Late::new(task_sets.into_task_sets());
+    }
+
+    /// Move the Records stage's output into the fields assembly reads.
+    pub(in crate::check) fn take_records(&mut self, records: Records) {
+        let Records {
+            requirements,
+            state_clauses,
+            temporal_clauses,
+            temporal_clause_facts,
+            hyper_nodes,
+            hyper_clause_facts,
+            finite_hyper_nodes,
+            state_graph_nodes,
+            state_graph_claim_facts,
+            probabilistic_model,
+            hybrid_claim_sites,
+        } = records;
+        self.requirements = Late::new(requirements);
+        self.state_clauses = Late::new(state_clauses);
+        self.temporal_clauses = Late::new(temporal_clauses);
+        self.temporal_clause_facts = Late::new(temporal_clause_facts);
+        self.hyper_nodes = Late::new(hyper_nodes);
+        self.hyper_clause_facts = Late::new(hyper_clause_facts);
+        self.finite_hyper_nodes = Late::new(finite_hyper_nodes);
+        self.state_graph_nodes = Late::new(state_graph_nodes);
+        self.state_graph_claim_facts = Late::new(state_graph_claim_facts);
+        self.probabilistic_model = Late::new(probabilistic_model);
+        self.hybrid_claim_sites = Late::new(hybrid_claim_sites);
     }
 
     /// Move the Lowering stage's output into the fields the later stages
@@ -542,7 +495,6 @@ impl<'a> Cx<'a> {
             evaluation_units,
             function_formed,
             semantic_graph,
-            binders,
             checked_node_keys,
             parameter_spans,
             source_parameter_nodes,
@@ -554,30 +506,13 @@ impl<'a> Cx<'a> {
             identities,
             operation_frames,
             lowered_protocol_members,
-            lowered_clause_keys,
-            settled_clauses,
-            settled_attempts,
-            settled_templates,
-            settled_temporal_keys,
-            attempt_locations,
-            template_locations,
-            lowered_temporal,
             lowered_relations,
-            lowered_hyper,
-            lowered_finite_hyper,
-            lowered_state_graph,
             lowered_syntheses,
-            lowered_rewards,
-            lowered_probabilistic,
-            lowered_hybrid_claims,
-            lowered_terminals,
-            refinement_booleans,
         } = lowered;
         self.occurrences = Late::new(occurrences);
         self.evaluation_units = Late::new(evaluation_units);
         self.function_formed = Late::new(function_formed);
         self.semantic_graph = Late::new(semantic_graph);
-        self.binders = Late::new(binders);
         self.checked_node_keys = Late::new(checked_node_keys);
         self.parameter_spans = Late::new(parameter_spans);
         self.source_parameter_nodes = Late::new(source_parameter_nodes);
@@ -589,24 +524,8 @@ impl<'a> Cx<'a> {
         self.identities = Late::new(identities);
         self.operation_frames = Late::new(operation_frames);
         self.lowered_protocol_members = Late::new(lowered_protocol_members);
-        self.lowered_clause_keys = Late::new(lowered_clause_keys);
-        self.settled_clauses = Late::new(settled_clauses);
-        self.settled_attempts = Late::new(settled_attempts);
-        self.settled_templates = Late::new(settled_templates);
-        self.settled_temporal_keys = Late::new(settled_temporal_keys);
-        self.attempt_locations = Late::new(attempt_locations);
-        self.template_locations = Late::new(template_locations);
-        self.lowered_temporal = Late::new(lowered_temporal);
         self.lowered_relations = Late::new(lowered_relations);
-        self.lowered_hyper = Late::new(lowered_hyper);
-        self.lowered_finite_hyper = Late::new(lowered_finite_hyper);
-        self.lowered_state_graph = Late::new(lowered_state_graph);
         self.lowered_syntheses = Late::new(lowered_syntheses);
-        self.lowered_rewards = Late::new(lowered_rewards);
-        self.lowered_probabilistic = Late::new(lowered_probabilistic);
-        self.lowered_hybrid_claims = Late::new(lowered_hybrid_claims);
-        self.lowered_terminals = Late::new(lowered_terminals);
-        self.refinement_booleans = Late::new(refinement_booleans);
         self.self_time_sources = Late::new(time_sources.into_time_sources());
     }
 }

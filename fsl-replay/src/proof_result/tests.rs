@@ -1,4 +1,7 @@
 use super::*;
+use crate::call_site::CallSiteRefusal;
+use crate::execute::ReplayRefusal;
+use fsl_semantics::model::observation::AdmissionFailure;
 
 /// The temporal and terminal views keep one original semantic diagnostic.
 #[test]
@@ -1418,27 +1421,24 @@ fn a_replay_refusal_settles_inconclusive_with_its_code_and_a_fault_failed() {
 
     let refusal = ReplayRefusal::UnboundParameter(crate::fixture_node(1));
     assert!(matches!(
-        TerminalValue::from_replay_refusal(&refusal),
+        TerminalValue::from(&refusal),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(code))
             if code == refusal.code()
     ));
     assert_eq!(refusal.code(), Code::InvalidRuntimeInput);
     assert_eq!(
-        TerminalValue::from_replay_refusal(&refusal).category(),
+        TerminalValue::from(&refusal).category(),
         Category::Inconclusive
     );
 
     let fault = ReplayRefusal::Fault(InternalFault::new("replay", "broken"));
-    assert!(matches!(
-        TerminalValue::from_replay_refusal(&fault),
-        TerminalValue::Failed
-    ));
+    assert!(matches!(TerminalValue::from(&fault), TerminalValue::Failed));
     let admission_fault = ReplayRefusal::Admission(AdmissionFailure::Fault(InternalFault::new(
         "admission",
         "broken",
     )));
     assert!(matches!(
-        TerminalValue::from_replay_refusal(&admission_fault),
+        TerminalValue::from(&admission_fault),
         TerminalValue::Failed
     ));
 }
@@ -1978,7 +1978,7 @@ fn a_call_site_refusal_settles_declined_with_its_code_and_a_fault_failed() {
         region: None,
     };
     assert!(matches!(
-        TerminalValue::from_call_site_refusal(&compile),
+        TerminalValue::from(&compile),
         TerminalValue::Declined {
             cause: ProofRefusalCause::InvalidInput,
             code: DeclineCode::Fsl(Code::StaleDependency),
@@ -1988,7 +1988,7 @@ fn a_call_site_refusal_settles_declined_with_its_code_and_a_fault_failed() {
         selection: QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
         package: fsl_semantics::library::LibraryName::new("fixture").unwrap(),
     };
-    let settled = TerminalValue::from_call_site_refusal(&unknown);
+    let settled = TerminalValue::from(&unknown);
     assert!(matches!(
         settled,
         TerminalValue::Declined {
@@ -1999,10 +1999,7 @@ fn a_call_site_refusal_settles_declined_with_its_code_and_a_fault_failed() {
     assert_eq!(settled.category(), Category::Refusal);
 
     let fault = CallSiteRefusal::Fault(InternalFault::new("call_site", "broken"));
-    assert!(matches!(
-        TerminalValue::from_call_site_refusal(&fault),
-        TerminalValue::Failed
-    ));
+    assert!(matches!(TerminalValue::from(&fault), TerminalValue::Failed));
 }
 
 /// FR-069-AC-1 (TC-177): a `Declined` with a STD-001 code, even an

@@ -157,8 +157,9 @@ impl<S> Environment<S> {
 }
 
 /// The declarations the stages after Environment read. [`build`] consumes the
-/// others, so a later stage cannot name them.
-pub(in crate::check) struct Declarations {
+/// others, so a later stage cannot name them. `T` is the time sources, which
+/// [`Remaining::hand_over_time_sources`] moves out.
+pub(in crate::check) struct Declarations<T = Vec<ModelTimeSource>> {
     pub(in crate::check) abstractions: Vec<AbstractionDeclarationForm>,
     pub(in crate::check) alias_names: BTreeMap<String, AliasKind>,
     pub(in crate::check) clock_reading: Vec<ClockReadingDeclaration>,
@@ -195,7 +196,7 @@ pub(in crate::check) struct Declarations {
     pub(in crate::check) temporal_clauses: Vec<TemporalDeclaration>,
     pub(in crate::check) temporal_selections: Vec<TemporalSelection>,
     pub(in crate::check) terminals: Vec<TerminalClauseDeclaration>,
-    pub(in crate::check) time_sources: Vec<ModelTimeSource>,
+    pub(in crate::check) time_sources: T,
     pub(in crate::check) unit_alias_names: BTreeSet<String>,
     pub(in crate::check) units: UnitGraph,
     pub(in crate::check) verification_plans: Vec<VerificationPlanForm>,
@@ -219,9 +220,109 @@ pub(in crate::check) struct ClauseInputs {
 }
 
 /// The rest of the admitted unit, for the stages from Functions on.
-pub(in crate::check) struct Remaining {
-    pub(in crate::check) declarations: Declarations,
+pub(in crate::check) struct Remaining<T = Vec<ModelTimeSource>> {
+    pub(in crate::check) declarations: Declarations<T>,
     pub(in crate::check) regions: DeclarationRegions,
+}
+
+impl Remaining {
+    /// Move the time sources out, for the Lowering stage to anchor. What is
+    /// left has no list to read them from.
+    pub(in crate::check) fn hand_over_time_sources(self) -> (Remaining<()>, Vec<ModelTimeSource>) {
+        let Remaining {
+            declarations,
+            regions,
+        } = self;
+        let Declarations {
+            abstractions,
+            alias_names,
+            clock_reading,
+            clock_units,
+            compositions,
+            dimension_equivalences,
+            emit_unwritten_protocols,
+            emit_unwritten_refinements,
+            emit_unwritten_timed_members,
+            extension_forms,
+            function_sources,
+            guarantees,
+            inductions,
+            held_extensions,
+            hybrid_claims,
+            hybrids,
+            hyper_clauses,
+            native_names,
+            nominal_spans,
+            probabilistic,
+            profile_selections,
+            protocol_attempts,
+            protocols,
+            refinement_internals,
+            refinement_support,
+            refinements,
+            selected_rows,
+            selected_views,
+            source_owners,
+            sources,
+            state_graph_claims,
+            synthesis_forms,
+            task_set_forms,
+            temporal_clauses,
+            temporal_selections,
+            terminals,
+            time_sources,
+            unit_alias_names,
+            units,
+            verification_plans,
+        } = declarations;
+        let declarations = Declarations {
+            abstractions,
+            alias_names,
+            clock_reading,
+            clock_units,
+            compositions,
+            dimension_equivalences,
+            emit_unwritten_protocols,
+            emit_unwritten_refinements,
+            emit_unwritten_timed_members,
+            extension_forms,
+            function_sources,
+            guarantees,
+            inductions,
+            held_extensions,
+            hybrid_claims,
+            hybrids,
+            hyper_clauses,
+            native_names,
+            nominal_spans,
+            probabilistic,
+            profile_selections,
+            protocol_attempts,
+            protocols,
+            refinement_internals,
+            refinement_support,
+            refinements,
+            selected_rows,
+            selected_views,
+            source_owners,
+            sources,
+            state_graph_claims,
+            synthesis_forms,
+            task_set_forms,
+            temporal_clauses,
+            temporal_selections,
+            terminals,
+            time_sources: (),
+            unit_alias_names,
+            units,
+            verification_plans,
+        };
+        let remaining = Remaining {
+            declarations,
+            regions,
+        };
+        (remaining, time_sources)
+    }
 }
 
 /// The task sets as admission built them, which the Claim families stage

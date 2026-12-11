@@ -1625,6 +1625,7 @@ fn settle_positions(
             );
         }
         let walk = Walk {
+            lasso: lasso.clone(),
             positions,
             trail,
             taken_by,
@@ -1634,7 +1635,6 @@ fn settle_positions(
             refinement,
             systems,
             payload,
-            lasso.clone(),
             walk,
             found,
             merge_candidate_states,
@@ -1763,6 +1763,8 @@ fn protocol_relation_edges(
 
 /// What replay recomputed along a lasso's prefix and one pass of its loop.
 struct Walk<'p> {
+    /// The checked loop location and terminal-stutter status for this walk.
+    lasso: Lasso,
     /// The concrete positions, re-executed.
     positions: &'p [Position],
     /// The refinement position at each concrete position.
@@ -1781,12 +1783,12 @@ fn replay_lasso(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
     payload: &TemporalCounterexample,
-    lasso: Lasso,
     mut walk: Walk<'_>,
     found: Found,
     merge_candidate_states: bool,
     cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
+    let lasso = walk.lasso;
     match found {
         Found::Nothing => {}
         Found::Failed(_) | Found::Undefined(_) => {

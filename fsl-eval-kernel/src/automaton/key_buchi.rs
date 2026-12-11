@@ -21,7 +21,7 @@ use super::key::{
     NotTranslated, StateContext, SubjectKind, TranslationRefusal,
 };
 use super::key_state::{normal, Configuration, FormulaShape, Polarity, Reader};
-use crate::simulation::model::encode::Enc;
+use crate::Enc;
 
 /// The phase of a guarded TP-4 state.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

@@ -140,8 +140,7 @@ fn with_world_accounted<R: ReplayCompletion>(
                 concrete,
                 abstract_world,
                 request.subject.abstract_initial.clone(),
-                binding.over.clone(),
-                &binding.capacities,
+                binding,
                 Some(request.limits.limits.max_states),
                 |systems| read_opened(request, refinement, systems, read),
             )

@@ -264,15 +264,6 @@ impl MatchWitness {
     }
 }
 
-/// The result of checking a candidate non-vacuity witness.
-#[derive(Debug)]
-pub enum MatchWitnessCheck {
-    /// Its universal traces replay as a matched, fair lasso.
-    Accepted,
-    /// The witness could not be established by replay.
-    Refused(crate::execute::ReplayRefusal),
-}
-
 impl FamilyPayload for HyperCounterexample {
     /// The inline size plus each trace's steps and the strings it holds.
     fn measured_bytes(&self) -> usize {

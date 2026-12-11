@@ -264,7 +264,6 @@ pub(crate) fn evaluate_hyper_atom(
     components: &[&ObjectEnvironment],
     reference_bindings: Option<&[&ReferenceBindings]>,
     meter: &mut Meter,
-    cancel: &Cancel,
 ) -> Result<Evaluation, CallFailure> {
     // Session live state is exactly the native direct-body setting. No root
     // FunctionCall or root live-frame charge is introduced.
@@ -285,16 +284,18 @@ pub(crate) fn evaluate_hyper_atom(
                 condition.components(),
                 reference_bindings,
             );
-            Driver::hyper_root(
+            Driver::new(
                 World::Source(package.graph()),
-                condition.body().root(),
-                condition.slots(),
-                values,
                 first,
                 meter,
                 &mut live,
-                &context,
-                cancel,
+                Some(&context),
+            )
+            .cursor_root(
+                condition.body().root(),
+                condition.slots(),
+                None,
+                values,
             )
             .map_err(|fault| CallFailure::Fault(fault.identity().clone()))
         }
@@ -325,16 +326,18 @@ pub(crate) fn evaluate_hyper_atom(
                 term.component_reads(),
                 reference_bindings,
             );
-            Driver::hyper_root(
+            Driver::new(
                 World::Bare(&world),
-                BareCursor::root(term.projection()),
-                term.projection().frame_slots(),
-                values,
                 first,
                 meter,
                 &mut live,
-                &context,
-                cancel,
+                Some(&context),
+            )
+            .cursor_root(
+                BareCursor::root(term.projection()),
+                term.projection().frame_slots(),
+                None,
+                values,
             )
             .map_err(|fault| CallFailure::Fault(fault.identity().clone()))
         }
@@ -364,7 +367,7 @@ pub(crate) fn evaluate_hyper_match_condition(
     index: usize,
     arguments: Vec<Value>,
     meter: &mut Meter,
-    cancel: &Cancel,
+    _cancel: &Cancel,
 ) -> Result<Evaluation, CallFailure> {
     match package {
         SubjectPackage::Source { package, .. } => {
@@ -386,17 +389,14 @@ pub(crate) fn evaluate_hyper_match_condition(
                 absent: Vec::new(),
             };
             let mut live = LiveContext::new(SessionLimits::default().live_occurrences);
-            Driver::hyper_root(
+            Driver::new(
                 World::Source(package.graph()),
-                condition.root(),
-                count,
-                arguments,
                 &objects,
                 meter,
                 &mut live,
-                &context,
-                cancel,
+                Some(&context),
             )
+            .cursor_root(condition.root(), count, None, arguments)
             .map_err(|fault| CallFailure::Fault(fault.identity().clone()))
         }
         SubjectPackage::Package(input) => {
@@ -435,16 +435,18 @@ pub(crate) fn evaluate_hyper_match_condition(
                 absent: Vec::new(),
             };
             let mut live = LiveContext::new(SessionLimits::default().live_occurrences);
-            Driver::hyper_root(
+            Driver::new(
                 World::Bare(&world),
-                BareCursor::root(&projection),
-                projection.frame_slots(),
-                arguments,
                 &objects,
                 meter,
                 &mut live,
-                &context,
-                cancel,
+                Some(&context),
+            )
+            .cursor_root(
+                BareCursor::root(&projection),
+                projection.frame_slots(),
+                None,
+                arguments,
             )
             .map_err(|fault| CallFailure::Fault(fault.identity().clone()))
         }

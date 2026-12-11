@@ -187,7 +187,7 @@ tests (AC-8).
 | B-6 | Model stepping, frames and model keys | `fsl_eval::simulation::model` (`ModelSystem`, `TimedSystem`, their steps, guards, invariants, urgency and frame judgement, predicate reading, model and reference key encoding) | module, except S-5 and S-8 |
 | B-7 | Protocol stepping | `fsl_eval::simulation::protocol` (protocol stepping, memory models, capacities and bounds) | module, except S-9 |
 | B-8 | Predicate reading | `fsl_eval::model_subject` | module |
-| B-9 | Position automaton and monitor key data | the position automaton of `fsl_eval::automaton` (`position_automaton` and the types it returns and reads: clocked edges, reads, stamps, window claims, atoms, letters, state ids, automaton errors); shared monitor key and context data types, with only byte-buffer wrapping, reading and canonical encoding of already supplied context fields | the items the check's data records under B-9; no monitor, formula translation, context derivation or state-key derivation function |
+| B-9 | Position automaton and monitor key data | the position automaton of `fsl_eval_kernel::automaton` (`position_automaton` and the types it returns and reads: clocked edges, reads, stamps, window claims, atoms, letters, state ids, automaton errors); shared monitor key and context data types, with only byte-buffer wrapping, reading and canonical encoding of already supplied context fields | the items the check's data records under B-9; no monitor, formula translation, context derivation or state-key derivation function |
 | B-10 | Declared route table and locked-run mapping | `fsl-eval`: the declaration of the route admission table (its rows and the names of the conditions each row tests, FSpec FR-421 "Closed and strict conditions") and of the mapping from a claim monitor kind and reading to the value of a locked run (FSpec FR-416 "How claims read a time-lock"), as data only. No function that tests a condition or reads a subject | data items only (constants, statics, type items) |
 | B-11 | Replay services | `request`, `bounds`, `limits`, `identity`, `execute`, `spine`, `application`, `model_check::identity`, `model_check::limits`, `outcome`, `spine_eval_api` | type items |
 | B-12 | Replay codecs and result data | `reference_codec`, `product_action`, `outcome`, `outcome::counterexample`, `probability_certificate::document`, `probability_certificate::document::value_bounds`, `result`, `result::wire`, `proof_result`, `witness`, `task_transition`, `exact_probabilistic`, `hybrid`, `protocol_analysis`, `model_check::counterexample`, `model_check::hyper_counterexample`, `model_check::graph_settle`, `model_check::outcome`, `model_check::state_graph`, `model_check::item`, `not_digitisable`, `written_operation`, `shared_wire`, `shared_wire::bound`, `shared_wire::dbm`, `shared_wire::graph_evidence`, `shared_wire::rational`, `shared_wire::state`, `shared_wire::transition` | type items |
@@ -212,7 +212,7 @@ data records under B-10.
 
 The parts above are shared with producer code by design. A defect in them is
 not caught by mutation; the false-claim corpus is the evidence against them.
-`fsl_eval` has no other part in the base except the exact B-12 type items below: `automaton` outside B-9,
+`fsl_eval` has no other part in the base except the exact B-12 type items below: `automaton` outside B-9 and `policy`,
 `probabilistic`, `fairness`, `hyper`, `smt`, `temporal`, `value`,
 `execution`, `bare` and `policy_budget` are outside it.
 
@@ -222,17 +222,17 @@ B-9 retains the following additional native type items as one data definition
 for guard masks, local state addresses, bounded state variants and certificate
 key configurations. This permits their stored fields, not their derivation:
 
-- `fsl_eval::automaton::letter::Guard`
+- `fsl_eval_kernel::automaton::letter::Guard`
 - `fsl_eval_kernel::automaton::key::SubjectKind`
 - `fsl_eval_kernel::automaton::key::SafetyItem`
 - `fsl_eval_kernel::automaton::key::SafetyState`
 - `fsl_eval_kernel::automaton::key::KeyRefusal`
 - `fsl_eval_kernel::automaton::key::NotTranslated`
 - `fsl_eval_kernel::automaton::key::TranslationRefusal`
-- `fsl_eval::automaton::bounded::BoundedKind`
-- `fsl_eval::automaton::bounded::BoundedState`
-- `fsl_eval::automaton::key_buchi::BuchiPhase`
-- `fsl_eval::automaton::key_buchi::BuchiState`
+- `fsl_eval_kernel::automaton::bounded::BoundedKind`
+- `fsl_eval_kernel::automaton::bounded::BoundedState`
+- `fsl_eval_kernel::automaton::key_buchi::BuchiPhase`
+- `fsl_eval_kernel::automaton::key_buchi::BuchiState`
 - `fsl_eval_kernel::automaton::key_state::Configuration`
 - `fsl_eval_kernel::automaton::key_state::DistanceBucket`
 - `fsl_eval_kernel::automaton::key_state::HistoryOperand`
@@ -270,16 +270,16 @@ interface data definition:
 - `fsl_eval::simulation::protocol::fairness::ProtocolFairness`
 - `fsl_eval::simulation::protocol::fairness::ProtocolFairnessError`
 - `fsl_eval::simulation::protocol::fairness::ProtocolTarget`
-- `fsl_eval::fairness::constraint::Constraint`
-- `fsl_eval::fairness::constraint::Obligation`
-- `fsl_eval::fairness::constraint::Strength`
-- `fsl_eval::fairness::error::FairnessError`
-- `fsl_eval::fairness::graph::Edge`
-- `fsl_eval::fairness::graph::EdgeLabel`
-- `fsl_eval::fairness::graph::Identity`
-- `fsl_eval::fairness::graph::Vertex`
-- `fsl_eval::fairness::lasso::LassoFairness`
-- `fsl_eval::fairness::lasso::LoopStep`
+- `fsl_eval_kernel::fairness::constraint::Constraint`
+- `fsl_eval_kernel::fairness::constraint::Obligation`
+- `fsl_eval_kernel::fairness::constraint::Strength`
+- `fsl_eval_kernel::fairness::error::FairnessError`
+- `fsl_eval_kernel::fairness::graph::Edge`
+- `fsl_eval_kernel::fairness::graph::EdgeLabel`
+- `fsl_eval_kernel::fairness::graph::Identity`
+- `fsl_eval_kernel::fairness::graph::Vertex`
+- `fsl_eval_kernel::fairness::lasso::LassoFairness`
+- `fsl_eval_kernel::fairness::lasso::LoopStep`
 - `fsl_eval::hyper::closed::ClosedVerdict`
 - `fsl_eval::hyper::finite::FiniteFalseTuple`
 - `fsl_eval::hyper::product::Property`
@@ -451,12 +451,12 @@ data. They admit neither `TaskAutomaton` nor `TaskProductSystem`, nor task
 selection, plan construction, scheduling, rank, lowering, transition, key or
 replay methods. Producer and checker derive those rules independently over
 the same native storage.
-The exact fairness constructor `fsl_eval::fairness::graph::Vertex::new` is
+The exact fairness constructor `fsl_eval_kernel::fairness::graph::Vertex::new` is
 C-2 supplied-member assembly: its body only stores the caller's index in the
 native `Vertex`. It derives no graph membership, edge, fairness constraint or
 judgement. No other `Vertex` or `Graph` method is admitted by this recording.
-The exact functions `fsl_eval::fairness::graph::Identity::new` and
-`fsl_eval::fairness::lasso::LoopStep::new` are also C-2 supplied-member
+The exact functions `fsl_eval_kernel::fairness::graph::Identity::new` and
+`fsl_eval_kernel::fairness::lasso::LoopStep::new` are also C-2 supplied-member
 assembly. The former stores the supplied scalar; the latter stores the
 supplied label and collects the supplied identities as a set. Neither derives
 enabledness, a transition identity, an obligation or a fairness judgment.
@@ -767,7 +767,7 @@ item a row already records raises the count and fails the check (AC-23).
 
 | ID | Rule broken | Code it concerns | Sharing | Removed by |
 | --- | --- | --- | --- | --- |
-| S-1 | Shared semantics | `fsl_eval::automaton` outside B-9; `model_check::item`'s translations | The EN-1 product translations, which ADR-028 CE-7 no longer permits: property-automaton, safety and bounded monitor translations and their key contexts, used by the closure, SMT, zone, product-closure and hyper-replay checkers and by `fsl-analyze`; and the per-instance translations of a model-check item, built by the same code for both. EN-5 uses its own monitor and key derivation. AC-15 keeps CE-7 from permitting the shared translations again | QSL-4067 (2026-12-02) |
+| S-1 | Shared semantics | `fsl_eval_kernel::automaton` outside B-9; `model_check::item`'s translations | The EN-1 product translations, which ADR-028 CE-7 no longer permits: property-automaton, safety and bounded monitor translations and their key contexts, used by the closure, SMT, zone, product-closure and hyper-replay checkers and by `fsl-analyze`; and the per-instance translations of a model-check item, built by the same code for both. EN-5 uses its own monitor and key derivation. AC-15 keeps CE-7 from permitting the shared translations again | QSL-4067 (2026-12-02) |
 | S-5 | Shared semantics | `fsl_eval::hyper`; the copy symmetry of `fsl_eval::simulation` (`reduction.rs`); `fsl_eval::simulation::model`'s checked hyper letters (`hyper_letters.rs`) | The hyperproperty product, closed-execution search and step matching, and copy symmetry reduction, used by the product-closure and hyper-replay checkers and by `fsl-analyze` hyper search. The closed-execution state key, the state keys and variables of the first undefined reading, and the claim's instance tuples are not in this row: hyper replay and the product-closure checker derive them with their own code, and `fsl-analyze` with its own (QSL-3659). The `match` and atom finding of that reading is still the closed tuple judgement of this row (`judge_closed_tuple`), which hyper replay and `fsl-analyze` both call | QSL-4067 (2026-12-02) |
 | S-6 | Shared semantics | `fsl_eval::temporal`, `fsl_eval::value` | The SM-1 formula evaluator and model-relation evaluation: `fsl-analyze` hyper search decides with the tuple and projected-prefix evaluators that hyper replay and the match-witness check use, and counterexample replay evaluates its formula with it. Predicate reading is B-8, not this row | QSL-4067 (2026-12-02) |
 | S-8 | Shared semantics | `fsl_eval::simulation::model`'s task lowering and task product (`task_automaton.rs`, `task_key.rs`, `task_product.rs`) | Task lowering and the task product, built by the same code for `fsl-analyze` task search and the task-product checker and replay | QSL-4067 (2026-12-02) |

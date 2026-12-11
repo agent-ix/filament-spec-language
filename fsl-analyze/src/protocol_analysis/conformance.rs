@@ -374,7 +374,7 @@ fn recording_result(
                 terminal: TerminalRecord::inconclusive(
                     index,
                     fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
-                    InconclusiveCause::from_replay_refusal(&fsl_replay::ReplayRefusal::Request(
+                    InconclusiveCause::from(&fsl_replay::ReplayRefusal::Request(
                         fsl_replay::ReplayRequestRefusal::BoundExceeded(bound),
                     )),
                 ),
@@ -1839,45 +1839,17 @@ fn recording_complete_terminal(
     assessment: &super::recording::RecordingAssessment,
     backend: fsl_foundation::BackendId,
 ) -> TerminalRecord {
-    use fsl_replay::{Certification, ProofBasis, SettlementBasis, TerminalValue};
-    use fsl_replay::{Execution, ResultLabel, Truth};
-    let (value, label, basis, truth) = match assessment.global.label.as_str() {
-        "proved" => (
-            TerminalValue::Proved {
-                basis: ProofBasis::Exhaustive,
-                certification: Certification::Uncertified,
-            },
-            ResultLabel::Proved,
-            SettlementBasis::ClosedScope,
-            Truth::Satisfied,
-        ),
-        "refuted" => (
-            TerminalValue::Refuted,
-            ResultLabel::Refuted,
-            SettlementBasis::DecisiveCounterexample,
-            Truth::Violated,
-        ),
-        "inconclusive" => (
-            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::OpenHistory),
-            ResultLabel::Inconclusive,
-            SettlementBasis::Unsettled,
-            Truth::Pending,
-        ),
+    use fsl_replay::{Certification, ProofBasis, TerminalValue};
+    let value = match assessment.global.label.as_str() {
+        "proved" => TerminalValue::Proved {
+            basis: ProofBasis::Exhaustive,
+            certification: Certification::Uncertified,
+        },
+        "refuted" => TerminalValue::Refuted,
+        "inconclusive" => TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::OpenHistory),
         _ => return TerminalRecord::failed(index, backend),
     };
-    TerminalRecord::of_protocol_analysis(
-        index,
-        backend,
-        fsl_replay::protocol_analysis::ProtocolAnalysisSettlement {
-            value,
-            label,
-            basis,
-            execution: Execution::Completed,
-            truth,
-        },
-        None,
-        None,
-    )
+    TerminalRecord::of_protocol_analysis(index, backend, value, None, None)
 }
 
 #[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-12", "FR-990-AC-20")]
@@ -3138,19 +3110,6 @@ impl ConformanceReplayRefusal {
             cause: "invalid-value".to_owned(),
             position,
             detail: detail.into(),
-            bound: None,
-            recording: None,
-        }
-    }
-
-    /// The subject is over a package read from its bytes, whose recording
-    /// assessment reads source forms the package route does not carry yet.
-    fn package_route() -> Self {
-        Self {
-            code: CatalogCode::new("unknown_required_feature", "unsupported-feature"),
-            cause: "unsupported-feature".to_owned(),
-            position: None,
-            detail: "the recording assessment reads source checked forms".to_owned(),
             bound: None,
             recording: None,
         }

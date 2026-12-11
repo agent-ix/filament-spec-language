@@ -122,7 +122,7 @@ impl ValueParityResult {
             Self::Incomplete(_) | Self::PreCallIncomplete(_) => {
                 TerminalValue::Incomplete(IncompleteCause::ResourceExhausted)
             }
-            Self::Refused(refusal) => TerminalValue::from_replay_refusal(refusal),
+            Self::Refused(refusal) => TerminalValue::from(&**refusal),
         }
     }
 }

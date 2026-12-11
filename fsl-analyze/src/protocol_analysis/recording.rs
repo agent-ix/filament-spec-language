@@ -3453,8 +3453,6 @@ struct DuplicateDeliveryEvidence {
     channel: String,
     message: serde_json::Value,
     delivery_keys: Vec<serde_json::Value>,
-    receive_positions: Vec<usize>,
-    policy: ChannelDelivery,
 }
 
 fn duplicate_deliveries(
@@ -3463,10 +3461,7 @@ fn duplicate_deliveries(
 ) -> Vec<DuplicateDeliveryEvidence> {
     let mut received = BTreeMap::<
         (String, String),
-        (
-            serde_json::Value,
-            BTreeMap<String, (serde_json::Value, Vec<usize>)>,
-        ),
+        (serde_json::Value, BTreeMap<String, serde_json::Value>),
     >::new();
     for pair in &document.correlations {
         let send = &document.observations[pair.send];
@@ -3490,33 +3485,23 @@ fn duplicate_deliveries(
         deliveries
             .1
             .entry(delivery.to_string())
-            .or_insert_with(|| (delivery.clone(), Vec::new()))
-            .1
-            .push(pair.receive);
+            .or_insert_with(|| delivery.clone());
     }
 
     received
         .into_iter()
         .filter_map(|((channel_name, _), (message, deliveries))| {
-            if deliveries.len() < 2 {
-                return None;
-            }
-            let channel = protocol
+            let declared = protocol
                 .channels
                 .iter()
-                .find(|entry| entry.name == channel_name)?;
+                .any(|entry| entry.name == channel_name);
+            if deliveries.len() < 2 || !declared {
+                return None;
+            }
             Some(DuplicateDeliveryEvidence {
                 channel: channel_name,
                 message,
-                delivery_keys: deliveries
-                    .values()
-                    .map(|(identity, _)| identity.clone())
-                    .collect(),
-                receive_positions: deliveries
-                    .values()
-                    .flat_map(|(_, positions)| positions.iter().copied())
-                    .collect(),
-                policy: channel.delivery,
+                delivery_keys: deliveries.into_values().collect(),
             })
         })
         .collect()
@@ -5043,12 +5028,12 @@ fn requirement_obligations(
             let packages = fsl_semantics::model::intake::ModelPackageInput::new();
             let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
             let sources = [];
-            let request = crate::monitor::MonitorRequest {
-                clauses: vec![crate::monitor::MonitorClause {
+            let request = fsl_monitor::monitor::MonitorRequest {
+                clauses: vec![fsl_monitor::monitor::MonitorClause {
                     name: clause.clause().name().to_owned(),
                     over: None,
                 }],
-                trace: crate::monitor::MonitorTrace::Samples {
+                trace: fsl_monitor::monitor::MonitorTrace::Samples {
                     subject,
                     samples: &samples,
                 },
@@ -5057,7 +5042,7 @@ fn requirement_obligations(
                 sources: &sources,
                 temporal_selections: &[],
             };
-            let limits = crate::monitor::MonitorLimits {
+            let limits = fsl_monitor::monitor::MonitorLimits {
                 observation: fsl_semantics::model::observation::ObservationLimits::default(),
                 normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(
                 ),
@@ -5074,25 +5059,32 @@ fn requirement_obligations(
                     result_units: u64::MAX,
                     projection_bytes: u64::MAX,
                 },
-                max_window_values: crate::monitor::DEFAULT_MAX_WINDOW_VALUES,
-                retained_positions: crate::monitor::DEFAULT_RETAINED_POSITIONS,
-                retained_identities: crate::monitor::DEFAULT_RETAINED_IDENTITIES,
+                max_window_values: fsl_monitor::monitor::DEFAULT_MAX_WINDOW_VALUES,
+                retained_positions: fsl_monitor::monitor::DEFAULT_RETAINED_POSITIONS,
+                retained_identities: fsl_monitor::monitor::DEFAULT_RETAINED_IDENTITIES,
             };
             let outcome =
-                crate::monitor::monitor(package, &request, &limits, &filament_exact::Cancel::new())
+                fsl_monitor::monitor::monitor(
+                    package,
+                    &request,
+                    &limits,
+                    &filament_exact::Cancel::new(),
+                )
                     .ok()?
                     .into_value();
             outcome.records.first().map(|record| record.verdict)
         });
         let (verdict, cause) = match result {
-            Some(crate::monitor::MonitorVerdict::Tested) => (RecordingVerdict::Satisfied, None),
+            Some(fsl_monitor::monitor::MonitorVerdict::Tested) => {
+                (RecordingVerdict::Satisfied, None)
+            }
             Some(
-                crate::monitor::MonitorVerdict::Violated
-                | crate::monitor::MonitorVerdict::Undefined,
+                fsl_monitor::monitor::MonitorVerdict::Violated
+                | fsl_monitor::monitor::MonitorVerdict::Undefined,
             ) => (RecordingVerdict::Violated, Some(RecordingCause::Unexpected)),
             // False guards create no obligation: a closed recording has no
             // continuation that could activate one, an open recording may.
-            Some(crate::monitor::MonitorVerdict::Inactive) => {
+            Some(fsl_monitor::monitor::MonitorVerdict::Inactive) => {
                 if document.closure.state == "closed" {
                     (RecordingVerdict::Satisfied, None)
                 } else {
