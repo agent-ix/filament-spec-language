@@ -137,6 +137,9 @@ paths = [
     # refinement's phase results; the builders and checkers stay above.
     "protocol_analysis::vocabulary", "spine::protocol_structure::vocabulary",
     "refinement::outcome::vocabulary",
+    # A protocol arena's names, role steps and finding values, and a hyper
+    # product's evidence; the builders and checks stay above.
+    "protocol_analysis::arena::vocabulary", "certificate::product::vocabulary",
     # The plan domain and other data that hold no rule; the plan step and rule
     # interface stay at the planner rank.
     "plan_certificate::types::vocabulary",

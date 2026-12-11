@@ -18,6 +18,9 @@ use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_package::protocol_view::ViewRefusal;
 use ix_trace_rs::implements;
 
+mod vocabulary;
+pub use vocabulary::{ArenaNames, FindingValue, RoleStep};
+
 use super::{ObservationClass, Observed, ProtocolPremises, StrategyAction};
 
 /// Why the arena could not be read.
@@ -65,22 +68,6 @@ impl From<OutputAdmissionFailure> for ArenaError {
     fn from(failure: OutputAdmissionFailure) -> Self {
         Self::Admission(failure)
     }
-}
-
-/// The names the arena's steps resolve to in the linked package.
-pub struct ArenaNames {
-    /// Each control by its declared name; `None` for a shared name.
-    controls: BTreeMap<String, Option<CheckedNodeId>>,
-    /// Each channel by its declared name; `None` for a shared name.
-    channels: BTreeMap<String, Option<CheckedNodeId>>,
-    /// Each channel's (sender, receiver) roles, by channel node.
-    ends: BTreeMap<CheckedNodeId, (usize, usize)>,
-    /// The roles, ascending.
-    roles: Vec<CheckedNodeId>,
-    /// The progress and terminal obligation: the `finish` member.
-    finish: CheckedNodeId,
-    /// The holder of the safety obligations: the clause.
-    clause: CheckedNodeId,
 }
 
 impl ArenaNames {
@@ -183,18 +170,6 @@ impl ArenaNames {
             .copied()
             .ok_or_else(|| ArenaError::UnnamedNode(qualified.to_owned()))
     }
-}
-
-/// A role's step: the role (an index into [`ArenaNames::roles`]), its action
-/// and what it observes.
-#[derive(Clone, Debug)]
-pub struct RoleStep {
-    /// The role's index.
-    pub role: usize,
-    /// The action.
-    pub action: StrategyAction,
-    /// What the role observes at this step, in order.
-    pub observed: Vec<Observed>,
 }
 
 /// What a play has shown its roles: each started instance's captures, as
@@ -559,17 +534,6 @@ fn charge_observation_work(
     });
     owner.admit_work(work)?;
     Ok(())
-}
-
-/// What a state's findings decide about a play.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FindingValue {
-    /// A violated invariant loses the play.
-    Lose,
-    /// An undecided evaluation, or a weak-access shape (which `fsl-eval`
-    /// reports with no successor, so the terminal class would otherwise blame
-    /// `finish`), leaves it open.
-    Undecided,
 }
 
 /// The findings' value; the FR-220 deferred and shared records classify

@@ -432,6 +432,14 @@ parents' FR-1051 classes: `certificate/closure/vocabulary.rs`,
 `contract_check/vocabulary.rs` and `model_check/replay/vocabulary.rs` are
 checker code (`certificate/**`, `contract_check/**`, `model_check/replay/**`).
 
+**Arena and product evidence below the engines (QSL-4419).** `ArenaNames`,
+`RoleStep` and `FindingValue` of a protocol arena, and `ProductEvidence` with
+`HyperProductMember` of a hyper product certificate, are base data. The arena
+builder, `ArenaNames::from_parts` and the product checks stay above. The new
+`protocol_analysis/arena/vocabulary.rs` falls under `protocol_analysis/**`
+(out of scope) and `certificate/product/vocabulary.rs` is checker code
+(`certificate/**`).
+
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at
 extraction (criterion 3); until then no visibility changes and no `widened`

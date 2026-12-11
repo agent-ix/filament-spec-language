@@ -23,11 +23,13 @@ use fsl_foundation::budget::OutputAdmissionFailure;
 use ix_trace_rs::implements;
 
 mod relation;
+mod vocabulary;
 pub use crate::model_check::outcome::{
     HyperExecutionEdges, HyperSubjectClosure, HyperTransitionEdge, HyperTransitionTuple,
     ProductClosure, ProductClosureCertificate, ProductStateKey,
 };
 pub use relation::HyperTupleStop;
+pub use vocabulary::{HyperProductMember, ProductEvidence};
 
 use super::closure::{CertificateRejection, TemporalCertificateCheck};
 use super::scc::{check_partition, CertificateState, ProductGraph};
@@ -1081,29 +1083,6 @@ impl TransitionSystem for Product<'_, '_> {
             Self::Projected(product) => product.successors(state),
         }
     }
-}
-
-/// One retained product member, its canonical key, property summary and findings.
-pub type HyperProductMember = (ProductStateKey, Property, Vec<HyperFinding>);
-
-/// The retained graph and checked inputs from which the engine writes evidence.
-pub struct ProductEvidence<'a, 's> {
-    /// The hyper clause whose product was explored.
-    pub clause: &'a CheckedHyperClause,
-    /// One admitted model system for each trace variable.
-    pub systems: &'a [&'a ModelSystem<'s>],
-    /// The object parameter binding of this product.
-    pub instance: &'a [ParameterBinding],
-    /// Product states and findings, in canonical discovery order.
-    pub members: &'a [HyperProductMember],
-    /// Retained edges by source and target discovery index.
-    pub edges: &'a [(usize, usize, HyperTransition)],
-    /// The product's already translated property automaton.
-    pub automaton: &'a PropertyAutomaton,
-    /// The applied copy group, if any.
-    pub reduction: Option<CopyGroup>,
-    /// Cancellation of certificate production.
-    pub cancel: &'a Cancel,
 }
 
 #[implements("FR-163-AC-1", "FR-163-AC-2")]
