@@ -3,7 +3,7 @@
 
 use ix_trace_rs::trace;
 
-use filament_contract_model::CheckedNodePathSegment;
+use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 
 use super::*;
 use crate::shared_wire::node_id_text::{node_text, read_node_text, NodeTextError};
