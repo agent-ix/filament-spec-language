@@ -449,7 +449,10 @@ fn a_clause_routed_off_en1_or_absent_from_the_package_is_not_run() {
 
 /// EN-6 advertises bounded temporal satisfaction, so its supported route
 /// passes the manifest-pair check. It still cannot run the EN-1 authored
-/// clause adapter, and the item is settled unsupported without a producer.
+/// clause adapter, so the item is settled `unsupported` by a disposition. The
+/// record names EN-6, the engine negotiation chose and that refused; no result
+/// entry or producer exists (FR-621 "The record's `backend` member", FR-281
+/// "Engine refusals").
 #[test]
 fn a_non_en1_backend_advertising_the_temporal_pair_never_runs_the_clause_adapter() {
     let world = World::new(
@@ -477,5 +480,5 @@ fn a_non_en1_backend_advertising_the_temporal_pair_never_runs_the_clause_adapter
             "unsupported-requested-capability"
         ))
     );
-    assert!(record.backend().is_none());
+    assert_eq!(record.backend().map(BackendId::as_str), Some("en-6"));
 }
