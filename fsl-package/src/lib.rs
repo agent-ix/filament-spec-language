@@ -280,7 +280,7 @@ pub use filament_contract_model::{
     CheckedUseLocationSlot, ValueForm,
 };
 #[cfg(feature = "std")]
-pub use fsl_package_base::internal::native_row::{NativeRowError, NativeRowErrorCode};
+pub use fsl_package_base::{NativeRowError, NativeRowErrorCode};
 pub use obligation_identity::{
     ModelIdentity, ObligationIdentity, ObligationIdentityCodecError, ObligationIdentityError,
 };
@@ -366,7 +366,7 @@ pub mod test_support {
         budget: &mut filament_contract_model::NativeJoinBudget,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<filament_contract_model::SelectedSourceCollectionRow, crate::NativeRowError> {
-        crate::read::selected_rows::selected_source_collection_row_to_ir(row, budget, locus)
+        fsl_package_base::selected_source_collection_row_to_ir(row, budget, locus)
     }
 
     /// One explicit observer supplied for one emission. Production entrypoints

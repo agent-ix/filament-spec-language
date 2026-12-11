@@ -186,7 +186,7 @@ fn enum_and_collection_conversions_preserve_owner_values_and_one_shared_allowanc
         .enumerate()
         .fold(NativeJoinCharge::default(), |mut total, (index, row)| {
             let need = boundaries(|budget| {
-                crate::emit::selected_rows::selected_source_collection_row_to_ir(
+                fsl_package_base::selected_source_collection_row_to_ir(
                     row,
                     budget,
                     collection_locus(index),
@@ -210,7 +210,7 @@ fn enum_and_collection_conversions_preserve_owner_values_and_one_shared_allowanc
         .iter()
         .enumerate()
         .map(|(index, row)| {
-            crate::emit::selected_rows::selected_source_collection_row_to_ir(
+            fsl_package_base::selected_source_collection_row_to_ir(
                 row,
                 &mut shared,
                 collection_locus(index),
@@ -325,7 +325,7 @@ fn adapters_preserve_an_earlier_owner_denial_and_maps_never_lose_their_keys() {
         .find(|(_, row)| row.key_node.is_none())
         .expect("same emission retains a representable collection");
     let mut conversion_budget = ample();
-    let converted = crate::emit::selected_rows::selected_source_collection_row_to_ir(
+    let converted = fsl_package_base::selected_source_collection_row_to_ir(
         supported,
         &mut conversion_budget,
         collection_locus(supported_index),
@@ -353,14 +353,14 @@ fn adapters_preserve_an_earlier_owner_denial_and_maps_never_lose_their_keys() {
         .find(|(_, row)| row.key_node.is_some())
         .expect("same emission retains map");
     let need = boundaries(|budget| {
-        crate::emit::selected_rows::selected_source_collection_row_to_ir(
+        fsl_package_base::selected_source_collection_row_to_ir(
             map_row,
             budget,
             collection_locus(map_index),
         )
     });
     let mut shared = NativeJoinBudget::new(need.work + 10_000_000, need.storage + 10_000_000);
-    let converted = crate::emit::selected_rows::selected_source_collection_row_to_ir(
+    let converted = fsl_package_base::selected_source_collection_row_to_ir(
         map_row,
         &mut shared,
         collection_locus(map_index),
@@ -393,7 +393,7 @@ fn adapters_preserve_an_earlier_owner_denial_and_maps_never_lose_their_keys() {
     missing_key.key_node = None;
     let mut wrong_key = converted.clone();
     wrong_key.key_node = Some(converted.element_node.clone());
-    let mut misplaced_key = crate::emit::selected_rows::selected_source_collection_row_to_ir(
+    let mut misplaced_key = fsl_package_base::selected_source_collection_row_to_ir(
         supported,
         &mut ample(),
         collection_locus(supported_index),
@@ -1016,13 +1016,11 @@ fn map_key_copy_is_precharged_before_its_record_value_without_partial_materializ
     let _ = allocation_counter::measure(|| {});
     let mut result = None;
     let observed = allocation_counter::measure(|| {
-        result = Some(
-            crate::emit::selected_rows::selected_source_collection_row_to_ir(
-                row,
-                &mut budget,
-                locus,
-            ),
-        );
+        result = Some(fsl_package_base::selected_source_collection_row_to_ir(
+            row,
+            &mut budget,
+            locus,
+        ));
     });
     let refused = result
         .expect("the adapter ran")
