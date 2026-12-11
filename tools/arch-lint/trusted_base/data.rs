@@ -219,6 +219,7 @@ const CLASSES: Classes = Classes {
         "shared_wire/rational.rs",
         "shared_wire/state.rs",
         "shared_wire/transition.rs",
+        "shared_wire/witness_record.rs",
         "solver_status.rs",
         "source_inventory.rs",
         "statistical.rs",
