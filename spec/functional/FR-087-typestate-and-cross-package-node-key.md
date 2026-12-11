@@ -172,7 +172,8 @@ during implementation.**
 
 ## Outputs
 
-- A top-level `library` module (`fsl-semantics/src/library/`, declared in `src/lib.rs`) at
+- A top-level `library` module (`fsl-semantics-library/src/library/`, declared in that crate's
+  `src/lib.rs`) at
   the layer-3 position ADR-011 §6.1 assigns it (after `model`, before the
   `check` core in the intra-layer-3 order). This module is the relocation
   target ADR-011's module table (`:744`) names for `value::library`

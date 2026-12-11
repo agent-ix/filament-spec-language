@@ -21,10 +21,11 @@ use fsl_eval::simulation::protocol::StepKind;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
 use fsl_replay::protocol_analysis::{
-    node_text, AnalysisOutcome, AssessedRoot, BoundsDraft, InconclusiveCause, Observed, Play,
+    AnalysisOutcome, AssessedRoot, BoundsDraft, InconclusiveCause, Observed, Play,
     ProjectionBoundsDraft, RealizabilityCounterexample, RealizabilityDisagreement,
     RealizabilityWitness, RunBudget, RunLimit, StrategyAction, UnsupportedSlug,
 };
+use fsl_replay::shared_wire::node_id_text::node_text;
 use fsl_replay::spine::{read_native_run_result, NativeRunResult, ProtocolAnalysisKind};
 use fsl_replay::{
     Certification, DecidingElement, Execution, IncompleteCause, InconclusiveCause as Fr331Cause,

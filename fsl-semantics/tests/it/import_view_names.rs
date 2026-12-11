@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-254 steps 3-5 (FR-087-AC-4, ADR-013 O-04/R-06): a signature scan of
-//! every file under `src/library/`, the module that builds `ImportView`.
+//! every file under `fsl-semantics-library/src/library/`, the module that builds
+//! `ImportView`.
 //!
 //! It fails on:
 //!
@@ -65,7 +66,7 @@ const MAP_TYPES: [&str; 7] = [
 ];
 
 fn library_files() -> Vec<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/library");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fsl-semantics-library/src/library");
     let mut files = Vec::new();
     let mut pending = vec![root];
     while let Some(dir) = pending.pop() {
@@ -789,7 +790,7 @@ fn library_never_resolves_a_name_to_a_node_id() {
     let files = library_files();
     assert!(
         files.iter().any(|file| file.ends_with("library/mod.rs")),
-        "the scan must reach src/library/mod.rs, which defines ImportView"
+        "the scan must reach fsl-semantics-library/src/library/mod.rs, which defines ImportView"
     );
     let parsed: Vec<syn::File> = files
         .iter()
