@@ -30,19 +30,8 @@ pub fn protocol_certificate_request<'a>(
         _ => None,
     };
     let item = check_item(&item, claim.or(source_claim.as_ref()))?.into_owned();
-    let package_provision = if let Some(package) = subject.model.simulation.source_package() {
-        let limits = subject.model.simulation.emit;
-        let request = EmitRequest::new(limits).selections(temporal_clock_selections);
-        let emission = fsl_package::emit(package, &request.analysis());
-        let closure = if matches!(&emission, AnalysisEmission::Complete(_)) {
-            fsl_package::provide_closure(package, limits).ok()?
-        } else {
-            ClosureProvision::default()
-        };
-        Some(PackageProvision::new(emission, closure))
-    } else {
-        None
-    };
+    let package_provision =
+        package_provision_for_subject(&subject.model, temporal_clock_selections);
     Some(fsl_replay::ProtocolCertificateRequest {
         subject: fsl_replay::ProtocolCheckSubject {
             model: crate::engine_kernel::subject::checked_model_subject(&subject.model)?,
@@ -59,6 +48,25 @@ pub fn protocol_certificate_request<'a>(
         max_messages,
         max_live_instances,
     })
+}
+
+/// Build the source-route package bytes and dependency closure for a checker
+/// request. Package-route subjects need no producer emission.
+#[implements("FR-1051-AC-4")]
+pub fn package_provision_for_subject(
+    subject: &ModelSubject<'_>,
+    temporal_clock_selections: &[TemporalClockSelection],
+) -> Option<PackageProvision> {
+    let package = subject.simulation.source_package()?;
+    let limits = subject.simulation.emit;
+    let request = EmitRequest::new(limits).selections(temporal_clock_selections);
+    let emission = fsl_package::emit(package, &request.analysis());
+    let closure = if matches!(&emission, AnalysisEmission::Complete(_)) {
+        fsl_package::provide_closure(package, limits).ok()?
+    } else {
+        ClosureProvision::default()
+    };
+    Some(PackageProvision::new(emission, closure))
 }
 
 /// Resolve a source clause to the occurrence that names it in its package.
