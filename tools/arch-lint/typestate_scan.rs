@@ -613,7 +613,7 @@ pub struct StageConstructor {
 /// `PackageDeclarations::check`. Its receiver is the S3 input, which
 /// `checked_input` treats as a pre-check representation (FR-270).
 pub const S3_CONSTRUCTOR: StageConstructor = StageConstructor {
-    file: "fsl-semantics/src/check/mod.rs",
+    file: "fsl-semantics-check/src/check/mod.rs",
     receiver: "PackageDeclarations",
     name: "check",
 };
@@ -633,11 +633,13 @@ pub const S3_ENTRY_NAMES: [&str; 6] = [
 ];
 
 /// The layer crates ADR-011 §6.1 places the canonical stage types in:
-/// layer 3 `fsl-semantics` and its `fsl-semantics-library` member, layer 4
+/// layer 3 `fsl-semantics` and its `fsl-semantics-library` and
+/// `fsl-semantics-check` members, layer 4
 /// `fsl-package`, layer 5 `fsl-eval` and layer 6 `fsl-replay`.
-pub const LAYER_CRATES: [&str; 5] = [
+pub const LAYER_CRATES: [&str; 6] = [
     "fsl-semantics/src",
     "fsl-semantics-library/src",
+    "fsl-semantics-check/src",
     "fsl-package/src",
     "fsl-eval/src",
     "fsl-replay/src",
@@ -647,7 +649,7 @@ pub const LAYER_CRATES: [&str; 5] = [
 /// crate and every workspace library crate. Not scanned: `xtask` and
 /// `tools/arch-lint` (developer tooling) and `fsl-bench` (the benchmark
 /// harness, which builds its fixture keys directly and ships nothing).
-pub const FSL_CRATES: [&str; 12] = [
+pub const FSL_CRATES: [&str; 13] = [
     "src",
     "fsl-foundation/src",
     "fsl-cst/src",
@@ -655,6 +657,7 @@ pub const FSL_CRATES: [&str; 12] = [
     "fsl-forms/src",
     "fsl-semantics/src",
     "fsl-semantics-library/src",
+    "fsl-semantics-check/src",
     "fsl-package/src",
     "fsl-route/src",
     "fsl-eval/src",
@@ -697,7 +700,7 @@ mod tests {
 
     /// ADR-013 T-1's four new stage outputs and the file that owns each.
     const STAGE_TYPES: [(&str, &str); 4] = [
-        ("SourceCheckedGraph", "fsl-semantics/src/check/mod.rs"),
+        ("SourceCheckedGraph", "fsl-semantics-check/src/check/mod.rs"),
         ("CheckedPackage", "fsl-package/src/checked.rs"),
         ("EmittedPackage", "fsl-package/src/checked.rs"),
         ("ImportView", "fsl-semantics-library/src/library/mod.rs"),
@@ -795,7 +798,7 @@ mod tests {
         // S3: the Assembly stage of `check_retaining_protocols`; it builds the
         // one graph that entry point returns and is `pub(in crate::check)`.
         (
-            "fsl-semantics/src/check/retaining/assembly.rs",
+            "fsl-semantics-check/src/check/retaining/assembly.rs",
             None,
             "assemble",
         ),
@@ -803,7 +806,7 @@ mod tests {
         // then delegates to `check_with_protocol_continuation_and_cancel` or
         // `check_with_cancel`; it builds no graph itself.
         (
-            "fsl-semantics/src/check/temporal_source.rs",
+            "fsl-semantics-check/src/check/temporal_source.rs",
             Some(S3_CONSTRUCTOR.receiver),
             "check_with_source_use_budget",
         ),
@@ -1068,7 +1071,7 @@ mod tests {
                 );
             }
         }
-        let outside_check = |file: &str| !file.starts_with("fsl-semantics/src/check/");
+        let outside_check = |file: &str| !file.starts_with("fsl-semantics-check/src/check/");
         for item in items
             .structs
             .iter()

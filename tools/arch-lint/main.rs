@@ -962,6 +962,7 @@ mod tests {
             "fsl-forms/src",
             "fsl-semantics/src",
             "fsl-semantics-library/src",
+            "fsl-semantics-check/src",
             "fsl-package/src",
             "fsl-route/src",
             "fsl-eval/src",

@@ -383,12 +383,12 @@ mod tests {
     fn real_adr010_sites_are_refused_as_allow_list_entries() {
         let sites = [
             // A real named-`const NAME: &str` site
-            // (`identity == NARROW`, `fsl-semantics/src/check/claims.rs`),
+            // (`identity == NARROW`, `fsl-semantics-check/src/check/claims.rs`),
             // not a string literal -- the const-resolving detector is what
             // finds this occurrence.
             (
-                "fsl-semantics/src",
-                "fsl-semantics/src/check/claims.rs",
+                "fsl-semantics-check/src",
+                "fsl-semantics-check/src/check/claims.rs",
                 "operation_role",
             ),
         ];

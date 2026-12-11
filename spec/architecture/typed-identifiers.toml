@@ -8,5 +8,5 @@ excluded = [
   "fsl-eval/src/temporal/evidence/request.rs::struct::EvidenceRef::population (field) | caller supplied report text echoed byte for byte by the evidence encoder",
   "fsl-eval/src/value/expression/causes.rs::struct::OnlyNotOneCause::population (field) | diagnostic text preserving authored population spelling",
   "fsl-qualification/src/matrix.rs::struct::MonitorInput::population (field) | qualification fixture source text, not a public FSL boundary",
-  "fsl-semantics/src/check/refinement.rs::enum::RefinementCause::variant::PopulationBound::population (field) | diagnostic text reproducing the source row spelling",
+  "fsl-semantics-check/src/check/refinement.rs::enum::RefinementCause::variant::PopulationBound::population (field) | diagnostic text reproducing the source row spelling",
 ]
