@@ -19,7 +19,7 @@ pub(crate) use fsl_package_read::internal::read::{
     emitted_hyper_identity, emitted_hyper_wrapper, emitted_state_graph_identity, hyper_wrappers,
     raw_source_ref, read_checked_package_v2_at, source_region, wire_graph, wire_graph_with, V2Read,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) use fsl_package_read::internal::read::{
     read_checked_package_v2, read_v2, reset_wire_graph_build_count, strict_read_count,
     wire_graph_build_count, Read,
