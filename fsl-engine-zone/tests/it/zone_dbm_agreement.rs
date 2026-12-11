@@ -10,7 +10,7 @@
 //! Each result is compared with the reference at every point `p / s` with
 //! `s` the dimension and `p` up to `LIMIT` per clock, in both directions.
 
-use fsl_analyze::zone_check::{Bound, Dbm};
+use fsl_engine_zone::zone_check::{Bound, Dbm};
 use ix_trace_rs::trace;
 use num_bigint::BigInt;
 

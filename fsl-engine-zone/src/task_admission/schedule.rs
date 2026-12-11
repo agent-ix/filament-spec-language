@@ -12,7 +12,7 @@ use fsl_replay::{
 
 /// Validate declarations before storing the native task-set members.
 #[implements("FR-246-AC-2")]
-pub(crate) fn task_set(name: QualifiedName, tasks: Vec<ClosedFormTask>) -> Result<TaskSet, TaskSetRefusal> {
+pub fn task_set(name: QualifiedName, tasks: Vec<ClosedFormTask>) -> Result<TaskSet, TaskSetRefusal> {
     if tasks.is_empty() {
         return Err(TaskSetRefusal::Empty { task_set: name });
     }
@@ -69,7 +69,7 @@ pub(crate) fn task_set(name: QualifiedName, tasks: Vec<ClosedFormTask>) -> Resul
 
 /// Validate policy premises before storing the native subject members.
 #[implements("FR-246-AC-2")]
-pub(crate) fn subject(
+pub fn subject(
     task_set: TaskSet,
     claim: ClosedFormScheduleClaim,
 ) -> Result<ScheduleSubject, TaskSetRefusal> {
@@ -139,7 +139,7 @@ pub(crate) fn subject(
 
 /// The declared arrival interval, without checker-side interpretation.
 #[implements("FR-247-AC-1")]
-pub(crate) fn interval(arrival: &Arrival) -> &Rational {
+pub fn interval(arrival: &Arrival) -> &Rational {
     match arrival {
         Arrival::Periodic { period } => period,
         Arrival::Sporadic { min_interarrival } => min_interarrival,
@@ -209,7 +209,7 @@ pub(crate) fn bound<'a>(subject: &'a ScheduleSubject, task: &'a ClosedFormTask) 
 
 /// The analysis named by the stored native claim.
 #[implements("FR-248-AC-1", "FR-248-AC-3")]
-pub(crate) fn analysis(subject: &ScheduleSubject) -> ClosedFormAnalysis {
+pub fn analysis(subject: &ScheduleSubject) -> ClosedFormAnalysis {
     match subject.claim() {
         ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf) => ClosedFormAnalysis::EdfQpa,
         ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Amc) => ClosedFormAnalysis::AmcRtb,
