@@ -91,3 +91,6 @@ impl From<ExpansionStop> for ModelCheckSettlementError {
         Self::NativeConstruction(stop)
     }
 }
+
+#[cfg(test)]
+mod terminal_record_tests;

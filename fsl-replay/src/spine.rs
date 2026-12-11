@@ -4668,3 +4668,6 @@ mod deep_type_tests {
             .expect("the spelling does not overflow the stack");
     }
 }
+
+#[cfg(test)]
+mod located_reason_tests;

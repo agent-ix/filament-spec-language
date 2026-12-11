@@ -52,12 +52,8 @@ mod cross_check;
 pub(crate) mod cross_check_vocabulary;
 pub(crate) mod hybrid_record;
 pub(crate) mod hybrid_trace;
-#[cfg(test)]
-mod hyper_retention_tests;
 pub(crate) use basis_wire::serialize_bounded_solver;
 pub(crate) mod graph_replay_values;
-#[cfg(test)]
-mod graph_retention_tests;
 mod plugin;
 pub(crate) mod plugin_read;
 mod plugin_refusal;
@@ -1915,7 +1911,7 @@ impl TerminalValue {
 
     /// Bytes this value adds to an encoded record beyond its fixed size.
     #[implements("FR-069-AC-4")]
-    fn measured_bytes(&self) -> usize {
+    pub(crate) fn measured_bytes(&self) -> usize {
         match self {
             Self::Shared(original) => original.measured_bytes(),
             Self::ProofView(view) => view.original_value().measured_bytes(),
@@ -1951,7 +1947,7 @@ pub struct TerminalRecord<D = crate::RecordedDiagnosticStream> {
     value: TerminalValue,
     /// What the SMT backend reported of its independent cross-check: a run
     /// on a `proved` record alone, or the warning that none ran (FR-290).
-    cross_check: Option<CrossCheckRun>,
+    pub(crate) cross_check: Option<CrossCheckRun>,
     /// Non-semantic warnings retained from the model-check settlement.
     warnings: warning_retention::TerminalWarnings,
     /// Completion and original typed causes from only the pair producer.
@@ -1972,10 +1968,10 @@ pub struct TerminalRecord<D = crate::RecordedDiagnosticStream> {
     exact_counterpart_document: Option<Box<[u8]>>,
     /// The `detail` of `diagnostic`, keyed by FR-272 payload names, present
     /// exactly when a disposition settled the record (FR-281, FR-286).
-    disposition_detail: Option<serde_json::Map<String, serde_json::Value>>,
+    pub(crate) disposition_detail: Option<serde_json::Map<String, serde_json::Value>>,
     /// Whether a request disposition settled the record before any backend
     /// produced a result (FR-621 `settled_by: "disposition"`).
-    disposed: bool,
+    pub(crate) disposed: bool,
     /// The `detail` of `diagnostic` for a record an engine settled, naming
     /// what the refusal concerns (a replayed trace step's position).
     diagnostic_detail: Option<serde_json::Map<String, serde_json::Value>>,
@@ -3782,7 +3778,7 @@ pub struct BackendProviderSource {
 /// understate an oversized item list past the bound (B3).
 #[implements("FR-069-AC-4", "FR-226-AC-6")]
 #[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-80")]
-fn measured_encoded_bytes(
+pub(crate) fn measured_encoded_bytes(
     source: &BackendProviderSource,
     limits: ReplayLimits,
 ) -> Result<u128, ProofResultRefusal> {
@@ -4051,10 +4047,15 @@ pub enum EnvelopeSourceRefusal {
 
 #[cfg(test)]
 #[path = "proof_result/tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
-mod plugin_tests;
+pub(crate) mod diagnostic_transport_tests;
 
+// Fixtures the tests above this module's rank share with the tests here.
 #[cfg(test)]
-mod diagnostic_transport_tests;
+pub(crate) use read_proof_cap::tests as read_proof_cap_fixtures;
+#[cfg(test)]
+pub(crate) use retention::tests as retention_fixtures;
+#[cfg(test)]
+pub(crate) use warning_retention::tests as warning_retention_fixtures;
