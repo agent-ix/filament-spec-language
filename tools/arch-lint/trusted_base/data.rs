@@ -54,8 +54,6 @@ const CLASSES: Classes = Classes {
             "refinement_query.rs",
             "RefinementQueryRequest::check_smt_proof",
         ),
-        ("outcome/counterexample.rs", "replay_task_product_trace"),
-        ("outcome/counterexample.rs", "TaskProductTraceReplayRefusal"),
         ("timed.rs", "clock_constraints"),
         ("timed.rs", "clock_constraints_with_budget"),
         ("timed.rs", "follow_carries"),

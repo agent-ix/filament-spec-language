@@ -57,9 +57,9 @@ pub(super) fn task_rational(value: &filament_exact::Rational) -> serde_json::Val
     })
 }
 
-impl From<&crate::TaskTransitionIdentity> for TaskTransitionWire {
-    fn from(identity: &crate::TaskTransitionIdentity) -> Self {
-        use crate::TaskTransitionAction as Action;
+impl From<&fsl_foundation::task_transition::TaskTransitionIdentity> for TaskTransitionWire {
+    fn from(identity: &fsl_foundation::task_transition::TaskTransitionIdentity) -> Self {
+        use fsl_foundation::task_transition::TaskTransitionAction as Action;
         let action = match identity.action {
             Action::Activate => TaskActionWire::Activate,
             Action::Release => TaskActionWire::Release,

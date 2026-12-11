@@ -29,10 +29,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 12
+upward = 8
 sideways = 0
 scc_modules = 28
-items_upward = 127
+items_upward = 115
 items_sideways = 0
 
 [[crates]]
@@ -75,6 +75,10 @@ paths = [
     # numbers it holds. The rest of `hybrid_replay` is the certificate rank.
     "hybrid_replay::counterexample", "hybrid_replay::locus", "hybrid_replay::poly",
     "hybrid_replay::real", "hybrid_replay::trace",
+    # The protocol, subject and candidate data of a refinement. The rest of
+    # `refinement` is the certificate rank, except `refinement::step_view` and
+    # `refinement::protocol_witness`.
+    "refinement::vocabulary",
     # The stored data of the operation-contract arm. The rest of
     # `contract_check` is the certificate rank.
     "contract_check::vocabulary",

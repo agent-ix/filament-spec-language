@@ -2,15 +2,16 @@
 //! Independent checked-subject replay of finite probabilistic witnesses.
 
 use super::*;
-pub use crate::exact_probabilistic::ProbabilityWitnessError;
+pub use crate::exact_probabilistic::{
+    ProbabilisticCounterexample, ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness,
+    ProbabilityWitnessError, ProbabilityWitnessPath, ProbabilityWitnessStep,
+};
 pub(crate) use crate::proof_result::claim_forms::ProbabilisticSchedulerChoice;
 use crate::ProductAction;
 use crate::{ExactProbLimits, ModelCheckLimit};
 use filament_exact::Value as SemanticValue;
-use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
-    same_values, PredicateReading, ScheduledIdentity, TimedSubjectRefusal, TimedSystem,
-    TransitionId,
+    same_values, PredicateReading, TimedSubjectRefusal, TimedSystem, TransitionId,
 };
 use ix_trace_rs::implements;
 
@@ -21,35 +22,6 @@ mod subsystem;
 mod undefined;
 mod undefined_timed;
 pub(in crate::probability_certificate) use undefined::replay_undefined_owned;
-pub use undefined::ProbabilityUndefinedWitness;
-
-/// A semantic operation, draw and resulting state in a finite witness.
-#[derive(Clone, Debug)]
-pub struct ProbabilityWitnessStep {
-    /// The complete FR-202 choice, including digital delay and idle-tail
-    /// actions. Identity choices carry the semantic operation below.
-    pub choice: ProductAction,
-    /// The scheduled operation, receiver and non-random arguments, when this
-    /// step is an identity choice.
-    pub action: Option<ScheduledIdentity>,
-    /// The actual resolved transition, including its random arguments, when
-    /// this step is an identity choice.
-    pub transition: Option<ModelTransition>,
-    /// The random argument vector in declaration order, when this step is an
-    /// identity choice.
-    pub draw: Option<Vec<SemanticValue>>,
-    /// The actual post-state.
-    pub post: ModelSimState,
-    /// The complete canonical post-product key.
-    pub post_key: ProbabilityProductKey,
-    /// The complete post-state key selected by the scheduler after a draw
-    /// with multiple successors. The checker uses this key to validate the
-    /// selected resolution independently of the model-state payload.
-    pub resolved: Option<ProbabilityProductKey>,
-    /// Exact time elapsed in the subject's declared time unit. Delay actions
-    /// carry their positive duration; non-delay actions carry zero.
-    pub elapsed: Rational,
-}
 
 fn same_draw(left: &Option<Vec<SemanticValue>>, right: &Option<Vec<SemanticValue>>) -> bool {
     match (left, right) {
@@ -59,18 +31,6 @@ fn same_draw(left: &Option<Vec<SemanticValue>>, right: &Option<Vec<SemanticValue
     }
 }
 
-/// One finite path from the witness's initial state.
-#[derive(Clone, Debug)]
-pub struct ProbabilityWitnessPath {
-    /// The semantic steps in execution order.
-    pub steps: Vec<ProbabilityWitnessStep>,
-}
-
-/// A bounded, canonical subsystem certificate carried as unchecked evidence.
-#[derive(Clone, Debug)]
-pub struct ProbabilitySubsystemCertificate {
-    bytes: Box<[u8]>,
-}
 impl ProbabilitySubsystemCertificate {
     /// Admit canonical mean, long-run or counterexample-role value-bound
     /// evidence without accepting its claim.
@@ -83,9 +43,7 @@ impl ProbabilitySubsystemCertificate {
         cancel: &Cancel,
     ) -> Result<Self, ProbabilityDocumentError> {
         super::document::refutation::admit_subsystem(bytes, limits, cancel)?;
-        Ok(Self {
-            bytes: bytes.into(),
-        })
+        Ok(Self::from_canonical_bytes(bytes.into()))
     }
     /// Encode an unweighted long-run certificate without accepting it.
     ///
@@ -96,10 +54,9 @@ impl ProbabilitySubsystemCertificate {
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
     ) -> Result<Self, ProbabilityDocumentError> {
-        Ok(Self {
-            bytes: write_long_run_probability_certificate(document, limits, cancel)?
-                .into_boxed_slice(),
-        })
+        Ok(Self::from_canonical_bytes(
+            write_long_run_probability_certificate(document, limits, cancel)?.into_boxed_slice(),
+        ))
     }
     /// Encode reset-position long-run evidence without accepting its claim.
     #[implements("FR-920-AC-7")]
@@ -108,10 +65,10 @@ impl ProbabilitySubsystemCertificate {
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
     ) -> Result<Self, ProbabilityDocumentError> {
-        Ok(Self {
-            bytes: write_reset_long_run_probability_certificate(document, limits, cancel)?
+        Ok(Self::from_canonical_bytes(
+            write_reset_long_run_probability_certificate(document, limits, cancel)?
                 .into_boxed_slice(),
-        })
+        ))
     }
     /// Encode a weighted long-run certificate without accepting it.
     ///
@@ -122,10 +79,10 @@ impl ProbabilitySubsystemCertificate {
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
     ) -> Result<Self, ProbabilityDocumentError> {
-        Ok(Self {
-            bytes: write_weighted_long_run_probability_certificate(document, limits, cancel)?
+        Ok(Self::from_canonical_bytes(
+            write_weighted_long_run_probability_certificate(document, limits, cancel)?
                 .into_boxed_slice(),
-        })
+        ))
     }
     /// Assemble a `lower` or `upper` certificate for an unwindowed
     /// `eventually`, `until`, `always` or expected-reward claim from the base
@@ -148,12 +105,10 @@ impl ProbabilitySubsystemCertificate {
         cancel: &Cancel,
         work: Option<&filament_exact::WorkScope>,
     ) -> Result<Self, ProbabilityDocumentError> {
-        Ok(Self {
-            bytes: super::document::refutation::write(
-                base, kind, values, ranking, limits, cancel, work,
-            )?
-            .into_boxed_slice(),
-        })
+        Ok(Self::from_canonical_bytes(
+            super::document::refutation::write(base, kind, values, ranking, limits, cancel, work)?
+                .into_boxed_slice(),
+        ))
     }
     /// Encode a typed finite-horizon measure certificate without accepting it.
     ///
@@ -164,14 +119,9 @@ impl ProbabilitySubsystemCertificate {
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
     ) -> Result<Self, ProbabilityDocumentError> {
-        Ok(Self {
-            bytes: write_measure_probability_certificate(document, limits, cancel)?
-                .into_boxed_slice(),
-        })
-    }
-    /// Canonical certificate bytes, independently checked again by native replay.
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.bytes
+        Ok(Self::from_canonical_bytes(
+            write_measure_probability_certificate(document, limits, cancel)?.into_boxed_slice(),
+        ))
     }
 }
 
@@ -186,28 +136,6 @@ pub(crate) fn deterministic_scheduler_rows(
             ProbabilisticSchedulerChoice::Randomized(_) => Err(ProbabilityWitnessError::Refused),
         })
         .collect()
-}
-
-/// Typed path-set evidence for one exact checked claim and binding.
-#[derive(Clone, Debug)]
-pub struct ProbabilisticCounterexample {
-    /// The checked claim occurrence, including its owning package identity.
-    pub item: ObligationIdentity,
-    /// The claim's object binding, absent for an unbound claim.
-    pub binding: Option<ObjectReference>,
-    /// The `on each` instance the evidence refutes, absent for any other claim.
-    pub instance: Option<ObjectReference>,
-    /// Actual initial state content.
-    pub initial: ModelSimState,
-    /// Complete initial product key.
-    pub initial_key: ProbabilityProductKey,
-    /// Ordered deterministic or randomized scheduler entries in full-key order.
-    pub scheduler: Vec<(ProbabilityProductKey, ProbabilisticSchedulerChoice)>,
-    /// Prefix-free finite paths.
-    pub paths: Vec<ProbabilityWitnessPath>,
-    /// A mean, long-run, expected-reward or event-avoidance subsystem
-    /// certificate; mutually exclusive with paths.
-    pub subsystem: Option<Box<ProbabilitySubsystemCertificate>>,
 }
 
 impl ReproducedProbabilityWitness {

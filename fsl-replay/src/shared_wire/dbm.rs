@@ -18,8 +18,8 @@ pub struct DbmBound(pub Option<(Integer, bool)>);
 impl DbmBound {
     pub(crate) fn value_with(
         bound: Option<(&Integer, bool)>,
-        resources: &mut crate::ReferenceScope<'_, '_, '_, '_>,
-    ) -> Result<Value, crate::ReferenceCodecError> {
+        resources: &mut crate::reference_codec::ReferenceScope<'_, '_, '_, '_>,
+    ) -> Result<Value, crate::reference_codec::ReferenceCodecError> {
         resources.resource_work(1)?;
         let Some((bound, strict)) = bound else {
             return Ok(Value::String(resources.resource_text(INFINITY)?));
@@ -31,9 +31,9 @@ impl DbmBound {
         Ok(Value::Object(map))
     }
 
-    pub(crate) fn read_with<E: From<crate::ReferenceCodecError>>(
+    pub(crate) fn read_with<E: From<crate::reference_codec::ReferenceCodecError>>(
         value: &Value,
-        resources: &mut crate::ReferenceScope<'_, '_, '_, '_>,
+        resources: &mut crate::reference_codec::ReferenceScope<'_, '_, '_, '_>,
         shape: impl Fn(WireDefect) -> E,
     ) -> Result<Self, E> {
         resources.resource_work(1)?;
