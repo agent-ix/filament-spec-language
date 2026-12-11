@@ -34,6 +34,7 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::NotSimulated;
 use ix_trace_rs::implements;
 
+use crate::limits::model_check_limits::ModelCheckLimits;
 use crate::model_check::identity::{ClauseIdentity, ClauseRootRefusal};
 
 /// What an EN-1 run decides (FR-126 Inputs) and a certificate request
@@ -367,7 +368,7 @@ impl ModelCheckItem<'_> {
             temporal_clock_selections,
             cancel,
             subject_kind,
-            &super::limits::ModelCheckLimits {
+            &ModelCheckLimits {
                 max_automaton_states,
                 ..Default::default()
             },
@@ -383,7 +384,7 @@ impl ModelCheckItem<'_> {
         temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
         cancel: &Cancel,
         subject_kind: SubjectKind,
-        limits: &super::limits::ModelCheckLimits,
+        limits: &ModelCheckLimits,
     ) -> Result<Vec<Instance>, ItemRefusal> {
         self.build_instances(
             subject,
