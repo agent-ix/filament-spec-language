@@ -3,7 +3,7 @@
 
 use super::{
     Accumulator, Amount, MeasurePhase, MonitorState, ProbabilisticKeyBudget,
-    ProbabilisticRestoreBudget, ProbabilisticRestoreBudgetError, ProbabilisticRestoreError,
+    ProbabilisticRestoreBudget, ProbabilisticRestoreError,
 };
 use filament_canonical::{Encode, Error, NodeRef, Sink, Writer};
 use filament_exact::{Integer, NodeKey, ObjectReference, UnitId};
@@ -243,7 +243,7 @@ impl super::MeasurePlan<'_> {
         &self,
         control: NodeRef<'_>,
         accumulator: NodeRef<'_>,
-        budget: &mut dyn ProbabilisticRestoreBudget,
+        budget: &mut impl ProbabilisticRestoreBudget,
     ) -> Result<(MonitorState, Accumulator), ProbabilisticRestoreError> {
         use filament_canonical::Node;
         use filament_exact::{
@@ -278,7 +278,7 @@ impl super::MeasurePlan<'_> {
         }
         fn rational(
             node: NodeRef<'_>,
-            budget: &mut dyn ProbabilisticRestoreBudget,
+            budget: &mut impl ProbabilisticRestoreBudget,
         ) -> Result<Rational, Stop> {
             let [n, d] = parts::<2>(node)?;
             let mut read = |node| -> Result<Integer, Stop> {

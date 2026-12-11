@@ -255,6 +255,6 @@ pub fn declaration_bytes<E: PolicyBudgetFailure>(
     if let Some(error) = budget.stopped.borrow_mut().take() {
         return Err(error);
     }
-    result?;
+    result.map_err(E::encoding)?;
     Ok(output.bytes)
 }
