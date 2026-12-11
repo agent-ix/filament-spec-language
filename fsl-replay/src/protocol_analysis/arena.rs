@@ -73,6 +73,7 @@ impl From<OutputAdmissionFailure> for ArenaError {
 /// The names of one protocol clause, from its controls and channels
 /// by declared name, its roles, `finish` member and clause node, and
 /// the premises that give each channel its ends.
+#[implements("FR-571-AC-4")]
 pub(crate) fn arena_names_from_parts(
     named_controls: Vec<(String, CheckedNodeId)>,
     named_channels: Vec<(String, CheckedNodeId)>,
@@ -112,6 +113,7 @@ pub(crate) fn arena_names_from_parts(
 /// The control `fsl-eval` names by the path `path`: `fsl-eval` exposes
 /// a step's control only as this string.
 #[ix_trace_rs::string_edge]
+#[implements("FR-571-AC-4")]
 pub(crate) fn node<'a>(names: &'a ArenaNames, path: &str) -> Result<&'a CheckedNodeId, ArenaError> {
     let name = path.rsplit('/').next().unwrap_or(path);
     names
@@ -124,6 +126,7 @@ pub(crate) fn node<'a>(names: &'a ArenaNames, path: &str) -> Result<&'a CheckedN
 /// The channel `fsl-eval` names `qualified`: `fsl-eval` exposes a
 /// step's channel only as this string.
 #[ix_trace_rs::string_edge]
+#[implements("FR-571-AC-4")]
 pub(crate) fn channel_node<'a>(
     names: &'a ArenaNames,
     qualified: &str,
@@ -138,6 +141,7 @@ pub(crate) fn channel_node<'a>(
 
 /// The (sender, receiver) roles of the channel `fsl-eval` names
 /// `qualified`.
+#[implements("FR-571-AC-4")]
 fn channel(names: &ArenaNames, qualified: &str) -> Result<(usize, usize), ArenaError> {
     names
         .ends
@@ -547,6 +551,7 @@ impl Arena<'_, '_> {
     ///
     /// [`ArenaError`] when the step names no node or its record does not
     /// encode.
+    #[implements("FR-571-AC-4")]
     pub fn classify(
         &self,
         transition: &ProtocolTransition,
