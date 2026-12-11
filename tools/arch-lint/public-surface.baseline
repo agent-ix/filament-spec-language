@@ -34173,11 +34173,11 @@ baseline	fsl-replay	enum	application::NominalDeclarationRefusal
 origin	fsl-replay	enum	application::SelectionRefusal
 baseline	fsl-replay	enum	application::SelectionRefusal
 origin	fsl-replay	enum	axes::ActivationAxis
-baseline	fsl-replay	enum	axes::ActivationAxis
+baseline	fsl-replay	enum	proof_result::axes::ActivationAxis	replaces	fsl-replay	enum	axes::ActivationAxis
 origin	fsl-replay	enum	axes::ExecutionAxis
-baseline	fsl-replay	enum	axes::ExecutionAxis
+baseline	fsl-replay	enum	proof_result::axes::ExecutionAxis	replaces	fsl-replay	enum	axes::ExecutionAxis
 origin	fsl-replay	enum	axes::TruthAxis
-baseline	fsl-replay	enum	axes::TruthAxis
+baseline	fsl-replay	enum	proof_result::axes::TruthAxis	replaces	fsl-replay	enum	axes::TruthAxis
 baseline	fsl-replay	enum	call_site::value_identity::IdentityEncodeError	replaces	fsl-replay	enum	execute::parity_identity::IdentityEncodeError
 origin	fsl-replay	enum	canonical_atom::Malformation
 baseline	fsl-replay	enum	canonical_atom::Malformation
@@ -35079,11 +35079,11 @@ baseline	fsl-replay	enum	witness::value_text::EntryFault
 origin	fsl-replay	enum	written_operation::OperationRestoreRefusal
 baseline	fsl-replay	enum	written_operation::OperationRestoreRefusal
 origin	fsl-replay	field	axes::OutcomeAxes::activation
-baseline	fsl-replay	field	axes::OutcomeAxes::activation
+baseline	fsl-replay	field	proof_result::axes::OutcomeAxes::activation	replaces	fsl-replay	field	axes::OutcomeAxes::activation
 origin	fsl-replay	field	axes::OutcomeAxes::execution
-baseline	fsl-replay	field	axes::OutcomeAxes::execution
+baseline	fsl-replay	field	proof_result::axes::OutcomeAxes::execution	replaces	fsl-replay	field	axes::OutcomeAxes::execution
 origin	fsl-replay	field	axes::OutcomeAxes::truth
-baseline	fsl-replay	field	axes::OutcomeAxes::truth
+baseline	fsl-replay	field	proof_result::axes::OutcomeAxes::truth	replaces	fsl-replay	field	axes::OutcomeAxes::truth
 origin	fsl-replay	field	backends::ExecutionSupply::backends
 baseline	fsl-replay	field	backends::ExecutionSupply::backends
 origin	fsl-replay	field	backends::ExecutionSupply::prepare
@@ -54502,23 +54502,23 @@ baseline	fsl-replay	variant	application::NominalDeclarationRefusal::WrongKind
 origin	fsl-replay	variant	application::SelectionRefusal::WrongAcquisition
 baseline	fsl-replay	variant	application::SelectionRefusal::WrongAcquisition
 origin	fsl-replay	variant	axes::ActivationAxis::Active
-baseline	fsl-replay	variant	axes::ActivationAxis::Active
+baseline	fsl-replay	variant	proof_result::axes::ActivationAxis::Active	replaces	fsl-replay	variant	axes::ActivationAxis::Active
 origin	fsl-replay	variant	axes::ActivationAxis::Inactive
-baseline	fsl-replay	variant	axes::ActivationAxis::Inactive
+baseline	fsl-replay	variant	proof_result::axes::ActivationAxis::Inactive	replaces	fsl-replay	variant	axes::ActivationAxis::Inactive
 origin	fsl-replay	variant	axes::ActivationAxis::Unavailable
-baseline	fsl-replay	variant	axes::ActivationAxis::Unavailable
+baseline	fsl-replay	variant	proof_result::axes::ActivationAxis::Unavailable	replaces	fsl-replay	variant	axes::ActivationAxis::Unavailable
 origin	fsl-replay	variant	axes::ActivationAxis::Unknown
-baseline	fsl-replay	variant	axes::ActivationAxis::Unknown
+baseline	fsl-replay	variant	proof_result::axes::ActivationAxis::Unknown	replaces	fsl-replay	variant	axes::ActivationAxis::Unknown
 origin	fsl-replay	variant	axes::ExecutionAxis::Completed
-baseline	fsl-replay	variant	axes::ExecutionAxis::Completed
+baseline	fsl-replay	variant	proof_result::axes::ExecutionAxis::Completed	replaces	fsl-replay	variant	axes::ExecutionAxis::Completed
 origin	fsl-replay	variant	axes::ExecutionAxis::Failed
-baseline	fsl-replay	variant	axes::ExecutionAxis::Failed
+baseline	fsl-replay	variant	proof_result::axes::ExecutionAxis::Failed	replaces	fsl-replay	variant	axes::ExecutionAxis::Failed
 origin	fsl-replay	variant	axes::TruthAxis::False
-baseline	fsl-replay	variant	axes::TruthAxis::False
+baseline	fsl-replay	variant	proof_result::axes::TruthAxis::False	replaces	fsl-replay	variant	axes::TruthAxis::False
 origin	fsl-replay	variant	axes::TruthAxis::Pending
-baseline	fsl-replay	variant	axes::TruthAxis::Pending
+baseline	fsl-replay	variant	proof_result::axes::TruthAxis::Pending	replaces	fsl-replay	variant	axes::TruthAxis::Pending
 origin	fsl-replay	variant	axes::TruthAxis::True
-baseline	fsl-replay	variant	axes::TruthAxis::True
+baseline	fsl-replay	variant	proof_result::axes::TruthAxis::True	replaces	fsl-replay	variant	axes::TruthAxis::True
 origin	fsl-replay	variant	call_site::CallSiteRefusal::AmbiguousOperation
 baseline	fsl-replay	variant	outcome::call_site_refusal::CallSiteRefusal::AmbiguousOperation	replaces	fsl-replay	variant	call_site::CallSiteRefusal::AmbiguousOperation
 origin	fsl-replay	variant	call_site::CallSiteRefusal::Compile
@@ -73226,4 +73226,4 @@ baseline	fsl-package-base	reexport	NativeJoinLimits::budget	replaces	fsl-package
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_probabilistic_facts	replaces	fsl-eval	method	simulation::model::input::ModelCheckInput::probabilistic_facts
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0xe1843f4354274d84
+# active fingerprint: 0x90b941f903a7a01a
