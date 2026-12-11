@@ -29,7 +29,7 @@ items = "spec/architecture/replay-split-items.toml"
 [ratchet]
 upward = 19
 sideways = 0
-scc_modules = 31
+scc_modules = 30
 items_upward = 135
 items_sideways = 0
 
@@ -101,7 +101,7 @@ rank = 2
 paths = [
     "certificate", "hybrid", "hybrid_replay", "probability_certificate",
     "probability_certificate_wire", "probability_certificate_tests", "smt",
-    "timed::explore", "proof_result::plugin_read",
+    "certificate::timed_explore", "proof_result::plugin_read",
     "refinement", "contract_check", "not_digitisable",
     "execute::recompile", "execute::refusal",
     "model_check::finite_hyper_replay", "model_check::graph_evidence_read",

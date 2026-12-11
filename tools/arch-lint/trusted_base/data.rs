@@ -23,7 +23,7 @@ const CLASSES: Classes = Classes {
         "model_check/replay.rs",
         "model_check/replay/**",
         "model_check/race_replay.rs",
-        "timed/explore.rs",
+        "certificate/timed_explore.rs",
         "model_check/graph_replay.rs",
         "model_check/graph_evidence_read.rs",
         "model_check/graph_hyper.rs",
