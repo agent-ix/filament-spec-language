@@ -38,6 +38,35 @@ pub use wire::{
 pub use crate::proof_result::certificate_rule::Rule;
 use machine::{Machine, Stop};
 
+impl Rule {
+    /// Whether the rule is one of a proof certificate's eleven, the only
+    /// hybrid rules FSpec FR-331 admits in a `certificate-rejected` cause.
+    /// `work-limit` settles `incomplete`, and a `validated-witness` rule is
+    /// recorded on the certificate record, never as a result cause.
+    #[implements("FR-338-AC-13")]
+    pub const fn is_proof_rule(self) -> bool {
+        match self {
+            Self::BoxShape
+            | Self::A
+            | Self::B
+            | Self::C
+            | Self::D
+            | Self::Initial
+            | Self::Picard
+            | Self::Successor
+            | Self::Jump
+            | Self::Coverage
+            | Self::Claim => true,
+            Self::WitnessStart
+            | Self::WitnessPicard
+            | Self::WitnessUnique
+            | Self::WitnessGuard
+            | Self::WitnessViolation
+            | Self::WorkLimit => false,
+        }
+    }
+}
+
 /// The first failing rule and the pointer it failed at, rooted at
 /// `/certificate`.
 #[derive(Clone, Debug, Eq, PartialEq)]
