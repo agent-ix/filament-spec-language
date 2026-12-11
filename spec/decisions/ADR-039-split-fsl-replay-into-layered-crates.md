@@ -403,8 +403,10 @@ are now out of scope rather than producer code.
 analysis's premise refusal, run limit and result, why its global structure was
 not built, and a refinement's safety and liveness results are base data.
 `SafetyUndecided::cause` stays at certificate rank and becomes a free function
-at extraction. `AbstractClass` does not move: the kernel producer calls its
-deciding methods. The new `protocol_analysis` file falls under
+at extraction. `AbstractClass`'s stored data moves to rank 0; the checker keeps
+independent free-function decisions, and the kernel keeps its independent
+producer methods. The engine/checker separation remains intact. The new
+`protocol_analysis` file falls under
 `protocol_analysis/**`, so its types are out of scope rather than producer
 code. The new `refinement::outcome` file stays FR-1051 checker code
 (`refinement/**`), and `spine/protocol_structure/vocabulary.rs` is listed beside

@@ -97,6 +97,23 @@ fn the_compare_and_set_counter_holds_and_its_divergence_is_a_peek_loop() {
     assert!(safety_only.liveness.is_none());
 }
 
+/// FR-143-AC-1: pin the liveness evidence wire produced by the deterministic
+/// divergence fixture. These bytes exercise AbstractClass decisions; the
+/// safety-only simulation certificate does not.
+#[trace("TC-548", "FR-143-AC-1")]
+#[test]
+fn temporal_wire_bytes_for_abstract_class_divergence_remain_pinned() {
+    let counterexample = lasso(check(&World::new(&divergence_refinement())));
+    let wire = fsl_replay::temporal_wire(&counterexample, None, None)
+        .expect("the liveness counterexample has a valid temporal wire");
+    let bytes = serde_json::to_vec(&wire).expect("the temporal wire serializes");
+    let expected = include_bytes!("../fixtures/abstract-class-divergence-temporal-wire.json");
+    let expected = expected
+        .strip_suffix(b"\n")
+        .expect("the temporal wire fixture ends with a newline");
+    assert_eq!(bytes, expected);
+}
+
 /// FR-126-AC-34: the refinement's safety exploration and its liveness phase
 /// use the same spilled product graph and preserve the complete outcome.
 #[trace("TC-3245", "FR-126-AC-34")]
