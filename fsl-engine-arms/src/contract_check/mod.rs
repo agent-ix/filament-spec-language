@@ -22,7 +22,7 @@
 //!   `check.limits.max_cases` or the descriptor default; reaching it before
 //!   the cases are exhausted is `incomplete` `limit-reached`.
 //!
-//! `crate::analyze::contract_item` is the only constructor of the arm's work.
+//! `fsl-analyze::analyze::contract_item` is the only constructor of the arm's work.
 
 mod derive;
 pub mod manifest;
@@ -107,7 +107,9 @@ pub struct ContractRequest<'a> {
     pub max_cases: Option<NonZeroU64>,
 }
 
-pub(crate) fn case_budget(request: &ContractRequest<'_>) -> u64 {
+/// Resolve the per-item case budget against the arm's published default.
+#[doc(hidden)]
+pub fn case_budget(request: &ContractRequest<'_>) -> u64 {
     request
         .max_cases
         .unwrap_or(manifest::DEFAULT_MAX_CASES)
@@ -115,7 +117,9 @@ pub(crate) fn case_budget(request: &ContractRequest<'_>) -> u64 {
 }
 
 #[implements("FR-621-AC-37")]
-pub(crate) fn case_accounting(
+/// Build accounting for one operation-contract request item.
+#[doc(hidden)]
+pub fn case_accounting(
     index: RequestIndex,
     budget: u64,
 ) -> Result<ItemAccounting, fsl_replay::outcome::accounting::AccountingError> {
@@ -267,7 +271,8 @@ pub fn check_contract(
 
 /// What reading a received `contract-counterexample` gave (FSpec FR-485
 /// "Replay").
-pub(crate) enum ReceivedContract {
+#[doc(hidden)]
+pub enum ReceivedContract {
     /// The replay reproduced the violation, with its wire spelling.
     Reproduced(Box<ReproducedContractViolation>, Box<ContractWire>),
     /// The replay did not reproduce it.
@@ -283,7 +288,8 @@ pub(crate) enum ReceivedContract {
 /// # Errors
 ///
 /// [`ContractRefusal`] when the item settles without a replay.
-pub(crate) fn read_received(
+#[doc(hidden)]
+pub fn read_received(
     request: ContractRequest<'_>,
     received: &fsl_replay::contract_check::ContractCounterexampleDocument,
 ) -> Result<ReceivedContract, ContractRefusal> {
@@ -439,7 +445,7 @@ fn open<'a>(
 ) -> Result<Systems<'a>, ContractRefusal> {
     if let Some(simulation) = simulation {
         let abstract_initial = simulation.abstract_initial().to_vec();
-        return crate::model_check::refinement_kernel::open_systems(
+        return fsl_engine_kernel::model_check::refinement_kernel::open_systems(
             simulation.refinement(),
             &request.subject,
             simulation.world(),
@@ -478,7 +484,8 @@ fn open<'a>(
 }
 
 /// What the arm reports for one item.
-pub(crate) enum ContractReport {
+#[doc(hidden)]
+pub enum ContractReport {
     /// The arm's finding.
     Found(ContractOutcome),
     /// An arm `unsupported` outcome.
@@ -527,7 +534,9 @@ fn simulation_target<'s, 'a>(
 }
 
 #[implements("FR-940-AC-55")]
-pub(crate) fn refusal(claim: &ContractClaim) -> Option<ContractCheckUnsupported> {
+/// Return whether this arm declines the selected claim before checking it.
+#[doc(hidden)]
+pub fn refusal(claim: &ContractClaim) -> Option<ContractCheckUnsupported> {
     if claim.bound {
         return Some(ContractCheckUnsupported::NoImplementationEngine);
     }

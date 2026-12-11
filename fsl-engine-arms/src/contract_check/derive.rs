@@ -19,7 +19,7 @@ use fsl_semantics::check::AbstractionKey;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
-use crate::model_check::refinement_kernel::{
+use fsl_engine_kernel::model_check::refinement_kernel::{
     abstract_step_arguments, check_initial, check_step, initial_history, map_state,
 };
 use fsl_replay::{
