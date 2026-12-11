@@ -450,7 +450,7 @@ impl Fixture {
             self.corpus.clone().into_os_string(),
         ];
         operands.extend(extra.iter().map(OsString::from));
-        fsl_qualification::qualify::execute_with_analysis(
+        fsl_qualification::qualify::execute_with_backends_and_analysis(
             &fsl_qualification::qualify::QualifyInputs {
                 fspec: self.fspec.clone(),
                 operands,
@@ -458,6 +458,7 @@ impl Fixture {
                 parity: None,
                 parity_count: Some(8),
             },
+            &jit_backends(),
             Some(host),
         )
         .expect("the fixture corpus is valid")
@@ -540,13 +541,25 @@ fn qualify(
     fspec: &Path,
     operands: Vec<OsString>,
 ) -> fsl_qualification::error::Result<fsl_qualification::qualification::Execution> {
-    fsl_qualification::qualify::execute(&fsl_qualification::qualify::QualifyInputs {
-        fspec: fspec.to_path_buf(),
-        operands,
-        matrix: None,
-        parity: None,
-        parity_count: Some(8),
-    })
+    fsl_qualification::qualify::execute_with_backends(
+        &fsl_qualification::qualify::QualifyInputs {
+            fspec: fspec.to_path_buf(),
+            operands,
+            matrix: None,
+            parity: None,
+            parity_count: Some(8),
+        },
+        &jit_backends(),
+    )
+}
+
+/// The backend entry `cargo xtask qualify` supplies.
+fn jit_backends() -> [fsl_qualification::BackendEntry<'static>; 1] {
+    [(
+        filament_eval::ExecutionBackendChoice::Jit,
+        &fsl_jit::Jit,
+        Some(fsl_jit::coverage()),
+    )]
 }
 
 fn report(execution: &fsl_qualification::qualification::Execution) -> Value {
