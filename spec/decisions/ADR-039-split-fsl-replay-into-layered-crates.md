@@ -44,7 +44,7 @@ first:
 | 1 | `fsl-replay-spine` | Compile and request admission, the spine stages, call sites, object environments |
 | 2 | `fsl-replay-certificate-check` | The independent certificate checkers: `certificate`, `hybrid`, `hybrid_replay`, `probability_certificate*` |
 | 3 | `fsl-replay-engine` | The producers: `execute`, `model_check`, `refinement`, `composite`, `statistical`, `protocol_analysis`, `scalar` and the other analyses; the compile entries (`compile_entry`), which return the recompile's `ReplayRefusal` |
-| 4 | `fsl-replay-clause`, `fsl-replay-settle` | The clause runner; settlement of results. Equal rank, no reference between them (see the extraction plan) |
+| 4 | `fsl-replay-clause`, `fsl-replay-settle` | The clause runner, including frame and state-clause replay callers and state-clause outcome derivation; settlement of results. Equal rank, no reference between them (see the extraction plan) |
 | 5 | `fsl-replay-outcome` | The outcome document reader and writer, which assembles documents from spine, engine, clause and settlement values |
 | 6 | `fsl-replay-planner` | The planner, which reads outcome documents |
 | top | `fsl-replay` | The facade: re-exports only |
@@ -62,6 +62,13 @@ type, when it needs only lower items, or becomes a free function or an
 extension trait in the higher crate. Decision tables (settlement, soundness,
 coverage) stay in the crate that owns the decision. Only wire codecs and
 invariant-guarding constructors move down with a data type.
+
+The clause-specific replay callers in `execute/frame.rs` and
+`execute/state_clause.rs`, together with `prepare_state_clause` and the
+state-clause outcome derivation in `model_check/derivation.rs`, belong to the
+clause rank. Engine code retains only its independent separation and witness
+helpers. This is a module ownership cut; the moved bodies and facade paths do
+not change.
 
 The verdict vocabulary (`Execution`, `ResultLabel`, and `Truth`) is base-owned
 data in `proof_result::verdict_label`; `model_check::settle` retains its facade

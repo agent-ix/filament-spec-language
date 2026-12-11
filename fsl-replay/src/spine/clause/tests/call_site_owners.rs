@@ -569,7 +569,7 @@ fn call_site_refuses_a_non_owner_and_an_ambiguous_operation() {
 #[trace("TC-514", "FR-115-AC-6")]
 #[test]
 fn a_call_site_frame_operation_resolves_as_a_replay_frame_target() {
-    use crate::execute::frame::resolve_target;
+    use crate::spine::clause::frame_replay::resolve_target;
     use crate::{MalformedOperationReason, ReplayRefusal};
 
     let document = owners_document(false);

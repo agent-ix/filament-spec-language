@@ -4497,7 +4497,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                         ))
                     {
                         if let Some((field, case)) = self.index.node(place).and_then(|node| {
-                            crate::CheckedClockPlace::direct_union_presence_path(node)
+                            fsl_package_read::internal::read::direct_union_presence_path(node)
                                 .ok()
                                 .flatten()
                         }) {
