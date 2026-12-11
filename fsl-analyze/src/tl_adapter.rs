@@ -538,18 +538,41 @@ pub(crate) fn lowering_record(
     })
 }
 
+/// The selected package clause and the valuation it is lowered over.
+pub struct PackageClauseLowering<'a> {
+    /// The admitted package.
+    pub bare: &'a fsl_package::BarePackage<'a>,
+    /// The selected temporal clause.
+    pub name: &'a str,
+    /// The temporal profile of the lowering.
+    pub profile: TemporalProfile,
+    /// The observed positions, when valued.
+    pub positions: Option<&'a ObservedValuation>,
+    /// The behaviour valuations, when supplied.
+    pub behaviours: Option<&'a fsl_replay::BehaviourValuations>,
+    /// The correspondence target the request names.
+    pub named: Option<TlTarget>,
+    /// The atom mapping.
+    pub mapping: &'a AtomMapping,
+    /// The trace form.
+    pub form: TraceForm,
+}
+
 /// Convert a checked package's selected temporal clause and lower it using
 /// the same evaluator as a source-route valuation.
 pub fn lower_package_clause(
-    bare: &fsl_package::BarePackage<'_>,
-    name: &str,
-    profile: TemporalProfile,
-    positions: Option<&ObservedValuation>,
-    behaviours: Option<&fsl_replay::BehaviourValuations>,
-    named: Option<TlTarget>,
-    mapping: &AtomMapping,
-    form: TraceForm,
+    request: PackageClauseLowering<'_>,
 ) -> std::result::Result<TlRecord, TlLoweringError> {
+    let PackageClauseLowering {
+        bare,
+        name,
+        profile,
+        positions,
+        behaviours,
+        named,
+        mapping,
+        form,
+    } = request;
     use fsl_package::checked_views::{temporal_subject, FormulaOperation};
 
     let fault = |message: &str| TlLoweringError::PackageInvariant(message.to_owned());

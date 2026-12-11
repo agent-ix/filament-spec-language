@@ -132,6 +132,7 @@ use crate::exact_probabilistic::{
     manifest as en5, ExtRational, FhError, FhResult, ProbBuild, ProbProduct, ProductRefusal,
     ProductRequest, ProductStop, UnboundedError, UnboundedObjective,
 };
+use std::ops::ControlFlow;
 
 /// The certificate EN-5 produced and the core's checker accepted for a
 /// `proved` item (FR-281-AC-1: the record carries the certificate).
@@ -2585,8 +2586,8 @@ fn run_timed_mean(
     let (region, scale) = match timed_mean_configuration(
         decided, &system, &timed, claim, &limits, cancel, accounting, subject,
     ) {
-        Ok(configuration) => configuration,
-        Err(report) => return report,
+        ControlFlow::Continue(configuration) => configuration,
+        ControlFlow::Break(report) => return report,
     };
     let route = if region {
         TimedProbabilityRoute::Region
@@ -3027,12 +3028,15 @@ fn timed_mean_configuration(
     cancel: &Cancel,
     accounting: &mut accounting::Capture,
     subject: SubjectLimits<'_>,
-) -> Result<(bool, u64), EngineReport> {
-    let region = region_of(decided, system, timed, claim, limits, cancel, accounting)
-        .map_err(|stop| settled(stop_issue(stop), subject))?;
-    let scale = crate::exact_probabilistic::timed_certificate_scale(system, timed, claim, region)
-        .map_err(|refusal| build_refusal(refusal, subject))?;
-    Ok((region, scale))
+) -> ControlFlow<EngineReport, (bool, u64)> {
+    let region = match region_of(decided, system, timed, claim, limits, cancel, accounting) {
+        Ok(region) => region,
+        Err(stop) => return ControlFlow::Break(settled(stop_issue(stop), subject)),
+    };
+    match crate::exact_probabilistic::timed_certificate_scale(system, timed, claim, region) {
+        Ok(scale) => ControlFlow::Continue((region, scale)),
+        Err(refusal) => ControlFlow::Break(build_refusal(refusal, subject)),
+    }
 }
 
 /// ADR-038 RL-3: a timed claim the route admission table takes off digital

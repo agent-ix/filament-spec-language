@@ -3973,6 +3973,9 @@ fn unsupported_kind(kind: Capability) -> DispositionDiagnostic {
     }
 }
 
+/// The shared assessments of a recording's settled prefixes.
+type NativePrefixes = Vec<std::sync::Arc<crate::protocol_analysis::recording::RecordingAssessment>>;
+
 /// Coherent original admission + pre-funded accounting storage from native producer.
 #[derive(Debug)]
 pub(crate) struct RecordingReportOwner {
@@ -3982,8 +3985,7 @@ pub(crate) struct RecordingReportOwner {
         Option<crate::protocol_analysis::recording::RecordingCounterexampleOwner>,
     pub(crate) native_counterexample: Option<Box<serde_json::Value>>,
     pub(crate) counterexample_wire: Option<(serde_json::Value, BackendId)>,
-    pub(crate) native_prefixes:
-        Option<Vec<std::sync::Arc<crate::protocol_analysis::recording::RecordingAssessment>>>,
+    pub(crate) native_prefixes: Option<NativePrefixes>,
     pub(crate) preparation_refusal: Option<crate::protocol_analysis::recording::RecordingRefusal>,
     pub(crate) payload: Option<serde_json::Value>,
     pub(crate) publication: fsl_replay::outcome::SharedRecordingOutput,
@@ -4024,8 +4026,7 @@ impl RecordingReportOwner {
 #[derive(Debug)]
 pub struct RecordingSettlement {
     counterexample_owner: Option<crate::protocol_analysis::recording::RecordingCounterexampleOwner>,
-    native_prefixes:
-        Option<Vec<std::sync::Arc<crate::protocol_analysis::recording::RecordingAssessment>>>,
+    native_prefixes: Option<NativePrefixes>,
     preparation_refusal: Option<crate::protocol_analysis::recording::RecordingRefusal>,
     payload: Option<serde_json::Value>,
     publication: fsl_replay::outcome::SharedRecordingOutput,

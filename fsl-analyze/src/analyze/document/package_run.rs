@@ -27,6 +27,11 @@
 //! bounded extent, and a default `pre` or `post` item (a request with no
 //! `items`) routed to the check over a bounded extent.
 
+#![expect(
+    clippy::result_large_err,
+    reason = "PackageRunError stays inline: it carries document and admission failures, which include allocator failures"
+)]
+
 use fsl_semantics::check::{
     capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES,
 };

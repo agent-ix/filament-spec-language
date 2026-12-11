@@ -23,6 +23,11 @@
 //! outcomes (FR-169) and the replay of the evidence (FR-170) are not part of
 //! this module.
 
+#![expect(
+    clippy::result_large_err,
+    reason = "StateGraphPipelineRefusal stays inline: a native construction stop can carry the failed allocation request"
+)]
+
 mod decide;
 mod explore;
 mod sample;

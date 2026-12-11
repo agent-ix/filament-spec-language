@@ -8,6 +8,11 @@
 //! provider manifest ([`manifest`]) and its `analyze` item adapters, which
 //! settle each result by the FR-573 map (PA-4, PA-20).
 
+#![expect(
+    clippy::result_large_err,
+    reason = "RecordingRefusal and the types holding it stay inline: they report try_reserve failures and a poisoned owner, where boxing would allocate (FR-895-AC-57)"
+)]
+
 pub mod conformance;
 pub(crate) mod finite_replay;
 mod item;

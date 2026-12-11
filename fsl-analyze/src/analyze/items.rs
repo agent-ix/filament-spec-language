@@ -1869,6 +1869,10 @@ pub(crate) fn conflicting_identity(
     admission(&conflict.admission_failure())
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "boxing the refusal would allocate after a native construction stop that can carry the failed allocation request"
+)]
 /// What a claim with no admitted instance does with its item (FR-125
 /// "Instancing"): settle `inconclusive` with a cause, or refuse. The one
 /// mapping of [`fsl_eval::simulation::model::NoClaimInstances`] to an item

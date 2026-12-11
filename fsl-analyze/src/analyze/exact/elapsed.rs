@@ -6,6 +6,7 @@
 use super::*;
 use crate::exact_probabilistic::{MeasurePhase, MonitorState, MonitorVerdict};
 use ix_trace_rs::implements;
+use std::ops::ControlFlow;
 
 /// FR-877: refute an elapsed-quantile claim with a path set, under a scheduler
 /// attaining the transform's extremum, over the decided measures the refutation
@@ -344,8 +345,8 @@ pub(super) fn run(
     }
     let (route, region_route, exact_kernel) =
         match route_configuration(&system, &timed, claim, &limits, cancel, subject) {
-            Ok(configuration) => configuration,
-            Err(report) => return report,
+            ControlFlow::Continue(configuration) => configuration,
+            ControlFlow::Break(report) => return report,
         };
     let certificate_scale = match crate::exact_probabilistic::timed_certificate_scale(
         &system,
@@ -710,22 +711,22 @@ fn route_configuration(
     limits: &fsl_replay::ExactProbLimits,
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
-) -> Result<(Option<super::timed_route::TimedRoute>, bool, bool), EngineReport> {
+) -> ControlFlow<EngineReport, (Option<super::timed_route::TimedRoute>, bool, bool)> {
     let route = super::timed_route::timed_route(system, timed, claim, limits, cancel);
     match route {
         Some(super::timed_route::TimedRoute::Stopped(ProductStop::NativeConstruction(stop))) => {
-            return Err(EngineReport::Refused(
+            return ControlFlow::Break(EngineReport::Refused(
                 crate::analyze::items::native_construction(stop),
             ));
         }
         Some(super::timed_route::TimedRoute::Stopped(ProductStop::Limit { limit, value })) => {
-            return Err(settled(
+            return ControlFlow::Break(settled(
                 ExactProbBuildIssue::Limit { limit, value },
                 subject,
             ));
         }
         Some(super::timed_route::TimedRoute::Stopped(ProductStop::Cancelled(cause))) => {
-            return Err(settled(ExactProbBuildIssue::Cancelled(cause), subject));
+            return ControlFlow::Break(settled(ExactProbBuildIssue::Cancelled(cause), subject));
         }
         _ => {}
     }
@@ -744,12 +745,12 @@ fn route_configuration(
     if region_route && !exact_kernel {
         // A legacy grid walk does not establish either region values or
         // unreachable activation for a source kernel outside this quotient.
-        return Err(match route {
+        return ControlFlow::Break(match route {
             Some(super::timed_route::TimedRoute::RegionNotBuilt(cause)) => {
                 settled(ExactProbBuildIssue::RegionNotBuilt(cause), subject)
             }
             _ => not_yet(NOT_YET),
         });
     }
-    Ok((route, region_route, exact_kernel))
+    ControlFlow::Continue((route, region_route, exact_kernel))
 }

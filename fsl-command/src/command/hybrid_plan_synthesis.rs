@@ -361,20 +361,20 @@ fn provider_validates_final_mode_candidate(
         },
     )
     .map_err(|_| super::RunCause::AnalyzeFault)?;
-    adapter::validate_final_mode_candidate(
-        compiled.checked.package().graph(),
-        compiled.emitted.package().bytes(),
+    adapter::validate_final_mode_candidate(adapter::FinalModeCandidateRequest {
+        graph: compiled.checked.package().graph(),
+        package_bytes: compiled.emitted.package().bytes(),
         model_documents,
-        spine.imports,
+        read_limits: spine.imports,
         synthesis,
         authored_model,
         schedule,
         goal,
-        claim,
-        settle.engines,
-        settle.cancel,
-        remaining_deadline_ms(deadline_ms, started.elapsed()),
-    )
+        claim_name: claim,
+        engines: settle.engines,
+        cancel: settle.cancel,
+        remaining_deadline_ms: remaining_deadline_ms(deadline_ms, started.elapsed()),
+    })
     .map_err(|failure| match failure {
         adapter::HybridCandidateValidationFailure::Admission => super::RunCause::AnalyzeFault,
         adapter::HybridCandidateValidationFailure::InvalidTrace { code, pointer } => {
@@ -558,17 +558,19 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
         Some(*mode)
     });
     let search = adapter::search_candidates(
-        source.source().text(),
-        model,
-        checked_model,
-        checked_graph,
-        synthesis,
-        minimum,
-        maximum,
-        grid,
-        &request.limits,
-        remaining_deadline_ms(request.deadline_ms, started.elapsed()),
-        settle.cancel,
+        adapter::CandidateSearchRequest {
+            source: source.source().text(),
+            model,
+            checked_model,
+            checked_graph,
+            synthesis,
+            minimum,
+            maximum,
+            grid,
+            limits: &request.limits,
+            deadline_ms: remaining_deadline_ms(request.deadline_ms, started.elapsed()),
+            cancel: settle.cancel,
+        },
         |candidate, claim, schedule| {
             if matches!(synthesis.goal(), HybridPlanGoal::FinalMode { .. }) {
                 match provider_validates_final_mode_candidate(

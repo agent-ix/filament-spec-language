@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original Every delay-ratio production, independently checked on the public path.
 
+#![expect(
+    clippy::result_large_err,
+    reason = "the long-run Failure stays inline: it reports allocator failures from reserve_source_capacity"
+)]
+
 use super::accounting;
 use crate::analyze::exact::candidate::CandidateBudget;
 use crate::analyze::exact::*;

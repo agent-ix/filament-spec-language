@@ -428,7 +428,7 @@ pub enum PlanAdapterError {
 }
 
 /// Inputs the command edge has admitted before asking for a plan search.
-pub struct PlanAdapterInput<'a> {
+pub(crate) struct PlanAdapterInput<'a> {
     /// The checked package carrying the declaration.
     package: &'a CheckedPackage,
     /// The selected declaration.
@@ -449,36 +449,9 @@ pub struct PlanAdapterInput<'a> {
     fault: Option<&'a plan_search::PlanFault>,
 }
 
-impl<'a> PlanAdapterInput<'a> {
-    /// Assemble the admitted package, request limits, and cancellation state for plan search.
-    pub fn new(
-        package: &'a CheckedPackage,
-        synthesis: &'a CheckedSynthesis,
-        system: &'a ModelSystem<'a>,
-        policies: Vec<&'a CheckedTemporalClauseNode>,
-        lengths: PlanLengths,
-        scalar_limits: ScalarLimits,
-        search_limits: PlanSearchLimits,
-        cancel: &'a filament_exact::Cancel,
-        fault: Option<&'a plan_search::PlanFault>,
-    ) -> Self {
-        Self {
-            package,
-            synthesis,
-            system,
-            policies,
-            lengths,
-            scalar_limits,
-            search_limits,
-            cancel,
-            fault,
-        }
-    }
-}
-
 /// Build the checked source rules and run native plan search.
 #[implements("FSpec-FR-801", "FSpec-FR-804", "FR-1011-AC-1")]
-pub fn search_plan<'a>(
+pub(crate) fn search_plan<'a>(
     input: PlanAdapterInput<'a>,
     checker: &mut impl PlanCertificateChecker,
 ) -> Result<(SourcePlan<'a>, PlanResult), PlanAdapterError> {
@@ -665,17 +638,17 @@ pub fn execute_plan_with<T, E>(
     );
     system.cancel_plan_with(cancel);
     let (rules, result) = search_plan(
-        PlanAdapterInput::new(
+        PlanAdapterInput {
             package,
             synthesis,
-            &system,
+            system: &system,
             policies,
             lengths,
             scalar_limits,
             search_limits,
             cancel,
             fault,
-        ),
+        },
         &mut checker,
     )
     .map_err(PlanRenderFailure::analysis)?;

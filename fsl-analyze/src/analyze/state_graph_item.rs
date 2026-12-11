@@ -770,6 +770,10 @@ fn run_digital(
     super::reference_output::graph(&system, combined_report(read, fold), cancel)
 }
 
+#[expect(
+    clippy::result_large_err,
+    reason = "the native graph refusals stay inline: a native construction stop can carry the failed allocation request"
+)]
 fn digital_state_graph_precheck(
     read: &Run<'_, '_>,
     timed: &TimedSystem<'_, '_>,
@@ -2158,6 +2162,10 @@ pub struct PackageStateGraphSubject<'a> {
 }
 
 impl<'a> PackageStateGraphSubject<'a> {
+    #[expect(
+        clippy::result_large_err,
+        reason = "PendingClauseForm stays inline: it can carry a native-join denial (FR-531-AC-30)"
+    )]
     /// The subject of the state-graph claim at `key`.
     ///
     /// # Errors

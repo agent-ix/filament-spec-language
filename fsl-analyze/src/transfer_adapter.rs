@@ -558,6 +558,10 @@ pub enum TransferRouteFailure {
     Execution(TransferExecutionFailure),
 }
 
+#[expect(
+    clippy::result_large_err,
+    reason = "TransferExecutionFailure stays inline: it carries document and admission failures, which include allocator failures"
+)]
 /// Admit route observations and execute the selected native refinement transfer.
 #[implements("FR-1030-AC-1", "FR-1031-AC-1", "FR-1031-AC-5")]
 pub fn execute_transfer_route(
