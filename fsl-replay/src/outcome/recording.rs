@@ -1093,9 +1093,8 @@ fn read_summaries(value: &Value, pointer: &str) -> Result<(), OutcomeReadError> 
 #[cfg(test)]
 mod tests {
     use super::{read_recording_result_entry, RecordingResultCause};
-    use crate::test_support::{
-        recording_result_entry as entry, recording_result_refusal as refusal,
-    };
+    use crate::test_support::recording_result_entry as entry;
+    use crate::test_support::recording_result_refusal as refusal;
     use ix_trace_rs::trace;
     use serde_json::json;
 
