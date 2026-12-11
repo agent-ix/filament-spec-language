@@ -93,7 +93,7 @@ fn admitted_in(profile: &str, name: &str, declarations: &str) -> Owner {
     .expect("the declarations emit");
     let package = crate::package_admission::admit_checked_package(
         emission.package().bytes(),
-        &Default::default(),
+        &std::collections::BTreeMap::<String, Vec<u8>>::new(),
         crate::V2ReadLimits::fixture(),
     )
     .expect("the emission admits");
