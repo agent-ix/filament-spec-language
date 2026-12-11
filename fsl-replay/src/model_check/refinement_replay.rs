@@ -1137,6 +1137,7 @@ fn invariant_reading(
 }
 
 /// Replay FR-900's derived abstract clocks along the mapped discrete path.
+#[implements("FR-900-AC-2", "FR-900-AC-3")]
 fn replay_abstract_timed_failure(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
@@ -2330,6 +2331,7 @@ enum TimedLoop {
 /// The segments of `loop_taken`'s delays over a timed abstract subject
 /// (FR-899 "Timed subjects"), replay's own reading of its enabledness over
 /// the instants of the loop.
+#[implements("FR-899-AC-9")]
 fn timed_loop_segments(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
