@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::call_requirements::{associate, package_name_of, CallRequirement, CallRequirements};
 use crate::compile::CompileUnit;
 use crate::limits::CallerLimits;
-use crate::proof_result::{PluginReplayContext, PluginReplayRefusal};
+use crate::proof_result::{PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal};
 use crate::request::ReplayRequestWire;
 use crate::spine::{run_reading, Call, CallOutcome, DependencyInput, RunRefusal, RunRequest};
 use crate::witness::CanonicalAssignment;
@@ -368,10 +368,12 @@ fn run_with_replay_context_using_allocator(
                 emitted,
                 models,
                 limits,
-                source_invocation,
-                invocation,
-                observation,
-                source_documents,
+                PluginReplayInvocation::new(
+                    source_invocation,
+                    invocation,
+                    observation,
+                    source_documents,
+                ),
             );
             Ok((members, context, package_id))
         },
@@ -529,10 +531,12 @@ mod tests {
             emitted,
             models,
             limits,
-            source_invocation,
-            invocation,
-            observation,
-            source_documents,
+            PluginReplayInvocation::new(
+                source_invocation,
+                invocation,
+                observation,
+                source_documents,
+            ),
         );
         let package_id = PackageId::from_checked_package(checked.package());
         let run_token = PROCESS_RUN_TOKEN_ALLOCATOR
@@ -897,10 +901,12 @@ mod tests {
             &composed.emitted_unit,
             &composed.models,
             CallerLimits::default(),
-            source_invocation,
-            invocation,
-            observation,
-            source_documents,
+            PluginReplayInvocation::new(
+                source_invocation,
+                invocation,
+                observation,
+                source_documents,
+            ),
         );
         let theirs = oracle
             .request(member.occurrence(), &bounds, &plugin(), input(parameter, x))
