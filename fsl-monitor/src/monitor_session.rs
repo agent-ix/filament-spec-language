@@ -50,7 +50,7 @@ use crate::monitor::{
 };
 
 /// The format member of a checkpoint.
-pub const STATE_FORMAT: &str = fsl_foundation::wire_format::WireFormat::MonitorState.as_str();
+const STATE_FORMAT: &str = fsl_foundation::wire_format::WireFormat::MonitorState.as_str();
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
