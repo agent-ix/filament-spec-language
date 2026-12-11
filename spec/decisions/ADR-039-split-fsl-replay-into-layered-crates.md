@@ -39,10 +39,10 @@ first:
 | Rank | Crate | Holds |
 | --- | --- | --- |
 | 0 | `fsl-replay-base` | The envelopes: result, witness, proof-result, request-independent limits and identity types, wire shapes, canonical atoms; `target::FrameOperation` is owned here and re-exported by `witness` |
-| 1 | `fsl-replay-spine` | Compile and request admission, the spine stages, call sites, object environments |
+| 1 | `fsl-replay-spine` | Compile and request admission, the spine stages, call sites, object environments and object-reference witness construction |
 | 2 | `fsl-replay-certificate-check` | The independent certificate checkers: `certificate`, `hybrid`, `hybrid_replay`, `probability_certificate*` |
 | 3 | `fsl-replay-engine` | The producers: `execute`, `model_check`, `refinement`, `composite`, `statistical`, `protocol_analysis`, `scalar` and the other analyses; the compile entries (`compile_entry`), which return the recompile's `ReplayRefusal` |
-| 4 | `fsl-replay-clause`, `fsl-replay-settle` | The clause runner, including frame and state-clause replay callers and state-clause outcome derivation; settlement of results. Equal rank, no reference between them (see the extraction plan) |
+| 4 | `fsl-replay-clause`, `fsl-replay-settle` | The clause runner, including frame and state-clause replay callers and state-clause outcome derivation; settlement of results, including the same-run plugin replay context (`call_replay_context`). Equal rank, no reference between them (see the extraction plan) |
 | 5 | `fsl-replay-outcome` | The outcome document reader and writer, which assembles documents from spine, engine, clause and settlement values |
 | 6 | `fsl-replay-planner` | The planner, which reads outcome documents |
 | top | `fsl-replay` | The facade: re-exports only |
@@ -227,7 +227,10 @@ its body.
 | `TerminalRecord::{refuted_by_assignment, refuted_by_contract, refuted_by_finite_hyper, refuted_by_probability_witness, refuted_by_timed_chain}` | a reproduced refutation token, which is not widened (criterion 3) | Settle, written in `proof_result::settlement` |
 | `TerminalRecord::{of_hyper, of_hybrid}`, `HyperTerminalRetentionError` | `HyperRecord`, `HybridCounterexample` | Settle, written in `proof_result::settlement`. At extraction the methods of these three rows become extension traits that the facade re-exports, and the record constructor and members they use are widened to settle. The tests below that rank that call these methods (`of_hybrid` in the tests of `proof_result::retention`, `of_hyper` and `HyperTerminalRetentionError` in `proof_result::hyper_retention_tests`, `proved_by_exact_certificate` in `probability_certificate_tests`) move up with them or change |
 | `HybridTrace` and its state, jump and interval types; the FR-148 assumption evidence (`ProtocolAssumptionWitness` and its field types) | data of a solver outcome and of an `inconclusive` cause | Base (`proof_result::{hybrid_trace, assumption_witness}`). The trace reader, writer and admission stay written in `hybrid_replay::trace`; at extraction they become extension traits or free functions in the certificate crate |
-| `RecordedWarning`, `RecordedWarningView` | `StrongFairnessHint`, whose codec reads the spine's `FairnessRead` | Move down after `FairnessRead` does |
+| `RecordedWarning`, `RecordedWarningView` | `StrongFairnessHint`, whose codec reads the spine's `FairnessRead` | Move down after `FairnessRead` does, which takes its read types with it, among them `DeclarationKeyWire` of the native result wire and the `Drop` and `Debug` of `EffectiveIdRead` |
+| `PluginReplayContext`, `PluginReplayInvocation`, `PluginReplayRefusal` | built from checked units and an `execute` obligation | Stay in settle. `call_replay_context`, their one lower caller, is settle too, and `PackageId`, which `request` reads, is in `identity` (base). The base-ranked tests in `proof_result::plugin_tests` that build them move up with them |
+| `ProtocolAnalysisKey` with its bounds, premises, drafts and read refusals; `ProtocolAnalysisEvidence` with the projection counterexample; `ProtocolReplayResult` | data of a proof result, a witness envelope and a replay result | Base (`proof_result::{protocol_key, protocol_evidence}`). `ProtocolPremises::from_view` and `ProjectionCounterexample::to_wire` stay written in the engine rank; at extraction they become free functions or extension traits there, and the engine crate that calls `from_view` names that rank's form |
+| `CertificateRule` and the hybrid `Rule` | an `inconclusive` cause | Base (`proof_result::certificate_rule`). The decision tables `CertificateRule::listed_at` and `Rule::is_proof_rule`, which it calls, stay written in `certificate` and `hybrid_replay::certificate`. The base readers call `listed_at`, so the `CertificateLocus` move has to settle how they reach it |
 
 `CompileRefusal` and `CallRefusal` move down as classified, so the
 `OutcomeDiagnostic` constructors that take them stay inherent in base.

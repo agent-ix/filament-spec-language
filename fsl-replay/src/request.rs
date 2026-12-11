@@ -488,7 +488,7 @@ impl ReplayRequest {
 impl ReplayRequestWire {
     /// The checked package's identity and document-type contract version.
     #[implements("FR-404-AC-2", "FR-404-AC-5")]
-    pub fn package_id(&self) -> Result<crate::PackageId, ReplayRequestRefusal> {
+    pub fn package_id(&self) -> Result<crate::identity::PackageId, ReplayRequestRefusal> {
         self.package.package_id()
     }
 
