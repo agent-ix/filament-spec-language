@@ -35534,21 +35534,21 @@ baseline	fsl-replay	field	certificate::task_product::TaskTimeProgress::live_job_
 origin	fsl-replay	field	certificate::task_product::TaskTimeProgress::method
 baseline	fsl-replay	field	certificate::task_product::TaskTimeProgress::method
 origin	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::action
-baseline	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::action
+baseline	fsl-replay	field	task_transition::TaskTransitionTemplate::action	replaces	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::action
 origin	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::job_rank
-baseline	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::job_rank
+baseline	fsl-replay	field	task_transition::TaskTransitionTemplate::job_rank	replaces	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::job_rank
 origin	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::priority
-baseline	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::priority
+baseline	fsl-replay	field	task_transition::TaskTransitionTemplate::priority	replaces	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::priority
 origin	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::release
-baseline	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::release
+baseline	fsl-replay	field	task_transition::TaskTransitionTemplate::release	replaces	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::release
 origin	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::slot
-baseline	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::slot
+baseline	fsl-replay	field	task_transition::TaskTransitionTemplate::slot	replaces	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::slot
 origin	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::source_transition
-baseline	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::source_transition
+baseline	fsl-replay	field	task_transition::TaskTransitionTemplate::source_transition	replaces	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::source_transition
 origin	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::task
-baseline	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::task
+baseline	fsl-replay	field	task_transition::TaskTransitionTemplate::task	replaces	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::task
 origin	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::task_set
-baseline	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::task_set
+baseline	fsl-replay	field	task_transition::TaskTransitionTemplate::task_set	replaces	fsl-replay	field	certificate::task_product::TaskTransitionTemplate::task_set
 origin	fsl-replay	field	certificate::task_product::key::TaskLiveJob::allowance
 baseline	fsl-replay	field	certificate::task_product::key::TaskLiveJob::allowance
 origin	fsl-replay	field	certificate::task_product::key::TaskLiveJob::phase

@@ -39,7 +39,7 @@ first:
 | --- | --- | --- |
 | 0 | `fsl-replay-base` | The envelopes: result, witness, proof-result, request-independent limits and identity types, wire shapes, canonical atoms |
 | 1 | `fsl-replay-spine` | Compile and request admission, the spine stages, call sites, object environments |
-| 2 | `fsl-replay-certificate-check` | The independent certificate checkers: `certificate`, `hybrid`, `hybrid_replay`, `probability_certificate*` |
+| 2 | `fsl-replay-certificate-check` | The independent certificate checkers: `certificate`, `hybrid`, `hybrid_replay`, `probability_certificate*`; `exact_probabilistic`, the exact-product build outcomes the checker returns |
 | 3 | `fsl-replay-engine` | The producers: `execute`, `model_check`, `refinement`, `composite`, `statistical`, `protocol_analysis`, `scalar` and the other analyses; the compile entries (`compile_entry`), which return the recompile's `ReplayRefusal` |
 | 4 | `fsl-replay-clause`, `fsl-replay-settle` | The clause runner; settlement of results. Equal rank, no reference between them (see the extraction plan) |
 | 5 | `fsl-replay-outcome` | The outcome document reader and writer, which assembles documents from spine, engine, clause and settlement values |
@@ -184,6 +184,17 @@ spine function, which `from_check` also calls.
 `OutcomeDiagnostic` constructors that take them stay inherent in base.
 `ReplayResult::to_function_json` and `HyperProductIdentity::of` become free
 functions in the higher crate.
+
+**Certificate data that base modules read.**
+
+| Item | Read by | Verdict |
+| --- | --- | --- |
+| `ProductClosureCertificate` | `model_check::existential_outcome`, `model_check::hyper_outcome` | Both outcome modules are engine, not base: only settlement and the facade read them. No code moves |
+| `ProbabilityWitnessError` | `exact_probabilistic` | `exact_probabilistic` is certificate rank. Its `From<QualifiedBoundedError>` impl must be in the crate of the error type (orphan rule), and nothing below that rank reads the build types. The file keeps its FR-1051 class. No code moves |
+| `TaskTransitionTemplate` | `reference_codec` | The struct is in `task_transition` (base). Its methods are written in `certificate::task_product::wire`. At extraction `to_wire_with_references` and `from_wire_with_references` move down with the type; `from_wire`, `to_wire` and `same_identity` read checker helpers and become an extension trait in the certificate crate |
+| `TaskProductShapeRefusal` | `reference_codec::output` | Open. Moving the struct and its reason enum down adds public re-export member rows to the public-surface inventory, whichever path re-exports them |
+| `ZoneCertificate`, `CertEdge`, `CertNode` | `model_check::state_graph`, `reference_codec::output` | Open. Inversion (the envelope holds the certificate behind a base trait the checker implements) compiles, but `GraphEvidenceEnvelope::with_zone_certificate`, which the producer calls, is then written outside the type's module and the public-surface inventory counts it as new and unused |
+| `ProbabilityProductKey` | `product_action`, `proof_result` | Open. `from_canonical_bytes` is a checker codec entry in the FR-1051 lists; below the checker it needs a new trusted-base record |
 
 ### Known tool limits
 

@@ -155,7 +155,9 @@ mod task_transition;
 pub use model_check::digital_state_graph::{
     explore_digital_state_graph, DigitalGraphEdge, DigitalGraphLimit, DigitalStateGraph,
 };
-pub use task_transition::{TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity};
+pub use task_transition::{
+    TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity, TaskTransitionTemplate,
+};
 mod monitor_plan;
 mod not_digitisable;
 mod object_environment;
@@ -367,7 +369,7 @@ pub use certificate::task_product::{
     TaskDiagonalConstraint, TaskDiagonalOperator, TaskJobPhase, TaskLiveJob,
     TaskPendingBudgetChange, TaskProductCertificate, TaskProductShapeReason,
     TaskProductShapeRefusal, TaskQueueBound, TaskSchedulerControl, TaskSubtraction,
-    TaskTimeProgress, TaskTransitionTemplate,
+    TaskTimeProgress,
 };
 pub use certificate::zone::{LuBounds, Zone, ZoneError};
 pub use certificate::zone_certificate::{
