@@ -21,6 +21,7 @@ use fsl_semantics::check::{composition_components, ComponentPackages, Compositio
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
+use super::accounting::AccountingContext;
 use super::declaration::{
     DerivedSlot, EnvSupplies, EnvironmentMember, ItemRole, PlannerDeclaration, SlotBacking,
     SlotRole,
@@ -232,7 +233,7 @@ pub struct ItemRef {
 /// order, role and key.
 #[derive(Debug)]
 pub struct SettlementRequest {
-    pub(super) context: Option<super::accounting::Context>,
+    pub(super) context: Option<super::accounting::AccountingContext>,
     /// The original admitted declaration, including its bound request settings.
     pub(crate) declaration: PlannerDeclaration,
     /// The original source component scope, after held-slot normalization.
@@ -275,10 +276,9 @@ impl SettlementRequest {
         bytes: &[u8],
         limits: &ReadLimits,
         budget: Budget,
-        original: &fsl_eval::simulation::model::ReferenceBudget,
-        cancel: &filament_exact::Cancel,
+        accounting: AccountingContext,
     ) -> Result<Self, RequestRefusal> {
-        let context = super::accounting::Context::new(original, cancel);
+        let context = accounting;
         context.poll()?;
         if declaration.package != package.graph().package_name() {
             return Err(Fault::invalid("/package".to_owned()).into());
@@ -314,10 +314,9 @@ impl SettlementRequest {
         bytes: &[u8],
         limits: &ReadLimits,
         budget: Budget,
-        original: &fsl_eval::simulation::model::ReferenceBudget,
-        cancel: &filament_exact::Cancel,
+        accounting: AccountingContext,
     ) -> Result<Self, RequestRefusal> {
-        let context = super::accounting::Context::new(original, cancel);
+        let context = accounting;
         context.poll()?;
         if declaration.package != owner.package().name() {
             return Err(Fault::invalid("/package".to_owned()).into());
@@ -623,7 +622,7 @@ impl PlannerDeclaration {
             let wire = graph
                 .document_value_accounted(request, native, identity_limits, cancel)
                 .map_err(|error| {
-                    super::accounting::Context::graph_error(
+                    super::accounting::AccountingContext::graph_error(
                         error,
                         native,
                         &pointer,
@@ -633,7 +632,7 @@ impl PlannerDeclaration {
             let normalized = graph
                 .structural_value_accounted(&wire, native, identity_limits, cancel)
                 .map_err(|error| {
-                    super::accounting::Context::graph_error(
+                    super::accounting::AccountingContext::graph_error(
                         error,
                         native,
                         &pointer,
@@ -683,7 +682,7 @@ fn normalize_bound_pair(
     original: &Value,
     graph: &fsl_package::wire_id::WireGraph,
     pointer: &str,
-    context: Option<&super::accounting::Context>,
+    context: Option<&super::accounting::AccountingContext>,
 ) -> Result<Value, RequestRefusal> {
     if let Some(context) = context {
         context.json(pair, "planner_pair_copy")?;
@@ -722,7 +721,7 @@ fn normalize_bound_pool_pair(
     pair: &Value,
     graphs: &DependencyGraphs,
     pointer: &str,
-    context: Option<&super::accounting::Context>,
+    context: Option<&super::accounting::AccountingContext>,
 ) -> Result<Value, RequestRefusal> {
     let request = pair
         .get("request")
@@ -976,7 +975,7 @@ pub(crate) fn read_declared_with_budget(
 fn parse_document_accounted(
     bytes: &[u8],
     limits: &ReadLimits,
-    context: &super::accounting::Context,
+    context: &super::accounting::AccountingContext,
 ) -> Result<Value, RequestRefusal> {
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.input_bytes {
         return Err(Fault::new(Cause::InputBytesExceeded, "").into());
@@ -1041,7 +1040,7 @@ fn admit_parsed(
     held: Option<&HeldScope<'_>>,
     bound_graphs: Option<&DependencyGraphs>,
     budget: Budget,
-    context: Option<&super::accounting::Context>,
+    context: Option<&super::accounting::AccountingContext>,
 ) -> Result<SettlementRequest, RequestRefusal> {
     let declaration = &owned_declaration;
     if let Some(context) = context {
@@ -1427,7 +1426,7 @@ fn admit_fixed_point(
     declaration: &PlannerDeclaration,
     guarantees: &[PremiseResult],
     max_comparisons: u64,
-    context: Option<&super::accounting::Context>,
+    context: Option<&super::accounting::AccountingContext>,
 ) -> Result<(Option<Vec<FixedPointGroup>>, u64, bool), RequestRefusal> {
     if !declaration.cyclic {
         return Ok((None, 0, false));
@@ -1611,7 +1610,7 @@ struct SourceScc {
 #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn source_sccs(
     declaration: &PlannerDeclaration,
-    context: Option<&super::accounting::Context>,
+    context: Option<&super::accounting::AccountingContext>,
 ) -> Result<Vec<SourceScc>, RequestRefusal> {
     if let Some(context) = context {
         context.charge(
@@ -1667,7 +1666,7 @@ fn source_sccs(
             .map_err(|_| RequestRefusal::BudgetPoisoned)?;
         context.poll()?;
         let components = composition_components(&successors, &mut ledger).map_err(|error| {
-            super::accounting::Context::graph_error(
+            super::accounting::AccountingContext::graph_error(
                 match error {
                     fsl_semantics::check::CompositionGraphRefusal::Budget {
                         denied,
@@ -1783,7 +1782,7 @@ fn find_fixed_point_result(
     candidate_sources: &BTreeMap<String, Vec<BTreeSet<u64>>>,
     comparisons: &mut u64,
     max_comparisons: u64,
-    context: Option<&super::accounting::Context>,
+    context: Option<&super::accounting::AccountingContext>,
 ) -> Result<PoolResultSearch, RequestRefusal> {
     let mut matched = None;
     for (pool_index, result) in guarantees.iter().enumerate() {
@@ -1870,7 +1869,7 @@ fn read_slot_result(
     derived: &DerivedSlot,
     original_request: Option<&Value>,
     bound_graphs: Option<&DependencyGraphs>,
-    context: Option<&super::accounting::Context>,
+    context: Option<&super::accounting::AccountingContext>,
 ) -> Result<RequestSlot, Refusal> {
     let fill = match slot.get("result") {
         None => SlotFill::Unfilled,
@@ -2210,7 +2209,7 @@ fn resolve_held_slots(
     scope: &HeldScope<'_>,
     declaration: &PlannerDeclaration,
     slots: &[Value],
-    context: Option<&super::accounting::Context>,
+    context: Option<&super::accounting::AccountingContext>,
 ) -> Result<Vec<Value>, RequestRefusal> {
     if let Some(context) = context {
         context.json(slots, "planner_held_slot_copy")?;
@@ -2462,8 +2461,7 @@ mod original_context_tests {
                 bytes,
                 &ReadLimits::default(),
                 Budget::default(),
-                &original,
-                &filament_exact::Cancel::new(),
+                AccountingContext::new(&original, &filament_exact::Cancel::new()),
             )
             .expect("source bound admission");
             let admitted_request = SettlementRequest::read_bound_admitted(
@@ -2473,8 +2471,7 @@ mod original_context_tests {
                 bytes,
                 &ReadLimits::default(),
                 Budget::default(),
-                &original,
-                &filament_exact::Cancel::new(),
+                AccountingContext::new(&original, &filament_exact::Cancel::new()),
             )
             .expect("package bound admission");
             for request in [&source_request, &admitted_request] {
@@ -2531,8 +2528,7 @@ mod original_context_tests {
                 &serde_json::to_vec(value).expect("bytes"),
                 &ReadLimits::default(),
                 Budget::default(),
-                &original,
-                &filament_exact::Cancel::new(),
+                AccountingContext::new(&original, &filament_exact::Cancel::new()),
             )
         };
         for (pointer, value) in [
@@ -2651,8 +2647,7 @@ mod original_context_tests {
             &serde_json::to_vec(&request).unwrap(),
             &ReadLimits::default(),
             Budget::default(),
-            &original,
-            &filament_exact::Cancel::new(),
+            AccountingContext::new(&original, &filament_exact::Cancel::new()),
         )
         .expect_err(
             "bound requests cannot fall back to the root graph when the component owner is absent",
@@ -3090,5 +3085,5 @@ pub fn read_context_dependency_graph(
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
 ) -> Result<fsl_package::wire_id::WireGraph, RequestRefusal> {
-    super::accounting::Context::new(original, cancel).graph(bytes)
+    super::accounting::AccountingContext::new(original, cancel).graph(bytes)
 }
