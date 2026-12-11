@@ -3717,7 +3717,8 @@ fn check_argv(
         },
     );
     let exit_code = outcome.document().category().exit_code();
-    let document = serde_json::to_value(outcome.document()).map_err(RunCause::Output)?;
+    let document = crate::outcome_format::outcome_document_value(outcome.document())
+        .map_err(RunCause::Output)?;
     Ok(Some(RunResult {
         exit_code,
         value: NativeResult::check_document(document),
@@ -3842,7 +3843,8 @@ fn check_fences_argv(
             };
             let outcome = fsl_replay::OutcomeDocument::from_filament_fence_failure(&stopped);
             let exit_code = outcome.category().exit_code();
-            let document = serde_json::to_value(&outcome).map_err(RunCause::Output)?;
+            let document = crate::outcome_format::outcome_document_value(&outcome)
+                .map_err(RunCause::Output)?;
             return Ok(RunResult {
                 exit_code,
                 value: NativeResult::check_document(document),
@@ -3879,7 +3881,8 @@ fn check_fences_argv(
         Err(failure) => fsl_replay::OutcomeDocument::from_filament_fence_failure(&failure),
     };
     let exit_code = outcome.category().exit_code();
-    let document = serde_json::to_value(&outcome).map_err(RunCause::Output)?;
+    let document =
+        crate::outcome_format::outcome_document_value(&outcome).map_err(RunCause::Output)?;
     Ok(RunResult {
         exit_code,
         value: NativeResult::check_document(document),
@@ -3913,7 +3916,8 @@ fn check_markdown_argv(
 ) -> Result<RunResult> {
     let document = check_markdown_document(directory, authority, name, source, extensions)?;
     let exit_code = document.category().exit_code();
-    let document = serde_json::to_value(&document).map_err(RunCause::Output)?;
+    let document =
+        crate::outcome_format::outcome_document_value(&document).map_err(RunCause::Output)?;
     Ok(RunResult {
         exit_code,
         value: NativeResult::check_document(document),
@@ -7508,13 +7512,9 @@ mod tests {
             ))),
             crate::Sources::default(),
         );
-        let outcome: serde_json::Value = serde_json::from_slice(
-            &clock
-                .outcome_document(fsl_replay::Operation::Analyze)
-                .to_bytes()
-                .expect("the typed clock refusal serializes"),
-        )
-        .expect("the refusal is an outcome document");
+        let clock_document = clock.outcome_document(fsl_replay::Operation::Analyze);
+        let outcome = crate::outcome_format::outcome_document_value(&clock_document)
+            .expect("the typed clock refusal serializes");
         assert_eq!(outcome["diagnostics"][0]["code"], "unsupported_construct");
         assert_eq!(outcome["diagnostics"][0]["cause"], "not-yet-implemented");
         assert_eq!(outcome["items"], serde_json::json!([]));
@@ -7561,13 +7561,9 @@ mod tests {
             },
             crate::Sources::default(),
         );
-        let outcome: serde_json::Value = serde_json::from_slice(
-            &error
-                .outcome_document(fsl_replay::Operation::Replay)
-                .to_bytes()
-                .expect("failure outcome JSON"),
-        )
-        .expect("outcome document");
+        let replay_document = error.outcome_document(fsl_replay::Operation::Replay);
+        let outcome = crate::outcome_format::outcome_document_value(&replay_document)
+            .expect("failure outcome JSON");
         assert_eq!(error.category().exit_code(), 30);
         assert_eq!(outcome["category"], "internal-failure");
         assert_eq!(outcome["last_stage"], serde_json::Value::Null);
@@ -7604,13 +7600,9 @@ mod tests {
             ))),
             crate::Sources::default(),
         );
-        let outcome: serde_json::Value = serde_json::from_slice(
-            &error
-                .outcome_document(fsl_replay::Operation::Analyze)
-                .to_bytes()
-                .expect("refusal outcome JSON"),
-        )
-        .expect("outcome document");
+        let refusal_document = error.outcome_document(fsl_replay::Operation::Analyze);
+        let outcome = crate::outcome_format::outcome_document_value(&refusal_document)
+            .expect("refusal outcome JSON");
         assert_eq!(error.cause.code(), Code::InvalidPackage);
         assert_eq!(error.category().exit_code(), 20);
         let diagnostic = &outcome["diagnostics"][0];

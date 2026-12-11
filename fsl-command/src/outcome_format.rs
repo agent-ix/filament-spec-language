@@ -20,6 +20,13 @@ pub fn outcome_document_bytes(
     fsl_foundation::canonical_json::encode(&OutcomeDocumentWriter(document))
 }
 
+/// Project an outcome document to the edge's JSON value representation.
+pub(crate) fn outcome_document_value(
+    document: &fsl_replay::OutcomeDocument,
+) -> Result<serde_json::Value, serde_json::Error> {
+    serde_json::to_value(OutcomeDocumentWriter(document))
+}
+
 struct OutcomeDocumentWriter<'a>(&'a fsl_replay::OutcomeDocument);
 
 impl Serialize for OutcomeDocumentWriter<'_> {
