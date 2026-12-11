@@ -71,6 +71,7 @@ pub(crate) mod refinement_values;
 pub(crate) mod scalar_agreement;
 pub(crate) mod solver_basis;
 pub(crate) mod state_graph_certificate;
+pub(crate) mod state_graph_record;
 pub(crate) mod verdict_label;
 pub(crate) mod warning_retention;
 pub(crate) use warning_retention::RecordWarning;
@@ -3374,12 +3375,12 @@ impl TerminalRecord {
     pub fn of_state_graph(
         request_index: RequestIndex,
         backend: BackendId,
-        mut record: crate::StateGraphRecord,
+        mut record: crate::proof_result::state_graph_record::StateGraphRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<
-        (Self, crate::StateGraphRecord),
+        (Self, crate::proof_result::state_graph_record::StateGraphRecord),
         (
-            crate::StateGraphRecord,
+            crate::proof_result::state_graph_record::StateGraphRecord,
             fsl_foundation::budget::OutputAdmissionFailure,
         ),
     > {

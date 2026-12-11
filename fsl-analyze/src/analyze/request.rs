@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The operation-owned request boundary shared by analyze and the provider.
 
-pub(crate) use crate::protocol_analysis::recording_request::RecordingCompensationLimits;
+pub(crate) use fsl_engine_protocol::protocol_analysis::recording_request::RecordingCompensationLimits;
 use fsl_semantics::check::capability_applies_to_declaration;
 use std::collections::BTreeMap;
 use std::sync::Arc;
