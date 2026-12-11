@@ -82,12 +82,6 @@ held_by = []
 note = "envelopes -> engine"
 
 [[item]]
-item = "model_check::replay::native_wire::project_native_protocol_recording_witness"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> engine; function or constant, body not checked"
-
-[[item]]
 item = "model_check::settle::CertificateChecker"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -805,12 +799,6 @@ note = "spine -> clause"
 item = "spine::CompileRefusal"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::native_result::temporal::FairnessRead"
-class = "move-down"
-held_by = ["#4555"]
 note = "envelopes -> spine"
 
 [[item]]
