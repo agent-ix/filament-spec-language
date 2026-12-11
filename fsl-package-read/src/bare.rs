@@ -534,47 +534,6 @@ impl<'p> BarePackage<'p> {
         Ok(self)
     }
 
-    /// Whether this package has a complete, successfully joined identity and
-    /// equality supply for model intake.
-    ///
-    /// Unlike [`Self::with_supply`], this is a strict boundary check: that
-    /// method retains missing or unknown witnesses for callers that defer
-    /// reading them. A caller that is about to construct a model must reject
-    /// such a deferred witness before intake.
-    #[must_use]
-    #[implements("FR-531-AC-22")]
-    pub fn has_complete_model_supply(&self) -> bool {
-        if self.identities().is_none() {
-            return false;
-        }
-
-        let expected = self
-            .package
-            .checked_term_data()
-            .map_or(&[][..], |data| data.equality_decisions.as_slice());
-        let Some(supply) = &self.supply else {
-            return false;
-        };
-        let Some(equality) = supply.equality else {
-            return expected.is_empty() && self.equality.is_empty();
-        };
-
-        let applications = equality.applications();
-        let expected_rows: Vec<_> = expected
-            .iter()
-            .map(|row| (&row.application, &row.occurrence))
-            .collect();
-        let supplied_rows: Vec<_> = applications
-            .iter()
-            .map(|row| (&row.application, &row.occurrence))
-            .collect();
-        equality_application_inventory_matches(&expected_rows, &supplied_rows)
-            && self.equality.len() == expected.len()
-            && expected
-                .iter()
-                .all(|row| matches!(self.equality.get(&row.application), Some(Ok(_))))
-    }
-
     /// The selected objects, projected once under `budget` (FR-533
     /// "Observation admission"). A budget denial is the caller's; any other
     /// refusal is retained for admission.
@@ -959,77 +918,6 @@ impl<'p> BarePackage<'p> {
     /// not listed.
     pub fn dependencies(&self) -> Vec<&'p CheckedPackageV2> {
         crate::analysis_view::closure(self.package)
-    }
-}
-
-fn equality_application_inventory_matches(
-    expected: &[(&CheckedNodeId, &filament_contract_model::CheckedOccurrence)],
-    supplied: &[(&CheckedNodeId, &filament_contract_model::CheckedOccurrence)],
-) -> bool {
-    if expected.len() != supplied.len() {
-        return false;
-    }
-    let mut expected_by_id = BTreeMap::new();
-    for (application, occurrence) in expected {
-        if expected_by_id.insert(*application, *occurrence).is_some() {
-            return false;
-        }
-    }
-    let mut supplied_by_id = BTreeMap::new();
-    for (application, occurrence) in supplied {
-        if supplied_by_id.insert(*application, *occurrence).is_some() {
-            return false;
-        }
-    }
-    expected_by_id == supplied_by_id
-}
-
-#[cfg(test)]
-mod model_supply_tests {
-    use super::equality_application_inventory_matches;
-    use filament_contract_model::{CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole};
-    use ix_trace_rs::trace;
-    use serde_json::json;
-
-    fn id(name: &str) -> CheckedNodeId {
-        serde_json::from_value(json!({ "package": "p", "path": [name], "ordinal": 0 }))
-            .expect("fixture node id")
-    }
-
-    fn occurrence(ordinal: u64) -> CheckedOccurrence {
-        CheckedOccurrence {
-            role: CheckedOccurrenceRole::Expression,
-            ordinal,
-        }
-    }
-
-    #[trace("FR-531-AC-22")]
-    #[test]
-    fn equality_application_inventory_rejects_missing_extra_duplicate_and_conflicting_rows() {
-        let a = id("a");
-        let b = id("b");
-        let c = id("c");
-        let occurrence_a = occurrence(0);
-        let occurrence_b = occurrence(1);
-        let expected = [(&a, &occurrence_a), (&b, &occurrence_b)];
-
-        assert!(equality_application_inventory_matches(&expected, &expected));
-        assert!(!equality_application_inventory_matches(
-            &expected,
-            &[(&a, &occurrence_a)],
-        ));
-        assert!(!equality_application_inventory_matches(
-            &expected,
-            &[(&a, &occurrence_a), (&c, &occurrence_b)],
-        ));
-        assert!(!equality_application_inventory_matches(
-            &expected,
-            &[(&a, &occurrence_a), (&a, &occurrence_a)],
-        ));
-        assert!(!equality_application_inventory_matches(
-            &expected,
-            &[(&a, &occurrence(2)), (&b, &occurrence_b)],
-        ));
     }
 }
 

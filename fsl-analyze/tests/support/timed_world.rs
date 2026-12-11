@@ -1246,10 +1246,6 @@ impl Refining {
         self
     }
 
-    pub(crate) fn packages(&self) -> &fsl_semantics::model::intake::ModelPackageInput {
-        &self.packages
-    }
-
     /// FR-120's request of the concrete model `M` over the universe `{c}`.
     pub(crate) fn concrete_request(&self) -> ModelSimulationRequest<'_> {
         ModelSimulationRequest {

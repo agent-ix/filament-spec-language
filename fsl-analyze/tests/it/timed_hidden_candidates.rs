@@ -104,7 +104,7 @@ fn request(world: &Refining) -> ZoneCertificateRequest<'_> {
         max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         item: CertifiedItem::Refinement {
             refinement: the_refinement(world),
-            abstract_package: Ok(abstract_package_provision(world)),
+            abstract_package: Ok(abstract_package_provision(&world.package)),
             abstract_initial: &world.abstract_initials,
         },
     }

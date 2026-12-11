@@ -17,7 +17,6 @@ mod test_support
 mod value_check
 use AbstractClass
 use AbstractInitial
-use AbstractModelJoinSupply
 use AbstractPackageProvision
 use AbstractProtocolBinding
 use AbstractProtocolSystem
