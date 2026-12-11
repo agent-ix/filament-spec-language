@@ -3,7 +3,7 @@
 //! wire bound carry, owned by the shared wire layer; `statistical` re-exports
 //! them at their public path.
 
-use crate::UndefinedEvaluation;
+use crate::model_check::counterexample::UndefinedEvaluation;
 
 /// How a verdict's bound compares the measured value with its threshold.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

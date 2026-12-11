@@ -34,24 +34,6 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
 
 [[item]]
-item = "certificate::CertificateLocus"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::subject::CheckedSubject"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::subject::SubjectPackage"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
 item = "model_check::settle::ResultLabel"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -92,24 +74,6 @@ item = "proof_result::verdict_label::Truth"
 class = "move-down"
 held_by = ["#4555"]
 note = "Base-owned verdict vocabulary; compatibility re-export remains at model_check::settle."
-
-[[item]]
-item = "probability_certificate::ExactProbabilityCertificate"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::ProbabilisticCounterexample"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::ProbabilityUndefinedWitness"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
 
 [[item]]
 item = "proof_result::cross_check::RecordedWarning"

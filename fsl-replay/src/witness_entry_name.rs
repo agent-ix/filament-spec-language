@@ -2,9 +2,7 @@
 //! FR-070: the canonical name of a structural node in a witness transcript.
 
 use filament_exact::NodeKey;
-use fsl_foundation::node_wire::node_key_to_text;
-
-use crate::NodeWireError;
+use fsl_foundation::node_wire::{node_key_to_text, NodeWireError};
 
 const HEX: &[u8; 16] = b"0123456789ABCDEF";
 
