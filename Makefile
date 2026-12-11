@@ -350,6 +350,7 @@ check-test-support-off:
 	cargo check --locked -p fsl-command --lib --bins
 	cargo check --locked -p fsl-conformance --lib --bins
 	cargo check --locked -p fsl-cst --lib --bins
+	cargo check --locked -p fsl-engine-zone --lib --bins
 	cargo check --locked -p fsl-eval --lib --bins
 	cargo check --locked -p fsl-forms --lib --bins
 	cargo check --locked -p fsl-jit --lib --bins
