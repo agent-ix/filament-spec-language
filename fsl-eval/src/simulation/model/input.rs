@@ -239,10 +239,6 @@ pub struct ModelCheckInput<'a> {
     /// the source route. Package claims are projected from admitted nodes;
     /// package reward bodies are read from provider projections instead.
     pub source_probabilistic: Option<&'a SourceProbabilisticModel>,
-    /// The facts beside the claims of the package route's probabilistic
-    /// model, in claim order; `None` on the source route, whose facts stay
-    /// with [`Self::source`].
-    probabilistic_facts: Option<&'a fsl_semantics::source::ProbabilisticModelFacts>,
     /// The state clauses, in the package's order.
     pub state_clauses: Vec<StateClauseEntry>,
     /// The `terminal` declarations (FR-411), or the refusal of their
@@ -289,14 +285,6 @@ pub type ReferenceBudget = (
 );
 
 impl<'a> ModelCheckInput<'a> {
-    /// The facts beside the claims of the package route's probabilistic
-    /// model; `None` on the source route.
-    pub fn package_probabilistic_facts(
-        &self,
-    ) -> Option<&'a fsl_semantics::source::ProbabilisticModelFacts> {
-        self.probabilistic_facts
-    }
-
     /// The original checked identity of a selectable current-state constraint.
     pub fn constraint_node(&self, name: &str) -> Option<NodeKey> {
         self.state_clauses
@@ -360,7 +348,6 @@ impl<'a> ModelCheckInput<'a> {
             time_sources: graph.time_sources(),
             probabilistic: graph.probabilistic_model(),
             source_probabilistic: Some(graph.probabilistic_model()),
-            probabilistic_facts: None,
             state_clauses: graph
                 .state_clauses()
                 .iter()
@@ -766,9 +753,15 @@ impl ProbabilisticParts {
             None => model_inputs,
         };
         let mut model =
-            StateModel::new_retaining(model_inputs, world.types(), packages, normalization)
+            StateModel::prepare_normalized_models(model_inputs, packages, normalization)
+                .and_then(|owners| {
+                    fsl_package::state_model_with_population_domains(
+                        model_inputs,
+                        world.types(),
+                        &owners,
+                    )
+                })
                 .map_err(PendingPackageForm::Model)?;
-        fsl_semantics::check::retain_model_population_domains(&mut model);
         let declared = package
             .supply()
             .and_then(|supply| supply.equality)
@@ -980,7 +973,6 @@ pub struct PackageModelInput<'p> {
     operations: OperationTable,
     probabilistic: CheckedProbabilisticModel,
     source_probabilistic: SourceProbabilisticModel,
-    probabilistic_facts: fsl_semantics::source::ProbabilisticModelFacts,
     rewards: PackageRewards,
     terminals: Vec<fsl_package::BareTerminal>,
     state_clauses: Vec<StateClauseEntry>,
@@ -1364,7 +1356,7 @@ impl<'p> PackageModelInput<'p> {
                 }
             }
         }
-        let (source_probabilistic, probabilistic_facts) =
+        let (source_probabilistic, _) =
             package_probabilistic_model(&model, &operations, &probabilistic_nodes, claim_forms)
                 .map_err(PendingPackageForm::Probabilistic)?;
         let (timed_models, time_sources) = if timed_trace {
@@ -1430,7 +1422,6 @@ impl<'p> PackageModelInput<'p> {
             operations,
             probabilistic,
             source_probabilistic,
-            probabilistic_facts,
             rewards,
             state_clauses,
             terminals,
@@ -1673,7 +1664,6 @@ impl<'p> PackageModelInput<'p> {
     ) -> Result<
         (
             filament_checked::model::hyper::CheckedHyperClause,
-            fsl_semantics::source::HyperClauseFacts,
             fsl_semantics::source::HyperClauseMetadata,
         ),
         PendingClauseForm,
@@ -1687,7 +1677,7 @@ impl<'p> PackageModelInput<'p> {
             fsl_semantics::source::package_hyper_clause(form, self.world.types(), position_limit)
                 .map_err(PendingClauseForm::Build)?;
         let source = fsl_semantics::source::hyper_clause_metadata(&clause, &facts, claim.node());
-        Ok((clause, facts, source))
+        Ok((clause, source))
     }
 
     /// FR-940 "Package form of a state-graph claim": the state-graph claim
@@ -1858,7 +1848,6 @@ impl<'p> PackageModelInput<'p> {
             time_sources: &self.time_sources,
             probabilistic: &self.probabilistic,
             source_probabilistic: Some(&self.source_probabilistic),
-            probabilistic_facts: Some(&self.probabilistic_facts),
             state_clauses: self.state_clauses.clone(),
             terminals: Ok(self
                 .terminals
