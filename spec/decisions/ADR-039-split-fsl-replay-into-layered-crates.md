@@ -445,10 +445,15 @@ channel names independently from the base getters, without calling the
 arena's deciding lookups.
 `ArenaNames` keeps its fields private. Its base-owned `from_members` only
 stores the maps, roles and nodes computed above; it derives no name,
-ambiguity, ordering or endpoint. This constructor and its stored-field
-getters, including `end_members`, are public at the base boundary, so the
-engine can assemble and borrow the data after extraction without field
-access across crates.
+ambiguity, ordering or endpoint. The new `from_members` and `end_members`
+stay crate-private until the base/engine split: at that cut they widen to
+the replay engine under criterion 3, so it can assemble and borrow the data
+without field access across crates. The already-public stored-field
+getters keep their visibility. Arena consumers name the canonical public
+`protocol_analysis::arena::vocabulary` module; the arena parent retains no
+old type-path re-exports. The product types are exported directly from their
+defining vocabulary at the root facade; the product parent retains no
+intermediate type re-exports.
 
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at

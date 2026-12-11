@@ -24,7 +24,7 @@ use super::protocol_system::AbstractProtocolSystem;
 use super::vocabulary::{
     ProtocolStep, ProtocolStepView, ProtocolSteps, StateIndex, StepViewRefusal, UnsteppedConstruct,
 };
-use crate::protocol_analysis::arena::ArenaNames;
+use crate::protocol_analysis::arena::vocabulary::ArenaNames;
 
 /// FR-578: the step view over the protocol subject `subject`, whose clause's
 /// steps resolve to the linked package's nodes through `names`

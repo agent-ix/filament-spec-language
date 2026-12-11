@@ -657,7 +657,7 @@ pub fn arena_names(
     package: &CheckedPackageV2,
     protocol: &CheckedNodeId,
     premises: &crate::protocol_analysis::ProtocolPremises,
-) -> Result<crate::protocol_analysis::arena::ArenaNames, ViewRefusal> {
+) -> Result<crate::protocol_analysis::arena::vocabulary::ArenaNames, ViewRefusal> {
     let view = protocol_view(package, protocol)?;
     let graph = package.resolved_graph();
     let named = |ids: &[&CheckedNodeId]| {

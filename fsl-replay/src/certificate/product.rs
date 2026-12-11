@@ -23,13 +23,13 @@ use fsl_foundation::budget::OutputAdmissionFailure;
 use ix_trace_rs::implements;
 
 mod relation;
-mod vocabulary;
+pub(crate) mod vocabulary;
 pub use crate::model_check::outcome::{
     HyperExecutionEdges, HyperSubjectClosure, HyperTransitionEdge, HyperTransitionTuple,
     ProductClosure, ProductClosureCertificate, ProductStateKey,
 };
 pub use relation::HyperTupleStop;
-pub use vocabulary::{HyperProductMember, ProductEvidence};
+use vocabulary::HyperProductMember;
 
 use super::closure::{CertificateRejection, TemporalCertificateCheck};
 use super::scc::{check_partition, CertificateState, ProductGraph};

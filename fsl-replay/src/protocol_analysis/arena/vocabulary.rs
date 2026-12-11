@@ -28,7 +28,7 @@ impl ArenaNames {
     /// Store supplied name maps, channel ends, ordered roles and obligation nodes.
     /// The caller resolves ambiguity, orders the roles and derives channel ends.
     #[must_use]
-    pub fn from_members(
+    pub(crate) fn from_members(
         controls: BTreeMap<String, Option<CheckedNodeId>>,
         channels: BTreeMap<String, Option<CheckedNodeId>>,
         ends: BTreeMap<CheckedNodeId, (usize, usize)>,
@@ -69,7 +69,7 @@ impl ArenaNames {
     }
 
     /// Borrow the stored channel ends, indexed by channel node.
-    pub fn end_members(&self) -> &BTreeMap<CheckedNodeId, (usize, usize)> {
+    pub(crate) fn end_members(&self) -> &BTreeMap<CheckedNodeId, (usize, usize)> {
         &self.ends
     }
 

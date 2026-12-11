@@ -21,7 +21,7 @@ use fsl_eval::simulation::model::{ModelFinding, ModelSystem, TerminalClass};
 use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTransition, StepKind};
 
 use super::protocol_system::AbstractProtocolSystem;
-use fsl_replay::protocol_analysis::arena::ArenaNames;
+use fsl_replay::protocol_analysis::arena::vocabulary::ArenaNames;
 
 pub(super) use fsl_replay::{
     ProtocolStep, ProtocolStepView, ProtocolSteps, StateIndex, StepViewRefusal, UnsteppedConstruct,

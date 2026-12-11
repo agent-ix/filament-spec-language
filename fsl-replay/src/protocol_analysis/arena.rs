@@ -18,8 +18,8 @@ use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_package::protocol_view::ViewRefusal;
 use ix_trace_rs::implements;
 
-mod vocabulary;
-pub use vocabulary::{ArenaNames, FindingValue, RoleStep};
+pub mod vocabulary;
+use vocabulary::{ArenaNames, FindingValue, RoleStep};
 
 use super::{ObservationClass, Observed, ProtocolPremises, StrategyAction};
 
