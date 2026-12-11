@@ -1829,7 +1829,7 @@ mod tests {
         let (record, item) = write(true);
         let written = item["diagnostic"].clone();
         assert!(record.settled_by_disposition());
-        assert!(record.backend().is_none());
+        assert_eq!(record.backend(), Some(&BackendId::new("test-a")));
         assert_eq!(item["category"], "unsupported");
         assert_eq!(
             written,
@@ -1863,7 +1863,7 @@ mod tests {
         let (record, item) = write(false);
         let written = item["diagnostic"].clone();
         assert!(record.settled_by_disposition());
-        assert!(record.backend().is_none());
+        assert_eq!(record.backend(), Some(&BackendId::new("test-a")));
         assert_eq!(item["category"], "unsupported");
         assert_eq!(
             written,
