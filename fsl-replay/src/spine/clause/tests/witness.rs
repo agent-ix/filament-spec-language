@@ -2934,7 +2934,7 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
     let native_bytes = crate::spine::write_clause_run_result(&report).unwrap();
     let native: serde_json::Value = serde_json::from_slice(&native_bytes).unwrap();
     let encoded = |record: &SeparatingWitnessRecord| {
-        let wire = crate::result::RecordWire::of(record).unwrap();
+        let wire = crate::shared_wire::witness_record::RecordWire::of(record).unwrap();
         let value = serde_json::to_value(wire).unwrap();
         filament_canonical::to_vec(&value, filament_canonical::Limits::new(u64::MAX)).unwrap()
     };
