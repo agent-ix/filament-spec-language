@@ -88,7 +88,7 @@ records of a value function"). `ValueFunctionFamily::requirements()`
 returns one `ValueClaim` per such application, whose extent `check`
 classified with each domain keyed by binder; S3 keys each claim by the
 occurrence at its site and names each binder's parameter node
-(`fsl-semantics/src/check/claims.rs`). A family whose forms carry no
+(`fsl-semantics-check/src/check/claims.rs`). A family whose forms carry no
 FR-057 kind returns no claim.
 
 ## Removal condition
@@ -131,13 +131,13 @@ above.
 **Required tests, as delivered:**
 - Clause-level unit: `fsl-eval/src/value/expression/family.rs`'s
   `family_contract_tests::value_function_family_checks_through_the_contract`,
-  and `fsl-semantics/src/check/family.rs`'s
+  and `fsl-semantics-check/src/check/family.rs`'s
   `checking_tests::two_contexts_from_the_same_declarations_check_identically`.
 - Builder-ordering: not applicable to this family -- a function declaration
   has no independently meaningful clause sequence (ADR-012 §4.1's test);
   this is recorded rather than silently skipped.
 - Seam-probe: `xtask/src/seam_probe.rs`'s checked-in `checked_in_locations()`
-  names `FamilyKind::catalog_code_prefix` (`fsl-semantics/src/family/mod.rs`)
+  names `FamilyKind::catalog_code_prefix` (`fsl-semantics-check/src/family/mod.rs`)
   as this migration's surviving S1 seam, demonstrated by a real failing
   build under `RUSTFLAGS=--cfg seam_probe` (FR-063). This migration's first
   implementation pass added a second S1 location, a `stage_hooks`
@@ -151,7 +151,7 @@ above.
 - Wire-totality: `fsl-package/src/emit/tests.rs`'s
   `a_function_identity_survives_emission_and_the_i2_read` asserts the real
   `fsl_package::emit`/I2 round trip recovers the minted identity, and
-  `fsl-semantics/src/family/mod.rs`'s own `FamilyKind` `match`es (the
+  `fsl-semantics-check/src/family/mod.rs`'s own `FamilyKind` `match`es (the
   seam-probe target above) have no `_` arm.
 - Backend-absence corpus: not applicable -- function declaration and
   application requests no FR-057 capability kind (see this document's
@@ -175,7 +175,7 @@ above.
   seam `evaluate_declaration` in `fsl-eval/src/value/expression/mod.rs`, which
   `CheckedPackage::call` calls.
 - Requirement derivation: `FamilyContract::requirements` for
-  `ValueFunctionFamily` in `fsl-semantics/src/check/family.rs`, per this
+  `ValueFunctionFamily` in `fsl-semantics-check/src/check/family.rs`, per this
   document's own note above.
 
 **Real deleted symbols from this migration** (FR-066-AC-4). **Correction
@@ -200,22 +200,22 @@ The following, in contrast, existed in that first commit and were removed by a l
 commit on this branch, in the PR #262 review round -- real deletions
 someone can find:
 - `FamilyContract::package` and `ValueFunctionFamily`'s implementation of it
-  (`fsl-semantics/src/family/contract.rs`, `src/value/expression/family.rs`) -- deleted
+  (`fsl-semantics-check/src/family/contract.rs`, `src/value/expression/family.rs`) -- deleted
   because `emit_function_package_v2` never read its output (F1/F2 above).
-- `stage_hooks`, `Stage` and `HookStatus` (`fsl-semantics/src/family/mod.rs`) -- deleted
+- `stage_hooks`, `Stage` and `HookStatus` (`fsl-semantics-check/src/family/mod.rs`) -- deleted
   because their only non-test callers were three `assert_eq!` sites
   asserting a hand-written `match`'s own literal result against itself, and
   removing those fabricated callers left the table with no real reader
-  (PR #262 review, finding F7; see `fsl-semantics/src/family/mod.rs`'s own module doc and
+  (PR #262 review, finding F7; see `fsl-semantics-check/src/family/mod.rs`'s own module doc and
   FR-063's "Correction to merged spec" note on the seam-probe's checked-in
   list).
 - `FamilyKind::all()` and `assert_distinct_catalog_code_prefixes`
-  (`fsl-semantics/src/family/mod.rs`) -- deleted for the same reason as `stage_hooks`
+  (`fsl-semantics-check/src/family/mod.rs`) -- deleted for the same reason as `stage_hooks`
   (F7); the compile-time distinctness check `const _` in the same file
   replaces the property it asserted with one enforced on every build, not
   only under `cargo test`.
 - `StageFailure::Fault` and this crate's own `InternalFault`
-  (`fsl-semantics/src/family/outcome.rs`) -- deleted (F7): their one construction site
+  (`fsl-semantics-check/src/family/outcome.rs`) -- deleted (F7): their one construction site
   compared `mint_declaration_identity`'s output against itself, which
   cannot fail by construction, not by anything the runtime checked.
   `src/diagnostic.rs`'s own `InternalFault` (landed later, from `#213` S-5)
