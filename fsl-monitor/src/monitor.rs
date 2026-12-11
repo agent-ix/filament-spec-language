@@ -1505,42 +1505,4 @@ mod tests {
             Err(StageFailure::Fault(_))
         ));
     }
-
-    /// FR-283-AC-3: the exact bytes of the whole-request document of each
-    /// admission refusal arm.
-    #[trace("FR-283-AC-3")]
-    #[test]
-    fn an_admission_refusal_document_has_these_exact_bytes() {
-        let record = || {
-            AdmissionFailure::Refused(Box::new(AdmissionRecord {
-                catalog: CatalogCode::new("invalid_runtime_input", "invalid-value"),
-                fields: BTreeMap::from([("member", "trace".to_owned())]),
-                path: Vec::new(),
-                kernel: None,
-            }))
-        };
-        let bytes = |refusal: MonitorRefusal| {
-            String::from_utf8(refusal.document().to_bytes().expect("encodes")).expect("UTF-8")
-        };
-        assert_eq!(
-            bytes(MonitorRefusal::Admission {
-                position: 3,
-                failure: Box::new(record()),
-            }),
-            r#"{"artifacts":[],"category":"refusal","diagnostics":[{"cause":"invalid-value","code":"invalid_runtime_input","details":{"member":"trace"},"locus":null,"message":"trace position 3: admission refused: invalid_runtime_input/invalid-value (member=trace)"}],"format":"filament-outcome/1","items":[],"last_stage":"S6a","operation":"monitor","result":null}"#
-        );
-        assert_eq!(
-            bytes(MonitorRefusal::ClauseRefused {
-                clause: "c".to_owned(),
-                failure: Box::new(AdmissionFailure::Fault(fault())),
-            }),
-            r#"{"artifacts":[],"category":"internal-failure","diagnostics":[{"cause":"established-invariant-broken","code":"runtime_invariant","details":null,"locus":null,"message":"clause `c`: internal fault in admission: test: a-broken-invariant"}],"format":"filament-outcome/1","items":[],"last_stage":"S6a","operation":"monitor","result":null}"#
-        );
-        assert_eq!(
-            bytes(MonitorRefusal::State {
-                failure: Box::new(refused()),
-            }),
-            r#"{"artifacts":[],"category":"refusal","diagnostics":[{"cause":"invalid-value","code":"invalid_runtime_input","details":null,"locus":null,"message":"the checkpoint does not fit the package and request"}],"format":"filament-outcome/1","items":[],"last_stage":"S6a","operation":"monitor","result":null}"#
-        );
-    }
 }

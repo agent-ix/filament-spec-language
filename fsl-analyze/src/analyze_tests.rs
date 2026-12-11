@@ -2593,44 +2593,4 @@ mod tests {
             .expect("the control full terminal wire is admitted"),
         );
     }
-
-    /// FR-286-AC-43: the exact bytes of the two whole-request refusals that
-    /// carry an admission failure, and of an incomplete one.
-    #[trace("FR-286-AC-43")]
-    #[test]
-    fn an_admission_refusal_request_document_has_these_exact_bytes() {
-        let failure = || {
-            AdmissionFailure::Refused(Box::new(
-                filament_semantic_value::admission::AdmissionRecord {
-                    catalog: CatalogCode::new("invalid_runtime_input", "invalid-value"),
-                    fields: std::collections::BTreeMap::from([("member", "items".to_owned())]),
-                    path: Vec::new(),
-                    kernel: None,
-                },
-            ))
-        };
-        let bytes = |refusal: AnalyzeRefusal| {
-            String::from_utf8(refusal.document().to_bytes().expect("encodes")).expect("UTF-8")
-        };
-        assert_eq!(
-            bytes(AnalyzeRefusal::Document(failure())),
-            r#"{"aggregate":{"gaps":[],"status":"incomplete"},"artifacts":[],"category":"refusal","diagnostics":[{"cause":"invalid-value","code":"invalid_runtime_input","details":{"member":"items"},"locus":null,"message":"admission refused: invalid_runtime_input/invalid-value"}],"format":"filament-outcome/1","items":[],"last_stage":null,"operation":"analyze","registry":[],"result":null}"#
-        );
-        assert_eq!(
-            bytes(AnalyzeRefusal::Binding(failure())),
-            r#"{"aggregate":{"gaps":[],"status":"incomplete"},"artifacts":[],"category":"refusal","diagnostics":[{"cause":"invalid-value","code":"invalid_runtime_input","details":{"member":"items"},"locus":null,"message":"admission refused: invalid_runtime_input/invalid-value"}],"format":"filament-outcome/1","items":[],"last_stage":"S4","operation":"analyze","registry":[],"result":null}"#
-        );
-        let exhausted = AdmissionFailure::Incomplete(Box::new(
-            filament_semantic_value::admission::AdmissionRecord {
-                catalog: CatalogCode::new("resource_exhausted", "allocation-failed"),
-                fields: std::collections::BTreeMap::new(),
-                path: Vec::new(),
-                kernel: None,
-            },
-        ));
-        assert_eq!(
-            bytes(AnalyzeRefusal::Document(exhausted)),
-            r#"{"aggregate":{"gaps":[],"status":"incomplete"},"artifacts":[],"category":"incomplete","diagnostics":[{"cause":"allocation-failed","code":"resource_exhausted","details":null,"locus":null,"message":"admission incomplete: resource_exhausted/allocation-failed"}],"format":"filament-outcome/1","items":[],"last_stage":null,"operation":"analyze","registry":[],"result":null}"#
-        );
-    }
 }

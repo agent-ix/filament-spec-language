@@ -119,12 +119,17 @@ impl Serialize for OutcomeDocumentWriter<'_> {
 
 #[cfg(test)]
 mod tests {
-    use filament_semantic_value::catalog::Category;
+    use std::collections::BTreeMap;
+
+    use filament_semantic_value::catalog::{CatalogCode, Category, InternalFault};
+    use fsl_analyze::analyze::AnalyzeRefusal;
+    use fsl_analyze::monitor::MonitorRefusal;
     use fsl_replay::outcome::{
         GenerateArtifact, GenerateItemRecord, GenerateItemResult, GenerateOutcomeItem,
         GenerateSourceMapEntry, GenerateTarget,
     };
     use fsl_replay::{Operation, OutcomeDocument, OutcomeStage};
+    use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
     use ix_trace_rs::trace;
 
     use super::outcome_document_bytes;
@@ -258,6 +263,90 @@ mod tests {
         assert_eq!(
             outcome_document_bytes(&document).expect("native fence outcome encodes"),
             br#"{"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/1","items":[{"category":"success","diagnostics":[],"first_line":3,"unit":{"body":{"authority":"test","identity":"body"},"clause":"Invariant","document":{"authority":"test","identity":"doc"},"path":"src/example.md"}}],"last_stage":"S4","operation":"check","result":null}"#
+        );
+    }
+
+    /// FR-283-AC-3: the exact bytes of the whole-request document of each
+    /// admission refusal arm.
+    #[trace("FR-283-AC-3")]
+    #[test]
+    fn a_monitor_admission_refusal_document_has_these_exact_bytes() {
+        let record = || {
+            AdmissionFailure::Refused(Box::new(AdmissionRecord {
+                catalog: CatalogCode::new("invalid_runtime_input", "invalid-value"),
+                fields: BTreeMap::from([("member", "trace".to_owned())]),
+                path: Vec::new(),
+                kernel: None,
+            }))
+        };
+        let bytes = |refusal: MonitorRefusal| {
+            String::from_utf8(outcome_document_bytes(&refusal.document()).expect("encodes"))
+                .expect("UTF-8")
+        };
+        assert_eq!(
+            bytes(MonitorRefusal::Admission {
+                position: 3,
+                failure: Box::new(record()),
+            }),
+            r#"{"artifacts":[],"category":"refusal","diagnostics":[{"cause":"invalid-value","code":"invalid_runtime_input","details":{"member":"trace"},"locus":null,"message":"trace position 3: admission refused: invalid_runtime_input/invalid-value (member=trace)"}],"format":"filament-outcome/1","items":[],"last_stage":"S6a","operation":"monitor","result":null}"#
+        );
+        assert_eq!(
+            bytes(MonitorRefusal::ClauseRefused {
+                clause: "c".to_owned(),
+                failure: Box::new(AdmissionFailure::Fault(InternalFault::new(
+                    "test",
+                    "a-broken-invariant"
+                ))),
+            }),
+            r#"{"artifacts":[],"category":"internal-failure","diagnostics":[{"cause":"established-invariant-broken","code":"runtime_invariant","details":null,"locus":null,"message":"clause `c`: internal fault in admission: test: a-broken-invariant"}],"format":"filament-outcome/1","items":[],"last_stage":"S6a","operation":"monitor","result":null}"#
+        );
+        assert_eq!(
+            bytes(MonitorRefusal::State {
+                failure: Box::new(AdmissionFailure::Refused(Box::new(AdmissionRecord {
+                    catalog: CatalogCode::new("invalid_runtime_input", "invalid-value"),
+                    fields: BTreeMap::new(),
+                    path: Vec::new(),
+                    kernel: None,
+                }))),
+            }),
+            r#"{"artifacts":[],"category":"refusal","diagnostics":[{"cause":"invalid-value","code":"invalid_runtime_input","details":null,"locus":null,"message":"the checkpoint does not fit the package and request"}],"format":"filament-outcome/1","items":[],"last_stage":"S6a","operation":"monitor","result":null}"#
+        );
+    }
+
+    /// FR-286-AC-43: the exact bytes of the two whole-request refusals that
+    /// carry an admission failure, and of an incomplete one.
+    #[trace("FR-286-AC-43")]
+    #[test]
+    fn an_analyze_admission_refusal_document_has_these_exact_bytes() {
+        let failure = || {
+            AdmissionFailure::Refused(Box::new(AdmissionRecord {
+                catalog: CatalogCode::new("invalid_runtime_input", "invalid-value"),
+                fields: BTreeMap::from([("member", "items".to_owned())]),
+                path: Vec::new(),
+                kernel: None,
+            }))
+        };
+        let bytes = |refusal: AnalyzeRefusal| {
+            String::from_utf8(outcome_document_bytes(&refusal.document()).expect("encodes"))
+                .expect("UTF-8")
+        };
+        assert_eq!(
+            bytes(AnalyzeRefusal::Document(failure())),
+            r#"{"aggregate":{"gaps":[],"status":"incomplete"},"artifacts":[],"category":"refusal","diagnostics":[{"cause":"invalid-value","code":"invalid_runtime_input","details":{"member":"items"},"locus":null,"message":"admission refused: invalid_runtime_input/invalid-value"}],"format":"filament-outcome/1","items":[],"last_stage":null,"operation":"analyze","registry":[],"result":null}"#
+        );
+        assert_eq!(
+            bytes(AnalyzeRefusal::Binding(failure())),
+            r#"{"aggregate":{"gaps":[],"status":"incomplete"},"artifacts":[],"category":"refusal","diagnostics":[{"cause":"invalid-value","code":"invalid_runtime_input","details":{"member":"items"},"locus":null,"message":"admission refused: invalid_runtime_input/invalid-value"}],"format":"filament-outcome/1","items":[],"last_stage":"S4","operation":"analyze","registry":[],"result":null}"#
+        );
+        let exhausted = AdmissionFailure::Incomplete(Box::new(AdmissionRecord {
+            catalog: CatalogCode::new("resource_exhausted", "allocation-failed"),
+            fields: BTreeMap::new(),
+            path: Vec::new(),
+            kernel: None,
+        }));
+        assert_eq!(
+            bytes(AnalyzeRefusal::Document(exhausted)),
+            r#"{"aggregate":{"gaps":[],"status":"incomplete"},"artifacts":[],"category":"incomplete","diagnostics":[{"cause":"allocation-failed","code":"resource_exhausted","details":null,"locus":null,"message":"admission incomplete: resource_exhausted/allocation-failed"}],"format":"filament-outcome/1","items":[],"last_stage":null,"operation":"analyze","registry":[],"result":null}"#
         );
     }
 }
