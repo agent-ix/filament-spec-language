@@ -54,6 +54,15 @@ fn simulation(world: &World) -> ModelSimulationRequest<'_> {
     request
 }
 
+fn package_provision(world: &World) -> fsl_package_base::PackageProvision {
+    let simulation = simulation(world);
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(simulation.emit).analysis(),
+    );
+    fsl_package_base::PackageProvision::new(emission, fsl_package_base::ClosureProvision::default())
+}
+
 fn model_limits() -> ModelCheckLimits {
     ModelCheckLimits {
         limits: fsl_eval::simulation::ExplorationLimits {
@@ -137,6 +146,7 @@ fn closure(mutation: u8, index: usize) {
             .expect("ring subject names its checked package"),
         temporal_clock_selections: &[],
         item: fsl_replay::CheckItem::Clause { claim: &claim },
+        package_provision: Ok(Some(package_provision(&world))),
         smt_encoding: Default::default(),
     };
     let check = |certificate: &_| {
@@ -255,6 +265,7 @@ fn zone(mutation: u8, index: usize) {
             ZoneCertificateRequest {
                 subject: fsl_replay::checked_subject(&simulation(&world), Vec::new())
                     .expect("zone subject names its checked package"),
+                package_provision: Ok(Some(package_provision(&world))),
                 model: "M",
                 max_clocks: clock_limit,
                 item: CertifiedItem::Clause {

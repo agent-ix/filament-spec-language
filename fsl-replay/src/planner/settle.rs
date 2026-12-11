@@ -20,7 +20,7 @@ use serde_json::{json, Map, Value};
 use super::declaration::{
     ClauseFacts, DerivedSlot, ItemRole, PlannerDeclaration, SlotBacking, SlotRole,
 };
-use super::key::{ExtentClass, FairnessKey, KeyWireError};
+use super::key::{extent_class_spelling, ExtentClass, FairnessKey, KeyWireError};
 use super::request::{
     EnvironmentRecord, PremiseResult, RecordSupplies, SettlementRequest, SlotFill,
 };
@@ -918,7 +918,7 @@ impl SlotOutcome {
             slot.insert("certification".to_owned(), json!(certification.as_str()));
         }
         if let Some(extent) = self.extent {
-            slot.insert("extent".to_owned(), json!(extent.as_str()));
+            slot.insert("extent".to_owned(), json!(extent_class_spelling(extent)));
             if extent == ExtentClass::Bounded {
                 slot.insert("bounds".to_owned(), Value::Array(self.bounds.clone()));
             }

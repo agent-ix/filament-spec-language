@@ -407,7 +407,8 @@ fn prepared_original_targets_receive_the_native_stop_without_late_construction()
     ));
     assert_same_bound_model(&model, &expected_model);
     assert_original_denial(terminal.load_buffering_diagnostics().unwrap());
-    let (terminal, item, previous) = terminal.move_load_buffering_diagnostics_to_outcome(item);
+    let (terminal, item, previous) =
+        crate::move_load_buffering_diagnostics_to_outcome(terminal, item);
     assert!(matches!(
         previous.expect("return the outcome's previous stream").native(),
         DiagnosticWarningStream::Complete { warnings, .. } if warnings.is_empty()

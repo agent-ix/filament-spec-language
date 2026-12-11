@@ -152,12 +152,13 @@ mod scalar_smt;
 mod solver_status;
 pub use solver_status::SolverStatus;
 mod task_transition;
+use fsl_foundation::task_transition::{
+    TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
+};
 pub use model_check::digital_state_graph::{
     explore_digital_state_graph, DigitalGraphEdge, DigitalGraphLimit, DigitalStateGraph,
 };
-pub use task_transition::{
-    TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity, TaskTransitionTemplate,
-};
+pub use task_transition::TaskTransitionTemplate;
 mod monitor_plan;
 mod not_digitisable;
 mod object_environment;
@@ -374,6 +375,8 @@ pub use certificate::task_product::{
     TaskTimeProgress,
 };
 pub use certificate::zone::{LuBounds, Zone, ZoneError};
+#[cfg(feature = "test-support")]
+pub use certificate::zone_certificate::AbstractPackageProvision;
 pub use certificate::zone_certificate::{
     check_free_delay_zone_certificate, check_state_graph_certificate, check_zone_certificate,
     check_zone_certificate_accounted, AcceptanceSet, CertEdge, CertNode, CertifiedItem,
@@ -673,8 +676,11 @@ pub use instance_records::{
     InstanceVerdict, UnfinishedFold,
 };
 pub use not_digitisable::{digital_closed_constraint, NotDigitisable, NotDigitisableRule};
-pub use outcome::undefined_reason;
-pub use outcome::StateGraphInstance;
+pub use outcome::diagnostic::OutcomeDiagnostic;
+pub use outcome::label::{undefined_reason, ItemLabel, Operation, OUTCOME_FORMAT};
+pub use outcome::locus::OutcomeLocus;
+pub use outcome::move_load_buffering_diagnostics_to_outcome;
+pub use outcome::wire_values::StateGraphInstance;
 pub use outcome::{
     assignments_wire, assignments_wire_with_enum_members, certificate_identity_wire,
     claim_locus_wire, graph_evidence_wire, graph_evidence_wire_for_parameters,
@@ -691,11 +697,10 @@ pub use outcome::{
     ConformanceInstanceRecoveryOutput, ConformanceMessageBoundOutput, ConformanceObligationOutput,
     ConformancePrefixOutput, ConformanceProjectionOutput, ConformanceRecordingIdentity,
     ConformanceRecoveryOutcome, ConformanceReplayOutput, CounterexampleWireError, ExecuteResult,
-    ItemCause, ItemLabel, ModelCounterexampleWire, OmittedWitness, Operation, OutcomeDiagnostic,
-    OutcomeDiagnosticRead, OutcomeDocument, OutcomeDocumentRead, OutcomeItem, OutcomeItemError,
-    OutcomeLocus, OutcomeReadError, OutcomeStage, OutcomeWriteError, ParityReason,
-    ProbabilisticValueSchema, RecordingResultCause, TemporalCounterexampleReadRefusal,
-    TraceAlphabet, UnspelledMember, WitnessDeclarations, OUTCOME_FORMAT,
+    ItemCause, ModelCounterexampleWire, OmittedWitness, OutcomeDiagnosticRead, OutcomeDocument,
+    OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeReadError, OutcomeStage,
+    OutcomeWriteError, ParityReason, ProbabilisticValueSchema, RecordingResultCause,
+    TemporalCounterexampleReadRefusal, TraceAlphabet, UnspelledMember, WitnessDeclarations,
 };
 pub use planner::{
     read_premise_item, read_result_entry, read_settlement_request, Budget, PlannerDeclaration,

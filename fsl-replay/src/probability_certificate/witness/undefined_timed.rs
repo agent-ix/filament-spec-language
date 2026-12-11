@@ -138,8 +138,7 @@ pub(super) fn replay(
         current,
         TimedWitnessPosition {
             tail: crate::DigitalTail::Running,
-            monitor: elapsed_measure_monitor(elapsed_phase.as_deref())
-                .or_else(|| monitor.clone()),
+            monitor: elapsed_measure_monitor(elapsed_phase.as_deref()).or_else(|| monitor.clone()),
             elapsed: rational(0),
             measure_started_at: measure_started_at.as_ref(),
         },

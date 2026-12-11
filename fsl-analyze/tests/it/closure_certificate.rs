@@ -234,6 +234,7 @@ impl World {
                 meter,
             ))
             .expect("the subject names its package"),
+            package_provision: Ok(None),
             item,
             smt_encoding: fsl_replay::SmtEncodingLimits::default(),
         }

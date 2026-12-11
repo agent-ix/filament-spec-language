@@ -396,7 +396,8 @@ fn certified<O>(
                 }
                 ZoneCertificateRefusal::ObligationMismatch { .. }
                 | ZoneCertificateRefusal::IdentityMismatch { .. }
-                | ZoneCertificateRefusal::RefinementMismatch { .. } => {
+                | ZoneCertificateRefusal::RefinementMismatch { .. }
+                | ZoneCertificateRefusal::ProvisionBinding(_) => {
                     ZoneCheckRecord::inconclusive(InconclusiveCause::ReplayRefused(
                         fsl_foundation::diagnostic::Code::StaleDependency,
                     ))
@@ -408,6 +409,7 @@ fn certified<O>(
                 // A checker that cannot read the certificate's item is a tool
                 // failure (ADR-013 C-09), never a verdict.
                 ZoneCertificateRefusal::Package(_)
+                | ZoneCertificateRefusal::Provision(_)
                 | ZoneCertificateRefusal::Admission(_)
                 | ZoneCertificateRefusal::TimedSubject(_)
                 | ZoneCertificateRefusal::TaskProductPlan(_)

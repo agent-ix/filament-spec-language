@@ -109,20 +109,21 @@ pub(super) fn certificate_graph(
     }
     stage(Stage::Original)?;
     let captured = CapturedStates::default();
-    let mut original = enumerate_graph_capturing::<filament_checked::model::probabilistic::CheckedPredicate>(
-        system,
-        None,
-        binding,
-        workload,
-        limits,
-        cancel,
-        identity,
-        meter,
-        storage,
-        false,
-        true,
-        Some(&captured),
-    )?;
+    let mut original =
+        enumerate_graph_capturing::<filament_checked::model::probabilistic::CheckedPredicate>(
+            system,
+            None,
+            binding,
+            workload,
+            limits,
+            cancel,
+            identity,
+            meter,
+            storage,
+            false,
+            true,
+            Some(&captured),
+        )?;
     // The subject selects the profile (FR-201): the DTMC profile when every
     // state has one distribution, the MDP profile otherwise. A document under
     // the other profile is an objective mismatch.

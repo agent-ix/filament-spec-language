@@ -1046,11 +1046,13 @@ type PendingTree = (
 
 pub(super) enum OrderedTreeObservation<'a> {
     Initial(&'a [super::PhysicalChoice]),
-    Ready((
-        &'a TimedState,
-        &'a [PhysicalChoice],
-        &'a filament_checked::model::probabilistic::ProbScheduler,
-    )),
+    Ready(
+        (
+            &'a TimedState,
+            &'a [PhysicalChoice],
+            &'a filament_checked::model::probabilistic::ProbScheduler,
+        ),
+    ),
     Actual {
         point: &'a TimedState,
         choices: &'a [super::PhysicalChoice],
@@ -1130,9 +1132,7 @@ pub(super) fn ordered_trees_with(
     let (actual, symbolic, initial_choices) = match observation {
         OrderedTreeObservation::Initial(choices) => (None, None, Some(choices)),
         OrderedTreeObservation::Ready(symbolic) => (None, Some(symbolic), None),
-        OrderedTreeObservation::Actual { point, choices } => {
-            (Some(point), None, Some(choices))
-        }
+        OrderedTreeObservation::Actual { point, choices } => (Some(point), None, Some(choices)),
     };
     let super::SourceContext {
         timed, caps, scale, ..
@@ -1903,9 +1903,7 @@ fn queue_symbolic_post(
     }
     if !rest.is_empty() {
         let state = post.post.map_or(&post.frame.state, |post| post.post());
-        let frame = post
-            .frame
-            .fork_with_state(source.timed, state, budget)?;
+        let frame = post.frame.fork_with_state(source.timed, state, budget)?;
         budget.reserve_vector(&mut post.pending, 1)?;
         post.pending.push((frame, None, ages(budget)?, rest, false));
     }

@@ -13,6 +13,7 @@ use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::node_wire::{node_key_from_json, node_key_to_json, NodeWireError};
+pub(crate) use fsl_semantics::check::ExtentClass;
 use serde_json::{json, Map, Value};
 
 use super::declaration::SlotRole;
@@ -20,6 +21,15 @@ use super::json::{array, canonical_text, check_members, count, object, require, 
 use crate::proof_result::child;
 use fsl_package_base::ObligationIdentity;
 use ix_trace_rs::implements;
+
+/// The FSpec FR-331 spelling used by planner item and result documents.
+#[implements("FR-529-AC-1", "FR-529-AC-13")]
+pub(super) const fn extent_class_spelling(extent: ExtentClass) -> &'static str {
+    match extent {
+        ExtentClass::Bounded => "bounded",
+        ExtentClass::Unbounded => "unbounded",
+    }
+}
 
 /// FR-290's closed capability-kind vocabulary (`filament.capability-kind/v1`).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -190,26 +200,6 @@ pub struct Correspondence {
     pub operation: Option<OperationRef>,
 }
 
-/// An extent's classification (FSpec FR-331 "Items"); the bounds themselves
-/// are not part of the slot key.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum ExtentClass {
-    /// `bounded`.
-    Bounded,
-    /// `unbounded`.
-    Unbounded,
-}
-
-impl ExtentClass {
-    /// The classification's spelling.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Bounded => "bounded",
-            Self::Unbounded => "unbounded",
-        }
-    }
-}
-
 /// One fairness constraint of an item's resolved fairness set, as its
 /// canonical JSON text: equal exactly when the constraints are.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -287,7 +277,9 @@ impl ItemKey {
     /// occurrence ordinal. The model owning the claim is not on the wire, so
     /// the subject member carries it.
     #[implements("FR-201-AC-87")]
-    pub fn identity(&self) -> Result<ObligationIdentity, fsl_package_base::ObligationIdentityError> {
+    pub fn identity(
+        &self,
+    ) -> Result<ObligationIdentity, fsl_package_base::ObligationIdentityError> {
         ObligationIdentity::from_claim_occurrence(&self.claim)
     }
 }
@@ -379,7 +371,7 @@ impl ItemKey {
         );
         item.insert(
             "extent".to_owned(),
-            json!({"classification": self.extent.as_str()}),
+            json!({"classification": extent_class_spelling(self.extent)}),
         );
         if let Some(temporal) = &self.temporal {
             let mut members = Map::new();

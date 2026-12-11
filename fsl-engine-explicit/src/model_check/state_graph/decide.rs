@@ -35,7 +35,7 @@ use fsl_replay::{
 };
 
 use super::explore::StateReplay;
-use super::{ExploredStateGraph, GraphNode, InstanceView, NodeIndex};
+use super::{ExploredStateGraph, GraphNode, InstanceView, StateGraphNodeIndex};
 use crate::model_check::component_visits;
 use crate::model_check::refusal::fault;
 use crate::model_check::refusal::ModelCheckRefusal;
@@ -108,7 +108,7 @@ impl<'g> Reader<'g> {
         }
     }
 
-    fn key_at(&self, node: NodeIndex) -> Result<StateKey, ModelCheckRefusal> {
+    fn key_at(&self, node: StateGraphNodeIndex) -> Result<StateKey, ModelCheckRefusal> {
         let graph_node = self
             .graph
             .nodes
@@ -130,7 +130,7 @@ impl<'g> Reader<'g> {
     /// Whether `node` is open for the instance: open in the graph, or a
     /// predicate of the instance read refused there.
     fn is_open(&self, node: usize) -> bool {
-        self.refused[node] || self.graph.open.contains_key(&NodeIndex(node))
+        self.refused[node] || self.graph.open.contains_key(&StateGraphNodeIndex(node))
     }
 
     /// Whether `role` holds at `node`: `None` when it is undefined, refused
@@ -146,7 +146,7 @@ impl<'g> Reader<'g> {
         }
         match self
             .graph
-            .reading(NodeIndex(node), self.view.item, self.view.instance, role)?
+            .reading(StateGraphNodeIndex(node), self.view.item, self.view.instance, role)?
         {
             PredicateReading::True => Some(true),
             PredicateReading::False => Some(false),
@@ -186,7 +186,7 @@ impl<'g> Reader<'g> {
                     GraphUndefined {
                         predicate: Some(label.role),
                         transition: None,
-                        state_key: self.key_at(NodeIndex(node))?,
+                        state_key: self.key_at(StateGraphNodeIndex(node))?,
                         locus: location.clone(),
                         cause: cause.clone(),
                     },
@@ -268,10 +268,10 @@ impl<'g> Reader<'g> {
     /// The canonical breadth-first path to `node`.
     fn stem(&self, node: usize) -> Result<ModelPath, ModelCheckRefusal> {
         Ok(ModelPath {
-            initial: initial_index(self.graph.root_of(NodeIndex(node)))?,
+            initial: initial_index(self.graph.root_of(StateGraphNodeIndex(node)))?,
             steps: self
                 .graph
-                .path_to_with(NodeIndex(node), |node| self.key_at(node))?,
+                .path_to_with(StateGraphNodeIndex(node), |node| self.key_at(node))?,
         })
     }
 
@@ -771,7 +771,7 @@ mod tests {
     use fsl_route::StateGraphFormKind;
 
     use super::super::{
-        ExploredStateGraph, GraphEdge, GraphNode, GraphStats, InstanceView, NodeIndex,
+        ExploredStateGraph, GraphEdge, GraphNode, GraphStats, InstanceView, StateGraphNodeIndex,
         PredicateLabel,
     };
     use super::{component_visits, decide_with_replay, Reader, FAR};
@@ -815,7 +815,7 @@ mod tests {
             outgoing: vec![Vec::new()],
             parent: vec![None],
             root: vec![0],
-            initial: vec![NodeIndex(0)],
+            initial: vec![StateGraphNodeIndex(0)],
             subject_undefined: None,
             fingerprint: None,
         };
@@ -879,9 +879,9 @@ mod tests {
                 .iter()
                 .enumerate()
                 .map(|(index, (source, target))| GraphEdge {
-                    source: NodeIndex(*source),
+                    source: StateGraphNodeIndex(*source),
                     transition: index,
-                    target: NodeIndex(*target),
+                    target: StateGraphNodeIndex(*target),
                     permutation: None,
                 })
                 .collect(),
@@ -892,7 +892,7 @@ mod tests {
             outgoing,
             parent: vec![None; count],
             root: vec![0; count],
-            initial: vec![NodeIndex(0)],
+            initial: vec![StateGraphNodeIndex(0)],
             subject_undefined: None,
             fingerprint: None,
         }

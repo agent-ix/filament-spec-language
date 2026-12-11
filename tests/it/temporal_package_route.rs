@@ -21,7 +21,8 @@ use fsl_eval::temporal::evidence::{
     FaultKind, FaultSubject, InstanceState, PackageRows, Payload, Relation,
     SemanticTriggerIdentity, TemporalEvidenceLimits, TraceBinding, TriggerEvidence,
 };
-use fsl_eval::temporal::{ClockCover, ProgressClosure, ProgressCompleteness, Valuation};
+use fsl_eval::temporal::{ClockCover, Valuation};
+use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use fsl_foundation::SourceIdentity;
 use fsl_package::{
     read_evaluation_emission, AdmittedPackageRead, CheckedNodeId, CheckedOccurrence,

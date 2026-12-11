@@ -13,6 +13,7 @@ use ix_trace_rs::implements;
 use crate::engine_kernel::instance_tuples::{parameter_instances, ParameterRequest};
 
 /// What an `on each` claim's instances are (FR-125 "Instancing").
+/// Kept separate under FR-1051; the checker derives its result independently.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OnEachInstances {
     /// The subject has an initial state and the claim has an instance.

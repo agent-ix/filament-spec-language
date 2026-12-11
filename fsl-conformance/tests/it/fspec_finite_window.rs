@@ -10,14 +10,14 @@ use std::collections::BTreeSet;
 
 use filament_exact::{Cancel, ScalarLimits};
 use fsl_eval::temporal::{ClockCover, Containment};
+use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
 use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
     self, ClauseDisposition, DependencyInput, PackageAuthentication, PackageTemporalRequest,
-    ParseRequest, ProgressAssertion, ProgressClosure, ProgressCompleteness, SpineLimits,
-    StateClauseExecutionPoints, TemporalIndeterminateReason, TemporalTraceRefusal, TemporalVerdict,
-    TimestampedCover, TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey,
-    TimestampedWindow, TraceBinding, TraceInput,
+    ParseRequest, SpineLimits, StateClauseExecutionPoints, TemporalIndeterminateReason,
+    TemporalTraceRefusal, TemporalVerdict, TimestampedCover, TimestampedMissingValuation,
+    TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;

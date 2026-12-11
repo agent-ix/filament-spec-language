@@ -1756,7 +1756,8 @@ fn assert_scoped_native_incomplete<'scope>(
         expected
     );
     let terminal = provider.items.pop().expect("same owned original terminal");
-    let (terminal, item, previous) = terminal.move_load_buffering_diagnostics_to_outcome(prepared);
+    let (terminal, item, previous) =
+        fsl_replay::move_load_buffering_diagnostics_to_outcome(terminal, prepared);
     assert!(previous.is_none());
     assert!(
         terminal.load_buffering_diagnostics().is_none(),

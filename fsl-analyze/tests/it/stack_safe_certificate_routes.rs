@@ -357,6 +357,7 @@ impl Counter {
             temporal_clock_selections: &[],
             subject: checked_model_subject(&self.subject()).expect("the subject names its package"),
             item: CheckItem::Clause { claim: &self.claim },
+            package_provision: Ok(None),
             smt_encoding: Default::default(),
         }
     }

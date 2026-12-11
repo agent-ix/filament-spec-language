@@ -90,15 +90,34 @@ pub(crate) fn certificate_request(world: &Refining) -> ZoneCertificateRequest<'_
     ZoneCertificateRequest {
         subject: fsl_replay::checked_subject(&(world.concrete_request()), Vec::new())
             .expect("the zone subject names its package"),
+        package_provision: Ok(Some(crate::timed_world::package_provision(
+            &world.package,
+            world.concrete_request().emit,
+        ))),
         model: "M",
         max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         item: CertifiedItem::Refinement {
             refinement: the_refinement(world),
-            abstract_package: &world.package,
+            abstract_package: Ok(abstract_package_provision(&world.package)),
             abstract_initial: std::slice::from_ref(&world.abstract_initial),
         },
     }
 }
+
+/// Build the producer's byte-only evidence for a refinement's abstract side.
+pub(crate) fn abstract_package_provision(
+    package: &fsl_package::CheckedPackage,
+) -> fsl_replay::AbstractPackageProvision {
+    let limits = fsl_package::EmitLimits::fixture();
+    let emission = fsl_package::emit(package, &fsl_package::EmitRequest::new(limits))
+        .expect("the abstract package emits");
+    fsl_replay::AbstractPackageProvision {
+        package: emission.package().clone(),
+        artifact_identity: emission.artifact_identity().clone(),
+    }
+}
+
+/// Build the source package's byte and closure evidence for the zone checker.
 
 /// The refinement of `A` by `M` with the field row `inflight = {row}`.
 pub(crate) fn refinement(row: &str) -> String {

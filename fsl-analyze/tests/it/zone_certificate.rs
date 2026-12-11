@@ -127,6 +127,10 @@ fn an_unclosed_zone_does_not_change_the_obligation_or_limit_outcome() {
         fsl_replay::ZoneCertificateRequest {
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
+            package_provision: Ok(Some(crate::timed_world::package_provision(
+                &world.package,
+                world.request().emit,
+            ))),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
@@ -137,13 +141,11 @@ fn an_unclosed_zone_does_not_change_the_obligation_or_limit_outcome() {
         &Cancel::new(),
     )
     .expect_err("another item's obligation");
-    assert_eq!(
+    assert!(matches!(
         refusal,
-        ZoneCertificateRefusal::ObligationMismatch {
-            certificate: Box::new(forged.obligation.clone()),
-            item: Box::new(other),
-        }
-    );
+        ZoneCertificateRefusal::ObligationMismatch { certificate, item }
+            if certificate.as_ref() == &forged.obligation && item.as_ref() == &other
+    ));
     for (limits, limit) in [
         (
             CertificateCheckLimits {
@@ -321,6 +323,10 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
         fsl_replay::ZoneCertificateRequest {
             subject: fsl_replay::checked_subject(&(refused.request()), Vec::new())
                 .expect("the zone subject names its package"),
+            package_provision: Ok(Some(crate::timed_world::package_provision(
+                &refused.package,
+                refused.request().emit,
+            ))),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::Clause {
@@ -463,6 +469,10 @@ fn identity_and_budgets_are_checked_first() {
         fsl_replay::ZoneCertificateRequest {
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
+            package_provision: Ok(Some(crate::timed_world::package_provision(
+                &world.package,
+                world.request().emit,
+            ))),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
@@ -477,13 +487,11 @@ fn identity_and_budgets_are_checked_first() {
         refusal.code(),
         fsl_foundation::diagnostic::Code::StaleDependency
     );
-    assert_eq!(
+    assert!(matches!(
         refusal,
-        ZoneCertificateRefusal::ObligationMismatch {
-            certificate: Box::new(certificate.obligation.clone()),
-            item: Box::new(other),
-        }
-    );
+        ZoneCertificateRefusal::ObligationMismatch { certificate: refused, item }
+            if refused.as_ref() == &certificate.obligation && item.as_ref() == &other
+    ));
 
     for (limits, limit) in [
         (
@@ -1165,6 +1173,10 @@ fn an_identity_mismatch_names_both_identities() {
         fsl_replay::ZoneCertificateRequest {
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
+            package_provision: Ok(Some(crate::timed_world::package_provision(
+                &world.package,
+                world.request().emit,
+            ))),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
@@ -1179,15 +1191,15 @@ fn an_identity_mismatch_names_both_identities() {
         refusal.code(),
         fsl_foundation::diagnostic::Code::StaleDependency
     );
-    assert_eq!(
+    assert!(matches!(
         refusal,
-        ZoneCertificateRefusal::IdentityMismatch {
-            certificate: Box::new(ItemIdentity::Clause(fsl_replay::node_occurrence(
-                &world.package.checked().temporal_clauses()[0],
-            ))),
-            recompiled: Box::new(ItemIdentity::DeadlockFreedom),
-        }
-    );
+        ZoneCertificateRefusal::IdentityMismatch { certificate, recompiled }
+            if certificate.as_ref()
+                == &ItemIdentity::Clause(fsl_replay::node_occurrence(
+                    &world.package.checked().temporal_clauses()[0],
+                ))
+                && recompiled.as_ref() == &ItemIdentity::DeadlockFreedom
+    ));
 }
 
 /// FR-235 over a checker refusal: a certificate the checker refuses as

@@ -8,9 +8,9 @@ use std::collections::BTreeSet;
 use filament_exact::{NonZeroInteger, Rational};
 use fsl_eval::simulation::model::{
     CertificationRefusal, EdgeKind, JobPhase, TaskAutomaton, TaskAutomatonRefusal, TaskEdge,
-    TaskProductState, TaskProductSystem, TaskTemplate, TaskTransitionAction,
-    TaskTransitionIdentity, TimedSystem,
+    TaskProductState, TaskProductSystem, TaskTemplate, TimedSystem,
 };
+use fsl_foundation::task_transition::{TaskTransitionAction, TaskTransitionIdentity};
 
 use crate::timed_world::{world, World, DENSE};
 

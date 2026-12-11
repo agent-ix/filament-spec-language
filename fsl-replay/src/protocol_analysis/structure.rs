@@ -965,14 +965,7 @@ impl GlobalStructure {
         calls: &mut u64,
         cancel: &Cancel,
     ) -> Result<BranchMerge, CancelCause> {
-        self.merge_inner(
-            role,
-            choice,
-            cases,
-            max_depth,
-            calls,
-            Some(cancel),
-        )
+        self.merge_inner(role, choice, cases, max_depth, calls, Some(cancel))
     }
 
     fn merge_inner(

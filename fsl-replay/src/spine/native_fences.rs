@@ -7,7 +7,9 @@ use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::{StageFailure, StageWork, Staged};
 use fsl_foundation::{Code, Diagnostic, Source, SourceIdentity};
 
-use super::{DependencyInput, ParseRequest, ProfileCatalogInput, SpineLimits};
+use super::{
+    check_category_and_diagnostics, DependencyInput, ParseRequest, ProfileCatalogInput, SpineLimits,
+};
 use crate::{AdmittedIntegerDivision, OutcomeDiagnostic, OutcomeLocus};
 
 /// The original document and inputs shared by each independently checked fence.
@@ -237,9 +239,9 @@ pub fn check_native_fences(
                 if let StageFailure::Cancelled(cause) = failure {
                     return Err(StageFailure::Cancelled(*cause));
                 }
-                let outcome = crate::OutcomeDocument::from_check(&checked);
-                result.category = outcome.category();
-                for diagnostic in outcome.diagnostics() {
+                let (category, diagnostics) = check_category_and_diagnostics(&checked);
+                result.category = category;
+                for diagnostic in &diagnostics {
                     let original_regions = match diagnostic.locus() {
                         Some(OutcomeLocus::Region { start, end, .. }) => usize::try_from(*start)
                             .ok()

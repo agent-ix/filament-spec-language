@@ -3503,7 +3503,7 @@ baseline	fsl-analyze	method	model_check::state_graph::ExploredStateGraph::transi
 origin	fsl-analyze	method	model_check::state_graph::ExploredStateGraph::transitions
 baseline	fsl-analyze	method	model_check::state_graph::ExploredStateGraph::transitions
 origin	fsl-analyze	method	model_check::state_graph::NodeIndex::index
-baseline	fsl-analyze	method	model_check::state_graph::NodeIndex::index
+baseline	fsl-analyze	method	model_check::state_graph::StateGraphNodeIndex::index
 origin	fsl-analyze	method	model_check::state_graph::StateGraphItem::for_binding
 baseline	fsl-analyze	method	model_check::state_graph::StateGraphItem::for_binding
 origin	fsl-analyze	method	model_check::state_graph::StateGraphItem::new
@@ -4849,7 +4849,7 @@ baseline	fsl-analyze	struct	model_check::state_graph::GraphNode
 origin	fsl-analyze	struct	model_check::state_graph::GraphStats
 baseline	fsl-analyze	struct	model_check::state_graph::GraphStats
 origin	fsl-analyze	struct	model_check::state_graph::NodeIndex
-baseline	fsl-analyze	struct	model_check::state_graph::NodeIndex
+baseline	fsl-analyze	struct	model_check::state_graph::StateGraphNodeIndex
 origin	fsl-analyze	struct	model_check::state_graph::PredicateLabel
 baseline	fsl-analyze	struct	model_check::state_graph::PredicateLabel
 origin	fsl-analyze	struct	model_check::state_graph::SettledStateGraphRun
@@ -34128,7 +34128,7 @@ baseline	fsl-replay	const	model_check::step_settle::STEP_INDUCTION_DEPTH
 origin	fsl-replay	const	monitor_plan::PLAN_ROOT_BINDINGS
 baseline	fsl-replay	const	monitor_plan::PLAN_ROOT_BINDINGS
 origin	fsl-replay	const	outcome::OUTCOME_FORMAT
-baseline	fsl-replay	const	outcome::OUTCOME_FORMAT
+baseline	fsl-replay	const	outcome::label::OUTCOME_FORMAT	replaces	fsl-replay	const	outcome::OUTCOME_FORMAT
 origin	fsl-replay	const	planner::request::DEFAULT_MAX_WORK
 baseline	fsl-replay	const	planner::request::DEFAULT_MAX_WORK
 origin	fsl-replay	const	planner::request::FORMAT
@@ -34449,7 +34449,6 @@ baseline	fsl-replay	enum	planner::key::ClaimKind
 origin	fsl-replay	enum	planner::key::CorrespondenceRole
 baseline	fsl-replay	enum	planner::key::CorrespondenceRole
 origin	fsl-replay	enum	planner::key::ExtentClass
-baseline	fsl-replay	enum	planner::key::ExtentClass
 origin	fsl-replay	enum	planner::key::SlotKey
 baseline	fsl-replay	enum	planner::key::SlotKey
 origin	fsl-replay	enum	planner::key::TemporalItemKind
@@ -36850,9 +36849,9 @@ baseline	fsl-replay	field	outcome::ConformanceRecordingIdentity::identity
 origin	fsl-replay	field	outcome::ConformanceReplayOutput::reproduced
 baseline	fsl-replay	field	outcome::ConformanceReplayOutput::reproduced
 origin	fsl-replay	field	outcome::DocumentObjectLocus::key
-baseline	fsl-replay	field	outcome::DocumentObjectLocus::key
+baseline	fsl-replay	field	outcome::locus::DocumentObjectLocus::key	replaces	fsl-replay	field	outcome::DocumentObjectLocus::key
 origin	fsl-replay	field	outcome::DocumentObjectLocus::population
-baseline	fsl-replay	field	outcome::DocumentObjectLocus::population
+baseline	fsl-replay	field	outcome::locus::DocumentObjectLocus::population	replaces	fsl-replay	field	outcome::DocumentObjectLocus::population
 origin	fsl-replay	field	outcome::GenerateArtifactData::bytes
 baseline	fsl-replay	field	outcome::GenerateArtifactData::bytes
 origin	fsl-replay	field	outcome::GenerateArtifactData::identity
@@ -42047,45 +42046,45 @@ baseline	fsl-replay	method	outcome::ItemCause::value_path
 origin	fsl-replay	method	outcome::ItemCause::window_counts
 baseline	fsl-replay	method	outcome::ItemCause::window_counts
 origin	fsl-replay	method	outcome::ItemDiagnostic::cause
-baseline	fsl-replay	method	outcome::ItemDiagnostic::cause
+baseline	fsl-replay	method	outcome::diagnostic::ItemDiagnostic::cause	replaces	fsl-replay	method	outcome::ItemDiagnostic::cause
 origin	fsl-replay	method	outcome::ItemDiagnostic::code
-baseline	fsl-replay	method	outcome::ItemDiagnostic::code
+baseline	fsl-replay	method	outcome::diagnostic::ItemDiagnostic::code	replaces	fsl-replay	method	outcome::ItemDiagnostic::code
 origin	fsl-replay	method	outcome::ItemDiagnostic::detail
-baseline	fsl-replay	method	outcome::ItemDiagnostic::detail
+baseline	fsl-replay	method	outcome::diagnostic::ItemDiagnostic::detail	replaces	fsl-replay	method	outcome::ItemDiagnostic::detail
 origin	fsl-replay	method	outcome::ItemLabel::of
-baseline	fsl-replay	method	outcome::ItemLabel::of
+baseline	fsl-replay	method	outcome::label::ItemLabel::of	replaces	fsl-replay	method	outcome::ItemLabel::of
 origin	fsl-replay	method	outcome::OutcomeDiagnostic::cause
-baseline	fsl-replay	method	outcome::OutcomeDiagnostic::cause
+baseline	fsl-replay	method	outcome::diagnostic::OutcomeDiagnostic::cause	replaces	fsl-replay	method	outcome::OutcomeDiagnostic::cause
 origin	fsl-replay	method	outcome::OutcomeDiagnostic::code
-baseline	fsl-replay	method	outcome::OutcomeDiagnostic::code
+baseline	fsl-replay	method	outcome::diagnostic::OutcomeDiagnostic::code	replaces	fsl-replay	method	outcome::OutcomeDiagnostic::code
 origin	fsl-replay	method	outcome::OutcomeDiagnostic::construct
-baseline	fsl-replay	method	outcome::OutcomeDiagnostic::construct
+baseline	fsl-replay	method	outcome::diagnostic::OutcomeDiagnostic::construct	replaces	fsl-replay	method	outcome::OutcomeDiagnostic::construct
 origin	fsl-replay	method	outcome::OutcomeDiagnostic::declaration
-baseline	fsl-replay	method	outcome::OutcomeDiagnostic::declaration
+baseline	fsl-replay	method	outcome::diagnostic::OutcomeDiagnostic::declaration	replaces	fsl-replay	method	outcome::OutcomeDiagnostic::declaration
 origin	fsl-replay	method	outcome::OutcomeDiagnostic::details
-baseline	fsl-replay	method	outcome::OutcomeDiagnostic::details
+baseline	fsl-replay	method	outcome::diagnostic::OutcomeDiagnostic::details	replaces	fsl-replay	method	outcome::OutcomeDiagnostic::details
 origin	fsl-replay	method	outcome::OutcomeDiagnostic::from_call_refusal
-baseline	fsl-replay	method	outcome::OutcomeDiagnostic::from_call_refusal
+baseline	fsl-replay	method	outcome::diagnostic::OutcomeDiagnostic::from_call_refusal	replaces	fsl-replay	method	outcome::OutcomeDiagnostic::from_call_refusal
 origin	fsl-replay	method	outcome::OutcomeDiagnostic::from_call_site_refusal
-baseline	fsl-replay	method	outcome::OutcomeDiagnostic::from_call_site_refusal
+baseline	fsl-replay	method	outcome::diagnostic::OutcomeDiagnostic::from_call_site_refusal	replaces	fsl-replay	method	outcome::OutcomeDiagnostic::from_call_site_refusal
 origin	fsl-replay	method	outcome::OutcomeDiagnostic::from_recording_diagnostic
-baseline	fsl-replay	method	outcome::OutcomeDiagnostic::from_recording_diagnostic
+baseline	fsl-replay	method	outcome::diagnostic::OutcomeDiagnostic::from_recording_diagnostic	replaces	fsl-replay	method	outcome::OutcomeDiagnostic::from_recording_diagnostic
 origin	fsl-replay	method	outcome::OutcomeDiagnostic::hint
-baseline	fsl-replay	method	outcome::OutcomeDiagnostic::hint
+baseline	fsl-replay	method	outcome::diagnostic::OutcomeDiagnostic::hint	replaces	fsl-replay	method	outcome::OutcomeDiagnostic::hint
 origin	fsl-replay	method	outcome::OutcomeDiagnostic::locus
-baseline	fsl-replay	method	outcome::OutcomeDiagnostic::locus
+baseline	fsl-replay	method	outcome::diagnostic::OutcomeDiagnostic::locus	replaces	fsl-replay	method	outcome::OutcomeDiagnostic::locus
 origin	fsl-replay	method	outcome::OutcomeDiagnostic::message
-baseline	fsl-replay	method	outcome::OutcomeDiagnostic::message
+baseline	fsl-replay	method	outcome::diagnostic::OutcomeDiagnostic::message	replaces	fsl-replay	method	outcome::OutcomeDiagnostic::message
 origin	fsl-replay	method	outcome::OutcomeDiagnostic::profile
-baseline	fsl-replay	method	outcome::OutcomeDiagnostic::profile
+baseline	fsl-replay	method	outcome::diagnostic::OutcomeDiagnostic::profile	replaces	fsl-replay	method	outcome::OutcomeDiagnostic::profile
 origin	fsl-replay	method	outcome::OutcomeDiagnostic::selection
-baseline	fsl-replay	method	outcome::OutcomeDiagnostic::selection
+baseline	fsl-replay	method	outcome::diagnostic::OutcomeDiagnostic::selection	replaces	fsl-replay	method	outcome::OutcomeDiagnostic::selection
 origin	fsl-replay	method	outcome::OutcomeDiagnostic::source_label
-baseline	fsl-replay	method	outcome::OutcomeDiagnostic::source_label
+baseline	fsl-replay	method	outcome::diagnostic::OutcomeDiagnostic::source_label	replaces	fsl-replay	method	outcome::OutcomeDiagnostic::source_label
 origin	fsl-replay	method	outcome::OutcomeDiagnostic::text
-baseline	fsl-replay	method	outcome::OutcomeDiagnostic::text
+baseline	fsl-replay	method	outcome::diagnostic::OutcomeDiagnostic::text	replaces	fsl-replay	method	outcome::OutcomeDiagnostic::text
 origin	fsl-replay	method	outcome::OutcomeDiagnostic::with_locus
-baseline	fsl-replay	method	outcome::OutcomeDiagnostic::with_locus
+baseline	fsl-replay	method	outcome::diagnostic::OutcomeDiagnostic::with_locus	replaces	fsl-replay	method	outcome::OutcomeDiagnostic::with_locus
 origin	fsl-replay	method	outcome::OutcomeDocument::empty_lifecycle_members
 baseline	fsl-replay	method	outcome::OutcomeDocument::empty_lifecycle_members
 origin	fsl-replay	method	outcome::OutcomeDocument::execute_result
@@ -42247,7 +42246,7 @@ baseline	fsl-replay	method	outcome::OutcomeItem::written_result
 origin	fsl-replay	method	outcome::ProtocolConformanceOutput::withhold_proofs
 baseline	fsl-replay	method	outcome::ProtocolConformanceOutput::withhold_proofs
 origin	fsl-replay	method	outcome::RecordingDiagnostic::catalog
-baseline	fsl-replay	method	outcome::RecordingDiagnostic::catalog
+baseline	fsl-replay	method	outcome::diagnostic::RecordingDiagnostic::catalog	replaces	fsl-replay	method	outcome::RecordingDiagnostic::catalog
 origin	fsl-replay	method	outcome::RecordingDiagnosticStorage::finish_prefix
 baseline	fsl-replay	method	outcome::RecordingDiagnosticStorage::finish_prefix
 origin	fsl-replay	method	outcome::RecordingFailureStorage::prepare
@@ -42301,9 +42300,9 @@ baseline	fsl-replay	method	outcome::SharedRecordingOutput::with_complete_metadat
 origin	fsl-replay	method	outcome::SharedRecordingOutput::withhold_proofs
 baseline	fsl-replay	method	outcome::SharedRecordingOutput::withhold_proofs
 origin	fsl-replay	method	outcome::StateGraphInstance::key
-baseline	fsl-replay	method	outcome::StateGraphInstance::key
+baseline	fsl-replay	method	outcome::wire_values::StateGraphInstance::key	replaces	fsl-replay	method	outcome::StateGraphInstance::key
 origin	fsl-replay	method	outcome::StateGraphInstance::parameter
-baseline	fsl-replay	method	outcome::StateGraphInstance::parameter
+baseline	fsl-replay	method	outcome::wire_values::StateGraphInstance::parameter	replaces	fsl-replay	method	outcome::StateGraphInstance::parameter
 origin	fsl-replay	method	outcome::accounting::AccountingCount::get
 baseline	fsl-replay	method	outcome::accounting::AccountingCount::get
 origin	fsl-replay	method	outcome::accounting::AccountingCount::new
@@ -42576,7 +42575,6 @@ baseline	fsl-replay	method	planner::key::ClaimKind::parse
 origin	fsl-replay	method	planner::key::CorrespondenceRole::as_str
 baseline	fsl-replay	method	planner::key::CorrespondenceRole::as_str
 origin	fsl-replay	method	planner::key::ExtentClass::as_str
-baseline	fsl-replay	method	planner::key::ExtentClass::as_str
 origin	fsl-replay	method	planner::key::FairnessKey::of
 baseline	fsl-replay	method	planner::key::FairnessKey::of
 origin	fsl-replay	method	planner::key::ItemKey::identity
@@ -42928,7 +42926,6 @@ baseline	fsl-replay	method	proof_result::TerminalRecord::into_cancelled
 origin	fsl-replay	method	proof_result::TerminalRecord::into_value
 baseline	fsl-replay	method	proof_result::TerminalRecord::into_value
 origin	fsl-replay	method	proof_result::TerminalRecord::move_load_buffering_diagnostics_to_outcome
-baseline	fsl-replay	method	proof_result::TerminalRecord::move_load_buffering_diagnostics_to_outcome
 origin	fsl-replay	method	proof_result::TerminalRecord::new
 baseline	fsl-replay	method	proof_result::TerminalRecord::new
 origin	fsl-replay	method	proof_result::TerminalRecord::producer
@@ -49776,7 +49773,6 @@ baseline	fsl-replay	reexport	TerminalRecord::into_cancelled
 origin	fsl-replay	reexport	TerminalRecord::into_value
 baseline	fsl-replay	reexport	TerminalRecord::into_value
 origin	fsl-replay	reexport	TerminalRecord::move_load_buffering_diagnostics_to_outcome
-baseline	fsl-replay	reexport	TerminalRecord::move_load_buffering_diagnostics_to_outcome
 origin	fsl-replay	reexport	TerminalRecord::new
 baseline	fsl-replay	reexport	TerminalRecord::new
 origin	fsl-replay	reexport	TerminalRecord::producer
@@ -50964,7 +50960,6 @@ baseline	fsl-replay	reexport	planner::EnvironmentMember
 origin	fsl-replay	reexport	planner::EnvironmentRecord
 baseline	fsl-replay	reexport	planner::EnvironmentRecord
 origin	fsl-replay	reexport	planner::ExtentClass
-baseline	fsl-replay	reexport	planner::ExtentClass
 origin	fsl-replay	reexport	planner::FairnessKey
 baseline	fsl-replay	reexport	planner::FairnessKey
 origin	fsl-replay	reexport	planner::ItemRef
@@ -53291,7 +53286,7 @@ baseline	fsl-replay	struct	object_environment::ObjectEnvironmentRef
 origin	fsl-replay	struct	object_environment::ObjectEnvironmentWriteError
 baseline	fsl-replay	struct	object_environment::ObjectEnvironmentWriteError
 origin	fsl-replay	struct	outcome::DocumentObjectLocus
-baseline	fsl-replay	struct	outcome::DocumentObjectLocus
+baseline	fsl-replay	struct	outcome::locus::DocumentObjectLocus	replaces	fsl-replay	struct	outcome::DocumentObjectLocus
 origin	fsl-replay	struct	outcome::FormatOutcomeRefusal
 baseline	fsl-replay	struct	outcome::FormatOutcomeRefusal
 origin	fsl-replay	struct	outcome::HybridDisagreementType
@@ -53299,27 +53294,27 @@ baseline	fsl-replay	struct	outcome::HybridDisagreementType
 origin	fsl-replay	struct	outcome::ItemCause
 baseline	fsl-replay	struct	outcome::ItemCause
 origin	fsl-replay	struct	outcome::ItemDiagnostic
-baseline	fsl-replay	struct	outcome::ItemDiagnostic
+baseline	fsl-replay	struct	outcome::diagnostic::ItemDiagnostic	replaces	fsl-replay	struct	outcome::ItemDiagnostic
 origin	fsl-replay	struct	outcome::OmittedWitness
 baseline	fsl-replay	struct	outcome::OmittedWitness
 origin	fsl-replay	struct	outcome::ParityReason
 baseline	fsl-replay	struct	outcome::ParityReason
 origin	fsl-replay	struct	outcome::RecordingDiagnostic
-baseline	fsl-replay	struct	outcome::RecordingDiagnostic
+baseline	fsl-replay	struct	outcome::diagnostic::RecordingDiagnostic	replaces	fsl-replay	struct	outcome::RecordingDiagnostic
 origin	fsl-replay	struct	outcome::RecordingDocumentDiagnostics
-baseline	fsl-replay	struct	outcome::RecordingDocumentDiagnostics
+baseline	fsl-replay	struct	outcome::diagnostic::RecordingDocumentDiagnostics	replaces	fsl-replay	struct	outcome::RecordingDocumentDiagnostics
 origin	fsl-replay	struct	outcome::RecordingHeaderStorage
 baseline	fsl-replay	struct	outcome::RecordingHeaderStorage
 origin	fsl-replay	struct	outcome::ResultLimit
-baseline	fsl-replay	struct	outcome::ResultLimit
+baseline	fsl-replay	struct	outcome::label::ResultLimit	replaces	fsl-replay	struct	outcome::ResultLimit
 origin	fsl-replay	struct	outcome::ResultValue
 baseline	fsl-replay	struct	outcome::ResultValue
 origin	fsl-replay	struct	outcome::TaskTransitionWire
-baseline	fsl-replay	struct	outcome::TaskTransitionWire
+baseline	fsl-replay	struct	outcome::wire_values::TaskTransitionWire	replaces	fsl-replay	struct	outcome::TaskTransitionWire
 origin	fsl-replay	struct	outcome::WireLocus
-baseline	fsl-replay	struct	outcome::WireLocus
+baseline	fsl-replay	struct	outcome::locus::WireLocus	replaces	fsl-replay	struct	outcome::WireLocus
 origin	fsl-replay	struct	outcome::WireNode
-baseline	fsl-replay	struct	outcome::WireNode
+baseline	fsl-replay	struct	outcome::locus::WireNode	replaces	fsl-replay	struct	outcome::WireNode
 origin	fsl-replay	struct	outcome::accounting::AccountingCount
 baseline	fsl-replay	struct	outcome::accounting::AccountingCount
 origin	fsl-replay	struct	outcome::accounting::AccountingDiagnostics
@@ -56195,17 +56190,17 @@ baseline	fsl-replay	variant	outcome::GenerateTarget::AotCrate
 origin	fsl-replay	variant	outcome::GenerateTarget::RuntimeMonitor
 baseline	fsl-replay	variant	outcome::GenerateTarget::RuntimeMonitor
 origin	fsl-replay	variant	outcome::Operation::CheckFences
-baseline	fsl-replay	variant	outcome::Operation::CheckFences
+baseline	fsl-replay	variant	outcome::label::Operation::CheckFences	replaces	fsl-replay	variant	outcome::Operation::CheckFences
 origin	fsl-replay	variant	outcome::Operation::Format
-baseline	fsl-replay	variant	outcome::Operation::Format
+baseline	fsl-replay	variant	outcome::label::Operation::Format	replaces	fsl-replay	variant	outcome::Operation::Format
 origin	fsl-replay	variant	outcome::Operation::Lower
-baseline	fsl-replay	variant	outcome::Operation::Lower
+baseline	fsl-replay	variant	outcome::label::Operation::Lower	replaces	fsl-replay	variant	outcome::Operation::Lower
 origin	fsl-replay	variant	outcome::Operation::Parse
-baseline	fsl-replay	variant	outcome::Operation::Parse
+baseline	fsl-replay	variant	outcome::label::Operation::Parse	replaces	fsl-replay	variant	outcome::Operation::Parse
 origin	fsl-replay	variant	outcome::Operation::Render
-baseline	fsl-replay	variant	outcome::Operation::Render
+baseline	fsl-replay	variant	outcome::label::Operation::Render	replaces	fsl-replay	variant	outcome::Operation::Render
 origin	fsl-replay	variant	outcome::Operation::Select
-baseline	fsl-replay	variant	outcome::Operation::Select
+baseline	fsl-replay	variant	outcome::label::Operation::Select	replaces	fsl-replay	variant	outcome::Operation::Select
 origin	fsl-replay	variant	outcome::accounting::AccountingCompositionReadError::Accounting
 baseline	fsl-replay	variant	outcome::accounting::AccountingCompositionReadError::Accounting
 origin	fsl-replay	variant	outcome::accounting::AccountingCompositionReadError::Diagnostic
@@ -56621,9 +56616,7 @@ baseline	fsl-replay	variant	planner::key::CorrespondenceRole::NoDivergence
 origin	fsl-replay	variant	planner::key::CorrespondenceRole::TransitionSimulation
 baseline	fsl-replay	variant	planner::key::CorrespondenceRole::TransitionSimulation
 origin	fsl-replay	variant	planner::key::ExtentClass::Bounded
-baseline	fsl-replay	variant	planner::key::ExtentClass::Bounded
 origin	fsl-replay	variant	planner::key::ExtentClass::Unbounded
-baseline	fsl-replay	variant	planner::key::ExtentClass::Unbounded
 origin	fsl-replay	variant	planner::key::SlotKey::Item
 baseline	fsl-replay	variant	planner::key::SlotKey::Item
 origin	fsl-replay	variant	planner::key::SlotKey::Local

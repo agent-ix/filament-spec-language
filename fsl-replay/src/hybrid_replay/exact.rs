@@ -9,7 +9,10 @@ use std::{fmt, marker::PhantomData};
 
 use filament_exact::Rational;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
-use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridActivation, HybridClock, HybridFormula, HybridInterval, LogicOp};
+use fsl_semantics::check::{
+    CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridActivation, HybridClock,
+    HybridFormula, HybridInterval, LogicOp,
+};
 use ix_trace_rs::implements;
 
 use super::eval::{cells, cells_of, eval, Bi, Cell, Constant, Env, Ev, Evaluate};

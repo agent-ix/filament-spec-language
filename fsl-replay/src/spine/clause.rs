@@ -91,10 +91,10 @@ use super::run_vocabulary::OperationContractViolation;
 use super::temporal_verdict::FiniteWindowAssessment;
 use super::{
     ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
-    NativeConstructionFailure, ProgressContradiction, ProgressLedger, ProgressRefusal,
-    ProgressValue, TemporalIndeterminateReason, TemporalTraceRefusal, TemporalUndefinedCause,
-    TemporalVerdict,
+    NativeConstructionFailure, ProgressLedger, ProgressRefusal, TemporalIndeterminateReason,
+    TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict,
 };
+use fsl_foundation::progress::ProgressContradiction;
 use super::{
     ClauseRunStage, CompileRefusal, DependencyInput, OperationName, RequestClocks, SpineLimits,
 };
@@ -703,8 +703,8 @@ impl ClauseDisposition {
                     contradiction: ProgressContradiction {
                         dimension: refusal.contradiction.dimension,
                         clock: String::new(),
-                        retained: ProgressValue::Watermark(0),
-                        asserted: ProgressValue::Watermark(0),
+                        retained: fsl_foundation::progress::ProgressValue::Watermark(0),
+                        asserted: fsl_foundation::progress::ProgressValue::Watermark(0),
                     },
                     record: AdmissionRecord {
                         catalog: refusal.record.catalog,
