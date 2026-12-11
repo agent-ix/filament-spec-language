@@ -280,7 +280,7 @@ fn typed_timestamped(
     stamped: &[(u64, i64)],
     missing: &[(u64, u64)],
 ) -> fsl_replay::spine::ClauseRunSelection {
-    use fsl_eval::temporal::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
+    use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
     use fsl_replay::spine::{
         ClauseRunSelection, TimestampedMissingValuation, TimestampedObservation, TimestampedWindow,
         TraceBinding, TraceInput,

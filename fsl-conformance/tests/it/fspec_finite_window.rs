@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use filament_exact::{Cancel, ScalarLimits};
 use fsl_eval::temporal::{ClockCover, Containment};
-use fsl_eval::temporal::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
+use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
 use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{

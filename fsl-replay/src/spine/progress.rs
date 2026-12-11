@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use fsl_eval::temporal as eval;
-pub(crate) use fsl_eval::temporal::{
+pub(crate) use fsl_foundation::progress::{
     ContradictedDimension, LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure,
     ProgressCompleteness, ProgressContradiction,
 };

@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use filament_exact::ScalarLimits;
-use fsl_eval::temporal::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
+use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
 use fsl_package::ClockConfiguration;
 use fsl_replay::spine::{
     self, ClauseDisposition, ClauseRunReport, ClauseRunRequest, ClauseRunSelection,

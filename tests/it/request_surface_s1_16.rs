@@ -4866,7 +4866,7 @@ fn package_window_adapter_controls(
     labels: &[&str],
 ) {
     use filament_semantic_value::provenance::OccurrenceKey;
-    use fsl_eval::temporal::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
+    use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
     use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
     use fsl_foundation::{Source, SourceIdentity};
     use fsl_replay::spine::{self as replay, ClauseDisposition, TemporalVerdict};

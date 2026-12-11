@@ -821,7 +821,7 @@ pub(super) fn run(
             ));
         };
         ledger_positions = positions.len();
-        let binding = super::LedgerBinding {
+        let binding = fsl_foundation::progress::LedgerBinding {
             package: context.declaration.source().identity().to_owned(),
             clause: context.key.clone(),
             occurrence: context.claim.origin().ordinal(),

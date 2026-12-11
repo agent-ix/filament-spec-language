@@ -6,10 +6,10 @@
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_exact::Cancel;
-use fsl_eval::temporal::{
+use fsl_foundation::diagnostic::StageFailure;
+use fsl_foundation::progress::{
     ContradictedDimension, ProgressAssertion, ProgressClosure, ProgressCompleteness,
 };
-use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::{Source, SourceIdentity};
 use fsl_monitor::monitor::{
     MonitorClause, MonitorLimits, MonitorRefusal, MonitorVerdict, DEFAULT_RETAINED_POSITIONS,
@@ -2713,9 +2713,9 @@ fn aggregate_cache_cost(world: &World, name: &str) -> (u64, u64) {
             .collect(),
         WindowProgress {
             watermark: Watermark::Inclusive(20),
-            completeness: fsl_eval::temporal::ProgressCompleteness::Complete { through: 20 },
-            scope: fsl_eval::temporal::ProgressClosure::Open,
-            execution: fsl_eval::temporal::ProgressClosure::Open,
+            completeness: fsl_foundation::progress::ProgressCompleteness::Complete { through: 20 },
+            scope: fsl_foundation::progress::ProgressClosure::Open,
+            execution: fsl_foundation::progress::ProgressClosure::Open,
             lower_boundary: LowerBoundary::AuthoritativeOrigin,
         },
     )
@@ -5746,9 +5746,9 @@ fn asserted(watermark: u64, complete: bool) -> ProgressAssertion {
 type Answer = Result<
     spine::ProgressLedger,
     (
-        fsl_eval::temporal::ContradictedDimension,
-        fsl_eval::temporal::ProgressValue,
-        fsl_eval::temporal::ProgressValue,
+        fsl_foundation::progress::ContradictedDimension,
+        fsl_foundation::progress::ProgressValue,
+        fsl_foundation::progress::ProgressValue,
     ),
 >;
 
@@ -5871,12 +5871,12 @@ fn check_expect(case: &str, answer: &Answer, retained: ProgressCompleteness, exp
         (Expect::Accepted, Ok(_)) => {}
         (
             Expect::ChangedSample,
-            Err((dimension, kept, fsl_eval::temporal::ProgressValue::Position(_))),
+            Err((dimension, kept, fsl_foundation::progress::ProgressValue::Position(_))),
         ) => {
             assert_eq!(*dimension, ContradictedDimension::Completeness, "{case}");
             assert_eq!(
                 *kept,
-                fsl_eval::temporal::ProgressValue::Completeness(retained),
+                fsl_foundation::progress::ProgressValue::Completeness(retained),
                 "{case}"
             );
         }
@@ -5884,12 +5884,12 @@ fn check_expect(case: &str, answer: &Answer, retained: ProgressCompleteness, exp
             assert_eq!(*dimension, ContradictedDimension::Completeness, "{case}");
             assert_eq!(
                 *kept,
-                fsl_eval::temporal::ProgressValue::Completeness(retained),
+                fsl_foundation::progress::ProgressValue::Completeness(retained),
                 "{case}"
             );
             assert_eq!(
                 *asserted,
-                fsl_eval::temporal::ProgressValue::Completeness(value),
+                fsl_foundation::progress::ProgressValue::Completeness(value),
                 "{case}"
             );
         }

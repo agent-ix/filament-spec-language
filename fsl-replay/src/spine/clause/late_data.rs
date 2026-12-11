@@ -16,11 +16,11 @@ use fsl_eval::temporal::{LateObservation, Lateness};
 
 use super::temporal::{refused, AdmittedLate, LateEntry};
 use super::ClauseDisposition;
-use fsl_eval::temporal::ProgressAssertion;
 use crate::spine::trace_input::{
     document_identity, eval_cover, interval_at, observation_identity, LateInputs,
     TimestampedMissingValuation, TimestampedObservation, TimestampedWindow, TraceInput,
 };
+use fsl_foundation::progress::ProgressAssertion;
 
 /// A timestamped trace with its late observations taken out.
 pub(super) struct Screened {

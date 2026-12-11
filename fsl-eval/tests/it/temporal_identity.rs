@@ -13,9 +13,8 @@ use fsl_eval::temporal::evidence::{
     evaluate_temporal_evidence, CaptureFact, EvaluatedEvidence, Evicted, EvidenceCounter,
     EvidenceRequest, Payload, Receipt, Relation, TemporalEvidenceLimits,
 };
-use fsl_eval::temporal::{
-    ClockCover, OrderKey, ProgressClosure, ProgressCompleteness, ProgressLedger, Valuation,
-};
+use fsl_eval::temporal::{ClockCover, OrderKey, ProgressLedger, Valuation};
+use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 use serde_json::json;

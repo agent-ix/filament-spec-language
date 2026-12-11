@@ -6,8 +6,8 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, FieldValue, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
-use fsl_eval::temporal::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
 use fsl_foundation::diagnostic::StageFailure;
+use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::{Source, SourceIdentity};
 use fsl_monitor::monitor::{

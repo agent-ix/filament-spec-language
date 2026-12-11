@@ -18,12 +18,12 @@ use std::sync::Arc;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_eval::temporal::{
+use fsl_foundation::diagnostic::{Code, LimitExceeded, StageFailure};
+use fsl_foundation::node_wire::node_key_to_text;
+use fsl_foundation::progress::{
     ContradictedDimension, LedgerBinding, ProgressAssertion, ProgressClosure, ProgressCompleteness,
     ProgressContradiction, ProgressValue,
 };
-use fsl_foundation::diagnostic::{Code, LimitExceeded, StageFailure};
-use fsl_foundation::node_wire::node_key_to_text;
 use fsl_foundation::serde_object::Object;
 use fsl_foundation::setting::Setting;
 use fsl_package::CheckedPackage;
