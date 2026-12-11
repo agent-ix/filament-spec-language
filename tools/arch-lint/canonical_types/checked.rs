@@ -47,7 +47,19 @@ pub(super) struct Allowed {
     pub(super) expires: Option<(i64, u32, u32)>,
 }
 
-pub(super) const ALLOWED: [Allowed; 32] = [
+pub(super) const ALLOWED: [Allowed; 34] = [
+    Allowed {
+        file: "fsl-semantics/src/model.rs",
+        name: "DispatchTable",
+        reason: "the FR-083 link result of `fsl-semantics-model`, exported by the `fsl-semantics` model facade; confirmed another concept, QSL-4412",
+        expires: None,
+    },
+    Allowed {
+        file: "fsl-semantics/src/model.rs",
+        name: "Observation",
+        reason: "the admitted instant of `fsl-semantics-model`, exported by the `fsl-semantics` model facade; confirmed another concept, QSL-4412",
+        expires: None,
+    },
     Allowed {
         file: "fsl-analyze/src/exact_probabilistic.rs",
         name: "PredicateRole",
@@ -79,25 +91,25 @@ pub(super) const ALLOWED: [Allowed; 32] = [
         expires: None,
     },
     Allowed {
-        file: "fsl-analyze/src/plan_search.rs",
+        file: "fsl-engine-plan/src/plan_search.rs",
         name: "Node",
         reason: "a plan-search node, not a checked expression node; confirmed another concept, QSL-4412",
         expires: None,
     },
     Allowed {
-        file: "fsl-analyze/src/zone_check/dbm.rs",
+        file: "fsl-engine-kernel/src/zone_check/dbm.rs",
         name: "Bound",
         reason: "a clock-difference bound in the zone matrix, not a probabilistic claim bound; confirmed another concept, QSL-4412",
         expires: None,
     },
     Allowed {
-        file: "fsl-eval/src/automaton/formula.rs",
+        file: "fsl-eval-kernel/src/automaton/formula.rs",
         name: "Node",
         reason: "a formula-automaton arena node, not a checked expression node; confirmed another concept, QSL-4412",
         expires: None,
     },
     Allowed {
-        file: "fsl-eval/src/automaton/formula.rs",
+        file: "fsl-eval-kernel/src/automaton/formula.rs",
         name: "NodeId",
         reason: "an index into that automaton arena, not a checked node id; confirmed another concept, QSL-4412",
         expires: None,
@@ -175,13 +187,13 @@ pub(super) const ALLOWED: [Allowed; 32] = [
         expires: None,
     },
     Allowed {
-        file: "fsl-semantics/src/model/dispatch.rs",
+        file: "fsl-semantics-model/src/model/dispatch.rs",
         name: "DispatchTable",
         reason: "FR-083 link result of (subtype, candidate) key pairs; the provider's is the runtime table keyed by effective id; rename to DispatchLinks if cheap; confirmed another concept, QSL-4412",
         expires: None,
     },
     Allowed {
-        file: "fsl-semantics/src/model/observation.rs",
+        file: "fsl-semantics-model/src/model/observation.rs",
         name: "Observation",
         reason: "an admitted instant holding object values; the provider's Observation is a checked model read; confirmed another concept, QSL-4412",
         expires: None,

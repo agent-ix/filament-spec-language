@@ -3,7 +3,7 @@
 
 use super::*;
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::model::ClockOp;
+use filament_checked::model::task::ClockOp;
 use ix_trace_rs::implements;
 
 /// Inspect every original frame/post, including inactive and P-false frames.

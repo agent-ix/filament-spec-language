@@ -30,7 +30,7 @@ use filament_semantic_value::stop::Stop as ValueStop;
 use fsl_eval::automaton::{PolicyContext, PolicyState, PolicyStateError, StepPolicy};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::model_subject::{AtomStop, ModelLetters};
-use fsl_eval::simulation::model::ClockOp;
+use filament_checked::model::task::ClockOp;
 use fsl_eval::simulation::model::{read_clause, ClauseReading, PreparedClauseLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::{ConflictingIdentity, NotSimulated};

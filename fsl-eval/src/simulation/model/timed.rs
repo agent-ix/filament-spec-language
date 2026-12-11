@@ -32,12 +32,12 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
-use filament_checked::model::task::ClockOp as CheckedClockOp;
 use filament_exact::{EffectiveId, Integer, ObjectReference, Rational, Value};
 use filament_semantic_value::catalog::UndefinedReason;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval_kernel::{ClockOp, PlaceConstraint};
+use filament_checked::model::task::ClockOp;
+use fsl_eval_kernel::PlaceConstraint;
 use ix_trace_rs::implements;
 
 use filament_checked::model::temporal::TimeSourceKind;
@@ -364,18 +364,6 @@ impl TimedState {
     /// The clock valuation.
     pub fn clocks(&self) -> &ClockValuation {
         &self.clocks
-    }
-}
-
-/// Convert the checked clock comparator into the evaluator's shared kernel form.
-#[implements("FR-230-AC-10")]
-pub fn evaluator_clock_op(op: CheckedClockOp) -> ClockOp {
-    match op {
-        CheckedClockOp::Less => ClockOp::Less,
-        CheckedClockOp::LessOrEqual => ClockOp::LessOrEqual,
-        CheckedClockOp::Equal => ClockOp::Equal,
-        CheckedClockOp::GreaterOrEqual => ClockOp::GreaterOrEqual,
-        CheckedClockOp::Greater => ClockOp::Greater,
     }
 }
 
@@ -2420,7 +2408,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     super::key_budget::admit_rational_clone(constraint.bound(), policy)?;
                     if !receive(PlaceConstraint::new(
                         place,
-                        evaluator_clock_op(constraint.op()),
+                        constraint.op(),
                         constraint.bound().clone(),
                     ))? {
                         return Ok(false);
@@ -3703,7 +3691,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             };
             placed.push(PlaceConstraint::new(
                 place,
-                evaluator_clock_op(constraint.op()),
+                constraint.op(),
                 constraint.bound().clone(),
             ));
         }
@@ -4006,7 +3994,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .ok_or_else(|| stop(BROKEN))?;
                 Ok(PlaceConstraint::new(
                     place,
-                    evaluator_clock_op(constraint.op()),
+                    constraint.op(),
                     constraint.bound().clone(),
                 ))
             })
@@ -4113,7 +4101,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .ok_or_else(|| stop(BROKEN))?;
                 Ok(PlaceConstraint::new(
                     place,
-                    evaluator_clock_op(constraint.op()),
+                    constraint.op(),
                     constraint.bound().clone(),
                 ))
             })

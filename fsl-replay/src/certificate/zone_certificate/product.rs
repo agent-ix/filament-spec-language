@@ -1155,11 +1155,11 @@ impl<O> Checker<'_, '_, O> {
 }
 
 fn clock_op_holds(
-    op: fsl_eval::simulation::model::ClockOp,
+    op: filament_checked::model::task::ClockOp,
     value: &Rational,
     bound: &Rational,
 ) -> bool {
-    use fsl_eval::simulation::model::ClockOp;
+    use filament_checked::model::task::ClockOp;
     match op {
         ClockOp::Less => value < bound,
         ClockOp::LessOrEqual => value <= bound,

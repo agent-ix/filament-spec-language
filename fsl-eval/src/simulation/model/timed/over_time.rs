@@ -21,7 +21,7 @@ use filament_checked::model::timed::CheckedClockConstraint;
 use filament_checked::model::timed::CheckedClockGuardPart;
 use filament_checked::model::timed::CheckedClockWritten;
 use filament_checked::model::timed::ClockPlaceStep;
-use fsl_eval_kernel::ClockOp;
+use filament_checked::model::task::ClockOp;
 use ix_trace_rs::implements;
 
 use super::{zero, GuardedStep, PlaceConstraint, TimedState, TimedStop, TimedSystem};

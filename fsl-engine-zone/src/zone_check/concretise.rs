@@ -11,7 +11,7 @@
 //! unit; a closed zone guarantees that every earlier choice extends.
 
 use filament_exact::{Integer, Rational};
-use fsl_eval::simulation::model::ClockOp;
+use filament_checked::model::task::ClockOp;
 use fsl_eval::simulation::model::{
     ClockValuation, GuardedStep, PlaceConstraint, TimedState, TimedSystem,
 };
