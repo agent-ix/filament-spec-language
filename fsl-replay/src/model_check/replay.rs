@@ -40,7 +40,7 @@ use std::collections::BTreeMap;
 use crate::certificate::fairness::{check_loop, enablement_constraint};
 use crate::certificate::protocol_fairness::{fairness_set, protocol_constraints, FairnessInputs};
 use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_checked::model::terminal::{TerminalKeys, TerminalMismatch};
+use filament_checked::model::terminal::TerminalMismatch;
 use filament_contract_model::CheckedSchedulabilityKind;
 use filament_exact::{Cancel, Meter, Rational, ScalarLimits, ValueType};
 use filament_semantic_value::catalog::{Category, InternalFault};
@@ -48,9 +48,7 @@ use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity,
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::fairness::{Constraint, EdgeLabel, Identity, LassoFairness, LoopStep};
-use fsl_eval::model_subject::{
-    CapacityBinding, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject, RoleBinding,
-};
+use fsl_eval::model_subject::{ModelInstance, ModelLetters, ModelSubject, ProtocolSubject};
 use fsl_eval::simulation::model::{
     ClaimInstances, ClauseLetters, DecisiveObservation, ModelSimState, ModelSimulationRequest,
     ModelSystem, NoClaimInstances, ReferenceBudget, TerminalClass,
@@ -58,7 +56,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::protocol::{
     live_instance_bound, CarriedComponent, MemoryModel, ProtocolFairness, ProtocolFairnessError,
     ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolRefusal, ProtocolSystem,
-    ProtocolTransition, ResolvedMemory, Sc, SendRecord, StepKind, SubjectMemory,
+    ProtocolTransition, Sc, SendRecord, StepKind, SubjectMemory,
 };
 use fsl_eval::simulation::{
     ConstraintValue, Cut, Expansion, ExpansionStop, NotSimulated, SubjectSystem, SubjectTransition,
@@ -118,6 +116,11 @@ use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::target::{ModelSubjectTarget, ReplayTarget};
 use crate::witness::{FamilyPayload, WitnessEnvelope};
+
+mod vocabulary;
+pub use vocabulary::{
+    ModelTraceReplayResult, ModelTraceSettlement, ModelTraceValue, ProtocolTraceSubject,
+};
 
 /// What forbids a delay in a timed counterexample (FR-231 "Delay").
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -211,34 +214,6 @@ pub(super) fn refuse_closure_alphabet<T: SubjectTransition>(
     payload: &TemporalCounterexample<T>,
 ) -> Result<(), ReplayRefusal> {
     check_closure_stutters(payload, false)
-}
-
-/// FR-217's subject members beside FR-098's: the model subject's, the
-/// protocol clause and its bindings (ADR-027 PS-1).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProtocolTraceSubject {
-    /// The model subject's members.
-    pub model: ModelTraceSubject,
-    /// The protocol clause's declared name.
-    pub protocol: String,
-    /// The object bound to its `over` parameter.
-    pub over: ModelInstance,
-    /// Each static role's binding.
-    pub roles: Vec<RoleBinding>,
-    /// Each symbolic capacity's binding (FSpec FR-785).
-    pub capacities: Vec<CapacityBinding>,
-    /// The resolved memory model of each outermost `parallel` (FR-227,
-    /// ADR-025 MK-1).
-    pub memory: ResolvedMemory,
-    /// The `max_store_buffer` the run used; `None` for the default 4
-    /// (FR-225).
-    pub max_store_buffer: Option<u64>,
-    /// The `max_messages` the run used; `None` runs with the default 4
-    /// (FR-225).
-    pub max_messages: Option<u64>,
-    /// The `max_live_instances` the run used; `None` for the default 3
-    /// (ADR-027 AE-4). A trace's `activate` steps replay under it.
-    pub max_live_instances: Option<u64>,
 }
 
 /// Why [`replay_model_trace`] settled no result (FR-128).
@@ -748,62 +723,6 @@ fn not_simulated_code(refusal: &NotSimulated) -> Code {
         None => Code::InvalidRuntimeInput,
         Some(code) => Code::from_code(code.code()).unwrap_or(Code::RuntimeInvariant),
     }
-}
-
-/// The value a reproduced model counterexample evaluated to (FR-128
-/// Outputs): the item's truth for a deadlock, or the reproduced undefined
-/// evaluation.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ModelTraceValue {
-    /// The item's value on the replayed prefix.
-    Truth(bool),
-    /// The undefined value reproduced at `where`.
-    Undefined(UndefinedEvaluation),
-    /// The undefined value a hyper counterexample reproduced at its joint
-    /// position (FR-183 "Undefined evaluation").
-    HyperUndefined(HyperUndefined),
-}
-
-/// FR-128's settlement of a model counterexample's replay.
-#[derive(Debug)]
-pub enum ModelTraceSettlement {
-    /// `reproduced-with-evaluated-witness`.
-    Reproduced {
-        /// The evaluated value.
-        value: ModelTraceValue,
-        /// The counterexample's trace position.
-        trace_position: Option<u64>,
-    },
-    /// `inconclusive`: the replay disagrees with the engine
-    /// (`Verdicts`) or completed no value (`NoValue`).
-    Inconclusive(DisagreementCause),
-    /// Replay stopped on a semantic family incomplete result.
-    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
-    /// The original semantic family stop already retained by its source owner.
-    FamilyIncompleteShared(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
-    /// A limit stopped the replay before it settled (FR-183 "WitnessExhausted"
-    /// names `max_witness_set`): no result, which FR-182 settles V-7.
-    Stopped {
-        /// The limit and its value.
-        reached: ReachedLimit,
-        /// The count a counted budget reached, one past its value (FR-184).
-        count: Option<u64>,
-    },
-}
-
-/// The result of [`replay_model_trace`]: the settlement, the strong-fairness
-/// hints of a reproduced liveness lasso (FR-133).
-#[derive(Debug)]
-pub struct ModelTraceReplayResult {
-    /// The settlement.
-    pub settlement: ModelTraceSettlement,
-    /// The hints, in the model's canonical operation order; empty unless the
-    /// settlement reproduced a lasso.
-    pub hints: Vec<StrongFairnessHint>,
-    /// The recompiled package's terminal node key per model alias, which
-    /// the replay's terminal classes were read under (FR-411
-    /// "Deadlock-freedom verdict join").
-    pub terminals: TerminalKeys,
 }
 
 /// The subject and witness envelope that identify one model trace replay.
