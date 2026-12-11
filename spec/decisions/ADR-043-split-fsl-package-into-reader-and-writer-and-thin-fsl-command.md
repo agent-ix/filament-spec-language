@@ -276,6 +276,20 @@ facade. Every site in the Context table is cut before the writer is extracted:
    the package's other source units. Eliminating this residual producer
    choice requires a primary-source marker in the wire and is outside this
    restructure; a wire revision that adds that marker is the follow-up.
+5. **The abstract model's join rows are plain evidence.** A zone refinement
+   also carries `AbstractModelJoinSupply`, containing only the emitted
+   identity and equality rows needed to join the admitted abstract package
+   into checker-owned model intake. The package bytes do not confirm that
+   these rows came from the same source operation as the package. Before
+   intake, the checker re-reads the rows against the admitted package, checks
+   their node references and application inventory, rejects duplicate,
+   contradictory, incomplete or inconsistent rows, and uses them only as
+   joins; it does not trust a producer-computed verdict or derived model.
+   A structurally valid alternate row that joins to an existing item can
+   still be accepted because the bytes cannot authenticate row provenance;
+   that is the residual acceptance risk. Deriving these rows from a future
+   wire format that carries the required identities is the follow-up, not a
+   writer call from the checker.
 
 To agree on QSL-4425 before the rank-2 extraction:
 
