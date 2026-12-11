@@ -105,6 +105,7 @@ pub(crate) fn covers(coverage: &SolverCoverage, claim: &ClaimHorizon) -> bool {
 /// settles `proved` only if it covers every state the claim reads;
 /// otherwise its bounds settle `insufficient-horizon` (FR-250-AC-7).
 /// Other admitted plugin bases retain their FR-290 settlement.
+#[implements("FR-250-AC-7")]
 pub fn hybrid_plugin_proof_record(
     request_index: RequestIndex,
     plugin: BackendId,

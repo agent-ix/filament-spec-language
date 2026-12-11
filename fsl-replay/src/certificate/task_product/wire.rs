@@ -46,6 +46,7 @@ pub trait TaskProductShapeRejection {
 }
 
 impl TaskProductShapeRejection for TaskProductShapeRefusal {
+    #[implements("FSpec-FR-418-AC-11")]
     fn rejection(&self) -> CertificateRejection {
         CertificateRejection {
             rule: CertificateRule::Malformed,
@@ -254,6 +255,7 @@ impl TaskTransitionTemplateWire for TaskTransitionTemplate {
         read_task_transition_template(value, "")
     }
 
+    #[implements("FSpec-FR-418-AC-11")]
     fn to_wire(&self) -> Result<Value, TaskProductWireError> {
         let mut map = Map::new();
         map.insert("action".to_owned(), json!(action_name(self.action)));
@@ -293,6 +295,7 @@ impl TaskTransitionTemplateWire for TaskTransitionTemplate {
 }
 
 /// [`TaskTransitionTemplateWire::from_wire`] at `pointer`.
+#[implements("FSpec-FR-418-AC-11")]
 pub(crate) fn read_task_transition_template(
     value: &Value,
     pointer: &str,
