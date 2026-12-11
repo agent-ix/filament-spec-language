@@ -446,7 +446,13 @@ pub fn execute_with_i11<C: qualification::runtime_i11::NativeI11Caller>(
     })
 }
 
-#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-567-AC-11", "FR-1061-AC-5")]
+#[implements(
+    "FR-567-AC-7",
+    "FR-567-AC-9",
+    "FR-567-AC-10",
+    "FR-567-AC-11",
+    "FR-1061-AC-5"
+)]
 fn execute_configured(
     inputs: &QualifyInputs<'_>,
     backends: &[BackendEntry<'_>],
