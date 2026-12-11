@@ -11,7 +11,7 @@ use filament_semantic_value::fairness::{
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_semantics::check::capability_wire;
+use fsl_semantics::check::{capability_wire, ExtentClass};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

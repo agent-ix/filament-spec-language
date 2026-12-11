@@ -169,7 +169,7 @@ fn asked(env: &Env, samples: &[Option<AggregateSample>]) -> EvidenceRequest {
     request.decision_progress = Some(samples.len().saturating_sub(1) as u64);
     request.surrounding_progress = request.decision_progress;
     request.completeness.as_mut().unwrap().state =
-        fsl_eval::temporal::ProgressCompleteness::Complete {
+        fsl_foundation::progress::ProgressCompleteness::Complete {
             through: samples.len().saturating_sub(1) as u64,
         };
     request
@@ -342,7 +342,7 @@ fn false_aggregate_result_matches_all_package_routes() {
         "always[3,3] (sum of e over past[0,2] <= 14)",
         |routes, clause, env| {
             let mut request = asked(env, &values(&[3, 4, 5, 6]));
-            request.decision_closure = Some(fsl_eval::temporal::ProgressClosure::Open);
+            request.decision_closure = Some(fsl_foundation::progress::ProgressClosure::Open);
             let mut meter = unlimited();
             let result = routes
                 .from_emission

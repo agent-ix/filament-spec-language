@@ -3503,7 +3503,7 @@ baseline	fsl-analyze	method	model_check::state_graph::ExploredStateGraph::transi
 origin	fsl-analyze	method	model_check::state_graph::ExploredStateGraph::transitions
 baseline	fsl-analyze	method	model_check::state_graph::ExploredStateGraph::transitions
 origin	fsl-analyze	method	model_check::state_graph::NodeIndex::index
-baseline	fsl-analyze	method	model_check::state_graph::NodeIndex::index
+baseline	fsl-analyze	method	model_check::state_graph::StateGraphNodeIndex::index
 origin	fsl-analyze	method	model_check::state_graph::StateGraphItem::for_binding
 baseline	fsl-analyze	method	model_check::state_graph::StateGraphItem::for_binding
 origin	fsl-analyze	method	model_check::state_graph::StateGraphItem::new
@@ -4849,7 +4849,7 @@ baseline	fsl-analyze	struct	model_check::state_graph::GraphNode
 origin	fsl-analyze	struct	model_check::state_graph::GraphStats
 baseline	fsl-analyze	struct	model_check::state_graph::GraphStats
 origin	fsl-analyze	struct	model_check::state_graph::NodeIndex
-baseline	fsl-analyze	struct	model_check::state_graph::NodeIndex
+baseline	fsl-analyze	struct	model_check::state_graph::StateGraphNodeIndex
 origin	fsl-analyze	struct	model_check::state_graph::PredicateLabel
 baseline	fsl-analyze	struct	model_check::state_graph::PredicateLabel
 origin	fsl-analyze	struct	model_check::state_graph::SettledStateGraphRun
@@ -34449,7 +34449,6 @@ baseline	fsl-replay	enum	planner::key::ClaimKind
 origin	fsl-replay	enum	planner::key::CorrespondenceRole
 baseline	fsl-replay	enum	planner::key::CorrespondenceRole
 origin	fsl-replay	enum	planner::key::ExtentClass
-baseline	fsl-replay	enum	planner::key::ExtentClass
 origin	fsl-replay	enum	planner::key::SlotKey
 baseline	fsl-replay	enum	planner::key::SlotKey
 origin	fsl-replay	enum	planner::key::TemporalItemKind
@@ -42576,7 +42575,6 @@ baseline	fsl-replay	method	planner::key::ClaimKind::parse
 origin	fsl-replay	method	planner::key::CorrespondenceRole::as_str
 baseline	fsl-replay	method	planner::key::CorrespondenceRole::as_str
 origin	fsl-replay	method	planner::key::ExtentClass::as_str
-baseline	fsl-replay	method	planner::key::ExtentClass::as_str
 origin	fsl-replay	method	planner::key::FairnessKey::of
 baseline	fsl-replay	method	planner::key::FairnessKey::of
 origin	fsl-replay	method	planner::key::ItemKey::identity
@@ -50949,7 +50947,6 @@ baseline	fsl-replay	reexport	planner::EnvironmentMember
 origin	fsl-replay	reexport	planner::EnvironmentRecord
 baseline	fsl-replay	reexport	planner::EnvironmentRecord
 origin	fsl-replay	reexport	planner::ExtentClass
-baseline	fsl-replay	reexport	planner::ExtentClass
 origin	fsl-replay	reexport	planner::FairnessKey
 baseline	fsl-replay	reexport	planner::FairnessKey
 origin	fsl-replay	reexport	planner::ItemRef
@@ -56606,9 +56603,7 @@ baseline	fsl-replay	variant	planner::key::CorrespondenceRole::NoDivergence
 origin	fsl-replay	variant	planner::key::CorrespondenceRole::TransitionSimulation
 baseline	fsl-replay	variant	planner::key::CorrespondenceRole::TransitionSimulation
 origin	fsl-replay	variant	planner::key::ExtentClass::Bounded
-baseline	fsl-replay	variant	planner::key::ExtentClass::Bounded
 origin	fsl-replay	variant	planner::key::ExtentClass::Unbounded
-baseline	fsl-replay	variant	planner::key::ExtentClass::Unbounded
 origin	fsl-replay	variant	planner::key::SlotKey::Item
 baseline	fsl-replay	variant	planner::key::SlotKey::Item
 origin	fsl-replay	variant	planner::key::SlotKey::Local

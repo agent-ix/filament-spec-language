@@ -11,7 +11,8 @@ use fsl_eval::temporal::evidence::{
     CompletenessRecord, EvaluatedEvidence, EvidenceCounter, EvidenceIncomplete, EvidenceRef,
     EvidenceRequest, ReachFault, SubjectOccurrence,
 };
-use fsl_eval::temporal::{ProgressCompleteness, ProgressLedger, Valuation};
+use fsl_eval::temporal::{ProgressLedger, Valuation};
+use fsl_foundation::progress::ProgressCompleteness;
 use fsl_package::checked_views::FormulaNodeUse;
 use fsl_package::CheckedOperationInterval;
 use ix_trace_rs::trace;

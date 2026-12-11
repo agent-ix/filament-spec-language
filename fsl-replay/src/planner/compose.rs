@@ -25,7 +25,9 @@ use serde_json::{json, Map, Value};
 use super::declaration::{
     strength_implies, DerivedSlot, PlannerDeclaration, SlotBacking, SlotRole,
 };
-use super::key::{ClaimKind, ExtentClass, FairnessKey, KeyWireError, TemporalItemKind};
+use super::key::{
+    extent_class_spelling, ClaimKind, ExtentClass, FairnessKey, KeyWireError, TemporalItemKind,
+};
 use super::request::{Discharger, PremiseResult, SettlementRequest, SlotFill};
 use super::settle::{
     decide, fairness_value, fold_certification, item_outcome, Budget, PlannerCause, PlannerResult,
@@ -1033,7 +1035,7 @@ impl DischargeEntry {
             entry.insert("certification".to_owned(), json!(certification.as_str()));
         }
         if let Some(extent) = self.extent {
-            entry.insert("extent".to_owned(), json!(extent.as_str()));
+            entry.insert("extent".to_owned(), json!(extent_class_spelling(extent)));
             if extent == ExtentClass::Bounded {
                 entry.insert("bounds".to_owned(), Value::Array(self.bounds.clone()));
             }

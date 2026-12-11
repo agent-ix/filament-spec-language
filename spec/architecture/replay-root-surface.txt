@@ -998,7 +998,6 @@ use TaskProductQuotient
 use TaskProductReferenceError
 use TaskProductShapeReason
 use TaskProductShapeRefusal
-use TaskProductTransition
 use TaskProductWireError
 use TaskQueueBound
 use TaskReplayResourceRefusal
@@ -1008,8 +1007,6 @@ use TaskSet
 use TaskSetRefusal
 use TaskSubtraction
 use TaskTimeProgress
-use TaskTransitionAction
-use TaskTransitionIdentity
 use TaskTransitionTemplate
 use TemporalCertificateCheck
 use TemporalCounterexample
