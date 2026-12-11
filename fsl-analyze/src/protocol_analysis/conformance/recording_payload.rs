@@ -3,14 +3,14 @@
 
 use super::{recording_output_native, recording_output_text, recording_output_vec};
 use crate::protocol_analysis::recording::RecordingRefusal;
-use fsl_replay::outcome::ProtocolConformanceOutput;
+use fsl_replay::outcome::RecordingConformanceOutput;
 use fsl_replay::{ConformanceGlobalOutput, ConformanceInstanceRecoveryOutput};
 use ix_trace_rs::implements;
 /// Materialize the existing raw output field table BEFORE native prefix work.
 /// Nested owned JSON uses the same admitted cloning walker as contextual reads.
 #[implements("FR-621-AC-42", "FR-895-AC-57", "FR-895-AC-58")]
 pub(super) fn raw_payload_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
-    output: &ProtocolConformanceOutput,
+    output: &RecordingConformanceOutput,
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,

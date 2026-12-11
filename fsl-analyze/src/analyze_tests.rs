@@ -322,7 +322,7 @@ mod tests {
                 kernel: None,
             };
             let failure = AdmissionFailure::Refused(Box::new(record));
-            let document = refusal_document(Operation::Analyze, &failure, String::new());
+            let document = admission_document(Operation::Analyze, &failure, String::new());
             assert_eq!(document.category(), Category::Unsupported, "{code}");
             assert_eq!(document.category().exit_code(), 21, "{code}");
         }
@@ -627,7 +627,7 @@ mod tests {
             DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
             CatalogCode::new("invalid_runtime_input", "missing-member"),
         );
-        let original = std::sync::Arc::new(fsl_replay::outcome::ProtocolConformanceOutput {
+        let original = std::sync::Arc::new(fsl_replay::outcome::RecordingConformanceOutput {
             obligations: vec![fsl_replay::ConformanceObligationOutput {
                 obligation: serde_json::json!({"kind":"compensation","node":"P::Refund"}),
                 verdict: "violated".to_owned(),

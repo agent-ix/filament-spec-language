@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The FR-286 document of an operation refused by an admission failure,
-//! written by the analyze adapter and by the runtime monitor.
+//! The category and diagnostic of an operation refused by an admission
+//! failure, which the analyze adapter and the runtime monitor write.
 
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::exit_category_of;
-use fsl_replay::{Operation, OutcomeDiagnostic, OutcomeDocument};
+use fsl_replay::OutcomeDiagnostic;
 use fsl_semantics::model::observation::AdmissionFailure;
+use ix_trace_rs::implements;
 
-/// The FR-286 document of an `operation` refused by an admission `failure`:
-/// the failure's category and one diagnostic with its catalog code and cause.
-pub fn refusal_document(
-    operation: Operation,
+/// The category of an operation refused by an admission `failure`, and its one
+/// diagnostic with the failure's catalog code and cause.
+#[implements("FR-285-AC-1")]
+pub fn admission_refusal(
     failure: &AdmissionFailure,
     message: String,
-) -> OutcomeDocument {
+) -> (Category, OutcomeDiagnostic) {
     let (catalog, category, details) = match failure {
         AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
             let details = (!record.fields.is_empty()).then(|| {
@@ -31,11 +32,7 @@ pub fn refusal_document(
         }
         AdmissionFailure::Fault(fault) => (fault.catalog_code(), fault.category(), None),
     };
-    OutcomeDocument::new(operation, None, category).with_diagnostics(vec![OutcomeDiagnostic::new(
-        Some(catalog.cause()),
-        catalog.code(),
-        None,
-        message,
-    )
-    .with_details(details)])
+    let diagnostic = OutcomeDiagnostic::new(Some(catalog.cause()), catalog.code(), None, message)
+        .with_details(details);
+    (category, diagnostic)
 }

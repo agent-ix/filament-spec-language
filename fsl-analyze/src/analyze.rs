@@ -104,9 +104,9 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{AdmissionFailure, ObservationLimits};
 use ix_trace_rs::implements;
 
+use crate::engine_kernel::admission_refusal::admission_refusal;
 #[cfg(feature = "test-support")]
 pub use crate::engine_kernel::claim_identity::claim_identity;
-pub(crate) use crate::engine_kernel::refusal_document::refusal_document;
 pub(crate) use clause_item::replay_budget;
 pub(crate) use clause_item::{
     read_package, replay_protocol_over, request_and_envelope, request_and_envelope_model_subject,
@@ -2585,12 +2585,13 @@ impl AnalyzeRefusal {
                     }
                     AdmissionFailure::Fault(fault) => fault.category(),
                 };
-                let document = refusal_document(operation, failure, failure.to_string());
-                OutcomeDocument::new(operation, None, category)
-                    .with_diagnostics(document.diagnostics().to_vec())
+                let (_, diagnostic) = admission_refusal(failure, failure.to_string());
+                OutcomeDocument::new(operation, None, category).with_diagnostics(vec![diagnostic])
             }
-            Self::Binding(failure) => refusal_document(operation, failure, failure.to_string())
-                .with_last_stage(Some(OutcomeStage::S4)),
+            Self::Binding(failure) => {
+                admission_document(operation, failure, failure.to_string())
+                    .with_last_stage(Some(OutcomeStage::S4))
+            }
             Self::Package(refusal) => {
                 let mut diagnostic = OutcomeDiagnostic::new(
                     if refusal.code == fsl_foundation::Code::MissingImport {
@@ -4082,13 +4083,15 @@ impl RecordingSettlement {
     #[implements("FR-621-AC-42")]
     pub fn safe_output(
         &self,
-    ) -> Option<&std::sync::Arc<fsl_replay::outcome::ProtocolConformanceOutput>> {
+    ) -> Option<&std::sync::Arc<fsl_replay::outcome::RecordingConformanceOutput>> {
         self.assessment.safe_output()
     }
 
     /// Share the original typed accounting handle without copying counters.
     #[implements("FR-621-AC-42")]
-    pub fn accounting_owner(&self) -> fsl_replay::outcome::recording_accounting::RecordedRecordingAccounting {
+    pub fn accounting_owner(
+        &self,
+    ) -> fsl_replay::outcome::recording_accounting::RecordedRecordingAccounting {
         self.accounting.clone()
     }
     /// Compare an admitted result entry with the original protected domain owner.
@@ -4099,12 +4102,23 @@ impl RecordingSettlement {
     ) -> Result<(), fsl_replay::OutcomeReadError> {
         crate::protocol_analysis::recording::read_original_result_entry(
             &self.assessment,
-            &self.publication,
+            self.publication.published(),
             self.native_prefixes.as_deref(),
             self.counterexample_owner.as_ref(),
             value,
         )
     }
+}
+
+/// The FR-286 document of an `operation` refused by an admission `failure`.
+#[implements("FR-285-AC-1")]
+fn admission_document(
+    operation: Operation,
+    failure: &AdmissionFailure,
+    message: String,
+) -> OutcomeDocument {
+    let (category, diagnostic) = admission_refusal(failure, message);
+    OutcomeDocument::new(operation, None, category).with_diagnostics(vec![diagnostic])
 }
 
 /// One item's settlement.
@@ -4537,7 +4551,7 @@ impl AnalyzeRecord {
                 owner.withhold_proofs();
             }
             if let Some(output) = &mut self.protocol_conformance {
-                output.withhold_proofs();
+                fsl_replay::outcome::WithholdConformanceProofs::withhold_proofs(&mut **output);
             }
         }
         Ok(self)

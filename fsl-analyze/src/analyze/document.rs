@@ -7068,9 +7068,14 @@ fn write_run(
         let replay_was_published = outcome
             .shared_recording_outputs
             .get(&index)
-            .map(fsl_replay::outcome::SharedRecordingOutput::output)
-            .or_else(|| outcome.protocol_conformance.get(&index))
-            .is_none_or(|conformance| conformance.replay.is_some());
+            .map(|shared| shared.output().replay.is_some())
+            .or_else(|| {
+                outcome
+                    .protocol_conformance
+                    .get(&index)
+                    .map(|conformance| conformance.replay.is_some())
+            })
+            .unwrap_or(true);
         let target = replay_was_published
             .then(|| {
                 outcome

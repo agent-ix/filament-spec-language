@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 // These are existing wire-owner values for representation checks. They
 // establish no native coverage, provenance or summary eligibility.
-fn raw() -> Arc<ProtocolConformanceOutput> {
-    Arc::new(ProtocolConformanceOutput {
+fn raw() -> Arc<RecordingConformanceOutput> {
+    Arc::new(RecordingConformanceOutput {
         obligations: vec![ConformanceObligationOutput {
             obligation: json!({"kind":"compensation","node":"Pay::Refund"}),
             verdict: "satisfied".into(),
@@ -37,6 +37,13 @@ fn raw() -> Arc<ProtocolConformanceOutput> {
         replay: None,
         prefixes: None,
     })
+}
+
+/// The same rows as an item's ordinary conformance members.
+fn ordinary_rows() -> ProtocolConformanceOutput {
+    Arc::try_unwrap(raw())
+        .expect("the fixture owns its rows")
+        .into_ordinary()
 }
 
 fn summaries() -> Arc<Vec<ConformanceInstanceRecoveryOutput>> {
@@ -97,7 +104,7 @@ fn shared_prefix_publication_borrows_original_rows_and_matches_ordinary_proof_po
         shared.prefixes().unwrap()[0].output(),
         raw_output.as_ref()
     ));
-    let mut ordinary = Arc::try_unwrap(raw()).expect("the ordinary fixture owns its rows");
+    let mut ordinary = ordinary_rows();
     ordinary.global = Some(global);
     ordinary.instance_recovery = Some(summaries.as_ref().clone());
     ordinary.prefixes = Some(vec![ordinary_prefix]);
@@ -265,7 +272,7 @@ fn conformance_publication_has_these_exact_bytes() {
         r#"{"obligations":[{"attempt_outcomes":[{"observation":4,"outcome":"successful"}],"obligation":{"kind":"compensation","node":"Pay::Refund"},"verdict":"satisfied","basis":"observed","witness":[1,4,5]}],"closure":{"state":"open","premises":[],"producer":"recording"},"global":{"label":"inconclusive","basis":"unsettled","complete":false,"cause":"proof-not-certified"},"instance_recovery":[{"instance":{"authority":"test/runtime","kind":"workflow-instance","identity":[0,255,128]},"outcome":"recovered"}],"recording":{"authority":"test","identity":"recording"},"prefixes":[{"instance_recovery":[{"instance":{"authority":"test/runtime","kind":"workflow-instance","identity":[0,255,128]},"outcome":"recovered"}],"observations":6,"label":"inconclusive","obligations":[{"attempt_outcomes":[{"observation":4,"outcome":"successful"}],"obligation":{"kind":"compensation","node":"Pay::Refund"},"verdict":"satisfied","basis":"observed","witness":[1,4,5]}]}]}"#
     );
 
-    let mut ordinary = Arc::try_unwrap(raw()).expect("the fixture owns its rows");
+    let mut ordinary = ordinary_rows();
     ordinary.global = Some(global);
     ordinary.instance_recovery = Some(summaries().as_ref().clone());
     ordinary.max_messages = Some(ConformanceMessageBoundOutput {
