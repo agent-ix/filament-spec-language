@@ -62,54 +62,7 @@ pub(crate) fn slot_bodies(protocol: &CheckedProtocol) -> Vec<&CheckedBody> {
     bodies
 }
 
-/// Plain-data request for one protocol expression member.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProtocolSlotDescriptor {
-    node: NodeKey,
-    member: String,
-    index: Option<usize>,
-}
-
-impl ProtocolSlotDescriptor {
-    /// Construct a selector request; validity is checked by the evaluation view.
-    pub fn new(node: NodeKey, member: impl Into<String>, index: Option<usize>) -> Self {
-        Self {
-            node,
-            member: member.into(),
-            index,
-        }
-    }
-    /// The requested protocol node identity.
-    pub fn node(&self) -> &NodeKey {
-        &self.node
-    }
-    /// The exact requested protocol member.
-    pub fn member(&self) -> &str {
-        &self.member
-    }
-    /// The requested list position, when the member is indexed.
-    pub fn index(&self) -> Option<usize> {
-        self.index
-    }
-}
-
-/// Why a view could not select the requested checked expression.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum SlotSelectionFailure {
-    /// The requested node does not exist in the source package.
-    MissingNode(NodeKey),
-    /// The requested node exists but is not a protocol node.
-    MalformedNode(NodeKey),
-    /// The member or list position is absent.
-    MissingMember {
-        /// Requested member name.
-        name: String,
-        /// Requested list index, if present.
-        index: Option<usize>,
-    },
-    /// A checked-package invariant failed during selection.
-    Fault(InternalFault),
-}
+pub use fsl_package_read::{ProtocolSlotDescriptor, SlotSelectionFailure};
 
 #[derive(Clone, Debug)]
 pub(crate) struct FrameSlot {
@@ -442,13 +395,13 @@ pub(crate) fn select<'a>(
     package: &'a CheckedPackage,
     slot: &ProtocolSlotDescriptor,
 ) -> Result<Selected<'a>, SlotSelectionFailure> {
-    let (protocol, node) = identify(package, slot.node.clone(), &slot.member, slot.index)?;
-    let absent = || missing_member(&slot.member, slot.index);
+    let (protocol, node) = identify(package, slot.node().clone(), &slot.member(), slot.index())?;
+    let absent = || missing_member(&slot.member(), slot.index());
     let indexed = match node {
-        Node::Clause => slot.member == "captures",
+        Node::Clause => slot.member() == "captures",
         Node::Compensation(_) => {
             matches!(
-                slot.member.as_str(),
+                slot.member(),
                 "registration_captures" | "activation_captures"
             )
         }
@@ -458,7 +411,7 @@ pub(crate) fn select<'a>(
                     .controls()
                     .control(node)
                     .map(|control| control.kind().label()),
-                slot.member.as_str()
+                slot.member()
             ),
             (Some("choice"), "cases.guard" | "visible")
                 | (Some("repeat"), "visible")
@@ -469,11 +422,11 @@ pub(crate) fn select<'a>(
         ),
         Node::Role(_) | Node::Channel(_) | Node::Terminal => false,
     };
-    if indexed != slot.index.is_some() {
+    if indexed != slot.index().is_some() {
         return Err(absent());
     }
     let (body, frame) = match node {
-        Node::Clause => match slot.member.as_str() {
+        Node::Clause => match slot.member() {
             "activation.guard" => {
                 let CheckedActivation::OnEach {
                     guard: Some(body),
@@ -509,7 +462,7 @@ pub(crate) fn select<'a>(
                 )
             }
             "captures" => {
-                let source_index = slot.index.ok_or_else(absent)?;
+                let source_index = slot.index().ok_or_else(absent)?;
                 let capture = protocol
                     .obligations()
                     .captures()
@@ -533,7 +486,7 @@ pub(crate) fn select<'a>(
             }
             _ => return Err(absent()),
         },
-        Node::Role(name) if slot.member == "replication.until" && slot.index.is_none() => {
+        Node::Role(name) if slot.member() == "replication.until" && slot.index().is_none() => {
             let role = protocol
                 .roles()
                 .iter()
@@ -574,7 +527,7 @@ pub(crate) fn select<'a>(
             }
             (body, frame)
         }
-        Node::Channel(name) if slot.member == "ordering.key" && slot.index.is_none() => {
+        Node::Channel(name) if slot.member() == "ordering.key" && slot.index().is_none() => {
             let channel = protocol
                 .channels()
                 .iter()
@@ -599,9 +552,9 @@ pub(crate) fn select<'a>(
                 .compensations()
                 .get(index)
                 .ok_or_else(absent)?;
-            match slot.member.as_str() {
+            match slot.member() {
                 "registration_captures" => {
-                    let capture_index = slot.index.ok_or_else(absent)?;
+                    let capture_index = slot.index().ok_or_else(absent)?;
                     let capture = protocol
                         .obligations()
                         .captures()
@@ -645,7 +598,7 @@ pub(crate) fn select<'a>(
                         compensation_frame(protocol, index, frame),
                     )
                 }
-                "trigger.guard" if slot.index.is_none() => {
+                "trigger.guard" if slot.index().is_none() => {
                     let mut frame = vec![(
                         compensation.trigger().name().to_owned(),
                         compensation.trigger().value_type().clone(),
@@ -671,7 +624,7 @@ pub(crate) fn select<'a>(
                     )
                 }
                 "activation_captures" => {
-                    let capture_index = slot.index.ok_or_else(absent)?;
+                    let capture_index = slot.index().ok_or_else(absent)?;
                     let capture = protocol
                         .obligations()
                         .captures()
@@ -714,7 +667,7 @@ pub(crate) fn select<'a>(
                         compensation_frame(protocol, index, frame),
                     )
                 }
-                "retry.relation" if slot.index.is_none() => {
+                "retry.relation" if slot.index().is_none() => {
                     let mut frame = compensation_retry(compensation.retry());
                     frame.extend(
                         protocol_captures(protocol)
@@ -736,7 +689,7 @@ pub(crate) fn select<'a>(
                         compensation_frame(protocol, index, frame),
                     )
                 }
-                "recovery.predicate" if slot.index.is_none() => {
+                "recovery.predicate" if slot.index().is_none() => {
                     let mut frame = vec![(
                         compensation.recover().binder().name().to_owned(),
                         compensation.recover().binder().value_type().clone(),
@@ -764,7 +717,7 @@ pub(crate) fn select<'a>(
                 _ => return Err(absent()),
             }
         }
-        Node::Terminal if slot.member == "condition" && slot.index.is_none() => {
+        Node::Terminal if slot.member() == "condition" && slot.index().is_none() => {
             let CheckedTerminalMember::When {
                 predicate: body, ..
             } = protocol.terminal()
@@ -776,7 +729,7 @@ pub(crate) fn select<'a>(
         Node::Terminal => return Err(absent()),
         Node::Role(_) | Node::Channel(_) => return Err(absent()),
         Node::Run(node) => {
-            let Some((body, frame)) = run_body(protocol, node, &slot.member, slot.index) else {
+            let Some((body, frame)) = run_body(protocol, node, &slot.member(), slot.index()) else {
                 return Err(absent());
             };
             (body, frame)

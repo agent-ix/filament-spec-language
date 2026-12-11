@@ -875,7 +875,7 @@ fn a_decisive_counterexample_carries_one_record_and_a_missing_root_is_refused() 
     assert_eq!(
         record.deciding_element,
         DecidingElement::Protocol(
-            fsl_replay::protocol_analysis::node_text(&named(&package, "PickedUp")).unwrap()
+            fsl_replay::shared_wire::node_id_text::node_text(&named(&package, "PickedUp")).unwrap()
         )
     );
     assert_eq!(

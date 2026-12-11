@@ -2,7 +2,7 @@
 //! The values of a bounded-solver proof basis (FR-193): the method and
 //! outcome a provider reports and the horizon and coverage of its result.
 
-use crate::hybrid_replay::HybridTrace;
+use crate::proof_result::hybrid_trace::HybridTrace;
 use filament_exact::Rational;
 use fsl_semantics::check::{CheckedHybridClaim, HybridClock, HybridHorizon};
 use serde::ser::SerializeStruct;

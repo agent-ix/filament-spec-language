@@ -507,7 +507,7 @@ impl<'a> Graph<'a> {
     /// The node id and the FR-203 region of the node at `position`.
     fn locate(&self, position: usize) -> Result<(String, Value)> {
         let node = self.node(position);
-        let id = fsl_replay::protocol_analysis::node_text(&node.node_id)
+        let id = fsl_replay::shared_wire::node_id_text::node_text(&node.node_id)
             .map_err(|_| internal("a package node id does not spell"))?;
         let locus = self
             .package

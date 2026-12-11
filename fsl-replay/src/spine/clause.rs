@@ -36,10 +36,13 @@ mod checked_admission;
 mod clause_state;
 mod correction;
 mod disposition_walk;
+pub(crate) mod frame_replay;
 mod late_data;
 pub(crate) mod model_trace;
 mod package_authentication;
 mod package_state;
+mod state_clause_derivation;
+pub(crate) mod state_clause_replay;
 mod temporal;
 mod trace_refusal;
 mod trace_subject;
@@ -50,6 +53,7 @@ pub use clause_state::{
 };
 pub(crate) use correction::run_correction;
 pub use correction::{settle_correction, settle_run_correction, CorrectionRecord};
+pub use frame_replay::{replay_frame, FrameReplayResult};
 pub use model_trace::{run_package_behaviours, PackageBehaviours};
 pub use package_authentication::{
     authenticate_emission, AuthenticationFailure, PackageAuthentication, PackagesStage,
@@ -58,6 +62,8 @@ pub use package_state::{
     package_function_claim_refusal, package_function_claim_report,
     package_function_claim_snapshot_refusal, run_package_state_clause, PackageStateClauseRequest,
 };
+pub use state_clause_derivation::{derive_state_clause_witness, DerivationRefusal};
+pub use state_clause_replay::{replay_state_clause, StateClauseReplayResult};
 pub use temporal::TemporalBounds;
 use temporal::TemporalRun;
 pub use temporal::{
@@ -92,9 +98,9 @@ use super::{
 use super::{
     ClauseRunStage, CompileRefusal, DependencyInput, OperationName, RequestClocks, SpineLimits,
 };
+use crate::model_check::derive_separating_witness;
 use crate::proof_result::SettlementBasis;
 use crate::result::SeparatingWitnessRecord;
-use crate::witness::derive_separating_witness;
 pub use fsl_foundation::consequent::{
     ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservationLimits,
     ConsequentState,
@@ -3458,7 +3464,7 @@ fn state_clause_failure(failure: filament_eval::CallFailure) -> ClauseDispositio
 
 /// What a state-clause evaluation derived beside its disposition.
 struct StateClauseSettlement<'a> {
-    derived: Option<crate::witness::Derived>,
+    derived: Option<crate::model_check::Derived>,
     consequent_source_events: ConsequentSourceEvents,
     selection: &'a ClauseSelection,
     meter: &'a Meter,

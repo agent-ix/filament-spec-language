@@ -11,11 +11,12 @@ use fsl_package::protocol_view::PortRef;
 use ix_trace_rs::implements;
 
 use super::{
-    node_text, Action, BranchMerge, ChoiceBasis, DecisionKind, GlobalStructure, MissingMember,
+    Action, BranchMerge, ChoiceBasis, DecisionKind, GlobalStructure, MissingMember,
     ProtocolAnalysisKey,
 };
 use crate::identity::TracePosition;
 use crate::result::{DecidingElement, SeparatingWitnessRecord};
+use crate::shared_wire::node_id_text::node_text;
 use crate::{ObservationIdentity, RuntimeValuePath, ValuePathSubject};
 
 /// The index of a local event within its graph.

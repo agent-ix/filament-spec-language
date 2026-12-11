@@ -482,7 +482,7 @@ fn checked_export_node(
 fn node_text(checked: &Value) -> String {
     let id: fsl_package::CheckedNodeId =
         serde_json::from_value(checked["node_id"].clone()).unwrap();
-    fsl_replay::protocol_analysis::node_text(&id).unwrap()
+    fsl_replay::shared_wire::node_id_text::node_text(&id).unwrap()
 }
 
 mod dense_time {
@@ -3255,7 +3255,7 @@ fn tableau_phase_is_a_function_over_two_or_zero_identities() {
 #[trace("FSpec-FR-812-AC-1", "FSpec-FR-813-AC-6", "FSpec-TC-1972")]
 fn tableau_keeps_source_fairness_when_lamp_has_a_noop() {
     use filament_contract_model::CheckedNodePathSegment::Name;
-    use fsl_replay::protocol_analysis::read_node_text;
+    use fsl_replay::shared_wire::node_id_text::read_node_text;
 
     let (exit, tla) = tableau_export(1, Target::Tla);
     assert_eq!(exit, 0, "{tla}");

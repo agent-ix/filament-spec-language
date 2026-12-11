@@ -1877,6 +1877,7 @@ dependencies = [
  "fsl-foundation",
  "fsl-model-intake",
  "fsl-package-base",
+ "fsl-package-read",
  "fsl-semantics",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "jsonschema 0.17.1",
@@ -1902,6 +1903,28 @@ dependencies = [
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "serde",
  "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "fsl-package-read"
+version = "0.1.0"
+dependencies = [
+ "filament-canonical",
+ "filament-checked",
+ "filament-contract-model",
+ "filament-exact",
+ "filament-semantic-value",
+ "filament-specification-qualification",
+ "filament-walk",
+ "fsl-foundation",
+ "fsl-package-base",
+ "fsl-semantics",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "jsonschema 0.17.1",
+ "serde",
+ "serde_json",
+ "tempfile",
  "thiserror",
 ]
 
@@ -1998,6 +2021,7 @@ dependencies = [
  "fsl-model-intake",
  "fsl-package",
  "fsl-package-base",
+ "fsl-package-read",
  "fsl-replay",
  "fsl-route",
  "fsl-semantics",
