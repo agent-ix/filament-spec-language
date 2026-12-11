@@ -388,3 +388,38 @@ mod deep_type_tests {
             .expect("the spelling does not overflow the stack");
     }
 }
+
+/// The two inner message matches end in `_ => message`, so a variant added to a
+/// delegation list without an inner arm would lose its detail text silently.
+#[test]
+fn every_delegated_cause_variant_has_an_arm_in_its_message_writer() {
+    let source = include_str!("../messages.rs");
+    for (enumeration, helper) in [
+        ("ProtocolAnchorCause", "check_message_protocol_obligation"),
+        ("TemporalCause", "check_message_timed_model"),
+    ] {
+        let (before, _) = source
+            .split_once(&format!("=> {helper}(message, cause)"))
+            .expect("the delegating arm");
+        let (_, delegated) = before.rsplit_once("cause @ (").expect("its pattern list");
+        let (_, body) = source
+            .split_once(&format!("fn {helper}("))
+            .expect("the writer");
+        let (body, _) = body.split_once("\n}\n").expect("the end of the writer");
+        let path = format!("{enumeration}::");
+        let named = |text: &str| {
+            text.split(path.as_str())
+                .skip(1)
+                .map(|rest| {
+                    rest.chars()
+                        .take_while(char::is_ascii_alphanumeric)
+                        .collect::<String>()
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let (listed, written) = (named(delegated), named(body));
+        assert!(!listed.is_empty(), "{helper}: no delegated variant found");
+        let missing: Vec<_> = listed.difference(&written).collect();
+        assert!(missing.is_empty(), "{helper} has no arm for {missing:?}");
+    }
+}
