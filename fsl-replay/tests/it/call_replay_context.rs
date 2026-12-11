@@ -26,8 +26,9 @@ use fsl_replay::{
     call_site, compile_package, run_with_replay_context, run_with_requirements, BackendId, Call,
     CallArgument, CallOutcome, CallSiteUnit, CallerLimits, CanonicalAssignment, DependencyInput,
     DomainKey, DomainKind, FiniteBound, Identifier, InconclusiveCause, Integer,
-    InvocationDocumentRef, NodeKey, ObjectEnvironment, PluginReplayContext, PluginReplayRefusal,
-    ProofBound, QualifiedName, ReplayLimits, ReplayRequestWire, RequestIndex, RunRefusal,
+    InvocationDocumentRef, NodeKey, ObjectEnvironment, PluginReplayContext,
+    PluginReplayInvocation, PluginReplayRefusal, ProofBound, QualifiedName, ReplayLimits,
+    ReplayRequestWire, RequestIndex, RunRefusal,
     RunWithReplayContext, SourceIdentity, SpineLimits, TerminalRecord, TerminalValue, Value,
     WitnessValue,
 };
@@ -177,10 +178,12 @@ fn oracle(source: &str, limits: CallerLimits) -> PluginReplayContext {
         &emitted,
         &models,
         limits,
-        source_invocation,
-        invocation,
-        observation,
-        source_documents,
+        PluginReplayInvocation::new(
+            source_invocation,
+            invocation,
+            observation,
+            source_documents,
+        ),
     )
 }
 
