@@ -14,10 +14,10 @@ pub(crate) mod checked {
 
 #[cfg(feature = "std")]
 #[doc(hidden)]
-pub mod bare;
+pub mod analysis_view;
 #[cfg(feature = "std")]
 #[doc(hidden)]
-pub mod analysis_view;
+pub mod bare;
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod bare_probability;
@@ -141,17 +141,17 @@ pub use bare_state_graph::BareStatePredicate;
 #[cfg(feature = "std")]
 pub use bare_synthesis::{is_plan_synthesis, BareSynthesis, BareSynthesisObjective};
 #[cfg(feature = "std")]
+pub use bare_term::BareUseProjectionRefusal;
+#[cfg(feature = "std")]
 pub use bare_term::{
     BareClauseConstraints, BareClauseFormRefusal, BareClauseRefusal, BareClauseTerm,
     BareFairnessRefusal, BareFrameOperation, BareStateClause, BareStateClauseDeclaration,
     ClauseBinder, DeclaredComposite, DeclaredShape,
 };
 #[cfg(feature = "std")]
-pub use bare_term::BareUseProjectionRefusal;
+pub use bare_terminal::{BareTerminal, BareTerminalDeclaration, BareTerminalPredicate};
 #[cfg(feature = "std")]
 pub use bare_timed::BareTimedModelFailure;
-#[cfg(feature = "std")]
-pub use bare_terminal::{BareTerminal, BareTerminalDeclaration, BareTerminalPredicate};
 #[cfg(feature = "std")]
 pub use bare_type_invariant::{BareFundingFailure, BareTypeInvariant, BareTypeInvariantFailure};
 #[cfg(feature = "std")]
@@ -177,10 +177,10 @@ mod plan_candidate;
 mod read;
 #[cfg(feature = "std")]
 #[doc(hidden)]
-pub mod source_read;
+pub mod source_enum_catalog;
 #[cfg(feature = "std")]
 #[doc(hidden)]
-pub mod source_enum_catalog;
+pub mod source_read;
 
 #[cfg(feature = "std")]
 #[doc(hidden)]
@@ -188,7 +188,8 @@ pub mod protocol_selection;
 #[cfg(feature = "std")]
 pub use protocol_selection::{ProtocolSlotDescriptor, SlotSelectionFailure};
 #[cfg(feature = "std")]
-mod source_operation;
+#[doc(hidden)]
+pub mod source_operation;
 #[cfg(feature = "std")]
 pub use source_operation::SourceOperationClause;
 
@@ -210,10 +211,6 @@ pub(crate) use fsl_package_base::internal::native_row::NativeRowError;
 pub(crate) use fsl_package_base::wire_id;
 
 #[cfg(feature = "std")]
-pub(crate) use fsl_package_base::*;
-#[cfg(feature = "std")]
-pub(crate) use filament_contract_model::*;
-#[cfg(feature = "std")]
 pub(crate) use analysis_view::*;
 #[cfg(feature = "std")]
 pub(crate) use clock_authority::*;
@@ -227,6 +224,10 @@ pub(crate) use dependency_artifact::*;
 pub(crate) use equality_file::*;
 #[cfg(feature = "std")]
 pub(crate) use evaluation_view::*;
+#[cfg(feature = "std")]
+pub(crate) use filament_contract_model::*;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_base::*;
 #[cfg(feature = "std")]
 pub(crate) use model_relation_form::*;
 #[cfg(feature = "std")]
@@ -242,6 +243,8 @@ pub(crate) use reference_catalog::*;
 #[cfg(feature = "std")]
 pub(crate) use refinement_view::*;
 #[cfg(feature = "std")]
+pub(crate) use source_enum_catalog::{EnumScope, SourceEnumCatalog};
+#[cfg(feature = "std")]
 pub(crate) use source_model_read::*;
 #[cfg(feature = "std")]
 #[cfg(not(feature = "test-support"))]
@@ -249,8 +252,6 @@ pub(crate) use source_read::*;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use source_read::*;
-#[cfg(feature = "std")]
-pub(crate) use source_enum_catalog::{EnumScope, SourceEnumCatalog};
 
 #[cfg(feature = "std")]
 #[doc(hidden)]

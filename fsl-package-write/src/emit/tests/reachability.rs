@@ -268,11 +268,11 @@ pub(super) fn lower_package(
                 })
         }))
         .collect::<Vec<_>>();
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let selected_exact_declarations = package.selected_rows().declarations().to_vec();
     let selected_exact_fields = package.selected_rows().fields().to_vec();
-    let activation_rows = fsl_package_read::protocol_activation::protocol_activation_relation(&package);
+    let activation_rows =
+        fsl_package_read::protocol_activation::protocol_activation_relation(&package);
     let emission = super::temporal_clause::emit_selected(
         &package,
         &temporal_selections,

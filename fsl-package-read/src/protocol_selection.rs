@@ -823,15 +823,25 @@ pub struct ProtocolSlotDescriptor {
 impl ProtocolSlotDescriptor {
     /// Construct a selector request; validity is checked by the evaluation view.
     pub fn new(node: NodeKey, member: impl Into<String>, index: Option<usize>) -> Self {
-        Self { node, member: member.into(), index }
+        Self {
+            node,
+            member: member.into(),
+            index,
+        }
     }
 
     /// The requested protocol node identity.
-    pub fn node(&self) -> &NodeKey { &self.node }
+    pub fn node(&self) -> &NodeKey {
+        &self.node
+    }
     /// The exact requested protocol member.
-    pub fn member(&self) -> &str { &self.member }
+    pub fn member(&self) -> &str {
+        &self.member
+    }
     /// The requested list position, when the member is indexed.
-    pub fn index(&self) -> Option<usize> { self.index }
+    pub fn index(&self) -> Option<usize> {
+        self.index
+    }
 }
 
 /// Why a view could not select the requested checked expression.

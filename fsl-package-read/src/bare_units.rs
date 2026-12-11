@@ -495,4 +495,3 @@ pub fn admit(
         admit_unit_graph(dimensions, units, owners).map_err(|_| UnitDefinitionRefusal::Graph)?;
     Ok(UnitTable::declared(&graph))
 }
-

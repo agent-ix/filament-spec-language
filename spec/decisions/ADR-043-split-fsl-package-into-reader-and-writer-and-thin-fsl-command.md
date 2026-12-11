@@ -61,6 +61,10 @@ There are 20 public `emit_*` free functions in `emit.rs` (`:6605` to
 `test` or `test-support`. `SourceEmissionOperation` has 11 more `emit*`
 methods (`emit/source_operation.rs:117` to `:305`).
 
+`select_source_operation_clause` is a read-side free function over
+`&CheckedPackage`, alongside `SourceOperationClause`; writer emission may use
+the reader's source-operation discovery helpers but owns no selector.
+
 `protocol_artifact_v1.rs` (50 lines) and `protocol_artifact_v2.rs` (91 lines)
 have no user outside their own tests (`fsl-package/tests/it/`). Search of
 filament-driver, filament-contract-codegen, filament-contract-ir,

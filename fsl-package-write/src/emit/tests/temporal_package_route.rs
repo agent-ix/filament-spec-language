@@ -966,8 +966,7 @@ fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
         let package = crate::link_prepared(graph, owner)?;
         let graph = package.checker_record();
         let mut owner = crate::UseEmissionBudget::from_shared(Arc::clone(
-            crate::test_support::source_use_owner_for_test(&package)
-                .expect("original owner"),
+            crate::test_support::source_use_owner_for_test(&package).expect("original owner"),
         ));
         emit_package_nodes(
             &package,

@@ -2,9 +2,10 @@
 //! Strict reader validation for FSL verification plans (FR-753).
 
 use alloc::{collections::BTreeSet, string::String};
-use fsl_package_base::{
-    CheckedPackage, VerificationPlan, VerificationPlanClaim, VerificationPlanDeclarationKey,
-    VerificationPlanEdge, VerificationPlanIdentity, VerificationPlanMethod, VerificationPlanNode,
+use fsl_package_base::CheckedPackage;
+pub use fsl_package_base::{
+    VerificationPlan, VerificationPlanClaim, VerificationPlanDeclarationKey, VerificationPlanEdge,
+    VerificationPlanIdentity, VerificationPlanMethod, VerificationPlanNode,
     VerificationPlanNodeIdentity, VerificationPlanPathSegment, VerificationPlanSource,
     VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
 };

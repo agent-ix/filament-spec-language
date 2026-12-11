@@ -41,7 +41,6 @@ use filament_contract_model::{
 };
 
 use crate::wire_id::{StructuralIds, StructuralKeys};
-use fsl_package_base::internal::checked_package as checked_data;
 use filament_checked::model::probabilistic::{CheckedProbabilisticModel, Event, ProbForm};
 use filament_checked::model::refinement::CheckedRefinement;
 use filament_checked::model::semantic_graph::Operator;
@@ -57,6 +56,7 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 use fsl_foundation::Code;
+use fsl_package_base::internal::checked_package as checked_data;
 use fsl_semantics::check::quantity_spelling;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
@@ -82,22 +82,20 @@ use crate::read::{
     CheckedResetTarget, ClockComparison, ClockConstraintNode, ClockGuardNode, ClockResetNode,
     ImportViewRefusal, TimeInvariantNode, TimedModelNodes, TimedNodeMetadata, UrgencyNode,
 };
-use fsl_package_read::source_read::{
-    AdmittedPackageRead, ClockPlaces, EvaluationWitnessSupplier,
-};
 use crate::refinement_body::refinement_body;
-use crate::source_operation::{
-    declared_source_operations, source_identity_segment, source_node_for_declaration,
-};
 #[cfg(feature = "test-support")]
 use crate::test_support::{DocumentNodeDiagnostics, WriteIndexDiagnostics};
 #[cfg(any(test, feature = "test-support"))]
 use crate::test_support::{EmitProbe, EmitProbeEvent, S4Phase, S4RetainedCounts};
 use crate::{LinkRefusal, ResolvedDependency};
 use crate::{SourceObjectMemberFacts, SourceObjectOperationFacts};
-use fsl_package_base::EmitLimits;
 use fsl_package_base::DependencyPath;
+use fsl_package_base::EmitLimits;
 use fsl_package_base::V2ReadLimits;
+use fsl_package_read::source_operation::{
+    declared_source_operations, source_identity_segment, source_node_for_declaration,
+};
+use fsl_package_read::source_read::{AdmittedPackageRead, ClockPlaces, EvaluationWitnessSupplier};
 use fsl_semantics::library::{ImportView, LibraryName};
 
 /// Link a source graph with the exact owner its emissions run under.
@@ -118,10 +116,7 @@ pub fn link_prepared(
     }
     owner.reserve_source_grant()?;
     let mut package = CheckedPackage::link(graph);
-    checked_data::set_source_use_owner(
-        &mut package,
-        owner.shared_state(),
-    );
+    checked_data::set_source_use_owner(&mut package, owner.shared_state());
     Ok(package)
 }
 
@@ -184,18 +179,23 @@ pub fn link_with(
     for import in imports {
         let linked = check_dependency_emission(&import, emit)?;
         let direct = checked_data::direct_selection(Arc::clone(&import.package));
-        let transitive = checked_data::selections(&import.package)
-            .iter()
-            .map(|(identity, resolved)| {
-                (
-                    identity.clone(),
-                    checked_data::via_selection(
-                        import.identity.clone(),
-                        Arc::clone(checked_data::selected_package(resolved)),
-                    ),
-                    import.package.dependency_emission(identity).cloned().map(Arc::new),
-                )
-            });
+        let transitive =
+            checked_data::selections(&import.package)
+                .iter()
+                .map(|(identity, resolved)| {
+                    (
+                        identity.clone(),
+                        checked_data::via_selection(
+                            import.identity.clone(),
+                            Arc::clone(checked_data::selected_package(resolved)),
+                        ),
+                        import
+                            .package
+                            .dependency_emission(identity)
+                            .cloned()
+                            .map(Arc::new),
+                    )
+                });
         let entries: Vec<_> = core::iter::once((import.identity.clone(), direct, Some(linked)))
             .chain(transitive)
             .collect();
@@ -238,13 +238,9 @@ pub fn link_with_prepared(
         .reserve_source_grant()
         .map_err(LinkRefusal::SourceCapture)?;
     let mut package = link_with(graph, imports, emit)?;
-    checked_data::set_source_use_owner(
-        &mut package,
-        owner.shared_state(),
-    );
+    checked_data::set_source_use_owner(&mut package, owner.shared_state());
     Ok(package)
 }
-
 
 /// The imported package's emission, checked to hold complete bytes under the
 /// imported library name. A remembered emission is reused when available.
@@ -7175,9 +7171,9 @@ fn body_reference_targets(body: &CheckedTerm) -> Vec<CheckedNodeId> {
 
 /// The checked primitive type used by an existing literal of `kind`.
 fn literal_type(nodes: &[CheckedSemanticNodeV2], kind: &str) -> Option<CheckedNodeId> {
-    nodes
-        .iter()
-        .find_map(|node| fsl_package_base::internal::term_scan::first_literal_type(&node.body, kind))
+    nodes.iter().find_map(|node| {
+        fsl_package_base::internal::term_scan::first_literal_type(&node.body, kind)
+    })
 }
 
 /// The checked timed models `source` times. Two units may bind one model
@@ -7876,8 +7872,7 @@ pub(crate) fn emitted_document_nodes(
     limits: EmitLimits,
 ) -> Result<Vec<CheckedSemanticNodeV2>, EmitRefusal> {
     if crate::has_original_source_operation(package) {
-        return crate::original_source_operation(package)?
-            .document_nodes(regions, limits);
+        return crate::original_source_operation(package)?.document_nodes(regions, limits);
     }
     let mut probe = NoopEmitProbe;
     emit_package_nodes(
@@ -10236,10 +10231,11 @@ fn source_object_rows(
                             let element = parameter.value_type.to_string();
                             let rendering = match collections.first() {
                                 Some(layer) => {
-                                    let wrapper = crate::read::source_model_read::collection_wrapper(
-                                        &layer.kind,
-                                    )
-                                    .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+                                    let wrapper =
+                                        crate::read::source_model_read::collection_wrapper(
+                                            &layer.kind,
+                                        )
+                                        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
                                     // The wrapper encloses the element's spelling, and the
                                     // `resolved:` marker leads the whole rendering.
                                     match element.strip_prefix("resolved:") {
@@ -13489,10 +13485,7 @@ pub fn read_import_view(
         });
     }
     let emissions = provide_closure_emissions(package, emit, Some(admitted))?;
-    let closure = fsl_package_base::ClosureProvision::new(
-        emissions,
-        emission.evidence().clone(),
-    );
+    let closure = fsl_package_base::ClosureProvision::new(emissions, emission.evidence().clone());
     fsl_package_read::read_import_view(
         emission.package(),
         package.checker_record().source().clone(),
@@ -13511,10 +13504,11 @@ pub fn provide_closure(
     root: &CheckedPackage,
     limits: EmitLimits,
 ) -> Result<fsl_package_base::ClosureProvision, ImportViewRefusal> {
-    let root_emission = emit(root, &EmitRequest::new(limits))
-        .map_err(|refusal| ImportViewRefusal::RootEmission {
+    let root_emission = emit(root, &EmitRequest::new(limits)).map_err(|refusal| {
+        ImportViewRefusal::RootEmission {
             refusal: Box::new(refusal),
-        })?;
+        }
+    })?;
     let emissions = provide_closure_emissions(root, limits, None)?;
     Ok(fsl_package_base::ClosureProvision::new(
         emissions,

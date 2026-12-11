@@ -1,5 +1,4 @@
 #![cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
-
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Reader-owned protocol expression nodes projected from admitted I2 terms
 //! (FR-390 "Composed roots from the reader").
@@ -677,7 +676,10 @@ impl ReaderProtocolProjection {
     #[implements("FR-531-AC-38", "FR-531-AC-39", "FR-940-AC-30")]
     #[implements("FR-226-AC-13")]
     #[doc(hidden)]
-    pub fn locate_function_bodies(&mut self, admitted: &CheckedPackageV2) -> Result<(), InternalFault> {
+    pub fn locate_function_bodies(
+        &mut self,
+        admitted: &CheckedPackageV2,
+    ) -> Result<(), InternalFault> {
         match preparation::body::locate(self, admitted, None) {
             Ok(()) => Ok(()),
             Err(BuildError::Fault(original)) => Err(original),
@@ -1481,9 +1483,9 @@ fn admit_equality_decisions_impl(
 ) -> Result<EqualityDecisions, fsl_package_base::NativeJoinFailure> {
     let mut decisions = BTreeMap::new();
     let rows = match &source {
-        ProjectionSource::Source { emission } => Some(crate::source_read::equality_reader::equality_rows(
-            emission, budget,
-        )?),
+        ProjectionSource::Source { emission } => Some(
+            crate::source_read::equality_reader::equality_rows(emission, budget)?,
+        ),
         _ => None,
     };
     let Some(data) = admitted.checked_term_data() else {
@@ -6946,7 +6948,11 @@ pub(crate) fn declared_value_type(
             text_bounds_type(index, leaf)?
         }
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::DecimalRange)) => {
-            crate::source_read::decimal_range_type_using(index.admitted, &leaf.node_id, index.preparation)?
+            crate::source_read::decimal_range_type_using(
+                index.admitted,
+                &leaf.node_id,
+                index.preparation,
+            )?
         }
         // Bounds no layer took are a map's.
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::CollectionBounds)) => {
@@ -7430,7 +7436,10 @@ pub fn reconstructed_body_locations(
 /// subtree costs, retaining multiplicity at shared references. No full paths
 /// are rebuilt to establish the allowance. Overflow or a cycle is a fault.
 #[doc(hidden)]
-pub fn body_location_allowance(admitted: &CheckedPackageV2, function: &CheckedNodeId) -> Option<u64> {
+pub fn body_location_allowance(
+    admitted: &CheckedPackageV2,
+    function: &CheckedNodeId,
+) -> Option<u64> {
     let nodes: BTreeMap<_, _> = admitted
         .resolved_graph()
         .nodes
@@ -7661,7 +7670,8 @@ fn literal_value_using(
             let scale = u32::try_from(scale).ok()?;
             let decimal = filament_exact::Decimal::new(coefficient, scale);
             let ValueType::Decimal(ref domain) =
-                crate::source_read::decimal_range_type_using(index.admitted, type_id, preparation).ok()?
+                crate::source_read::decimal_range_type_using(index.admitted, type_id, preparation)
+                    .ok()?
             else {
                 return None;
             };
@@ -8083,7 +8093,6 @@ fn reader_body_walk_node(kind: Option<CheckedNodeKind>) -> bool {
 #[cfg(test)]
 mod order_tests {
 
-
     use super::*;
     use crate::bare::IdentityWitnessRefusal;
     use filament_exact::PathSegment;
@@ -8100,12 +8109,6 @@ mod order_tests {
         assert!(reader_body_walk_node(Some(kind)));
         assert!(!reader_body_walk_node(None));
     }
-
-
-
-
-
-
 
     /// Representation admission preserves opaque references and still checks
     /// every later nested composite in the same projected arena.
@@ -8151,20 +8154,6 @@ mod order_tests {
             "accepting the earlier reference must not hide a later unrepresented composite under wrappers"
         );
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     fn node(package: &str, node: &str, reason: UnsupportedReason) -> UnsupportedView {
         UnsupportedView {

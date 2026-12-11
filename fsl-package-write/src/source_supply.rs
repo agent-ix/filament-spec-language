@@ -39,79 +39,81 @@ fn rows(
     package: &CheckedPackageV2,
     budget: &mut NativeJoinBudget,
 ) -> Result<(ReadIdentityRows, ReadEqualityRows), SourceSupplyRefusal> {
-    let identities = crate::read::source_read::identity_rows::identity_rows(emission, package, budget).map_err(
-        |refusal| match refusal {
-            IdentityFileRefusal::Native(native) => SourceSupplyRefusal::Native(
-                fsl_package_base::NativeJoinFailure::from(*native).with_budget(budget),
-            ),
-            IdentityFileRefusal::Rows(rows) => SourceSupplyRefusal::Native(
-                fsl_package_base::NativeJoinFailure::Rows(rows).with_budget(budget),
-            ),
-            _ => SourceSupplyRefusal::Incomplete("the emission's identity rows join its package"),
-        },
-    )?;
-    let equality = crate::read::source_read::equality_reader::equality_witness(emission, package, budget)
-        .map_err(|rows| {
-            SourceSupplyRefusal::Native(
-                fsl_package_base::NativeJoinFailure::Rows(rows).with_budget(budget),
-            )
-        })?;
+    let identities = crate::read::source_read::identity_rows::identity_rows(
+        emission, package, budget,
+    )
+    .map_err(|refusal| match refusal {
+        IdentityFileRefusal::Native(native) => SourceSupplyRefusal::Native(
+            fsl_package_base::NativeJoinFailure::from(*native).with_budget(budget),
+        ),
+        IdentityFileRefusal::Rows(rows) => SourceSupplyRefusal::Native(
+            fsl_package_base::NativeJoinFailure::Rows(rows).with_budget(budget),
+        ),
+        _ => SourceSupplyRefusal::Incomplete("the emission's identity rows join its package"),
+    })?;
+    let equality =
+        crate::read::source_read::equality_reader::equality_witness(emission, package, budget)
+            .map_err(|rows| {
+                SourceSupplyRefusal::Native(
+                    fsl_package_base::NativeJoinFailure::Rows(rows).with_budget(budget),
+                )
+            })?;
     Ok((identities, equality))
 }
 
 /// The witnesses this read's own emission and library emissions produced,
-    /// each charged to `budget`, the caller's one native allowance.
-    ///
-    /// # Errors
-    ///
-    /// [`SourceSupplyRefusal::Native`] for the first unpaid charge or row
-    /// refusal; [`SourceSupplyRefusal::Incomplete`] when the acquisition
-    /// retained no emission or admission for a library its lock selects.
+/// each charged to `budget`, the caller's one native allowance.
+///
+/// # Errors
+///
+/// [`SourceSupplyRefusal::Native`] for the first unpaid charge or row
+/// refusal; [`SourceSupplyRefusal::Incomplete`] when the acquisition
+/// retained no emission or admission for a library its lock selects.
 pub fn source_supply(
-        read: &AdmittedPackageRead<'_>,
-        budget: &mut NativeJoinBudget,
-    ) -> Result<SourceSupply, SourceSupplyRefusal> {
-        let root = read.source();
-        let mut dependencies = Vec::new();
-        for selected in root.dependency_selections().keys() {
-            let (Some(emission), Some(package)) = (
-                root.dependency_emission(selected),
-                read.admitted_packages().shared_package(selected),
-            ) else {
-                return Err(SourceSupplyRefusal::Incomplete(
-                    "a selected library's emission and admission",
-                ));
-            };
-            let (identities, equality) = rows(emission, &package, budget)?;
-            let serialize = "a library witness serializes";
-            let identity_bytes: Arc<[u8]> = identities
-                .to_bytes(&package)
-                .map_err(|_| SourceSupplyRefusal::Incomplete(serialize))?
-                .into();
-            let equality_bytes: Arc<[u8]> = equality
-                .to_bytes(&package)
-                .map_err(|_| SourceSupplyRefusal::Incomplete(serialize))?
-                .into();
-            dependencies.push(DependencyArtifact {
-                identity: selected.to_string(),
-                package,
-                bytes: emission.package().bytes().into(),
-                identity_bytes,
-                equality_bytes,
-                identities,
-                equality,
-            });
-        }
-        let (identities, equality) = rows(read.emission(), read.admitted(), budget)?;
-        let identity_bytes = identities
-            .to_bytes(read.admitted())
-            .map_err(|_| SourceSupplyRefusal::Incomplete("the root witness serializes"))?;
-        Ok(SourceSupply {
-            dependencies,
+    read: &AdmittedPackageRead<'_>,
+    budget: &mut NativeJoinBudget,
+) -> Result<SourceSupply, SourceSupplyRefusal> {
+    let root = read.source();
+    let mut dependencies = Vec::new();
+    for selected in root.dependency_selections().keys() {
+        let (Some(emission), Some(package)) = (
+            root.dependency_emission(selected),
+            read.admitted_packages().shared_package(selected),
+        ) else {
+            return Err(SourceSupplyRefusal::Incomplete(
+                "a selected library's emission and admission",
+            ));
+        };
+        let (identities, equality) = rows(emission, &package, budget)?;
+        let serialize = "a library witness serializes";
+        let identity_bytes: Arc<[u8]> = identities
+            .to_bytes(&package)
+            .map_err(|_| SourceSupplyRefusal::Incomplete(serialize))?
+            .into();
+        let equality_bytes: Arc<[u8]> = equality
+            .to_bytes(&package)
+            .map_err(|_| SourceSupplyRefusal::Incomplete(serialize))?
+            .into();
+        dependencies.push(DependencyArtifact {
+            identity: selected.to_string(),
+            package,
+            bytes: emission.package().bytes().into(),
+            identity_bytes,
+            equality_bytes,
             identities,
             equality,
-            identity_bytes,
-        })
+        });
+    }
+    let (identities, equality) = rows(read.emission(), read.admitted(), budget)?;
+    let identity_bytes = identities
+        .to_bytes(read.admitted())
+        .map_err(|_| SourceSupplyRefusal::Incomplete("the root witness serializes"))?;
+    Ok(SourceSupply {
+        dependencies,
+        identities,
+        equality,
+        identity_bytes,
+    })
 }
 
 impl SourceSupply {

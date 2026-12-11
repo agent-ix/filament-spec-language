@@ -3,15 +3,15 @@
 #[cfg(test)]
 #[cfg(test)]
 mod location_tests {
-    use fsl_package_read::{BarePackage, BareSupply};
-    use fsl_package_read::reader_protocol_projection::*;
     use filament_contract_model::CheckedBodyLocationOrigin;
-    use fsl_package_base::wire_id::WireGraphPreparationError;
     use filament_exact::{
         Charge, ChargePoint, Integer, IntegerDecimalBudget, Reservation, ReservationDenied,
         ScalarLimits,
     };
     use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
+    use fsl_package_base::wire_id::WireGraphPreparationError;
+    use fsl_package_read::reader_protocol_projection::*;
+    use fsl_package_read::{BarePackage, BareSupply};
     use ix_trace_rs::trace;
 
     struct Caller<'a> {
@@ -73,9 +73,12 @@ mod location_tests {
             };
             let mut input_budget =
                 filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-            let identities =
-                fsl_package_read::source_read::identity_rows::identity_rows(&emission, &admitted, &mut input_budget)
-                    .unwrap();
+            let identities = fsl_package_read::source_read::identity_rows::identity_rows(
+                &emission,
+                &admitted,
+                &mut input_budget,
+            )
+            .unwrap();
             let package = fsl_package_read::BarePackage::new(&admitted)
                 .with_supply(
                     fsl_package_read::BareSupply {
@@ -138,9 +141,12 @@ mod location_tests {
         // this is not a claim that whole package preparation is diagnostic-paid.
         let mut input_budget =
             filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-        let identities =
-            fsl_package_read::source_read::identity_rows::identity_rows(&emission, &admitted, &mut input_budget)
-                .unwrap();
+        let identities = fsl_package_read::source_read::identity_rows::identity_rows(
+            &emission,
+            &admitted,
+            &mut input_budget,
+        )
+        .unwrap();
         let package = fsl_package_read::BarePackage::new(&admitted)
             .with_supply(
                 fsl_package_read::BareSupply {

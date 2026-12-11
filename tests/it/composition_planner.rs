@@ -171,7 +171,7 @@ fn compile(declaration: &str, dependencies: &[&Dependency]) -> Result<CheckedPac
             &fsl_eval::value::S6aRewardEvaluator,
         )
         .map_err(|refusals: Vec<SemanticCheckRefusal>| Failure::Check(refusals))?;
-    Ok(CheckedPackage::link_with(
+    Ok(fsl_package::link_with(
         graph,
         dependencies
             .iter()

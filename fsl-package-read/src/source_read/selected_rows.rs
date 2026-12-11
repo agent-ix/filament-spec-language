@@ -1,5 +1,4 @@
 #![cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
-
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-531: accounted selected-monitor row materialization from one emission.
 

@@ -176,9 +176,7 @@ fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
         crate::package_inputs_helpers::read_back(emitted.package().bytes(), &[bytes.as_slice()]);
     let schemas = fsl_package::protocol_occurrence_schemas_from_read(&read)
         .expect("read-back occurrence schema");
-    let in_process = checked
-        .package()
-        .protocol_occurrence_schemas()
+    let in_process = fsl_package::protocol_occurrence_schemas(checked.package())
         .expect("in-process occurrence schema");
     assert_eq!(in_process, schemas, "in-process and read-back agree");
     let role = |name: &str| {

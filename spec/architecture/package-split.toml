@@ -73,6 +73,8 @@ paths = [
     "refinement_view",
     "semantic_reference",
     "source_model_read",
+    # SourceOperationClause and checked source-operation selection are reads
+    # over CheckedPackage; emission row generation remains under write/emit.
     "source_operation",
     "verification_plan",
     "wire_form",

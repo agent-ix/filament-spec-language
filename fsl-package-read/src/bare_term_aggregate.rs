@@ -2,10 +2,10 @@
 //! Aggregate facts and consuming components of an admitted temporal owner.
 
 use super::*;
-use filament_contract_model::{CheckedTerm, NativeJoinBudget};
-use filament_exact::NodeKey;
 use filament_checked::model::temporal::{AggregateKind, AggregateWindow, CheckedAggregate};
 use filament_contract_model::{CheckedLiteralValue, CheckedUseLocationSlot as Slot};
+use filament_contract_model::{CheckedTerm, NativeJoinBudget};
+use filament_exact::NodeKey;
 
 #[implements("FR-531-AC-76", "FR-531-AC-77")]
 pub(super) fn component(slot: &Slot) -> Option<(usize, &'static str)> {

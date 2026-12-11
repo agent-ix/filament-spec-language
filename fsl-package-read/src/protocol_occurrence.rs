@@ -1087,10 +1087,10 @@ fn derive(nodes: &[Raw]) -> Result<Vec<ProtocolOccurrence>, OccurrenceRefusal> {
 
 /// Derives the occurrence schema and runtime binding requirements of
 /// every local protocol from the in-process protocol nodes (FR-384).
-    ///
-    /// The result is ordered by protocol clause key and is a function of the
-    /// nodes alone: no source text, source position, display string or name
-    /// is read for a node's key, and no runtime value is fabricated.
+///
+/// The result is ordered by protocol clause key and is a function of the
+/// nodes alone: no source text, source position, display string or name
+/// is read for a node's key, and no runtime value is fabricated.
 pub fn protocol_occurrence_schemas(
     package: &CheckedPackage,
 ) -> Result<Vec<ProtocolOccurrence>, OccurrenceRefusal> {

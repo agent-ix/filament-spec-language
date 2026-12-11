@@ -128,8 +128,7 @@ fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheck
                 )
             }),
     );
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission =
         super::temporal_clause::emit_selected(&package, &selections, crate::EmitLimits::fixture())
             .expect("unit emits");

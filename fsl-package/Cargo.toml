@@ -73,6 +73,7 @@ thiserror = { version = "2.0.20", default-features = false, optional = true }
 [dev-dependencies]
 fsl-package-base = { workspace = true, features = ["test-support"] }
 fsl-package-read = { workspace = true, features = ["test-support"] }
+fsl-package-write = { workspace = true, features = ["test-support"] }
 fsl-model-intake = { path = "../fsl-model-intake" }
 filament-specification = { workspace = true }
 # Passive stage attribution for the retained-object reader measurement.

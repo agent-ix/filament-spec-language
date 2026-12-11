@@ -2465,7 +2465,8 @@ fn package_with_temporal_selections_impl(
                 // E4 is an explicit independent request: it supplies its own
                 // owner under the caller's limits and cancellation, borrows the
                 // retained source captures, and pays its own traversal.
-                let mut operation = checked.package.source_emission_operation(&mut owner)?;
+                let mut operation =
+                    pkg::source_emission_operation(&checked.package, &mut owner)?;
                 let request = pkg::EmitRequest {
                     temporal_selections: Some(&own),
                     cancel: Some(cancel),
@@ -3400,8 +3401,7 @@ fn emit_unit(
     cancel: &Cancel,
     limits: PackageEmissionLimits,
 ) -> Result<Emission, Box<CompileRefusal>> {
-    let emission = package
-        .original_source_operation()
+    let emission = pkg::original_source_operation(package)
         .and_then(|mut operation| {
             operation.emit(
                 &fsl_package::EmitRequest::new(limits.emit())
@@ -4272,7 +4272,7 @@ impl<'a> Resolution<'a> {
                 })?
         };
         charged(cancel, &mut self.work.s4, || {
-            pkg::fsl_package::link_with_prepared(
+            pkg::link_with_prepared(
                 graph,
                 links,
                 self.limits.package.emit(),

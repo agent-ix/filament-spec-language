@@ -4329,7 +4329,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             )) if observation.is_for_package(self) => observation.evaluation_view(),
             _ => None,
         };
-        let view = admitting.unwrap_or_else(|| self.evaluation_view());
+        let view = admitting.unwrap_or_else(|| fsl_package::evaluation_view::evaluation_view(self));
         let descriptor = fsl_package::ProtocolSlotDescriptor::new(
             slot.node.clone(),
             slot.member.clone(),

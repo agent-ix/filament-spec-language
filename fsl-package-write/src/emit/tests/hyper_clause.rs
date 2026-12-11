@@ -97,8 +97,7 @@ fn compile_as(unit: &str, source_identity: &str) -> Compiled {
     )
     .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
     let graph_clauses = hyper_checks(&graph);
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission = emit_checked(&package).expect("the package emits");
     assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
@@ -249,8 +248,7 @@ fn emit_finite_with_clock<'a>(
             )
         })
         .collect::<Vec<_>>();
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission =
         super::temporal_clause::emit_selected(&package, &selections, crate::EmitLimits::fixture())
             .expect("the finite clause emits");

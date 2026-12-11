@@ -1,10 +1,12 @@
-use fsl_package_read::source_enum_catalog::*;
-use fsl_package_read::source_enum_catalog::test_support::{locus, node_equal};
-use fsl_package_read::internal::read::wire_graph;
-use fsl_package_base::*;
-use fsl_package_base::internal::native_row::NativeRowError;
-use filament_contract_model::{NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocusSource, SelectedExactIdentities};
+use filament_contract_model::{
+    NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocusSource, SelectedExactIdentities,
+};
 use filament_exact::{EnumShape, NodeKey};
+use fsl_package_base::internal::native_row::NativeRowError;
+use fsl_package_base::*;
+use fsl_package_read::internal::read::wire_graph;
+use fsl_package_read::source_enum_catalog::test_support::{locus, node_equal};
+use fsl_package_read::source_enum_catalog::*;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -116,9 +118,11 @@ mod tests {
         fixture: &Fixture,
         budget: &mut NativeJoinBudget,
     ) -> Result<SourceEnumCatalog, BuildStop> {
-        let sources =
-            fsl_package_read::source_read::selected_rows::selected_source_enum_rows(&fixture.emission, budget)
-                .map_err(BuildStop::Adapter)?;
+        let sources = fsl_package_read::source_read::selected_rows::selected_source_enum_rows(
+            &fixture.emission,
+            budget,
+        )
+        .map_err(BuildStop::Adapter)?;
         let joined = SelectedExactIdentities::empty()
             .with_source_enum_rows(&fixture.admitted, sources, budget)
             .map_err(BuildStop::Join)?;
@@ -130,12 +134,17 @@ mod tests {
     fn source_enum_catalog_retains_real_unused_cases_order_keys_and_shared_members() {
         let fixture = fixture(ENUMS, false);
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let original =
-            fsl_package_read::source_read::selected_rows::selected_source_enum_rows(&fixture.emission, &mut budget)
-                .unwrap();
+        let original = fsl_package_read::source_read::selected_rows::selected_source_enum_rows(
+            &fixture.emission,
+            &mut budget,
+        )
+        .unwrap();
         let catalog = build(&fixture, &mut budget).unwrap();
         let cloned = catalog.clone();
-        assert!(Arc::ptr_eq(&catalog.retained_data_for_test(), &cloned.retained_data_for_test()));
+        assert!(Arc::ptr_eq(
+            &catalog.retained_data_for_test(),
+            &cloned.retained_data_for_test()
+        ));
         for row in &original {
             let EnumScope::NamedSource { name } = catalog
                 .classify_shape(&row.declaration.shape, &mut budget)
@@ -276,14 +285,17 @@ mod tests {
             true,
         );
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let sources =
-            fsl_package_read::source_read::selected_rows::selected_source_enum_rows(&fixture.emission, &mut budget)
-                .unwrap();
-        let models = fsl_package_read::source_read::selected_rows::selected_ir_model_enum_shape_rows(
+        let sources = fsl_package_read::source_read::selected_rows::selected_source_enum_rows(
             &fixture.emission,
             &mut budget,
         )
         .unwrap();
+        let models =
+            fsl_package_read::source_read::selected_rows::selected_ir_model_enum_shape_rows(
+                &fixture.emission,
+                &mut budget,
+            )
+            .unwrap();
         let joined = SelectedExactIdentities::empty()
             .with_source_enum_rows(&fixture.admitted, sources.clone(), &mut budget)
             .unwrap()
@@ -395,9 +407,11 @@ mod tests {
     fn source_enum_catalog_charges_already_joined_source_rows() {
         let fixture = fixture(ENUMS, false);
         let mut setup = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let source_rows =
-            fsl_package_read::source_read::selected_rows::selected_source_enum_rows(&fixture.emission, &mut setup)
-                .expect("source rows materialize");
+        let source_rows = fsl_package_read::source_read::selected_rows::selected_source_enum_rows(
+            &fixture.emission,
+            &mut setup,
+        )
+        .expect("source rows materialize");
         let joined = SelectedExactIdentities::empty()
             .with_source_enum_rows(&fixture.admitted, source_rows, &mut setup)
             .expect("actual source enum rows join");
@@ -520,9 +534,11 @@ mod tests {
             true,
         );
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let rows =
-            fsl_package_read::source_read::selected_rows::selected_source_enum_rows(&fixture.emission, &mut budget)
-                .unwrap();
+        let rows = fsl_package_read::source_read::selected_rows::selected_source_enum_rows(
+            &fixture.emission,
+            &mut budget,
+        )
+        .unwrap();
         let generated = rows
             .iter()
             .find(|row| row.declaration.qualified_declaration.len() > 1)
@@ -574,7 +590,10 @@ mod tests {
             catalog.unsupported_scope_refusal(index, &mut no_work),
             fsl_package_base::SourceEnumCatalogError::Native(_)
         ));
-        assert_eq!(Arc::strong_count(&catalog.retained_data_for_test()), strong_count);
+        assert_eq!(
+            Arc::strong_count(&catalog.retained_data_for_test()),
+            strong_count
+        );
         let mut no_storage = NativeJoinBudget::new(u64::MAX, 0);
         let fsl_package_base::SourceEnumCatalogError::Native(error) =
             catalog.unsupported_scope_refusal(index, &mut no_storage)
@@ -583,9 +602,15 @@ mod tests {
         };
         assert_eq!(error.denied().unwrap().kind, NativeJoinChargeKind::Storage);
         assert_eq!(error.denied().unwrap().amount, 1);
-        assert_eq!(Arc::strong_count(&catalog.retained_data_for_test()), strong_count);
+        assert_eq!(
+            Arc::strong_count(&catalog.retained_data_for_test()),
+            strong_count
+        );
         let refusal = catalog.unsupported_scope_refusal(index, &mut budget);
-        assert_eq!(Arc::strong_count(&catalog.retained_data_for_test()), strong_count + 1);
+        assert_eq!(
+            Arc::strong_count(&catalog.retained_data_for_test()),
+            strong_count + 1
+        );
         let second = catalog.unsupported_scope_refusal(index, &mut budget);
         assert_eq!(
             refusal, second,

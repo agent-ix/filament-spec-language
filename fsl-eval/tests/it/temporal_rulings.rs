@@ -1329,8 +1329,7 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
         })
         .collect::<Vec<_>>();
     let package = fsl_package::link_prepared(graph, owner).expect("original source owner links");
-    let emission = package
-        .original_source_operation()
+    let emission = fsl_package::original_source_operation(&package)
         .and_then(|mut operation| {
             operation.emit(&fsl_package::EmitRequest {
                 temporal_selections: Some(&selections),

@@ -387,8 +387,7 @@ function fromRush using v(e: M::RushOrderPlaced): Integer pure {{ occurredAt(e) 
         CheckingLimits::default(),
     )
     .expect("checked unit");
-    let checked =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let checked = crate::link_prepared(graph, owner).expect("the original source owner links");
     let base = emit_checked(&checked).expect("original emission");
     let clause = &checked.checked().temporal_clauses()[0];
     let key = clause.identity();

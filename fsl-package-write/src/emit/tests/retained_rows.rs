@@ -574,8 +574,7 @@ fn the_writers_renames_reach_the_rows_it_carries() {
         CheckingLimits::default(),
     )
     .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let mut emission = emit_checked(&package).expect("the package emits");
 
     let wire_before = wire(&emission);

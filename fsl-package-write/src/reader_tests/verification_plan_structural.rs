@@ -6,8 +6,8 @@ use std::sync::Arc;
 use ix_trace_rs::trace;
 
 use crate::verification_plan::{VerificationPlanNodeIdentity, VerificationPlanPathSegment};
-use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 use crate::verification_plan_write::from_structural;
+use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 
 fn leaf() -> CheckedNodeId {
     CheckedNodeId {

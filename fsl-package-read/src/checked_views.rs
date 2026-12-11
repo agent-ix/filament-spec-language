@@ -22,11 +22,11 @@ mod subject;
 
 pub use hyper::BareHyperTerm;
 pub(crate) use subject::formula_graph_with_predicates;
-#[cfg(not(feature = "test-support"))]
-pub(crate) use subject::{ClauseBodies, ClauseBodyRefusal};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use subject::{ClauseBodies, ClauseBody, ClauseBodyRefusal};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use subject::{ClauseBodies, ClauseBodyRefusal};
 
 pub use crate::protocol_occurrence::SubjectKind;
 pub use mapping::{

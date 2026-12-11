@@ -1028,7 +1028,10 @@ mod tests {
             let fixture = case["fixture"]
                 .as_str()
                 .unwrap_or("fixtures/positive-timed-clause-nodes.json");
-            let outcome = crate::read::internal::test_support::reader_fixtures::read_fixture_graph(fixture, case.get("patch"));
+            let outcome = crate::read::internal::test_support::reader_fixtures::read_fixture_graph(
+                fixture,
+                case.get("patch"),
+            );
             if case["schema"] == "invalid" && case.get("expected").is_none() {
                 let Err((code, locus)) = outcome else {
                     panic!("{id}: expected a typed refusal");
