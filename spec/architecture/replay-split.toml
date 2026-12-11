@@ -124,6 +124,10 @@ paths = [
     # the mapping rules and read interfaces stay at the certificate rank.
     "refinement::map::vocabulary", "refinement::read::vocabulary",
     "refinement::protocol_system::vocabulary",
+    # The probability document's ceilings and refusals, the refuting chain and
+    # the statistical run's results; codecs and checkers stay above.
+    "probability_certificate::timed_chain::vocabulary",
+    "statistical::vocabulary", "statistical::witness::vocabulary",
     # The plan data that holds no rule; the plan step and the rule interface
     # stay at the planner rank.
     "plan_certificate::types::vocabulary",

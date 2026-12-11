@@ -7,7 +7,9 @@ pub(crate) use crate::proof_result::certificate_refusals::ExactProbabilityGraphE
 pub(crate) use crate::proof_result::claim_forms::ProbabilityBoundSide;
 use filament_checked::model::probabilistic::Bound;
 use filament_checked::model::task::Workload;
-use filament_exact::{Cancel, CancelCause, Integer, Rational};
+#[cfg(test)]
+use filament_exact::CancelCause;
+use filament_exact::{Cancel, Integer, Rational};
 use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -54,7 +56,7 @@ mod bounded_monitor;
 mod key_admission;
 pub use key_admission::ProbabilityKeyAdmission;
 mod cyclic;
-mod document;
+pub(crate) mod document;
 mod reward;
 #[cfg(feature = "test-support")]
 pub use reward::RewardProbabilityPhase;
