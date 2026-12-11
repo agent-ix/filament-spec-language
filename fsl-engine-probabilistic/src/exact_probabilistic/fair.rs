@@ -158,7 +158,7 @@ struct FairAction<'a> {
 
 /// Authenticated source-region enabledness and actual operation occurrences.
 /// A neutral dispatch has no enabledness reading; it is never "disabled".
-pub struct SourceFairObligation {
+pub(super) struct SourceFairObligation {
     pub kind: FairnessKind,
     pub enabled: Vec<Option<bool>>,
     pub fired: Vec<Vec<bool>>,
@@ -168,7 +168,7 @@ pub struct SourceFairObligation {
 /// position product. Identities and inside-delay enabledness are resolved by
 /// the source owner, before any component restriction is considered.
 #[implements("FR-200-AC-2", "FR-200-AC-5", "FR-200-AC-11", "FR-924-AC-10")]
-pub fn source_fair_components_with_meter(
+pub(super) fn source_fair_components_with_meter(
     product: &ProbProduct,
     obligations: &[SourceFairObligation],
     meter: &mut filament_exact::Meter,
@@ -216,7 +216,7 @@ pub fn maximal_fair_end_components(
     fair_components(product, &graph, &graph, fairness, &mut || Ok(()))
 }
 
-pub fn maximal_fair_end_components_with_meter(
+pub(super) fn maximal_fair_end_components_with_meter(
     product: &ProbProduct,
     fairness: &[FairnessConstraint],
     meter: &mut filament_exact::Meter,
@@ -241,7 +241,7 @@ fn fair_components_within_meter(
     })
 }
 
-pub fn maximal_fair_end_components_within_meter(
+pub(super) fn maximal_fair_end_components_within_meter(
     product: &ProbProduct,
     allowed: &[bool],
     meter: &mut filament_exact::Meter,
@@ -490,7 +490,7 @@ pub fn decide_fair_reachability(
     )
 }
 
-pub fn decide_fair_reachability_with_meter(
+pub(super) fn decide_fair_reachability_with_meter(
     product: &ProbProduct,
     from: Option<&[bool]>,
     target: &[bool],
@@ -768,7 +768,7 @@ pub fn decide_fair_long_run_mdp(
 /// [`decide_fair_long_run_mdp`], charging fair end-component refinement to the
 /// caller's `refinement_meter`.
 #[implements("FR-200-AC-3", "FR-203-AC-29")]
-pub fn decide_fair_long_run_mdp_with_meter(
+pub(super) fn decide_fair_long_run_mdp_with_meter(
     product: &ProbProduct,
     predicate: &[bool],
     weight: Option<&str>,

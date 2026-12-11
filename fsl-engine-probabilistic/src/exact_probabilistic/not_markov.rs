@@ -10,7 +10,7 @@ use super::ProductRefusal;
 use crate::engine_kernel::reference_system::with_system;
 
 #[implements("FR-940-AC-61", "FR-187-AC-3")]
-pub fn not_markov(
+pub(super) fn not_markov(
     system: &ModelSystem<'_>,
     cause: Box<fsl_eval::simulation::model::NotMarkov>,
     cancel: &Cancel,

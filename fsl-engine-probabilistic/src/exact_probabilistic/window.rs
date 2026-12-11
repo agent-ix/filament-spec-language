@@ -23,7 +23,7 @@ use ix_trace_rs::implements;
 
 /// Duration arithmetic spends the original item's scalar and work allowance.
 #[implements("FR-196-AC-32", "FR-204-AC-59")]
-pub fn duration_arithmetic(
+pub(super) fn duration_arithmetic(
     operation: RationalArithmetic<'_>,
     meter: &mut Meter,
 ) -> Result<Rational, ProductRefusal> {
@@ -57,7 +57,7 @@ pub fn duration_arithmetic(
 
 /// What a time-window measure reads and how its terminal payoff is read.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum WindowMeasure {
+pub(super) enum WindowMeasure {
     /// `probability op θ [steps from holds(A) until holds(B) within h op c]`.
     Steps {
         /// The comparison `op c`.
@@ -79,7 +79,7 @@ pub enum WindowMeasure {
 
 /// What weighs a window position of a fraction (FSpec FR-407 "Fraction").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FractionWeight {
+pub(super) enum FractionWeight {
     /// `weighted by R`: the reward of the step that leaves the position, even
     /// when that step lands past the window; a position no step leaves (the
     /// idle tail, a time-lock) weighs 0.
@@ -93,7 +93,7 @@ pub enum FractionWeight {
 
 /// How a fraction's value is paid at a terminal state.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum FractionRead {
+pub(super) enum FractionRead {
     /// `mean of (fraction ...)`: the value itself.
     Mean,
     /// `probability op θ [fraction ... op θ']`: whether the value meets `op θ'`.
@@ -102,18 +102,18 @@ pub enum FractionRead {
 
 /// The predicates the measure reads at one position.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Reading {
+pub(super) struct Reading {
     /// `A` of a `steps` or `accumulate` measure.
-    pub from: bool,
+    pub(super) from: bool,
     /// `B` of a `steps` or `accumulate` measure.
-    pub until: bool,
+    pub(super) until: bool,
     /// `P` of a fraction.
-    pub holds: bool,
+    pub(super) holds: bool,
 }
 
 /// The phase of a `steps` or `accumulate` measure (FR-920's monitor member).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum IntervalPhase {
+pub(super) enum IntervalPhase {
     /// `A` has held at no window position yet.
     Inactive,
     /// `A` has held; `B` has not held since.
@@ -129,7 +129,7 @@ pub enum IntervalPhase {
 
 /// The phase of a fraction (FR-920's monitor member).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum FractionPhase {
+pub(super) enum FractionPhase {
     /// The window has positions left to read or weigh.
     Collecting,
     /// Every window position is read and weighed.
@@ -138,7 +138,7 @@ pub enum FractionPhase {
 
 /// The amount of a `steps` or `accumulate` measure since activation.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum Amount {
+pub(super) enum Amount {
     /// The exact amount, at most the claim's threshold `c`.
     Exact(Rational),
     /// Every amount above `c`: the one value that keeps the product finite.
@@ -147,7 +147,7 @@ pub enum Amount {
 
 /// The measure part of a window monitor's state.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum WindowControl {
+pub(super) enum WindowControl {
     /// A `steps` or `accumulate` measure.
     Interval {
         /// The phase.
@@ -170,20 +170,20 @@ pub enum WindowControl {
 
 /// The state of a window monitor: the window clock and the measure.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct WindowState {
+pub(super) struct WindowState {
     /// The scaled horizon `H`.
-    pub horizon: u64,
+    pub(super) horizon: u64,
     /// The window clock `w`, at most `H + 1`.
-    pub clock: u64,
+    pub(super) clock: u64,
     /// Whether `clock` counts model positions rather than elapsed units.
-    pub positions: bool,
+    pub(super) positions: bool,
     /// The measure.
-    pub control: WindowControl,
+    pub(super) control: WindowControl,
 }
 
 /// The payoff of a decided window state.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum WindowPayoff {
+pub(super) enum WindowPayoff {
     /// An exact value.
     Value(Rational),
     /// A complete fraction whose window positions weigh 0 in total: a
@@ -216,7 +216,7 @@ fn meets(value: &Rational, bound: &Bound) -> bool {
 
 impl WindowState {
     /// Whether the measure is decided, which freezes the window clock.
-    pub fn is_decided(&self) -> bool {
+    pub(super) fn is_decided(&self) -> bool {
         match &self.control {
             WindowControl::Interval { phase, .. } => {
                 !matches!(phase, IntervalPhase::Inactive | IntervalPhase::Active)
@@ -234,7 +234,7 @@ impl WindowMeasure {
     /// The monitor at position 0, where the window clock is 0, reading
     /// `at`.
     #[implements("FR-196-AC-32", "FR-204-AC-59")]
-    pub fn start(&self, horizon: u64, positions: bool, at: Reading) -> WindowState {
+    pub(super) fn start(&self, horizon: u64, positions: bool, at: Reading) -> WindowState {
         let control = match self {
             Self::Steps { .. } | Self::Accumulate { .. } => WindowControl::Interval {
                 phase: match (at.from, at.until) {
@@ -275,7 +275,7 @@ impl WindowMeasure {
     /// then all read. A reward-weighted fraction keeps collecting, because
     /// the step leaving its last window position still weighs it.
     #[implements("FR-196-AC-32", "FR-204-AC-59")]
-    pub fn delay(
+    pub(super) fn delay(
         &self,
         state: &mut WindowState,
         units: u64,
@@ -336,7 +336,7 @@ impl WindowMeasure {
     /// A discrete step with reward `reward` to a post-state reading `post`,
     /// taken at the current window clock.
     #[implements("FR-196-AC-32", "FR-204-AC-59")]
-    pub fn step(&self, state: &mut WindowState, reward: &Rational, post: Reading) {
+    pub(super) fn step(&self, state: &mut WindowState, reward: &Rational, post: Reading) {
         if state.is_decided() {
             return;
         }
@@ -422,7 +422,7 @@ impl WindowMeasure {
     /// An unweighted fraction keeps collecting, because each stutter is a
     /// position the caller reads with [`Self::step`].
     #[implements("FR-196-AC-32", "FR-204-AC-59")]
-    pub fn enter_tail(
+    pub(super) fn enter_tail(
         &self,
         state: &mut WindowState,
         meter: &mut Meter,
@@ -456,7 +456,7 @@ impl WindowMeasure {
 
     /// The payoff of a decided state, `None` while the measure is open.
     #[implements("FR-196-AC-32", "FR-204-AC-59")]
-    pub fn funded_payoff(
+    pub(super) fn funded_payoff(
         &self,
         state: &WindowState,
         locked: bool,
@@ -513,7 +513,7 @@ impl WindowMeasure {
     }
 
     /// Legacy reward and position readings; Delay production uses funded_payoff.
-    pub fn payoff(&self, state: &WindowState) -> Option<WindowPayoff> {
+    pub(super) fn payoff(&self, state: &WindowState) -> Option<WindowPayoff> {
         if !state.is_decided() {
             return None;
         }
@@ -531,7 +531,7 @@ impl WindowMeasure {
     /// The value of an open measure is looked up in B-10's
     /// [`LOCKED_WINDOW_MEASURE`], not derived here.
     #[implements("FSpec-FR-407-AC-27")]
-    pub fn locked_payoff(&self, state: &WindowState) -> WindowPayoff {
+    pub(super) fn locked_payoff(&self, state: &WindowState) -> WindowPayoff {
         let lock = match &state.control {
             WindowControl::Interval {
                 phase: IntervalPhase::Inactive,

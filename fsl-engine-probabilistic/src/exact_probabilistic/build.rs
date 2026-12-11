@@ -101,7 +101,7 @@ pub fn build_product_with_region_route(
 
 /// Retain the reached semantic owner for certificate key projection. The
 /// monitor cache moves once after exploration, never once per product node.
-pub fn build_retaining_monitor(
+pub(super) fn build_retaining_monitor(
     request: ProductRequest<'_>,
     cancel: &Cancel,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {

@@ -379,7 +379,7 @@ pub fn action_steps(
 /// Merge candidates are the steps already produced for the same post-state, so
 /// the comparisons are bounded by the edges that share a post-state.
 #[implements("FR-204-AC-38")]
-pub fn action_steps_charged<E>(
+pub(super) fn action_steps_charged<E>(
     product: &ProbProduct,
     state: ProbStateId,
     action: &ProductAction,

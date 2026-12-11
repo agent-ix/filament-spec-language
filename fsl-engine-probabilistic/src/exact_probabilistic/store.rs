@@ -4,7 +4,7 @@
 /// Append product states while preserving each builder's existing storage.
 /// The digital builder retains a `Vec`; the untimed builder retains states in
 /// `RetainedGraph` and keeps graph-specific admission in its own producer.
-pub trait ProductStateStore<S> {
+pub(super) trait ProductStateStore<S> {
     /// Number of states already stored.
     fn state_count(&self) -> usize;
 

@@ -22,7 +22,7 @@ pub use proper_terminal::solve as decide_proper_terminal;
 
 /// The refinement meter of a caller that supplies none: FR-100's published
 /// default `work_units` allowance (FR-255), polling `cancel`.
-pub fn default_refinement_meter(cancel: &Cancel) -> Meter {
+pub(super) fn default_refinement_meter(cancel: &Cancel) -> Meter {
     Meter::new(fsl_replay::spine::default_accounting(
         fsl_replay::spine::DEFAULT_WORK_UNITS,
     ))
@@ -32,7 +32,7 @@ pub fn default_refinement_meter(cancel: &Cancel) -> Meter {
 type PolicySolution = (Vec<Rational>, Vec<Option<usize>>, u64);
 type RewardPolicySolution = (Vec<ExtRational>, Vec<Option<usize>>, u64);
 type IntervalStep = (Vec<Rational>, Vec<Rational>, Vec<Option<usize>>);
-pub type MecOptimization = (Rational, Vec<Option<usize>>, Vec<Rational>, u64);
+pub(super) type MecOptimization = (Rational, Vec<Option<usize>>, Vec<Rational>, u64);
 type FractionBiasSolution = (Vec<Option<usize>>, Vec<Rational>, u64);
 
 #[derive(Clone, Copy)]
@@ -50,13 +50,13 @@ pub struct SolveControl<'a> {
 }
 
 /// The weighting and extremum of one recurrent fraction optimization.
-pub struct FractionObjective<'a> {
+pub(super) struct FractionObjective<'a> {
     weight: FractionWeight<'a>,
     objective: UnboundedObjective,
 }
 
 impl<'a> FractionObjective<'a> {
-    pub fn reward(weight: Option<&'a str>, objective: UnboundedObjective) -> Self {
+    pub(super) fn reward(weight: Option<&'a str>, objective: UnboundedObjective) -> Self {
         Self {
             weight: FractionWeight::of_reward(weight),
             objective,
@@ -85,13 +85,13 @@ impl FractionWeight<'_> {
 /// What a dense linear solve runs under: the byte ceiling its matrices must fit
 /// (`certificate_check.max_working_bytes`) and the handle its elimination polls.
 #[derive(Clone, Copy)]
-pub struct Dense<'a> {
+pub(super) struct Dense<'a> {
     max_bytes: u64,
     cancel: &'a Cancel,
 }
 
 impl<'a> Dense<'a> {
-    pub fn new(limits: &ExactProbLimits, cancel: &'a Cancel) -> Self {
+    pub(super) fn new(limits: &ExactProbLimits, cancel: &'a Cancel) -> Self {
         Self {
             max_bytes: limits.document.storage_bytes,
             cancel,
@@ -99,7 +99,7 @@ impl<'a> Dense<'a> {
     }
 
     /// No byte ceiling: a caller whose limits carry none.
-    pub fn unlimited(cancel: &'a Cancel) -> Self {
+    pub(super) fn unlimited(cancel: &'a Cancel) -> Self {
         Self {
             max_bytes: u64::MAX,
             cancel,
@@ -120,7 +120,7 @@ impl<'a> Dense<'a> {
 
 /// The bounds one policy iteration runs under.
 #[derive(Clone)]
-pub struct PolicyBudget<'a> {
+pub(super) struct PolicyBudget<'a> {
     pub max_iterations: u64,
     pub max_rational_bits: u64,
     pub dense: Dense<'a>,
@@ -128,7 +128,7 @@ pub struct PolicyBudget<'a> {
 }
 
 impl<'a> PolicyBudget<'a> {
-    pub fn new(limits: &ExactProbLimits, cancel: &'a Cancel) -> Self {
+    pub(super) fn new(limits: &ExactProbLimits, cancel: &'a Cancel) -> Self {
         Self {
             max_iterations: limits.max_policy_iterations,
             max_rational_bits: limits.max_rational_bits,
@@ -141,7 +141,7 @@ impl<'a> PolicyBudget<'a> {
     /// are this solve's `limits`, which may differ from the run's: the fair
     /// solve raises `max_rational_bits` to round into FR-1042 bounds.
     #[implements("FR-1041-AC-8", "FR-1041-AC-9")]
-    pub fn with_shared(
+    pub(super) fn with_shared(
         limits: &ExactProbLimits,
         cancel: &'a Cancel,
         shared: &Budget,
@@ -1331,7 +1331,7 @@ pub fn decide_long_run_mdp(
 /// Exact long-run optimization charged to the item's shared work scope.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-199-AC-2", "FR-199-AC-6", "FR-203-AC-29")]
-pub fn decide_long_run_mdp_with_meter(
+pub(super) fn decide_long_run_mdp_with_meter(
     product: &ProbProduct,
     predicate: &[bool],
     weight: Option<&str>,
@@ -2141,7 +2141,7 @@ pub fn same_action(left: &ProductAction, right: &ProductAction) -> bool {
     }
 }
 
-pub fn policy_iteration(
+pub(super) fn policy_iteration(
     graph: &Graph<'_>,
     fixed: &[Option<Rational>],
     objective: UnboundedObjective,
@@ -2934,14 +2934,14 @@ fn graph_components(graph: &Graph<'_>) -> Vec<Vec<usize>> {
     })
 }
 
-pub fn maximal_end_components(graph: &Graph<'_>) -> Result<Vec<Vec<usize>>, UnboundedError> {
+pub(super) fn maximal_end_components(graph: &Graph<'_>) -> Result<Vec<Vec<usize>>, UnboundedError> {
     maximal_end_components_from(
         graph,
         (0..graph.product.states.len()).collect::<std::collections::BTreeSet<_>>(),
     )
 }
 
-pub fn maximal_end_components_from(
+pub(super) fn maximal_end_components_from(
     graph: &Graph<'_>,
     initial: std::collections::BTreeSet<usize>,
 ) -> Result<Vec<Vec<usize>>, UnboundedError> {
@@ -2978,7 +2978,7 @@ pub fn charge_refinement_work(
 }
 
 #[implements("FR-1041-AC-6")]
-pub fn maximal_end_components_from_with_work(
+pub(super) fn maximal_end_components_from_with_work(
     graph: &Graph<'_>,
     initial: std::collections::BTreeSet<usize>,
     work: &mut impl FnMut() -> Result<(), UnboundedError>,
@@ -3103,7 +3103,7 @@ fn fraction_policy_bytes(candidate: &FractionPolicy) -> Option<u64> {
 
 #[implements("FR-199-AC-2", "FR-199-AC-6", "FR-203-AC-29", "FR-204-AC-41")]
 #[implements("FR-199-AC-9", "FR-199-AC-10")]
-pub fn optimize_mec_fraction_with_budget(
+pub(super) fn optimize_mec_fraction_with_budget(
     graph: &Graph<'_>,
     component: &[usize],
     predicate: &[bool],
