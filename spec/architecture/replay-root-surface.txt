@@ -1378,6 +1378,7 @@ use write_probability_certificate
 use write_probability_proof_document
 use write_probability_proof_document_with_work_scope
 use write_reset_long_run_probability_certificate
+use write_scheduler_choice
 use write_value_bounds_certificate
 use write_value_bounds_measure_certificate
 use write_value_bounds_proof_document
