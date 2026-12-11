@@ -192,7 +192,7 @@ pub use fsl_eval_kernel::fairness::{analyze, check_loop, components, is_live, Co
         );
         self.write(
             "fsl-eval-kernel/src/lib.rs",
-            "pub mod probabilistic { pub struct MeasurePlan; pub struct MonitorState; pub fn step() {} }\n",
+            "pub mod probabilistic { pub struct MeasurePlan; pub struct MonitorState; pub fn advance() {} }\n",
         );
         self.write(
             "fsl-eval/src/lib.rs",
@@ -702,18 +702,18 @@ fn moved_probabilistic_types_are_admitted_without_admitting_kernel_logic() {
         "use fsl_eval::probabilistic::MeasurePlan;\n\
          use fsl_eval::probabilistic::MonitorState;\n\
          pub fn probe(_: (MeasurePlan, MonitorState)) {\n\
-             fsl_eval_kernel::probabilistic::step();\n\
+             fsl_eval_kernel::probabilistic::advance();\n\
          }\n",
     );
     let outcome = fixture.run(&Policy {
         base: PROBABILISTIC_DATA,
         ..BARE
     });
-    assert!(outcome.errors.is_empty(), "{}", outcome.report());
     assert_eq!(
-        outcome.findings,
-        ["function fsl_eval_kernel::probabilistic::step is shared outside the trusted base: checker code at fsl-replay/src/certificate.rs:4, producer code at fsl-eval-kernel/src/lib.rs:1"]
+        outcome.errors,
+        ["checker code names fsl_eval_kernel::probabilistic::advance outside the trusted base: fsl-replay/src/certificate.rs:4"]
     );
+    assert!(outcome.findings.is_empty(), "{}", outcome.report());
 }
 
 #[trace("FR-1051-AC-1", "FR-1051-AC-2", "FR-1051-AC-8")]
