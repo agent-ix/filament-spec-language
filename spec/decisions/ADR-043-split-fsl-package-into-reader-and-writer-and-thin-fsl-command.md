@@ -395,6 +395,11 @@ unless named.
    `fsl-package-write` (QSL-4442), one pull request each, with their
    `layering.toml` rows, FR-1051 class rows and a root-surface file for the
    facade. Consumers do not change. The writer extraction comes after step 4.
+   In the base-carriers PR, `CheckedPackage` stays in `fsl-package`; it moves to
+   base with writer extraction after the checker cut, when writer calls are repointed.
+   Until then, `checked.rs` is mapped with the staged writer owner and the package-split
+   plan temporarily carries 10 reader-to-`CheckedPackage` upward references; that ratchet
+   returns to zero when `CheckedPackage` moves with the writer cut.
 6. Entry-point folding in QSL-4390, with the codegen pin move.
 7. `fsl-command` (QSL-4443): `unique_json`, then `fsl-export`, then the
    adapter moves to `fsl-analyze` after its own ADR-040 extraction, then the

@@ -40,7 +40,7 @@ fn view_of(
 ) -> Result<fsl_semantics::library::ImportView, Box<fsl_package::ImportViewRefusal>> {
     let emission = fsl_package::emit(
         package,
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+        &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::fixture())
             .through_original_operation(),
     )
     .expect("the package emits");
@@ -50,8 +50,8 @@ fn view_of(
         lib(identity),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &mut fsl_package::AdmittedPackages::default(),
-        fsl_package::V2ReadLimits::fixture(),
-        fsl_package::EmitLimits::fixture(),
+        fsl_package_base::V2ReadLimits::fixture(),
+        fsl_package_base::EmitLimits::fixture(),
     )
     .map_err(Box::new)
 }

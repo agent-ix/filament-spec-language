@@ -17,6 +17,8 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use crate::shared_world::{self, write_snapshot, ModelDocuments, OperationClauses, UnitSource};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::CheckedReward;
 use filament_exact::{Integer, ScalarLimits, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
@@ -25,9 +27,9 @@ use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, Popul
 use fsl_eval::value::S6aRewardEvaluator;
 use fsl_package::CheckedPackage;
 use fsl_replay::ModelCheckLimits;
-use fsl_semantics::check::{PackageDeclarations, RewardEvaluationFailure, RewardEvaluator, SemanticCheckRefusal};
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::CheckedReward;
+use fsl_semantics::check::{
+    PackageDeclarations, RewardEvaluationFailure, RewardEvaluator, SemanticCheckRefusal,
+};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{declared_type_universe_for, ObservationLimits};
@@ -850,11 +852,9 @@ impl World {
         )
         .expect("the emitted bytes admit");
         let mut budget = limits.native_join_limits().budget();
-        let identities = emission
-            .identity_rows(&admitted, &mut budget)
+        let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
             .expect("the identity rows join the package");
-        let equality = emission
-            .equality_witness(&admitted, &mut budget)
+        let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
             .expect("the equality rows join the package");
         let bare = fsl_package::BarePackage::new(&admitted)
             .with_supply(

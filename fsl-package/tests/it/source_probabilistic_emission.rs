@@ -93,9 +93,12 @@ fn emitted_and_joined(package: &CheckedPackage) -> (Value, Value) {
     let CheckedPackageV2ReadResult::Admitted(checked) = read else {
         panic!("the strict read admits the package: {read:?}");
     };
-    let rows = emission
-        .identity_rows(&checked, &mut NativeJoinBudget::new(10_000_000, 10_000_000))
-        .expect("the identity-row join admits the package");
+    let rows = fsl_package::identity_rows(
+        &emission,
+        &checked,
+        &mut NativeJoinBudget::new(10_000_000, 10_000_000),
+    )
+    .expect("the identity-row join admits the package");
     let constructed = ReadIdentityRows::of_rows_with_source_rows(
         &checked,
         rows.declarations().to_vec(),
@@ -352,7 +355,11 @@ fn a_workload_on_a_source_subtype_weighs_and_requires_its_inherited_operations()
         let [workload] = package.graph().probabilistic_model().workloads() else {
             panic!("one checked workload");
         };
-        let mut names: Vec<&str> = workload.operations().iter().map(|(o, _)| o.name()).collect();
+        let mut names: Vec<&str> = workload
+            .operations()
+            .iter()
+            .map(|(o, _)| o.name())
+            .collect();
         names.sort_unstable();
         assert_eq!(names, ["a", "b"], "{weights}");
     }
@@ -768,10 +775,11 @@ fn a_refusal_in_a_later_unit_is_located_in_that_unit() {
         &random.support()[0].value().0,
         filament_exact::Value::Float(_)
     ));
-    assert!(
-        fsl_semantics::check::random_parameter_node_key(random, package.graph().package_name())
-            .is_none()
-    );
+    assert!(fsl_semantics::check::random_parameter_node_key(
+        random,
+        package.graph().package_name()
+    )
+    .is_none());
     let refusal = emit(
         &package,
         &fsl_package::EmitRequest::new(EmitLimits::new(10_000_000)),

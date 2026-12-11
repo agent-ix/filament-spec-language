@@ -4,14 +4,14 @@
 use super::*;
 use filament_contract_model::{CheckedPackageDispatchResult, CheckedPackageReadLimits};
 
-fn emitted() -> fsl_package::Emission {
+fn emitted() -> fsl_package_base::Emission {
     let compiled = spine(
         &proved(),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
     );
     fsl_package::emit(
         &compiled.package,
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+        &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::fixture())
             .through_original_operation(),
     )
     .expect("genuine checked source emits")

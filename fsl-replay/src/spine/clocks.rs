@@ -20,9 +20,10 @@ use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_foundation::Span;
 use fsl_package as pkg;
 use fsl_package::{
-    clock_kind, is_model_binding_name, profile_clock_kind, ClockSelectionCause,
-    ClockSelectionDeclaration, ClockSelectionRefusal, EmitRefusal, TemporalClockSelection,
+    clock_kind, is_model_binding_name, profile_clock_kind, ClockSelectionDeclaration,
+    ClockSelectionRefusal, EmitRefusal, TemporalClockSelection,
 };
+use fsl_package_base::ClockSelectionCause;
 use ix_trace_rs::implements;
 
 use super::{region, CheckedUnit, CompileRefusal, ParsedUnitSource};
@@ -164,7 +165,13 @@ impl RequestClocks {
                     clock,
                     ClockConfiguration::TimestampedEvent { .. } | ClockConfiguration::Timed { .. }
                 )
-                .then(|| TemporalClockSelection::new(source.clone(), form.span(), clock.clone()))
+                .then(|| {
+                    fsl_package::temporal_clock_selection(
+                        source.clone(),
+                        form.span(),
+                        clock.clone(),
+                    )
+                })
             })
             .collect()
     }
@@ -295,7 +302,7 @@ impl RequestClocks {
             };
             for (trace, clock) in derived_configurations(&declaration, traces)?.unwrap_or_default()
             {
-                let mut selection = TemporalClockSelection::new(
+                let mut selection = fsl_package::temporal_clock_selection(
                     declaration.source.clone(),
                     declaration.span,
                     clock,
@@ -410,7 +417,7 @@ impl RequestClocks {
                 vec![(None, clock.clone())]
             };
             for (trace, clock) in clocks {
-                let mut selection = TemporalClockSelection::new(
+                let mut selection = fsl_package::temporal_clock_selection(
                     declaration.source.clone(),
                     declaration.span,
                     clock,

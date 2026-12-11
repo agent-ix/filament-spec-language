@@ -67,7 +67,7 @@ pub struct PluginReplayContext {
     package: Vec<u8>,
     package_input_bytes: u64,
     dependencies: Vec<DependencySelection>,
-    library_packages: Arc<BTreeMap<crate::LibraryName, fsl_package::EmittedPackage>>,
+    library_packages: Arc<BTreeMap<crate::LibraryName, fsl_package_base::EmittedPackage>>,
     functions: BTreeMap<NodeKey, FunctionDeclaration>,
     /// Every requirement record of the package, with the function whose
     /// application claim it is when `replay` can select that function by

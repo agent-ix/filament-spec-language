@@ -224,15 +224,17 @@ fn a_rekeyed_clause_declaration_is_selected_by_its_renamed_id() {
     let first_id = selected(&fixture.base, first).unwrap().clone();
     let second_id = selected(&fixture.base, second).unwrap().clone();
     // Two claim occurrences of the first clause, so a rename must move both.
-    let mut base = fixture.base.clone();
-    base.temporal_binding_rows = TemporalBindingRows {
-        rows: vec![(first.0.clone(), row(&first_id, 0))],
-        declarations: vec![
+    let base = fixture.base.clone();
+    let mut parts = fsl_package_base::internal::into_emission_parts(base);
+    parts.temporal_binding_rows = fsl_package_base::internal::temporal_binding_rows(
+        vec![(first.0.clone(), row(&first_id, 0))],
+        vec![
             (first.0.clone(), 0, first_id.clone()),
             (first.0.clone(), 1, first_id.clone()),
             (second.0.clone(), 0, second_id.clone()),
         ],
-    };
+    );
+    let base = fsl_package_base::internal::emission(parts);
     let rows = carry_rows(&base, &[(first_id.clone(), renamed(&first_id))]);
     let get = |key: &NodeKey, ordinal: u64| rows.temporal_binding_rows.declaration(key, ordinal);
     assert_eq!(get(&first.0, 0), Some(&renamed(&first_id)));
@@ -250,7 +252,7 @@ fn a_rekeyed_clause_declaration_is_selected_by_its_renamed_id() {
             .declaration,
         renamed(&first_id)
     );
-    for (_, _, declaration) in &rows.temporal_binding_rows.declarations {
+    for (_, _, declaration) in rows.temporal_binding_rows.declaration_rows() {
         assert_ne!(declaration, &first_id, "the base id is gone");
     }
 }

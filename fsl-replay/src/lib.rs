@@ -383,7 +383,7 @@ pub use certificate::zone_certificate::{
 pub use certificate::{CertificateLocus, CertificateMember, CertificateRule, QueryPart};
 pub use fsl_foundation::ident::{PopulationName, PopulationRef};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
-pub use fsl_package::wire_id::{structural_key, WireGraph, WireIdError};
+pub use fsl_package_base::wire_id::{structural_key, WireGraph, WireIdError};
 pub use limits::spine_limits::{StageLimitNameRefusal, StageLimits};
 pub use limits::CertificateCheckLimits;
 pub use model_check::limits::ProbabilityDocumentIoLimits;

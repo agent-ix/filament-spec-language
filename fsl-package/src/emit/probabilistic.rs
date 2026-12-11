@@ -97,13 +97,13 @@ fn refusal(
     location: &Location,
 ) -> EmitRefusal {
     match graph.region(location) {
-        Some(region) => EmitRefusal::ProbabilisticModelNotEmitted {
+        Some(region) => fsl_package_base::EmitRefusal::ProbabilisticModelNotEmitted {
             declaration,
             feature,
             profile: graph.header_layers().last().map(|layer| layer.identity()),
             region,
         },
-        None => EmitRefusal::SourceMapInvariant,
+        None => fsl_package_base::EmitRefusal::SourceMapInvariant,
     }
 }
 
@@ -211,7 +211,7 @@ fn region_of(
 ) -> Result<CheckedSourceRegion, EmitRefusal> {
     let region = graph
         .region(location)
-        .ok_or(EmitRefusal::SourceMapInvariant)?;
+        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
     Ok(CheckedSourceRegion {
         source: source_artifact(region.source()),
         start: region.start(),
@@ -747,7 +747,7 @@ pub(super) fn write_claim_bodies(
         .iter()
         .zip(graph.probabilistic_facts().claims())
     {
-        let unkeyed = || EmitRefusal::UnkeyedProbabilisticClaim {
+        let unkeyed = || fsl_package_base::EmitRefusal::UnkeyedProbabilisticClaim {
             claim: claim.name().to_owned(),
         };
         let claim_id = facts
@@ -757,18 +757,20 @@ pub(super) fn write_claim_bodies(
         let reads = claim_reads(claim, facts, package, model, &rewards);
         match &reads.fault {
             Some(ClaimReadFault::Workload(workload)) => {
-                return Err(EmitRefusal::UnresolvedClaimWorkload {
+                return Err(fsl_package_base::EmitRefusal::UnresolvedClaimWorkload {
                     claim: claim.name().to_owned(),
                     workload: workload.clone(),
                 });
             }
             Some(ClaimReadFault::Reward(reward)) => {
-                return Err(EmitRefusal::UnresolvedClaimReward {
+                return Err(fsl_package_base::EmitRefusal::UnresolvedClaimReward {
                     claim: claim.name().to_owned(),
                     reward: reward.clone(),
                 });
             }
-            Some(ClaimReadFault::Subject) => return Err(EmitRefusal::UnresolvedNodeReference),
+            Some(ClaimReadFault::Subject) => {
+                return Err(fsl_package_base::EmitRefusal::UnresolvedNodeReference)
+            }
             None => {}
         }
         let region = region_of(graph, &claim_declaration_location(facts))?;
@@ -783,7 +785,7 @@ pub(super) fn write_claim_bodies(
                 .map(|key| emitted(key).map(reference))
                 .collect::<Option<Vec<_>>>()
         };
-        let missing = || EmitRefusal::UnresolvedNodeReference;
+        let missing = || fsl_package_base::EmitRefusal::UnresolvedNodeReference;
         let subject = reads
             .subject
             .as_ref()
@@ -791,14 +793,15 @@ pub(super) fn write_claim_bodies(
             .ok_or_else(missing)?;
         let scheduler = match &reads.scheduler {
             Some(SchedulerRead::Workload(workload)) => {
-                let workload_id =
-                    emitted(workload).ok_or_else(|| EmitRefusal::UnresolvedClaimWorkload {
+                let workload_id = emitted(workload).ok_or_else(|| {
+                    fsl_package_base::EmitRefusal::UnresolvedClaimWorkload {
                         claim: claim.name().to_owned(),
                         workload: match claim.scheduler() {
                             ProbScheduler::Workload(name) => name.clone(),
                             ProbScheduler::Every => String::new(),
                         },
-                    })?;
+                    }
+                })?;
                 reference(workload_id)
             }
             Some(SchedulerRead::Every(fairness)) => {
@@ -816,11 +819,12 @@ pub(super) fn write_claim_bodies(
             }
             None => return Err(missing()),
         };
-        let read_rewards =
-            refs(&reads.rewards).ok_or_else(|| EmitRefusal::UnresolvedClaimReward {
+        let read_rewards = refs(&reads.rewards).ok_or_else(|| {
+            fsl_package_base::EmitRefusal::UnresolvedClaimReward {
                 claim: claim.name().to_owned(),
                 reward: claim_reward_read(claim).unwrap_or_default().to_owned(),
-            })?;
+            }
+        })?;
         let distributions = refs(&reads.distributions).ok_or_else(missing)?;
         let delays = refs(&reads.delays).ok_or_else(missing)?;
         let statement = facts.statement().ok_or_else(unkeyed)?;
@@ -828,7 +832,7 @@ pub(super) fn write_claim_bodies(
             members: stated, ..
         } = statement_term(ids, nodes, &text, renamed, statement).ok_or_else(missing)??
         else {
-            return Err(EmitRefusal::SourceMapInvariant);
+            return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
         };
         let mut members = vec![
             claim_binding("subject", reference(subject)),
@@ -839,7 +843,9 @@ pub(super) fn write_claim_bodies(
         ];
         members.extend(stated);
         let temporal_profile = if matches!(claim.form(), ProbForm::LongRunFraction { .. }) {
-            let profile = facts.profile().ok_or(EmitRefusal::SourceMapInvariant)?;
+            let profile = facts
+                .profile()
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             Some(filament_contract_model::CheckedArtifactRef {
                 authority: profile.authority().into(),
                 identity: profile.identity().into(),

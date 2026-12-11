@@ -20,7 +20,7 @@ use super::DispositionDiagnostic;
 #[derive(Clone, Default, Eq, PartialEq)]
 pub struct SourceProvision {
     entries: BTreeMap<(String, String), Vec<u8>>,
-    temporal_selections: Vec<fsl_package::TemporalClockSelection>,
+    temporal_selections: Vec<fsl_package_base::TemporalClockSelection>,
 }
 
 impl std::fmt::Debug for SourceProvision {
@@ -40,14 +40,14 @@ impl SourceProvision {
     #[must_use]
     pub fn with_temporal_selections(
         mut self,
-        selections: Vec<fsl_package::TemporalClockSelection>,
+        selections: Vec<fsl_package_base::TemporalClockSelection>,
     ) -> Self {
         self.temporal_selections = selections;
         self
     }
 
     /// The clock selections of the checked acquisition, without inferred defaults.
-    pub fn temporal_selections(&self) -> &[fsl_package::TemporalClockSelection] {
+    pub fn temporal_selections(&self) -> &[fsl_package_base::TemporalClockSelection] {
         &self.temporal_selections
     }
 
@@ -675,7 +675,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
     components: &BTreeMap<RequestIndex, Arc<fsl_package::CheckedPackage>>,
     execution: AnalyzeExecution<'_>,
     visit: impl FnOnce(
-        Option<&fsl_package::Emission>,
+        Option<&fsl_package_base::Emission>,
         fsl_eval::simulation::model::ModelCheckInput<'a>,
         Box<
             dyn FnOnce() -> Result<
@@ -800,7 +800,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
     let own = match (&read, retained) {
         (Some(read), _) => super::DocumentGraphs::of_bytes(read.emission().package().bytes()),
         (None, Some(retained)) => {
-            let (graph, unavailable) = retained.into_parts();
+            let (graph, unavailable) = fsl_package_base::EmissionGraph::into_parts(retained);
             unavailable_nodes.insert(
                 None,
                 unavailable
@@ -841,7 +841,8 @@ pub(crate) fn with_analyze_bound<'a, R>(
             }
             Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
                 Some(retained) => {
-                    let (graph, unavailable) = retained.into_parts();
+                    let (graph, unavailable) =
+                        fsl_package_base::EmissionGraph::into_parts(retained);
                     unavailable_nodes.insert(
                         Some(name.clone()),
                         unavailable
@@ -994,7 +995,7 @@ pub(crate) struct AnalyzeExecution<'a> {
     /// before negotiation; no reader or allowance is restarted for execution.
     pub(crate) source_read: Option<(
         Result<fsl_package::AdmittedPackageRead<'a>, crate::provider::NotAdmitted>,
-        Option<fsl_package::EmissionGraph>,
+        Option<fsl_package_base::EmissionGraph>,
     )>,
 }
 
@@ -1033,7 +1034,7 @@ fn check_provision(
 /// does not emit.
 pub(crate) fn dependency_packages(
     package: &fsl_package::CheckedPackage,
-    emit: fsl_package::EmitLimits,
+    emit: fsl_package_base::EmitLimits,
 ) -> Option<Vec<fsl_replay::HybridProcessDependency>> {
     let mut closure: Vec<fsl_replay::HybridProcessDependency> = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
@@ -1052,7 +1053,7 @@ pub(crate) fn dependency_packages(
 fn add_dependencies(
     root: &fsl_package::CheckedPackage,
     package: &fsl_package::CheckedPackage,
-    emit: fsl_package::EmitLimits,
+    emit: fsl_package_base::EmitLimits,
     seen: &mut std::collections::BTreeSet<String>,
     closure: &mut Vec<fsl_replay::HybridProcessDependency>,
 ) -> Option<()> {

@@ -163,7 +163,7 @@ fn a_relation_and_a_hyper_clause_yield_one_checked_unit_with_both_nodes() {
 
     let emission = fsl_package::emit(
         unit.package(),
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+        &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::fixture())
             .through_original_operation(),
     )
     .expect("the unit emits");

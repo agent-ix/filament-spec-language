@@ -122,7 +122,7 @@ use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits};
 pub(crate) use crate::proof_result::proof_certificate::{ClosureCertificate, ProductStateRef};
 use crate::proof_result::{IncompleteCause, InstanceBound, MemoryBound, MemoryBoundMember};
 use fsl_eval::smt::SmtEncodingLimits;
-use fsl_package::TemporalClockSelection;
+use fsl_package_base::TemporalClockSelection;
 use ix_trace_rs::implements;
 
 mod captures;

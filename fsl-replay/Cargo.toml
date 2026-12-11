@@ -34,6 +34,7 @@ fsl-eval = { path = "../fsl-eval" }
 fsl-forms = { path = "../fsl-forms" }
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-package = { path = "../fsl-package" }
+fsl-package-base = { workspace = true, features = ["std"] }
 fsl-semantics = { path = "../fsl-semantics" }
 fsl-route = { path = "../fsl-route" }
 fsl-source = { path = "../fsl-source", optional = true }

@@ -29,13 +29,13 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
     combine_instance_records, settle_state_graph, AppliedReduction, CertificateLocus,
-    CertificateRule, Certification, ClauseIdentity, ClauseRootRefusal, DisagreementCause,
-    Execution, GraphEvidence, GraphReplayResult, GraphReplaySettlement, GraphWitness,
-    ClauseHyperIdentity, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelCheckLimits,
-    ModelPath, OpenCause, ProofBasis, ReachedLimit, ReplayResultVerdict, ResultLabel, RunEnd,
-    SettlementBasis, StateGraphCertificate, StateGraphIdentity, StateGraphInstanceOutcome,
-    StateGraphMethod, StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, TerminalValue,
-    Truth, WitnessPath, WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
+    CertificateRule, Certification, ClauseHyperIdentity, ClauseIdentity, ClauseRootRefusal,
+    DisagreementCause, Execution, GraphEvidence, GraphReplayResult, GraphReplaySettlement,
+    GraphWitness, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelPath,
+    OpenCause, ProofBasis, ReachedLimit, ReplayResultVerdict, ResultLabel, RunEnd, SettlementBasis,
+    StateGraphCertificate, StateGraphIdentity, StateGraphInstanceOutcome, StateGraphMethod,
+    StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, TerminalValue, Truth, WitnessPath,
+    WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
@@ -692,7 +692,7 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
     // FR-640: a hyper clause is configured per quantified trace, so its
     // selection names the trace it serves.
     for quantifier in hyper.quantifiers() {
-        let mut selection = fsl_package::TemporalClockSelection::new(
+        let mut selection = fsl_package::temporal_clock_selection(
             world.package.graph().source().clone(),
             world.package.graph().hyper_clause_facts()[0].span(),
             fsl_package::ClockConfiguration::EventPosition {
@@ -795,7 +795,7 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     let hyper = &package.graph().hyper_clauses()[0];
     let mut selections = crate::fill::tcb_01_event_position_selection(package);
     for quantifier in hyper.quantifiers() {
-        let mut selection = fsl_package::TemporalClockSelection::new(
+        let mut selection = fsl_package::temporal_clock_selection(
             package.graph().source().clone(),
             world.package.graph().hyper_clause_facts()[0].span(),
             fsl_package::ClockConfiguration::EventPosition {

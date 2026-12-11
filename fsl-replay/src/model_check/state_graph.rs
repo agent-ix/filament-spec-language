@@ -19,7 +19,7 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::BackendId;
 use fsl_foundation::ReductionKind;
-use fsl_package::ObligationIdentity;
+use fsl_package_base::ObligationIdentity;
 use fsl_route::deadlock::ItemObligation;
 use fsl_semantics::check::PredicateRole;
 use serde::{Deserialize, Serialize, Serializer};

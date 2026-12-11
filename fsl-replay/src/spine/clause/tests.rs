@@ -14,7 +14,7 @@
 //! them for TC-466, and the `frame` submodule (TC-514, FR-115) runs check 11
 //! as the thing under test through the `Frame` selection.
 
-use fsl_package::EmitLimits;
+use fsl_package_base::EmitLimits;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
@@ -4088,7 +4088,7 @@ fn a_fault_on_the_frame_node_refuses_the_whole_config_version_package() {
         &compiled.package,
         &fsl_package::EmitRequest::original(EmitLimits::fixture()).fault(&|id| {
             if *id == frame_id {
-                Some(fsl_package::EmitRefusal::Encoding {
+                Some(fsl_package_base::EmitRefusal::Encoding {
                     reason: fault_reason.to_owned(),
                 })
             } else {
@@ -4101,7 +4101,7 @@ fn a_fault_on_the_frame_node_refuses_the_whole_config_version_package() {
     // The fault actually fired at the frame node, not some earlier,
     // unrelated refusal the fixture happened to trip.
     assert!(
-        matches!(&refusal, fsl_package::EmitRefusal::Encoding { reason } if reason == fault_reason),
+        matches!(&refusal, fsl_package_base::EmitRefusal::Encoding { reason } if reason == fault_reason),
         "{refusal:?}"
     );
     // `EmitRefusal::Encoding` carries no package: every path from here to a
@@ -4409,7 +4409,7 @@ fn sorted_json(mut values: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
 fn emitted_dependencies_of(compiled: &ComposedUnit, key: NodeKey) -> Vec<serde_json::Value> {
     let mut wire: serde_json::Value =
         serde_json::from_slice(compiled.emitted.bytes()).expect("emitted bytes are JSON");
-    fsl_package::wire_id::resolve_operand_slots(&mut wire)
+    fsl_package_base::wire_id::resolve_operand_slots(&mut wire)
         .expect("every operand slot names a row entry");
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
@@ -5194,7 +5194,7 @@ fn s4_state_package_reads_back_through_i2() {
         library,
         &packages,
         &mut admitted,
-        fsl_package::V2ReadLimits::fixture(),
+        fsl_package_base::V2ReadLimits::fixture(),
         EmitLimits::fixture(),
     )
     .unwrap_or_else(|refusal| panic!("I2 read refused: {refusal:?}"));

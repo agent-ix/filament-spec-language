@@ -21,8 +21,8 @@ use ix_trace_rs::implements;
 use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::claim_family::claim_family;
 use crate::contract_check::{
-    self, case_accounting, case_budget, check_contract, ContractInput, ContractRefusal,
-    ContractOutcome, ContractReport, ContractRequest,
+    self, case_accounting, case_budget, check_contract, ContractInput, ContractOutcome,
+    ContractRefusal, ContractReport, ContractRequest,
 };
 
 fn invalid_input() -> Refusal {

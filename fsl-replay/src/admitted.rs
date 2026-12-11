@@ -24,7 +24,7 @@ use filament_semantic_value::quantity::{QuantityUnit, UnitTable};
 use filament_semantic_value::unit::{NominalUnitForm, NominalUnitNode};
 use fsl_foundation::diagnostic::FaultEnvelope;
 use fsl_foundation::Code;
-use fsl_package::wire_id::WireGraph;
+use fsl_package_base::wire_id::WireGraph;
 use fsl_package::CheckedPackage;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::value::nominal_payload::NominalPayload;
@@ -405,7 +405,7 @@ fn unknown_what(declaration: &NodeKey, case: &Option<Identifier>) -> String {
 #[derive(Clone, Debug)]
 pub struct AdmittedContext {
     package: LibraryName,
-    package_bytes: fsl_package::EmittedPackage,
+    package_bytes: fsl_package_base::EmittedPackage,
     enums: BTreeMap<NodeKey, AdmittedEnum>,
     foreign: BTreeMap<NodeKey, LibraryName>,
     composites: BTreeMap<NodeKey, AdmittedComposite>,
@@ -639,7 +639,7 @@ pub(crate) fn classify(refusal: CompileRefusal) -> AdmittedRefusal {
 pub(crate) fn context_of(
     package: &CheckedPackage,
     name: &LibraryName,
-    package_bytes: &fsl_package::EmittedPackage,
+    package_bytes: &fsl_package_base::EmittedPackage,
 ) -> Result<AdmittedContext, FaultEnvelope> {
     let enums = enum_table(package.graph())?;
     let composites = composite_table(package.graph())?;

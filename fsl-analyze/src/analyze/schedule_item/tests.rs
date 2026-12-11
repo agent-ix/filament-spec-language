@@ -3,9 +3,9 @@
 //! every claimed verdict, and an owned stop is retained without copying.
 
 use super::{settle_analyzed, stopped_outcome, ClosedFormRetentionError};
+use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
 use filament_exact::{Cancel, CancelCause, Identifier, Integer, Rational};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
-use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
 use fsl_replay::{
     settle, Certification, ClosedFormCheck, ClosedFormEvidence, ClosedFormOutcome,
     ClosedFormScheduleClaim, ClosedFormTask, ExactRational, IncompleteCause, InconclusiveCause,

@@ -885,20 +885,18 @@ fn supplied_clock_data_validates_owner_population_on_source_and_bare() {
         EmitLimits::fixture(),
     )
     .expect("actual package read");
-    let rows = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("rows");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("equality");
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -988,20 +986,18 @@ fn external_clock_reference_supply_without_declared_membership_is_typed_dangling
         EmitLimits::fixture(),
     )
     .expect("actual package read");
-    let rows = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("rows");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("equality");
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -1124,20 +1120,18 @@ fn actual_clock_references_roundtrip_as_data_through_source_and_bare() {
         EmitLimits::fixture(),
     )
     .expect("Source emits and strict reader admits");
-    let rows = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("identity rows");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("equality rows");
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("identity rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality rows");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -1326,20 +1320,18 @@ fn removing_x_never_rebinds_its_actual_reference_to_y_at_the_reused_ordinal() {
         EmitLimits::fixture(),
     )
     .expect("changed emitted package reads");
-    let rows = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("rows");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("equality");
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -1475,20 +1467,18 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
         EmitLimits::fixture(),
     )
     .expect("actual checked package emits and reads");
-    let rows = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("identity rows");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("equality rows");
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("identity rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality rows");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -1725,20 +1715,18 @@ fn declared_table_collision_refuses_both_origins_and_aliases_admit_on_both_route
         EmitLimits::fixture(),
     )
     .expect("actual read");
-    let rows = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("rows");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("equality");
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -1853,20 +1841,18 @@ fn raw_clock_data_admits_declared_and_refuses_undeclared_identities() {
         EmitLimits::fixture(),
     )
     .expect("the foundation emits and its strict reader admits");
-    let rows = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("actual identity rows");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("actual equality rows");
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("actual identity rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("actual equality rows");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -2558,20 +2544,18 @@ fn clock_reference_seed_ref_outside_timed_selector_range_remains_admitted() {
         EmitLimits::fixture(),
     )
     .expect("package read");
-    let rows = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("rows");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("equality");
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {

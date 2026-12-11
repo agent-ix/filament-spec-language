@@ -74,7 +74,7 @@ fn with_routes<R>(
         .iter()
         .zip(graph.temporal_clause_facts())
         .map(|(_, facts)| {
-            TemporalClockSelection::new(
+            fsl_package::temporal_clock_selection(
                 graph.source().clone(),
                 facts.span(),
                 ClockConfiguration::EventPosition {

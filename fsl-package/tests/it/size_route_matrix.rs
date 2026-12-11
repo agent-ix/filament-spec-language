@@ -319,13 +319,12 @@ fn i2_reads_the_ten_thousand_term_package_at_its_counted_node_bound() {
 fn extends_chain_rows(
     read: &fsl_package::AdmittedPackageRead<'_>,
 ) -> fsl_package::ReadIdentityRows {
-    let identity_rows = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut filament_contract_model::NativeJoinBudget::unlimited(),
-        )
-        .expect("the identity rows join the admitted package");
+    let identity_rows = fsl_package::identity_rows(
+        read.emission(),
+        read.admitted(),
+        &mut filament_contract_model::NativeJoinBudget::unlimited(),
+    )
+    .expect("the identity rows join the admitted package");
     identity_rows
         .selected_source_objects(read.admitted())
         .expect("the source-object rows match the admitted nodes");

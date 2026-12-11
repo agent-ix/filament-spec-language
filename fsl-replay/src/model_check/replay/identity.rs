@@ -33,7 +33,7 @@ pub(crate) fn emit_owned_for_analysis(
     package: &CheckedPackage,
     selections: &[TemporalClockSelection],
     cancel: &Cancel,
-    emit: fsl_package::EmitLimits,
+    emit: fsl_package_base::EmitLimits,
 ) -> AnalysisEmission {
     if !package.has_original_source_operation() {
         return fsl_package::emit(
@@ -118,7 +118,7 @@ pub(crate) fn confirms_state_graph(
     expected: &OccurrenceKey,
     temporal_clock_selections: &[TemporalClockSelection],
     cancel: &Cancel,
-    emit: fsl_package::EmitLimits,
+    emit: fsl_package_base::EmitLimits,
 ) -> Result<bool, ClauseRootRefusal> {
     claim
         .occurrence()
@@ -158,7 +158,7 @@ pub(crate) fn confirms_hyper(
     expected: &OccurrenceKey,
     temporal_clock_selections: &[TemporalClockSelection],
     cancel: &Cancel,
-    emit: fsl_package::EmitLimits,
+    emit: fsl_package_base::EmitLimits,
 ) -> Result<bool, ClauseRootRefusal> {
     let undeclared = || ClauseRootRefusal::Undeclared {
         name: clause.name().to_owned(),
@@ -240,7 +240,7 @@ fn read_back(
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     temporal_clock_selections: &[TemporalClockSelection],
     cancel: &Cancel,
-    emit: fsl_package::EmitLimits,
+    emit: fsl_package_base::EmitLimits,
 ) -> Result<Read, ClauseRootRefusal> {
     let emission = match emit_owned_for_analysis(package, temporal_clock_selections, cancel, emit) {
         AnalysisEmission::Complete(emission) => emission,

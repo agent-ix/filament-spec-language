@@ -15,8 +15,8 @@ use ix_trace_rs::implements;
 
 use super::graph::Graph;
 use super::ViewRefusal;
-use crate::read::{resolve_clause_root_base as resolve_clause_root, wire_graph};
 use crate::native_row::{self, NativeRowError};
+use crate::read::{resolve_clause_root_base as resolve_clause_root, wire_graph};
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus};
 
 /// The most formula applications one view expands: the reader's own

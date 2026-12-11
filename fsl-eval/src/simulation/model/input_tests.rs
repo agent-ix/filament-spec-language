@@ -316,10 +316,10 @@ mod tests {
             fsl_package::SourceWitnessSupplier::new(&emission),
         )
         .unwrap();
-        let identities = emission.identity_rows(read.admitted(), &mut joins).unwrap();
-        let equality = emission
-            .equality_witness(read.admitted(), &mut joins)
-            .unwrap();
+        let identities =
+            fsl_package::identity_rows(&emission, read.admitted(), &mut joins).unwrap();
+        let equality =
+            fsl_package::equality_witness(&emission, read.admitted(), &mut joins).unwrap();
         let identity_bytes = identities.to_bytes(read.admitted()).unwrap();
         let equality_bytes = equality.to_bytes(read.admitted()).unwrap();
         let identities =

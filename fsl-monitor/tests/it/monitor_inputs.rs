@@ -123,7 +123,7 @@ fn selections(parsed: &fsl_cst::ParsedSource) -> Vec<TemporalClockSelection> {
                 "filament.temporal.timed/v1" => ClockConfiguration::Timed { unit: "ms".into() },
                 _ => return None,
             };
-            Some(TemporalClockSelection::new(
+            Some(fsl_package::temporal_clock_selection(
                 parsed.source().reference().clone(),
                 form.span(),
                 clock,
@@ -1161,7 +1161,7 @@ fn defective_clock_selections_are_request_refusals() {
     twice.push(all[0].clone());
     // A selection at a span no declaration holds.
     let mut surplus = all.clone();
-    surplus.push(TemporalClockSelection::new(
+    surplus.push(fsl_package::temporal_clock_selection(
         all[0].source.clone(),
         fsl_foundation::Span { start: 0, end: 1 },
         ClockConfiguration::TimestampedEvent {
@@ -1170,7 +1170,7 @@ fn defective_clock_selections_are_request_refusals() {
     ));
     // A configuration of another profile.
     let mut mismatched = all.clone();
-    mismatched[0] = TemporalClockSelection::new(
+    mismatched[0] = fsl_package::temporal_clock_selection(
         all[0].source.clone(),
         all[0].declaration_span,
         ClockConfiguration::EventPosition {
@@ -1179,7 +1179,7 @@ fn defective_clock_selections_are_request_refusals() {
     );
     // A timestamp unit other than the one the trace asserts.
     let mut wrong_unit = all.clone();
-    wrong_unit[0] = TemporalClockSelection::new(
+    wrong_unit[0] = fsl_package::temporal_clock_selection(
         all[0].source.clone(),
         all[0].declaration_span,
         ClockConfiguration::TimestampedEvent {

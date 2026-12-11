@@ -1204,10 +1204,10 @@ pub(super) fn graph_failure_at_claim(
         | ExactProbabilityGraphError::ClaimNotBound
         // A claim identity carries no declared domains, so it never repeats one.
         | ExactProbabilityGraphError::ClaimIdentity(
-            fsl_package::ObligationIdentityError::DuplicateDomainKey,
+            fsl_package_base::ObligationIdentityError::DuplicateDomainKey,
         ) => broken(),
         ExactProbabilityGraphError::ClaimIdentity(
-            fsl_package::ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal },
+            fsl_package_base::ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal },
         ) => {
             let mut detail = serde_json::Map::new();
             detail.insert(
@@ -1961,7 +1961,7 @@ pub(super) fn on_each_window_document(
     system: &ModelSystem<'_>,
     timed: TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
-    item: &fsl_package::ObligationIdentity,
+    item: &fsl_package_base::ObligationIdentity,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -2248,7 +2248,7 @@ struct RefuteWindowSubsystem<'a, 'model> {
     system: &'a ModelSystem<'model>,
     checker: &'a ProbabilityCheckSubject<'model>,
     claim: fsl_replay::ClaimRef<'a>,
-    identity: &'a fsl_package::ObligationIdentity,
+    identity: &'a fsl_package_base::ObligationIdentity,
     product: &'a ProbProduct,
     start: crate::exact_probabilistic::ProbStateId,
     bound: &'a Bound,
@@ -4736,7 +4736,7 @@ fn optional_monitor(
 /// What the claim's subject is checked and written over: the admitted model
 /// system, the independent checker, and the claim's bindings.
 struct ClaimSystem<'a> {
-    item: fsl_package::ObligationIdentity,
+    item: fsl_package_base::ObligationIdentity,
     system: ModelSystem<'a>,
     checker: ProbabilityCheckSubject<'a>,
     bindings: Vec<fsl_replay::ClaimBinding>,
@@ -5908,7 +5908,7 @@ struct IntervalSubject<'a> {
     checker: &'a ProbabilityCheckSubject<'a>,
     claims: &'a [filament_checked::model::probabilistic::CheckedProbabilisticClaim],
     claim: fsl_replay::ClaimRef<'a>,
-    item: &'a fsl_package::ObligationIdentity,
+    item: &'a fsl_package_base::ObligationIdentity,
     product: &'a ProbProduct,
     reference: Option<&'a ObjectReference>,
     monitor: Option<&'a fsl_eval::automaton::QualifiedBoundedMonitor>,

@@ -79,7 +79,7 @@ protocol Flow using p over (input: M::Widget) on origin {{
                     .collect(),
             },
             corpus: Corpus::None,
-            native_join: fsl_package::NativeJoinLimits::new(1 << 40, 1 << 28),
+            native_join: fsl_package_base::NativeJoinLimits::new(1 << 40, 1 << 28),
         };
         Self { directory, request }
     }

@@ -6,10 +6,10 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeSet;
 
+use filament_checked::model::protocol::{CheckedProtocol, EdgeKind as InEdge, Port as InPort};
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
 };
-use filament_checked::model::protocol::{CheckedProtocol, EdgeKind as InEdge, Port as InPort};
 
 use super::protocol_requirements::fixture_w::{
     document, tc134_clock, tc134_selections, tc134_source, TIMED_PROFILES_W, W,
@@ -163,7 +163,7 @@ fn fixture_over(text: &str) -> Fixture {
         .insert_domain_package_document(package_identity(&document()[..]), &document()[..])
         .expect("a fresh evidence key");
     let admitted = match filament_contract_model::read_checked_package(
-        emission.package.bytes(),
+        emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
@@ -176,12 +176,12 @@ fn fixture_over(text: &str) -> Fixture {
     else {
         panic!("FSL's I2 reader admits the package");
     };
-    let identity_rows = emission
-        .identity_rows(
-            &fsl_read,
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
-        )
-        .expect("final identity rows");
+    let identity_rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &fsl_read,
+        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+    )
+    .expect("final identity rows");
     Fixture {
         wire: wire(&emission),
         admitted,
@@ -370,7 +370,8 @@ fn package_protocol_forms_declaration_ordinals_include_templates_branches_and_ca
             .control(control.id)
             .expect("the admitted ordinal names its source control");
         assert_eq!(
-            control.path, source.path(),
+            control.path,
+            source.path(),
             "static paths include every branch and case label"
         );
     }
@@ -2047,8 +2048,14 @@ fn a_channels_ends_and_message_type_are_the_nodes_it_references() {
         let channel = by_name(package, &held.name());
         let ends = channel_endpoints(channel).unwrap();
         assert_eq!(channel_connection(channel).unwrap(), None);
-        assert_eq!(name(package, ends.sender).last(), Some(&held.from().to_owned()));
-        assert_eq!(name(package, ends.receiver).last(), Some(&held.to().to_owned()));
+        assert_eq!(
+            name(package, ends.sender).last(),
+            Some(&held.from().to_owned())
+        );
+        assert_eq!(
+            name(package, ends.receiver).last(),
+            Some(&held.to().to_owned())
+        );
         assert_eq!(&*node(package, ends.sender).semantic_form, "role");
         assert_eq!(&*node(package, ends.receiver).semantic_form, "role");
         let referenced = |member: &str| match channel_argument(channel, member) {

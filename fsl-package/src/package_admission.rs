@@ -18,7 +18,7 @@ use fsl_semantics::value::{DefinitionRole, ModelRole, TemporalRole};
 use ix_trace_rs::implements;
 
 use crate::read::{ImportViewRefusal, V2ReadRefusal};
-use crate::V2ReadLimits;
+use fsl_package_base::V2ReadLimits;
 
 /// A package the strict reader refused.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -614,9 +614,13 @@ impl PackageAdmissionRefusal {
             return None;
         };
         let reader = |refusal: &V2ReadRefusal| match refusal {
-            V2ReadRefusal::Envelope { refusal, .. } => Some(of_reader_refusal(refusal)),
-            V2ReadRefusal::HostAllocationFailed(failure) => Some(host_allocation_failed(*failure)),
-            V2ReadRefusal::Fault(_) => None,
+            fsl_package_base::V2ReadRefusal::Envelope { refusal, .. } => {
+                Some(of_reader_refusal(refusal))
+            }
+            fsl_package_base::V2ReadRefusal::HostAllocationFailed(failure) => {
+                Some(host_allocation_failed(*failure))
+            }
+            fsl_package_base::V2ReadRefusal::Fault(_) => None,
             other => Some(Self {
                 limit: None,
                 code: other.code(),

@@ -173,7 +173,7 @@ fn compile(clauses: &str) -> Compiled {
 fn compile_with(clauses: &str, protocol: bool) -> Compiled {
     let (package, _) = check(clauses, protocol);
     let emission = emit_checked(&package).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {

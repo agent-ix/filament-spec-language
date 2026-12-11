@@ -48,7 +48,7 @@ pub fn read_plugin_hybrid_counterexample_over(
     entry: &Value,
     graph: &fsl_semantics::CheckedGraph,
     claim: &fsl_semantics::check::CheckedHybridClaim,
-    wire: &fsl_package::wire_id::WireGraph,
+    wire: &fsl_package_base::wire_id::WireGraph,
 ) -> Result<crate::hybrid_replay::HybridCounterexample, PluginResultRefusal> {
     let model = graph
         .hybrid_models()

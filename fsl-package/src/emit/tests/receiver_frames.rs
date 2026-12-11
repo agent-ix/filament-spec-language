@@ -83,7 +83,7 @@ fn emit_document(document: Value, operations: &[&str]) -> Emitted {
         )
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
@@ -118,7 +118,7 @@ fn emit_without_operation_posts(operations: &[&str], overrides: &[(&str, Value)]
         )
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
@@ -676,7 +676,7 @@ fn same_operation_name_keeps_its_document_and_declaring_identity() {
         .insert_domain_package_document(package_identity(&second_bytes), second_bytes.as_slice())
         .unwrap();
     let read = read_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -1052,7 +1052,7 @@ fn both_scopes_of_one_field_refuse_conflicting_binding_in_either_order() {
 fn a_deletes_self_frame_grants_the_receiver_only_and_differs_from_deletes_type() {
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
-    use fsl_semantics::model::domain_package::{DomainPackageRecord};
+    use fsl_semantics::model::domain_package::DomainPackageRecord;
     use fsl_semantics::model::index::ModelIndex;
     use fsl_semantics::model::intake::{admit, read_domain_package};
     use fsl_semantics::model::normalize::ModelRefusalCause;

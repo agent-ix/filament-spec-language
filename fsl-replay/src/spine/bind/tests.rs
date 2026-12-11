@@ -102,7 +102,7 @@ fn admit(unit: &Unit) -> Box<CheckedPackageV2> {
         &unit.checked,
         &unit.emitted,
         SpineLimits::default().imports,
-        fsl_package::EmitLimits::fixture(),
+        fsl_package_base::EmitLimits::fixture(),
     )
     .expect("the admission evidence assembles");
     match read_checked_package(

@@ -97,12 +97,12 @@ fn the_bare_route_returns_the_source_value_and_charge_log_for_every_unobserved_s
     let read = read_checked_package(&package);
     let v2 = read.admitted();
     let rows = bare_rows(&package, v2);
-    let equality = fsl_package::emit(
-        &package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-    )
-    .expect("emits")
-    .equality_witness(
+    let equality = fsl_package::equality_witness(
+        &(fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("emits")),
         v2,
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
@@ -376,12 +376,12 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
     let read = read_checked_package_with_model_document(&package, &model_bytes);
     let v2 = read.admitted();
     let rows = bare_rows(&package, v2);
-    let equality = fsl_package::emit(
-        &package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-    )
-    .expect("emits")
-    .equality_witness(
+    let equality = fsl_package::equality_witness(
+        &(fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("emits")),
         v2,
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
@@ -584,12 +584,12 @@ fn original_model_field_keys_define_one_value_across_both_environments() {
     let read = read_checked_package_with_model_document(&package, &document);
     let v2 = read.admitted();
     let rows = bare_rows(&package, v2);
-    let equality = fsl_package::emit(
-        &package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-    )
-    .expect("emits")
-    .equality_witness(
+    let equality = fsl_package::equality_witness(
+        &(fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("emits")),
         v2,
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
@@ -718,12 +718,12 @@ fn every_witness_refusal_of_the_call_is_at_the_package_locus() {
     let read = read_checked_package(&package);
     let v2 = read.admitted();
     let rows = bare_rows(&package, v2);
-    let equality = fsl_package::emit(
-        &package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-    )
-    .expect("emits")
-    .equality_witness(
+    let equality = fsl_package::equality_witness(
+        &(fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("emits")),
         v2,
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
@@ -782,12 +782,12 @@ fn every_witness_refusal_of_the_call_is_at_the_package_locus() {
     let (other, _) = fixture_named(SOURCE, &serde_json::to_vec(&document()).unwrap(), "other");
     let other_read = read_named(&other, "other");
     let other_rows = bare_rows(&other, other_read.admitted());
-    let other_equality = fsl_package::emit(
-        &other,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-    )
-    .expect("emits")
-    .equality_witness(
+    let other_equality = fsl_package::equality_witness(
+        &(fsl_package::emit(
+            &other,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("emits")),
         other_read.admitted(),
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
@@ -897,12 +897,12 @@ fn the_call_reports_identity_then_equality_then_node_refusals() {
     let read = read_checked_package(&package);
     let v2 = read.admitted();
     let rows = bare_rows(&package, v2);
-    let equality = fsl_package::emit(
-        &package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-    )
-    .expect("emits")
-    .equality_witness(
+    let equality = fsl_package::equality_witness(
+        &(fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("emits")),
         v2,
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
@@ -1006,12 +1006,12 @@ fn a_repeat_guard_takes_the_decision_origin_of_the_source_route() {
     let read = read_checked_package(&package);
     let v2 = read.admitted();
     let rows = bare_rows(&package, v2);
-    let equality = fsl_package::emit(
-        &package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-    )
-    .expect("emits")
-    .equality_witness(
+    let equality = fsl_package::equality_witness(
+        &(fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("emits")),
         v2,
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
@@ -1167,12 +1167,12 @@ fn replacing_a_checked_source_changes_its_result_but_not_the_bytes_slot() {
     let read = read_checked_package(&original);
     let v2 = read.admitted();
     let rows = bare_rows(&original, v2);
-    let equality = fsl_package::emit(
-        &original,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-    )
-    .expect("emits")
-    .equality_witness(
+    let equality = fsl_package::equality_witness(
+        &(fsl_package::emit(
+            &original,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("emits")),
         v2,
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
@@ -1226,12 +1226,12 @@ fn a_called_equality_body_requires_its_witness_at_the_actual_evaluation_entry() 
     let read = read_checked_package(&package);
     let v2 = read.admitted();
     let rows = bare_rows(&package, v2);
-    let equality = fsl_package::emit(
-        &package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-    )
-    .expect("emits")
-    .equality_witness(
+    let equality = fsl_package::equality_witness(
+        &(fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("emits")),
         v2,
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
@@ -1304,12 +1304,12 @@ fn a_bare_call_leaves_the_callers_charge_capture_as_it_found_it() {
     let read = read_checked_package(&package);
     let v2 = read.admitted();
     let rows = bare_rows(&package, v2);
-    let equality = fsl_package::emit(
-        &package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-    )
-    .expect("emits")
-    .equality_witness(
+    let equality = fsl_package::equality_witness(
+        &(fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("emits")),
         v2,
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
@@ -1347,12 +1347,12 @@ fn a_bare_supply_is_examined_in_binder_level_order() {
     let read = read_checked_package(&package);
     let v2 = read.admitted();
     let rows = bare_rows(&package, v2);
-    let equality = fsl_package::emit(
-        &package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-    )
-    .expect("emits")
-    .equality_witness(
+    let equality = fsl_package::equality_witness(
+        &(fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("emits")),
         v2,
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
@@ -1428,12 +1428,12 @@ fn three_bare_calls_over_one_meter_sum_and_maximise_as_the_source_route_does() {
     let read = read_checked_package(&package);
     let v2 = read.admitted();
     let rows = bare_rows(&package, v2);
-    let equality = fsl_package::emit(
-        &package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-    )
-    .expect("emits")
-    .equality_witness(
+    let equality = fsl_package::equality_witness(
+        &(fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("emits")),
         v2,
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
@@ -1525,12 +1525,12 @@ fn nothing_before_the_run_charges_and_a_refusal_leaves_the_meter_unchanged() {
     let read = read_checked_package(&package);
     let v2 = read.admitted();
     let rows = bare_rows(&package, v2);
-    let equality = fsl_package::emit(
-        &package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-    )
-    .expect("emits")
-    .equality_witness(
+    let equality = fsl_package::equality_witness(
+        &(fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("emits")),
         v2,
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
@@ -1610,12 +1610,12 @@ impl<'p> EpRoutes<'p> {
         let read = read_checked_package_with_model_document(package, &domain);
         let v2 = read.admitted();
         let rows = bare_rows(package, v2);
-        let equality = fsl_package::emit(
-            package,
-            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-        )
-        .expect("emits")
-        .equality_witness(
+        let equality = fsl_package::equality_witness(
+            &(fsl_package::emit(
+                package,
+                &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+            )
+            .expect("emits")),
             v2,
             &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )

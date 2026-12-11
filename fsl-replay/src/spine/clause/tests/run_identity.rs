@@ -13,7 +13,7 @@ use serde_json::{json, Value as Json};
 fn run(request: ClauseRunRequest) -> (ClauseRunReport, Option<Json>) {
     let mut wire = None;
     let report = {
-        let mut retain = |emission: &fsl_package::Emission| {
+        let mut retain = |emission: &fsl_package_base::Emission| {
             wire = Some(serde_json::from_slice(emission.package().bytes()).expect("wire"));
         };
         let mut binding = None;

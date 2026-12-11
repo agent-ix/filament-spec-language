@@ -957,7 +957,7 @@ fn families(package: &CheckedPackage) -> BTreeMap<CheckedNodeKind, Vec<CheckedNo
 /// fixture's domain package documents as
 /// evidence.
 fn read(emitted: &Emitted) -> Result<V2Read, StageFailure<V2ReadRefusal>> {
-    read_bytes(emitted, emitted.emission.package.bytes())
+    read_bytes(emitted, emitted.emission.package().bytes())
 }
 
 /// [`read`] over `bytes` in place of the emitted package bytes.
@@ -994,7 +994,7 @@ fn config_version_with_a_hyphenated_population_emits_and_is_admitted() {
     );
     let package = modelled_with_documents(&unit, &documents, Vec::new());
     let emitted = Emitted::placed_owned(package, documents);
-    assert!(emitted.emission.omitted.is_empty());
+    assert!(emitted.emission.omitted().is_empty());
     let read = read(&emitted).expect("the strict reader admits the genuine source emission");
     let graph = read.admitted.resolved_graph();
     let mut roots = graph.nodes.iter().filter(|node| {
@@ -1081,10 +1081,7 @@ fn a_terminal_object_type_target_has_the_same_native_refusal_on_both_routes() {
             .as_ref()
             .is_some_and(|path| path.as_str() == pointer)
     }));
-    let identity = emitted.emission.package.identity().clone();
-    emitted.emission.package =
-        EmittedPackage::new(&identity.name, &identity.lock, |_| Ok::<_, ()>(bytes))
-            .expect("package");
+    emitted.emission = emitted.emission.with_package_bytes(bytes);
     let documents = fsl_model_intake::package_input(emitted.documents.iter().map(Vec::as_slice))
         .expect("the emitted package documents admit");
     let source = crate::read_evaluation_emission(
@@ -1186,7 +1183,7 @@ fn check_fixture(fixture: Fixture, rows: &[Row], outcomes: &[Outcome], failures:
             Ok(_) => {}
             Err(failure) => failures.push(format!("{fixture:?}: not admitted: {failure:?}")),
         }
-        for omission in &outcome.emitted.emission.omitted {
+        for omission in outcome.emitted.emission.omitted() {
             failures.push(format!("{fixture:?}: unexpected omission {omission:?}"));
         }
     }
@@ -2311,7 +2308,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         .insert_domain_package_document(package_identity(&documents[0]), documents[0].clone())
         .expect("dependency domain evidence");
     let dependency_read = crate::read::read_checked_package_v2(
-        dependency_emission.package.bytes(),
+        dependency_emission.package().bytes(),
         library.clone(),
         crate::V2ReadLimits::fixture(),
         &dependency_evidence,
@@ -2329,7 +2326,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         .insert_dependency_package(library.as_str(), dependency_read.clone())
         .expect("dependency package evidence");
     crate::read::read_checked_package_v2(
-        root_emission.package.bytes(),
+        root_emission.package().bytes(),
         fsl_semantics::library::LibraryName::new("test/root").unwrap(),
         crate::V2ReadLimits::fixture(),
         &root_evidence,
@@ -3716,7 +3713,7 @@ fn assert_field_row_reads_back(field: &str) {
         "reference"
     );
     assert!(
-        emitted.emission.omitted.is_empty(),
+        emitted.emission.omitted().is_empty(),
         "{field}: no omitted refinement"
     );
     let admitted = read(&emitted);
@@ -3799,7 +3796,7 @@ fn a_seq_row_with_a_foreign_identity_or_range_body_is_refused() {
          if size(seq(i in 0 .. 1: i)) = 2 then self.versionNumber else self.versionNumber; }";
     let (emitted, _) = emit_rows(rows, &[]);
     assert!(read(&emitted).is_ok(), "the unmutated package reads");
-    let original: Value = serde_json::from_slice(emitted.emission.package.bytes()).unwrap();
+    let original: Value = serde_json::from_slice(emitted.emission.package().bytes()).unwrap();
     let refused = |edit: &dyn Fn(&mut Value)| {
         let mut wire = original.clone();
         edit(&mut wire);
@@ -4382,7 +4379,7 @@ fn recursive_fixture_canonical_bytes_are_stable() {
     for (fixture, expected) in fixtures {
         let emitted = fixture.emit();
         assert_eq!(emitted.len(), 1, "{fixture:?} emits one package");
-        let actual = emitted[0].emission.package.bytes();
+        let actual = emitted[0].emission.package().bytes();
         let first_difference = actual
             .iter()
             .zip(expected)

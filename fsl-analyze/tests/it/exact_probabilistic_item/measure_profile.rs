@@ -1028,9 +1028,8 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
     )
     .expect("the package emits");
-    let graph =
-        fsl_package::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
-            .expect("the emitted package has a graph");
+    let graph = fsl_package::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
+        .expect("the emitted package has a graph");
     let mut resolved = graph
         .structural_value(&carrier["document"])
         .expect("the held ids resolve");
@@ -2869,9 +2868,10 @@ fn a_zero_reward_fraction_replays_the_undefined_fraction_value() {
             post,
             &[(
                 match &world.claim("Q").form() {
-                    filament_checked::model::probabilistic::ProbForm::MeanOfFraction { fraction, .. } => {
-                        fraction.predicate()
-                    }
+                    filament_checked::model::probabilistic::ProbForm::MeanOfFraction {
+                        fraction,
+                        ..
+                    } => fraction.predicate(),
                     _ => unreachable!(),
                 },
                 undefined.path.binding.as_ref(),
@@ -2943,9 +2943,10 @@ fn zero_weight_fraction_replays_its_tentative_value_before_an_outside_window_pre
                 post,
                 &[(
                     match &world.claim("Q").form() {
-                        filament_checked::model::probabilistic::ProbForm::MeanOfFraction { fraction, .. } => {
-                            fraction.predicate()
-                        }
+                        filament_checked::model::probabilistic::ProbForm::MeanOfFraction {
+                            fraction,
+                            ..
+                        } => fraction.predicate(),
                         _ => unreachable!(),
                     },
                     undefined.path.binding.as_ref(),

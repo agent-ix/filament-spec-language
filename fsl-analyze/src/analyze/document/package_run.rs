@@ -2702,7 +2702,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 )))
             }
             ClauseItemRefusal::Build(refusal) => PackageRunError::ClauseBuild {
-                node: fsl_package::wire_id::structural_id(claim.node()),
+                node: fsl_package_base::wire_id::structural_id(claim.node()),
                 refusal,
             },
             ClauseItemRefusal::Pending { fact, node } => {
@@ -4972,7 +4972,7 @@ impl<'r> super::composition_item::CompositionFront for PackageCompositions<'r> {
     fn component_graph(
         &self,
         identity: &str,
-    ) -> Result<fsl_package::wire_id::WireGraph, super::composition_item::Unavailable> {
+    ) -> Result<fsl_package_base::wire_id::WireGraph, super::composition_item::Unavailable> {
         let artifact = self
             .dependencies
             .iter()

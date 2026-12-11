@@ -8,8 +8,8 @@
 //! and the package formats for debug and drops on the same stack.
 
 use super::*;
-use filament_semantic_value::checking::CheckMode;
 use filament_checked::CheckedBody;
+use filament_semantic_value::checking::CheckMode;
 use std::fmt::{self, Write};
 
 mod explicit_limit;
@@ -210,7 +210,7 @@ impl<'de> Visitor<'de> for NodeBodyVisitor<'_> {
 }
 
 fn assert_emitted_bodies(emission: &crate::emit::Emission, label: &str) {
-    let mut deserializer = serde_json::Deserializer::from_slice(emission.package.bytes());
+    let mut deserializer = serde_json::Deserializer::from_slice(emission.package().bytes());
     PackageBodies { label }
         .deserialize(&mut deserializer)
         .expect("the emitted package has semantic graph node bodies");
@@ -261,7 +261,7 @@ struct FrameShape {
 /// terminal frame of a package, each record carrying at most one member in its
 /// `path_condition` and never an expanded guard list.
 fn frame_shape(emission: &crate::emit::Emission) -> (usize, usize, usize) {
-    let shape: FrameShape = serde_json::from_slice(emission.package.bytes())
+    let shape: FrameShape = serde_json::from_slice(emission.package().bytes())
         .expect("the emitted package has its semantic graph and frames");
     let records = shape.semantic_graph.nodes.iter().filter_map(|node| node.0);
     let (mut all, mut guarded) = (0, 0);
@@ -511,7 +511,7 @@ fn a_2000_term_sum_reads_back_verifies_clones_compares_and_drops_on_a_small_stac
             let package = CheckedPackage::link(graph);
             let emission =
                 emit_checked(&package).unwrap_or_else(|refusal| panic!("emits: {refusal:?}"));
-            let bytes = emission.package.bytes();
+            let bytes = emission.package().bytes();
             let limits = crate::V2ReadLimits {
                 artifact_bytes: bytes.len(),
                 nodes: u64::MAX,
@@ -612,7 +612,7 @@ fn distinct_guards_shape(levels: usize) -> (usize, usize, usize, usize) {
             )
             .unwrap_or_else(|refusal| panic!("x{levels} emits: {refusal:?}"));
             let (frames, guarded, records) = frame_shape(&emission);
-            (frames, guarded, records, emission.package.bytes().len())
+            (frames, guarded, records, emission.package().bytes().len())
         })
         .expect("the thread spawns")
         .join()

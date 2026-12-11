@@ -90,7 +90,7 @@ fn twin_clauses_each_read_their_own_source_facts() {
     }
 
     for (selected, missing) in [(first_facts, "C1"), (second_facts, "C0")] {
-        let selection = fsl_package::TemporalClockSelection::new(
+        let selection = fsl_package::temporal_clock_selection(
             graph.source().clone(),
             selected.span(),
             fsl_package::ClockConfiguration::EventPosition {

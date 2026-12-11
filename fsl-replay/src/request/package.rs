@@ -213,9 +213,9 @@ impl ReplayPackage {
     pub(crate) fn dependency_clock_pointer(
         &self,
         clock_name: &str,
-        cause: fsl_package::ClockSelectionCause,
+        cause: fsl_package_base::ClockSelectionCause,
     ) -> Option<String> {
-        use fsl_package::ClockSelectionCause;
+        use fsl_package_base::ClockSelectionCause;
         const ROOT: &str = "/package/lock/dependency_clock_selections";
         if cause == ClockSelectionCause::MissingClockSelection {
             return Some(ROOT.to_owned());

@@ -47,7 +47,7 @@ pub struct ObligationIdentity(Box<ObligationParts>);
 
 /// Stable category for a rejected serialized obligation identity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ObligationIdentityCodecErrorCode {
+pub(crate) enum ObligationIdentityCodecErrorCode {
     /// A nested node exceeded the supported depth.
     NestingLimit,
     /// A node key failed its owning constructor's shape validation.
@@ -58,7 +58,7 @@ pub enum ObligationIdentityCodecErrorCode {
 #[derive(Debug)]
 pub struct ObligationIdentityCodecError {
     /// Stable failure category.
-    pub code: ObligationIdentityCodecErrorCode,
+    pub(crate) code: ObligationIdentityCodecErrorCode,
     /// Diagnostic detail.
     detail: String,
     source: Option<filament_exact::InvalidNodeKey>,

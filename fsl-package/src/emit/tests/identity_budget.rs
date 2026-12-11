@@ -40,9 +40,9 @@ fn adapter_error(error: IdentityFileRefusal) -> NativeRowError {
 fn authentic_identity_rows_pay_producer_join_and_output_once_and_preserve_native_values() {
     let (emission, package) = fixture();
     let mut phases = ample();
-    let (declarations, fields) = emission
-        .identity_input_rows(&mut phases)
-        .expect("producer inputs");
+    let (declarations, fields) =
+        crate::emit::identity_rows::identity_input_rows(&emission, &mut phases)
+            .expect("producer inputs");
     let producer = phases.consumed();
     assert!(producer.work > 0 && producer.storage > 0);
     let joined =
@@ -52,15 +52,14 @@ fn authentic_identity_rows_pay_producer_join_and_output_once_and_preserve_native
     assert_eq!(phases.consumed().work, producer.work + native.work);
     assert_eq!(phases.consumed().storage, producer.storage + native.storage);
     let before_output = phases.consumed();
-    let expected = emission
-        .identity_output_rows(&package, &joined, &mut phases)
-        .expect("post-join owned output");
+    let expected =
+        crate::emit::identity_rows::identity_output_rows(&emission, &package, &joined, &mut phases)
+            .expect("post-join owned output");
     assert!(phases.consumed().work > before_output.work);
     assert!(phases.consumed().storage > before_output.storage);
     let need = phases.consumed();
     let mut exact = NativeJoinBudget::new(need.work, need.storage);
-    let actual = emission
-        .identity_rows(&package, &mut exact)
+    let actual = crate::emit::identity_rows::identity_rows(&emission, &package, &mut exact)
         .expect("exact complete budget");
     assert_eq!(actual, expected);
     assert_eq!(exact.consumed(), need);
@@ -147,8 +146,7 @@ fn authentic_identity_rows_pay_producer_join_and_output_once_and_preserve_native
 fn identity_one_short_and_zero_denials_are_compact_and_keep_the_first_unpaid_charge() {
     let (emission, package) = fixture();
     let mut measure = ample();
-    emission
-        .identity_rows(&package, &mut measure)
+    crate::emit::identity_rows::identity_rows(&emission, &package, &mut measure)
         .expect("measure genuine identity output");
     let need = measure.consumed();
     for (work, storage, kind) in [
@@ -157,8 +155,7 @@ fn identity_one_short_and_zero_denials_are_compact_and_keep_the_first_unpaid_cha
     ] {
         let mut budget = NativeJoinBudget::new(work, storage);
         let error = adapter_error(
-            emission
-                .identity_rows(&package, &mut budget)
+            crate::emit::identity_rows::identity_rows(&emission, &package, &mut budget)
                 .expect_err("one short returns no rows"),
         );
         assert_eq!(error.denied(), budget.first_unpaid());
@@ -174,8 +171,7 @@ fn identity_one_short_and_zero_denials_are_compact_and_keep_the_first_unpaid_cha
         );
         let prefix = budget.consumed();
         let next = adapter_error(
-            emission
-                .identity_rows(&package, &mut budget)
+            crate::emit::identity_rows::identity_rows(&emission, &package, &mut budget)
                 .expect_err("no reset after denial"),
         );
         assert_eq!(next, error);
@@ -185,7 +181,11 @@ fn identity_one_short_and_zero_denials_are_compact_and_keep_the_first_unpaid_cha
     let _ = allocation_counter::measure(|| {});
     let mut outcome = None;
     let allocations = allocation_counter::measure(|| {
-        outcome = Some(emission.identity_rows(&package, &mut budget))
+        outcome = Some(crate::emit::identity_rows::identity_rows(
+            &emission,
+            &package,
+            &mut budget,
+        ))
     });
     let error = adapter_error(
         outcome
@@ -206,22 +206,25 @@ fn two_identity_materializations_compose_without_restoring_allowance() {
     let mut measure = ample();
     let mut rows = None;
     let _ = allocation_counter::measure(|| {});
-    let observed =
-        allocation_counter::measure(|| rows = Some(emission.identity_rows(&package, &mut measure)));
+    let observed = allocation_counter::measure(|| {
+        rows = Some(crate::emit::identity_rows::identity_rows(
+            &emission,
+            &package,
+            &mut measure,
+        ))
+    });
     let expected = rows.expect("observed call").expect("success");
     assert!(observed.count_total > 0 && observed.bytes_total > 0);
     let need = measure.consumed();
     let mut exact_two = NativeJoinBudget::new(need.work * 2, need.storage * 2);
     assert_eq!(
-        emission
-            .identity_rows(&package, &mut exact_two)
+        crate::emit::identity_rows::identity_rows(&emission, &package, &mut exact_two)
             .expect("first"),
         expected
     );
     assert_eq!(exact_two.consumed(), need);
     assert_eq!(
-        emission
-            .identity_rows(&package, &mut exact_two)
+        crate::emit::identity_rows::identity_rows(&emission, &package, &mut exact_two)
             .expect("second"),
         expected
     );
@@ -229,14 +232,12 @@ fn two_identity_materializations_compose_without_restoring_allowance() {
     assert_eq!(exact_two.consumed().storage, need.storage * 2);
     let mut short_two = NativeJoinBudget::new(need.work * 2, need.storage * 2 - 1);
     assert_eq!(
-        emission
-            .identity_rows(&package, &mut short_two)
+        crate::emit::identity_rows::identity_rows(&emission, &package, &mut short_two)
             .expect("prefix"),
         expected
     );
     let error = adapter_error(
-        emission
-            .identity_rows(&package, &mut short_two)
+        crate::emit::identity_rows::identity_rows(&emission, &package, &mut short_two)
             .expect_err("second materialization keeps first consumption"),
     );
     assert_eq!(error.configured_bound(), Some(need.storage * 2 - 1));
@@ -247,9 +248,9 @@ fn two_identity_materializations_compose_without_restoring_allowance() {
 #[trace("TC-1331", "FR-531-AC-33")]
 fn denied_identity_output_copies_do_not_allocate_payloads_or_diagnostics() {
     let (emission, package) = fixture();
-    let (declarations, fields) = emission
-        .identity_input_rows(&mut ample())
-        .expect("real producer inputs");
+    let (declarations, fields) =
+        crate::emit::identity_rows::identity_input_rows(&emission, &mut ample())
+            .expect("real producer inputs");
     let joined =
         SelectedExactIdentities::from_stage_rows(&package, declarations, fields, &mut ample())
             .expect("actual native join");
@@ -257,7 +258,12 @@ fn denied_identity_output_copies_do_not_allocate_payloads_or_diagnostics() {
     let _ = allocation_counter::measure(|| {});
     let mut result = None;
     let observed = allocation_counter::measure(|| {
-        result = Some(emission.identity_output_rows(&package, &joined, &mut budget))
+        result = Some(crate::emit::identity_rows::identity_output_rows(
+            &emission,
+            &package,
+            &joined,
+            &mut budget,
+        ))
     });
     let denied = adapter_error(
         result
@@ -285,8 +291,7 @@ fn final_emission_input_selection_matches_the_existing_native_stage_filter() {
         &mut ample(),
     )
     .expect("existing selected membership");
-    let actual = emission
-        .identity_rows(&package, &mut ample())
+    let actual = crate::emit::identity_rows::identity_rows(&emission, &package, &mut ample())
         .expect("accounted selected membership");
     assert_eq!(
         actual.declarations(),
@@ -310,7 +315,11 @@ fn source_record_admitted_i128_endpoint_types_are_copied_exactly_with_precharged
     let mut budget = ample();
     let mut copied = None;
     let observed = allocation_counter::measure(|| {
-        copied = Some(emission.identity_rows(&package, &mut budget))
+        copied = Some(crate::emit::identity_rows::identity_rows(
+            &emission,
+            &package,
+            &mut budget,
+        ))
     });
     let copied = copied
         .expect("call executed")
@@ -327,8 +336,7 @@ fn source_record_admitted_i128_endpoint_types_are_copied_exactly_with_precharged
     let need = budget.consumed();
     let mut exact = NativeJoinBudget::new(need.work, need.storage);
     assert_eq!(
-        emission
-            .identity_rows(&package, &mut exact)
+        crate::emit::identity_rows::identity_rows(&emission, &package, &mut exact)
             .expect("exact bound"),
         copied
     );
@@ -472,11 +480,9 @@ function fromRush using v(e: M::RushOrderPlaced): Integer pure {{ occurredAt(e) 
         !expected_fields.is_empty(),
         "real selected model record fields survive carry"
     );
-    assert_eq!(
-        rooted.identity_row_selection.declarations,
-        expected_declarations
-    );
-    assert_eq!(rooted.identity_row_selection.fields, expected_fields);
+    let (declarations, fields) = fsl_package_base::internal::emission_identity_selection(&rooted);
+    assert_eq!(declarations, expected_declarations);
+    assert_eq!(fields, expected_fields);
     assert_ne!(
         base.package().bytes(),
         rooted.package().bytes(),
@@ -786,9 +792,9 @@ fn output_adapter_denials_use_the_original_row_channel_indices() {
         .position(|row| row.qualified_declaration.last().map(AsRef::as_ref) == Some("Shape"))
         .expect("retained Shape row");
     let mut native_budget = ample();
-    let (declarations, fields) = emission
-        .identity_input_rows(&mut native_budget)
-        .expect("authentic producer input copies");
+    let (declarations, fields) =
+        crate::emit::identity_rows::identity_input_rows(&emission, &mut native_budget)
+            .expect("authentic producer input copies");
     let joined = SelectedExactIdentities::from_stage_rows(
         &package,
         declarations,
@@ -797,9 +803,13 @@ fn output_adapter_denials_use_the_original_row_channel_indices() {
     )
     .expect("the native join precedes output materialization");
     let mut complete_budget = ample();
-    let complete = emission
-        .identity_output_rows(&package, &joined, &mut complete_budget)
-        .expect("complete owned output");
+    let complete = crate::emit::identity_rows::identity_output_rows(
+        &emission,
+        &package,
+        &joined,
+        &mut complete_budget,
+    )
+    .expect("complete owned output");
     assert_eq!(complete.source_records().len(), records.len());
     let need = complete_budget.consumed();
 
@@ -817,9 +827,13 @@ fn output_adapter_denials_use_the_original_row_channel_indices() {
             .find_map(|limit| {
                 let mut budget = NativeJoinBudget::new(limit, need.storage);
                 let refusal = adapter_error(
-                    emission
-                        .identity_output_rows(&package, &joined, &mut budget)
-                        .expect_err("the complete output needs more work"),
+                    crate::emit::identity_rows::identity_output_rows(
+                        &emission,
+                        &package,
+                        &joined,
+                        &mut budget,
+                    )
+                    .expect_err("the complete output needs more work"),
                 );
                 (refusal.locus() == Some(expected)).then_some((budget, refusal))
             })
@@ -835,8 +849,7 @@ fn output_adapter_denials_use_the_original_row_channel_indices() {
             "the genuine earlier output prefix was admitted"
         );
         let repeated = adapter_error(
-            emission
-                .identity_rows(&package, &mut budget)
+            crate::emit::identity_rows::identity_rows(&emission, &package, &mut budget)
                 .expect_err("a later complete adapter cannot resume over denial"),
         );
         assert_eq!(repeated, refusal);
@@ -851,9 +864,8 @@ fn sparse_producer_input_selection_keeps_its_retained_field_index() {
     use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 
     let (mut emission, _) = fixture();
-    let original_index = emission
-        .identity_row_selection
-        .fields
+    let (_, selected_fields) = fsl_package_base::internal::emission_identity_selection(&emission);
+    let original_index = selected_fields
         .iter()
         .copied()
         .find(|index| *index > 0)
@@ -861,12 +873,15 @@ fn sparse_producer_input_selection_keeps_its_retained_field_index() {
     let expected = emission.selected_exact_field_rows()[original_index].clone();
     // Exercise the producer-copy phase only. A subset is not claimed to be
     // a complete or authoritative native identity join.
-    emission.identity_row_selection.declarations.clear();
-    emission.identity_row_selection.fields = vec![original_index];
+    fsl_package_base::internal::set_emission_identity_selection(
+        &mut emission,
+        Vec::new(),
+        vec![original_index],
+    );
     let mut complete = ample();
-    let (declarations, fields) = emission
-        .identity_input_rows(&mut complete)
-        .expect("the original retained field copies");
+    let (declarations, fields) =
+        crate::emit::identity_rows::identity_input_rows(&emission, &mut complete)
+            .expect("the original retained field copies");
     assert!(declarations.is_empty());
     assert_eq!(fields, vec![expected]);
     let need = complete.consumed();
@@ -884,8 +899,7 @@ fn sparse_producer_input_selection_keeps_its_retained_field_index() {
             },
         );
         let refusal = adapter_error(
-            emission
-                .identity_input_rows(&mut budget)
+            crate::emit::identity_rows::identity_input_rows(&emission, &mut budget)
                 .expect_err("the selected retained field must be paid before copying"),
         );
         assert_eq!(refusal.denied().expect("first unpaid charge").kind, kind);
@@ -902,9 +916,7 @@ fn sparse_producer_input_selection_keeps_its_retained_field_index() {
 #[trace("TC-1331", "FR-531-AC-31", "FR-531-AC-33")]
 #[test]
 fn source_witness_supplier_retains_compact_denials_without_allocating() {
-    use crate::read::{
-        EvaluationWitnessSupplier, SourceWitnessSupplier, WitnessSupplyFailure,
-    };
+    use crate::read::{EvaluationWitnessSupplier, SourceWitnessSupplier, WitnessSupplyFailure};
     let (emission, package) = fixture();
     let supplier = SourceWitnessSupplier::new(&emission);
     let _ = allocation_counter::measure(|| {});

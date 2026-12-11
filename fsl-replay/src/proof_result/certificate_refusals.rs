@@ -125,7 +125,7 @@ pub enum ExactProbabilityGraphError {
     /// No unique checked claim has the requested complete obligation identity.
     ClaimNotBound,
     /// A checked claim's occurrence ordinal exceeds O-09's `u32` field.
-    ClaimIdentity(fsl_package::ObligationIdentityError),
+    ClaimIdentity(fsl_package_base::ObligationIdentityError),
     /// The bound claim is not an unbounded `eventually` reachability claim,
     /// the only form this bounded slice checks.
     UnsupportedClaimForm,

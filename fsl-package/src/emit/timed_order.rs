@@ -20,12 +20,12 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::base::OrderFault;
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeTag, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedTerm,
     LiteralKind, TimedModelForm,
 };
 use filament_exact::{Integer, Rational};
+use fsl_package_base::OrderFault;
 use fsl_semantics::check::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
 use ix_trace_rs::implements;
 

@@ -32,7 +32,7 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
         crate::read::SourceWitnessSupplier::new(&emission),
     )
     .expect("strict source read-back with the genuine dependencies");
-    let mut evidence = emission.evidence.clone();
+    let mut evidence = emission.evidence().clone();
     for (identity, document) in &models {
         evidence
             .insert_domain_package_document(identity.as_str(), document.to_json_bytes())
@@ -49,12 +49,9 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
         .expect("source map")
         .reverse();
     let bytes = serde_json::to_vec(&wire).expect("byte artifact");
-    let Read::Verified { admitted, .. } = crate::read::read_v2(
-        &bytes,
-        library(),
-        crate::V2ReadLimits::fixture(),
-        &evidence,
-    ) else {
+    let Read::Verified { admitted, .. } =
+        crate::read::read_v2(&bytes, library(), crate::V2ReadLimits::fixture(), &evidence)
+    else {
         panic!("the independently admitted byte artifact");
     };
     let bare = BarePackage::new(&admitted);
@@ -751,8 +748,7 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     )
     .expect("the actual fair clause is strictly admitted");
     let mut budget = NativeJoinBudget::new(1_000_000, 1_000_000);
-    let rows = emission
-        .identity_rows(read.admitted(), &mut budget)
+    let rows = crate::emit::identity_rows::identity_rows(&emission, read.admitted(), &mut budget)
         .expect("authentic identity rows");
     let bare = BarePackage::new(read.admitted())
         .with_supply(

@@ -830,7 +830,7 @@ mod settlement {
     use crate::result::{DisagreementCause, HybridTraceDisagreement};
     use filament_exact::LimitKind;
     use fsl_foundation::{BackendId, RequestIndex};
-    use fsl_package::wire_id::WireGraph;
+    use fsl_package_base::wire_id::WireGraph;
     use fsl_semantics::check::VariableIndex;
     use serde_json::{json, Value};
     use std::collections::BTreeSet;
@@ -1647,7 +1647,7 @@ mod settlement {
             crate::ReplayLimits::default(),
         ))
         .expect("the unit compiles");
-        let wire = fsl_package::wire_id::WireGraph::read_package_bytes(package.package().bytes())
+        let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes(package.package().bytes())
             .expect("the emitted graph");
         let defined = unit
             .claims
@@ -1986,7 +1986,7 @@ mod settlement {
     }
 
     /// The graph of the package emitted for `text`, which spells a `Locus`.
-    fn emitted_wire(text: &str) -> fsl_package::wire_id::WireGraph {
+    fn emitted_wire(text: &str) -> fsl_package_base::wire_id::WireGraph {
         let package = crate::compile_package(crate::CompileRequest::new(
             crate::CompileUnit {
                 source: SourceIdentity::new("test", "hybrid-locus"),
@@ -2000,7 +2000,7 @@ mod settlement {
             crate::ReplayLimits::default(),
         ))
         .expect("the unit compiles");
-        fsl_package::wire_id::WireGraph::read_package_bytes(package.package().bytes())
+        fsl_package_base::wire_id::WireGraph::read_package_bytes(package.package().bytes())
             .expect("the emitted graph")
     }
 

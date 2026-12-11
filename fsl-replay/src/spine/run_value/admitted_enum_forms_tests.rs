@@ -22,7 +22,7 @@ fn fixture(test: impl FnOnce(&fsl_package::CheckedPackage, &fsl_package::BareWor
     .expect("the actual source checks");
     let emission = fsl_package::emit(
         &compiled.package,
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(16_777_216))
+        &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::new(16_777_216))
             .through_original_operation(),
     )
     .unwrap();
@@ -40,7 +40,7 @@ fn fixture(test: impl FnOnce(&fsl_package::CheckedPackage, &fsl_package::BareWor
         other => panic!("strict admission of genuine bytes: {other:?}"),
     };
     let mut joins = NativeJoinBudget::new(10_000_000, 10_000_000);
-    let original = emission.identity_rows(&admitted, &mut joins).unwrap();
+    let original = fsl_package::identity_rows(&emission, &admitted, &mut joins).unwrap();
     let bytes = original.to_bytes(&admitted).unwrap();
     let read = ReadIdentityRows::read(&bytes, &admitted, &mut joins).unwrap();
     let bare = BarePackage::new(&admitted)

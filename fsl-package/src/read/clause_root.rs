@@ -132,15 +132,15 @@ pub(crate) fn emitted_identity(
     graph: &WireGraph,
     holder: usize,
     node: &CheckedSemanticNodeV2,
-) -> Result<Option<crate::EmissionIdentity>, InternalFault> {
+) -> Result<Option<fsl_package_base::EmissionIdentity>, InternalFault> {
     if !is_clause(node) {
         return Ok(None);
     }
     let over = over_target(node)
         .map(|target| graph.key_in_row(holder, target).map_err(|_| NODE_ID_FAULT))
         .transpose()?;
-    Ok(Some(crate::EmissionIdentity::new(
-        crate::EmissionIdentityKind::Temporal,
+    Ok(Some(fsl_package_base::internal::emission_identity(
+        fsl_package_base::EmissionIdentityKind::Temporal,
         over,
     )))
 }

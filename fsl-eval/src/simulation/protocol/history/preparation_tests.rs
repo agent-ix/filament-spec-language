@@ -87,20 +87,18 @@ fn with_bare_owners(
         fsl_package::EmitLimits::fixture(),
     )
     .expect("the actual checked source emits and strictly reads");
-    let identities = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("original strict native identity rows");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("original strict native equality witness");
+    let identities = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("original strict native identity rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("original strict native equality witness");
     let make_owner = || {
         BarePackage::new(read.admitted())
             .with_supply(

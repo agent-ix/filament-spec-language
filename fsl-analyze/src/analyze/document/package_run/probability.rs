@@ -172,7 +172,11 @@ pub(super) fn item<'a>(
             let Some(claim) = probabilistic
                 .claims()
                 .iter()
-                .zip(model.probabilistic_facts().map_or(&[][..], |facts| facts.claims()))
+                .zip(
+                    model
+                        .probabilistic_facts()
+                        .map_or(&[][..], |facts| facts.claims()),
+                )
                 .find(|(_, facts)| facts.occurrence() == Some(&occurrence))
                 .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
             else {

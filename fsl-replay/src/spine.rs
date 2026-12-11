@@ -91,7 +91,7 @@ pub use fsl_package::checked_views::{
     support_of as tl_support_of, Closure as TlClosure, Support as TlSupport, Target as TlTarget,
     Unmatched as TlUnmatched,
 };
-pub use fsl_package::TemporalClockSelection;
+pub use fsl_package_base::TemporalClockSelection;
 #[cfg(feature = "filament-extraction")]
 pub use native_fences::{
     check_native_fences, CheckLimits, NativeFenceDiagnostic, NativeFenceReport, NativeFenceRequest,

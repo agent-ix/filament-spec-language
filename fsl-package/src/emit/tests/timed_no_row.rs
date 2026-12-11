@@ -14,8 +14,8 @@ use filament_semantic_value::checking::CheckMode;
 
 use super::temporal_clause::{emit_selected, node_with, target};
 use super::*;
-use crate::read::{read_checked_package_v2, V2ReadRefusal};
 use crate::emit::{EmitRefusal, TemporalClockSelection};
+use crate::read::{read_checked_package_v2, V2ReadRefusal};
 
 const TIMED: &str = "filament.temporal.timed/v1";
 const SOURCE: &str = "time Config dense unit ms;\n";
@@ -118,7 +118,7 @@ pub(super) fn emitted(unit: &str) -> (Emission, Value) {
         .original_source_operation()
         .and_then(|mut operation| operation.emit(&crate::EmitRequest::new(ceiling())))
         .expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     (emission, wire)
 }
@@ -131,7 +131,7 @@ pub(super) fn emitted(unit: &str) -> (Emission, Value) {
 #[test]
 fn a_timed_clause_emits_without_a_temporal_binding_row() {
     let (emission, wire) = emitted(&unit(TIMED, SOURCE));
-    assert_eq!(emission.temporal_rows().bindings, []);
+    assert_eq!(emission.temporal_rows().bindings(), []);
     assert!(
         wire.get("temporal_bindings").is_none(),
         "no member: {}",
@@ -142,7 +142,7 @@ fn a_timed_clause_emits_without_a_temporal_binding_row() {
     };
     assert_eq!(name["name"], "Bound");
     assert_eq!(name["occurrence"], 0);
-    let [reference] = &emission.temporal_rows().clauses[..] else {
+    let [reference] = &emission.temporal_rows().clauses()[..] else {
         panic!("one clause reference");
     };
     assert_eq!(
@@ -195,7 +195,7 @@ fn a_timed_clause_over_a_model_joins_the_timed_model_root_and_time_source() {
     let subject = node_with(&wire, &node_with(&wire, over)["semantic_type"]);
     assert_eq!(subject["body"]["members"][0]["target"], *model, "{subject}");
     let read = read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence_for(&wire),
@@ -248,7 +248,7 @@ fn a_clock_selection_supplied_for_a_timed_clause_is_refused() {
             timestamp_unit: "test-rfc3339".into(),
         },
     ] {
-        let selection = TemporalClockSelection::new(source.clone(), span, clock);
+        let selection = crate::emit::temporal_clock_selection(source.clone(), span, clock);
         let refusal = emit_selected(&package, &[selection], crate::EmitLimits::fixture())
             .expect_err("a Timed clause takes no clock selection");
         match &refusal {
@@ -300,7 +300,7 @@ fn the_reader_refuses_a_supplied_row_for_a_timed_clause_at_the_row() {
         Some("/temporal_bindings/0")
     );
     assert!(read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence_for(&wire),
@@ -325,7 +325,7 @@ fn a_required_temporal_binding_channel_cannot_be_omitted() {
     let [temporal] = graph.temporal_clauses() else {
         panic!("one temporal clause");
     };
-    let selection = TemporalClockSelection::new(
+    let selection = crate::emit::temporal_clock_selection(
         graph.source().clone(),
         crate::emit::tests::temporal_span(&graph, temporal),
         ClockConfiguration::EventPosition {

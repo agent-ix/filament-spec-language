@@ -138,7 +138,7 @@ fn selections(
         .iter()
         .zip(checked.temporal_clause_facts())
         .filter_map(|(temporal, facts)| {
-            Some(TemporalClockSelection::new(
+            Some(fsl_package::temporal_clock_selection(
                 checked.source().clone(),
                 facts.span(),
                 clocks(temporal.clause().name())?,
@@ -209,7 +209,7 @@ fn temporal_step_intervals_emit_their_exact_operator_and_bounds() {
             .iter()
             .zip(checked.temporal_clause_facts())
             .map(|(clause, facts)| {
-                TemporalClockSelection::new(
+                fsl_package::temporal_clock_selection(
                     checked.source().clone(),
                     facts.span(),
                     if profile == EVENT {
@@ -302,7 +302,7 @@ fn required_clock_selection_refusals_are_typed_and_located() {
     let temporal = &surplus_graph.temporal_clauses()[0];
     let selection = TemporalClockSelection {
         declaration_span: fsl_foundation::Span { start: 0, end: 1 },
-        ..TemporalClockSelection::new(
+        ..fsl_package::temporal_clock_selection(
             surplus_graph.source().clone(),
             surplus_graph.temporal_clause_facts()[0].span(),
             event_clock(temporal.clause().name()),
@@ -327,7 +327,7 @@ fn required_clock_selection_refusals_are_typed_and_located() {
 
     let wrong_graph = graph(&source);
     let temporal = &wrong_graph.temporal_clauses()[0];
-    let selection = TemporalClockSelection::new(
+    let selection = fsl_package::temporal_clock_selection(
         wrong_graph.source().clone(),
         wrong_graph.temporal_clause_facts()[0].span(),
         timestamp_clock(temporal.clause().name()),
@@ -410,7 +410,7 @@ temporal Window using t over (e: M::Tick) clock "events" on origin {
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .expect("S3 selects the model-owned timestamp unit");
-    let selection = TemporalClockSelection::new(graph.source().clone(), span, clock);
+    let selection = fsl_package::temporal_clock_selection(graph.source().clone(), span, clock);
     let package = CheckedPackage::link(graph);
     let emission = fsl_package::emit(
         &package,
@@ -626,7 +626,7 @@ fn a_later_dependency_emission_replaces_the_remembered_one() {
     let limits = EmitLimits::new(1 << 32);
     let emit_under = |authority: &str| {
         let selection =
-            TemporalClockSelection::new(source_ref.clone(), span, event_clock(authority));
+            fsl_package::temporal_clock_selection(source_ref.clone(), span, event_clock(authority));
         fsl_package::emit(
             &package,
             &fsl_package::EmitRequest::new(limits)
@@ -684,7 +684,7 @@ fn an_importer_keeps_the_library_emission_it_linked() {
     let limits = EmitLimits::new(1 << 32);
     let emit_library_under = |authority: &str| {
         let selection =
-            TemporalClockSelection::new(source_ref.clone(), span, event_clock(authority));
+            fsl_package::temporal_clock_selection(source_ref.clone(), span, event_clock(authority));
         fsl_package::emit(
             &library,
             &fsl_package::EmitRequest::new(limits)

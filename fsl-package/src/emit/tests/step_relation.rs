@@ -103,7 +103,7 @@ fn a_step_relation_emits_and_reads_back_its_execution_body() {
         filament_checked::model::capability::Capability::TemporalSatisfaction
     );
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let relation = nodes(&wire)
         .iter()
@@ -260,7 +260,7 @@ fn a_step_relation_emits_and_reads_back_its_execution_body() {
         .insert_domain_package_document(package_identity(document()), document().to_vec())
         .expect("the fixture evidence is unique");
     let admitted = crate::read::read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -402,7 +402,7 @@ fn one_step_relation_claim_occurrence_is_admitted_by_ir() {
         .insert_domain_package_document(package_identity(document()), document().to_vec())
         .expect("the fixture evidence is unique");
     let admitted = crate::read::read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -435,7 +435,7 @@ fn one_step_relation_claim_occurrence_is_admitted_by_ir() {
 fn a_bound_step_relation_emits_its_execution_clause_and_abstraction_joins() {
     let graph = checked_bound_graph_with_state_clauses();
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let relation = nodes(&wire)
         .iter()
@@ -603,12 +603,8 @@ fn refuse_relation_mutation(
     evidence
         .insert_domain_package_document(package_identity(document()), document().to_vec())
         .expect("the fixture evidence is unique");
-    let read = crate::read::read_checked_package_v2(
-        &bytes,
-        library(),
-        V2ReadLimits::fixture(),
-        &evidence,
-    );
+    let read =
+        crate::read::read_checked_package_v2(&bytes, library(), V2ReadLimits::fixture(), &evidence);
     let Err(fsl_foundation::diagnostic::StageFailure::Refused(refusal)) = read else {
         panic!("the I2 reader refuses the TC-962 mutation");
     };

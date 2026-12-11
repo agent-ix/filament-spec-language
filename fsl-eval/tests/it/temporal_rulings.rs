@@ -1317,7 +1317,7 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
                 "Second" => "us",
                 name => panic!("unexpected temporal clause {name}"),
             };
-            TemporalClockSelection::new(
+            fsl_package::temporal_clock_selection(
                 graph.source().clone(),
                 facts.span(),
                 ClockConfiguration::TimestampedEvent {

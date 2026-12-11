@@ -66,11 +66,9 @@ fn reader_names(body: &str) -> (Vec<String>, Vec<String>, Vec<Vec<Vec<String>>>)
     .expect("the reader admits the package");
     let v2 = read.admitted();
     let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(v2, &mut budget())
+    let identities = fsl_package::identity_rows(&emission, v2, &mut budget())
         .expect("the identity rows materialize");
-    let equality = emission
-        .equality_witness(v2, &mut budget())
+    let equality = fsl_package::equality_witness(&emission, v2, &mut budget())
         .expect("the equality witness materializes");
     let bare = fsl_package::BarePackage::new(v2)
         .with_supply(

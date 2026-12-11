@@ -18,7 +18,7 @@ use serde_json::{json, Map, Value};
 use super::declaration::SlotRole;
 use super::json::{array, canonical_text, check_members, count, object, require, string, Fault};
 use crate::proof_result::child;
-use fsl_package::ObligationIdentity;
+use fsl_package_base::ObligationIdentity;
 use ix_trace_rs::implements;
 
 /// FR-290's closed capability-kind vocabulary (`filament.capability-kind/v1`).
@@ -287,7 +287,7 @@ impl ItemKey {
     /// occurrence ordinal. The model owning the claim is not on the wire, so
     /// the subject member carries it.
     #[implements("FR-201-AC-87")]
-    pub fn identity(&self) -> Result<ObligationIdentity, fsl_package::ObligationIdentityError> {
+    pub fn identity(&self) -> Result<ObligationIdentity, fsl_package_base::ObligationIdentityError> {
         ObligationIdentity::from_claim_occurrence(&self.claim)
     }
 }

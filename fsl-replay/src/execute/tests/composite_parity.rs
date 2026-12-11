@@ -107,9 +107,13 @@ fn unit() -> Unit {
     )
     .expect("the selected Text law checks")
     .into_value();
-    let emitted = package(&checked, crate::spine::PackageEmissionLimits::default(), &cancel)
-        .expect("the unit emits")
-        .into_value();
+    let emitted = package(
+        &checked,
+        crate::spine::PackageEmissionLimits::default(),
+        &cancel,
+    )
+    .expect("the unit emits")
+    .into_value();
     let compiled = Recompiled {
         checked,
         emitted,
