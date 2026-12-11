@@ -16,9 +16,8 @@ use fsl_eval::simulation::protocol::{CapacityRefusal, ProtocolRefusal, ProtocolT
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
-use fsl_replay::statistical::{
-    settle_statistical, settle_statistical_refusal, StatisticalOutcome, SubjectLimits,
-};
+use fsl_replay::settle::{settle_statistical, settle_statistical_refusal};
+use fsl_replay::statistical::{StatisticalOutcome, SubjectLimits};
 use fsl_replay::{
     check_zone_certificate, settle_hyper_form, CertificateCheckLimits, CertificateRequest,
     DeclineCode, ModelTraceRefusal, ModelTraceReplayResult, ProofRefusalCause,
@@ -2408,7 +2407,7 @@ pub(super) fn statistical_refusal(
     use fsl_replay::statistical::StatisticalRefusal as R;
     EngineReport::Refused(match refusal {
         R::NativeConstruction(stop) => unsettled_statistical_refusal(
-            fsl_replay::statistical::UnsettledRefusal::NativeConstruction(stop),
+            fsl_replay::settle::UnsettledRefusal::NativeConstruction(stop),
         ),
         R::Admission(failure) => admission(&failure),
         R::Symmetry(_) => symmetry(),
@@ -2417,14 +2416,14 @@ pub(super) fn statistical_refusal(
         R::NotStatistical { .. } => Refusal::NotStatistical,
         R::PredicateRefused(outcome) if matches!(&outcome, ClauseOutcome::Allocation { .. }) => {
             unsettled_statistical_refusal(
-                fsl_replay::statistical::UnsettledRefusal::PredicateRefused(outcome),
+                fsl_replay::settle::UnsettledRefusal::PredicateRefused(outcome),
             )
         }
         R::PredicateShared(outcome)
             if matches!(outcome.as_ref(), ClauseOutcome::Allocation { .. }) =>
         {
             unsettled_statistical_refusal(
-                fsl_replay::statistical::UnsettledRefusal::PredicateShared(outcome),
+                fsl_replay::settle::UnsettledRefusal::PredicateShared(outcome),
             )
         }
         // FR-192's map settles the rest, a refused predicate by FR-192-AC-7's
@@ -2438,12 +2437,12 @@ pub(super) fn statistical_refusal(
 
 /// Preserve physical allocation sources, including their original native location.
 #[implements("FR-286-AC-43")]
-fn unsettled_statistical_refusal(original: fsl_replay::statistical::UnsettledRefusal) -> Refusal {
+fn unsettled_statistical_refusal(original: fsl_replay::settle::UnsettledRefusal) -> Refusal {
     if original.allocation().is_some() {
         return Refusal::NativeStatistical(original);
     }
     match original {
-        fsl_replay::statistical::UnsettledRefusal::NativeConstruction(stop) => {
+        fsl_replay::settle::UnsettledRefusal::NativeConstruction(stop) => {
             Refusal::Failed(stop.cause)
         }
         _ => Refusal::Failed(BROKEN),
@@ -3044,7 +3043,7 @@ mod tests {
         assert_eq!(location.last_index(), Some(1));
         assert!(matches!(
             original,
-            fsl_replay::statistical::UnsettledRefusal::PredicateRefused(
+            fsl_replay::settle::UnsettledRefusal::PredicateRefused(
                 ClauseOutcome::Allocation { .. }
             )
         ));
@@ -3060,7 +3059,7 @@ mod tests {
         let (requested, location) = original.allocation().expect("allocation metadata");
         assert_eq!(requested, 43);
         assert_eq!(location.unwrap().last_index(), Some(2));
-        let fsl_replay::statistical::UnsettledRefusal::PredicateShared(actual) = original else {
+        let fsl_replay::settle::UnsettledRefusal::PredicateShared(actual) = original else {
             panic!("the shared source variant must remain intact");
         };
         assert!(Arc::ptr_eq(&actual, &source));

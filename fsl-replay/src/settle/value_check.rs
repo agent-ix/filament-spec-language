@@ -3,10 +3,11 @@
 
 use crate::outcome::engine::ValueOutcome;
 use crate::outcome::Stop;
+use crate::proof_result::settling::refuted_record;
 use crate::value_check::{ClaimForm, ReproducedViolation};
 use crate::{
     DisagreementCause, IncompleteCause, InconclusiveCause, ModelCheckLimit, ReplayResultVerdict,
-    TerminalRecord, TerminalValue,
+    TerminalRecord,
 };
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::{BackendId, RequestIndex};
@@ -21,7 +22,7 @@ fn refuted_by_assignment(
     backend: BackendId,
     _reproduced: &crate::value_check::ReproducedViolation,
 ) -> TerminalRecord {
-    TerminalRecord::with_backend(request_index, backend, TerminalValue::Refuted)
+    refuted_record(request_index, backend, None)
 }
 
 /// Settle one value-validity engine outcome as its FR-331 terminal record.
