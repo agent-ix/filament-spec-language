@@ -12,7 +12,10 @@ use serde::{Serialize, Serializer};
     "FR-355-AC-2",
     "FR-355-AC-3",
     "FR-355-AC-4",
-    "FR-355-AC-5"
+    "FR-355-AC-5",
+    "FR-963-AC-1",
+    "FSpec-FR-833-AC-20",
+    "FR-662-AC-1"
 )]
 pub fn outcome_document_bytes(
     document: &fsl_replay::OutcomeDocument,
@@ -21,6 +24,17 @@ pub fn outcome_document_bytes(
 }
 
 /// Project an outcome document to the edge's JSON value representation.
+#[implements(
+    "FR-286-AC-44",
+    "FR-355-AC-1",
+    "FR-355-AC-2",
+    "FR-355-AC-3",
+    "FR-355-AC-4",
+    "FR-355-AC-5",
+    "FR-963-AC-1",
+    "FSpec-FR-833-AC-20",
+    "FR-662-AC-1"
+)]
 pub(crate) fn outcome_document_value(
     document: &fsl_replay::OutcomeDocument,
 ) -> Result<serde_json::Value, serde_json::Error> {
@@ -30,6 +44,17 @@ pub(crate) fn outcome_document_value(
 struct OutcomeDocumentWriter<'a>(&'a fsl_replay::OutcomeDocument);
 
 impl Serialize for OutcomeDocumentWriter<'_> {
+    #[implements(
+        "FR-286-AC-44",
+        "FR-355-AC-1",
+        "FR-355-AC-2",
+        "FR-355-AC-3",
+        "FR-355-AC-4",
+        "FR-355-AC-5",
+        "FR-963-AC-1",
+        "FSpec-FR-833-AC-20",
+        "FR-662-AC-1"
+    )]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let document = self.0;
         let generated_items = document.generate_items_data();
