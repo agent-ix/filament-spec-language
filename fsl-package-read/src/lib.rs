@@ -87,9 +87,7 @@ pub mod model_input_form;
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod model_relation_form;
-#[cfg(all(feature = "std", not(feature = "test-support")))]
-pub(crate) mod occurrence_source;
-#[cfg(all(feature = "std", feature = "test-support"))]
+#[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod occurrence_source;
 #[cfg(feature = "std")]
@@ -107,9 +105,7 @@ pub mod protocol_occurrence_key;
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod protocol_view;
-#[cfg(all(feature = "std", not(feature = "test-support")))]
-pub(crate) mod reader_protocol_projection;
-#[cfg(all(feature = "std", feature = "test-support"))]
+#[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod reader_protocol_projection;
 #[cfg(feature = "std")]
@@ -247,9 +243,6 @@ pub(crate) use source_enum_catalog::{EnumScope, SourceEnumCatalog};
 #[cfg(feature = "std")]
 pub(crate) use source_model_read::*;
 #[cfg(feature = "std")]
-#[cfg(not(feature = "test-support"))]
-pub(crate) use source_read::*;
-#[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use source_read::*;
 
