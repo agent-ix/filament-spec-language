@@ -325,9 +325,9 @@ fn check_with_world(
         }
     };
     match opened {
-        Ok(outcome) => return outcome,
+        Ok(outcome) => outcome,
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::InitialStateLimit(limit))) => {
-            return Ok(RefinementOutcome {
+            Ok(RefinementOutcome {
                 safety: SafetyOutcome::Stopped {
                     cause: IncompleteCause::ResourceExhausted,
                     limit: Some(ReachedLimit {
@@ -337,16 +337,16 @@ fn check_with_world(
                     stats: RunStats::default(),
                 },
                 liveness: None,
-            });
+            })
         }
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::InitialEncoding)) => {
-            return Ok(RefinementOutcome {
+            Ok(RefinementOutcome {
                 safety: SafetyOutcome::Fault {
                     fault: InternalFault::new("refinement-check", "state-encodes"),
                     stats: RunStats::default(),
                 },
                 liveness: None,
-            });
+            })
         }
         // FSL FR-630: building the abstract initial states from the mapping
         // stopped on a budget, which settles the run V-7 naming it.
@@ -383,12 +383,12 @@ fn check_with_world(
                         return Err(fault("the-abstract-initial-states-build"));
                     }
                 };
-            return Ok(RefinementOutcome {
+            Ok(RefinementOutcome {
                 safety,
                 liveness: None,
-            });
+            })
         }
-        Err(refusal) => return Err(open_refusal(refusal)),
+        Err(refusal) => Err(open_refusal(refusal)),
     }
 }
 

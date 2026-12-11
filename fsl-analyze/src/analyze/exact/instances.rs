@@ -331,7 +331,7 @@ fn finish_undefined(
 ) -> EngineReport {
     match replayed {
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(token)) => {
-            let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(&claim.form())
+            let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(claim.form())
             else {
                 return super::not_yet(NOT_YET);
             };

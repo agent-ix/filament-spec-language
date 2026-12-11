@@ -259,3 +259,39 @@ pub enum RefinementTraceSettlement {
     /// (FR-145-AC-6), never `ReplayParity`.
     Stopped(ReachedLimit),
 }
+
+/// The original inconclusive replay shared with its native report.
+/// Cloning this handle never copies the settlement or its disagreement.
+#[derive(Clone, Debug)]
+pub struct RetainedRefinementReplayParity {
+    original: std::sync::Arc<RefinementTraceSettlement>,
+}
+
+impl RetainedRefinementReplayParity {
+    /// Check an already shared source without allocating. The source owner
+    /// must admit its storage before creating the Arc. This constructor does
+    /// not allocate or charge an owner. Other variants are returned unchanged
+    /// rather than reclassified as replay parity.
+    #[implements("FR-630-AC-14")]
+    pub(crate) fn new(
+        original: std::sync::Arc<RefinementTraceSettlement>,
+    ) -> Result<Self, std::sync::Arc<RefinementTraceSettlement>> {
+        if matches!(
+            original.as_ref(),
+            RefinementTraceSettlement::Inconclusive(_)
+        ) {
+            Ok(Self { original })
+        } else {
+            Err(original)
+        }
+    }
+
+    /// Borrow the disagreement from the checked original settlement.
+    #[implements("FR-630-AC-14")]
+    pub fn cause(&self) -> &DisagreementCause {
+        match self.original.as_ref() {
+            RefinementTraceSettlement::Inconclusive(cause) => cause,
+            _ => unreachable!("the retained source was checked before construction"),
+        }
+    }
+}

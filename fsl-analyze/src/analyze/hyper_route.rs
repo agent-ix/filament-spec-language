@@ -124,14 +124,14 @@ pub(super) fn hyper_item<'a>(
                     }
                     let letters = match CheckedHyperLetters::for_evaluator(
                         input.evaluator,
-                        &evaluator_clause,
+                        evaluator_clause,
                         systems.clone(),
                     ) {
                         Ok(letters) => letters,
                         Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                     };
                     let matcher =
-                        CheckedStepMatch::for_evaluator(input.evaluator, &evaluator_clause);
+                        CheckedStepMatch::for_evaluator(input.evaluator, evaluator_clause);
                     // An HP-5 clause is decided by its own engine: lasso-and-product
                     // closure, or closed finite executions under the event-position
                     // profile (FR-173).
@@ -149,7 +149,7 @@ pub(super) fn hyper_item<'a>(
                         return single(
                             package,
                             clause,
-                            &evaluator_clause,
+                            evaluator_clause,
                             alone,
                             system,
                             &letters,
@@ -178,7 +178,7 @@ pub(super) fn hyper_item<'a>(
                                 .model_check_search
                                 .spill_memory_ceiling_bytes,
                             clause,
-                            evaluator_clause: &evaluator_clause,
+                            evaluator_clause,
                             subjects: clause
                                 .identity()
                                 .aliases()
@@ -554,7 +554,7 @@ fn item_binding(
         clause.parameters().first(),
         clause
             .parameters()
-            .get(0)
+            .first()
             .map(|parameter| parameter.object()),
         instance.first(),
     ) else {

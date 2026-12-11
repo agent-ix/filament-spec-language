@@ -1590,6 +1590,7 @@ pub struct AnalyzeRequest<'a> {
 #[derive(Debug)]
 pub struct AnalyzeOutcome {
     pub(crate) recording_settlements: Vec<RecordingSettlement>,
+    /// The funded recording rows of each recording item, by request index.
     pub shared_recording_outputs:
         std::collections::BTreeMap<RequestIndex, fsl_replay::outcome::SharedRecordingOutput>,
     /// The per-item outcomes.
@@ -1960,13 +1961,17 @@ pub enum AnalyzeRefusal {
     /// Replacement native model metadata could not be admitted before consuming its original box.
     #[error("native model metadata retention refused: {failure:?}")]
     ModelMetadataRetention {
+        /// The record as it was before the metadata replacement, still unconsumed.
         original: Box<ModelCheckRecord>,
+        /// The output owner's denial of the replacement metadata.
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
     /// Replacement native protocol metadata could not be admitted before consuming its original box.
     #[error("native protocol metadata retention refused: {failure:?}")]
     ProtocolMetadataRetention {
+        /// The record as it was before the metadata replacement, still unconsumed.
         original: Box<ModelCheckRecord<ProtocolTransition>>,
+        /// The output owner's denial of the replacement metadata.
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
     /// The model's canonical retaining adapter returned its exact original record and failure.
@@ -4061,10 +4066,12 @@ impl RecordingSettlement {
         self.payload.take()
     }
 
+    /// The request item this recording settlement belongs to.
     #[implements("FR-621-AC-42")]
     pub fn request_index(&self) -> RequestIndex {
         self.request_index
     }
+    /// The item's recorded accounting, or the error recorded in place of it.
     #[implements("FR-621-AC-42")]
     pub fn accounting(
         &self,
@@ -4074,6 +4081,7 @@ impl RecordingSettlement {
     > {
         self.accounting.original()
     }
+    /// The lifecycle assessment of the recording.
     #[implements("FR-621-AC-42")]
     pub fn assessment(&self) -> &crate::protocol_analysis::recording::RecordingAssessment {
         &self.assessment

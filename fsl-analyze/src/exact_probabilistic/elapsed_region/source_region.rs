@@ -39,7 +39,7 @@ impl SourceGraph {
             || region.caps() != grid.caps.as_slice()
             || source_grid.scale == 0
             || grid.scale == 0
-            || grid.scale % source_grid.scale != 0
+            || !grid.scale.is_multiple_of(source_grid.scale)
         {
             return Ok(None);
         }

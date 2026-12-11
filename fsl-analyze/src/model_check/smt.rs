@@ -212,7 +212,6 @@ impl TemporalSmtOutcomeEvidence {
 /// # Errors
 /// Preserves the original settlement failure or certificate rejection together
 /// with the request-owned output admission refusal.
-#[must_use]
 #[implements("FR-290-AC-16")]
 pub fn temporal_smt_outcome_evidence(
     request: &BoundSmtProofRequest<'_>,

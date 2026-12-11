@@ -264,7 +264,6 @@ pub(crate) fn evaluate_hyper_atom(
     components: &[&ObjectEnvironment],
     reference_bindings: Option<&[&ReferenceBindings]>,
     meter: &mut Meter,
-    _cancel: &Cancel,
 ) -> Result<Evaluation, CallFailure> {
     // Session live state is exactly the native direct-body setting. No root
     // FunctionCall or root live-frame charge is introduced.

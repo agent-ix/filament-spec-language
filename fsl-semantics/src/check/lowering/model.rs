@@ -40,7 +40,7 @@ use crate::model::domain_package::{
 };
 use crate::model::key::{model_declaration_key, record_form, record_node_key};
 use crate::model::normalize::EffectiveView;
-use crate::model::state::ModelDeclarationTable;
+use fsl_semantics_model::model::state::ModelDeclarationTable;
 use crate::model::variant_declaration::VariantTypeDeclaration;
 use crate::value::nominal_payload::{
     DimensionEquivalencePayload, DimensionPayload, NominalPayload, UnitPayload,

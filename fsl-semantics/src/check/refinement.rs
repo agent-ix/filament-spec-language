@@ -93,7 +93,7 @@ use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use super::state_clause::{observation_of, ClauseDeclarations};
 use crate::family::CheckContext;
 use crate::model::domain_package::PopulationRecord;
-use crate::model::footprint::observations_of;
+use crate::check::observations_of;
 use crate::model::intake::type_identity_segment;
 use crate::model::state::MemberBound;
 use crate::value::layer::HeaderLayer;

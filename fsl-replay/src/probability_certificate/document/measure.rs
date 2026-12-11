@@ -459,14 +459,11 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
     pending: Option<&[u8]>,
     reward: Option<&ProbabilityRewardObjective>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
+    admission: &mut ProbabilityKeyAdmission<'_>,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
-    poll(cancel)?;
-    let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+    poll(admission.cancel())?;
     let result = {
-        let scope = RefCell::new(&mut admission as &mut dyn ModelKeyBudget);
+        let scope = RefCell::new(&mut *admission as &mut dyn ModelKeyBudget);
         struct Reserve<'a, 'b>(&'a RefCell<&'b mut dyn ModelKeyBudget>);
         impl filament_canonical::Reservation for Reserve<'_, '_> {
             fn reserve(
@@ -510,6 +507,9 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
                     .map_err(|error| key_parse_error(error, identity))
                 })
                 .transpose()?;
+            let mut key_budget_adapter =
+                fsl_eval::simulation::model::ProbabilisticKeyBudgetAdapter::new(&scope);
+            let key_budget = RefCell::new(&mut key_budget_adapter);
             let key = fsl_eval::probabilistic::key::MeasureProductKey {
                 binding,
                 model: model.root(),
@@ -521,7 +521,7 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
                     name: &reward.name,
                     unit: reward.unit.as_ref(),
                 }),
-                budget: &scope,
+                budget: &key_budget,
                 max_bytes: identity.input_bytes,
             };
             independent::key::validate(&key)?;
@@ -582,10 +582,9 @@ struct Graph {
 fn restore_error(
     error: fsl_eval::simulation::model::ModelRestoreError,
     admission: &mut ProbabilityKeyAdmission<'_>,
-    cancel: &Cancel,
 ) -> ProbabilityDocumentError {
     use fsl_eval::simulation::model::ModelRestoreError;
-    if let Some(cause) = cancel.tripped() {
+    if let Some(cause) = admission.cancel().tripped() {
         return ProbabilityDocumentError::Cancelled(cause);
     }
     match error {
@@ -599,23 +598,19 @@ fn restore_error(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn restore_named(
     system: &ModelSystem<'_>,
     plan: &Plan<'_>,
     binding: Option<&ObjectReference>,
     key: &ProbabilityProductKey,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
+    admission: &mut ProbabilityKeyAdmission<'_>,
 ) -> Result<(ModelSimState, MonitorState, Accumulator, Option<Resolution>), ProbabilityDocumentError>
 {
     let malformed = || ProbabilityDocumentError::MalformedMember("values");
-    poll(cancel)?;
-    let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+    poll(admission.cancel())?;
     let parsed =
-        filament_canonical::read_with_reservation(key.as_bytes(), limits.bytes, &mut admission)
+        filament_canonical::read_with_reservation(key.as_bytes(), limits.bytes, admission)
             .map_err(|error| match error {
                 filament_canonical::ReadError::ReservationDenied { .. } => {
                     admission.refusal(ModelKeyError::Denied)
@@ -644,28 +639,29 @@ fn restore_named(
         .map_err(|_| malformed())?;
     let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let raw =
-        writer::encode_admitted(&model, identity.input_bytes, &mut admission).map_err(|error| {
+        writer::encode_admitted(&model, identity.input_bytes, admission).map_err(|error| {
             match error {
                 Error::ReservationDenied { .. } => admission.refusal(ModelKeyError::Denied),
                 _ => malformed(),
             }
         })?;
+    let cancel = admission.cancel();
     let model = system
-        .restore_state_key_with_budget(&raw, identity, &mut admission, cancel)
-        .map_err(|error| restore_error(error, &mut admission, cancel))?;
+        .restore_state_key_with_budget(&raw, identity, admission, cancel)
+        .map_err(|error| restore_error(error, admission))?;
     let (control, accumulator) = independent::restore::fraction_control(
         &plan.control,
         parts[5],
         parts[6],
         limits.bytes,
-        &mut admission,
+        admission,
     )
-    .map_err(|error| restore_error(error, &mut admission, cancel))?;
+    .map_err(|error| restore_error(error, admission))?;
     let pending = if matches!(parts[7].node(), Node::Null) {
         None
     } else {
         Some(
-            writer::encode_admitted(&parts[7], identity.input_bytes, &mut admission).map_err(
+            writer::encode_admitted(&parts[7], identity.input_bytes, admission).map_err(
                 |error| match error {
                     Error::ReservationDenied { .. } => admission.refusal(ModelKeyError::Denied),
                     _ => malformed(),
@@ -673,7 +669,6 @@ fn restore_named(
             )?,
         )
     };
-    drop(admission);
     let rebuilt = measure_probability_product_key(
         binding,
         &raw,
@@ -682,9 +677,7 @@ fn restore_named(
         pending.as_deref(),
         plan.objective.reward.as_ref(),
         limits,
-        cancel,
-        meter,
-        storage,
+        admission,
     )?;
     if &rebuilt != key {
         return Err(malformed());
@@ -695,10 +688,9 @@ fn restore_named(
         {
             return Err(malformed());
         }
-        let mut admission =
-            ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+        let cancel = admission.cancel();
         let actions = system
-            .actions_with_budget(&model, identity, &mut admission, cancel)
+            .actions_with_budget(&model, identity, admission, cancel)
             .map_err(|error| admission.expansion_refusal(error))?
             .map_err(|_| {
                 ProbabilityDocumentError::Build(Box::new(
@@ -717,7 +709,7 @@ fn restore_named(
                         &action.identity,
                         &draw.random,
                         identity,
-                        &mut admission,
+                        admission,
                         cancel,
                     )
                     .map_err(|error| admission.refusal(error))?;
@@ -749,20 +741,16 @@ fn admit_value_keys(
     graph: &Graph,
     document: &MeasureProbabilityDocument,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
+    admission: &mut ProbabilityKeyAdmission<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     let binding = claim_binding(system, claim)?;
     let binding = binding.as_ref().map(|binding| &binding.reference);
     for row in &document.values {
-        poll(cancel)?;
+        poll(admission.cancel())?;
         if graph.states.contains_key(&row.state) {
             continue;
         }
-        restore_named(
-            system, plan, binding, &row.state, limits, cancel, meter, storage,
-        )?;
+        restore_named(system, plan, binding, &row.state, limits, admission)?;
     }
     Ok(())
 }
@@ -911,6 +899,8 @@ fn enumerate(
                        accumulator: &Accumulator,
                        meter: &mut filament_exact::Meter,
                        storage: &mut u64| {
+        let mut admission =
+            ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
         measure_probability_product_key(
             binding,
             raw,
@@ -919,9 +909,7 @@ fn enumerate(
             None,
             plan.objective.reward.as_ref(),
             limits,
-            cancel,
-            meter,
-            storage,
+            &mut admission,
         )
     };
     let mut queue = VecDeque::new();
@@ -983,8 +971,11 @@ fn enumerate(
             if seen.contains(key) {
                 continue;
             }
-            let (model, control, accumulator, resolution) =
-                restore_named(system, plan, binding, key, limits, cancel, meter, storage)?;
+            let (model, control, accumulator, resolution) = {
+                let mut admission =
+                    ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+                restore_named(system, plan, binding, key, limits, &mut admission)?
+            };
             let truths = if independent::control::is_decided(control) {
                 Vec::new()
             } else {
@@ -1301,6 +1292,12 @@ fn enumerate(
                                 .map_err(|error| admission.refusal(error))?;
                             (raw, pending)
                         };
+                        let mut admission = ProbabilityKeyAdmission::new(
+                            meter,
+                            storage,
+                            limits.storage_bytes,
+                            cancel,
+                        );
                         let target = measure_probability_product_key(
                             binding,
                             &raw,
@@ -1309,9 +1306,7 @@ fn enumerate(
                             Some(&pending),
                             plan.objective.reward.as_ref(),
                             limits,
-                            cancel,
-                            meter,
-                            storage,
+                            &mut admission,
                         )?;
                         charge(
                             storage,
@@ -1555,7 +1550,7 @@ fn decode_state(
         limits.bytes,
         &mut admission,
     )
-    .map_err(|error| restore_error(error, &mut admission, cancel))?;
+    .map_err(|error| restore_error(error, &mut admission))?;
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
@@ -1614,7 +1609,7 @@ pub(super) fn preflight_document(
             limits.bytes,
             &mut admission,
         )
-        .map_err(|error| restore_error(error, &mut admission, cancel))?;
+        .map_err(|error| restore_error(error, &mut admission))?;
     }
     Ok(())
 }
@@ -2497,9 +2492,12 @@ pub(super) fn check(
                 graph,
                 part,
                 limits,
-                cancel,
-                &mut meter,
-                &mut storage,
+                &mut ProbabilityKeyAdmission::new(
+                    &mut meter,
+                    &mut storage,
+                    limits.storage_bytes,
+                    cancel,
+                ),
             )?;
             let values = match checked_values(part, graph, limits, cancel, &mut meter, None)? {
                 Ok(values) => values,
@@ -2652,9 +2650,12 @@ pub(super) fn check(
         &graph,
         &document,
         limits,
-        cancel,
-        &mut meter,
-        &mut storage,
+        &mut ProbabilityKeyAdmission::new(
+            &mut meter,
+            &mut storage,
+            limits.storage_bytes,
+            cancel,
+        ),
     )?;
     let partial_lower =
         partial_lower || (claim_lower && document.values.len() < graph.states.len());

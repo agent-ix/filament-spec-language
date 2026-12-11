@@ -9,10 +9,10 @@
 //! position and the delays after which a clock-reading predicate holds.
 
 use filament_checked::model::temporal::CheckedFormula;
-use filament_checked::model::temporal::FormulaNode;
-use filament_checked::model::temporal::UnaryTemporal;
 use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::UnaryTemporal;
 use filament_exact::{Integer, Rational};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_replay::statistical::{MeasureHorizon, MeasureValue};
@@ -119,7 +119,7 @@ impl Fold for Direction<'_> {
     ) -> Result<Entered<Combine, Option<Monotone>>, ()> {
         let node = self.nodes.get(id.index()).ok_or(())?;
         Ok(Entered::Open(match node {
-            FormulaNode::Constant(_) | FormulaNode::Holds { .. } => return Ok(Entered::Done(None)),
+            FormulaNode::Constant(_) | FormulaNode::Holds => return Ok(Entered::Done(None)),
             FormulaNode::Not(operand) => {
                 kids.push(*operand);
                 Combine::Not
@@ -140,9 +140,9 @@ impl Fold for Direction<'_> {
                 kids.push(*operand);
                 Combine::Timed(*operator)
             }
-            FormulaNode::Unary { .. }
-            | FormulaNode::Binary { .. }
-            | FormulaNode::Aggregate { .. } => return Err(()),
+            FormulaNode::Unary { .. } | FormulaNode::Binary { .. } | FormulaNode::Aggregate => {
+                return Err(())
+            }
         }))
     }
 
@@ -438,10 +438,7 @@ mod direction_tests {
             .spawn(|| {
                 // Node 0 is a `holds` atom and node 1 `eventually` over it;
                 // each later node joins the previous one with node 1.
-                let mut nodes = vec![
-                    FormulaNode::Holds,
-                    timed(UnaryTemporal::Eventually, 0),
-                ];
+                let mut nodes = vec![FormulaNode::Holds, timed(UnaryTemporal::Eventually, 0)];
                 for level in 0..DEPTH {
                     let previous = nodes.len() - 1;
                     nodes.push(if level % 2 == 0 {

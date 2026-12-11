@@ -74,6 +74,14 @@ pub use crate::value::node_path;
 #[cfg(test)]
 #[path = "../value/node_path/tests.rs"]
 mod node_path_tests;
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod clock_reference_tests;
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod model_state_tests;
+#[cfg(test)]
+mod document_admission_tests;
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod model_owned_operation_tests;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::node::CollectionLoss;
 #[cfg(any(test, feature = "test-support"))]
@@ -170,6 +178,56 @@ mod extension;
 mod fault;
 mod footprint_adapter;
 mod graph_publish;
+mod observations;
+pub(crate) use observations::observations_of;
+
+/// The selected model population covering `object` by conformance.
+///
+/// # Errors
+/// Returns the ascending declaration keys when several populations cover the object.
+#[implements("FR-104-AC-5")]
+pub fn covering_population(
+    model: &fsl_semantics_model::model::state::StateModel,
+    object: filament_exact::EffectiveId,
+) -> Result<
+    Option<filament_checked::model::population::PopulationDomain>,
+    Vec<filament_checked::key::DeclarationKey>,
+> {
+    let tables = fsl_semantics_model::model::state::selected_declaration_tables(model);
+    let no_bounds = std::collections::BTreeMap::new();
+    let tables: Vec<_> = tables.iter().map(|table| (table, &no_bounds)).collect();
+    fsl_semantics_model::model::state::population_candidates(
+        &tables,
+        object,
+        model.type_environment(),
+    )
+    .map(|candidate| {
+        candidate.map(|(member, ordinal, maximum)| {
+            filament_checked::construct::population_domain(member, ordinal, maximum)
+        })
+    })
+}
+
+/// The selected model populations whose member types overlap `object`.
+#[implements("FR-336-AC-7")]
+pub fn overlapping_populations(
+    model: &fsl_semantics_model::model::state::StateModel,
+    object: filament_exact::EffectiveId,
+) -> Vec<filament_checked::model::population::PopulationDomain> {
+    let tables = fsl_semantics_model::model::state::selected_declaration_tables(model);
+    let no_bounds = std::collections::BTreeMap::new();
+    let tables: Vec<_> = tables.iter().map(|table| (table, &no_bounds)).collect();
+    fsl_semantics_model::model::state::overlapping_population_candidates(
+        &tables,
+        object,
+        model.type_environment(),
+    )
+    .into_iter()
+    .map(|(member, ordinal, maximum)| {
+        filament_checked::construct::population_domain(member, ordinal, maximum)
+    })
+    .collect()
+}
 mod hybrid;
 mod hybrid_locus;
 mod hybrid_synthesis;

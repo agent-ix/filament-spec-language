@@ -512,7 +512,7 @@ fn instances(
             .ok_or_else(|| fault("a-parameter-names-an-alias-of-the-clause"))?;
         requests.push(ParameterRequest {
             name: parameter.name(),
-            object: &parameter.object(),
+            object: parameter.object(),
             system,
         });
     }
@@ -2972,7 +2972,7 @@ impl<'a> Run<'_, 'a> {
         };
         let mut meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
         let evaluator_clause = self.request.clause;
-        let outcome = evaluate_tuple(&evaluator_clause, &components, &mut letters, &mut meter)
+        let outcome = evaluate_tuple(evaluator_clause, &components, &mut letters, &mut meter)
             .map_err(|_| fault("the-evaluator-reads-the-lasso"))?;
         Ok(match outcome {
             TemporalOutcome::Violated { at } => Ok(at.index()),

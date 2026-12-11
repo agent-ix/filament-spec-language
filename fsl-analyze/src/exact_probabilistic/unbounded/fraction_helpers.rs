@@ -168,7 +168,7 @@ pub(super) fn enumerate_fraction_policies(
             }
             if denominator.is_zero() {
                 if matches!(weight, FractionWeight::Elapsed) {
-                    if next_fraction_policy(&mut indices, &internal) {
+                    if next_fraction_policy(&mut indices, internal) {
                         continue 'policies;
                     }
                     break 'policies;
@@ -247,7 +247,7 @@ pub(super) fn enumerate_fraction_policies(
                 candidates.push(candidate);
             }
         }
-        if !next_fraction_policy(&mut indices, &internal) {
+        if !next_fraction_policy(&mut indices, internal) {
             break;
         }
     }

@@ -245,7 +245,54 @@ pub fn package_probabilistic_model(
     Ok(model.publish_with(admitted))
 }
 
-impl StateModel {
+trait PackageProbabilisticStateModel {
+    fn probabilistic_draft(
+        &self,
+        operations: &OperationTable,
+        read: &PackageProbabilistic,
+    ) -> Result<ProbabilisticModelDraft, PackageProbabilisticRefusal>;
+    fn model_type(
+        &self,
+        node: &NodeKey,
+    ) -> Result<
+        (
+            &crate::model::observation::ModelView,
+            &filament_checked::key::DeclarationKey,
+            &EffectiveId,
+        ),
+        PackageProbabilisticRefusal,
+    >;
+    fn model_root_view(&self, node: &NodeKey) -> Option<&crate::model::observation::ModelView>;
+    fn operation<'o>(
+        &self,
+        operations: &'o OperationTable,
+        node: &NodeKey,
+        name: &str,
+    ) -> Result<
+        (
+            ProbabilisticOperation,
+            &'o filament_checked::model::operation::OperationDeclaration,
+        ),
+        PackageProbabilisticRefusal,
+    >;
+    fn random_parameter(
+        &self,
+        declared: usize,
+        operation: (
+            ProbabilisticOperation,
+            &filament_checked::model::operation::OperationDeclaration,
+        ),
+        read: &PackageRandomParameter,
+    ) -> Result<CheckedRandomParameter, PackageProbabilisticRefusal>;
+    fn workload(
+        &self,
+        operations: &OperationTable,
+        declared: usize,
+        read: &PackageWorkload,
+    ) -> Result<Workload, PackageProbabilisticRefusal>;
+}
+
+impl PackageProbabilisticStateModel for StateModel {
     /// FSL FR-740: the random parameters, workloads and delays `read` spells, as S3
     /// records them, joined to the selected domain packages' views and to
     /// `operations`, the operation table of the same packages

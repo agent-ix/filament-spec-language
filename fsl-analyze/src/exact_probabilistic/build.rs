@@ -251,7 +251,7 @@ fn build_configured(
     let probabilistic = subject.simulation.input.probabilistic;
     let automaton_meter = work.meter().with_cancel(cancel.clone());
     let system = admit_in_scope(subject.simulation, work, cancel)?;
-    match TimedSystem::for_subject(&system, &claim.subject()) {
+    match TimedSystem::for_subject(&system, claim.subject()) {
         Ok(timed) => {
             if key_policy.is_some() {
                 return Err(

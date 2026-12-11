@@ -1452,7 +1452,7 @@ fn work<'a>(
                 let protocol = package.checked().protocols().iter().find(|protocol| {
                     package
                         .checked()
-                        .protocol_node_keys(&protocol.name())
+                        .protocol_node_keys(protocol.name())
                         .and_then(|keys| keys.clause())
                         == Some(item.claim.node())
                 });
@@ -1475,7 +1475,7 @@ fn work<'a>(
                         if let Some(role) = missing_role {
                             crate::protocol_analysis::conformance::missing_role_item(
                                 item.request_index,
-                                &role.name(),
+                                role.name(),
                             )
                         } else {
                             let recording = item
@@ -1686,7 +1686,6 @@ fn work<'a>(
                     limits: form.limits.limits,
                     max_depth: form.max_depth,
                     max_candidates: form.max_candidates,
-                    ..super::ClauseExplorationLimits::default()
                 },
                 form.proof_bounds.clone(),
             ) {
@@ -1787,7 +1786,7 @@ fn work<'a>(
             let protocol = package.checked().protocols().iter().find(|protocol| {
                 package
                     .checked()
-                    .protocol_node_keys(&protocol.name())
+                    .protocol_node_keys(protocol.name())
                     .and_then(|keys| keys.clause())
                     == Some(item.claim.node())
             });

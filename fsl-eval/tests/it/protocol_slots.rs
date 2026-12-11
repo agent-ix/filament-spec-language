@@ -80,6 +80,18 @@ fn package() -> CheckedPackage {
 }
 
 fn package_from_source(source: &str) -> CheckedPackage {
+    CheckedPackage::link(
+        declarations(source)
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+            )
+            .expect("the package checks"),
+    )
+}
+
+fn declarations(source: &str) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -97,22 +109,49 @@ fn package_from_source(source: &str) -> CheckedPackage {
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .expect("I1 admits the model");
-    CheckedPackage::link(
-        PackageDeclarations::assemble(
-            parsed.source().reference().clone(),
-            "fixture".to_owned(),
-            unit,
-            models,
-            Vec::new(),
-        )
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
-        .expect("the package checks"),
+    PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "fixture".to_owned(),
+        unit,
+        models,
+        Vec::new(),
     )
+    .expect("the unit assembles")
+}
+
+/// A step read names a protocol by its declaration index, so a protocol
+/// refused ahead of it must not move its step positions.
+#[test]
+#[trace("TC-1298", "FR-503-AC-7", "FSpec-FR-828-AC-3")]
+fn a_refused_protocol_keeps_a_later_protocols_step_position() {
+    let source = unit().replace(
+        "protocol P ",
+        "protocol Broken using p over (input: M::Gadget) on origin {\n\
+           role R on M::Gadget;\n\
+           run parallel Par { branch a sequence A { } branch b sequence B { } } join all [a, ghost];\n\
+           finish End as (outcome: Boolean) { true };\n\
+         }\n\
+         protocol P ",
+    );
+    let package = CheckedPackage::link(
+        declarations(&source)
+            .check_with_protocol_results(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+            )
+            .expect("the unit keeps its clean protocol"),
+    );
+    assert_eq!(package.checker_record().protocol_order(), ["Broken", "P"]);
+    assert_eq!(package.checked().protocols().len(), 1);
+    let position = fsl_eval::simulation::protocol::protocol_step_position(
+        &fsl_eval::simulation::model::ModelCheckInput::source(&package),
+        "P",
+        None,
+        1024,
+    )
+    .expect("P has step positions");
+    assert_eq!(position.protocol(), 1);
 }
 
 /// FR-400-AC-8's fixture package: `source` declares the `Reprice` body that

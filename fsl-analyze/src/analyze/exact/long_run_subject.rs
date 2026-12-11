@@ -5,7 +5,9 @@
 //! `subject()`. The long-run writers read it once they move into
 //! `fsl-analyze`; the checker keeps its own `subject()` for its check.
 
+use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::Weighting;
+use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Meter};
 use fsl_eval::simulation::model::ModelSystem;
@@ -13,8 +15,6 @@ use fsl_replay::{
     ClaimBinding, ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
     ProbabilityRewardObjective,
 };
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::task::Workload;
 use ix_trace_rs::implements;
 
 test_support_public!(pub(super),
@@ -62,7 +62,7 @@ fn long_run_subject<'a>(
         fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity()),
         Some(TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension)
     ) || !matches!(
-        TimedSystem::for_subject(system, &claim.subject()),
+        TimedSystem::for_subject(system, claim.subject()),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     ) {
         return Err(ProbabilityDocumentError::Unsupported);

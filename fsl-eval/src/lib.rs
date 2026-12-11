@@ -347,5 +347,3 @@ pub(crate) mod test_native_clock_model;
 #[global_allocator]
 static TEST_ALLOCATOR: fsv_failing_allocator::FailingAllocator =
     fsv_failing_allocator::FailingAllocator;
-
-mod policy_budget;

@@ -57,6 +57,7 @@ mod tests;
 #[cfg(test)]
 mod transfer_tests;
 
+pub use accounting::AccountingContext;
 pub use admitted_declaration::AdmittedDeclarationRefusal;
 pub use compose::{DischargeEntry, DischargeRecord, DischargeSource, Relation};
 pub use declaration::{

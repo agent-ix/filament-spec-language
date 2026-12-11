@@ -543,7 +543,7 @@ pub use model_check::outcome::{
 pub use model_check::refinement_replay::{
     replay_free_delay_refinement_trace, replay_protocol_assumption_witness,
     replay_refinement_trace, replay_refinement_trace_accounted, replay_timed_refinement_trace,
-    ProtocolAssumptionReplaySettlement, RetainedRefinementReplayParity,
+    ProtocolAssumptionReplaySettlement,
 };
 pub use model_check::refinement_settle::{
     settle_refinement, settle_refinement_refusal, settle_refinement_safety,
@@ -567,9 +567,8 @@ pub use model_check::replay::{
     replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix,
     BehaviourValuationEnd, BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar,
     HandoffSupply, ModelTraceEnd, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun,
-    ModelTraceSettlement, ModelTraceValue, NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
-    NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun, ProtocolTraceSubject,
-    StrongFairnessHint,
+    ModelTraceSettlement, ModelTraceValue, NativeProtocolPrefixView, ProtocolTraceEnd,
+    ProtocolTraceRun, ProtocolTraceSubject, StrongFairnessHint,
 };
 pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
@@ -610,6 +609,7 @@ pub use monitor_plan::{
     PlanRootPremises, PremiseDefect, SubformulaId, TickInterval, TimedMonitorPlan,
     TimingObligation, TimingObligationSettings, PLAN_ROOT_BINDINGS,
 };
+pub use proof_result::refinement_values::RetainedRefinementReplayParity;
 pub use scalar_smt::{
     encode_scalar_smt_query, ScalarSmtEncodingRefusal, ScalarSmtOperation, ScalarSmtQuery,
 };
@@ -757,6 +757,9 @@ pub use probability_certificate_wire::{
 pub use product_action::{
     ClassDelta, FreeDelay, FreeDelayActionRow, FreeDelayRow, FreeDelaysRace, FreeRacer, GivenRacer,
     NotMixedRace, ProductAction, ProductActionError, ProductActionRefusal, Schedule,
+};
+pub use proof_result::native_prefix_refusal::{
+    NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
 };
 pub use proof_result::plugin_read::{
     read_assignment_counterexample, read_first_party_solver_basis, read_plugin_assignments,

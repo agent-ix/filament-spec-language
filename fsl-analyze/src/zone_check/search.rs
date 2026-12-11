@@ -55,8 +55,8 @@ use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::{ReductionKind, Setting, SettingLimits};
 use fsl_replay::{
     AppliedReduction, Combined, CounterexampleKind, InstanceFold, InstanceRecordStep,
-    InstanceVerdict, Lasso, NonZeno, ReductionCause, TemporalCounterexample,
-    TimedPoint, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    InstanceVerdict, Lasso, NonZeno, ReductionCause, TemporalCounterexample, TimedPoint,
+    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 
 use num_bigint::BigInt;
@@ -946,7 +946,7 @@ fn reads_unreduced_graph<S>(
             let evaluator_clause = clause;
             if !clause.fairness().is_empty() {
                 states_non_zeno(clause)
-            } else if fsl_eval::automaton::invariant_atom(&evaluator_clause).is_some() {
+            } else if fsl_eval::automaton::invariant_atom(evaluator_clause).is_some() {
                 false
             } else {
                 // One derivation of the instances (FR-125); none to read
@@ -1002,7 +1002,7 @@ fn judge_plan<'r, S>(
             // decided on the liveness product, whatever its form.
             let fair = !clause.fairness().is_empty();
             if let Some(atom) =
-                fsl_eval::automaton::invariant_atom(&evaluator_clause).filter(|_| !fair)
+                fsl_eval::automaton::invariant_atom(evaluator_clause).filter(|_| !fair)
             {
                 if !matches!(
                     clause.profile(),
@@ -1047,7 +1047,7 @@ fn judge_plan<'r, S>(
                 // decides: both are `UnsupportedForm`, as the FR-245
                 // checker reads them (`UnsupportedItem`).
                 let automaton =
-                    position_automaton(&evaluator_clause, max_automaton_states, budget.meter())
+                    position_automaton(evaluator_clause, max_automaton_states, budget.meter())
                         .map_err(|error| match error {
                             AutomatonError::ProfileNotTranslated { .. }
                             | AutomatonError::RepeatedPunctualInterval
@@ -1107,9 +1107,8 @@ fn renamed_zone(
     let images = subject
         .place_images(permutation)
         .ok_or(ZoneCheckRefusal::Fault("clock-image"))?;
-    Ok(zone
-        .renamed(&images)
-        .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?)
+    zone.renamed(&images)
+        .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))
 }
 
 /// A run's outcome before its certificate names the item's obligation.
@@ -3361,7 +3360,7 @@ fn flat_window(
         return Ok(None);
     }
     let formula = clause.formula();
-    match WindowClaim::new(&formula, instances, period, max_states) {
+    match WindowClaim::new(formula, instances, period, max_states) {
         Ok(claim) => Ok(Some(claim)),
         Err(WindowRefusal::NestedWindow) => Ok(None),
         Err(refusal) => Err(refusal.into()),

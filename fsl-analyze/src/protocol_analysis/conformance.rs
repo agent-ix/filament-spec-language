@@ -442,7 +442,7 @@ fn recording_result(
         let assessment = match super::recording::assess_selected_recording(
             package,
             selected_protocol,
-            &recording,
+            recording,
             population.as_deref(),
             capacities,
             &compensation_limits,
@@ -513,7 +513,7 @@ fn recording_result(
             match super::recording::assess_selected_prefixes(
                 package,
                 selected_protocol,
-                &recording,
+                recording,
                 population.as_deref(),
                 capacities,
                 &compensation_limits,

@@ -216,7 +216,7 @@ fn select_time_source<'a, Policy: Selection>(
     let mut model = None;
     for candidate in graph.checked().timed_models() {
         policy.work(1)?;
-        if policy.text(candidate.model(), &binding.model())? {
+        if policy.text(candidate.model(), binding.model())? {
             model = Some(candidate);
             break;
         }
@@ -227,8 +227,8 @@ fn select_time_source<'a, Policy: Selection>(
         policy.work(1)?;
         if policy.text(&source.model, model.model())?
             && policy.node(&source.model_node, model.model_node())?
-            && policy.kind(&source.source, &binding.source())?
-            && policy.text(&source.unit, &binding.unit())?
+            && policy.kind(&source.source, binding.source())?
+            && policy.text(&source.unit, binding.unit())?
         {
             if selected.is_some() {
                 return Err(refuse(ModelStepOrderRefusalCode::MissingTimeSource).into());

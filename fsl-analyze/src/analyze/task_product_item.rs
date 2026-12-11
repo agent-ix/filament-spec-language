@@ -289,7 +289,7 @@ pub(super) fn item<'a>(
     }
     let model = model.to_owned();
     let package = package.to_owned();
-    let claim_name = checked_claim.name().clone();
+    let claim_name = checked_claim.name();
     let checked_claim: &'a filament_checked::model::task::CheckedScheduleClaim = checked_claim;
     let claim = claim.clone();
     let max_work = options.max_task_product_work;
@@ -320,7 +320,7 @@ pub(super) fn item<'a>(
                     Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
                 };
                 let product =
-                    match fsl_eval::simulation::model::TaskProductSystem::new(timed, &claim_name) {
+                    match fsl_eval::simulation::model::TaskProductSystem::new(timed, claim_name) {
                         Ok(product) => product,
                         Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
                     };

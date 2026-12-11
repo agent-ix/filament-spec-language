@@ -10,13 +10,13 @@ use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::relationship_extent::Resolution;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     admit_object_environment, AdmissionFailure, BundleKey, DocumentRef, ObservationOrigin,
     ObservationRole, ResolveBundle,
 };
 
+use super::argument::ReferenceModel;
 use super::refusal::fault;
 use super::{Declaring, Recompiled, ReplayRefusal};
 use crate::request::ReplayRequest;
@@ -195,10 +195,8 @@ pub(super) fn admit(
     let package = declaring.package;
     admit_from_projection(
         request,
-        package.checker_record().model_inputs(),
         package.checked().scope().types(),
-        &compiled.packages,
-        compiled.model_limits,
+        &compiled.reference_model(package),
         function,
         references,
         limits,
@@ -209,10 +207,8 @@ pub(super) fn admit(
 /// selections came from strict checked-v2 package projections.
 pub(super) fn admit_from_projection(
     request: &ReplayRequest,
-    selections: fsl_semantics::model::observation::ModelSelections<'_>,
     types: &TypeEnvironment,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    model_limits: ModelNormalizationLimits,
+    model: &ReferenceModel<'_>,
     function: NodeKey,
     references: &[(usize, ObjectReference)],
     limits: &crate::limits::CallerLimits,
@@ -231,10 +227,10 @@ pub(super) fn admit_from_projection(
         .map(|(_, reference)| reference.clone())
         .collect();
     let (environment, _usage) = admit_object_environment(
-        selections,
+        model.selections(),
         types,
-        packages,
-        model_limits,
+        model.packages(),
+        model.limits(),
         &provision,
         &selected,
         limits.observation,

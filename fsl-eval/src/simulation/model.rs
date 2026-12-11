@@ -151,8 +151,10 @@ pub fn from_canonical_bytes_with_budget(
 pub(crate) mod probabilistic;
 mod reference_bindings;
 mod restore;
-pub(crate) use restore::ProbabilisticKeyBudgetAdapter;
-pub use restore::{ModelRestoreBudget, ModelRestoreError};
+pub use restore::{
+    ModelRestoreBudget, ModelRestoreError, ProbabilisticKeyBudgetAdapter,
+    ProbabilisticRestoreBudgetAdapter,
+};
 mod refine;
 mod state_predicate;
 mod symbolic;
@@ -296,7 +298,7 @@ impl<'k> SelectedKeys<'k> for BTreeSet<&'k str> {
 /// The selected keys of a metered listing: each inspection and byte
 /// comparison is charged, and capacity is reserved before it grows.
 struct MeteredKeys<'k, 'b, 'm> {
-    budget: &'b crate::policy_budget::Budget<'m>,
+    budget: &'b fsl_eval_kernel::policy_budget::Budget<'m, crate::automaton::PolicyStateError>,
     keys: Vec<&'k str>,
 }
 
@@ -5743,11 +5745,8 @@ impl<'a> ModelSystem<'a> {
         meter: &mut Meter,
     ) -> Result<Vec<ModelInstance>, crate::automaton::PolicyStateError> {
         use crate::automaton::PolicyStateError;
-        use crate::policy_budget::{declaration_bytes, Budget};
-        let budget = Budget {
-            meter: std::cell::RefCell::new(meter),
-            stopped: std::cell::RefCell::new(None),
-        };
+        use fsl_eval_kernel::policy_budget::{declaration_bytes, Budget};
+        let budget = Budget::new(meter);
         budget.work(0)?;
         let ValueType::Reference(parameter) = over else {
             return Ok(Vec::new());
@@ -5858,7 +5857,7 @@ impl<'a> ModelSystem<'a> {
     fn universe_with_budget(
         &self,
         population: &DeclarationKey,
-        budget: &crate::policy_budget::Budget<'_>,
+        budget: &fsl_eval_kernel::policy_budget::Budget<'_, crate::automaton::PolicyStateError>,
     ) -> Result<Option<&Vec<String>>, crate::automaton::PolicyStateError> {
         for (candidate, keys) in &self.universes {
             budget.work(1)?;
@@ -5873,7 +5872,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         population: &fsl_semantics::model::state::StatePopulation,
         parameter: &EffectiveId,
-        budget: &crate::policy_budget::Budget<'_>,
+        budget: &fsl_eval_kernel::policy_budget::Budget<'_, crate::automaton::PolicyStateError>,
     ) -> Result<bool, crate::automaton::PolicyStateError> {
         for member in &population.member_types {
             budget.work(1)?;
@@ -6578,7 +6577,13 @@ fn check_model_bounds_with_clock_selectors(
                 .first()
                 .and_then(|key| system.model.type_identity(key));
             if let (Some(ordinal), Some(member)) = (ordinal, member) {
-                let canonical = system.model.overlapping_populations(member.clone()).iter().filter_map(|domain| system.model.population_domain_key(domain)).find(|key| matches!(key, DomainKey::Population { ordinal: actual, .. } if usize::try_from(*actual).ok() == Some(ordinal)));
+                let canonical = fsl_semantics::check::overlapping_populations(
+                    &system.model,
+                    member.clone(),
+                )
+                .iter()
+                .filter_map(|domain| system.model.population_domain_key(domain))
+                .find(|key| matches!(key, DomainKey::Population { ordinal: actual, .. } if usize::try_from(*actual).ok() == Some(ordinal)));
                 if let Some(key) = canonical {
                     if let Ok(node) =
                         fsl_semantics::model::key::population_node_key(&population.key)

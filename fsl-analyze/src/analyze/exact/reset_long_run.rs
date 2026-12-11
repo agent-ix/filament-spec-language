@@ -65,7 +65,7 @@ pub(super) fn run(
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
-    let timed = match TimedSystem::for_subject(&system, &claim.subject()) {
+    let timed = match TimedSystem::for_subject(&system, claim.subject()) {
         Ok(timed) => timed,
         Err(_) => return unavailable(subject),
     };
@@ -85,7 +85,7 @@ pub(super) fn run(
     let source = match kernel::source(
         &system,
         &timed,
-        &claim.subject(),
+        claim.subject(),
         accounting::timed_model(accounting, &limits),
         cancel,
         &mut candidate.meter,
@@ -249,7 +249,7 @@ pub(super) fn run(
     }
     let mut document = match document(
         item.clone(),
-        &bound,
+        bound,
         &source,
         &parts,
         &system,
@@ -266,7 +266,7 @@ pub(super) fn run(
             .iter()
             .find_map(
                 |(initial, _, state)| match data.solution.values.get(state.index()) {
-                    Some(ExtRational::Finite(value)) if !bound_holds(&bound, value) => {
+                    Some(ExtRational::Finite(value)) if !bound_holds(bound, value) => {
                         Some((part, *initial, *state))
                     }
                     _ => None,

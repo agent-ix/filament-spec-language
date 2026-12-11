@@ -207,7 +207,7 @@ sides carry; each side checks every row and entry against hand-written
 expectations (FR-921-AC-5). The locked-run mapping is on main since the
 admission table of QSL-3494 (FSL PR #4079): `LOCKED_RUN_TERMINAL` in
 `fsl_eval::simulation::model` (B-6), whose value type
-`fsl_eval::probabilistic::MonitorVerdict`, an enum, is the item the check's
+`fsl_eval_kernel::probabilistic::MonitorVerdict`, an enum, is the item the check's
 data records under B-10.
 
 The parts above are shared with producer code by design. A defect in them is
@@ -270,16 +270,16 @@ interface data definition:
 - `fsl_eval::simulation::protocol::fairness::ProtocolFairness`
 - `fsl_eval::simulation::protocol::fairness::ProtocolFairnessError`
 - `fsl_eval::simulation::protocol::fairness::ProtocolTarget`
-- `fsl_eval::fairness::constraint::Constraint`
-- `fsl_eval::fairness::constraint::Obligation`
-- `fsl_eval::fairness::constraint::Strength`
-- `fsl_eval::fairness::error::FairnessError`
-- `fsl_eval::fairness::graph::Edge`
-- `fsl_eval::fairness::graph::EdgeLabel`
-- `fsl_eval::fairness::graph::Identity`
-- `fsl_eval::fairness::graph::Vertex`
-- `fsl_eval::fairness::lasso::LassoFairness`
-- `fsl_eval::fairness::lasso::LoopStep`
+- `fsl_eval_kernel::fairness::constraint::Constraint`
+- `fsl_eval_kernel::fairness::constraint::Obligation`
+- `fsl_eval_kernel::fairness::constraint::Strength`
+- `fsl_eval_kernel::fairness::error::FairnessError`
+- `fsl_eval_kernel::fairness::graph::Edge`
+- `fsl_eval_kernel::fairness::graph::EdgeLabel`
+- `fsl_eval_kernel::fairness::graph::Identity`
+- `fsl_eval_kernel::fairness::graph::Vertex`
+- `fsl_eval_kernel::fairness::lasso::LassoFairness`
+- `fsl_eval_kernel::fairness::lasso::LoopStep`
 - `fsl_eval::hyper::closed::ClosedVerdict`
 - `fsl_eval::hyper::finite::FiniteFalseTuple`
 - `fsl_eval::hyper::product::Property`
@@ -320,20 +320,20 @@ interface data definition:
 - `fsl_eval::smt::refusal::Measure`
 - `fsl_eval::smt::refusal::Refusal`
 - `fsl_eval::smt::refusal::SmtEncodingRefusal`
-- `fsl_eval::probabilistic::MeasurePlan`
-- `fsl_eval::probabilistic::MeasurePayoff`
-- `fsl_eval::probabilistic::MeasureComparison`
-- `fsl_eval::probabilistic::MeasureError`
-- `fsl_eval::probabilistic::MonitorState`
-- `fsl_eval::probabilistic::FormulaState`
-- `fsl_eval::probabilistic::DeadlineKind`
-- `fsl_eval::probabilistic::DeadlinePhase`
-- `fsl_eval::probabilistic::TimedOperatorState`
-- `fsl_eval::probabilistic::MeasurePhase`
-- `fsl_eval::probabilistic::Accumulator`
-- `fsl_eval::probabilistic::Amount`
-- `fsl_eval::probabilistic::key::MeasureProductKey`
-- `fsl_eval::probabilistic::key::RewardKey`
+- `fsl_eval_kernel::probabilistic::MeasurePlan`
+- `fsl_eval_kernel::probabilistic::MeasurePayoff`
+- `fsl_eval_kernel::probabilistic::MeasureComparison`
+- `fsl_eval_kernel::probabilistic::MeasureError`
+- `fsl_eval_kernel::probabilistic::MonitorState`
+- `fsl_eval_kernel::probabilistic::FormulaState`
+- `fsl_eval_kernel::probabilistic::DeadlineKind`
+- `fsl_eval_kernel::probabilistic::DeadlinePhase`
+- `fsl_eval_kernel::probabilistic::TimedOperatorState`
+- `fsl_eval_kernel::probabilistic::MeasurePhase`
+- `fsl_eval_kernel::probabilistic::Accumulator`
+- `fsl_eval_kernel::probabilistic::Amount`
+- `fsl_eval_kernel::probabilistic::key::MeasureProductKey`
+- `fsl_eval_kernel::probabilistic::key::RewardKey`
 - `fsl_eval::simulation::model::task_automaton::AutomatonClock`
 - `fsl_eval::simulation::model::task_automaton::AutomatonDiagonal`
 - `fsl_eval::simulation::model::task_automaton::BoundedSubtraction`
@@ -451,12 +451,12 @@ data. They admit neither `TaskAutomaton` nor `TaskProductSystem`, nor task
 selection, plan construction, scheduling, rank, lowering, transition, key or
 replay methods. Producer and checker derive those rules independently over
 the same native storage.
-The exact fairness constructor `fsl_eval::fairness::graph::Vertex::new` is
+The exact fairness constructor `fsl_eval_kernel::fairness::graph::Vertex::new` is
 C-2 supplied-member assembly: its body only stores the caller's index in the
 native `Vertex`. It derives no graph membership, edge, fairness constraint or
 judgement. No other `Vertex` or `Graph` method is admitted by this recording.
-The exact functions `fsl_eval::fairness::graph::Identity::new` and
-`fsl_eval::fairness::lasso::LoopStep::new` are also C-2 supplied-member
+The exact functions `fsl_eval_kernel::fairness::graph::Identity::new` and
+`fsl_eval_kernel::fairness::lasso::LoopStep::new` are also C-2 supplied-member
 assembly. The former stores the supplied scalar; the latter stores the
 supplied label and collects the supplied identities as a set. Neither derives
 enabledness, a transition identity, an obligation or a fairness judgment.

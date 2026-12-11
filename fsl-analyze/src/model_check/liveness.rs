@@ -215,7 +215,7 @@ pub(super) fn check<'a>(
             cancel,
         ),
         (None, Some(admitted)) => {
-            ClauseIdentity::of_admitted(&fsl_package::BarePackage::new(admitted), &clause)
+            ClauseIdentity::of_admitted(&fsl_package::BarePackage::new(admitted), clause)
         }
         (None, None) => return Err(fault("liveness-reads-a-package")),
     };
@@ -406,7 +406,7 @@ where
             cancel,
         ),
         (None, Some(admitted)) => {
-            ClauseIdentity::of_admitted(&fsl_package::BarePackage::new(admitted), &clause)
+            ClauseIdentity::of_admitted(&fsl_package::BarePackage::new(admitted), clause)
         }
         (None, None) => return Err(fault("liveness-reads-a-package")),
     };
@@ -3992,9 +3992,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let max_automaton_states = self.request.limits.max_automaton_states;
         let meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
         let translated = if S::COUNTED_STEPS {
-            translate_counted(&evaluator_clause, max_automaton_states, meter)
+            translate_counted(evaluator_clause, max_automaton_states, meter)
         } else {
-            translate(&evaluator_clause, max_automaton_states, meter)
+            translate(evaluator_clause, max_automaton_states, meter)
         };
         let mut automaton = match translated {
             Ok(automaton) => automaton,
@@ -5154,7 +5154,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                         run.product.identity,
                     ) {
                         Ok(image) => image,
-                        Err(stop) => return Ok(Err(QuotientStop::Rename(stop.into()))),
+                        Err(stop) => return Ok(Err(QuotientStop::Rename(stop))),
                     };
                     if identities.insert(image.clone()) {
                         queue.push_back(image);

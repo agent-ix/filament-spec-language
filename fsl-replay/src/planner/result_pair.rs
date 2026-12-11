@@ -92,7 +92,7 @@ impl SettlementRequest {
 pub(super) fn retain_original(
     top: &Map<String, Value>,
     replaced: bool,
-    context: Option<&super::accounting::Context>,
+    context: Option<&super::accounting::AccountingContext>,
 ) -> Result<Value, RequestRefusal> {
     if replaced {
         return Ok(Value::Null);

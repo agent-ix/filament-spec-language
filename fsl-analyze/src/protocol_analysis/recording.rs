@@ -1623,7 +1623,7 @@ fn prepare_native_on_each_candidate<M: fsl_eval::simulation::protocol::MemoryMod
 /// Assess raw recording rows, retain their safe projection, then qualify against
 /// the same original native subject exactly once. Native facts never enter from a caller.
 #[implements("FR-895-AC-58", "FR-895-AC-61", "FR-896-AC-6")]
-pub(crate) fn assess_selected_recording_native<
+pub(super) fn assess_selected_recording_native<
     'a,
     M: fsl_eval::simulation::protocol::MemoryModel + 'static,
 >(
@@ -1724,7 +1724,7 @@ pub(crate) fn assess_selected_recording_native<
     "FSpec-FR-737-AC-10",
     "FSpec-FR-737-AC-11"
 )]
-pub(crate) fn assess_selected_recording_native_prefixes<
+pub(super) fn assess_selected_recording_native_prefixes<
     'a,
     M: fsl_eval::simulation::protocol::MemoryModel + 'static,
 >(
@@ -4971,9 +4971,7 @@ fn compensation_registration_obligations(
                         .any(|violation| violation != "retry-bound-exceeded")
                 {
                     Some(RecordingCause::Misordered)
-                } else if violation {
-                    Some(RecordingCause::Unexpected)
-                } else if !recovery_valid {
+                } else if violation || !recovery_valid {
                     Some(RecordingCause::Unexpected)
                 } else if pending {
                     None
@@ -5030,12 +5028,12 @@ fn requirement_obligations(
             let packages = fsl_semantics::model::intake::ModelPackageInput::new();
             let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
             let sources = [];
-            let request = crate::monitor::MonitorRequest {
-                clauses: vec![crate::monitor::MonitorClause {
+            let request = fsl_monitor::monitor::MonitorRequest {
+                clauses: vec![fsl_monitor::monitor::MonitorClause {
                     name: clause.clause().name().to_owned(),
                     over: None,
                 }],
-                trace: crate::monitor::MonitorTrace::Samples {
+                trace: fsl_monitor::monitor::MonitorTrace::Samples {
                     subject,
                     samples: &samples,
                 },
@@ -5044,7 +5042,7 @@ fn requirement_obligations(
                 sources: &sources,
                 temporal_selections: &[],
             };
-            let limits = crate::monitor::MonitorLimits {
+            let limits = fsl_monitor::monitor::MonitorLimits {
                 observation: fsl_semantics::model::observation::ObservationLimits::default(),
                 normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(
                 ),
@@ -5061,25 +5059,32 @@ fn requirement_obligations(
                     result_units: u64::MAX,
                     projection_bytes: u64::MAX,
                 },
-                max_window_values: crate::monitor::DEFAULT_MAX_WINDOW_VALUES,
-                retained_positions: crate::monitor::DEFAULT_RETAINED_POSITIONS,
-                retained_identities: crate::monitor::DEFAULT_RETAINED_IDENTITIES,
+                max_window_values: fsl_monitor::monitor::DEFAULT_MAX_WINDOW_VALUES,
+                retained_positions: fsl_monitor::monitor::DEFAULT_RETAINED_POSITIONS,
+                retained_identities: fsl_monitor::monitor::DEFAULT_RETAINED_IDENTITIES,
             };
             let outcome =
-                crate::monitor::monitor(package, &request, &limits, &filament_exact::Cancel::new())
+                fsl_monitor::monitor::monitor(
+                    package,
+                    &request,
+                    &limits,
+                    &filament_exact::Cancel::new(),
+                )
                     .ok()?
                     .into_value();
             outcome.records.first().map(|record| record.verdict)
         });
         let (verdict, cause) = match result {
-            Some(crate::monitor::MonitorVerdict::Tested) => (RecordingVerdict::Satisfied, None),
+            Some(fsl_monitor::monitor::MonitorVerdict::Tested) => {
+                (RecordingVerdict::Satisfied, None)
+            }
             Some(
-                crate::monitor::MonitorVerdict::Violated
-                | crate::monitor::MonitorVerdict::Undefined,
+                fsl_monitor::monitor::MonitorVerdict::Violated
+                | fsl_monitor::monitor::MonitorVerdict::Undefined,
             ) => (RecordingVerdict::Violated, Some(RecordingCause::Unexpected)),
             // False guards create no obligation: a closed recording has no
             // continuation that could activate one, an open recording may.
-            Some(crate::monitor::MonitorVerdict::Inactive) => {
+            Some(fsl_monitor::monitor::MonitorVerdict::Inactive) => {
                 if document.closure.state == "closed" {
                     (RecordingVerdict::Satisfied, None)
                 } else {
@@ -5220,72 +5225,49 @@ fn channel_premise_obligations(
                 }
             }
         }
-        if violated.is_none() {
-            if !matches!(channel.ordering, Ordering::Unordered) {
-                let mut keyed_pairs = BTreeMap::<String, Vec<(usize, usize)>>::new();
-                for (send, delivered_receives) in &delivered {
-                    let value =
-                        evaluate_fifo_channel_key(package, document, &channel.ordering, *send)
-                            .map(|value| format!("key:{value:?}"));
-                    let Some(value) = value else {
-                        undecided = true;
-                        continue;
-                    };
-                    if let Some(receive) = delivered_receives.iter().min() {
-                        keyed_pairs
-                            .entry(value.clone())
-                            .or_default()
-                            .push((*send, *receive));
-                    }
+        if violated.is_none() && !matches!(channel.ordering, Ordering::Unordered) {
+            let mut keyed_pairs = BTreeMap::<String, Vec<(usize, usize)>>::new();
+            for (send, delivered_receives) in &delivered {
+                let value = evaluate_fifo_channel_key(package, document, &channel.ordering, *send)
+                    .map(|value| format!("key:{value:?}"));
+                let Some(value) = value else {
+                    undecided = true;
+                    continue;
+                };
+                if let Some(receive) = delivered_receives.iter().min() {
+                    keyed_pairs
+                        .entry(value.clone())
+                        .or_default()
+                        .push((*send, *receive));
                 }
-                let mut fifo_violations = Vec::new();
-                for pairs in keyed_pairs.values() {
-                    for (first_index, (first_send, first_receive)) in pairs.iter().enumerate() {
-                        for (second_send, second_receive) in pairs.iter().skip(first_index + 1) {
-                            if causally_after(protocol, document, *second_send, *first_send)
-                                && causally_after(
-                                    protocol,
-                                    document,
-                                    *first_receive,
-                                    *second_receive,
-                                )
-                            {
-                                fifo_violations.push((
-                                    (*first_send, *second_send),
-                                    vec![
-                                        *second_receive,
-                                        *first_receive,
-                                        *first_send,
-                                        *second_send,
-                                    ],
-                                ));
-                            }
-                            if causally_after(protocol, document, *first_send, *second_send)
-                                && causally_after(
-                                    protocol,
-                                    document,
-                                    *second_receive,
-                                    *first_receive,
-                                )
-                            {
-                                fifo_violations.push((
-                                    (*first_send, *second_send),
-                                    vec![
-                                        *first_receive,
-                                        *second_receive,
-                                        *second_send,
-                                        *first_send,
-                                    ],
-                                ));
-                            }
+            }
+            let mut fifo_violations = Vec::new();
+            for pairs in keyed_pairs.values() {
+                for (first_index, (first_send, first_receive)) in pairs.iter().enumerate() {
+                    for (second_send, second_receive) in pairs.iter().skip(first_index + 1) {
+                        if causally_after(protocol, document, *second_send, *first_send)
+                            && causally_after(protocol, document, *first_receive, *second_receive)
+                        {
+                            fifo_violations.push((
+                                (*first_send, *second_send),
+                                vec![*second_receive, *first_receive, *first_send, *second_send],
+                            ));
+                        }
+                        if causally_after(protocol, document, *first_send, *second_send)
+                            && causally_after(protocol, document, *second_receive, *first_receive)
+                        {
+                            fifo_violations.push((
+                                (*first_send, *second_send),
+                                vec![*first_receive, *second_receive, *second_send, *first_send],
+                            ));
                         }
                     }
                 }
-                fifo_violations.sort_by_key(|(send_pair, _)| *send_pair);
-                if let Some((_, evidence)) = fifo_violations.into_iter().next() {
-                    violated = Some(RecordingCause::Misordered);
-                    witness = evidence;
-                }
+            }
+            fifo_violations.sort_by_key(|(send_pair, _)| *send_pair);
+            if let Some((_, evidence)) = fifo_violations.into_iter().next() {
+                violated = Some(RecordingCause::Misordered);
+                witness = evidence;
             }
         }
         if violated.is_none()
@@ -6250,7 +6232,7 @@ fn evaluate_fifo_channel_key(
         ) => {
             let payload = recording_value(
                 record,
-                &binder.value_type(),
+                binder.value_type(),
                 package.checked().scope().types(),
             )?;
             fsl_eval::value::evaluate_protocol_slot(
@@ -6369,7 +6351,7 @@ fn evaluate_body_value_with_meter<'a>(
         let Some(record) = source.record.as_ref() else {
             continue;
         };
-        frame[slot] = recording_value(record, &binder.value_type(), types);
+        frame[slot] = recording_value(record, binder.value_type(), types);
     }
     let body = body.into();
     let evaluation = match (package, body) {
@@ -7974,7 +7956,7 @@ fn control_repeat_limit(protocol: &CheckedProtocol, target: &CheckedControl) -> 
         .filter(|control| {
             control.kind().label() == "repeat"
                 && control.path().len() < target.path().len()
-                && target.path().starts_with(&control.path())
+                && target.path().starts_with(control.path())
         })
         .filter_map(|control| {
             protocol

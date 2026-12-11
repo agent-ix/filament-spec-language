@@ -5182,14 +5182,17 @@ impl RecordingPreparationFailure {
             .and_then(super::RecordingSettlement::preparation_source)
     }
 
+    /// The request item whose recording preparation was refused.
     #[implements("FR-621-AC-42")]
     pub fn request_index(&self) -> RequestIndex {
         self.request_index
     }
+    /// The terminal records the run held when preparation was refused.
     #[implements("FR-621-AC-42")]
     pub fn records(&self) -> &[TerminalRecord] {
         &self.records
     }
+    /// The recording settlements the run held when preparation was refused.
     #[implements("FR-621-AC-42")]
     pub fn recording_settlements(&self) -> &[super::RecordingSettlement] {
         &self.recording_settlements
@@ -5241,10 +5244,16 @@ pub enum AnalyzeDocumentError {
     IncompleteProjection(fsl_foundation::semantic_incomplete::IncompleteProjectionState),
     /// A funded projection's native allocation failed.
     #[error("semantic-incomplete projection allocation failed: {requested}")]
-    IncompleteProjectionAllocation { requested: usize },
+    IncompleteProjectionAllocation {
+        /// The size of the native allocation that failed.
+        requested: usize,
+    },
     /// A funded projection's native layout exceeded addressable capacity.
     #[error("semantic-incomplete projection capacity failed: {requested}")]
-    IncompleteProjectionCapacity { requested: usize },
+    IncompleteProjectionCapacity {
+        /// The requested size that exceeded addressable capacity.
+        requested: usize,
+    },
     /// An internal fault stopped the run.
     #[error("the analyze run faulted")]
     Fault,
@@ -5449,6 +5458,7 @@ impl RegistryEntry {
 /// counterexamples, each item's FR-621 entry, the registry, the FR-621
 /// document over them and its FR-285 exit code.
 pub struct SettledRun {
+    /// The recording-item settlements, with their accounting and assessments.
     pub recording_settlements: Vec<super::RecordingSettlement>,
     /// One terminal record per item, in request-index order.
     pub records: Vec<TerminalRecord>,

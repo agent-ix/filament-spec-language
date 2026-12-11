@@ -302,7 +302,7 @@ fn subject_of(
         })
         .ok_or(Lowering::Absent)?;
     let set = model.task_set_of(checked).ok_or(Lowering::Absent)?;
-    let name = QualifiedName::new(vec![identifier(&set.name())?]).map_err(|_| Lowering::Absent)?;
+    let name = QualifiedName::new(vec![identifier(set.name())?]).map_err(|_| Lowering::Absent)?;
     let tasks = set
         .tasks()
         .iter()

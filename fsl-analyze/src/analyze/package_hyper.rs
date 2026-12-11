@@ -419,7 +419,7 @@ impl<'a> PackageHyperSubject<'a> {
                 let reference = match (
                     source_clause
                         .parameters()
-                        .get(0)
+                        .first()
                         .map(|parameter| parameter.object()),
                     evidence.over().first(),
                 ) {

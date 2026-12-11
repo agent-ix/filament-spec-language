@@ -494,6 +494,7 @@ fn publish_state_clauses(
 /// store, a read-modify-write or local over the places its enclosing
 /// `parallel` controls share, with its ordering admitted and, under a
 /// weak default, its shape.
+#[implements("FR-503-AC-7")]
 fn classify_accesses(
     reading: &Reading<'_>,
     views: Vec<EffectiveView>,
@@ -515,7 +516,7 @@ fn classify_accesses(
             continue;
         };
         let (Some(checked), Some(bound)) = (
-            checked_protocols.get(checked_index),
+            checked_protocols.get_mut(checked_index),
             protocol_bindings.get(checked_index),
         ) else {
             continue;
@@ -548,11 +549,7 @@ fn classify_accesses(
             )
         });
         match classified {
-            Ok(accesses) => {
-                if let Some(checked) = checked_protocols.get_mut(index) {
-                    checked.set_accesses(accesses);
-                }
-            }
+            Ok(accesses) => checked.set_accesses(accesses),
             Err(found) => {
                 access_refusals.extend(found.into_iter().map(|(_, refusal)| refusal));
             }

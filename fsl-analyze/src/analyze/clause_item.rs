@@ -865,7 +865,7 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
             .members
             .function
             .as_ref()
-            .and_then(|_| source_observation)
+            .and(source_observation)
             .map(
                 |source| filament_semantic_value::value_path::ObservationIdentity {
                     authority: source.authority.clone(),
@@ -1127,7 +1127,7 @@ pub(crate) fn replay_protocol_over(
         observation: members
             .function
             .as_ref()
-            .and_then(|_| inputs.source_observation)
+            .and(inputs.source_observation)
             .map(
                 |source| filament_semantic_value::value_path::ObservationIdentity {
                     authority: source.authority.clone(),
@@ -1367,13 +1367,11 @@ impl<'a> PackageClauseSubject<'a> {
                     Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                 };
                 let max_clocks = form.max_clocks.unwrap_or(DEFAULT_MAX_CLOCKS);
-                let timed =
-                    match TimedSystem::with_max_clocks(&system, &binding.model(), max_clocks) {
-                        Ok(timed) => timed,
-                        Err(refusal) => {
-                            return Ok(EngineReport::Refused(subject_refusal(&refusal)))
-                        }
-                    };
+                let timed = match TimedSystem::with_max_clocks(&system, binding.model(), max_clocks)
+                {
+                    Ok(timed) => timed,
+                    Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
+                };
                 let Ok(letters) = system.package_clause_letters_for_use_with_identity(
                     &subject.source_clause,
                     &subject.occurrence,
@@ -1405,7 +1403,7 @@ impl<'a> PackageClauseSubject<'a> {
                         },
                         certificate: fsl_replay::ZoneCertificateRequest {
                             subject: certificate_subject,
-                            model: &binding.model(),
+                            model: binding.model(),
                             max_clocks,
                             item: fsl_replay::CertifiedItem::Clause {
                                 claim: subject.occurrence.clone(),

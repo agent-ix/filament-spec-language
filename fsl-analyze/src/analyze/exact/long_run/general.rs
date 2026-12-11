@@ -188,7 +188,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
-    let timed = match TimedSystem::for_subject(&system, &claim.subject()) {
+    let timed = match TimedSystem::for_subject(&system, claim.subject()) {
         Ok(timed) => timed,
         Err(_) => return unavailable(),
     };
@@ -364,7 +364,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
                 else {
                     return None;
                 };
-                (!holds(&bound, value)).then_some((part, *state))
+                (!holds(bound, value)).then_some((part, *state))
             })
     });
     let checker = match check_subject(&simulation, cancel) {

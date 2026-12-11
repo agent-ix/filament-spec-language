@@ -1082,7 +1082,7 @@ fn keying_a_second_declaration_onto_a_recorded_node_refuses() {
 #[test]
 fn the_model_matches_have_no_catch_all_arm() {
     let source = include_str!("../model.rs");
-    let key_source = include_str!("../../../model/key.rs");
+    let key_source = include_str!("../../../../../fsl-semantics-model/src/model/key.rs");
     fn body_of<'a>(source: &'a str, signature: &str) -> &'a str {
         let start = source.find(signature).expect("the function exists");
         let end = source[start..]
