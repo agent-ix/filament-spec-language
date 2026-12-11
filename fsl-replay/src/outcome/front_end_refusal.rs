@@ -12,7 +12,9 @@ use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::Setting;
 use fsl_foundation::{Code, NonEmptyVec, SourceIdentity, Span};
 use fsl_package::{EmitRefusal, ImportViewRefusal, LinkRefusal, OmittedNode};
-use fsl_semantics::check::{CheckCause, ProfileRefusal, RetainedCheckRefusal, SemanticCheckRefusal};
+use fsl_semantics::check::{
+    CheckCause, ProfileRefusal, RetainedCheckRefusal, SemanticCheckRefusal,
+};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::{UnitIntakeCause, UnitIntakeRefusal};
 use fsl_semantics::model::refusal::MemberPath;

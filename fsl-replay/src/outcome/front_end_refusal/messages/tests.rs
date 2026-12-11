@@ -3,7 +3,9 @@
 
 use super::{check_message, signature_source, value_type_source};
 use filament_exact::{Integer, IntegerInterval, ValueType};
-use filament_semantic_value::location::{ExpressionLocation as Location, ExpressionOwner as Origin};
+use filament_semantic_value::location::{
+    ExpressionLocation as Location, ExpressionOwner as Origin,
+};
 use fsl_foundation::diagnostic::unit_spelling;
 use fsl_foundation::{Code, Span};
 use fsl_semantics::check::Edge;
@@ -160,10 +162,7 @@ fn map_bounded_and_carried_quantity_types_have_a_source_spelling() {
         value_type_source(&carried(filament_exact::QuantityCarrier::Rational(
             rational
         ))),
-        format!(
-            "Quantity<{}, Rational[-3, 7; 1, 12]>",
-            unit_spelling(&unit)
-        )
+        format!("Quantity<{}, Rational[-3, 7; 1, 12]>", unit_spelling(&unit))
     );
 }
 
@@ -235,9 +234,8 @@ fn channel_delivery_range_message_names_the_channel_and_both_counts() {
     };
     let message = check_message(&[refusal]);
     assert!(
-        message.ends_with(
-            "channel `Pay` delivers between 4 and 3, the lower count above the upper"
-        ),
+        message
+            .ends_with("channel `Pay` delivers between 4 and 3, the lower count above the upper"),
         "{message}"
     );
 }
@@ -261,8 +259,7 @@ fn fifo_key_instability_message_names_the_type_and_channel() {
     };
     let message = check_message(&[refusal]);
     assert!(
-        message
-            .ends_with("key type Integer of channel Q is not FIFO-key-stable (key = m.ready)"),
+        message.ends_with("key type Integer of channel Q is not FIFO-key-stable (key = m.ready)"),
         "{message}"
     );
 }

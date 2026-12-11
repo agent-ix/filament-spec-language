@@ -239,13 +239,13 @@ mod call;
 mod identity_form;
 mod package_call;
 mod run_value;
+pub use crate::outcome::call_record::{CallIncomplete, CallLocus, CallRefusal};
 #[cfg(test)]
 pub(crate) use call::tests::bounded_record_fixture;
 pub use call::{
     run, Call, CallArgument, CallOutcome, CallSnapshot, CallValue, RunRefusal, RunRequest,
     WireArgument, DEFAULT_LIVE_OCCURRENCES,
 };
-pub use crate::outcome::call_record::{CallIncomplete, CallLocus, CallRefusal};
 #[cfg(test)]
 pub(crate) use call::{run_compiled, CallSources};
 pub(crate) use call::{run_reading, run_reading_with_policy, CallEmissionPolicy};

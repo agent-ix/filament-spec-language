@@ -34805,15 +34805,15 @@ baseline	fsl-replay	enum	shared_wire::graph_evidence::UndefinedEvaluationTag
 baseline	fsl-replay	enum	shared_wire::model_step::ModelTransitionRead	replaces	fsl-replay	enum	spine::native_result::temporal::model_read::ModelTransitionRead
 baseline	fsl-replay	enum	shared_wire::model_step::StepTag	replaces	fsl-replay	enum	spine::native_result::temporal::model_read::StepTag
 origin	fsl-replay	enum	spine::ImportRefusal
-baseline	fsl-replay	enum	spine::ImportRefusal
+baseline	fsl-replay	enum	outcome::front_end_refusal::ImportRefusal	replaces	fsl-replay	enum	spine::ImportRefusal
 origin	fsl-replay	enum	spine::ProfileUseKind
 baseline	fsl-replay	enum	spine::ProfileUseKind
 origin	fsl-replay	enum	spine::ProtocolResult
 baseline	fsl-replay	enum	spine::ProtocolResult
 origin	fsl-replay	enum	spine::SourceHolder
-baseline	fsl-replay	enum	spine::SourceHolder
+baseline	fsl-replay	enum	outcome::front_end_refusal::SourceHolder	replaces	fsl-replay	enum	spine::SourceHolder
 origin	fsl-replay	enum	spine::UnitListRefusal
-baseline	fsl-replay	enum	spine::UnitListRefusal
+baseline	fsl-replay	enum	outcome::front_end_refusal::UnitListRefusal	replaces	fsl-replay	enum	spine::UnitListRefusal
 origin	fsl-replay	enum	spine::bind::BindIdentityCause
 baseline	fsl-replay	enum	spine::bind::BindIdentityCause
 origin	fsl-replay	enum	spine::bind::BindOutcome
@@ -35157,7 +35157,7 @@ baseline	fsl-replay	field	call_site::CallSite::package_id
 origin	fsl-replay	field	call_site::CallSite::site
 baseline	fsl-replay	field	call_site::CallSite::site
 origin	fsl-replay	field	call_site::ClauseName::0
-baseline	fsl-replay	field	call_site::ClauseName::0
+baseline	fsl-replay	field	outcome::call_site_refusal::ClauseName::0	replaces	fsl-replay	field	call_site::ClauseName::0
 origin	fsl-replay	field	call_site::ClauseSite::name
 baseline	fsl-replay	field	call_site::ClauseSite::name
 origin	fsl-replay	field	call_site::ClauseSite::node
@@ -35165,11 +35165,11 @@ baseline	fsl-replay	field	call_site::ClauseSite::node
 origin	fsl-replay	field	call_site::ClauseSite::occurrence
 baseline	fsl-replay	field	call_site::ClauseSite::occurrence
 origin	fsl-replay	field	call_site::FieldName::field
-baseline	fsl-replay	field	call_site::FieldName::field
+baseline	fsl-replay	field	outcome::call_site_refusal::FieldName::field	replaces	fsl-replay	field	call_site::FieldName::field
 origin	fsl-replay	field	call_site::FieldName::model
-baseline	fsl-replay	field	call_site::FieldName::model
+baseline	fsl-replay	field	outcome::call_site_refusal::FieldName::model	replaces	fsl-replay	field	call_site::FieldName::model
 origin	fsl-replay	field	call_site::FieldName::object
-baseline	fsl-replay	field	call_site::FieldName::object
+baseline	fsl-replay	field	outcome::call_site_refusal::FieldName::object	replaces	fsl-replay	field	call_site::FieldName::object
 origin	fsl-replay	field	call_site::FieldSite::domain
 baseline	fsl-replay	field	call_site::FieldSite::domain
 origin	fsl-replay	field	call_site::FunctionSite::declaration
@@ -35181,9 +35181,9 @@ baseline	fsl-replay	field	call_site::FunctionSite::parameters
 origin	fsl-replay	field	call_site::FunctionSite::value_parity
 baseline	fsl-replay	field	call_site::FunctionSite::value_parity
 origin	fsl-replay	field	call_site::ImportedFunctionName::function
-baseline	fsl-replay	field	call_site::ImportedFunctionName::function
+baseline	fsl-replay	field	outcome::call_site_refusal::ImportedFunctionName::function	replaces	fsl-replay	field	call_site::ImportedFunctionName::function
 origin	fsl-replay	field	call_site::ImportedFunctionName::library
-baseline	fsl-replay	field	call_site::ImportedFunctionName::library
+baseline	fsl-replay	field	outcome::call_site_refusal::ImportedFunctionName::library	replaces	fsl-replay	field	call_site::ImportedFunctionName::library
 origin	fsl-replay	field	call_site::ImportedFunctionSite::function
 baseline	fsl-replay	field	call_site::ImportedFunctionSite::function
 origin	fsl-replay	field	call_site::ImportedFunctionSite::library
@@ -38688,9 +38688,9 @@ origin	fsl-replay	field	spine::ExportLimits::nodes
 origin	fsl-replay	field	spine::ExportLimits::output_bytes
 origin	fsl-replay	field	spine::ExportLimits::work_units
 origin	fsl-replay	field	spine::LocatedCheckRefusal::refusal
-baseline	fsl-replay	field	spine::LocatedCheckRefusal::refusal
+baseline	fsl-replay	field	outcome::front_end_refusal::LocatedCheckRefusal::refusal	replaces	fsl-replay	field	spine::LocatedCheckRefusal::refusal
 origin	fsl-replay	field	spine::LocatedCheckRefusal::region
-baseline	fsl-replay	field	spine::LocatedCheckRefusal::region
+baseline	fsl-replay	field	outcome::front_end_refusal::LocatedCheckRefusal::region	replaces	fsl-replay	field	spine::LocatedCheckRefusal::region
 origin	fsl-replay	field	spine::ProfileUseResult::admission
 baseline	fsl-replay	field	spine::ProfileUseResult::admission
 origin	fsl-replay	field	spine::ProfileUseResult::alias
@@ -39682,15 +39682,15 @@ baseline	fsl-replay	field	spine::refinement::Classification::causes
 origin	fsl-replay	field	spine::refinement::Classification::class
 baseline	fsl-replay	field	spine::refinement::Classification::class
 origin	fsl-replay	field	spine::refinement::ReachedLimit::bound
-baseline	fsl-replay	field	spine::refinement::ReachedLimit::bound
+baseline	fsl-replay	field	outcome::front_end_refusal::causes::ReachedLimit::bound	replaces	fsl-replay	field	spine::refinement::ReachedLimit::bound
 origin	fsl-replay	field	spine::refinement::ReachedLimit::name
-baseline	fsl-replay	field	spine::refinement::ReachedLimit::name
+baseline	fsl-replay	field	outcome::front_end_refusal::causes::ReachedLimit::name	replaces	fsl-replay	field	spine::refinement::ReachedLimit::name
 origin	fsl-replay	field	spine::refinement::RefusalCause::cause
-baseline	fsl-replay	field	spine::refinement::RefusalCause::cause
+baseline	fsl-replay	field	outcome::front_end_refusal::causes::RefusalCause::cause	replaces	fsl-replay	field	spine::refinement::RefusalCause::cause
 origin	fsl-replay	field	spine::refinement::RefusalCause::code
-baseline	fsl-replay	field	spine::refinement::RefusalCause::code
+baseline	fsl-replay	field	outcome::front_end_refusal::causes::RefusalCause::code	replaces	fsl-replay	field	spine::refinement::RefusalCause::code
 origin	fsl-replay	field	spine::refinement::RefusalCause::limit
-baseline	fsl-replay	field	spine::refinement::RefusalCause::limit
+baseline	fsl-replay	field	outcome::front_end_refusal::causes::RefusalCause::limit	replaces	fsl-replay	field	spine::refinement::RefusalCause::limit
 origin	fsl-replay	field	spine::refinement::RunClassification::classification
 baseline	fsl-replay	field	spine::refinement::RunClassification::classification
 origin	fsl-replay	field	spine::refinement::RunClassification::stage
@@ -39969,9 +39969,9 @@ origin	fsl-replay	field	spine::run_value::UnitBoundDefect::constraint
 baseline	fsl-replay	field	spine::run_value::UnitBoundDefect::constraint
 origin	fsl-replay	field	spine::run_value::UnitBoundDefect::keyword
 baseline	fsl-replay	field	spine::run_value::UnitBoundDefect::keyword
-baseline	fsl-replay	field	spine::run_vocabulary::OperationName::model	replaces	fsl-replay	field	spine::clause::OperationName::model
-baseline	fsl-replay	field	spine::run_vocabulary::OperationName::object	replaces	fsl-replay	field	spine::clause::OperationName::object
-baseline	fsl-replay	field	spine::run_vocabulary::OperationName::operation	replaces	fsl-replay	field	spine::clause::OperationName::operation
+baseline	fsl-replay	field	outcome::call_site_refusal::OperationName::model	replaces	fsl-replay	field	spine::clause::OperationName::model
+baseline	fsl-replay	field	outcome::call_site_refusal::OperationName::object	replaces	fsl-replay	field	spine::clause::OperationName::object
+baseline	fsl-replay	field	outcome::call_site_refusal::OperationName::operation	replaces	fsl-replay	field	spine::clause::OperationName::operation
 baseline	fsl-replay	field	spine::run_vocabulary::PackageAtomAttributionFailure::atom	replaces	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::atom
 baseline	fsl-replay	field	spine::run_vocabulary::PackageAtomAttributionFailure::budget_context	replaces	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::budget_context
 baseline	fsl-replay	field	spine::run_vocabulary::PackageAtomAttributionFailure::original_evaluation	replaces	fsl-replay	field	spine::clause::temporal::package_window::PackageAtomAttributionFailure::original_evaluation
@@ -41139,11 +41139,11 @@ baseline	fsl-replay	method	call_site::CallSiteContext::call_site
 origin	fsl-replay	method	call_site::CallSiteContext::new
 baseline	fsl-replay	method	call_site::CallSiteContext::new
 origin	fsl-replay	method	call_site::CallSiteRefusal::cause
-baseline	fsl-replay	method	call_site::CallSiteRefusal::cause
+baseline	fsl-replay	method	outcome::call_site_refusal::CallSiteRefusal::cause	replaces	fsl-replay	method	call_site::CallSiteRefusal::cause
 origin	fsl-replay	method	call_site::CallSiteRefusal::code
-baseline	fsl-replay	method	call_site::CallSiteRefusal::code
+baseline	fsl-replay	method	outcome::call_site_refusal::CallSiteRefusal::code	replaces	fsl-replay	method	call_site::CallSiteRefusal::code
 origin	fsl-replay	method	call_site::CallSiteRefusal::selection
-baseline	fsl-replay	method	call_site::CallSiteRefusal::selection
+baseline	fsl-replay	method	outcome::call_site_refusal::CallSiteRefusal::selection	replaces	fsl-replay	method	call_site::CallSiteRefusal::selection
 origin	fsl-replay	method	call_site::FunctionSite::obligation_identity
 baseline	fsl-replay	method	call_site::FunctionSite::obligation_identity
 origin	fsl-replay	method	call_site::OperationSite::obligation_identity
@@ -43752,37 +43752,37 @@ baseline	fsl-replay	method	shared_wire::transition::TransitionIdentity::read
 origin	fsl-replay	method	shared_wire::transition::TransitionIdentity::read_within
 baseline	fsl-replay	method	shared_wire::transition::TransitionIdentity::read_within
 origin	fsl-replay	method	spine::CheckRefusals::as_slice
-baseline	fsl-replay	method	spine::CheckRefusals::as_slice
+baseline	fsl-replay	method	outcome::front_end_refusal::CheckRefusals::as_slice	replaces	fsl-replay	method	spine::CheckRefusals::as_slice
 origin	fsl-replay	method	spine::CheckRefusals::at_first
-baseline	fsl-replay	method	spine::CheckRefusals::at_first
+baseline	fsl-replay	method	outcome::front_end_refusal::CheckRefusals::at_first	replaces	fsl-replay	method	spine::CheckRefusals::at_first
 origin	fsl-replay	method	spine::CheckRefusals::first_region
-baseline	fsl-replay	method	spine::CheckRefusals::first_region
+baseline	fsl-replay	method	outcome::front_end_refusal::CheckRefusals::first_region	replaces	fsl-replay	method	spine::CheckRefusals::first_region
 origin	fsl-replay	method	spine::CheckRefusals::head
-baseline	fsl-replay	method	spine::CheckRefusals::head
+baseline	fsl-replay	method	outcome::front_end_refusal::CheckRefusals::head	replaces	fsl-replay	method	spine::CheckRefusals::head
 origin	fsl-replay	method	spine::CheckRefusals::into_refusals
-baseline	fsl-replay	method	spine::CheckRefusals::into_refusals
+baseline	fsl-replay	method	outcome::front_end_refusal::CheckRefusals::into_refusals	replaces	fsl-replay	method	spine::CheckRefusals::into_refusals
 origin	fsl-replay	method	spine::CheckRefusals::new
-baseline	fsl-replay	method	spine::CheckRefusals::new
+baseline	fsl-replay	method	outcome::front_end_refusal::CheckRefusals::new	replaces	fsl-replay	method	spine::CheckRefusals::new
 origin	fsl-replay	method	spine::CompileRefusal::cause
-baseline	fsl-replay	method	spine::CompileRefusal::cause
+baseline	fsl-replay	method	outcome::front_end_refusal::CompileRefusal::cause	replaces	fsl-replay	method	spine::CompileRefusal::cause
 origin	fsl-replay	method	spine::CompileRefusal::code
-baseline	fsl-replay	method	spine::CompileRefusal::code
+baseline	fsl-replay	method	outcome::front_end_refusal::CompileRefusal::code	replaces	fsl-replay	method	spine::CompileRefusal::code
 origin	fsl-replay	method	spine::CompileRefusal::fields
-baseline	fsl-replay	method	spine::CompileRefusal::fields
+baseline	fsl-replay	method	outcome::front_end_refusal::CompileRefusal::fields	replaces	fsl-replay	method	spine::CompileRefusal::fields
 origin	fsl-replay	method	spine::CompileRefusal::imported_check_origin
-baseline	fsl-replay	method	spine::CompileRefusal::imported_check_origin
+baseline	fsl-replay	method	outcome::front_end_refusal::CompileRefusal::imported_check_origin	replaces	fsl-replay	method	spine::CompileRefusal::imported_check_origin
 origin	fsl-replay	method	spine::CompileRefusal::limit
-baseline	fsl-replay	method	spine::CompileRefusal::limit
+baseline	fsl-replay	method	outcome::front_end_refusal::CompileRefusal::limit	replaces	fsl-replay	method	spine::CompileRefusal::limit
 origin	fsl-replay	method	spine::CompileRefusal::outcome_diagnostics
-baseline	fsl-replay	method	spine::CompileRefusal::outcome_diagnostics
+baseline	fsl-replay	method	outcome::front_end_refusal::CompileRefusal::outcome_diagnostics	replaces	fsl-replay	method	spine::CompileRefusal::outcome_diagnostics
 origin	fsl-replay	method	spine::CompileRefusal::render_for
-baseline	fsl-replay	method	spine::CompileRefusal::render_for
+baseline	fsl-replay	method	outcome::front_end_refusal::CompileRefusal::render_for	replaces	fsl-replay	method	spine::CompileRefusal::render_for
 origin	fsl-replay	method	spine::CompileRefusal::selection
-baseline	fsl-replay	method	spine::CompileRefusal::selection
+baseline	fsl-replay	method	outcome::front_end_refusal::CompileRefusal::selection	replaces	fsl-replay	method	spine::CompileRefusal::selection
 origin	fsl-replay	method	spine::CompileRefusal::stage
-baseline	fsl-replay	method	spine::CompileRefusal::stage
+baseline	fsl-replay	method	outcome::front_end_refusal::CompileRefusal::stage	replaces	fsl-replay	method	spine::CompileRefusal::stage
 origin	fsl-replay	method	spine::CompileRefusal::unbounded_parameter_origin
-baseline	fsl-replay	method	spine::CompileRefusal::unbounded_parameter_origin
+baseline	fsl-replay	method	outcome::front_end_refusal::CompileRefusal::unbounded_parameter_origin	replaces	fsl-replay	method	spine::CompileRefusal::unbounded_parameter_origin
 origin	fsl-replay	method	spine::DependencyInput::with_integer_division
 baseline	fsl-replay	method	spine::DependencyInput::with_integer_division
 origin	fsl-replay	method	spine::DependencyInput::with_library_units
@@ -43790,24 +43790,24 @@ baseline	fsl-replay	method	spine::DependencyInput::with_library_units
 origin	fsl-replay	method	spine::DependencyInput::with_refinement_internals
 baseline	fsl-replay	method	spine::DependencyInput::with_refinement_internals
 origin	fsl-replay	method	spine::DependencyInputRefusal::cause
-baseline	fsl-replay	method	spine::DependencyInputRefusal::cause
+baseline	fsl-replay	method	outcome::front_end_refusal::DependencyInputRefusal::cause	replaces	fsl-replay	method	spine::DependencyInputRefusal::cause
 origin	fsl-replay	method	spine::DependencyInputRefusal::code
-baseline	fsl-replay	method	spine::DependencyInputRefusal::code
+baseline	fsl-replay	method	outcome::front_end_refusal::DependencyInputRefusal::code	replaces	fsl-replay	method	spine::DependencyInputRefusal::code
 origin	fsl-replay	method	spine::DependencyInputRefusal::host_cause
-baseline	fsl-replay	method	spine::DependencyInputRefusal::host_cause
+baseline	fsl-replay	method	outcome::front_end_refusal::DependencyInputRefusal::host_cause	replaces	fsl-replay	method	spine::DependencyInputRefusal::host_cause
 origin	fsl-replay	method	spine::ImportRefusal::cause
-baseline	fsl-replay	method	spine::ImportRefusal::cause
+baseline	fsl-replay	method	outcome::front_end_refusal::ImportRefusal::cause	replaces	fsl-replay	method	spine::ImportRefusal::cause
 origin	fsl-replay	method	spine::ImportRefusal::code
-baseline	fsl-replay	method	spine::ImportRefusal::code
+baseline	fsl-replay	method	outcome::front_end_refusal::ImportRefusal::code	replaces	fsl-replay	method	spine::ImportRefusal::code
 origin	fsl-replay	method	spine::NestedRefusal::into_boxed
-baseline	fsl-replay	method	spine::NestedRefusal::into_boxed
+baseline	fsl-replay	method	outcome::front_end_refusal::NestedRefusal::into_boxed	replaces	fsl-replay	method	spine::NestedRefusal::into_boxed
 origin	fsl-replay	method	spine::SpineStage::as_str
 origin	fsl-replay	method	spine::UnitListRefusal::cause
-baseline	fsl-replay	method	spine::UnitListRefusal::cause
+baseline	fsl-replay	method	outcome::front_end_refusal::UnitListRefusal::cause	replaces	fsl-replay	method	spine::UnitListRefusal::cause
 origin	fsl-replay	method	spine::UnitListRefusal::code
-baseline	fsl-replay	method	spine::UnitListRefusal::code
+baseline	fsl-replay	method	outcome::front_end_refusal::UnitListRefusal::code	replaces	fsl-replay	method	spine::UnitListRefusal::code
 origin	fsl-replay	method	spine::UnitListRefusal::region
-baseline	fsl-replay	method	spine::UnitListRefusal::region
+baseline	fsl-replay	method	outcome::front_end_refusal::UnitListRefusal::region	replaces	fsl-replay	method	spine::UnitListRefusal::region
 baseline	fsl-replay	method	spine::analysis_key::KeyReadError::cause	replaces	fsl-replay	method	protocol_analysis::KeyReadError::cause
 baseline	fsl-replay	method	spine::analysis_key::KeyReadError::code	replaces	fsl-replay	method	protocol_analysis::KeyReadError::code
 baseline	fsl-replay	method	spine::analysis_key::MissingMember::cause	replaces	fsl-replay	method	protocol_analysis::MissingMember::cause
@@ -44298,9 +44298,9 @@ baseline	fsl-replay	method	spine::protocol_structure::GlobalStructure::from_pack
 origin	fsl-replay	method	spine::refinement::Classification::limits
 baseline	fsl-replay	method	spine::refinement::Classification::limits
 origin	fsl-replay	method	spine::refinement::CompileRefusal::causes
-baseline	fsl-replay	method	spine::refinement::CompileRefusal::causes
+baseline	fsl-replay	method	outcome::front_end_refusal::causes::CompileRefusal::causes	replaces	fsl-replay	method	spine::refinement::CompileRefusal::causes
 origin	fsl-replay	method	spine::refusal_types::LocatedAssemblyRefusal::pairs
-baseline	fsl-replay	method	spine::refusal_types::LocatedAssemblyRefusal::pairs
+baseline	fsl-replay	method	outcome::front_end_refusal::types::LocatedAssemblyRefusal::pairs	replaces	fsl-replay	method	spine::refusal_types::LocatedAssemblyRefusal::pairs
 origin	fsl-replay	method	spine::relationships::RelationshipSelection::admit
 baseline	fsl-replay	method	spine::relationships::RelationshipSelection::admit
 origin	fsl-replay	method	spine::relationships::RelationshipSelection::declaration_identity_for
@@ -44881,41 +44881,23 @@ baseline	fsl-replay	reexport	CallSiteContext::call_site
 origin	fsl-replay	reexport	CallSiteContext::new
 baseline	fsl-replay	reexport	CallSiteContext::new
 origin	fsl-replay	reexport	CallSiteRefusal::AmbiguousOperation
-baseline	fsl-replay	reexport	CallSiteRefusal::AmbiguousOperation
 origin	fsl-replay	reexport	CallSiteRefusal::Compile
-baseline	fsl-replay	reexport	CallSiteRefusal::Compile
 origin	fsl-replay	reexport	CallSiteRefusal::Dependency
-baseline	fsl-replay	reexport	CallSiteRefusal::Dependency
 origin	fsl-replay	reexport	CallSiteRefusal::DependencyInput
-baseline	fsl-replay	reexport	CallSiteRefusal::DependencyInput
 origin	fsl-replay	reexport	CallSiteRefusal::Import
-baseline	fsl-replay	reexport	CallSiteRefusal::Import
 origin	fsl-replay	reexport	CallSiteRefusal::ModelIntake
-baseline	fsl-replay	reexport	CallSiteRefusal::ModelIntake
 origin	fsl-replay	reexport	CallSiteRefusal::NotAnOperationOwner
-baseline	fsl-replay	reexport	CallSiteRefusal::NotAnOperationOwner
 origin	fsl-replay	reexport	CallSiteRefusal::NotImportable
-baseline	fsl-replay	reexport	CallSiteRefusal::NotImportable
 origin	fsl-replay	reexport	CallSiteRefusal::UnknownClause
-baseline	fsl-replay	reexport	CallSiteRefusal::UnknownClause
 origin	fsl-replay	reexport	CallSiteRefusal::UnknownField
-baseline	fsl-replay	reexport	CallSiteRefusal::UnknownField
 origin	fsl-replay	reexport	CallSiteRefusal::UnknownFunction
-baseline	fsl-replay	reexport	CallSiteRefusal::UnknownFunction
 origin	fsl-replay	reexport	CallSiteRefusal::UnknownImport
-baseline	fsl-replay	reexport	CallSiteRefusal::UnknownImport
 origin	fsl-replay	reexport	CallSiteRefusal::UnknownImportedFunction
-baseline	fsl-replay	reexport	CallSiteRefusal::UnknownImportedFunction
 origin	fsl-replay	reexport	CallSiteRefusal::UnknownOperation
-baseline	fsl-replay	reexport	CallSiteRefusal::UnknownOperation
 origin	fsl-replay	reexport	CallSiteRefusal::UnknownPopulation
-baseline	fsl-replay	reexport	CallSiteRefusal::UnknownPopulation
 origin	fsl-replay	reexport	CallSiteRefusal::cause
-baseline	fsl-replay	reexport	CallSiteRefusal::cause
 origin	fsl-replay	reexport	CallSiteRefusal::code
-baseline	fsl-replay	reexport	CallSiteRefusal::code
 origin	fsl-replay	reexport	CallSiteRefusal::selection
-baseline	fsl-replay	reexport	CallSiteRefusal::selection
 origin	fsl-replay	reexport	CallSiteSelection
 baseline	fsl-replay	reexport	CallSiteSelection
 origin	fsl-replay	reexport	CallValue
@@ -45319,7 +45301,6 @@ baseline	fsl-replay	reexport	ClauseIncomplete::Stopped
 origin	fsl-replay	reexport	ClauseName
 baseline	fsl-replay	reexport	ClauseName
 origin	fsl-replay	reexport	ClauseName::0
-baseline	fsl-replay	reexport	ClauseName::0
 origin	fsl-replay	reexport	ClauseObservation
 baseline	fsl-replay	reexport	ClauseObservation
 origin	fsl-replay	reexport	ClauseObservation::Current
@@ -45507,67 +45488,36 @@ baseline	fsl-replay	reexport	CommandErrorRecord
 origin	fsl-replay	reexport	CompileRefusal
 baseline	fsl-replay	reexport	CompileRefusal
 origin	fsl-replay	reexport	CompileRefusal::Assembly
-baseline	fsl-replay	reexport	CompileRefusal::Assembly
 origin	fsl-replay	reexport	CompileRefusal::CanonicalIdentity
-baseline	fsl-replay	reexport	CompileRefusal::CanonicalIdentity
 origin	fsl-replay	reexport	CompileRefusal::Check
-baseline	fsl-replay	reexport	CompileRefusal::Check
 origin	fsl-replay	reexport	CompileRefusal::CheckerRefusalCustody
-baseline	fsl-replay	reexport	CompileRefusal::CheckerRefusalCustody
 origin	fsl-replay	reexport	CompileRefusal::Dependency
-baseline	fsl-replay	reexport	CompileRefusal::Dependency
 origin	fsl-replay	reexport	CompileRefusal::DependencyInput
-baseline	fsl-replay	reexport	CompileRefusal::DependencyInput
 origin	fsl-replay	reexport	CompileRefusal::Emit
-baseline	fsl-replay	reexport	CompileRefusal::Emit
 origin	fsl-replay	reexport	CompileRefusal::Extension
-baseline	fsl-replay	reexport	CompileRefusal::Extension
 origin	fsl-replay	reexport	CompileRefusal::Forms
-baseline	fsl-replay	reexport	CompileRefusal::Forms
 origin	fsl-replay	reexport	CompileRefusal::Import
-baseline	fsl-replay	reexport	CompileRefusal::Import
 origin	fsl-replay	reexport	CompileRefusal::Intake
-baseline	fsl-replay	reexport	CompileRefusal::Intake
 origin	fsl-replay	reexport	CompileRefusal::Limit
-baseline	fsl-replay	reexport	CompileRefusal::Limit
 origin	fsl-replay	reexport	CompileRefusal::Link
-baseline	fsl-replay	reexport	CompileRefusal::Link
 origin	fsl-replay	reexport	CompileRefusal::Omitted
-baseline	fsl-replay	reexport	CompileRefusal::Omitted
 origin	fsl-replay	reexport	CompileRefusal::OperationClause
-baseline	fsl-replay	reexport	CompileRefusal::OperationClause
 origin	fsl-replay	reexport	CompileRefusal::Profile
-baseline	fsl-replay	reexport	CompileRefusal::Profile
 origin	fsl-replay	reexport	CompileRefusal::Source
-baseline	fsl-replay	reexport	CompileRefusal::Source
 origin	fsl-replay	reexport	CompileRefusal::SourceDiagnostics
-baseline	fsl-replay	reexport	CompileRefusal::SourceDiagnostics
 origin	fsl-replay	reexport	CompileRefusal::TypeInvariant
-baseline	fsl-replay	reexport	CompileRefusal::TypeInvariant
 origin	fsl-replay	reexport	CompileRefusal::UnitList
-baseline	fsl-replay	reexport	CompileRefusal::UnitList
 origin	fsl-replay	reexport	CompileRefusal::cause
-baseline	fsl-replay	reexport	CompileRefusal::cause
 origin	fsl-replay	reexport	CompileRefusal::code
-baseline	fsl-replay	reexport	CompileRefusal::code
 origin	fsl-replay	reexport	CompileRefusal::fields
-baseline	fsl-replay	reexport	CompileRefusal::fields
 origin	fsl-replay	reexport	CompileRefusal::imported_check_origin
-baseline	fsl-replay	reexport	CompileRefusal::imported_check_origin
 origin	fsl-replay	reexport	CompileRefusal::limit
-baseline	fsl-replay	reexport	CompileRefusal::limit
 origin	fsl-replay	reexport	CompileRefusal::outcome_diagnostics
-baseline	fsl-replay	reexport	CompileRefusal::outcome_diagnostics
 origin	fsl-replay	reexport	CompileRefusal::region
-baseline	fsl-replay	reexport	CompileRefusal::region
 origin	fsl-replay	reexport	CompileRefusal::render_for
-baseline	fsl-replay	reexport	CompileRefusal::render_for
 origin	fsl-replay	reexport	CompileRefusal::selection
-baseline	fsl-replay	reexport	CompileRefusal::selection
 origin	fsl-replay	reexport	CompileRefusal::stage
-baseline	fsl-replay	reexport	CompileRefusal::stage
 origin	fsl-replay	reexport	CompileRefusal::unbounded_parameter_origin
-baseline	fsl-replay	reexport	CompileRefusal::unbounded_parameter_origin
 origin	fsl-replay	reexport	CompileRequest::dependencies
 baseline	fsl-replay	reexport	CompileRequest::dependencies
 origin	fsl-replay	reexport	CompileRequest::execution_points
@@ -45846,25 +45796,15 @@ baseline	fsl-replay	reexport	DependencyInput::with_refinement_internals
 origin	fsl-replay	reexport	DependencyInputRefusal
 baseline	fsl-replay	reexport	DependencyInputRefusal
 origin	fsl-replay	reexport	DependencyInputRefusal::DuplicateIdentity
-baseline	fsl-replay	reexport	DependencyInputRefusal::DuplicateIdentity
 origin	fsl-replay	reexport	DependencyInputRefusal::EmptyIdentity
-baseline	fsl-replay	reexport	DependencyInputRefusal::EmptyIdentity
 origin	fsl-replay	reexport	DependencyInputRefusal::EmptyLibraryUnits
-baseline	fsl-replay	reexport	DependencyInputRefusal::EmptyLibraryUnits
 origin	fsl-replay	reexport	DependencyInputRefusal::LibraryIdentityMismatch
-baseline	fsl-replay	reexport	DependencyInputRefusal::LibraryIdentityMismatch
 origin	fsl-replay	reexport	DependencyInputRefusal::SharedOwner
-baseline	fsl-replay	reexport	DependencyInputRefusal::SharedOwner
 origin	fsl-replay	reexport	DependencyInputRefusal::UnknownIntegerDivision
-baseline	fsl-replay	reexport	DependencyInputRefusal::UnknownIntegerDivision
 origin	fsl-replay	reexport	DependencyInputRefusal::UnknownRefinementInternals
-baseline	fsl-replay	reexport	DependencyInputRefusal::UnknownRefinementInternals
 origin	fsl-replay	reexport	DependencyInputRefusal::cause
-baseline	fsl-replay	reexport	DependencyInputRefusal::cause
 origin	fsl-replay	reexport	DependencyInputRefusal::code
-baseline	fsl-replay	reexport	DependencyInputRefusal::code
 origin	fsl-replay	reexport	DependencyInputRefusal::host_cause
-baseline	fsl-replay	reexport	DependencyInputRefusal::host_cause
 origin	fsl-replay	reexport	DependencySelectionsCause
 baseline	fsl-replay	reexport	DependencySelectionsCause
 origin	fsl-replay	reexport	DependencySelectionsCause::Unordered
@@ -46234,11 +46174,8 @@ baseline	fsl-replay	reexport	FamilyPayload::measured_bytes
 origin	fsl-replay	reexport	FieldName
 baseline	fsl-replay	reexport	FieldName
 origin	fsl-replay	reexport	FieldName::field
-baseline	fsl-replay	reexport	FieldName::field
 origin	fsl-replay	reexport	FieldName::model
-baseline	fsl-replay	reexport	FieldName::model
 origin	fsl-replay	reexport	FieldName::object
-baseline	fsl-replay	reexport	FieldName::object
 origin	fsl-replay	reexport	FieldSite
 baseline	fsl-replay	reexport	FieldSite
 origin	fsl-replay	reexport	FieldSite::domain
@@ -46620,9 +46557,7 @@ baseline	fsl-replay	reexport	HyperUndefined::variables
 origin	fsl-replay	reexport	IdentityEncodeError
 baseline	fsl-replay	reexport	IdentityEncodeError
 origin	fsl-replay	reexport	ImportedFunctionName::function
-baseline	fsl-replay	reexport	ImportedFunctionName::function
 origin	fsl-replay	reexport	ImportedFunctionName::library
-baseline	fsl-replay	reexport	ImportedFunctionName::library
 origin	fsl-replay	reexport	ImportedFunctionSite
 baseline	fsl-replay	reexport	ImportedFunctionSite
 origin	fsl-replay	reexport	ImportedFunctionSite::function
@@ -47394,9 +47329,7 @@ baseline	fsl-replay	reexport	NestedCallSiteRefusal::WrongKind
 origin	fsl-replay	reexport	NestedRefusal
 baseline	fsl-replay	reexport	NestedRefusal
 origin	fsl-replay	reexport	NestedRefusal::into_boxed
-baseline	fsl-replay	reexport	NestedRefusal::into_boxed
 origin	fsl-replay	reexport	NestedRefusal::new
-baseline	fsl-replay	reexport	NestedRefusal::new
 origin	fsl-replay	reexport	NoPayload
 baseline	fsl-replay	reexport	NoPayload
 origin	fsl-replay	reexport	NodeWireError
@@ -49187,9 +49120,7 @@ baseline	fsl-replay	reexport	SolverResult::settlement_basis
 origin	fsl-replay	reexport	SourceHolder
 baseline	fsl-replay	reexport	SourceHolder
 origin	fsl-replay	reexport	SourceHolder::Library
-baseline	fsl-replay	reexport	SourceHolder::Library
 origin	fsl-replay	reexport	SourceHolder::Unit
-baseline	fsl-replay	reexport	SourceHolder::Unit
 origin	fsl-replay	reexport	SourceRef
 baseline	fsl-replay	reexport	SourceRef
 origin	fsl-replay	reexport	SourceRegion
@@ -53009,11 +52940,11 @@ baseline	fsl-replay	struct	call_site::CallSite
 origin	fsl-replay	struct	call_site::CallSiteContext
 baseline	fsl-replay	struct	call_site::CallSiteContext
 origin	fsl-replay	struct	call_site::ClauseName
-baseline	fsl-replay	struct	call_site::ClauseName
+baseline	fsl-replay	struct	outcome::call_site_refusal::ClauseName	replaces	fsl-replay	struct	call_site::ClauseName
 origin	fsl-replay	struct	call_site::ClauseSite
 baseline	fsl-replay	struct	call_site::ClauseSite
 origin	fsl-replay	struct	call_site::FieldName
-baseline	fsl-replay	struct	call_site::FieldName
+baseline	fsl-replay	struct	outcome::call_site_refusal::FieldName	replaces	fsl-replay	struct	call_site::FieldName
 origin	fsl-replay	struct	call_site::FieldSite
 baseline	fsl-replay	struct	call_site::FieldSite
 origin	fsl-replay	struct	call_site::ImportedFunctionSite
@@ -53844,10 +53775,10 @@ baseline	fsl-replay	struct	shared_wire::state::StateLocus
 origin	fsl-replay	struct	shared_wire::transition::TransitionIdentity
 baseline	fsl-replay	struct	shared_wire::transition::TransitionIdentity
 origin	fsl-replay	struct	spine::CheckRefusals
-baseline	fsl-replay	struct	spine::CheckRefusals
+baseline	fsl-replay	struct	outcome::front_end_refusal::CheckRefusals	replaces	fsl-replay	struct	spine::CheckRefusals
 origin	fsl-replay	struct	spine::DependencyLimits
 origin	fsl-replay	struct	spine::LocatedCheckRefusal
-baseline	fsl-replay	struct	spine::LocatedCheckRefusal
+baseline	fsl-replay	struct	outcome::front_end_refusal::LocatedCheckRefusal	replaces	fsl-replay	struct	spine::LocatedCheckRefusal
 origin	fsl-replay	struct	spine::ProgressLimits
 origin	fsl-replay	struct	spine::bind::BoundOperand
 baseline	fsl-replay	struct	spine::bind::BoundOperand
@@ -54117,13 +54048,13 @@ baseline	fsl-replay	struct	spine::query_proof::UnsupportedQueryProof
 origin	fsl-replay	struct	spine::refinement::Classification
 baseline	fsl-replay	struct	spine::refinement::Classification
 origin	fsl-replay	struct	spine::refinement::ReachedLimit
-baseline	fsl-replay	struct	spine::refinement::ReachedLimit
+baseline	fsl-replay	struct	outcome::front_end_refusal::causes::ReachedLimit	replaces	fsl-replay	struct	spine::refinement::ReachedLimit
 origin	fsl-replay	struct	spine::refinement::RefusalCause
-baseline	fsl-replay	struct	spine::refinement::RefusalCause
+baseline	fsl-replay	struct	outcome::front_end_refusal::causes::RefusalCause	replaces	fsl-replay	struct	spine::refinement::RefusalCause
 origin	fsl-replay	struct	spine::refinement::RunClassification
 baseline	fsl-replay	struct	spine::refinement::RunClassification
 origin	fsl-replay	struct	spine::refusal_types::LocatedAssemblyRefusal
-baseline	fsl-replay	struct	spine::refusal_types::LocatedAssemblyRefusal
+baseline	fsl-replay	struct	outcome::front_end_refusal::types::LocatedAssemblyRefusal	replaces	fsl-replay	struct	spine::refusal_types::LocatedAssemblyRefusal
 origin	fsl-replay	struct	spine::relationships::RelationshipSelection
 baseline	fsl-replay	struct	spine::relationships::RelationshipSelection
 origin	fsl-replay	struct	spine::request::BindingWire
@@ -54194,7 +54125,7 @@ origin	fsl-replay	struct	spine::run_value::ArgumentDefect
 baseline	fsl-replay	struct	spine::run_value::ArgumentDefect
 origin	fsl-replay	struct	spine::run_value::UnitBoundDefect
 baseline	fsl-replay	struct	spine::run_value::UnitBoundDefect
-baseline	fsl-replay	struct	spine::run_vocabulary::OperationName	replaces	fsl-replay	struct	spine::clause::OperationName
+baseline	fsl-replay	struct	outcome::call_site_refusal::OperationName	replaces	fsl-replay	struct	spine::clause::OperationName
 baseline	fsl-replay	struct	spine::run_vocabulary::PackageAtomAttributionFailure	replaces	fsl-replay	struct	spine::clause::temporal::package_window::PackageAtomAttributionFailure
 origin	fsl-replay	struct	spine::subject::BuildProvenance
 baseline	fsl-replay	struct	spine::subject::BuildProvenance
@@ -54609,35 +54540,35 @@ baseline	fsl-replay	variant	axes::TruthAxis::Pending
 origin	fsl-replay	variant	axes::TruthAxis::True
 baseline	fsl-replay	variant	axes::TruthAxis::True
 origin	fsl-replay	variant	call_site::CallSiteRefusal::AmbiguousOperation
-baseline	fsl-replay	variant	call_site::CallSiteRefusal::AmbiguousOperation
+baseline	fsl-replay	variant	outcome::call_site_refusal::CallSiteRefusal::AmbiguousOperation	replaces	fsl-replay	variant	call_site::CallSiteRefusal::AmbiguousOperation
 origin	fsl-replay	variant	call_site::CallSiteRefusal::Compile
-baseline	fsl-replay	variant	call_site::CallSiteRefusal::Compile
+baseline	fsl-replay	variant	outcome::call_site_refusal::CallSiteRefusal::Compile	replaces	fsl-replay	variant	call_site::CallSiteRefusal::Compile
 origin	fsl-replay	variant	call_site::CallSiteRefusal::Dependency
-baseline	fsl-replay	variant	call_site::CallSiteRefusal::Dependency
+baseline	fsl-replay	variant	outcome::call_site_refusal::CallSiteRefusal::Dependency	replaces	fsl-replay	variant	call_site::CallSiteRefusal::Dependency
 origin	fsl-replay	variant	call_site::CallSiteRefusal::DependencyInput
-baseline	fsl-replay	variant	call_site::CallSiteRefusal::DependencyInput
+baseline	fsl-replay	variant	outcome::call_site_refusal::CallSiteRefusal::DependencyInput	replaces	fsl-replay	variant	call_site::CallSiteRefusal::DependencyInput
 origin	fsl-replay	variant	call_site::CallSiteRefusal::Import
-baseline	fsl-replay	variant	call_site::CallSiteRefusal::Import
+baseline	fsl-replay	variant	outcome::call_site_refusal::CallSiteRefusal::Import	replaces	fsl-replay	variant	call_site::CallSiteRefusal::Import
 origin	fsl-replay	variant	call_site::CallSiteRefusal::ModelIntake
-baseline	fsl-replay	variant	call_site::CallSiteRefusal::ModelIntake
+baseline	fsl-replay	variant	outcome::call_site_refusal::CallSiteRefusal::ModelIntake	replaces	fsl-replay	variant	call_site::CallSiteRefusal::ModelIntake
 origin	fsl-replay	variant	call_site::CallSiteRefusal::NotAnOperationOwner
-baseline	fsl-replay	variant	call_site::CallSiteRefusal::NotAnOperationOwner
+baseline	fsl-replay	variant	outcome::call_site_refusal::CallSiteRefusal::NotAnOperationOwner	replaces	fsl-replay	variant	call_site::CallSiteRefusal::NotAnOperationOwner
 origin	fsl-replay	variant	call_site::CallSiteRefusal::NotImportable
-baseline	fsl-replay	variant	call_site::CallSiteRefusal::NotImportable
+baseline	fsl-replay	variant	outcome::call_site_refusal::CallSiteRefusal::NotImportable	replaces	fsl-replay	variant	call_site::CallSiteRefusal::NotImportable
 origin	fsl-replay	variant	call_site::CallSiteRefusal::UnknownClause
-baseline	fsl-replay	variant	call_site::CallSiteRefusal::UnknownClause
+baseline	fsl-replay	variant	outcome::call_site_refusal::CallSiteRefusal::UnknownClause	replaces	fsl-replay	variant	call_site::CallSiteRefusal::UnknownClause
 origin	fsl-replay	variant	call_site::CallSiteRefusal::UnknownField
-baseline	fsl-replay	variant	call_site::CallSiteRefusal::UnknownField
+baseline	fsl-replay	variant	outcome::call_site_refusal::CallSiteRefusal::UnknownField	replaces	fsl-replay	variant	call_site::CallSiteRefusal::UnknownField
 origin	fsl-replay	variant	call_site::CallSiteRefusal::UnknownFunction
-baseline	fsl-replay	variant	call_site::CallSiteRefusal::UnknownFunction
+baseline	fsl-replay	variant	outcome::call_site_refusal::CallSiteRefusal::UnknownFunction	replaces	fsl-replay	variant	call_site::CallSiteRefusal::UnknownFunction
 origin	fsl-replay	variant	call_site::CallSiteRefusal::UnknownImport
-baseline	fsl-replay	variant	call_site::CallSiteRefusal::UnknownImport
+baseline	fsl-replay	variant	outcome::call_site_refusal::CallSiteRefusal::UnknownImport	replaces	fsl-replay	variant	call_site::CallSiteRefusal::UnknownImport
 origin	fsl-replay	variant	call_site::CallSiteRefusal::UnknownImportedFunction
-baseline	fsl-replay	variant	call_site::CallSiteRefusal::UnknownImportedFunction
+baseline	fsl-replay	variant	outcome::call_site_refusal::CallSiteRefusal::UnknownImportedFunction	replaces	fsl-replay	variant	call_site::CallSiteRefusal::UnknownImportedFunction
 origin	fsl-replay	variant	call_site::CallSiteRefusal::UnknownOperation
-baseline	fsl-replay	variant	call_site::CallSiteRefusal::UnknownOperation
+baseline	fsl-replay	variant	outcome::call_site_refusal::CallSiteRefusal::UnknownOperation	replaces	fsl-replay	variant	call_site::CallSiteRefusal::UnknownOperation
 origin	fsl-replay	variant	call_site::CallSiteRefusal::UnknownPopulation
-baseline	fsl-replay	variant	call_site::CallSiteRefusal::UnknownPopulation
+baseline	fsl-replay	variant	outcome::call_site_refusal::CallSiteRefusal::UnknownPopulation	replaces	fsl-replay	variant	call_site::CallSiteRefusal::UnknownPopulation
 baseline	fsl-replay	variant	call_site::value_identity::IdentityEncodeError::DuplicateKey	replaces	fsl-replay	variant	execute::parity_identity::IdentityEncodeError::DuplicateKey
 baseline	fsl-replay	variant	call_site::value_identity::IdentityEncodeError::IntegerBeyondEncoder	replaces	fsl-replay	variant	execute::parity_identity::IdentityEncodeError::IntegerBeyondEncoder
 baseline	fsl-replay	variant	call_site::value_identity::IdentityEncodeError::PositionOrder	replaces	fsl-replay	variant	execute::parity_identity::IdentityEncodeError::PositionOrder
@@ -58345,53 +58276,53 @@ baseline	fsl-replay	variant	source_inventory::InventoryRefusal::Outcome
 origin	fsl-replay	variant	source_inventory::InventoryRefusal::UnownedObligation
 baseline	fsl-replay	variant	source_inventory::InventoryRefusal::UnownedObligation
 origin	fsl-replay	variant	spine::CompileRefusal::Assembly
-baseline	fsl-replay	variant	spine::CompileRefusal::Assembly
+baseline	fsl-replay	variant	outcome::front_end_refusal::CompileRefusal::Assembly	replaces	fsl-replay	variant	spine::CompileRefusal::Assembly
 origin	fsl-replay	variant	spine::CompileRefusal::CanonicalIdentity
-baseline	fsl-replay	variant	spine::CompileRefusal::CanonicalIdentity
+baseline	fsl-replay	variant	outcome::front_end_refusal::CompileRefusal::CanonicalIdentity	replaces	fsl-replay	variant	spine::CompileRefusal::CanonicalIdentity
 origin	fsl-replay	variant	spine::CompileRefusal::CheckerRefusalCustody
-baseline	fsl-replay	variant	spine::CompileRefusal::CheckerRefusalCustody
+baseline	fsl-replay	variant	outcome::front_end_refusal::CompileRefusal::CheckerRefusalCustody	replaces	fsl-replay	variant	spine::CompileRefusal::CheckerRefusalCustody
 origin	fsl-replay	variant	spine::CompileRefusal::Forms
-baseline	fsl-replay	variant	spine::CompileRefusal::Forms
+baseline	fsl-replay	variant	outcome::front_end_refusal::CompileRefusal::Forms	replaces	fsl-replay	variant	spine::CompileRefusal::Forms
 origin	fsl-replay	variant	spine::CompileRefusal::Import
-baseline	fsl-replay	variant	spine::CompileRefusal::Import
+baseline	fsl-replay	variant	outcome::front_end_refusal::CompileRefusal::Import	replaces	fsl-replay	variant	spine::CompileRefusal::Import
 origin	fsl-replay	variant	spine::CompileRefusal::Intake
-baseline	fsl-replay	variant	spine::CompileRefusal::Intake
+baseline	fsl-replay	variant	outcome::front_end_refusal::CompileRefusal::Intake	replaces	fsl-replay	variant	spine::CompileRefusal::Intake
 origin	fsl-replay	variant	spine::CompileRefusal::Link
-baseline	fsl-replay	variant	spine::CompileRefusal::Link
+baseline	fsl-replay	variant	outcome::front_end_refusal::CompileRefusal::Link	replaces	fsl-replay	variant	spine::CompileRefusal::Link
 origin	fsl-replay	variant	spine::CompileRefusal::Omitted
-baseline	fsl-replay	variant	spine::CompileRefusal::Omitted
+baseline	fsl-replay	variant	outcome::front_end_refusal::CompileRefusal::Omitted	replaces	fsl-replay	variant	spine::CompileRefusal::Omitted
 origin	fsl-replay	variant	spine::CompileRefusal::OperationClause
-baseline	fsl-replay	variant	spine::CompileRefusal::OperationClause
+baseline	fsl-replay	variant	outcome::front_end_refusal::CompileRefusal::OperationClause	replaces	fsl-replay	variant	spine::CompileRefusal::OperationClause
 origin	fsl-replay	variant	spine::CompileRefusal::Profile
-baseline	fsl-replay	variant	spine::CompileRefusal::Profile
+baseline	fsl-replay	variant	outcome::front_end_refusal::CompileRefusal::Profile	replaces	fsl-replay	variant	spine::CompileRefusal::Profile
 origin	fsl-replay	variant	spine::CompileRefusal::TypeInvariant
-baseline	fsl-replay	variant	spine::CompileRefusal::TypeInvariant
+baseline	fsl-replay	variant	outcome::front_end_refusal::CompileRefusal::TypeInvariant	replaces	fsl-replay	variant	spine::CompileRefusal::TypeInvariant
 origin	fsl-replay	variant	spine::CompileRefusal::UnitList
-baseline	fsl-replay	variant	spine::CompileRefusal::UnitList
+baseline	fsl-replay	variant	outcome::front_end_refusal::CompileRefusal::UnitList	replaces	fsl-replay	variant	spine::CompileRefusal::UnitList
 origin	fsl-replay	variant	spine::DependencyInputRefusal::DuplicateIdentity
-baseline	fsl-replay	variant	spine::DependencyInputRefusal::DuplicateIdentity
+baseline	fsl-replay	variant	outcome::front_end_refusal::DependencyInputRefusal::DuplicateIdentity	replaces	fsl-replay	variant	spine::DependencyInputRefusal::DuplicateIdentity
 origin	fsl-replay	variant	spine::DependencyInputRefusal::EmptyIdentity
-baseline	fsl-replay	variant	spine::DependencyInputRefusal::EmptyIdentity
+baseline	fsl-replay	variant	outcome::front_end_refusal::DependencyInputRefusal::EmptyIdentity	replaces	fsl-replay	variant	spine::DependencyInputRefusal::EmptyIdentity
 origin	fsl-replay	variant	spine::DependencyInputRefusal::EmptyLibraryUnits
-baseline	fsl-replay	variant	spine::DependencyInputRefusal::EmptyLibraryUnits
+baseline	fsl-replay	variant	outcome::front_end_refusal::DependencyInputRefusal::EmptyLibraryUnits	replaces	fsl-replay	variant	spine::DependencyInputRefusal::EmptyLibraryUnits
 origin	fsl-replay	variant	spine::DependencyInputRefusal::LibraryIdentityMismatch
-baseline	fsl-replay	variant	spine::DependencyInputRefusal::LibraryIdentityMismatch
+baseline	fsl-replay	variant	outcome::front_end_refusal::DependencyInputRefusal::LibraryIdentityMismatch	replaces	fsl-replay	variant	spine::DependencyInputRefusal::LibraryIdentityMismatch
 origin	fsl-replay	variant	spine::DependencyInputRefusal::SharedOwner
-baseline	fsl-replay	variant	spine::DependencyInputRefusal::SharedOwner
+baseline	fsl-replay	variant	outcome::front_end_refusal::DependencyInputRefusal::SharedOwner	replaces	fsl-replay	variant	spine::DependencyInputRefusal::SharedOwner
 origin	fsl-replay	variant	spine::DependencyInputRefusal::UnknownIntegerDivision
-baseline	fsl-replay	variant	spine::DependencyInputRefusal::UnknownIntegerDivision
+baseline	fsl-replay	variant	outcome::front_end_refusal::DependencyInputRefusal::UnknownIntegerDivision	replaces	fsl-replay	variant	spine::DependencyInputRefusal::UnknownIntegerDivision
 origin	fsl-replay	variant	spine::DependencyInputRefusal::UnknownRefinementInternals
-baseline	fsl-replay	variant	spine::DependencyInputRefusal::UnknownRefinementInternals
+baseline	fsl-replay	variant	outcome::front_end_refusal::DependencyInputRefusal::UnknownRefinementInternals	replaces	fsl-replay	variant	spine::DependencyInputRefusal::UnknownRefinementInternals
 origin	fsl-replay	variant	spine::ImportRefusal::Cycle
-baseline	fsl-replay	variant	spine::ImportRefusal::Cycle
+baseline	fsl-replay	variant	outcome::front_end_refusal::ImportRefusal::Cycle	replaces	fsl-replay	variant	spine::ImportRefusal::Cycle
 origin	fsl-replay	variant	spine::ImportRefusal::Limit
-baseline	fsl-replay	variant	spine::ImportRefusal::Limit
+baseline	fsl-replay	variant	outcome::front_end_refusal::ImportRefusal::Limit	replaces	fsl-replay	variant	spine::ImportRefusal::Limit
 origin	fsl-replay	variant	spine::ImportRefusal::MissingSelection
-baseline	fsl-replay	variant	spine::ImportRefusal::MissingSelection
+baseline	fsl-replay	variant	outcome::front_end_refusal::ImportRefusal::MissingSelection	replaces	fsl-replay	variant	spine::ImportRefusal::MissingSelection
 origin	fsl-replay	variant	spine::ImportRefusal::UnnamedImport
-baseline	fsl-replay	variant	spine::ImportRefusal::UnnamedImport
+baseline	fsl-replay	variant	outcome::front_end_refusal::ImportRefusal::UnnamedImport	replaces	fsl-replay	variant	spine::ImportRefusal::UnnamedImport
 origin	fsl-replay	variant	spine::ImportRefusal::View
-baseline	fsl-replay	variant	spine::ImportRefusal::View
+baseline	fsl-replay	variant	outcome::front_end_refusal::ImportRefusal::View	replaces	fsl-replay	variant	spine::ImportRefusal::View
 origin	fsl-replay	variant	spine::ProfileClosureStatus::Complete
 baseline	fsl-replay	variant	spine::ProfileClosureStatus::Complete
 origin	fsl-replay	variant	spine::ProfileClosureStatus::NotSelected
@@ -58413,24 +58344,24 @@ baseline	fsl-replay	variant	spine::ProtocolResult::Incomplete
 origin	fsl-replay	variant	spine::ProtocolResult::Refused
 baseline	fsl-replay	variant	spine::ProtocolResult::Refused
 origin	fsl-replay	variant	spine::SourceHolder::Library
-baseline	fsl-replay	variant	spine::SourceHolder::Library
+baseline	fsl-replay	variant	outcome::front_end_refusal::SourceHolder::Library	replaces	fsl-replay	variant	spine::SourceHolder::Library
 origin	fsl-replay	variant	spine::SourceHolder::Unit
-baseline	fsl-replay	variant	spine::SourceHolder::Unit
+baseline	fsl-replay	variant	outcome::front_end_refusal::SourceHolder::Unit	replaces	fsl-replay	variant	spine::SourceHolder::Unit
 origin	fsl-replay	variant	spine::SpineStage::Assembly
 origin	fsl-replay	variant	spine::SpineStage::Check
 origin	fsl-replay	variant	spine::SpineStage::Compile
 origin	fsl-replay	variant	spine::UnitListRefusal::DuplicateName
-baseline	fsl-replay	variant	spine::UnitListRefusal::DuplicateName
+baseline	fsl-replay	variant	outcome::front_end_refusal::UnitListRefusal::DuplicateName	replaces	fsl-replay	variant	spine::UnitListRefusal::DuplicateName
 origin	fsl-replay	variant	spine::UnitListRefusal::DuplicateOwner
-baseline	fsl-replay	variant	spine::UnitListRefusal::DuplicateOwner
+baseline	fsl-replay	variant	outcome::front_end_refusal::UnitListRefusal::DuplicateOwner	replaces	fsl-replay	variant	spine::UnitListRefusal::DuplicateOwner
 origin	fsl-replay	variant	spine::UnitListRefusal::Empty
-baseline	fsl-replay	variant	spine::UnitListRefusal::Empty
+baseline	fsl-replay	variant	outcome::front_end_refusal::UnitListRefusal::Empty	replaces	fsl-replay	variant	spine::UnitListRefusal::Empty
 origin	fsl-replay	variant	spine::UnitListRefusal::HeaderConflict
-baseline	fsl-replay	variant	spine::UnitListRefusal::HeaderConflict
+baseline	fsl-replay	variant	outcome::front_end_refusal::UnitListRefusal::HeaderConflict	replaces	fsl-replay	variant	spine::UnitListRefusal::HeaderConflict
 origin	fsl-replay	variant	spine::UnitListRefusal::LibraryOwner
-baseline	fsl-replay	variant	spine::UnitListRefusal::LibraryOwner
+baseline	fsl-replay	variant	outcome::front_end_refusal::UnitListRefusal::LibraryOwner	replaces	fsl-replay	variant	spine::UnitListRefusal::LibraryOwner
 origin	fsl-replay	variant	spine::UnitListRefusal::SiblingImport
-baseline	fsl-replay	variant	spine::UnitListRefusal::SiblingImport
+baseline	fsl-replay	variant	outcome::front_end_refusal::UnitListRefusal::SiblingImport	replaces	fsl-replay	variant	spine::UnitListRefusal::SiblingImport
 origin	fsl-replay	variant	spine::bind::BindIdentityCause::Function
 baseline	fsl-replay	variant	spine::bind::BindIdentityCause::Function
 origin	fsl-replay	variant	spine::bind::BindIdentityCause::Node

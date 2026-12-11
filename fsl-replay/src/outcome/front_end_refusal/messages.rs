@@ -9,10 +9,10 @@ use fsl_forms::{ClauseTextRefusal, FormsCause, FormsRefusal};
 use fsl_foundation::diagnostic::{unit_spelling, Locus};
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_semantics::check::{
-    AssemblyCause, CheckCause, ClockSelectionFault, ExtensionCause, Obligation,
-    ProbabilisticCause, ProtocolAnchorCause, ProvedInterval, RefinementCause, RowClass,
-    SemanticCheckRefusal, ShadowedDeclaration, SourceObjectFault, TemporalCause,
-    TimeTypeMismatchReason, TimeUnitCause, TopologyRetained,
+    AssemblyCause, CheckCause, ClockSelectionFault, ExtensionCause, Obligation, ProbabilisticCause,
+    ProtocolAnchorCause, ProvedInterval, RefinementCause, RowClass, SemanticCheckRefusal,
+    ShadowedDeclaration, SourceObjectFault, TemporalCause, TimeTypeMismatchReason, TimeUnitCause,
+    TopologyRetained,
 };
 use fsl_semantics::model::intake::{UnitIntakeCause, UnitIntakeRefusal};
 use ix_trace_rs::implements;
@@ -373,7 +373,9 @@ fn interval_source(interval: &ProvedInterval) -> String {
 }
 
 /// A readable account of every checker refusal, in check order.
-pub(super) fn check_message<'a>(refusals: impl IntoIterator<Item = &'a SemanticCheckRefusal>) -> String {
+pub(super) fn check_message<'a>(
+    refusals: impl IntoIterator<Item = &'a SemanticCheckRefusal>,
+) -> String {
     let messages: Vec<_> = refusals.into_iter().map(check_message_one).collect();
     if messages.is_empty() {
         return "no refusal recorded".to_owned();
@@ -921,126 +923,124 @@ fn check_message_protocol_anchor(message: String, cause: &CheckCause) -> String 
 /// requirement anchors.
 fn check_message_protocol_obligation(message: String, cause: &ProtocolAnchorCause) -> String {
     match cause {
-                ProtocolAnchorCause::KeyClause { channel, cause, .. } => format!(
-                    "{message}: the FIFO key of channel `{channel}` does not check ({})",
-                    cause.cause().unwrap_or_default()
-                ),
-                ProtocolAnchorCause::KeyModelState { channel, .. } => {
-                    format!("{message}: the FIFO key of channel `{channel}` reads model state")
-                }
-                ProtocolAnchorCause::KeyEquality {
-                    channel,
-                    operator,
-                    key_text,
-                    key_type,
-                    ..
-                } => format!(
-                    "{message}: key type {} of channel {channel} is not FIFO-key-stable \
+        ProtocolAnchorCause::KeyClause { channel, cause, .. } => format!(
+            "{message}: the FIFO key of channel `{channel}` does not check ({})",
+            cause.cause().unwrap_or_default()
+        ),
+        ProtocolAnchorCause::KeyModelState { channel, .. } => {
+            format!("{message}: the FIFO key of channel `{channel}` reads model state")
+        }
+        ProtocolAnchorCause::KeyEquality {
+            channel,
+            operator,
+            key_text,
+            key_type,
+            ..
+        } => format!(
+            "{message}: key type {} of channel {channel} is not FIFO-key-stable \
                      (key {operator} {key_text})",
-                    value_type_source(key_type)
-                ),
-                ProtocolAnchorCause::SlotClause {
-                    node, slot, cause, ..
-                } => format!(
-                    "{message}: the {slot:?} of `{node}` does not check ({})",
-                    cause.cause().unwrap_or_default()
-                ),
-                ProtocolAnchorCause::SlotModelState { node, slot, .. } => {
-                    format!("{message}: the {slot:?} of `{node}` reads model state")
-                }
-                ProtocolAnchorCause::WrongObservation {
-                    node,
-                    owner,
-                    binder,
-                    reason,
-                    ..
-                } => format!(
-                    "{message}: `{node}` reads `{binder}`, which is no listed fact of `{owner}` \
+            value_type_source(key_type)
+        ),
+        ProtocolAnchorCause::SlotClause {
+            node, slot, cause, ..
+        } => format!(
+            "{message}: the {slot:?} of `{node}` does not check ({})",
+            cause.cause().unwrap_or_default()
+        ),
+        ProtocolAnchorCause::SlotModelState { node, slot, .. } => {
+            format!("{message}: the {slot:?} of `{node}` reads model state")
+        }
+        ProtocolAnchorCause::WrongObservation {
+            node,
+            owner,
+            binder,
+            reason,
+            ..
+        } => format!(
+            "{message}: `{node}` reads `{binder}`, which is no listed fact of `{owner}` \
                      ({})",
-                    reason.identifier()
-                ),
-                ProtocolAnchorCause::Exhaustiveness { choice, failed, .. } => format!(
-                    "{message}: the guards of `choice {choice}` are not exhaustive and exclusive \
+            reason.identifier()
+        ),
+        ProtocolAnchorCause::Exhaustiveness { choice, failed, .. } => format!(
+            "{message}: the guards of `choice {choice}` are not exhaustive and exclusive \
                      ({})",
-                    failed
-                        .iter()
-                        .map(|fault| fault.identifier())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-                ProtocolAnchorCause::AwaitedForm {
-                    node, event, form, ..
-                } => format!(
-                    "{message}: `await {node}` matches `{form} {event}`; an await matches a \
+            failed
+                .iter()
+                .map(|fault| fault.identifier())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        ProtocolAnchorCause::AwaitedForm {
+            node, event, form, ..
+        } => format!(
+            "{message}: `await {node}` matches `{form} {event}`; an await matches a \
                      receive, an effect or an event"
-                ),
-                ProtocolAnchorCause::AwaitWindow { node, .. } => format!(
-                    "{message}: the `within` of `await {node}` is not a closed interval with \
+        ),
+        ProtocolAnchorCause::AwaitWindow { node, .. } => format!(
+            "{message}: the `within` of `await {node}` is not a closed interval with \
                      lower <= upper"
-                ),
-                ProtocolAnchorCause::MissingTemporalProfile {
-                    construct, node, ..
-                } => format!(
-                    "{message}: `{construct} {node}` reads a clock, but the unit selects no \
+        ),
+        ProtocolAnchorCause::MissingTemporalProfile {
+            construct, node, ..
+        } => format!(
+            "{message}: `{construct} {node}` reads a clock, but the unit selects no \
                      temporal profile"
-                ),
-                ProtocolAnchorCause::RoleMax { role, actual, .. } => format!(
-                    "{message}: replicated role `{role}` allows at most {actual} live instances; \
+        ),
+        ProtocolAnchorCause::RoleMax { role, actual, .. } => format!(
+            "{message}: replicated role `{role}` allows at most {actual} live instances; \
                      at least 1 is required"
-                ),
-                ProtocolAnchorCause::RepeatMaxConflict { repeat, .. } => format!(
-                    "{message}: post-test repeat `{repeat}` must allow its unconditional first iteration"
-                ),
-                ProtocolAnchorCause::MissingRolePopulation {
-                    role, population, ..
-                } => format!(
-                    "{message}: replicated role `{role}` is drawn from `{population}`, which is \
+        ),
+        ProtocolAnchorCause::RepeatMaxConflict { repeat, .. } => format!(
+            "{message}: post-test repeat `{repeat}` must allow its unconditional first iteration"
+        ),
+        ProtocolAnchorCause::MissingRolePopulation {
+            role, population, ..
+        } => format!(
+            "{message}: replicated role `{role}` is drawn from `{population}`, which is \
                      no population of the package that declares its type"
-                ),
-                ProtocolAnchorCause::RolePopulationType {
-                    role, population, ..
-                } => format!(
-                    "{message}: replicated role `{role}` is drawn from `{population}`, whose \
+        ),
+        ProtocolAnchorCause::RolePopulationType {
+            role, population, ..
+        } => format!(
+            "{message}: replicated role `{role}` is drawn from `{population}`, whose \
                      element type is not the role's type"
-                ),
-                ProtocolAnchorCause::MissingRelationship { name, .. } => {
-                    format!("{message}: `{name}` names no export of a selected model")
-                }
-                ProtocolAnchorCause::RelationshipExport { name, actual, .. } => {
-                    format!("{message}: `{name}` names a {actual}, not a relationship")
-                }
-                ProtocolAnchorCause::MissingRelated { node, name, .. } => format!(
-                    "{message}: `{node}` is related by `{name}`, which is no relationship of the \
+        ),
+        ProtocolAnchorCause::MissingRelationship { name, .. } => {
+            format!("{message}: `{name}` names no export of a selected model")
+        }
+        ProtocolAnchorCause::RelationshipExport { name, actual, .. } => {
+            format!("{message}: `{name}` names a {actual}, not a relationship")
+        }
+        ProtocolAnchorCause::MissingRelated { node, name, .. } => format!(
+            "{message}: `{node}` is related by `{name}`, which is no relationship of the \
                      protocol"
-                ),
-                ProtocolAnchorCause::RelatedConnection {
-                    name,
-                    message: detail,
-                    ..
-                } => format!(
-                    "{message}: `{name}` names a Connection, which cannot be used in `related by`; \
+        ),
+        ProtocolAnchorCause::RelatedConnection {
+            name,
+            message: detail,
+            ..
+        } => format!(
+            "{message}: `{name}` names a Connection, which cannot be used in `related by`; \
                      {detail}"
-                ),
-                ProtocolAnchorCause::RelatedEnd {
-                    relationship, end, ..
-                } => format!(
-                    "{message}: the {} end of `related by {relationship}` is not of the \
+        ),
+        ProtocolAnchorCause::RelatedEnd {
+            relationship, end, ..
+        } => format!(
+            "{message}: the {} end of `related by {relationship}` is not of the \
                      relationship end's type",
-                    end.identifier()
-                ),
-                ProtocolAnchorCause::MissingRequirement { name, .. } => {
-                    format!(
-                        "{message}: `requires temporal {name}` names no declaration of the unit"
-                    )
-                }
-                ProtocolAnchorCause::RequirementKind { name, kind, .. } => format!(
-                    "{message}: `requires temporal {name}` names a {kind}, not a temporal clause"
-                ),
-                ProtocolAnchorCause::RequirementCycle {
-                    protocol, temporal, ..
-                } => format!(
-                    "{message}: `requires temporal {temporal}` reaches `protocol {protocol}` again"
-                ),
+            end.identifier()
+        ),
+        ProtocolAnchorCause::MissingRequirement { name, .. } => {
+            format!("{message}: `requires temporal {name}` names no declaration of the unit")
+        }
+        ProtocolAnchorCause::RequirementKind { name, kind, .. } => {
+            format!("{message}: `requires temporal {name}` names a {kind}, not a temporal clause")
+        }
+        ProtocolAnchorCause::RequirementCycle {
+            protocol, temporal, ..
+        } => {
+            format!("{message}: `requires temporal {temporal}` reaches `protocol {protocol}` again")
+        }
         // The caller delegates only the variants above.
         _ => message,
     }

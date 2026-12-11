@@ -169,10 +169,10 @@ impl fmt::Debug for NestedRefusal {
 #[cfg(test)]
 mod tests {
     use super::super::{ImportRefusal, LocatedAssemblyRefusal};
-    use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
     use super::{CompileRefusal, LibraryName, NestedRefusal};
     use fsl_foundation::diagnostic::{LimitExceeded, RequestKind};
     use fsl_foundation::setting::Setting;
+    use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
     use fsl_foundation::{NonEmptyVec, Span};
     use fsl_semantics::check::{AssemblyCause, AssemblyError, AssemblyRefusal};
     use ix_trace_rs::trace;
@@ -383,7 +383,10 @@ mod tests {
                     Setting::S1InputBytes
                 );
                 assert_eq!(chain.code(), fsl_foundation::Code::StageLimitExceeded);
-                assert_eq!(chain.stage(), crate::outcome::spine_stage::SpineStage::Source);
+                assert_eq!(
+                    chain.stage(),
+                    crate::outcome::spine_stage::SpineStage::Source
+                );
                 assert!(chain.cause().is_some());
                 assert_eq!(chain.fields(), expected_fields);
                 assert!(chain.selection().is_none());

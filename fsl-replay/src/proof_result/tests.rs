@@ -1,6 +1,6 @@
 use super::*;
-use crate::outcome::call_site_refusal::CallSiteRefusal;
 use crate::execute::ReplayRefusal;
+use crate::outcome::call_site_refusal::CallSiteRefusal;
 use fsl_semantics::model::observation::AdmissionFailure;
 
 /// The temporal and terminal views keep one original semantic diagnostic.
