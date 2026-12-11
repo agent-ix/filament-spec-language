@@ -132,6 +132,9 @@ paths = [
     # The plan data that holds no rule; the plan step and the rule interface
     # stay at the planner rank.
     "plan_certificate::types::vocabulary",
+    # Plan-reader refusals are plain data; checked plan-reading behavior stays
+    # at the planner rank.
+    "plan_certificate::reader::vocabulary",
     # FR-418's stored task-product values; certificate construction and
     # checking stay at the certificate rank.
     "certificate::task_product::vocabulary",
