@@ -247,10 +247,20 @@ its body.
 | `ProtocolAnalysisKey` with its bounds, premises, drafts and read refusals; `ProtocolAnalysisEvidence` with the projection counterexample; `ProtocolReplayResult` | data of a proof result, a witness envelope and a replay result | Base (`proof_result::{protocol_key, protocol_evidence}`). `ProtocolPremises::from_view` and `ProjectionCounterexample::to_wire` stay written in the engine rank; at extraction they become free functions or extension traits there, and the engine crate that calls `from_view` names that rank's form |
 | `CertificateRule` and the hybrid `Rule` | an `inconclusive` cause | Base (`proof_result::certificate_rule`). The decision tables `CertificateRule::listed_at` and `Rule::is_proof_rule`, which it calls, stay written in `certificate` and `hybrid_replay::certificate`. The base readers call `listed_at`, so the `CertificateLocus` move has to settle how they reach it |
 
-`CompileRefusal` and `CallRefusal` move down as classified, so the
-`OutcomeDiagnostic` constructors that take them stay inherent in base.
-`ReplayResult::to_function_json` and `HyperProductIdentity::of` become free
-functions in the higher crate.
+`CompileRefusal` moves down as classified, so the `OutcomeDiagnostic`
+constructors that take it stay inherent in base.
+`ReplayResult::to_function_json` becomes a free function in the higher crate.
+
+**Diagnostic and identity data that base modules read.**
+
+| Item | Verdict |
+| --- | --- |
+| `CallRefusal`, `CallLocus`, `CallIncomplete` | Base (`outcome::call_record`); the spine re-exports them. `OutcomeDiagnostic::from_call_refusal` and `From<&CallIncomplete> for ResultLimit` stay in base |
+| `kernel_undefined_reason` | Base (`outcome::label`). At extraction it is widened to the spine and the engine that call it (criterion 3) |
+| `is_effective_form` | Base (`identity`), with the one reader of an effective id's owner chain. That reader returns a base `FormDefect`, which `spine::identity_form` turns into its read stop. At extraction the reader, the member check and the defect types are widened to the spine (criterion 3) |
+| `HyperProductIdentity` | Base (`model_check::hyper_smt_outcome`), with its accessors, `of`, the checks `of` runs and `HyperQueryRequest`. No field or constructor is widened, so only `of` and `encode_hyper_query`, which calls it, make one (FR-315-AC-14) |
+| `CompileRefusal`, `CallSiteRefusal` | Open. `OutcomeDiagnostic::from_compile_refusal` and `from_call_site_refusal` are public methods of a base type that other packages call. Writing them in the spine does not survive extraction: it needs a trait that callers import (criterion 4) or public members of `OutcomeDiagnostic` (criterion 3). The cut is the move down, as classified, of both refusals with the field types and message writers they carry |
+| `TemporalValuation` | Open until extraction. It holds `BehaviourValuations`, a certificate-rank type, so it cannot move down, and a re-export of the public `canonical_atom::source_labels` inside this crate is itself an upward reference. At extraction `source_labels` and `CanonicalRows::from_valuation` move to the clause crate, the facade re-exports `source_labels` at its `canonical_atom` path, and the printer entry points they use are widened to the clause crate (criterion 3) |
 
 **Certificate data that base modules read.**
 
