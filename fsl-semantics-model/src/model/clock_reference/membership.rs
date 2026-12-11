@@ -226,7 +226,7 @@ impl<'a, B: ClockBudget + ?Sized> Check<'a, B> {
     }
 
     #[implements("FR-1040-AC-9", "FR-226-AC-13")]
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn owner_scope(
         &mut self,
         scope: &DeclarationScope,

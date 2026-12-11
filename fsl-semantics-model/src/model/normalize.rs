@@ -500,7 +500,7 @@ impl EffectiveView {
     /// the unit's type namespace is complete; replacing only member value
     /// refs leaves every identity and derivation fact intact while rebuilding
     /// the index consumed by conformance.
-    pub(crate) fn with_resolved_source_member_types(
+    pub fn with_resolved_source_member_types(
         &self,
         fields: &BTreeMap<DeclarationKey, SourceMemberType>,
         operations: &BTreeMap<DeclarationKey, SourceOperationTypes>,
@@ -577,7 +577,7 @@ impl EffectiveView {
 
     /// The shared handle to [`EffectiveView::model_index`], for a binding
     /// that keeps the index alive beyond this view.
-    pub(crate) fn shared_model_index(&self) -> &Arc<ModelIndex> {
+    pub fn shared_model_index(&self) -> &Arc<ModelIndex> {
         &self.index
     }
 
@@ -4233,7 +4233,7 @@ fn completed_view(
 /// Normalize `domain_package` on the caller's `meter`, which keeps every
 /// charge it already holds: the one model-admission meter shared by all of a
 /// unit's selections.
-pub(crate) fn normalize_on(
+pub fn normalize_on(
     domain_package: &DomainPackage,
     meter: &mut NormalizationMeter,
 ) -> NormalizeOutcome {

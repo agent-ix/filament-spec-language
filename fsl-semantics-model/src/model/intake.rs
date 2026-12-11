@@ -209,7 +209,7 @@ mod unit;
 pub use numbers::number_lexeme_inexactness;
 pub(crate) use numbers::{first_inexact_number, out_of_range_number};
 pub use package::{DuplicatePackageIdentity, ModelPackageInput};
-pub(crate) use unit::SelectedModelsParts;
+pub use unit::SelectedModelsParts;
 pub use unit::{
     admit_unit, admit_unit_with_cancel, admit_units_with_cancel, NormalizedModel,
     OperationClauseFailure, SelectedExactRows, SelectedModel, SelectedModels, TypeInvariantFailure,
@@ -746,7 +746,7 @@ pub fn type_identity_segment<'a>(package_identity: &str, identity: &'a str) -> O
 
 /// The member name past `<owner_identity>/`, when `identity` has exactly
 /// that form.
-pub(crate) fn member_identity_name<'a>(owner_identity: &str, identity: &'a str) -> Option<&'a str> {
+pub fn member_identity_name<'a>(owner_identity: &str, identity: &'a str) -> Option<&'a str> {
     let rest = identity.strip_prefix(owner_identity)?.strip_prefix('/')?;
     (!rest.is_empty() && !rest.contains('/') && is_member_name_segment(rest)).then_some(rest)
 }

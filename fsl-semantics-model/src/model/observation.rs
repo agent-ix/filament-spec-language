@@ -2046,7 +2046,7 @@ impl<'v> RawItems<'v> {
 /// direction, [`EffectiveView::type_identities`], is a checked package's own
 /// input, never admission's own name-first lookup).
 #[derive(Debug)]
-pub(crate) struct ModelView {
+pub struct ModelView {
     storage: ModelViewStorage,
     provenance: Option<NormalizedModelProvenance>,
     pub(crate) clock_places: std::sync::Arc<super::clock_reference::DeclaredClockPlaces>,
@@ -2056,8 +2056,8 @@ pub(crate) struct ModelView {
 }
 
 #[derive(Debug)]
-pub(crate) struct ModelViewData {
-    pub(crate) view: EffectiveView,
+pub struct ModelViewData {
+    pub view: EffectiveView,
     by_effective_id: BTreeMap<EffectiveId, DeclarationKey>,
     pub(crate) clock_declarations:
         Option<super::clock_reference::normalization::ClockDeclarationTable>,
@@ -2120,7 +2120,7 @@ impl ModelView {
     }
 
     /// Whether this is the unit's own source package.
-    pub(crate) fn is_source(&self) -> bool {
+    pub fn is_source(&self) -> bool {
         self.source
     }
 
@@ -2153,6 +2153,12 @@ impl ModelView {
         effective: &EffectiveId,
     ) -> Option<&DeclarationKey> {
         self.by_effective_id.get(effective)
+    }
+
+    /// Test-support accessor for the retained-owner integration regressions.
+    #[cfg(feature = "test-support")]
+    pub fn declaration_key_for_test(&self, effective: &EffectiveId) -> Option<&DeclarationKey> {
+        self.declaration_key_borrowed(effective)
     }
 }
 
@@ -2230,6 +2236,16 @@ pub(crate) fn model_views<'a>(
     limits: ModelNormalizationLimits,
 ) -> Result<Vec<ModelView>, AdmissionFailure> {
     model_views_retaining(model_selections, packages, limits, SnapshotProvenance::Omit)
+}
+
+/// Test-support wrapper used by the checker-owned observation regressions.
+#[cfg(feature = "test-support")]
+pub fn model_views_for_test<'a>(
+    model_selections: impl Into<ModelSelections<'a>>,
+    packages: &ModelPackageInput,
+    limits: ModelNormalizationLimits,
+) -> Result<Vec<ModelView>, ()> {
+    model_views(model_selections, packages, limits).map_err(|_| ())
 }
 
 /// Retain the owners produced by ordinary model preparation, without
@@ -3479,10 +3495,11 @@ impl NamedReads {
 // the frame/delta check) is implemented incrementally; see
 // `admit_invariant`/`admit_operation` below.
 
-mod document;
+pub mod document;
 mod encode;
 mod extents;
 pub(crate) mod failure;
+pub use failure::observation_admission;
 mod frame;
 mod initial;
 mod preparation;
@@ -3493,6 +3510,11 @@ mod write;
 pub use relationships::ModelFacts;
 
 pub use document::{admit_record_sample, unit_id_named, unit_name_of, ObservationRole};
+#[cfg(feature = "test-support")]
+pub use document::{
+    admit_leaf_for_test, admit_leaf_using_for_test, admit_parameters_for_test, RawObject,
+    RawPopulation, RawTypeIdentity, References,
+};
 use document::{read_document, DocumentKind};
 pub use encode::ValueEncoder;
 pub use extents::{

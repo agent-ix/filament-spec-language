@@ -40,7 +40,7 @@ pub struct Multiplicity {
 
 impl Multiplicity {
     /// Exactly one value, with no collection ordering or uniqueness contract.
-    pub(crate) const fn one() -> Self {
+    pub const fn one() -> Self {
         Self {
             lower: 1,
             upper: Some(1),
@@ -562,7 +562,7 @@ pub struct ValueBoundRecord {
 /// The type `value_type` names through the package's aliases and sequence
 /// types (FSpec FR-154): the type it ends at, and how many sequences it
 /// passes on the way. `None` for a chain that returns to a type it passed.
-pub(crate) fn unaliased<'r>(
+pub fn unaliased<'r>(
     mut value_type: &'r ValueTypeRef,
     record: impl Fn(&DeclarationKey) -> Option<&'r DomainPackageRecord>,
 ) -> Option<(&'r ValueTypeRef, usize)> {
@@ -1044,7 +1044,7 @@ pub struct DomainPackage {
     /// (FR-569). Their definitions are not this package's records.
     pub foreign: BTreeSet<DeclarationKey>,
     /// Original intake provenance, separate from normalized identities.
-    pub(crate) originals: BTreeMap<DeclarationKey, OriginalDeclaration>,
+    pub originals: BTreeMap<DeclarationKey, OriginalDeclaration>,
     /// FR-154 intake refusals retained until normalization has charged every
     /// declaration in the source package. Synthetic packages carry none.
     pub(crate) intake_refusals: Vec<ModelRefusal>,
@@ -1093,7 +1093,7 @@ impl DomainPackage {
 }
 
 /// The data slot of each authored tuple position; a Clock has no data slot.
-pub(crate) fn tuple_data_projection(
+pub fn tuple_data_projection(
     records: &[DomainPackageRecord],
     owner: &DeclarationKey,
 ) -> Vec<Option<usize>> {

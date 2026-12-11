@@ -9,7 +9,7 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use ix_trace_rs::implements;
 
 use crate::model::domain_package::DomainPackageRecord;
-use crate::model::observation::{failure::observation_admission, AdmissionFailure};
+use crate::model::observation::{observation_admission, AdmissionFailure};
 use crate::model::state::{ModelDeclarationTable, StateModel, StateTypes};
 
 use super::{AssemblyRefusal, ModelTimeSource, TimedModelDraft};

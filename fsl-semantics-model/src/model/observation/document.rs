@@ -74,31 +74,40 @@ pub(super) struct DocAnchor {
 /// `package` half, only the domain package's own intake does, TC-260's
 /// own typestate rule (FR-088-AC-8): no "type"-named field under `model`
 /// is a bare `String`.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct RawTypeIdentity(String);
+macro_rules! raw_observation_types {
+    ($type_visibility:vis, $field_visibility:vis) => {
+        #[derive(Clone, Debug, Eq, PartialEq)]
+        $type_visibility struct RawTypeIdentity($field_visibility String);
 
-impl RawTypeIdentity {
-    pub(super) fn as_str(&self) -> &str {
-        &self.0
-    }
+        impl RawTypeIdentity {
+            $field_visibility fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        #[derive(Clone, Debug)]
+        $type_visibility struct RawObject {
+            $field_visibility key: String,
+            $field_visibility type_identity: RawTypeIdentity,
+            /// The object's own `fields` member, in document order (FR-106 check
+            /// 6.4's "unknown-member" detection needs "the first ... in walk
+            /// order").
+            $field_visibility fields: Vec<(String, SnapshotValue)>,
+        }
+
+        #[derive(Clone, Debug)]
+        $type_visibility struct RawPopulation {
+            $field_visibility population: String,
+            $field_visibility complete: bool,
+            $field_visibility objects: Vec<RawObject>,
+        }
+    };
 }
 
-#[derive(Clone, Debug)]
-pub(super) struct RawObject {
-    pub(super) key: String,
-    pub(super) type_identity: RawTypeIdentity,
-    /// The object's own `fields` member, in document order (FR-106 check
-    /// 6.4's "unknown-member" detection needs "the first ... in walk
-    /// order").
-    pub(super) fields: Vec<(String, SnapshotValue)>,
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct RawPopulation {
-    pub(super) population: String,
-    pub(super) complete: bool,
-    pub(super) objects: Vec<RawObject>,
-}
+#[cfg(feature = "test-support")]
+raw_observation_types!(pub, pub);
+#[cfg(not(feature = "test-support"))]
+raw_observation_types!(pub(super), pub(super));
 
 /// The snapshot's own `observation` member (FR-106 "Document forms"): a
 /// wire-reading edge (ADR-012 §9, mirroring [`super::AnchorKind`]'s own
@@ -1253,40 +1262,49 @@ fn object_field_kind_matches(
 /// one snapshot's populations actually hold, and records the ones that name
 /// no admitted object. Built once per snapshot, before check 6 walks it, so
 /// a reference resolves whatever the walk order of its target.
-pub(super) struct References<'a> {
-    /// Diagnostic provenance for Clock values read from this snapshot.
-    document: Option<String>,
-    views: &'a [ModelView],
-    /// The checked package's type environment, whose closed supertypes
-    /// graph decides whether an admitted object conforms to a reference's
-    /// declared type ([`TypeEnvironment::conforms`]).
-    types: &'a TypeEnvironment,
-    /// Every object of the snapshot whose type and key resolve, by its wire
-    /// `(population, key)`.
-    admitted: BTreeMap<(&'a str, &'a str), ObjectReference>,
-    /// Each listed population's `complete` flag, as check 7 reads it (the
-    /// same last-entry-wins insert [`admit_population_values`] makes).
-    completeness: BTreeMap<&'a str, bool>,
-    /// Each reference that named no object of the snapshot, with the wire
-    /// population it named, in walk order.
-    unresolved: Vec<(String, ObjectReference)>,
-    /// Validated data references to declared clock places, never objects.
-    clock_references: Vec<(String, ObjectReference)>,
-    population_nodes: BTreeMap<String, filament_exact::NodeKey>,
-    population_keys: BTreeMap<String, DeclarationKey>,
-    /// Each declared population's member types, by wire population.
-    population_members: BTreeMap<String, Vec<DeclarationKey>>,
-    origins: ReferenceOriginBuilder,
-    pub(super) parameter_origins: BTreeMap<String, ReferenceOrigins>,
-    pub(super) result_origins: ReferenceOrigins,
-    /// The declaration key of each selected record value type by its IR
-    /// node identity, built on first use.
-    record_keys: Option<BTreeMap<String, filament_exact::NodeKey>>,
-    /// Each selected variant type by its IR node identity, built on first
-    /// use from the same declarations the type environment holds.
-    variant_keys:
-        Option<BTreeMap<String, crate::model::variant_declaration::VariantTypeDeclaration>>,
+macro_rules! references_type {
+    ($type_visibility:vis, $field_visibility:vis) => {
+        $type_visibility struct References<'a> {
+            /// Diagnostic provenance for Clock values read from this snapshot.
+            $field_visibility document: Option<String>,
+            $field_visibility views: &'a [ModelView],
+            /// The checked package's type environment, whose closed supertypes
+            /// graph decides whether an admitted object conforms to a reference's
+            /// declared type ([`TypeEnvironment::conforms`]).
+            $field_visibility types: &'a TypeEnvironment,
+            /// Every object of the snapshot whose type and key resolve, by its wire
+            /// `(population, key)`.
+            $field_visibility admitted: BTreeMap<(&'a str, &'a str), ObjectReference>,
+            /// Each listed population's `complete` flag, as check 7 reads it (the
+            /// same last-entry-wins insert [`admit_population_values`] makes).
+            $field_visibility completeness: BTreeMap<&'a str, bool>,
+            /// Each reference that named no object of the snapshot, with the wire
+            /// population it named, in walk order.
+            $field_visibility unresolved: Vec<(String, ObjectReference)>,
+            /// Validated data references to declared clock places, never objects.
+            $field_visibility clock_references: Vec<(String, ObjectReference)>,
+            $field_visibility population_nodes: BTreeMap<String, filament_exact::NodeKey>,
+            $field_visibility population_keys: BTreeMap<String, DeclarationKey>,
+            /// Each declared population's member types, by wire population.
+            $field_visibility population_members: BTreeMap<String, Vec<DeclarationKey>>,
+            $field_visibility origins: ReferenceOriginBuilder,
+            $field_visibility parameter_origins: BTreeMap<String, ReferenceOrigins>,
+            $field_visibility result_origins: ReferenceOrigins,
+            /// The declaration key of each selected record value type by its IR
+            /// node identity, built on first use.
+            $field_visibility record_keys: Option<BTreeMap<String, filament_exact::NodeKey>>,
+            /// Each selected variant type by its IR node identity, built on first
+            /// use from the same declarations the type environment holds.
+            $field_visibility variant_keys:
+                Option<BTreeMap<String, crate::model::variant_declaration::VariantTypeDeclaration>>,
+        }
+    };
 }
+
+#[cfg(feature = "test-support")]
+references_type!(pub, pub);
+#[cfg(not(feature = "test-support"))]
+references_type!(pub(super), pub(super));
 
 impl<'a> References<'a> {
     /// Indexes `populations`' objects. An object whose type or key does not
@@ -1358,6 +1376,16 @@ impl<'a> References<'a> {
             record_keys: None,
             variant_keys: None,
         })
+    }
+
+    /// Test-support constructor for the check crate's document-admission regressions.
+    #[cfg(feature = "test-support")]
+    pub fn over_for_test(
+        views: &'a [ModelView],
+        types: &'a TypeEnvironment,
+        populations: &'a [RawPopulation],
+    ) -> Result<Self, ()> {
+        Self::over(views, types, populations).map_err(|_| ())
     }
 
     fn take_origins(&mut self) -> ReferenceOrigins {
@@ -1819,6 +1847,27 @@ fn admit_leaf_using(
             "wrong-value-kind",
         )),
     }
+}
+
+/// Test-support entry point for the scalar leaf admission contract.
+#[cfg(feature = "test-support")]
+pub fn admit_leaf_for_test(
+    references: &mut References<'_>,
+    form: RawForm<'_>,
+    value_type: &filament_exact::ValueType,
+) -> Result<Value, AdmissionRecord> {
+    admit_leaf(references, form, value_type, None)
+}
+
+/// Test-support entry point that injects the ordinary reservation policy.
+#[cfg(feature = "test-support")]
+pub fn admit_leaf_using_for_test(
+    references: &mut References<'_>,
+    form: RawForm<'_>,
+    value_type: &filament_exact::ValueType,
+    allocation: &mut dyn filament_exact::Reservation,
+) -> Result<Value, AdmissionRecord> {
+    admit_leaf_using(references, form, value_type, None, allocation)
 }
 
 /// A native payload object's kind once its envelope is sound (FR-106 checks
@@ -5747,6 +5796,17 @@ pub(super) fn admit_parameters(
         }
     }
     Ok(admitted)
+}
+
+/// Test-support entry point for exercising operation-parameter admission
+/// from the check crate, which owns checked-value construction.
+#[cfg(feature = "test-support")]
+pub fn admit_parameters_for_test(
+    references: &mut References<'_>,
+    operation: &OperationDeclaration,
+    parameters: &[(String, SnapshotValue)],
+) -> Result<Vec<(String, Value)>, ()> {
+    admit_parameters(references, operation, parameters).map_err(|_| ())
 }
 
 /// FR-106 check 10 over an invocation's result: `None` for an operation

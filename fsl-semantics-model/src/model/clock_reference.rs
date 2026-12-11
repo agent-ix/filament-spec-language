@@ -38,7 +38,7 @@ pub fn clock_reference_target() -> filament_exact::EffectiveId {
 }
 
 /// The kernel type of `Reference<Clock>` (FR-230-AC-71).
-pub(crate) fn clock_reference_type() -> filament_exact::ValueType {
+pub fn clock_reference_type() -> filament_exact::ValueType {
     filament_exact::ValueType::ClockReference
 }
 
@@ -102,6 +102,26 @@ pub fn is_declared_owner_scope(
         declarations.source_declarations().catalog_scope(&key) == Some(scope)
             && types.conforms(owner.object_type().clone(), target)
     })
+}
+
+/// Budgeted counterpart used by the check crate's clock-scope regression.
+#[cfg(feature = "test-support")]
+pub fn is_declared_owner_scope_with_budget<B>(
+    scope: &identity::DeclarationScope,
+    owner: &ObjectReference,
+    declarations: &normalization::ClockDeclarationTable,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    budget: &mut B,
+) -> Result<
+    bool,
+    identity::IdentityError<crate::model::object_environment::ReferenceOriginProjectionError>,
+>
+where
+    B: fsl_foundation::budget::DiagnosticPreparationBudget
+        + crate::model::footprint::FootprintBudget
+        + ?Sized,
+{
+    membership::Check::new(Some(budget)).owner_scope(scope, owner, declarations, types)
 }
 
 /// Checked declaration context retained for the trusted same-run Rust-state

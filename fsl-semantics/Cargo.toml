@@ -24,7 +24,7 @@ allocation-counter-tests = ["dep:allocation-counter"]
 # `tests/it/family_outcome_layering.rs`
 # (`no_shipped_dependency_enables_test_support`) refuses any normal or build
 # dependency that does.
-test-support = ["fsl-forms/test-support"]
+test-support = ["fsl-forms/test-support", "fsl-semantics-model/test-support"]
 
 # ADR-011 §6.1 layer 3 depends on "2, F, SV, K" only; FCD crates belong to the
 # outer `fsl-model-intake` adapter. The root crate's `tests/it/family_outcome_layering.rs`
@@ -59,6 +59,7 @@ unicode-ident = "1.0.24"
 unicode-normalization = "0.1.25"
 
 [dev-dependencies]
+fsl-semantics-model = { path = "../fsl-semantics-model", features = ["test-support"] }
 # Tests run S1 directly (FR-091-AC-20). Shipped code reaches S1 only through
 # `fsl_forms::cst`: layer 3 has no layer-1 dependency (ADR-011 §6.1).
 fsl-cst = { path = "../fsl-cst" }

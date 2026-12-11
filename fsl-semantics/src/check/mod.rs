@@ -74,6 +74,14 @@ pub use crate::value::node_path;
 #[cfg(test)]
 #[path = "../value/node_path/tests.rs"]
 mod node_path_tests;
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod clock_reference_tests;
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod model_state_tests;
+#[cfg(test)]
+mod document_admission_tests;
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod model_owned_operation_tests;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::protocol::{CheckedProtocol, CheckedProtocolNodeKeys, ProtocolNodeId};
 use filament_checked::model::timed::ClockPlaceStep;

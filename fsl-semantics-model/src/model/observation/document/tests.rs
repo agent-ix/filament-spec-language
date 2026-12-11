@@ -6,7 +6,7 @@ use crate::model::domain_package::{
 };
 use crate::model::observation::{normalize_view, ModelNormalizationLimits};
 use filament_checked::key::DeclarationKey;
-use filament_checked::model::domain_package::{DomainPackageRef, OperationEffect};
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::ValueType;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, UnionMemberDeclaration,
@@ -17,130 +17,6 @@ mod collection_elements;
 
 /// Authenticated reference admission retains the native physical error
 /// after resolving the actual declared owner and Clock template.
-#[cfg(not(feature = "allocation-counter-tests"))]
-#[trace("FR-1040-AC-13")]
-#[test]
-fn ordinary_references_clock_preserves_real_allocation_and_retry() {
-    use crate::model::clock_reference::{encode_identity, identity::PlaceIdentity};
-    use crate::model::observation::{model_views, ModelSelections};
-
-    let checked = crate::test_native_clock::checked();
-    let graph = &checked.graph;
-    let table = graph.clock_declaration_table();
-    let selections = ModelSelections::new(graph.model_selections(), graph.source_packages())
-        .with_clock_declaration_table(table);
-    let views = model_views(
-        selections,
-        &checked.packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("original selected models and their Clock authority admit");
-    let population = crate::test_native_clock::node(crate::test_native_clock::CLOCKS, "calls");
-    let populations = vec![RawPopulation {
-        population: population.clone(),
-        complete: true,
-        objects: vec![RawObject {
-            key: "c1".to_owned(),
-            type_identity: RawTypeIdentity(crate::test_native_clock::node(
-                crate::test_native_clock::CLOCKS,
-                "Call",
-            )),
-            fields: Vec::new(),
-        }],
-    }];
-    let mut references = References::over(&views, graph.scope().types(), &populations)
-        .expect("the original owner is indexed by its declared population");
-    let owner = references
-        .admitted
-        .get(&(population.as_str(), "c1"))
-        .expect("the declared owner actually resolves")
-        .clone();
-    let declaration = references
-        .population_keys
-        .get(&population)
-        .expect("the actual selected declaration");
-    let scope = table
-        .source_declarations()
-        .scope(declaration)
-        .expect("the original population scope");
-    let (_, place) = table
-        .run_places()
-        .find(|(_, place)| {
-            graph
-                .scope()
-                .types()
-                .conforms(owner.object_type().clone(), place.owner.clone())
-        })
-        .expect("an actual declared Clock place on the admitted owner");
-    let identity = PlaceIdentity {
-        population: scope,
-        owner: owner.object().as_str().to_owned(),
-        template: place.template.as_ref().clone(),
-        indices: Vec::new(),
-    };
-    let original = encode_identity(
-        &owner,
-        &identity,
-        filament_canonical::Limits::new(
-            filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
-        ),
-    )
-    .expect("the original native codec produces the admitted identity");
-    let input = SnapshotValue::reference(SelectedObject {
-        population: PopulationKey::decode(population.clone()),
-        key: original.object().as_str().to_owned(),
-    });
-    let expected = admit_leaf(
-        &mut references,
-        input.form(),
-        &ValueType::ClockReference,
-        None,
-    )
-    .expect("the genuine native Clock DATA admits before the allocator is armed");
-
-    // The original native constructor rejects malformed identity text
-    // before it asks the ordinary policy for its text allocation.
-    let malformed = filament_exact::ClockPlaceReference::new(
-        owner.universe().clone(),
-        "place/v2/",
-        &mut crate::test_native_clock::FailNativeAllocation,
-    );
-    let premature_allocation = fsv_failing_allocator::disarm();
-    assert!(matches!(
-        malformed,
-        Err(filament_exact::ClockPlaceReferenceError::Construction(_))
-    ));
-    assert_eq!(premature_allocation, None);
-
-    let failed = admit_leaf_using(
-        &mut references,
-        input.form(),
-        &ValueType::ClockReference,
-        None,
-        &mut crate::test_native_clock::FailNativeAllocation,
-    );
-    let requested =
-        fsv_failing_allocator::disarm().expect("the original SDK allocator actually failed");
-    let failed = failed.expect_err("no Clock value is returned after physical failure");
-    assert_eq!(
-        failed.catalog,
-        fsl_foundation::diagnostic::ALLOCATION_FAILED
-    );
-    assert_eq!(failed.fields.get("requested"), Some(&requested.to_string()));
-    assert!(!failed.fields.contains_key("bound"));
-    assert!(!failed.fields.contains_key("setting"));
-    let retry = admit_leaf(
-        &mut references,
-        input.form(),
-        &ValueType::ClockReference,
-        None,
-    )
-    .expect("disarmed retry returns the same authenticated native value");
-    assert_eq!(
-        filament_exact::compare_keys(&retry, &expected),
-        Some(std::cmp::Ordering::Equal)
-    );
-}
 
 /// The value form `text` spells, read as the admission reads it.
 fn snapshot(text: &str) -> SnapshotValue {
@@ -308,40 +184,6 @@ fn collect_references_finds_nothing_in_a_scalar() {
     collect_references(&SnapshotValue::absent(), &mut found);
     collect_references(&SnapshotValue::integer("1"), &mut found);
     assert!(found.is_empty());
-}
-
-#[test]
-fn omitted_optional_parameter_is_the_same_value_as_explicit_absent() {
-    let operation = filament_checked::construct::operation_declaration_with_optional_parameters(
-        filament_checked::construct::operation_declaration(
-            "sample",
-            vec![("maybe".to_owned(), ValueType::option(ValueType::Integer))],
-            None,
-            OperationEffect::default(),
-        ),
-        &[true],
-    );
-    let types = TypeEnvironment::new([], []).expect("an empty environment admits");
-    let mut omitted_references =
-        References::over(&[], &types, &[]).expect("empty declared catalog");
-    let omitted = admit_parameters(&mut omitted_references, &operation, &[])
-        .expect("an optional argument may be omitted");
-    let mut explicit_references =
-        References::over(&[], &types, &[]).expect("empty declared catalog");
-    let explicit = admit_parameters(
-        &mut explicit_references,
-        &operation,
-        &[("maybe".to_owned(), snapshot(r#"{"absent":{}}"#))],
-    )
-    .expect("an explicit absent optional argument admits");
-    let [(omitted_name, omitted_value)] = omitted.as_slice() else {
-        panic!("the optional parameter is materialized at full arity");
-    };
-    let [(explicit_name, explicit_value)] = explicit.as_slice() else {
-        panic!("the explicit optional parameter is materialized at full arity");
-    };
-    assert_eq!(omitted_name, explicit_name);
-    assert_eq!(format!("{omitted_value:?}"), format!("{explicit_value:?}"));
 }
 
 fn reference(population: &str, key: &str) -> SnapshotValue {

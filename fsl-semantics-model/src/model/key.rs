@@ -83,7 +83,7 @@ impl std::fmt::Display for PopulationKey {
 /// # Errors
 ///
 /// A refusal when the identity is empty or the key cannot be formed.
-pub(crate) fn model_declaration_key(
+pub fn model_declaration_key(
     identity: &str,
     tag: &str,
     form: &str,
@@ -105,7 +105,7 @@ pub(crate) fn model_declaration_key(
 /// # Errors
 ///
 /// A refusal when the package identity is empty or the key cannot be formed.
-pub(crate) fn record_node_key(
+pub fn record_node_key(
     record: &DomainPackageRecord,
 ) -> Result<Option<NodeKey>, filament_exact::InvalidNodeKey> {
     let Some((node_tag, form)) = record_form(record) else {
@@ -118,7 +118,7 @@ pub(crate) fn record_node_key(
 /// A domain package record's model node tag and form, or `None` for a
 /// record kind no checked node names (FR-094 "Model declaration nodes";
 /// one arm per record kind, FR-094-CON-1).
-pub(crate) fn record_form(record: &DomainPackageRecord) -> Option<(&'static str, &'static str)> {
+pub fn record_form(record: &DomainPackageRecord) -> Option<(&'static str, &'static str)> {
     match record {
         DomainPackageRecord::ObjectType(object) => Some(match object.interface_features {
             None => ("model", "object_type"),

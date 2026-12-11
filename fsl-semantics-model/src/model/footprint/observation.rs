@@ -50,7 +50,7 @@ pub(crate) fn observation_of_read_with_work<E>(
 /// Each location's original owner text and at most its existing chain depth
 /// are inspected. Native Eq remains the sole equality implementation.
 #[implements("FR-155-AC-5", "FR-226-AC-13")]
-pub(crate) fn location_equal_with_work<E>(
+pub fn location_equal_with_work<E>(
     left: &Location,
     right: &Location,
     work: &mut impl FnMut(u64) -> Result<(), E>,

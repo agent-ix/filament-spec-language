@@ -41,7 +41,7 @@ mod funded_population_tests {
         else {
             panic!("real model fixture normalizes");
         };
-        let types = crate::check::model_type_environment("M", &view).unwrap();
+        let types = TypeEnvironment::default();
         StateModel::from_views([view], &types, limits)
     }
 

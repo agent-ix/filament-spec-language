@@ -53,7 +53,7 @@ pub enum ClockFact {
 
 impl ClockFact {
     /// The `kind` tag of the configuration's wire form.
-    pub(crate) fn kind(&self) -> &'static str {
+    pub fn kind(&self) -> &'static str {
         match self {
             Self::EventPosition => "event_position",
             Self::FixedSample => "fixed_sample",

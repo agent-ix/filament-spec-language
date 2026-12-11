@@ -28,14 +28,14 @@ pub enum MemberSlot {
 
 /// One node of a flat alias tree. Child indices keep deep trees off the native stack.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct AliasNode {
+pub struct AliasNode {
     pub alias: Option<String>,
     pub children: Vec<usize>,
 }
 
 /// The aliases written at each position of one checked member type.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct AliasTree {
+pub struct AliasTree {
     pub nodes: Vec<AliasNode>,
 }
 
@@ -74,12 +74,12 @@ impl SourceSpellings {
     pub fn name_unit(&mut self, key: NodeKey, name: String) {
         self.units.insert(key, name);
     }
-    pub(crate) fn aliases(&mut self, slot: MemberSlot, tree: AliasTree) {
+    pub fn aliases(&mut self, slot: MemberSlot, tree: AliasTree) {
         if tree.nodes.iter().any(|node| node.alias.is_some()) {
             self.aliases.insert(slot, tree);
         }
     }
-    pub(crate) fn name_type(&mut self, value_type: &ValueType, name: &str) {
+    pub fn name_type(&mut self, value_type: &ValueType, name: &str) {
         match value_type {
             ValueType::Composite(key) => self.name_node(key.clone(), name.to_owned()),
             ValueType::Enum(shape) => {
@@ -116,13 +116,13 @@ pub(crate) fn identity_spelling(value_type: &ValueType) -> String {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum TypeView<'a> {
+pub enum TypeView<'a> {
     Value(&'a ValueType),
     Carrier(&'a QuantityCarrier),
 }
 
 impl<'a> TypeView<'a> {
-    pub(crate) fn children(self) -> Vec<Self> {
+    pub fn children(self) -> Vec<Self> {
         match self {
             Self::Value(ValueType::Option(inner)) => vec![Self::Value(inner)],
             Self::Value(ValueType::Collection(collection)) => {
@@ -348,7 +348,7 @@ fn unit_spelling(unit: &UnitId, spellings: Option<&SourceSpellings>) -> String {
 /// The spelling of `unit`, a declared unit by its name and a compound one by
 /// its terms, `name` spelling each unit node: the one unit spelling every
 /// type spelling uses.
-pub(crate) fn unit_spelling_by(unit: &UnitId, name: &dyn Fn(&NodeKey) -> String) -> String {
+pub fn unit_spelling_by(unit: &UnitId, name: &dyn Fn(&NodeKey) -> String) -> String {
     match unit.domain() {
         UnitDomain::Declared => unit.declared_key().map(name).unwrap_or_default(),
         UnitDomain::Compound => unit

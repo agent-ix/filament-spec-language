@@ -15,6 +15,9 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use ix_trace_rs::implements;
 
+#[cfg(test)]
+mod tests;
+
 use crate::model::state::StateModel;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::observation::Observation;
@@ -26,9 +29,8 @@ mod observation;
 mod read_node;
 
 pub use observation::admit_location_match_with_work;
-pub(crate) use observation::{
-    location_equal_with_work, observation_of_read_with_work, observed_reads_with_budget,
-};
+pub use observation::location_equal_with_work;
+pub(crate) use observation::{observation_of_read_with_work, observed_reads_with_budget};
 pub use observation::observed_reads;
 
 pub use read_node::{
@@ -194,13 +196,13 @@ pub enum FootprintDerivationError {
 }
 
 /// Borrows the actual caller adapter. It owns no allowance or counters.
-pub(crate) struct FootprintAdmission<'budget> {
+pub struct FootprintAdmission<'budget> {
     budget: std::cell::RefCell<&'budget mut dyn FootprintBudget>,
 }
 
 impl<'budget> FootprintAdmission<'budget> {
     #[implements("FR-226-AC-13")]
-    pub(crate) fn new(budget: &'budget mut dyn FootprintBudget) -> Self {
+    pub fn new(budget: &'budget mut dyn FootprintBudget) -> Self {
         Self {
             budget: std::cell::RefCell::new(budget),
         }
@@ -211,19 +213,19 @@ impl<'budget> FootprintAdmission<'budget> {
     }
 
     #[implements("FR-226-AC-13")]
-    pub(crate) fn work(&self, units: usize) -> Result<(), FootprintDerivationError> {
+    pub fn work(&self, units: usize) -> Result<(), FootprintDerivationError> {
         let units = u64::try_from(units).map_err(|_| FootprintDerivationError::SizeOverflow)?;
         self.visit(units)
     }
 
-    pub(crate) fn visit(&self, units: u64) -> Result<(), FootprintDerivationError> {
+    pub fn visit(&self, units: u64) -> Result<(), FootprintDerivationError> {
         self.budget
             .borrow_mut()
             .work(units)
             .map_err(|_| FootprintDerivationError::Denied)
     }
 
-    pub(crate) fn admit_node_comparisons(
+    pub fn admit_node_comparisons(
         &self,
         left: &NodeKey,
         right: &NodeKey,
@@ -244,7 +246,7 @@ impl<'budget> FootprintAdmission<'budget> {
     }
 
     #[implements("FR-226-AC-13")]
-    pub(crate) fn push<T>(
+    pub fn push<T>(
         &self,
         values: &mut Vec<T>,
         value: T,
@@ -488,16 +490,16 @@ fn source_clauses_using<'clause, P: FootprintProvision>(
 /// The operation a derivation reads: its receiver's type, its declaring
 /// type, its declaration and the object type of each bound reference
 /// argument.
-pub(crate) struct Operation<'a> {
-    pub(crate) receiver_type: EffectiveId,
-    pub(crate) declaring: EffectiveId,
-    pub(crate) operation: &'a OperationDeclaration,
-    pub(crate) arguments: &'a [(String, EffectiveId)],
+pub struct Operation<'a> {
+    pub receiver_type: EffectiveId,
+    pub declaring: EffectiveId,
+    pub operation: &'a OperationDeclaration,
+    pub arguments: &'a [(String, EffectiveId)],
 }
 
 /// [`derive_footprint`] over the type environment and checked state clauses
 /// of a package that is still being checked.
-pub(crate) fn derive_from(
+pub fn derive_from(
     types: &TypeEnvironment,
     clauses: &[CheckedStateClause],
     model: &StateModel,
@@ -930,7 +932,7 @@ fn referenced_type_using<'value, E>(
 }
 
 /// The object type a reference or optional-reference parameter binds.
-pub(crate) fn parameter_target(value_type: &ValueType) -> Option<EffectiveId> {
+pub fn parameter_target(value_type: &ValueType) -> Option<EffectiveId> {
     parameter_target_borrowed(value_type).cloned()
 }
 
@@ -2901,6 +2903,3 @@ fn descendants_using<'a, N: ReadNode<'a>, E>(
     }
     Ok(found)
 }
-
-#[cfg(test)]
-mod tests;

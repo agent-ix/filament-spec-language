@@ -439,7 +439,7 @@ impl ModelIndex {
 
     /// FR-151 conformance after its owning axis charge has admitted.
     /// Every walk has its own edge ceiling; its denial does not refund work.
-    pub(crate) fn conformance_walk(
+    pub fn conformance_walk(
         &self,
         s: &DeclarationKey,
         t: &DeclarationKey,
@@ -481,7 +481,7 @@ impl ModelIndex {
 
     /// `owner`'s direct supertypes, ascending by key: the first edge of every
     /// lineage that leaves `owner` upward.
-    pub(crate) fn direct_supertypes(&self, owner: &DeclarationKey) -> Vec<&DeclarationKey> {
+    pub fn direct_supertypes(&self, owner: &DeclarationKey) -> Vec<&DeclarationKey> {
         let Some(position) = self.records.position(owner) else {
             return Vec::new();
         };
@@ -631,7 +631,7 @@ impl ModelIndex {
 
     /// All declared field redefinition links followed by an effect test,
     /// including the written member itself; cycles remain bounded by records.
-    pub(crate) fn field_lineage(&self, field: &DeclarationKey) -> Vec<&DeclarationKey> {
+    pub fn field_lineage(&self, field: &DeclarationKey) -> Vec<&DeclarationKey> {
         let Some(mut current) = self.records.position(field) else {
             return Vec::new();
         };
@@ -648,12 +648,12 @@ impl ModelIndex {
     }
 
     /// The indexed package.
-    pub(crate) fn package(&self) -> &DomainPackage {
+    pub fn package(&self) -> &DomainPackage {
         &self.package
     }
 
     /// Whether some `ObjectType` record declares `key`.
-    pub(crate) fn is_object_type(&self, key: &DeclarationKey) -> bool {
+    pub fn is_object_type(&self, key: &DeclarationKey) -> bool {
         self.records.is_object_type(key)
     }
 
@@ -671,27 +671,27 @@ impl ModelIndex {
     }
 
     /// The field record declared under `key` (the last one, if several).
-    pub(crate) fn field(&self, key: &DeclarationKey) -> Option<&FieldMemberRecord> {
+    pub fn field(&self, key: &DeclarationKey) -> Option<&FieldMemberRecord> {
         self.records.field(&self.package.records, key)
     }
 
     /// The operation record declared under `key` (the last one, if several).
-    pub(crate) fn operation(&self, key: &DeclarationKey) -> Option<&OperationMemberRecord> {
+    pub fn operation(&self, key: &DeclarationKey) -> Option<&OperationMemberRecord> {
         self.records.operation(&self.package.records, key)
     }
 
     /// Every operation record, ascending by key.
-    pub(crate) fn operations(&self) -> impl Iterator<Item = &OperationMemberRecord> {
+    pub fn operations(&self) -> impl Iterator<Item = &OperationMemberRecord> {
         self.records.operations(&self.package.records)
     }
 
     /// The `[lower, upper]` of the scalar type declared under `key`.
-    pub(crate) fn scalar_bounds(&self, key: &DeclarationKey) -> Option<(i128, i128)> {
+    pub fn scalar_bounds(&self, key: &DeclarationKey) -> Option<(i128, i128)> {
         self.records.scalar_bounds(key)
     }
 
     /// The owning type of the field or operation member `key`.
-    pub(crate) fn member_owner(&self, key: &DeclarationKey) -> Option<&DeclarationKey> {
+    pub fn member_owner(&self, key: &DeclarationKey) -> Option<&DeclarationKey> {
         self.records.member_owner(key)
     }
 
@@ -726,7 +726,7 @@ impl ModelIndex {
     }
 
     /// See [`RecordIndex::conforms_admitted`].
-    pub(crate) fn conforms_admitted(&self, s: &DeclarationKey, t: &DeclarationKey) -> bool {
+    pub fn conforms_admitted(&self, s: &DeclarationKey, t: &DeclarationKey) -> bool {
         self.records.conforms_admitted(s, t)
     }
 }
@@ -1255,7 +1255,7 @@ impl RecordIndex {
 
     /// The field record declared under `key` (the last one, if several),
     /// read from `records`, the indexed package's own records.
-    fn field<'r>(
+    pub(crate) fn field<'r>(
         &self,
         records: &'r [DomainPackageRecord],
         key: &DeclarationKey,
@@ -1265,7 +1265,7 @@ impl RecordIndex {
 
     /// The operation record declared under `key` (the last one, if several),
     /// read from `records`, the indexed package's own records.
-    fn operation<'r>(
+    pub(crate) fn operation<'r>(
         &self,
         records: &'r [DomainPackageRecord],
         key: &DeclarationKey,
@@ -1550,9 +1550,9 @@ mod tests {
     #[trace("FR-088-AC-13", "TC-2360")]
     #[test]
     fn diagnostic_spellings_do_not_change_index_equality_or_conformance() {
-        let point = crate::check::declared_node_key(
-            "test/spellings".to_owned(),
-            vec!["Point".to_owned()],
+        let point = filament_exact::NodeKey::new(
+            "test/spellings",
+            vec![filament_exact::PathSegment::Text("Point".to_owned())],
             0,
         )
         .expect("nominal key");

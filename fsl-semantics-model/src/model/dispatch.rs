@@ -171,7 +171,7 @@ pub enum LinkCheckOutcome {
 /// Following one edge more than the ceiling yields the caller-budget cause
 /// used by the effective-precondition walk. Direct link outcomes project the
 /// same denied charge as a typed incomplete normalization record.
-pub(crate) struct FamilySteps<'a> {
+pub struct FamilySteps<'a> {
     original: &'a DeclarationKey,
     limit: u64,
     followed: HashSet<DeclarationKey>,
@@ -179,7 +179,7 @@ pub(crate) struct FamilySteps<'a> {
 
 impl<'a> FamilySteps<'a> {
     /// A fresh count for the link of `original` under `limit`.
-    pub(crate) fn new(original: &'a DeclarationKey, limit: u64) -> Self {
+    pub fn new(original: &'a DeclarationKey, limit: u64) -> Self {
         Self {
             original,
             limit,
@@ -188,7 +188,7 @@ impl<'a> FamilySteps<'a> {
     }
 
     /// Charges the `redefines` edge of `redefining` before a walk follows it.
-    pub(crate) fn charge(&mut self, redefining: &DeclarationKey) -> Result<(), ModelRefusal> {
+    pub fn charge(&mut self, redefining: &DeclarationKey) -> Result<(), ModelRefusal> {
         if self.followed.contains(redefining) {
             return Ok(());
         }
@@ -200,7 +200,7 @@ impl<'a> FamilySteps<'a> {
     }
 
     /// The refusal for the caller-budget path.
-    pub(crate) fn exceeded(&self) -> ModelRefusal {
+    pub fn exceeded(&self) -> ModelRefusal {
         ModelRefusal {
             code: Code::ResourceExhausted,
             cause: ModelRefusalCause::family_steps(self.original.clone(), self.limit),
@@ -293,7 +293,7 @@ pub fn link_dispatch(
 /// [`link_dispatch`] charging its family walk to `steps`, so a caller that
 /// walks the family's `redefines` edges again shares one `family_steps`
 /// count with the link.
-pub(crate) fn link_dispatch_counted(
+pub fn link_dispatch_counted(
     view: &EffectiveView,
     original: &DeclarationKey,
     closure: GeneralizationClosure,

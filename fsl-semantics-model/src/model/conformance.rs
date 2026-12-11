@@ -125,7 +125,7 @@ fn charge_axis(meter: &mut NormalizationMeter) -> Result<(), NormalizationIncomp
 }
 
 /// Refinement follows a field pair's multiplicity axis exactly once.
-pub(crate) fn charge_refinement_axis(
+pub fn charge_refinement_axis(
     meter: &mut NormalizationMeter,
 ) -> Result<(), NormalizationIncomplete> {
     charge_axis(meter)

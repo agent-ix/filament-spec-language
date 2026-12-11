@@ -67,11 +67,11 @@ pub struct SelectedModels {
     rows: SelectedExactRows,
 }
 
-pub(crate) struct SelectedModelsParts {
-    pub(crate) entries: Vec<SelectedModel>,
-    pub(crate) versions: BTreeMap<String, String>,
-    pub(crate) meter: NormalizationMeter,
-    pub(crate) rows: SelectedExactRows,
+pub struct SelectedModelsParts {
+    pub entries: Vec<SelectedModel>,
+    pub versions: BTreeMap<String, String>,
+    pub meter: NormalizationMeter,
+    pub rows: SelectedExactRows,
 }
 
 impl Default for SelectedModels {
@@ -128,10 +128,16 @@ impl Clone for NormalizationOwner {
 /// retained with the meter that produced them, without a source-unit alias.
 #[derive(Debug)]
 pub struct NormalizedModel {
+    /// Retained admitted view and its source/type identity index, exposed only
+    /// to the test-support feature for cross-crate retention assertions.
+    #[cfg(feature = "test-support")]
+    pub data: crate::model::observation::ModelViewData,
+    /// Retained admitted view and its source/type identity index.
+    #[cfg(not(feature = "test-support"))]
     pub(crate) data: crate::model::observation::ModelViewData,
     provenance: NormalizedModelProvenance,
     pub(crate) clock_places: std::sync::Arc<crate::model::clock_reference::DeclaredClockPlaces>,
-    pub(crate) source: bool,
+    pub source: bool,
 }
 
 #[derive(Debug)]
@@ -160,7 +166,7 @@ impl NormalizedModel {
         &self.data.view
     }
 
-    pub(crate) fn normalization_limits(&self) -> ModelNormalizationLimits {
+    pub fn normalization_limits(&self) -> ModelNormalizationLimits {
         *self
             .provenance
             .meter
@@ -225,7 +231,7 @@ impl From<Vec<SelectedModel>> for SelectedModels {
 }
 
 impl SelectedModels {
-    pub(crate) fn into_parts(self) -> SelectedModelsParts {
+    pub fn into_parts(self) -> SelectedModelsParts {
         SelectedModelsParts {
             entries: self.entries,
             versions: self.versions,

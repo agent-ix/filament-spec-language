@@ -69,13 +69,13 @@ pub type StateObjects = BTreeMap<Arc<str>, Arc<StateObject>>;
 /// model reads and the checker admission wrapper.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModelDeclarationTable {
-    pub(crate) selection: DomainPackageRef,
-    pub(crate) records: BTreeMap<DeclarationKey, DomainPackageRecord>,
-    pub(crate) types: BTreeMap<EffectiveId, DeclarationKey>,
+    pub selection: DomainPackageRef,
+    pub records: BTreeMap<DeclarationKey, DomainPackageRecord>,
+    pub types: BTreeMap<EffectiveId, DeclarationKey>,
 }
 
 impl ModelDeclarationTable {
-    pub(crate) fn new(
+    pub fn new(
         selection: DomainPackageRef,
         records: BTreeMap<DeclarationKey, DomainPackageRecord>,
         types: BTreeMap<EffectiveId, DeclarationKey>,
@@ -105,7 +105,7 @@ impl ModelDeclarationTable {
     }
 
     /// Every object type's declaration key and effective identity.
-    pub(crate) fn object_types(&self) -> impl Iterator<Item = (&DeclarationKey, EffectiveId)> {
+    pub fn object_types(&self) -> impl Iterator<Item = (&DeclarationKey, EffectiveId)> {
         self.types
             .iter()
             .filter(|(_, key)| {
@@ -118,7 +118,7 @@ impl ModelDeclarationTable {
     }
 
     /// The selected package's object type node keys in declaration order.
-    pub(crate) fn object_type_model_node_keys(
+    pub fn object_type_model_node_keys(
         &self,
         alias: Option<&str>,
         source_package: Option<&str>,
@@ -129,7 +129,7 @@ impl ModelDeclarationTable {
     }
 
     /// The model node key of one declaration in this selected package.
-    pub(crate) fn model_node_key(
+    pub fn model_node_key(
         &self,
         declaration: &DeclarationKey,
         alias: Option<&str>,
@@ -149,7 +149,7 @@ impl ModelDeclarationTable {
 
     /// Every population declaration in key order, with its canonical member
     /// type and stable ordinal.
-    pub(crate) fn population_domains(
+    pub fn population_domains(
         &self,
     ) -> impl Iterator<Item = (usize, &PopulationRecord, EffectiveId)> {
         self.records
@@ -171,7 +171,7 @@ impl ModelDeclarationTable {
     /// The populations covering `target`, before any unit-specific bound is
     /// interpreted by the checker.
     #[implements("FR-104-AC-5")]
-    pub(crate) fn populations_of<'a>(
+    pub fn populations_of<'a>(
         &'a self,
         target: &EffectiveId,
         bounds: &'a BTreeMap<DeclarationKey, AuthoredBound>,
@@ -202,7 +202,7 @@ impl ModelDeclarationTable {
     }
 
     /// The populations whose member types overlap `target` by subtyping.
-    pub(crate) fn populations_overlapping<'a>(
+    pub fn populations_overlapping<'a>(
         &'a self,
         target: &EffectiveId,
         bounds: &'a BTreeMap<DeclarationKey, AuthoredBound>,
@@ -381,7 +381,7 @@ impl MemberBound {
 
     /// Whether a quantity of `magnitude` satisfies the bound, equality
     /// satisfying.
-    pub(crate) fn admits_magnitude(&self, magnitude: &filament_exact::Rational) -> bool {
+    pub fn admits_magnitude(&self, magnitude: &filament_exact::Rational) -> bool {
         if self.upper {
             magnitude <= &self.bound
         } else {
@@ -622,7 +622,7 @@ impl CompositeBounds {
 
     /// The slot bounds of every composite declared by `packages`, each one
     /// package's records.
-    pub(crate) fn of_records<'r>(
+    pub fn of_records<'r>(
         packages: impl IntoIterator<Item = &'r [DomainPackageRecord]>,
     ) -> Self {
         let mut slots = BTreeMap::new();
@@ -688,25 +688,25 @@ impl CompositeBounds {
 
     /// The bounds on a quantity a source position typed by the model alias
     /// `node` holds; empty for an alias no package bounds.
-    pub(crate) fn alias_bounds(&self, node: &str) -> &[MemberBound] {
+    pub fn alias_bounds(&self, node: &str) -> &[MemberBound] {
         self.aliases.get(node).map_or(&[], Vec::as_slice)
     }
 
     /// The bounds on the quantities the field member `node` holds; empty for
     /// a field no package bounds.
-    pub(crate) fn field_bounds(&self, node: &str) -> &[MemberBound] {
+    pub fn field_bounds(&self, node: &str) -> &[MemberBound] {
         self.fields.get(node).map_or(&[], Vec::as_slice)
     }
 
     /// The bounds on the quantities the operation parameter `node` holds;
     /// empty for a parameter no package bounds.
-    pub(crate) fn parameter_bounds(&self, node: &str) -> &[MemberBound] {
+    pub fn parameter_bounds(&self, node: &str) -> &[MemberBound] {
         self.parameters.get(node).map_or(&[], Vec::as_slice)
     }
 
     /// The bounds on the slots of the composite `node`, each path naming its
     /// slot; empty for a composite no package bounds.
-    pub(crate) fn slot_bounds(&self, node: &filament_exact::NodeKey) -> &[MemberBound] {
+    pub fn slot_bounds(&self, node: &filament_exact::NodeKey) -> &[MemberBound] {
         self.slots.get(node).map_or(&[], Vec::as_slice)
     }
 
@@ -1051,11 +1051,11 @@ pub struct StateModelMembers {
 /// FR-106's re-derived model views and the checked type environment.
 #[derive(Debug)]
 pub struct StateModel {
-    pub(crate) views: Vec<ModelView>,
-    pub(crate) types: StateTypes,
-    pub(crate) limits: ModelNormalizationLimits,
-    pub(crate) observation_facts: OnceLock<Result<ModelFacts, AdmissionFailure>>,
-    pub(crate) normalized_models: Option<Arc<Vec<NormalizedModel>>>,
+    pub views: Vec<ModelView>,
+    pub types: StateTypes,
+    pub limits: ModelNormalizationLimits,
+    pub observation_facts: OnceLock<Result<ModelFacts, AdmissionFailure>>,
+    pub normalized_models: Option<Arc<Vec<NormalizedModel>>>,
     // Only actual original fields() products enter this native owner cache.
     // Effective identity is the same first-view resolution used by state_fields.
     shared_fields: Mutex<BTreeMap<EffectiveId, Arc<Vec<StateField>>>>,
@@ -1072,7 +1072,7 @@ pub fn selected_declaration_tables(model: &StateModel) -> Vec<ModelDeclarationTa
 }
 
 #[derive(Debug)]
-pub(crate) enum StateTypes {
+pub enum StateTypes {
     Owned(Box<TypeEnvironment>),
     Shared(Arc<dyn filament_semantic_value::relationship_extent::TypeEnvironmentOwner>),
 }
@@ -1656,7 +1656,7 @@ impl StateModel {
     /// The model of a package still being checked, over the effective views
     /// its `model` declarations admitted. The views stand for the same
     /// packages [`Self::new`] re-admits from their bytes.
-    pub(crate) fn from_views(
+    pub fn from_views(
         views: impl IntoIterator<Item = EffectiveView>,
         types: &TypeEnvironment,
         limits: ModelNormalizationLimits,

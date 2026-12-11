@@ -31,6 +31,10 @@ thiserror = "2.0.20"
 unicode-ident = "1.0.24"
 unicode-normalization = "0.1.25"
 
+[dev-dependencies]
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3" }
+filament-checked = { workspace = true, features = ["test-support"] }
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
