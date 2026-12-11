@@ -41,6 +41,7 @@ mod late_data;
 pub(crate) mod model_trace;
 mod package_authentication;
 mod package_state;
+mod request_selection;
 mod state_clause_derivation;
 pub(crate) mod state_clause_replay;
 mod temporal;
@@ -61,6 +62,9 @@ pub use package_authentication::{
 pub use package_state::{
     package_function_claim_refusal, package_function_claim_report,
     package_function_claim_snapshot_refusal, run_package_state_clause, PackageStateClauseRequest,
+};
+pub use request_selection::{
+    read_canonical_clause_run_request, read_clause_run_request, read_clause_selection,
 };
 pub use state_clause_derivation::{derive_state_clause_witness, DerivationRefusal};
 pub use state_clause_replay::{replay_state_clause, StateClauseReplayResult};
@@ -95,15 +99,15 @@ use super::{
     TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict,
 };
 use fsl_foundation::progress::ProgressContradiction;
-use super::{
-    ClauseRunStage, CompileRefusal, DependencyInput, OperationName, RequestClocks, SpineLimits,
-};
 use crate::model_check::derive_separating_witness;
 use crate::proof_result::SettlementBasis;
 use crate::result::SeparatingWitnessRecord;
 pub use fsl_foundation::consequent::{
     ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservationLimits,
     ConsequentState,
+};
+use super::{
+    ClauseRunStage, CompileRefusal, DependencyInput, OperationName, RequestClocks, SpineLimits,
 };
 
 /// The number of clauses an extracted unit declares, or `None` for a program
