@@ -34610,7 +34610,7 @@ baseline	fsl-replay	enum	protocol_analysis::CapacityPremise
 origin	fsl-replay	enum	protocol_analysis::LossPremise
 baseline	fsl-replay	enum	protocol_analysis::LossPremise
 origin	fsl-replay	enum	protocol_analysis::NodeTextError
-baseline	fsl-replay	enum	protocol_analysis::NodeTextError
+baseline	fsl-replay	enum	shared_wire::node_id_text::NodeTextError	replaces	fsl-replay	enum	protocol_analysis::NodeTextError
 origin	fsl-replay	enum	protocol_analysis::OrderingPremise
 baseline	fsl-replay	enum	protocol_analysis::OrderingPremise
 origin	fsl-replay	enum	protocol_analysis::OverflowPremise
@@ -34938,17 +34938,17 @@ baseline	fsl-replay	enum	spine::native_result::NativeRunResultError
 origin	fsl-replay	enum	spine::native_result::label::RouteResult
 baseline	fsl-replay	enum	spine::native_result::label::RouteResult
 origin	fsl-replay	enum	spine::native_result::protocol::ProtocolAnalysisKind
-baseline	fsl-replay	enum	spine::native_result::protocol::ProtocolAnalysisKind
+baseline	fsl-replay	enum	spine::native_result::protocol_entry::ProtocolAnalysisKind	replaces	fsl-replay	enum	spine::native_result::protocol::ProtocolAnalysisKind
 origin	fsl-replay	enum	spine::native_result::protocol::ProtocolIncompleteCause
-baseline	fsl-replay	enum	spine::native_result::protocol::ProtocolIncompleteCause
+baseline	fsl-replay	enum	spine::native_result::protocol_entry::ProtocolIncompleteCause	replaces	fsl-replay	enum	spine::native_result::protocol::ProtocolIncompleteCause
 origin	fsl-replay	enum	spine::native_result::protocol::ProtocolInconclusiveCause
-baseline	fsl-replay	enum	spine::native_result::protocol::ProtocolInconclusiveCause
+baseline	fsl-replay	enum	spine::native_result::protocol_entry::ProtocolInconclusiveCause	replaces	fsl-replay	enum	spine::native_result::protocol::ProtocolInconclusiveCause
 origin	fsl-replay	enum	spine::native_result::protocol::ProtocolProofBasis
-baseline	fsl-replay	enum	spine::native_result::protocol::ProtocolProofBasis
+baseline	fsl-replay	enum	spine::native_result::protocol_entry::ProtocolProofBasis	replaces	fsl-replay	enum	spine::native_result::protocol::ProtocolProofBasis
 origin	fsl-replay	enum	spine::native_result::protocol::ProtocolRecordError
-baseline	fsl-replay	enum	spine::native_result::protocol::ProtocolRecordError
+baseline	fsl-replay	enum	spine::native_result::protocol_entry::ProtocolRecordError	replaces	fsl-replay	enum	spine::native_result::protocol::ProtocolRecordError
 origin	fsl-replay	enum	spine::native_result::protocol::ProtocolSettlementEntry
-baseline	fsl-replay	enum	spine::native_result::protocol::ProtocolSettlementEntry
+baseline	fsl-replay	enum	spine::native_result::protocol_entry::ProtocolSettlementEntry	replaces	fsl-replay	enum	spine::native_result::protocol::ProtocolSettlementEntry
 origin	fsl-replay	enum	spine::native_result::temporal::ClosureRead
 baseline	fsl-replay	enum	spine::native_result::temporal::ClosureRead
 origin	fsl-replay	enum	spine::native_result::temporal::DimensionRead
@@ -40656,7 +40656,7 @@ baseline	fsl-replay	function	protocol_analysis::artifact::replay_projection_coun
 origin	fsl-replay	function	protocol_analysis::native_prefix::with_producer_native_protocol_prefix
 baseline	fsl-replay	function	protocol_analysis::native_prefix::with_producer_native_protocol_prefix
 origin	fsl-replay	function	protocol_analysis::read_node_text
-baseline	fsl-replay	function	protocol_analysis::read_node_text
+baseline	fsl-replay	function	shared_wire::node_id_text::read_node_text	replaces	fsl-replay	function	protocol_analysis::read_node_text
 origin	fsl-replay	function	protocol_analysis::realizability_replay::replay_realizability_counterexample
 baseline	fsl-replay	function	protocol_analysis::realizability_replay::replay_realizability_counterexample
 origin	fsl-replay	function	reference_codec::admit_native_value_bytes
@@ -44243,11 +44243,11 @@ baseline	fsl-replay	method	spine::native_result::protocol::ProtocolAnalysisRecor
 origin	fsl-replay	method	spine::native_result::protocol::ProtocolAnalysisRecord::witness_is
 baseline	fsl-replay	method	spine::native_result::protocol::ProtocolAnalysisRecord::witness_is
 origin	fsl-replay	method	spine::native_result::protocol::UnsupportedDiagnostic::node
-baseline	fsl-replay	method	spine::native_result::protocol::UnsupportedDiagnostic::node
+baseline	fsl-replay	method	spine::native_result::protocol_entry::UnsupportedDiagnostic::node	replaces	fsl-replay	method	spine::native_result::protocol::UnsupportedDiagnostic::node
 origin	fsl-replay	method	spine::native_result::protocol::UnsupportedDiagnostic::reason
-baseline	fsl-replay	method	spine::native_result::protocol::UnsupportedDiagnostic::reason
+baseline	fsl-replay	method	spine::native_result::protocol_entry::UnsupportedDiagnostic::reason	replaces	fsl-replay	method	spine::native_result::protocol::UnsupportedDiagnostic::reason
 origin	fsl-replay	method	spine::native_result::protocol::UnsupportedDiagnostic::slug
-baseline	fsl-replay	method	spine::native_result::protocol::UnsupportedDiagnostic::slug
+baseline	fsl-replay	method	spine::native_result::protocol_entry::UnsupportedDiagnostic::slug	replaces	fsl-replay	method	spine::native_result::protocol::UnsupportedDiagnostic::slug
 origin	fsl-replay	method	spine::native_result::temporal::CounterexampleRead::interval
 baseline	fsl-replay	method	spine::native_result::temporal::CounterexampleRead::interval
 origin	fsl-replay	method	spine::native_result::temporal::CounterexampleRead::is_model
@@ -54117,7 +54117,7 @@ baseline	fsl-replay	struct	spine::native_result::label::Label
 origin	fsl-replay	struct	spine::native_result::protocol::ProtocolAnalysisRecord
 baseline	fsl-replay	struct	spine::native_result::protocol::ProtocolAnalysisRecord
 origin	fsl-replay	struct	spine::native_result::protocol::UnsupportedDiagnostic
-baseline	fsl-replay	struct	spine::native_result::protocol::UnsupportedDiagnostic
+baseline	fsl-replay	struct	spine::native_result::protocol_entry::UnsupportedDiagnostic	replaces	fsl-replay	struct	spine::native_result::protocol::UnsupportedDiagnostic
 origin	fsl-replay	struct	spine::native_result::temporal::CounterexampleRead
 baseline	fsl-replay	struct	spine::native_result::temporal::CounterexampleRead
 origin	fsl-replay	struct	spine::native_result::temporal::EffectiveIdRead
@@ -57482,11 +57482,11 @@ baseline	fsl-replay	variant	protocol_analysis::LossPremise::New
 origin	fsl-replay	variant	protocol_analysis::LossPremise::Tail
 baseline	fsl-replay	variant	protocol_analysis::LossPremise::Tail
 origin	fsl-replay	variant	protocol_analysis::NodeTextError::Encoding
-baseline	fsl-replay	variant	protocol_analysis::NodeTextError::Encoding
+baseline	fsl-replay	variant	shared_wire::node_id_text::NodeTextError::Encoding	replaces	fsl-replay	variant	protocol_analysis::NodeTextError::Encoding
 origin	fsl-replay	variant	protocol_analysis::NodeTextError::NotANodeId
-baseline	fsl-replay	variant	protocol_analysis::NodeTextError::NotANodeId
+baseline	fsl-replay	variant	shared_wire::node_id_text::NodeTextError::NotANodeId	replaces	fsl-replay	variant	protocol_analysis::NodeTextError::NotANodeId
 origin	fsl-replay	variant	protocol_analysis::NodeTextError::NotCanonical
-baseline	fsl-replay	variant	protocol_analysis::NodeTextError::NotCanonical
+baseline	fsl-replay	variant	shared_wire::node_id_text::NodeTextError::NotCanonical	replaces	fsl-replay	variant	protocol_analysis::NodeTextError::NotCanonical
 origin	fsl-replay	variant	protocol_analysis::OrderingPremise::Fifo
 baseline	fsl-replay	variant	protocol_analysis::OrderingPremise::Fifo
 origin	fsl-replay	variant	protocol_analysis::OrderingPremise::Unordered
@@ -59044,55 +59044,55 @@ baseline	fsl-replay	variant	spine::native_result::label::RouteResult::CommandErr
 origin	fsl-replay	variant	spine::native_result::label::RouteResult::Record
 baseline	fsl-replay	variant	spine::native_result::label::RouteResult::Record
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolAnalysisKind::LocalProjection
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolAnalysisKind::LocalProjection
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolAnalysisKind::LocalProjection	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolAnalysisKind::LocalProjection
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolAnalysisKind::Realizability
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolAnalysisKind::Realizability
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolAnalysisKind::Realizability	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolAnalysisKind::Realizability
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolIncompleteCause::LimitReached
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolIncompleteCause::LimitReached
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolIncompleteCause::LimitReached	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolIncompleteCause::LimitReached
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::BoundReached
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::BoundReached
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolInconclusiveCause::BoundReached	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::BoundReached
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::CutCount
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::CutCount
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolInconclusiveCause::CutCount	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::CutCount
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::InstanceBoundReached
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::InstanceBoundReached
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolInconclusiveCause::InstanceBoundReached	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::InstanceBoundReached
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::PremiseNotStated
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::PremiseNotStated
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolInconclusiveCause::PremiseNotStated	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::PremiseNotStated
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::ReplayDisagreed
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::ReplayDisagreed
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolInconclusiveCause::ReplayDisagreed	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::ReplayDisagreed
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::StrategyReplayFailed
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::StrategyReplayFailed
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolInconclusiveCause::StrategyReplayFailed	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::StrategyReplayFailed
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::UndecidedEvaluation
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::UndecidedEvaluation
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolInconclusiveCause::UndecidedEvaluation	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::UndecidedEvaluation
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::UnforcedRefutation
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::UnforcedRefutation
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolInconclusiveCause::UnforcedRefutation	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolInconclusiveCause::UnforcedRefutation
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolProofBasis::Exhaustive
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolProofBasis::Exhaustive
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolProofBasis::Exhaustive	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolProofBasis::Exhaustive
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::BasisWitness
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::BasisWitness
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolRecordError::BasisWitness	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::BasisWitness
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::Canonical
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::Canonical
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolRecordError::Canonical	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::Canonical
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::Json
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::Json
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolRecordError::Json	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::Json
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::Node
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::Node
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolRecordError::Node	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::Node
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::NotProtocolSettlement
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::NotProtocolSettlement
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolRecordError::NotProtocolSettlement	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::NotProtocolSettlement
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::Read
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::Read
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolRecordError::Read	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::Read
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::Refused
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::Refused
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolRecordError::Refused	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::Refused
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::Witness
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::Witness
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolRecordError::Witness	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolRecordError::Witness
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolSettlementEntry::Incomplete
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolSettlementEntry::Incomplete
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolSettlementEntry::Incomplete	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolSettlementEntry::Incomplete
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolSettlementEntry::Inconclusive
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolSettlementEntry::Inconclusive
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolSettlementEntry::Inconclusive	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolSettlementEntry::Inconclusive
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolSettlementEntry::Proved
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolSettlementEntry::Proved
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolSettlementEntry::Proved	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolSettlementEntry::Proved
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolSettlementEntry::Refuted
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolSettlementEntry::Refuted
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolSettlementEntry::Refuted	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolSettlementEntry::Refuted
 origin	fsl-replay	variant	spine::native_result::protocol::ProtocolSettlementEntry::Unsupported
-baseline	fsl-replay	variant	spine::native_result::protocol::ProtocolSettlementEntry::Unsupported
+baseline	fsl-replay	variant	spine::native_result::protocol_entry::ProtocolSettlementEntry::Unsupported	replaces	fsl-replay	variant	spine::native_result::protocol::ProtocolSettlementEntry::Unsupported
 origin	fsl-replay	variant	spine::native_result::temporal::ClosureRead::Closed
 baseline	fsl-replay	variant	spine::native_result::temporal::ClosureRead::Closed
 origin	fsl-replay	variant	spine::native_result::temporal::ClosureRead::Open

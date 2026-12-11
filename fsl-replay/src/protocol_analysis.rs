@@ -12,7 +12,6 @@
 //! (`max_states`, `max_transitions`, the evaluation meter) are outside the
 //! key (PA-14).
 
-pub use crate::id_text::checked_node::{node_text, read_node_text, NodeTextError};
 pub use crate::proof_result::native_prefix_refusal::admit_recording_read_charge;
 pub use crate::proof_result::protocol_causes::{
     InconclusiveCause, UnsupportedCause, UnsupportedSlug,

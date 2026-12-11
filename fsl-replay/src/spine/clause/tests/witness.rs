@@ -4862,7 +4862,7 @@ fn a_state_record_round_trips_unchanged_and_a_protocol_record_omits_quantifier_a
         &mut comparison_owner
     ));
 
-    let node = crate::protocol_analysis::node_text(&filament_contract_model::CheckedNodeId {
+    let node = crate::shared_wire::node_id_text::node_text(&filament_contract_model::CheckedNodeId {
         package: "pkg".into(),
         path: vec![filament_contract_model::CheckedNodePathSegment::Name(
             "c".into(),

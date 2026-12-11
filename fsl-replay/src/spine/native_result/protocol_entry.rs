@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 
 use super::wire::present;
 use super::NativeRunReadError;
-use crate::id_text::checked_node::{node_text, read_node_text, NodeTextError};
 use crate::proof_result::protocol_causes::{self, UnsupportedSlug};
 use crate::proof_result::verdict_label::ResultLabel;
 use crate::proof_result::{
@@ -18,6 +17,7 @@ use crate::proof_result::{
     UnavailabilityCause,
 };
 use crate::result::CauseCodecError;
+use crate::shared_wire::node_id_text::{node_text, read_node_text, NodeTextError};
 
 /// The FSpec FR-290 kind a protocol-analysis record reports. It is the kind
 /// of the record's key, so the two cannot disagree in a written record.

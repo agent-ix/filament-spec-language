@@ -10,13 +10,13 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use super::*;
-use crate::id_text::checked_node::node_text;
 use crate::proof_result::{Certification, ProofBasis, TerminalValue};
 use crate::protocol_analysis::{
     AnalysisOutcome, AnalyzerIdentity, AssessedRoot, AssessedRootDraft, BoundsDraft, MissingMember,
     ProjectionBoundsDraft, ProjectionKeyDraft, ProtocolAnalysisResult, RealizabilityKeyDraft,
     RunLimit, UnsupportedCause, UnsupportedSlug,
 };
+use crate::shared_wire::node_id_text::node_text;
 use crate::spine::{read_native_run_result, NativeRunResult};
 use crate::{ModelCheckLimit, ObservationIdentity};
 
