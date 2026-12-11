@@ -12,7 +12,7 @@ use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 use serde::Serializer;
 
-use super::{CheckLimits, DependencyInput, ParseRequest};
+use super::{check_category_and_diagnostics, CheckLimits, DependencyInput, ParseRequest};
 use crate::{OutcomeDiagnostic, OutcomeLocus};
 
 /// One explicit source artifact and its FR-001 identity.
@@ -445,9 +445,8 @@ fn result_for_failure(
     // `fsl_source::extract_filament_fences` returns only after `body_map` has
     // constructed this map through `SourceMap::verify`; all offset translation
     // is deliberately downstream of that verified boundary.
-    let outcome = crate::OutcomeDocument::from_check(checked);
-    let diagnostics = outcome
-        .diagnostics()
+    let (category, reported) = check_category_and_diagnostics(checked);
+    let diagnostics = reported
         .iter()
         .map(|diagnostic| {
             let original_regions: Vec<OutcomeLocus> = match diagnostic.locus() {
@@ -508,7 +507,7 @@ fn result_for_failure(
         path: path.to_owned(),
         clause: clause.to_owned(),
         first_line,
-        category: outcome.category(),
+        category,
         diagnostics,
     }
 }

@@ -1567,7 +1567,7 @@ impl TemporalBindingRows {
     }
 
     /// Whether no clause has a row.
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
 }

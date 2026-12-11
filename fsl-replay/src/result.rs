@@ -34,6 +34,7 @@ use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::hybrid_replay::HybridCounterexample;
 use crate::model_check::counterexample::ObservedTemporalKind;
 use crate::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal;
+use crate::shared_wire::witness_record::ProtocolWitnessWire;
 
 mod cause_codec;
 mod wire;
@@ -45,7 +46,6 @@ use fsl_foundation::expression_location_wire::ExpressionLocationWire;
 use fsl_foundation::runtime_value_path_wire::{path_identity_count, path_output_work};
 use fsl_foundation::source::provenance::SourceRegion;
 use ix_trace_rs::implements;
-pub(crate) use wire::{ProtocolWitnessWire, RecordWire};
 
 /// FR-269's element encoding of `value`, as the canonical JSON text a carried
 /// clause state writes a capture in (FR-820 "Bytes"); `None` when a

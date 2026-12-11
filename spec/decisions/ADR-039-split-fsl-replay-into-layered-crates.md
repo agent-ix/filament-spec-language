@@ -179,19 +179,34 @@ reading settlement.
 | `result::wire::decode_state_value`, `result::wire::encode_state_value` | The state value codec moves to the base crate |
 | `witness::derivation::Derived`, `decisive_stop`, `decisive_package_stop`, `derive_separating_witness`, `derive_package_separating_witness` | `witness::derivation` calls `execute`, so it cannot move below the clause runner. The clause runner is ranked above settle when it is extracted (measured: sideways 0, upward unchanged) |
 
-**An upward reference the count does not show.** The guard counts the path a
-reference names, not the definition. `native_allocation_details`, which is base
-vocabulary, calls `crate::result::expression_location_json`, which
-`result::wire` (settle) defines. That function moves to the base crate. Every
-function that moves with the vocabulary is checked by reading its body.
+**The outcome split inside `fsl-replay`.** The base vocabulary is in
+`outcome::{counterexample, diagnostic, front_end_values, hint, label, locus,
+recording_header, schema, spine_stage, statistical_wire, unspelled,
+wire_values}`.
+`outcome::engine` and `outcome::accounting` are mapped to settle and the rest
+of `outcome` to the outcome document crate. `expression_location_json` is in
+the base module `result`, and `RecordingHeaderStorage::FIELDS` is written in
+`outcome::recording_header`. `move_load_buffering_diagnostics_to_outcome` is a
+free function beside the outcome document; its test in
+`model_check::settle` moves up when the crate is extracted. The category and
+diagnostics that `spine::filament_fences` and `spine::native_fences` report
+come from `spine::front_end_report`, which `OutcomeDocument` also calls.
 
-**Upward references left by the outcome split.**
-`TerminalRecord::move_load_buffering_diagnostics_to_outcome` becomes a free
-function in the outcome crate, and its tests move with it.
-`RecordingHeaderStorage::FIELDS` moves into `outcome::recording_header`. The
-category and diagnostics mapping that `spine::filament_fences` and
-`spine::native_fences` reach through `OutcomeDocument::from_check` becomes one
-spine function, which `from_check` also calls.
+**Engine crates that use the outcome document crate.** The guard scans only
+`fsl-replay/src`. Two uses in extracted engine crates, made today through the
+`fsl-replay` facade, are work that must be done before those crates depend on
+`fsl-replay-base` only (ADR-040): `fsl-engine-kernel`
+(`engine_kernel/refusal_document.rs`) builds an `OutcomeDocument`, and
+`fsl-engine-protocol` uses the recording output types
+(`ProtocolConformanceOutput`, `SharedRecordingOutput`, the `Conformance*`
+outputs, `RecordingResultCause`, `OutcomeReadError` and
+`read_recording_result_entry`). A third use, `fsl-engine-statistical` calling
+`statistical_verdict_wire`, is removed: the function is base vocabulary in
+`outcome::statistical_wire`.
+
+**A reference the count does not show.** The guard counts the path a reference
+names, not the definition, so every function that moves is checked by reading
+its body.
 
 **Methods and variants of `proof_result` types that hold higher types.**
 

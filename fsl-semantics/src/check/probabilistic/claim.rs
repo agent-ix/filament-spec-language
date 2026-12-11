@@ -61,7 +61,6 @@ use ix_trace_rs::implements;
 use super::super::check::{bind_parameters, NamedScope, Scope, StateContext, Typer};
 use super::super::facts::Definedness;
 use super::super::hyper_clause::{encode_event, encode_predicate, node_bytes};
-use crate::check::observations_of;
 use super::super::profile::CLAUSE_PROFILE_AUTHORITY;
 use super::super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal, TemporalCause};
 use super::super::temporal_clause::{
@@ -70,6 +69,7 @@ use super::super::temporal_clause::{
 use super::super::timed_model::{claim_clock_parts, ClaimClockInput, ClaimPartDraft};
 use super::model::{literal, site_location, Pass, Site};
 use super::{exact, exact_refusal, refusal, ProbabilisticCause, TimeTypeMismatchReason};
+use crate::check::observations_of;
 use crate::family::CheckContext;
 use crate::family::{ClaimEvidence, ClaimExtent, Requirements};
 use filament_checked::model::capability::Capability;
@@ -599,7 +599,7 @@ pub(crate) struct ClaimDraft {
     pub(super) declared: usize,
     /// The claim's written content, which ranks claims sharing its name
     /// (FR-498).
-    pub(crate) content: Option<fsl_forms::SignificantContent>,
+    pub(crate) content: Option<fsl_foundation::SignificantContent>,
     /// The `claim` occurrence of the claim's `claim`/`probabilistic_claim`
     /// node, set when a package is assembled (FR-498 "Outputs").
     pub(crate) occurrence: Option<OccurrenceKey>,

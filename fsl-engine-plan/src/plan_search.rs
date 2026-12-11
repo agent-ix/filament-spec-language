@@ -26,10 +26,11 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, TransitionSystem};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
+use fsl_replay::plan_certificate_transport::CertificateKind;
 use ix_trace_rs::implements;
 
 pub use certificate::CheckedPackagePlanCertificateChecker;
-pub use certificate::{Certificate, CertificateKind, CertificateOutcome, CertificateRule};
+pub use certificate::{Certificate, CertificateOutcome, CertificateRule};
 
 pub use fsl_replay::plan_certificate::{
     Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanLengths, PlanLimit,
