@@ -1869,16 +1869,11 @@ pub(crate) fn conflicting_identity(
     admission(&conflict.admission_failure())
 }
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "boxing the refusal would allocate after a native construction stop that can carry the failed allocation request"
-)]
-/// What a claim with no admitted instance does with its item (FR-125
-/// "Instancing"): settle `inconclusive` with a cause, or refuse. The one
-/// mapping of [`fsl_eval::simulation::model::NoClaimInstances`] to an item
-/// outcome, in FR-125's order, for the routes that settle through this module;
-/// the model-check, statistical, SMT and product-checker routes keep their own
-/// matches over their own refusal types.
+/// What a claim with no admitted instance does with its item (FR-125 "Instancing"): settle
+/// `inconclusive` with a cause, or refuse. The one mapping of
+/// [`fsl_eval::simulation::model::NoClaimInstances`] to an item outcome, in FR-125's order, for
+/// routes settling here; model-check, statistical, SMT and product-checker routes match their own.
+#[expect(clippy::large_enum_variant, reason = "boxing would allocate after an allocation failure")]
 pub(crate) enum InstanceStop {
     /// The item settles `inconclusive` with this cause.
     Inconclusive(fsl_replay::InconclusiveCause),
