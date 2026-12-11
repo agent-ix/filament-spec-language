@@ -29,7 +29,7 @@ const METRICS: [&str; 6] = [
 pub const BASELINE: &str = include_str!("panic-ratchet.baseline");
 
 /// Fingerprint of the ratchet data; new allowances require an explicit code review.
-pub const BASELINE_FINGERPRINT: u64 = 0x2cac82d7692183b6;
+pub const BASELINE_FINGERPRINT: u64 = 0x50954974c51b19e0;
 
 /// One crate's counts for the six guarded source constructs.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
