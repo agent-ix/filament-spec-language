@@ -3991,7 +3991,7 @@ pub(crate) struct RecordingReportOwner {
     pub(crate) payload: Option<serde_json::Value>,
     pub(crate) publication: fsl_replay::outcome::SharedRecordingOutput,
     pub(crate) assessment: std::sync::Arc<crate::protocol_analysis::recording::RecordingAssessment>,
-    pub(crate) accounting: fsl_replay::outcome::accounting::RecordingAccountingStorage,
+    pub(crate) accounting: fsl_replay::outcome::recording_accounting::RecordingAccountingStorage,
 }
 
 impl RecordingReportOwner {
@@ -4033,7 +4033,7 @@ pub struct RecordingSettlement {
     payload: Option<serde_json::Value>,
     publication: fsl_replay::outcome::SharedRecordingOutput,
     request_index: RequestIndex,
-    accounting: fsl_replay::outcome::accounting::RecordedRecordingAccounting,
+    accounting: fsl_replay::outcome::recording_accounting::RecordedRecordingAccounting,
     assessment: std::sync::Arc<crate::protocol_analysis::recording::RecordingAssessment>,
 }
 impl RecordingSettlement {
@@ -4088,7 +4088,7 @@ impl RecordingSettlement {
 
     /// Share the original typed accounting handle without copying counters.
     #[implements("FR-621-AC-42")]
-    pub fn accounting_owner(&self) -> fsl_replay::outcome::accounting::RecordedRecordingAccounting {
+    pub fn accounting_owner(&self) -> fsl_replay::outcome::recording_accounting::RecordedRecordingAccounting {
         self.accounting.clone()
     }
     /// Compare an admitted result entry with the original protected domain owner.

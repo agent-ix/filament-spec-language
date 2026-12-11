@@ -11,6 +11,7 @@
 
 pub(crate) mod bound;
 mod dbm;
+pub(crate) mod fairness;
 pub(crate) mod diagnostic;
 mod diagnostic_measure;
 pub mod graph_evidence;

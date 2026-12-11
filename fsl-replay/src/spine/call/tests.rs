@@ -4,7 +4,7 @@ use crate::limits::spine_limits::default_accounting;
 use crate::spine::{compose, DependencyInput};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
-    BoundViolation, CardinalityBound, CollectionKind, Incomplete, Integer, Value,
+    BoundViolation, CardinalityBound, CollectionKind, Incomplete, Integer, Undefined, Value,
 };
 use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
 use filament_semantic_value::catalog::{

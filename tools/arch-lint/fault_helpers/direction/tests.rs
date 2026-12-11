@@ -255,7 +255,10 @@ fn every_workspace_fault_module_is_scanned_and_clean() {
         "fsl-foundation:diagnostic::fault",
         "fsl-inspect:fault",
         "fsl-replay:fault",
-        "fsl-semantics:fault",
+        "fsl-semantics-check:check::fault",
+        "fsl-semantics-check:fault",
+        "fsl-semantics-model:model::fault",
+        "fsl-semantics-value:fault",
     ]
     .map(str::to_owned)
     .into();

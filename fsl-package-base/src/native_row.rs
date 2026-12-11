@@ -9,6 +9,8 @@ use filament_contract_model::{
 use filament_exact::{EnumShape, Integer, UnitId, ValueType};
 use ix_trace_rs::implements;
 
+use crate::SelectedSourceCollectionRow;
+
 /// Stable conditions returned by selected-row materialization.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NativeRowErrorCode {
@@ -60,6 +62,46 @@ pub struct NativeRowError {
     denied: Option<NativeJoinDeniedCharge>,
     locus: Option<NativeJoinLocus>,
     configured_bound: Option<u64>,
+}
+
+/// Convert one selected source collection row to the corresponding contract
+/// model row, charging the caller's shared native-join budget before cloning.
+///
+/// The conversion preserves a map's original key node and charges the
+/// structural node, base node, optional key, element node, and value type in
+/// that order. The caller supplies the locus for this selected row.
+///
+/// # Errors
+///
+/// Returns the original budget denial if the budget was already exhausted or
+/// if any charge for this row cannot be admitted.
+#[implements("FR-531-AC-30")]
+pub fn selected_source_collection_row_to_ir(
+    row: &SelectedSourceCollectionRow,
+    budget: &mut NativeJoinBudget,
+    locus: NativeJoinLocus,
+) -> Result<filament_contract_model::SelectedSourceCollectionRow, NativeRowError> {
+    // Convert this already-selected collection row to IR's native row type.
+    // Other retained collections in the emission are neither inspected nor
+    // materialized. A map retains its original key before its value node.
+    start(budget, locus.form)?;
+    work(budget, locus, 1)?;
+    let (structural_node, base_node, key_node, element_node, row_value_type) =
+        crate::internal::source_collection_fields(row);
+    node(budget, locus, structural_node)?;
+    node(budget, locus, base_node)?;
+    if let Some(key) = key_node {
+        node(budget, locus, key)?;
+    }
+    node(budget, locus, element_node)?;
+    value_type(budget, locus, row_value_type)?;
+    Ok(filament_contract_model::SelectedSourceCollectionRow {
+        structural_node: structural_node.clone(),
+        base_node: base_node.clone(),
+        key_node: key_node.cloned(),
+        element_node: element_node.clone(),
+        value_type: row_value_type.clone(),
+    })
 }
 
 impl NativeRowError {

@@ -717,7 +717,7 @@ fn world_built_in_with_protocol_selection_and_source(
     };
     let initial = vec![documents.write("s0", package, vec![population])];
     World {
-        package: CheckedPackage::link_prepared(graph, emission_owner)
+        package: fsl_package::link_prepared(graph, emission_owner)
             .expect("the original prepared source owner"),
         documents,
         initial,

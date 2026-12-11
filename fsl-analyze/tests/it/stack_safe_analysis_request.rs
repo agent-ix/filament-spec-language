@@ -123,7 +123,7 @@ fn link(name: &str, text: &str, below: Option<(&str, &Arc<CheckedPackage>)>) -> 
         })
         .into_iter()
         .collect();
-    CheckedPackage::link_with(checked(name, text), imports, EmitLimits::new(LINK))
+    fsl_package::link_with(checked(name, text), imports, EmitLimits::new(LINK))
         .expect("the unit links")
 }
 

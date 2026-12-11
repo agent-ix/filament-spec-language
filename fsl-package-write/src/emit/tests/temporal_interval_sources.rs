@@ -1,0 +1,548 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! TC2090 authored interval provenance through the native typed producer.
+
+use super::*;
+use filament_contract_model::{CheckedUseLocationRoot, CheckedUseLocationSlot};
+
+const PUNCTUAL: &str = "[2 ms, 2 ms]";
+
+fn document() -> Vec<u8> {
+    let mut document: Value = serde_json::from_slice(
+        super::admission_corpus::config_version_unit::DOMAIN_PACKAGE.as_bytes(),
+    )
+    .unwrap();
+    document["types"][1]["operations"] = json!([]);
+    wire_bytes(&document).unwrap()
+}
+
+fn text(formula: &str, copies: usize) -> String {
+    let clauses = (0..copies).map(|index| format!(
+        "temporal C{index} using t over (c: Config::ConfigVersion) clock \"model-time\" on origin {{ {formula} }}\n"
+    )).collect::<String>();
+    format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.model.complete/v1\";\n\
+        profile c = \"filament.temporal.complete/v1\";\n\
+        profile t = \"filament.temporal.timed/v1\";\n\
+        model Config = {:?};\n\
+        dimension Time;\nunit ms : Time = rational(1, 1);\ntime Config dense unit ms;\n{clauses}",
+        super::admission_corpus::config_version_unit::PACKAGE_IDENTITY
+    )
+}
+
+struct Fixture {
+    package: CheckedPackage,
+    text: String,
+    source: fsl_foundation::source::provenance::RawSourceRef,
+    written: Vec<Vec<(u64, fsl_foundation::Span, fsl_foundation::Span)>>,
+    clauses: Vec<fsl_semantics::source::ClauseCheck>,
+    types: TypeEnvironment,
+    documents: fsl_semantics::model::intake::ModelPackageInput,
+}
+
+fn admission_documents(
+    documents: &fsl_semantics::model::intake::ModelPackageInput,
+) -> std::collections::BTreeMap<String, Vec<u8>> {
+    documents
+        .iter()
+        .map(|(identity, document)| (identity.clone(), document.to_json_bytes()))
+        .collect()
+}
+
+/// The explicit original prepared operation of `fixture`'s package.
+fn operation(fixture: &Fixture) -> crate::SourceEmissionOperation<'_> {
+    crate::original_source_operation(&fixture.package).unwrap()
+}
+
+fn fixture(
+    formula: &str,
+    copies: usize,
+    reversed: bool,
+    embedded: bool,
+    identity: &str,
+) -> Fixture {
+    let text = text(formula, copies);
+    let context = fsl_cst::ParserContext::new();
+    let parsed = fsl_cst::parse(
+        &context,
+        fsl_foundation::SourceIdentity::new("test", identity),
+        "interval.native",
+        text.as_bytes(),
+        fsl_cst::SyntaxLimits::default(),
+    )
+    .unwrap();
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+    let mut unit = fsl_forms::build_unit(&parsed).unwrap();
+    if reversed {
+        unit = fsl_forms::test_support::tc2090_unit_with_reversed_punctual_subtrees(&unit)
+            .expect("the fixed original source-arena fixture");
+    }
+    let document = document();
+    let documents = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let models = fsl_semantics::model::intake::admit_unit(
+        &unit.selections().models,
+        &documents,
+        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+    )
+    .unwrap();
+    let mut declarations = PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "test:interval-source".to_owned(),
+        unit,
+        models,
+        Vec::new(),
+    )
+    .unwrap();
+    let mut prefix = 0;
+    let source = if embedded {
+        use fsl_foundation::source_map::{Layout, Segment, SourceMap};
+        let opening = "# wrapper\n```ix:native\n";
+        prefix = opening.len();
+        let original = fsl_foundation::source::Source::read(
+            fsl_foundation::SourceIdentity::new("test", format!("{identity}-wrapper")),
+            "interval.md",
+            format!("{opening}{text}```\n").as_bytes(),
+            text.len() + 100,
+        )
+        .unwrap();
+        let region = fsl_foundation::Span {
+            start: prefix,
+            end: prefix + text.len(),
+        };
+        let mapping = SourceMap::verify(
+            original.clone(),
+            parsed.source().clone(),
+            region,
+            vec![Segment {
+                body: fsl_foundation::Span {
+                    start: 0,
+                    end: text.len(),
+                },
+                original: region,
+            }],
+            Layout::default(),
+            1,
+        )
+        .unwrap();
+        declarations.embedding = Some(Arc::new(mapping));
+        original.reference().clone()
+    } else {
+        parsed.source().reference().clone()
+    };
+    let written = declarations
+        .temporal_clauses
+        .iter()
+        .map(|clause| {
+            clause
+                .form
+                .formula
+                .iter()
+                .filter_map(|(id, node)| {
+                    let fsl_forms::TemporalNodeForm::Operator(operator) = node else {
+                        return None;
+                    };
+                    let interval = operator.interval.as_ref()?;
+                    let span = interval.span();
+                    Some((
+                        id.index() as u64,
+                        fsl_foundation::Span {
+                            start: span.start + prefix,
+                            end: span.end + prefix,
+                        },
+                        fsl_foundation::Span {
+                            start: operator.span.start + prefix,
+                            end: operator.span.end + prefix,
+                        },
+                    ))
+                })
+                .collect()
+        })
+        .collect();
+    let mut owner =
+        crate::UseEmissionBudget::new(crate::EmitLimits::fixture(), &filament_exact::Cancel::new());
+    let graph = owner
+        .check_source(
+            declarations,
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+            false,
+        )
+        .unwrap();
+    let clauses = graph
+        .checked()
+        .temporal_clauses()
+        .iter()
+        .zip(graph.temporal_clause_facts())
+        .map(|(clause, facts)| (clause.clause().clone(), facts.clone()))
+        .collect();
+    let types = graph.scope().types().clone();
+    let package = crate::link_prepared(graph, owner).unwrap();
+    Fixture {
+        package,
+        text,
+        source,
+        written,
+        clauses,
+        types,
+        documents,
+    }
+}
+
+#[test]
+#[trace(
+    "FSpec-TC-2090",
+    "FSpec-FR-322-AC-662",
+    "FSpec-FR-322-AC-663",
+    "FSpec-FR-322-AC-664",
+    "FSpec-FR-322-AC-665",
+    "FR-234-AC-3"
+)]
+fn authored_interval_native_pairs_preserve_source_order_and_exact_brackets() {
+    for (formula, copies, reversed, embedded) in [
+        ("always (holds(c.versionNumber = 0) implies eventually[2 ms, 2 ms] holds(c.versionNumber = 2))", 1, false, false),
+        ("eventually[2 ms, 2 ms] holds(c.versionNumber = 2)", 1, false, false),
+        ("always (eventually[2 ms, 2 ms] holds(c.versionNumber = 0) and eventually[2 ms, 2 ms] holds(c.versionNumber = 2))", 2, false, false),
+        ("always (eventually[2 ms, 2 ms] holds(c.versionNumber = 0) and eventually[2 ms, 2 ms] holds(c.versionNumber = 2))", 1, true, false),
+        ("always (eventually[2 ms, 2 ms] holds(c.versionNumber = 0) and eventually[2 ms, 2 ms] holds(c.versionNumber = 2))", 1, true, true),
+        ("always eventually[0 ms, *] holds(c.versionNumber = 2)", 1, false, false),
+    ] {
+        for identity in ["interval-first", "interval-second"] {
+            let fixture = fixture(formula, copies, reversed, embedded, identity);
+            let emission = crate::original_source_operation(&fixture.package)
+                .unwrap()
+                .emit(&crate::EmitRequest::new(crate::EmitLimits::fixture()))
+                .unwrap();
+            let admitted = crate::package_admission::admit_checked_package(emission.package().bytes(), &admission_documents(&fixture.documents),
+                crate::V2ReadLimits::fixture())
+                .unwrap();
+            let mut budget = crate::V2ReadLimits::fixture().native_join_budget();
+            let identities = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget).unwrap();
+            let equality = crate::emit::equality_reader::equality_witness(&emission, &admitted, &mut budget).unwrap();
+            let bare = crate::BarePackage::new(&admitted).with_supply(crate::BareSupply {
+                identities: &identities, equality: Some(&equality),
+            }, &mut budget).unwrap();
+            let names = admitted.temporal_clause_names().unwrap();
+            assert_eq!(names.len(), copies);
+            for name in names {
+                let clause_index = emission.temporal_rows().clauses().iter()
+                    .find(|captured| captured.declaration == name.declaration && captured.occurrence == name.occurrence)
+                    .expect("the exact emitted claim retains its original clause index").clause;
+                let claim = filament_semantic_value::provenance::OccurrenceKey::new(
+                    bare.node_key(&name.declaration).unwrap(),
+                    filament_exact::Origin::new(filament_exact::Role::new("claim"), name.occurrence));
+                let form = bare.temporal_clause_run_form_for_use(&claim, &mut budget).unwrap();
+                let (source, source_facts) = &fixture.clauses[clause_index];
+                let binding = source_facts.time_binding().unwrap().clone();
+                let (checked, checked_facts) = fsl_semantics::source::package_model_time_clause(
+                    form.clone(), &fixture.types, 1000, binding).unwrap();
+                assert_eq!(checked.timed_form(), source.timed_form());
+                // An embedded body keeps the wrapper's original coordinates, so its package
+                // punctual span is in wrapper coordinates and the body-local source span is
+                // not comparable; the reversed-embedded case asserts the span below instead.
+                if !embedded { assert_eq!(checked_facts.unsupported_punctual(), source_facts.unsupported_punctual()); }
+                let mut retained = Vec::new();
+                for (visit, pair) in form.temporal_intervals.iter().enumerate() {
+                    let Some(pair) = pair else { continue };
+                    let carried = pair;
+                    let pair = carried.checked();
+                    let expected = fixture.written[clause_index].iter().find(|(ordinal, _, _)| *ordinal == pair.source_ordinal).unwrap();
+                    assert_eq!((carried.source_ordinal(), carried.region()), (pair.source_ordinal, (pair.region.start, pair.region.end)));
+                    assert_eq!((pair.region.start, pair.region.end), (expected.1.start as u64, expected.1.end as u64));
+                    assert_eq!((pair.operator_region.start, pair.operator_region.end), (expected.2.start as u64, expected.2.end as u64));
+                    assert_eq!(pair.region.source.authority.as_ref(), fixture.source.authority());
+                    assert_eq!(pair.region.source.identity.as_ref(), fixture.source.identity());
+                    assert_ne!(pair.region, pair.operator_region);
+                    let root = CheckedUseLocationRoot { declaration: name.declaration.clone(), occurrence: name.occurrence,
+                        slot: CheckedUseLocationSlot::TemporalInterval { formula_ordinal: visit as u64 } };
+                    let mut cursor = admitted.use_locations_with_budget(&root, &mut budget).unwrap();
+                    let read = cursor.next_location().unwrap().unwrap();
+                    assert_eq!(read.row.visit, 0);
+                    assert_eq!(read.row.term_ordinal, 0);
+                    assert!(read.path.is_empty());
+                    assert_eq!(read.temporal_interval, Some(pair));
+                    assert!(cursor.next_location().unwrap().is_none());
+                    retained.push(pair.source_ordinal);
+                }
+                assert_eq!(retained.len(), fixture.written[clause_index].len(), "{formula} {identity} {:?}", form.temporal_intervals);
+                if reversed {
+                    assert_eq!(retained, [4, 2], "formula visits differ from original arena ordinals");
+                    let expected = fixture.written[clause_index].iter().min_by_key(|(ordinal, _, _)| *ordinal).unwrap();
+                    assert_eq!(checked_facts.unsupported_punctual(), Some(expected.1));
+                    assert!(expected.1.start > fixture.text.find(PUNCTUAL).unwrap());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[trace("FSpec-TC-2090", "FSpec-FR-322-AC-666", "FR-276-AC-2")]
+fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
+    let fixture = fixture(
+        "eventually[2 ms, 2 ms] holds(c.versionNumber = 2)",
+        1,
+        false,
+        false,
+        "interval-owner",
+    );
+    let owner = crate::test_support::source_use_owner_for_test(&fixture.package).unwrap();
+    let original = crate::test_support::source_use_cancel_for_test(&owner);
+    let prefix = crate::test_support::source_use_consumed_for_test(&owner);
+    assert!(
+        prefix.0 > 0 && prefix.1 > 0,
+        "the owner's retention grant is already charged before E4"
+    );
+    let foreign = filament_exact::Cancel::new();
+    assert_eq!(foreign.cause(), original.cause());
+    assert_ne!(
+        foreign, original,
+        "equal causes do not establish owner identity"
+    );
+    assert!(matches!(
+        operation(&fixture).emit(&crate::EmitRequest {
+            cancel: Some(&foreign),
+            ..crate::EmitRequest::new(crate::EmitLimits::fixture())
+        }),
+        Err(crate::EmitRefusal::SourceUseContextChanged)
+    ));
+    let changed = crate::EmitLimits::fixture().with_use_location_limits(prefix.0, prefix.1);
+    assert!(matches!(
+        operation(&fixture).emit(&crate::EmitRequest::new(changed)),
+        Err(crate::EmitRefusal::SourceUseContextChanged)
+    ));
+    assert_eq!(
+        crate::test_support::source_use_consumed_for_test(&owner),
+        prefix,
+        "context refusals neither reset nor spend"
+    );
+    let first = operation(&fixture)
+        .emit(&crate::EmitRequest {
+            cancel: Some(&original.clone()),
+            ..crate::EmitRequest::new(crate::EmitLimits::fixture())
+        })
+        .unwrap();
+    let after_first = crate::test_support::source_use_consumed_for_test(&owner);
+    assert!(after_first.0 > prefix.0 && after_first.1 > prefix.1);
+    let second = operation(&fixture)
+        .emit(&crate::EmitRequest {
+            cancel: Some(&original.clone()),
+            ..crate::EmitRequest::new(crate::EmitLimits::fixture())
+        })
+        .unwrap();
+    let after_second = crate::test_support::source_use_consumed_for_test(&owner);
+    assert_eq!(first.package().bytes(), second.package().bytes());
+    assert!(
+        after_second.0 > after_first.0 && after_second.1 > after_first.1,
+        "a repeated operation retains its original paid prefix"
+    );
+    original.cancel(filament_exact::CancelCause::Requested);
+    assert!(matches!(
+        operation(&fixture).emit(&crate::EmitRequest {
+            cancel: Some(&original),
+            ..crate::EmitRequest::new(crate::EmitLimits::fixture())
+        }),
+        Err(crate::EmitRefusal::Cancelled {
+            cause: filament_exact::CancelCause::Requested
+        })
+    ));
+    assert_eq!(crate::test_support::source_use_consumed_for_test(&owner), after_second);
+}
+
+#[test]
+#[trace(
+    "FSpec-TC-2090",
+    "FSpec-FR-322-AC-662",
+    "FSpec-FR-322-AC-664",
+    "FSpec-FR-322-AC-666"
+)]
+fn prepared_source_boundary_refuses_graph_only_and_poisoned_owners() {
+    let fixture = fixture(
+        "always eventually[0 ms, *] holds(c.versionNumber = 2)",
+        1,
+        false,
+        false,
+        "interval-owner-refusal",
+    );
+    // Main captures authored intervals in lowering, so a plain link needs no owner.
+    let graph_only = CheckedPackage::link(fixture.package.checker_record().clone());
+    let plain = crate::emit(
+        &graph_only,
+        &crate::EmitRequest::new(crate::EmitLimits::fixture()),
+    )
+    .expect("a plain-linked package emits without an owner");
+    let admitted = crate::package_admission::admit_checked_package(
+        plain.package().bytes(),
+        &admission_documents(&fixture.documents),
+        crate::V2ReadLimits::fixture(),
+    )
+    .unwrap();
+    let mut budget = crate::V2ReadLimits::fixture().native_join_budget();
+    let identities =
+        crate::emit::identity_rows::identity_rows(&plain, &admitted, &mut budget).unwrap();
+    let equality =
+        crate::emit::equality_reader::equality_witness(&plain, &admitted, &mut budget).unwrap();
+    let bare = crate::BarePackage::new(&admitted)
+        .with_supply(
+            crate::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget,
+        )
+        .unwrap();
+    let names = admitted.temporal_clause_names().unwrap();
+    assert_eq!(names.len(), 1);
+    let claim = filament_semantic_value::provenance::OccurrenceKey::new(
+        bare.node_key(&names[0].declaration).unwrap(),
+        filament_exact::Origin::new(filament_exact::Role::new("claim"), names[0].occurrence),
+    );
+    let form = bare
+        .temporal_clause_run_form_for_use(&claim, &mut budget)
+        .unwrap();
+    assert!(
+        form.temporal_intervals.iter().any(Option::is_some),
+        "a plain-linked package carries the written [0 ms, *] interval pair: {:?}",
+        form.temporal_intervals
+    );
+    assert!(
+        matches!(
+            crate::emit(
+                &fixture.package,
+                &crate::EmitRequest::new(crate::EmitLimits::fixture())
+            ),
+            Err(crate::EmitRefusal::SourceUseOwnerRequired)
+        ),
+        "raw emission of a package that carries an owner refuses"
+    );
+    let owner = crate::test_support::source_use_owner_for_test(&fixture.package).unwrap();
+    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = owner.lock().unwrap();
+        panic!("simulate a failed writer while the original owner is borrowed");
+    }));
+    assert!(poisoned.is_err());
+    assert!(matches!(
+        crate::original_source_operation(&fixture.package).err(),
+        Some(crate::EmitRefusal::SourceUseOwnerPoisoned)
+    ));
+}
+
+#[test]
+#[trace("FSpec-TC-2090", "FSpec-FR-322-AC-666", "FR-276-AC-2")]
+fn independent_caller_owners_pay_their_own_ledger_and_emit_identical_bytes() {
+    let fixture = fixture(
+        "eventually[2 ms, 2 ms] holds(c.versionNumber = 2)",
+        1,
+        false,
+        false,
+        "interval-independent",
+    );
+    let original_prefix = crate::test_support::source_use_consumed_for_test(crate::test_support::source_use_owner_for_test(&fixture.package).unwrap());
+    let expected = operation(&fixture)
+        .emit(&crate::EmitRequest::new(crate::EmitLimits::fixture()))
+        .unwrap();
+    let after_original = crate::test_support::source_use_consumed_for_test(crate::test_support::source_use_owner_for_test(&fixture.package).unwrap());
+    let grant = crate::test_support::source_use_owner_for_test(&fixture.package).unwrap();
+    let grants_before = Arc::strong_count(grant);
+
+    let cancel_one = filament_exact::Cancel::new();
+    let mut first = crate::UseEmissionBudget::new(crate::EmitLimits::fixture(), &cancel_one);
+    let first_bytes = crate::source_emission_operation(&fixture.package, &mut first)
+        .unwrap()
+        .emit(&crate::EmitRequest::new(crate::EmitLimits::fixture()))
+        .unwrap();
+    // A larger valid allowance and another Cancel are another independent request.
+    let larger = crate::EmitLimits::fixture().with_use_location_limits(
+        crate::EmitLimits::fixture().use_location_work_units * 2,
+        crate::EmitLimits::fixture().use_location_storage * 2,
+    );
+    let cancel_two = filament_exact::Cancel::new();
+    let mut second = crate::UseEmissionBudget::new(larger, &cancel_two);
+    let second_bytes = crate::source_emission_operation(&fixture.package, &mut second)
+        .unwrap()
+        .emit(&crate::EmitRequest::new(larger))
+        .unwrap();
+    assert_eq!(first_bytes.package().bytes(), expected.package().bytes());
+    assert_eq!(second_bytes.package().bytes(), expected.package().bytes());
+    let (first_spent, second_spent) = (first.consumed(), second.consumed());
+    assert!(first_spent.0 > 0 && first_spent.1 > 0 && second_spent.0 > 0);
+    assert_eq!(
+        crate::test_support::source_use_consumed_for_test(crate::test_support::source_use_owner_for_test(&fixture.package).unwrap()),
+        after_original,
+        "an independent request never spends the original owner"
+    );
+    assert!(after_original.0 > original_prefix.0);
+    // Both borrowers retain the SAME original grant: flat, never a chain.
+    for borrower in [&first, &second] {
+        assert!(Arc::ptr_eq(&borrower.retention_grant().unwrap(), grant));
+    }
+    assert_eq!(Arc::strong_count(grant), grants_before + 2);
+
+    // The same explicit owner continues cumulatively; a different source or a
+    // foreign prepared owner is refused, never rebound.
+    let again = crate::source_emission_operation(&fixture.package, &mut first)
+        .unwrap()
+        .emit(&crate::EmitRequest::new(crate::EmitLimits::fixture()))
+        .unwrap();
+    assert_eq!(again.package().bytes(), expected.package().bytes());
+    assert!(
+        first.consumed().0 > first_spent.0,
+        "the same owner keeps its ledger"
+    );
+    let other = self::fixture(
+        "eventually[2 ms, 2 ms] holds(c.versionNumber = 2)",
+        1,
+        false,
+        false,
+        "interval-other",
+    );
+    assert!(matches!(
+        crate::source_emission_operation(&other.package, &mut first).err(),
+        Some(crate::EmitRefusal::SourceUseOwnerRequired)
+    ));
+    let mut prepared = crate::UseEmissionBudget::from_shared(Arc::clone(
+        crate::test_support::source_use_owner_for_test(&other.package).unwrap(),
+    ));
+    assert!(matches!(
+        crate::source_emission_operation(&fixture.package, &mut prepared)
+            .err(),
+        Some(crate::EmitRefusal::SourceUseOwnerRequired)
+    ));
+    drop(prepared);
+    assert!(
+        Arc::ptr_eq(&first.retention_grant().unwrap(), grant),
+        "identity stays immutable"
+    );
+    drop((first, second));
+    assert_eq!(Arc::strong_count(grant), grants_before);
+}
+
+#[test]
+#[trace("FSpec-TC-2090", "FSpec-FR-322-AC-666")]
+fn a_denied_explicit_owner_keeps_its_first_denial_and_reuses_no_partial_output() {
+    let fixture = fixture(
+        "eventually[2 ms, 2 ms] holds(c.versionNumber = 2)",
+        1,
+        false,
+        false,
+        "interval-denied",
+    );
+    let tiny = crate::EmitLimits::fixture().with_use_location_limits(1, 1);
+    let mut owner = crate::UseEmissionBudget::new(tiny, &filament_exact::Cancel::new());
+    let first = crate::source_emission_operation(&fixture.package, &mut owner)
+        .unwrap()
+        .emit(&crate::EmitRequest::new(tiny))
+        .expect_err("the explicit allowance is too small");
+    let spent = owner.consumed();
+    let second = crate::source_emission_operation(&fixture.package, &mut owner)
+        .unwrap()
+        .emit(&crate::EmitRequest::new(tiny))
+        .expect_err("the same denied owner stays denied");
+    assert_eq!(first.to_string(), second.to_string());
+    assert_eq!(
+        owner.consumed(),
+        spent,
+        "a fused denial spends nothing further"
+    );
+    assert!(fixture.package.remembered_emission().is_none());
+}

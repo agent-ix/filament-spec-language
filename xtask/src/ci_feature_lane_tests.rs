@@ -126,6 +126,8 @@ const DEFAULT_COMMANDS: &[&[&str]] = &[
         "--locked",
         "-p",
         "fsl-semantics",
+        "-p",
+        "fsl-semantics-check",
         "--all-targets",
         "--",
         "-D",
@@ -142,6 +144,8 @@ const DEFAULT_COMMANDS: &[&[&str]] = &[
         "--locked",
         "-p",
         "fsl-semantics",
+        "-p",
+        "fsl-semantics-check",
     ],
     &[
         "clippy",

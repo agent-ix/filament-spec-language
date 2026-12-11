@@ -173,7 +173,7 @@ fn compile(
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .expect("the actual source clauses check");
-    CheckedPackage::link_with(
+    fsl_package::link_with(
         graph,
         dependencies
             .iter()

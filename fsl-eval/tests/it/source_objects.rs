@@ -1184,8 +1184,7 @@ fn a_model_owned_anchor_selects_no_source_operation_clause() {
         name: "Qs".to_owned(),
     };
     assert_eq!(
-        unit.package
-            .select_source_operation_clause(&anchor, &clause)
+        fsl_package::select_source_operation_clause(&unit.package, &anchor, &clause)
             .err(),
         Some(SlotSelectionFailure::MalformedNode(anchor))
     );

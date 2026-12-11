@@ -8,11 +8,12 @@ use fsl_foundation::source::{SourceLabel, SourceReadCause};
 use ix_trace_rs::implements;
 use serde::Serialize;
 
+use crate::outcome::call_record::CallRefusal;
 use crate::outcome::hint;
 use crate::outcome::label::Operation;
 use crate::outcome::locus::{snapshot_admission_locus, OutcomeLocus};
 use crate::outcome::recording_header::{RecordingHeaderDetail, RecordingHeaderScalar, FIELDS};
-use crate::spine::{CallRefusal, CompileRefusal};
+use crate::spine::CompileRefusal;
 
 /// The diagnostic a disposition-settled item carries: its catalog code and
 /// cause, and its `detail` keyed by FR-272 payload names (FSpec FR-331).

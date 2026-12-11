@@ -176,9 +176,7 @@ fn frame_occurrence_region_is_the_first_naming_clauses_operation_reference() {
     let [(_, _, frame_location)] = located[..] else {
         panic!("one generated frame occurrence: {located:?}");
     };
-    let mut operation = base
-        .package
-        .original_source_operation()
+    let mut operation = fsl_package::original_source_operation(&base.package)
         .expect("the fixture retains its original source operation");
     operation
         .emit(
@@ -187,9 +185,7 @@ fn frame_occurrence_region_is_the_first_naming_clauses_operation_reference() {
         )
         .expect("every occurrence placed emits");
     drop(operation);
-    let mut operation = base
-        .package
-        .original_source_operation()
+    let mut operation = fsl_package::original_source_operation(&base.package)
         .expect("the fixture retains its original source operation");
     let refusal = operation
         .emit(
@@ -209,7 +205,7 @@ fn frame_occurrence_region_is_the_first_naming_clauses_operation_reference() {
                 node,
                 role: filament_contract_model::CheckedOccurrenceRole::Generated,
                 ordinal: 0,
-            } if *node == *frame
+            } if node == frame
         ),
         "{refusal:?}"
     );

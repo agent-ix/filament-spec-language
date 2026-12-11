@@ -40,7 +40,7 @@ fsl-eval/src/simulation/protocol/ra.rs	u64::MAX argument	2	QSL-3839: `canonical`
 fsl-eval/src/simulation/protocol/memory.rs	u64::MAX argument	1	QSL-3839: the default retained-size estimate serializes the already-materialized component only to count its encoded bytes; the value is an encoding ceiling, not an analysis budget
 fsl-eval/src/simulation/protocol/tso.rs	u64::MAX argument	1	QSL-3839: retained-size accounting serializes the already-materialized TSO component only to measure encoded bytes; the value is an encoding ceiling, not an analysis budget
 fsl-package/src/emit/model_correspondence.rs	u64::MAX argument	1	QSL-3839: canonical bytes order the checked node identities before deterministic emission; the identities are already admitted and the limit does not bound model work
-fsl-semantics/src/check/temporal_clause.rs	unbounded()	1	QSL-3839: an absent authored upper endpoint is represented as a semantically open temporal interval; replacing it with a finite bound changes the checked claim
+fsl-semantics-check/src/check/temporal_clause.rs	unbounded()	1	QSL-3839: an absent authored upper endpoint is represented as a semantically open temporal interval; replacing it with a finite bound changes the checked claim
 fsl-eval/src/simulation/protocol/steps.rs	u64::MAX argument	6	baseline 6 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-eval/src/simulation/sampled/world.rs	UNLIMITED	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-eval/src/smt/hyper.rs	u64::MAX argument	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
@@ -110,16 +110,16 @@ fsl-replay/src/spine/run_value.rs	unbounded()	3	named exception (QSL-3769): base
 fsl-replay/src/spine/run_value/references.rs	u64::MAX field	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-replay/src/value_check.rs	u64::MAX argument	1	named exception (QSL-3573): the position walk of a checked type environment (`classify_extent`); it only reads types the checked package already bounds by `s3.nodes`, and a refusal leaves the extent unclassified
 fsl-replay/src/witness/value_text.rs	u64::MAX argument	6	baseline 6 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
-fsl-semantics/src/check/facts.rs	unbounded()	6	baseline 6 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
-fsl-semantics/src/check/facts/conversions.rs	unbounded()	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
-fsl-semantics/src/check/family.rs	u64::MAX field	12	baseline 12 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
-fsl-semantics/src/check/hyper_clause.rs	u64::MAX field	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
-fsl-semantics/src/check/lowering.rs	u64::MAX field	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
-fsl-semantics/src/check/probabilistic.rs	u64::MAX field	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
-fsl-semantics/src/check/state_clause.rs	u64::MAX argument	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
-fsl-semantics/src/check/temporal_clause.rs	u64::MAX argument	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
-fsl-semantics/src/check/temporal_clause.rs	u64::MAX field	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
-fsl-semantics/src/check/temporal_clause/timed.rs	unbounded()	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
+fsl-semantics-check/src/check/facts.rs	unbounded()	6	baseline 6 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
+fsl-semantics-check/src/check/facts/conversions.rs	unbounded()	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
+fsl-semantics-check/src/check/family.rs	u64::MAX field	12	baseline 12 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
+fsl-semantics-check/src/check/hyper_clause.rs	u64::MAX field	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
+fsl-semantics-check/src/check/lowering.rs	u64::MAX field	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
+fsl-semantics-check/src/check/probabilistic.rs	u64::MAX field	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
+fsl-semantics-check/src/check/state_clause.rs	u64::MAX argument	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
+fsl-semantics-check/src/check/temporal_clause.rs	u64::MAX argument	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
+fsl-semantics-check/src/check/temporal_clause.rs	u64::MAX field	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
+fsl-semantics-check/src/check/temporal_clause/timed.rs	unbounded()	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-package/src/wire_id.rs	u64::MAX argument	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-semantics/src/model/accounting.rs	u64::MAX field	8	baseline 8 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-semantics/src/model/index.rs	u64::MAX argument	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above

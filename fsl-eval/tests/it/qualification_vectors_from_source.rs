@@ -4947,15 +4947,15 @@ const NAMED_UNIT_ROWS: &[Evidence] = &[evidence!(
     unit_graph_rows_retain_the_names_the_standard_states
 )];
 const FIRST_DEFECT_ROWS: &[Evidence] = &[evidence!(
-    "fsl-semantics/src/check/assemble/tests.rs":
+    "fsl-semantics-check/src/check/assemble/tests.rs":
     the_first_defect_is_the_earliest_row_unit_and_node
 )];
 const DIMENSION_TERM_ROWS: &[Evidence] = &[evidence!(
-    "fsl-semantics/src/check/assemble/tests.rs":
+    "fsl-semantics-check/src/check/assemble/tests.rs":
     step_minus_one_checks_a_dimensions_own_terms_before_its_units
 )];
 const REACHED_DEFECT_ROWS: &[Evidence] = &[evidence!(
-    "fsl-semantics/src/check/assemble/tests.rs":
+    "fsl-semantics-check/src/check/assemble/tests.rs":
     a_dimension_reaching_a_defect_runs_its_own_unit_rows_first
 )];
 const CROSS_DECLARATION_ROWS: &[Evidence] = &[evidence!(
@@ -5127,7 +5127,7 @@ const STATUSES: &[(TestCase, &str, Status)] = &[
         TestCase::Tc187,
         "U11g1",
         Status::Elsewhere(&[evidence!(
-            "fsl-semantics/src/check/assemble/tests.rs":
+            "fsl-semantics-check/src/check/assemble/tests.rs":
             the_base_dimension_rule_refuses_an_unanchored_base_dimension
         )]),
     ),
@@ -5227,7 +5227,7 @@ const STATUSES: &[(TestCase, &str, Status)] = &[
         TestCase::Tc187,
         "U31",
         Status::Elsewhere(&[evidence!(
-            "fsl-semantics/src/check/assemble/tests.rs":
+            "fsl-semantics-check/src/check/assemble/tests.rs":
             a_quantity_result_checks_and_a_converted_result_of_another_unit_is_a_mismatch
         )]),
     ),
@@ -5237,7 +5237,7 @@ const STATUSES: &[(TestCase, &str, Status)] = &[
         Status::Deviation {
             evidence: &[
                 evidence!(
-                    "fsl-semantics/src/check/assemble/tests.rs":
+                    "fsl-semantics-check/src/check/assemble/tests.rs":
                     a_unit_and_a_record_share_a_name_and_two_units_do_not,
                     a_declaration_named_quantity_is_invalid_syntax
                 ),

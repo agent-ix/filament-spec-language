@@ -440,7 +440,7 @@ fn the_outer_adapter_requires_a_decimal_parameter_policy() {
 
 mod protocol_attempt_fixture {
     use fsl_semantics as semantics;
-    include!("../../fsl-semantics/tests/fixtures/protocol_attempt.rs");
+    include!("../../fsl-semantics-check/tests/fixtures/protocol_attempt.rs");
 }
 
 fn private_tc465_identity(document: Vec<u8>) {
@@ -598,7 +598,7 @@ fn private_protocol_shared_binder_keeps_format_identity() {
 #[trace("FR-003-AC-9")]
 #[test]
 fn private_protocol_named_contract_keeps_format_identity() {
-    let source = include_str!("../../fsl-semantics/src/check/protocol_clause/tests/attempts.rs");
+    let source = include_str!("../../fsl-semantics-check/src/check/protocol_clause/tests/attempts.rs");
     let template = function_literal(
         source,
         "an_empty_contracts_list_binds_with_no_refusal",
@@ -1372,7 +1372,7 @@ fn evaluator_enum_and_predicate_units_keep_format_identity() {
 #[trace("TC-885", "FR-003-AC-9")]
 #[test]
 fn emitter_authored_units_keep_format_identity() {
-    let fixture = include_str!("../../fsl-package/src/emit/tests.rs");
+    let fixture = include_str!("../../fsl-package-write/src/emit/tests.rs");
     plain_fixture(&source_literal(fixture, "SPINE_TEXT"));
     let template = function_literal(fixture, "package_from_text", "language ");
     for declarations in literal_fixture_arguments(
@@ -1426,7 +1426,7 @@ fn emitter_authored_units_keep_format_identity() {
 #[trace("TC-885", "FR-003-AC-9")]
 #[test]
 fn checked_claim_and_extent_fixture_units_keep_format_identity() {
-    let claims = include_str!("../../fsl-semantics/src/check/claims/tests.rs");
+    let claims = include_str!("../../fsl-semantics-check/src/check/claims/tests.rs");
     let header = source_literal(claims, "HEADER");
     let declarations: Vec<_> = function_literals(claims, "fixtures")
         .into_iter()
@@ -1469,7 +1469,7 @@ fn checked_claim_and_extent_fixture_units_keep_format_identity() {
     {
         plain_fixture(&format!("{header}{declarations}\n"));
     }
-    let extent = include_str!("../../fsl-package/src/emit/extent_agreement.rs");
+    let extent = include_str!("../../fsl-package-write/src/emit/extent_agreement.rs");
     let header = source_literal(extent, "HEADER");
     for declarations in literal_fixture_arguments(extent, &["emit_text"]) {
         plain_fixture(&format!("{header}{declarations}\n"));
@@ -1479,7 +1479,7 @@ fn checked_claim_and_extent_fixture_units_keep_format_identity() {
 #[trace("TC-885", "FR-003-AC-9")]
 #[test]
 fn assembler_checked_owner_and_declaration_variants_keep_format_identity() {
-    let fixture = include_str!("../../fsl-semantics/src/check/assemble/tests.rs");
+    let fixture = include_str!("../../fsl-semantics-check/src/check/assemble/tests.rs");
     let profile = source_literal(fixture, "PROFILE_V");
     let header = format!("language \"ix:native\" edition \"1-draft\";\n{profile}");
     for (function, prefix) in [
@@ -1723,7 +1723,7 @@ fn lifecycle_large_declaration_unit_keeps_format_identity() {
 }
 
 fn deep_source_generator_keeps_format_identity(label: &str) {
-    let fixture = include_str!("../../fsl-package/src/emit/tests/deep_bodies.rs");
+    let fixture = include_str!("../../fsl-package-write/src/emit/tests/deep_bodies.rs");
     let header = source_literal(fixture, "HEADER");
     let mut source = fixture_text(
         function_literal(fixture, "deep_source_at", "{HEADER}"),
@@ -1848,7 +1848,7 @@ fn replay_large_source_generator_keeps_format_identity() {
 #[test]
 fn longest_admitted_and_chain_keeps_format_identity() {
     use fsl_semantics::check::PackageDeclarations;
-    let fixture = include_str!("../../fsl-package/src/emit/tests/deep_bodies.rs");
+    let fixture = include_str!("../../fsl-package-write/src/emit/tests/deep_bodies.rs");
     let template = function_literal(fixture, "and_chain", "language ");
     let text = |levels: usize| {
         template
@@ -2253,7 +2253,7 @@ fn source_literal(test_source: &str, name: &str) -> String {
 #[trace("TC-885", "FR-003-AC-9")]
 #[test]
 fn checker_family_authored_units_keep_format_identity() {
-    let fixture = include_str!("../../fsl-semantics/src/check/family.rs");
+    let fixture = include_str!("../../fsl-semantics-check/src/check/family.rs");
     plain_fixture(&source_literal(fixture, "UNIT"));
     let terms = vec!["1"; 1_000].join(" + ");
     let source = fixture_text(
@@ -2324,9 +2324,9 @@ fn compile_facade_authored_units_keep_format_identity() {
 #[trace("TC-885", "FR-003-AC-9")]
 #[test]
 fn admission_corpus_authored_units_keep_format_identity() {
-    let fixture = include_str!("../../fsl-package/src/emit/tests/admission_corpus.rs");
+    let fixture = include_str!("../../fsl-package-write/src/emit/tests/admission_corpus.rs");
     let header = function_literal(
-        include_str!("../../fsl-package/src/emit/tests.rs"),
+        include_str!("../../fsl-package-write/src/emit/tests.rs"),
         "package_from_text",
         "language ",
     );

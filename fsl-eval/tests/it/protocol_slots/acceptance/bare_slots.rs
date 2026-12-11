@@ -409,7 +409,7 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
         on_bytes.index,
     ));
     let selected = selected.expect("the bag slot selects over the package's own nodes");
-    let source_view = package.evaluation_view();
+    let source_view = fsl_package::evaluation_view::evaluation_view(&package);
     let source_selected = source_view
         .select_protocol_slot(&fsl_package::ProtocolSlotDescriptor::new(
             wanted.node.clone(),
@@ -1026,7 +1026,7 @@ fn a_repeat_guard_takes_the_decision_origin_of_the_source_route() {
         )
         .expect("the fixture budget admits the supply");
     let world = bare.world().expect("world");
-    let view = package.evaluation_view();
+    let view = fsl_package::evaluation_view::evaluation_view(&package);
     let mut exercised = 0;
     for (member, index) in [("guard", None), ("visible", Some(0))] {
         let wanted = slot(&package, "Pipeline", "Again", member, index);
@@ -1716,7 +1716,7 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
     let (package, view) = fixture_ep();
     let routes = EpRoutes::new(&package, serde_json::to_vec(&document_ep()).unwrap());
     let bare = routes.bare();
-    let source_view = package.evaluation_view();
+    let source_view = fsl_package::evaluation_view::evaluation_view(&package);
     let model = package.checked().model_selections()[0].clone();
     assert_eq!(bare.model_selections(), vec![model.clone()]);
     let (receipt, references) = ep_references(&package, &view);
@@ -2013,7 +2013,7 @@ fn an_observation_belongs_to_the_bare_package_value_that_admitted_it() {
             &in_copy("sequence-1"),
         ],
     );
-    let source_observation = package.evaluation_view().admit_protocol_observation(
+    let source_observation = fsl_package::evaluation_view::evaluation_view(&package).admit_protocol_observation(
         &model,
         &packages,
         limits,
@@ -2085,7 +2085,7 @@ fn a_relationship_end_of_the_wrong_object_type_refuses_as_on_the_source_route() 
     snapshots.insert(selected.clone(), serde_json::to_vec(&snapshot).unwrap());
     let limits = fsl_semantics::model::accounting::ModelNormalizationLimits::default();
     let ObservationAdmission::Refused(source) =
-        package.evaluation_view().admit_protocol_observation(
+        fsl_package::evaluation_view::evaluation_view(&package).admit_protocol_observation(
             &model,
             &packages,
             limits,
@@ -2178,7 +2178,7 @@ fn an_unread_payload_free_variant_type_is_admitted_and_the_slots_that_ignore_it_
         ep_snapshot(Some((true, &["ghost", "option-1"])), true, None, None, &[]);
     let model_ref = package.checked().model_selections()[0].clone();
     let limits = fsl_semantics::model::accounting::ModelNormalizationLimits::default();
-    let from_source = package.evaluation_view().admit_protocol_observation(
+    let from_source = fsl_package::evaluation_view::evaluation_view(&package).admit_protocol_observation(
         &model_ref,
         &packages,
         limits,
