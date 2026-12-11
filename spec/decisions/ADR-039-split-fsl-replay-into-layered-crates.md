@@ -339,6 +339,13 @@ and the digitisation rules stay above. `NotDigitisable::of_state_graph` is an
 inherent method on a base type; it becomes a free function when the crates are
 extracted.
 
+**Projection records below the engines.** The projection artifacts' records,
+the assessed-root draft and the global structure's run limits, event kinds,
+choice bases and merge results are base data. `GlobalStructure`, `AssessedRoot`
+and the projection replay stay above. The draft's `read_wire` and
+`recording_copy_funded` are inherent methods on a base type; they become free
+functions when the crates are extracted.
+
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at
 extraction (criterion 3); until then no visibility changes and no `widened`
