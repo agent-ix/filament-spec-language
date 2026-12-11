@@ -14,7 +14,7 @@ default = []
 test-heavy = ["fsl-semantics-value/test-heavy"]
 # Allocation measurement is isolated to its integration-test target so its
 # global allocator does not conflict with the library's failing allocator.
-allocation-counter-tests = ["dep:allocation-counter"]
+allocation-counter-tests = ["dep:allocation-counter", "fsl-semantics-model/allocation-counter-tests"]
 # Test-only fixtures and views (`ReaderAuthority::fixture`,
 # `DeclarationKey::fixture`, `DomainPackageRef::fixture{,_with_version}`,
 # `check::family::fixtures`, `model::refusal::fixtures` and the items widened

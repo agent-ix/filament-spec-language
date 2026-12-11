@@ -11,6 +11,8 @@ description = "ADR-041 rank-1 domain model semantics for FSL"
 [features]
 default = []
 test-heavy = []
+# Mirrors the integration allocator target that suppresses conflicting allocator tests.
+allocation-counter-tests = []
 test-support = ["fsl-forms/test-support"]
 
 [dependencies]
