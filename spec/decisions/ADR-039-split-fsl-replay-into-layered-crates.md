@@ -20,6 +20,12 @@ crate, settled cut 2, criterion 3 and the extraction plan. Amended 2026-12-10
 Amended 2026-12-10 (QSL-4421): the rows for the certificate data that base
 modules read.
 
+The timed forward-closure checker and its embedded tests live in
+`certificate::timed_explore` at rank 2. Its timed model inputs remain rank 0;
+`timed` retains only shared timed-model helpers. Existing callers import the
+checker from its certificate owner. FR-1051 continues to classify the checker
+file as checker code.
+
 ## Context
 
 `fsl-replay` holds 59 top-level modules and about 442,000 lines. One cycle of

@@ -12,7 +12,7 @@
 //! or over the positions for a clause whose profile reads no time. A finite
 //! violation settles only where the last replayed state has a
 //! time-divergent continuation, which a fresh exploration of its forward
-//! closure finds ([`crate::timed::explore`]); a time-lock counterexample
+//! closure finds ([`crate::certificate::timed_explore`]); a time-lock counterexample
 //! settles by TD-1's two arms.
 
 use filament_checked::model::temporal::TemporalProfile;
@@ -39,7 +39,7 @@ use crate::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
 };
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
-use crate::timed::explore::{explore, widen, Closure};
+use crate::certificate::timed_explore::{explore, widen, Closure};
 use crate::timed::model_constants;
 
 /// The timed subject of the recompiled system under the timed model of
@@ -867,7 +867,7 @@ fn time_lock(
             ModelTraceSettlement::Inconclusive(disagreement(Category::Success))
         }
         Ok(Closure::Stopped { states, count }) => stopped(exploration, states, count),
-        Err(crate::timed::explore::ExploreStop::Cancelled(cause)) => {
+        Err(crate::certificate::timed_explore::ExploreStop::Cancelled(cause)) => {
             return Err(ReplayRefusal::Cancelled(cause))
         }
         Err(_) => no_value(),
@@ -890,7 +890,7 @@ fn admitted(
         Ok(Closure::Divergent) => settlement,
         Ok(Closure::Locked) => ModelTraceSettlement::Inconclusive(disagreement(Category::Success)),
         Ok(Closure::Stopped { states, count }) => stopped(exploration, states, count),
-        Err(crate::timed::explore::ExploreStop::Cancelled(cause)) => {
+        Err(crate::certificate::timed_explore::ExploreStop::Cancelled(cause)) => {
             return Err(ReplayRefusal::Cancelled(cause))
         }
         Err(_) => no_value(),
