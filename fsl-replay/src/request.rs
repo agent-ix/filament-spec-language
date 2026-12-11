@@ -1044,8 +1044,9 @@ impl ReplayRequest {
         limits: ReplayLimits,
         package_route: bool,
     ) -> Result<Self, ReplayRequestRefusal> {
-        let expected_model =
-            fsl_package_base::obligation_identity::ModelIdentity::new(target.model_root().package().to_owned());
+        let expected_model = fsl_package_base::obligation_identity::ModelIdentity::new(
+            target.model_root().package().to_owned(),
+        );
         if wire.obligation_identity.node() != target.model_root()
             || wire.obligation_identity.model() != Some(&expected_model)
             || wire.obligation_identity.ordinal() != 0
@@ -2639,7 +2640,9 @@ mod tests {
             .expect("generated model root occurrence selects a model subject");
         let identity = ObligationIdentity::new(
             root.clone(),
-            Some(fsl_package_base::obligation_identity::ModelIdentity::new("test/counter")),
+            Some(fsl_package_base::obligation_identity::ModelIdentity::new(
+                "test/counter",
+            )),
             0,
         );
         let mut request_wire = wire(1);

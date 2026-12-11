@@ -698,6 +698,12 @@ pub enum ClauseRootRefusal {
     /// look up.
     #[error("clause-root-unresolved: the package did not emit or read: {0}")]
     Package(String),
+    /// The offered bytes did not name the package whose claim is checked.
+    #[error("the package provision did not match the checked package: {0}")]
+    Provision(#[from] PackageProvisionBindingRefusal),
+    /// A source-package check did not receive the producer's byte evidence.
+    #[error("the source package has no package provision")]
+    MissingProvision,
     /// The I2 read of the emitted package reached a caller limit (`i2.*`);
     /// the limit names its setting, bound and the count reached (FR-255).
     #[error("{0}")]
@@ -705,4 +711,15 @@ pub enum ClauseRootRefusal {
     /// The handle stopped the emission.
     #[error("the emission was cancelled: {0:?}")]
     Cancelled(CancelCause),
+}
+
+/// Why a complete package provision could not be bound to the checked source.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum PackageProvisionBindingRefusal {
+    /// The bytes name a different package.
+    #[error("package-name-mismatch")]
+    PackageName,
+    /// The bytes' admitted source map did not support the named artifact.
+    #[error("artifact-identity-mismatch")]
+    ArtifactIdentity,
 }

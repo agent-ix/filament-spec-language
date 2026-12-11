@@ -6,8 +6,8 @@
 //! function in `fsl-analyze`, and it is called on the key's readings, never on
 //! a value the document states.
 
-use fsl_eval::probabilistic::{DeadlineKind, DeadlinePhase};
 use filament_checked::model::probabilistic::Bound;
+use fsl_eval::probabilistic::{DeadlineKind, DeadlinePhase};
 use ix_trace_rs::implements;
 
 /// Whether the scheduler wants acceptance: the claim's bound reads the

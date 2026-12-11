@@ -198,6 +198,7 @@ impl Fixture {
                 Some(&self.claims[0]),
             )
             .expect("the package lists the clause"),
+            package_provision: Ok(None),
             smt_encoding: SmtEncodingLimits::default(),
         }
     }

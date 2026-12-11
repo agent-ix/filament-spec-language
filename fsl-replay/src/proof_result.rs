@@ -3008,7 +3008,10 @@ impl TerminalRecord {
         mut record: crate::proof_result::state_graph_record::StateGraphRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<
-        (Self, crate::proof_result::state_graph_record::StateGraphRecord),
+        (
+            Self,
+            crate::proof_result::state_graph_record::StateGraphRecord,
+        ),
         (
             crate::proof_result::state_graph_record::StateGraphRecord,
             fsl_foundation::budget::OutputAdmissionFailure,

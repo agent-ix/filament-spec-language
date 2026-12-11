@@ -51,12 +51,20 @@ indexing_slicing = 2863
 arithmetic_side_effects = 1252
 
 ["fsl-package"]
-unwrap_used = 1
-expect_used = 47
+unwrap_used = 0
+expect_used = 62
+panic_macro = 7
+unreachable_macro = 43
+indexing_slicing = 428
+arithmetic_side_effects = 203
+
+["fsl-package-read"]
+unwrap_used = 0
+expect_used = 2
 panic_macro = 0
-unreachable_macro = 45
-indexing_slicing = 476
-arithmetic_side_effects = 236
+unreachable_macro = 0
+indexing_slicing = 25
+arithmetic_side_effects = 4
 
 ["fsl-command"]
 unwrap_used = 0

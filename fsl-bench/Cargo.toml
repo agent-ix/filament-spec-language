@@ -20,6 +20,7 @@ fsl-foundation = { path = "../fsl-foundation" }
 fsl-forms = { path = "../fsl-forms" }
 fsl-semantics = { path = "../fsl-semantics" }
 fsl-package = { path = "../fsl-package" }
+fsl-package-base = { path = "../fsl-package-base" }
 fsl-eval = { path = "../fsl-eval" }
 # `deep_input`: the S1-to-S4 spine compile the deep-input fuzz target drives.
 fsl-replay = { path = "../fsl-replay" }

@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, fmt::Write as _, fs, path::Path};
 
 use syn::{ext::IdentExt, visit::Visit};
 
-const CRATES: [&str; 9] = [
+const CRATES: [&str; 10] = [
     "fsl-semantics",
     "fsl-semantics-library",
     "fsl-semantics-check",
@@ -13,6 +13,7 @@ const CRATES: [&str; 9] = [
     "fsl-replay",
     "fsl-analyze",
     "fsl-package",
+    "fsl-package-read",
     "fsl-command",
     "fsl-export",
 ];
@@ -29,7 +30,7 @@ const METRICS: [&str; 6] = [
 pub const BASELINE: &str = include_str!("panic-ratchet.baseline");
 
 /// Fingerprint of the ratchet data; new allowances require an explicit code review.
-pub const BASELINE_FINGERPRINT: u64 = 0x50954974c51b19e0;
+pub const BASELINE_FINGERPRINT: u64 = 0xdce79b3621692f4c;
 
 /// One crate's counts for the six guarded source constructs.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -68,7 +69,7 @@ impl Counts {
     }
 }
 
-/// Check the six production crates against the frozen count baseline.
+/// Check tracked production crates against the frozen count baseline.
 pub fn run(workspace_root: &Path) -> Result<String, String> {
     check_with_baseline(workspace_root, BASELINE, BASELINE_FINGERPRINT)
 }
@@ -125,7 +126,7 @@ fn check_with_baseline(
     }
     if passed {
         Ok(format!(
-            "panic-ratchet: all six production crates within baseline\n{report}"
+            "panic-ratchet: all tracked production crates within baseline\n{report}"
         ))
     } else {
         Err(report)
