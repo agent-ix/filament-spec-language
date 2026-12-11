@@ -281,13 +281,7 @@ fn integer<B: ProbabilisticKeyBudget, S: Sink + ?Sized>(
     value: &Integer,
     writer: &mut Writer<'_, S>,
 ) -> Result<(), Error> {
-    let text = {
-        let mut budget = key.budget.borrow_mut();
-        budget
-            .integer(value)
-            .map_err(|_| Error::ReservationDenied { requested: 0 })?;
-        fsl_foundation::scalar_wire::integer_text(value, key.max_bytes, Some(&mut **budget))?
-    };
+    let text = key.budget.borrow_mut().integer_text(value, key.max_bytes)?;
     writer.string(&text)
 }
 
