@@ -782,8 +782,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             bytes,
             limits,
             budget,
-            original,
-            cancel,
+            fsl_replay::planner::AccountingContext::new(original, cancel),
         )
         .map_err(|error| self.context_refusal(error))
     }
@@ -888,8 +887,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             bytes,
             limits,
             budget,
-            original,
-            cancel,
+            fsl_replay::planner::AccountingContext::new(original, cancel),
         )
         .map_err(|error| self.context_refusal(error))
     }

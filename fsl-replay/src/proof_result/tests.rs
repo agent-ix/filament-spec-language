@@ -204,8 +204,8 @@ fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
 #[test]
 #[ix_trace_rs::trace("FR-630-AC-14", "FR-069-AC-4", "FSpec-FR-331-AC-87")]
 fn retained_refinement_parity_keeps_native_identity_wire_and_reader_bound() {
-    use crate::model_check::refinement_replay::RetainedRefinementReplayParity;
     use crate::proof_result::refinement_values::RefinementTraceSettlement;
+    use crate::proof_result::refinement_values::RetainedRefinementReplayParity;
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use std::sync::Arc;
 
@@ -315,8 +315,8 @@ fn retained_refinement_parity_keeps_native_identity_wire_and_reader_bound() {
 #[test]
 #[ix_trace_rs::trace("FR-630-AC-14")]
 fn retained_refinement_parity_rejects_other_original_settlements() {
-    use crate::model_check::refinement_replay::RetainedRefinementReplayParity;
     use crate::proof_result::refinement_values::RefinementTraceSettlement;
+    use crate::proof_result::refinement_values::RetainedRefinementReplayParity;
     use std::sync::Arc;
 
     for settlement in [

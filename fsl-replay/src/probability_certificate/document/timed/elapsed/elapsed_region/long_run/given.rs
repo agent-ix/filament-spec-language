@@ -997,32 +997,6 @@ pub(super) fn ordered_tree(
     }
 }
 
-/// Complete all positive draws at their actual points. Distinct causal post
-/// selections are existential alternatives, never independent law samples.
-#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
-pub(super) fn ordered_trees_at_point(
-    cell: LawCell,
-    frame: &Frame,
-    point: &TimedState,
-    ages: &[law_cell::Age],
-    original: &[Schedule],
-    choices: &[super::PhysicalChoice],
-    source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
-) -> Result<Vec<LawCell>, Error> {
-    ordered_trees_with(
-        cell,
-        frame,
-        Some(point),
-        None,
-        ages,
-        original,
-        Some(choices),
-        source,
-        budget,
-    )
-}
-
 /// Complete an already policy-restricted original law at the actual Ready
 /// fiber, leaving winner and proposals existential throughout the same stack.
 #[implements(
@@ -1036,15 +1010,17 @@ pub(super) fn ordered_trees_at_point(
 pub(super) fn ordered_trees_at_ready(
     cell: LawCell,
     ready: &Frame,
-    actual_ready: &TimedState,
+    symbolic: (
+        &TimedState,
+        &[PhysicalChoice],
+        &filament_checked::model::probabilistic::ProbScheduler,
+    ),
     ages: &[law_cell::Age],
     due: &[Schedule],
-    inventory: &[PhysicalChoice],
-    scheduler: &filament_checked::model::probabilistic::ProbScheduler,
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<LawCell>, Error> {
-    super::plans::authenticate_ready(ready, actual_ready, source, budget)?;
+    super::plans::authenticate_ready(ready, symbolic.0, source, budget)?;
     if due.is_empty() {
         return Err(unavailable());
     }
@@ -1053,7 +1029,7 @@ pub(super) fn ordered_trees_at_ready(
         cell,
         ready,
         None,
-        Some((actual_ready, inventory, scheduler)),
+        Some(symbolic),
         ages,
         due,
         None,
@@ -1069,6 +1045,16 @@ type PendingTree = (
     Vec<Schedule>,
     bool,
 );
+
+struct SymbolicNodeInput<'a> {
+    cell: LawCell,
+    frame: &'a Frame,
+    before: &'a [law_cell::Age],
+    remaining: &'a [Schedule],
+    initial: bool,
+    pending: Vec<PendingTree>,
+    inventory: &'a [PhysicalChoice],
+}
 
 #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 fn fork_pending(
@@ -1121,7 +1107,7 @@ fn fork_point(
     "FSpec-FR-725-AC-20",
     "FR-204-AC-45"
 )]
-fn ordered_trees_with(
+pub(super) fn ordered_trees_with(
     cell: LawCell,
     frame: &Frame,
     actual: Option<&TimedState>,
@@ -1190,13 +1176,15 @@ fn ordered_trees_with(
                 continue;
             }
             symbolic_node(
-                cell,
-                &frame,
-                &before,
-                &remaining,
-                initial,
-                pending,
-                inventory,
+                SymbolicNodeInput {
+                    cell,
+                    frame: &frame,
+                    before: &before,
+                    remaining: &remaining,
+                    initial,
+                    pending,
+                    inventory,
+                },
                 scheduler,
                 source,
                 &mut symbolic_branches,
@@ -1622,36 +1610,29 @@ fn symbolic_choices<'a, Post: std::borrow::Borrow<GuardedStep>>(
     "FR-204-AC-45"
 )]
 fn symbolic_node(
-    cell: LawCell,
-    frame: &Frame,
-    before: &[law_cell::Age],
-    remaining: &[Schedule],
-    initial: bool,
-    pending: Vec<PendingTree>,
-    inventory: &[PhysicalChoice],
+    node: SymbolicNodeInput<'_>,
     scheduler: &filament_checked::model::probabilistic::ProbScheduler,
     source: &super::SourceContext<'_, '_, '_>,
     result: &mut Vec<(LawCell, Vec<PendingTree>)>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
-    let pre_live = budget.live_places(source.timed, &frame.state)?;
-    if initial {
+    let pre_live = budget.live_places(source.timed, &node.frame.state)?;
+    if node.initial {
+        let templates = node.inventory;
         return symbolic_node_with_templates(
-            cell, frame, before, remaining, initial, pending, inventory, inventory, &pre_live,
-            scheduler, source, result, budget,
+            node, templates, &pre_live, scheduler, source, result, budget,
         );
     }
-    let expansion = super::physical_expansion(frame, source.timed, budget)?;
+    let expansion = super::physical_expansion(node.frame, source.timed, budget)?;
     let templates = super::physical_templates_with(
-        frame,
+        node.frame,
         &expansion.steps,
         source.timed,
         budget,
         |step, _| Ok(step),
     )?;
     symbolic_node_with_templates(
-        cell, frame, before, remaining, initial, pending, inventory, &templates, &pre_live,
-        scheduler, source, result, budget,
+        node, &templates, &pre_live, scheduler, source, result, budget,
     )
 }
 
@@ -1664,13 +1645,7 @@ fn symbolic_node(
     "FSpec-FR-725-AC-20"
 )]
 fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
-    cell: LawCell,
-    frame: &Frame,
-    before: &[law_cell::Age],
-    remaining: &[Schedule],
-    initial: bool,
-    pending: Vec<PendingTree>,
-    inventory: &[PhysicalChoice],
+    node: SymbolicNodeInput<'_>,
     templates: &[PhysicalChoice<Post>],
     pre_live: &[bool],
     scheduler: &filament_checked::model::probabilistic::ProbScheduler,
@@ -1678,6 +1653,15 @@ fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
     result: &mut Vec<(LawCell, Vec<PendingTree>)>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
+    let SymbolicNodeInput {
+        cell,
+        frame,
+        before,
+        remaining,
+        initial,
+        pending,
+        inventory,
+    } = node;
     use filament_checked::model::probabilistic::ProbScheduler;
     let workload = match scheduler {
         ProbScheduler::Every => None,
@@ -1715,12 +1699,14 @@ fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
                 if choices.is_empty() && (workload.is_some() || index + 1 == disabled.len()) {
                     for (cell, pending) in std::mem::take(&mut branches) {
                         let next = queue_symbolic_post(
-                            frame,
-                            None,
+                            PendingSymbolicPost {
+                                frame,
+                                post: None,
+                                remaining,
+                                selected: schedule,
+                                pending,
+                            },
                             |budget| LawCell::fork_ages(before, budget),
-                            remaining,
-                            schedule,
-                            pending,
                             source,
                             budget,
                         )?;
@@ -1730,12 +1716,14 @@ fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
                 } else {
                     for (cell, pending) in &branches {
                         let next = queue_symbolic_post(
-                            frame,
-                            None,
+                            PendingSymbolicPost {
+                                frame,
+                                post: None,
+                                remaining,
+                                selected: schedule,
+                                pending: fork_pending(pending, source.timed, budget)?,
+                            },
                             |budget| LawCell::fork_ages(before, budget),
-                            remaining,
-                            schedule,
-                            fork_pending(pending, source.timed, budget)?,
                             source,
                             budget,
                         )?;
@@ -1827,8 +1815,13 @@ fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
                             )?
                         };
                         let next = queue_symbolic_post(
-                            frame,
-                            Some(post),
+                            PendingSymbolicPost {
+                                frame,
+                                post: Some(post),
+                                remaining,
+                                selected: choice.schedule,
+                                pending: next_pending,
+                            },
                             |budget| {
                                 law_cell::post_ages(
                                     source.timed,
@@ -1839,9 +1832,6 @@ fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
                                     budget,
                                 )
                             },
-                            remaining,
-                            choice.schedule,
-                            next_pending,
                             source,
                             budget,
                         )?;
@@ -1875,33 +1865,39 @@ fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
     Ok(())
 }
 
+struct PendingSymbolicPost<'a> {
+    frame: &'a Frame,
+    post: Option<&'a fsl_eval::simulation::model::GuardedStep>,
+    remaining: &'a [Schedule],
+    selected: &'a Schedule,
+    pending: Vec<PendingTree>,
+}
+
 #[implements("FR-196-AC-28", "FR-921-AC-33", "FSpec-FR-725-AC-18", "FR-204-AC-45")]
 fn queue_symbolic_post(
-    frame: &Frame,
-    post: Option<&fsl_eval::simulation::model::GuardedStep>,
+    mut post: PendingSymbolicPost<'_>,
     ages: impl FnOnce(&mut Budget<'_>) -> Result<Vec<law_cell::Age>, Error>,
-    remaining: &[Schedule],
-    selected: &Schedule,
-    mut pending: Vec<PendingTree>,
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<PendingTree>, Error> {
-    let mut rest = budget.vector(remaining.len())?;
-    for schedule in remaining {
-        if schedule != selected {
+    let mut rest = budget.vector(post.remaining.len())?;
+    for schedule in post.remaining {
+        if schedule != post.selected {
             rest.push(super::SourceAction::fork_schedule(schedule, budget)?);
         }
     }
-    if rest.len() >= remaining.len() {
+    if rest.len() >= post.remaining.len() {
         return Err(unavailable());
     }
     if !rest.is_empty() {
-        let state = post.map_or(&frame.state, |post| post.post());
-        let frame = frame.fork_with_state(source.timed, state, budget)?;
-        budget.reserve_vector(&mut pending, 1)?;
-        pending.push((frame, None, ages(budget)?, rest, false));
+        let state = post.post.map_or(&post.frame.state, |post| post.post());
+        let frame = post
+            .frame
+            .fork_with_state(source.timed, state, budget)?;
+        budget.reserve_vector(&mut post.pending, 1)?;
+        post.pending.push((frame, None, ages(budget)?, rest, false));
     }
-    Ok(pending)
+    Ok(post.pending)
 }
 
 #[cfg(test)]
@@ -2105,12 +2101,14 @@ mod tests {
         let image = after.take().unwrap();
         let image_storage = image.as_ptr();
         let history = queue_symbolic_post(
-            &frame,
-            Some(post),
+            PendingSymbolicPost {
+                frame: &frame,
+                post: Some(post),
+                remaining: &remaining,
+                selected: &templates[0].schedule,
+                pending: history,
+            },
             |_| Ok(image),
-            &remaining,
-            &templates[0].schedule,
-            history,
             &source,
             &mut budget,
         )
@@ -2137,12 +2135,14 @@ mod tests {
             .all(|schedule| schedule != &templates[0].schedule));
         let history_storage = history.as_ptr();
         let history = queue_symbolic_post(
-            &frame,
-            Some(post),
+            PendingSymbolicPost {
+                frame: &frame,
+                post: Some(post),
+                remaining: &remaining[..1],
+                selected: &templates[0].schedule,
+                pending: history,
+            },
             |_| Err(Error::KeySizeOverflow),
-            &remaining[..1],
-            &templates[0].schedule,
-            history,
             &source,
             &mut budget,
         )

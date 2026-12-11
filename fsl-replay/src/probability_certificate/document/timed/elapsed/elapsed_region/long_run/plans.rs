@@ -486,9 +486,17 @@ pub(super) fn laws_at_fire(
         if !cell.contains_ready_fire(actual_ready.clocks(), elapsed, source.scale, budget)? {
             continue;
         }
-        for cell in
-            given::ordered_trees_at_point(cell, ready, &fire, &ages, due, &actual, source, budget)?
-        {
+        for cell in given::ordered_trees_with(
+            cell,
+            ready,
+            Some(&fire),
+            None,
+            &ages,
+            due,
+            Some(&actual),
+            source,
+            budget,
+        )? {
             if !cell.contains_ready_fire(actual_ready.clocks(), elapsed, source.scale, budget)? {
                 continue;
             }
@@ -947,11 +955,9 @@ mod tests {
                 assert!(given::ordered_trees_at_ready(
                     forged,
                     &frame,
-                    &actual,
+                    (&actual, &inventory, claim.scheduler()),
                     &ages,
                     &due,
-                    &inventory,
-                    claim.scheduler(),
                     &source,
                     budget
                 )?
@@ -959,11 +965,9 @@ mod tests {
                 completions.extend(given::ordered_trees_at_ready(
                     cell,
                     &frame,
-                    &actual,
+                    (&actual, &inventory, claim.scheduler()),
                     &ages,
                     &due,
-                    &inventory,
-                    claim.scheduler(),
                     &source,
                     budget,
                 )?);
@@ -1071,11 +1075,9 @@ mod tests {
             let every = given::ordered_trees_at_ready(
                 cell.fork(&mut budget).unwrap(),
                 &frame,
-                &initial,
+                (&initial, &inventory, claim.scheduler()),
                 &ages,
                 &due,
-                &inventory,
-                claim.scheduler(),
                 &source,
                 &mut budget,
             )
@@ -1085,11 +1087,13 @@ mod tests {
             let workload = given::ordered_trees_at_ready(
                 cell.fork(&mut budget).unwrap(),
                 &frame,
-                &initial,
+                (
+                    &initial,
+                    &inventory,
+                    &filament_checked::model::probabilistic::ProbScheduler::Workload("W".into()),
+                ),
                 &ages,
                 &due,
-                &inventory,
-                &filament_checked::model::probabilistic::ProbScheduler::Workload("W".into()),
                 &source,
                 &mut budget,
             );
@@ -1132,11 +1136,9 @@ mod tests {
                 given::ordered_trees_at_ready(
                     cell,
                     &frame,
-                    &initial,
+                    (&initial, &inventory, claim.scheduler()),
                     &ages,
                     &due,
-                    &inventory,
-                    claim.scheduler(),
                     &source,
                     &mut budget
                 ),
@@ -1214,11 +1216,9 @@ mod tests {
                 given::ordered_trees_at_ready(
                     cell,
                     &ready,
-                    &initial,
+                    (&initial, &inventory, claim.scheduler()),
                     &ages,
                     &due,
-                    &inventory,
-                    claim.scheduler(),
                     &source,
                     &mut budget,
                 )
@@ -1436,11 +1436,9 @@ mod tests {
                 let completed = given::ordered_trees_at_ready(
                     cell,
                     &ready,
-                    &initial,
+                    (&initial, &inventory, claim.scheduler()),
                     &ages,
                     &due,
-                    &inventory,
-                    claim.scheduler(),
                     &source,
                     &mut budget,
                 );

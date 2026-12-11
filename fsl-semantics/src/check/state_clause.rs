@@ -44,7 +44,7 @@ use crate::family::{
     FamilyContract, Requirements,
 };
 use crate::model::domain_package::DomainPackageRecord;
-use crate::model::footprint::observations_of;
+use crate::check::observations_of;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::dispatch::DispatchTable;
@@ -584,7 +584,12 @@ pub(crate) fn population_of(
             )
         })
         .collect();
-    crate::model::state::population_of(&tables, object, types)
+    fsl_semantics_model::model::state::population_candidates(&tables, object, types)
+        .map(|candidate| {
+        candidate.map(|(member, ordinal, maximum)| {
+            filament_checked::construct::population_domain(member, ordinal, maximum)
+        })
+    })
 }
 
 /// Every population whose member type overlaps `object` by subtyping, in
@@ -605,7 +610,12 @@ pub(crate) fn populations_overlapping(
             )
         })
         .collect();
-    crate::model::state::populations_overlapping(&tables, object, types)
+    fsl_semantics_model::model::state::overlapping_population_candidates(&tables, object, types)
+        .into_iter()
+        .map(|(member, ordinal, maximum)| {
+            filament_checked::construct::population_domain(member, ordinal, maximum)
+        })
+        .collect()
 }
 
 /// The object a reachability `node` walks, when it is one: a field edge's

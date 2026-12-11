@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Canonical, caller-metered source-policy states for step-counting plans.
 
-use std::cell::RefCell;
-
 use filament_canonical::{Error, Limits, Node, NodeRef, Sink, Writer};
 use filament_checked::model::temporal::{
     Activation, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
@@ -14,7 +12,7 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use ix_trace_rs::implements;
 
-use crate::policy_budget::{Budget, Output, Provision};
+use fsl_eval_kernel::policy_budget::{Budget, Output, PolicyBudgetFailure, Provision};
 
 use super::{
     closure_shape, invariant_atom, BoundedKind, BoundedState, SafetyState, AUTOMATON_STATE_KEY_V1,
@@ -108,6 +106,24 @@ pub enum PolicyStateError {
     Encoding(#[from] Error),
 }
 
+impl PolicyBudgetFailure for PolicyStateError {
+    fn invalid() -> Self {
+        Self::Invalid
+    }
+
+    fn cancelled(cause: filament_exact::CancelCause) -> Self {
+        Self::Cancelled(cause)
+    }
+
+    fn accounting(incomplete: Incomplete) -> Self {
+        Self::Accounting(incomplete)
+    }
+
+    fn encoding(error: Error) -> Self {
+        Self::Encoding(error)
+    }
+}
+
 impl PolicyStateError {
     /// The stable category, independent of diagnostic wording.
     pub const fn code(&self) -> PolicyStateCode {
@@ -122,9 +138,11 @@ impl PolicyStateError {
     }
 }
 
+type PolicyLedger<'a> = Budget<'a, PolicyStateError>;
+
 struct Identity<'a, 'w, 's, 'm, S: Sink + ?Sized> {
     writer: &'w mut Writer<'s, S>,
-    budget: &'a Budget<'m>,
+    budget: &'a Budget<'m, PolicyStateError>,
 }
 impl<S: Sink + ?Sized> NodeIdentitySink for Identity<'_, '_, '_, '_, S> {
     type Error = Error;
@@ -169,7 +187,7 @@ impl<S: Sink + ?Sized> NodeIdentitySink for Identity<'_, '_, '_, '_, S> {
 }
 fn text<S: Sink + ?Sized>(
     writer: &mut Writer<'_, S>,
-    budget: &Budget<'_>,
+    budget: &Budget<'_, PolicyStateError>,
     value: &str,
 ) -> Result<(), Error> {
     budget.event(value.len())?;
@@ -177,7 +195,7 @@ fn text<S: Sink + ?Sized>(
 }
 fn decimal<S: Sink + ?Sized>(
     writer: &mut Writer<'_, S>,
-    budget: &Budget<'_>,
+    budget: &Budget<'_, PolicyStateError>,
     mut value: u64,
 ) -> Result<(), Error> {
     let mut buffer = [0_u8; 20];
@@ -202,7 +220,7 @@ fn empty<S: Sink + ?Sized>(writer: &mut Writer<'_, S>) -> Result<(), Error> {
 #[implements("FR-1012-AC-1")]
 fn state<S: Sink + ?Sized>(
     writer: &mut Writer<'_, S>,
-    budget: &Budget<'_>,
+    budget: &Budget<'_, PolicyStateError>,
     value: PolicyState,
     kind: Kind,
 ) -> Result<(), Error> {
@@ -276,7 +294,7 @@ fn key(
     context: &PolicyContext<'_>,
     value: PolicyState,
     kind: Kind,
-    budget: &Budget<'_>,
+    budget: &Budget<'_, PolicyStateError>,
 ) -> Result<Vec<u8>, PolicyStateError> {
     let mut output = Output {
         budget,
@@ -330,7 +348,7 @@ fn key(
         writer.end_array()?;
         writer.finish().map(|_| ())
     })();
-    if let Some(error) = budget.stopped.borrow_mut().take() {
+    if let Some(error) = budget.take_stopped() {
         return Err(error);
     }
     encoded.map_err(|error| match error {
@@ -403,10 +421,7 @@ impl StepPolicy {
         if states.len() != instance_count {
             return Err(PolicyStateError::Invalid);
         }
-        let budget = Budget {
-            meter: RefCell::new(meter),
-            stopped: RefCell::new(None),
-        };
+        let budget = PolicyLedger::new(meter);
         budget.work(1)?;
         let mut output = Vec::new();
         budget.copy(&mut output, version)?;
@@ -459,10 +474,7 @@ impl StepPolicy {
             Kind::Bounded { upper, .. } if upper <= BOUNDED_COMPACT_UPPER => BOUNDED_MONITOR_V1,
             Kind::Bounded { .. } => return Err(PolicyStateError::Invalid),
         };
-        let budget = Budget {
-            meter: RefCell::new(meter),
-            stopped: RefCell::new(None),
-        };
+        let budget = PolicyLedger::new(meter);
         let expected_len = version
             .len()
             .checked_add(8)
@@ -563,11 +575,7 @@ impl StepPolicy {
         if before.is_some_and(|state| !self.owns(state)) {
             return Err(PolicyStateError::Invalid);
         }
-        Budget {
-            meter: RefCell::new(meter),
-            stopped: RefCell::new(None),
-        }
-        .pay(Charge::new(ChargePoint::TemporalVisit))?;
+        PolicyLedger::new(meter).pay(Charge::new(ChargePoint::TemporalVisit))?;
         Ok(match (self.kind, before) {
             (Kind::Safety, None) => PolicyState::Safety(SafetyState::read(None, holds)),
             (Kind::Safety, Some(PolicyState::Safety(before))) => {
@@ -617,11 +625,7 @@ impl StepPolicy {
         if !self.owns(value) {
             return Err(PolicyStateError::Invalid);
         }
-        Budget {
-            meter: RefCell::new(meter),
-            stopped: RefCell::new(None),
-        }
-        .pay(Charge::new(ChargePoint::TemporalVisit))?;
+        PolicyLedger::new(meter).pay(Charge::new(ChargePoint::TemporalVisit))?;
         Ok(match value {
             PolicyState::Safety(SafetyState::Carried)
             | PolicyState::Eventually(true)
@@ -649,10 +653,7 @@ impl StepPolicy {
         right: &[Vec<u8>],
         meter: &mut Meter,
     ) -> Result<std::cmp::Ordering, PolicyStateError> {
-        let budget = Budget {
-            meter: RefCell::new(meter),
-            stopped: RefCell::new(None),
-        };
+        let budget = PolicyLedger::new(meter);
         for (left, right) in left.iter().zip(right) {
             budget.work(1)?;
             for (left, right) in left.iter().zip(right) {
@@ -680,10 +681,7 @@ impl StepPolicy {
         monitors: &[Vec<u8>],
         meter: &mut Meter,
     ) -> Result<Vec<Vec<u8>>, PolicyStateError> {
-        let budget = Budget {
-            meter: RefCell::new(meter),
-            stopped: RefCell::new(None),
-        };
+        let budget = PolicyLedger::new(meter);
         let mut output = Vec::new();
         budget.growth(&mut output, monitors.len())?;
         for monitor in monitors {
@@ -706,10 +704,7 @@ impl StepPolicy {
         states: &[PolicyState],
         meter: &mut Meter,
     ) -> Result<Vec<u8>, PolicyStateError> {
-        let budget = Budget {
-            meter: RefCell::new(meter),
-            stopped: RefCell::new(None),
-        };
+        let budget = PolicyLedger::new(meter);
         budget.work(1)?;
         if contexts.len() != states.len() {
             return Err(PolicyStateError::Invalid);
@@ -751,10 +746,7 @@ impl StepPolicy {
         bytes: &[u8],
         meter: &mut Meter,
     ) -> Result<Vec<PolicyState>, PolicyStateError> {
-        let budget = Budget {
-            meter: RefCell::new(meter),
-            stopped: RefCell::new(None),
-        };
+        let budget = PolicyLedger::new(meter);
         let mut input = bytes;
         if take_count(&mut input, &budget)? != contexts.len() {
             return Err(PolicyStateError::Invalid);
@@ -770,7 +762,7 @@ impl StepPolicy {
                 IdentityLimits::default().input_bytes,
                 &mut Provision(&budget),
             );
-            if let Some(error) = budget.stopped.borrow_mut().take() {
+            if let Some(error) = budget.take_stopped() {
                 return Err(error);
             }
             let document = document.map_err(|error| match error {
@@ -810,7 +802,7 @@ impl StepPolicy {
     fn read_state(
         &self,
         body: NodeRef<'_>,
-        budget: &Budget<'_>,
+        budget: &Budget<'_, PolicyStateError>,
     ) -> Result<PolicyState, PolicyStateError> {
         budget.work(1)?;
         let Node::Array(mut items) = body.node() else {
@@ -879,7 +871,10 @@ fn unbounded_eventually_atom(clause: &CheckedTemporalClause) -> Option<FormulaNo
     )
     .then_some(*operand)
 }
-fn take_count(input: &mut &[u8], budget: &Budget<'_>) -> Result<usize, PolicyStateError> {
+fn take_count(
+    input: &mut &[u8],
+    budget: &Budget<'_, PolicyStateError>,
+) -> Result<usize, PolicyStateError> {
     budget.work(input.len().min(8))?;
     let (head, rest) = input.split_at_checked(8).ok_or(PolicyStateError::Invalid)?;
     let bytes: [u8; 8] = head.try_into().map_err(|_| PolicyStateError::Invalid)?;
