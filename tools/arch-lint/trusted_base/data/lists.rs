@@ -752,4 +752,6 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::refinement::step::RefinementPosition::candidate_clock_block", "C-3"),
     ("fsl_replay::refinement::history::HistoryValues::key", "C-1"),
     ("fsl_replay::refinement::subject::AbstractInitial::from", "C-2"),
+    ("fsl_replay::model_check::state_graph::GraphEvidenceEnvelope::with_zone_certificate", "C-2"),
+    ("fsl_replay::reference_codec::ReferenceScope::retain_zone_certificate", "C-1"),
 ];
