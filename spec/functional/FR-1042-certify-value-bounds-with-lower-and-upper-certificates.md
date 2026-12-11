@@ -127,8 +127,10 @@ accepts both, so the reported interval is certified at both ends.
   an ordinary reduced `Rational` whose denominator is a power of two; no
   precision member is written, since `ValueBounds.method` records it.
 - `values` of an `upper` document SHALL cover exactly the base's stopped
-  graph. A `lower` document SHALL name the initial key and any subset of
-  the stopped graph; an unnamed successor counts as the base's least value
+  graph. A `lower` document SHALL name the first initial product key, in the
+  checker's initial-state order, and any subset of the stopped graph; one that
+  does not name that key is `Malformed` at `values`. An unnamed successor, and
+  any other initial key it does not name, counts as the base's least value
   (FSpec FR-412): 0 for a probability or reward base, `−level` for a
   measure base whose payoff is `shifted`, so an unnamed state never raises
   the bound. A `lower` document may cover only the part of the product explored
@@ -248,8 +250,8 @@ that leads back to a positive state is ranked through its exit.
   states: the least of the document's values at those keys under `AtLeast`
   and the greatest under `AtMost`, for the claim-side document and for its
   counterpart, whatever order the initial states are given in. An initial
-  key a partial-product `lower` does not name counts as the base's least
-  value. The checker SHALL keep each initial key's value with its acceptance,
+  key other than the first that a partial-product `lower` does not name
+  counts as the base's least value ("Document"). The checker SHALL keep each initial key's value with its acceptance,
   and EN-5 SHALL write one `ValueBounds` entry per initial state and binding
   with that pair's two values.
 - The document on the claim's side SHALL meet the threshold inclusively at

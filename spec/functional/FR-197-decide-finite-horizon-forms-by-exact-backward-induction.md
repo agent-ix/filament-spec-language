@@ -42,7 +42,7 @@ bound fails.
 pub enum FhResult {
     Exact { values: Vec<Rational>, policy: Option<Vec<ActionChoice>> },
     Bounds { lower: Vec<Dyadic>, upper: Vec<Dyadic>, precision_bits: u32, policy: Option<Vec<ActionChoice>> },
-    PrecisionBudget { lower: Dyadic, upper: Dyadic },
+    PrecisionBudget { lower: Vec<Dyadic>, upper: Vec<Dyadic> },   // per product state
 }
 pub struct Dyadic { pub mantissa: BigInt, pub exponent: u32 }   // mantissa · 2^-exponent
 ```
@@ -75,7 +75,11 @@ pub struct Dyadic { pub mantissa: BigInt, pub exponent: u32 }   // mantissa · 2
   each upper end up by integer floor and ceiling division. When the interval
   at an initial state still contains the threshold, it SHALL double the
   precision and rerun, up to `max_precision_bits`; an interval that still
-  contains it there SHALL return `PrecisionBudget` with that interval.
+  contains it there SHALL return `PrecisionBudget` with that interval. Over
+  several initial states `PrecisionBudget` SHALL keep the ends of every state,
+  and the claim's `Incomplete(PrecisionBudget{lower, upper})` SHALL report the
+  least lower and least upper end over the initial states for `>=` and the
+  greatest of each for `<=`, as FR-203 aggregates initial states.
 - A value equal to the threshold SHALL meet a non-strict bound; only the
   exact pass decides it.
 - A value equal to the threshold SHALL fail the strict bound of the `>=`
