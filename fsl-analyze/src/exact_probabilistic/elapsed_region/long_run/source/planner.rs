@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Whole current native race inventory and full-proposal completion.
 
+use filament_checked::model::probabilistic::ProbScheduler;
 use filament_exact::Rational;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::ScheduledIdentity;
@@ -8,7 +9,6 @@ use fsl_replay::{
     GeneralLongRunControl, ProbabilityDocumentError, ProbabilityKeyAdmission,
     ProbabilityProductKey, Schedule,
 };
-use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::implements;
 
 use super::super::Geometry;
@@ -396,8 +396,7 @@ where
                 });
             }
             if let Some(original) = law_cell::strict(
-                &ready_geometry,
-                fire_geometry,
+                (&ready_geometry, fire_geometry),
                 windows.iter().map(|window| &window.schedule),
                 &proposals,
                 given,
@@ -711,8 +710,7 @@ mod work_tests {
         .unwrap();
         let keys = key::NativeKeys::new(
             &timed,
-            &grid.caps,
-            grid.scale,
+            (&grid.caps, grid.scale),
             Some(&reference),
             None,
             IdentityLimits::default(),

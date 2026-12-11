@@ -3,11 +3,11 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
+use filament_checked::model::probabilistic::Bound;
 use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use fsl_foundation::budget::Budget;
 use fsl_replay::ExactProbLimits;
-use filament_checked::model::probabilistic::Bound;
 use ix_trace_rs::implements;
 
 use super::rows::Evaluation;
@@ -16,7 +16,8 @@ use super::unbounded::{
     decide_reachability_with_budget, decide_until, decide_until_with_budget,
     default_refinement_meter, maximal_end_components, maximal_end_components_from_with_work,
     optimize_mec_fraction_with_budget, policy_iteration, Choice, ComponentValue, ExtRational,
-    FractionObjective, GainBias, Graph, LongRunResult, UnboundedError, UnboundedObjective,
+    FractionObjective, GainBias, Graph, LongRunResult, SolveControl, UnboundedError,
+    UnboundedObjective,
 };
 use super::{
     decide_bounded_event, FhError, FhResult, ProbProduct, ProbStateId, ProductAction, ProductKind,
@@ -499,7 +500,13 @@ pub(crate) fn decide_fair_reachability_with_meter(
     meter: &mut filament_exact::Meter,
 ) -> Result<FairUnboundedResult, FairProductError> {
     decide_fair_reachability_internal(
-        product, from, target, objective, limits, cancel, meter, None,
+        product,
+        from,
+        target,
+        objective,
+        SolveControl { limits, cancel },
+        meter,
+        None,
     )
 }
 
@@ -508,18 +515,17 @@ pub(crate) fn decide_fair_reachability_with_budget(
     from: Option<&[bool]>,
     target: &[bool],
     objective: UnboundedObjective,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
+    control: SolveControl<'_>,
     meter: &mut filament_exact::Meter,
     budget: &Budget,
 ) -> Result<FairUnboundedResult, FairProductError> {
+    let SolveControl { limits, cancel } = control;
     decide_fair_reachability_internal(
         product,
         from,
         target,
         objective,
-        limits,
-        cancel,
+        control,
         meter,
         Some(budget),
     )
@@ -530,11 +536,11 @@ fn decide_fair_reachability_internal(
     from: Option<&[bool]>,
     target: &[bool],
     objective: UnboundedObjective,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
+    control: SolveControl<'_>,
     meter: &mut filament_exact::Meter,
     shared_budget: Option<&Budget>,
 ) -> Result<FairUnboundedResult, FairProductError> {
+    let SolveControl { limits, cancel } = control;
     if target.len() != product.states.len()
         || from.is_some_and(|labels| labels.len() != product.states.len())
     {
@@ -552,8 +558,7 @@ fn decide_fair_reachability_internal(
         from.as_deref(),
         &target,
         objective,
-        limits,
-        cancel,
+        control,
         meter,
         shared_budget,
     )?;
@@ -632,11 +637,11 @@ fn fair_reachability(
     from: Option<&[bool]>,
     target: &[bool],
     objective: UnboundedObjective,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
+    control: SolveControl<'_>,
     meter: &mut filament_exact::Meter,
     shared_budget: Option<&Budget>,
 ) -> Result<FairUnboundedResult, FairProductError> {
+    let SolveControl { limits, cancel } = control;
     if product.kind != ProductKind::Mdp
         || target.len() != product.states.len()
         || from.is_some_and(|labels| labels.len() != product.states.len())
@@ -779,8 +784,7 @@ pub(crate) fn decide_fair_long_run_mdp_with_meter(
         predicate,
         weight,
         bound,
-        limits,
-        cancel,
+        SolveControl { limits, cancel },
         refinement_meter,
         None,
     )
@@ -791,18 +795,17 @@ pub(crate) fn decide_fair_long_run_mdp_with_budget_and_meter(
     predicate: &[bool],
     weight: Option<&str>,
     bound: &Bound,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
+    control: SolveControl<'_>,
     refinement_meter: &mut filament_exact::Meter,
     budget: &Budget,
 ) -> Result<FairLongRunResult, FairProductError> {
+    let SolveControl { limits, cancel } = control;
     decide_fair_long_run_mdp_internal(
         product,
         predicate,
         weight,
         bound,
-        limits,
-        cancel,
+        control,
         refinement_meter,
         Some(budget),
     )
@@ -813,11 +816,11 @@ fn decide_fair_long_run_mdp_internal(
     predicate: &[bool],
     weight: Option<&str>,
     bound: &Bound,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
+    control: SolveControl<'_>,
     refinement_meter: &mut filament_exact::Meter,
     shared_budget: Option<&Budget>,
 ) -> Result<FairLongRunResult, FairProductError> {
+    let SolveControl { limits, cancel } = control;
     if product.kind != ProductKind::Mdp || predicate.len() != product.states.len() {
         return Err(FairProductError::InvalidForm);
     }
@@ -848,8 +851,7 @@ fn decide_fair_long_run_mdp_internal(
             &states,
             predicate,
             FractionObjective::reward(weight, objective),
-            limits,
-            cancel,
+            control,
             refinement_meter,
             shared_budget,
         )?;
@@ -902,8 +904,7 @@ fn decide_fair_long_run_mdp_internal(
             component,
             predicate,
             FractionObjective::reward(weight, objective),
-            limits,
-            cancel,
+            control,
             refinement_meter,
             shared_budget,
         )?;

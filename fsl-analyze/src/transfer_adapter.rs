@@ -851,10 +851,14 @@ pub fn execute_transfer(
         package,
         packages,
         documents,
-        abstract_subject,
-        concrete_subject,
-        &selected.source.facts().abstract_model_selection().identity,
-        &selected.source.facts().concrete_model_selection().identity,
+        (
+            abstract_subject,
+            &selected.source.facts().abstract_model_selection().identity,
+        ),
+        (
+            concrete_subject,
+            &selected.source.facts().concrete_model_selection().identity,
+        ),
         limits,
     )?;
 
@@ -958,15 +962,13 @@ pub fn execute_transfer(
         Some(supplied) => supplied.value,
         None => {
             let analyzed = analyze_transfer_items(
-                checked,
-                package,
+                (checked, package),
                 concrete_binding,
                 vec![clone_transfer_claim(&refinement_premise.resolved)?],
                 engines,
                 limits,
                 certification,
-                negotiate,
-                cancel,
+                (negotiate, cancel),
             )
             .map_err(TransferExecutionFailure::AnalyzeDocument)?
             .ok_or(TransferExecutionFailure::Fault)?;
@@ -992,15 +994,13 @@ pub fn execute_transfer(
             })
             .collect::<Result<Vec<_>, _>>()?;
         analyze_transfer_items(
-            checked,
-            package,
+            (checked, package),
             abstract_binding,
             items,
             engines,
             limits,
             certification,
-            negotiate,
-            cancel,
+            (negotiate, cancel),
         )
         .map_err(TransferExecutionFailure::AnalyzeDocument)?
         .ok_or(TransferExecutionFailure::Fault)?
@@ -1053,16 +1053,24 @@ pub fn execute_transfer(
             .iter()
             .find(|needed| !fairness_implies(selected.source, needed))
             .cloned();
-        let result = settle_clause(
-            package_name,
-            &refinement_node,
-            node,
+        let facts = TransferFacts {
+            package: package_name.to_owned(),
+            refinement: refinement_node.clone(),
+            clause: node.identity().clone(),
+            subject: concrete_subject_wire.clone(),
+            refinement_identity: refinement_premise.identity.clone(),
+            abstract_claim_identity: premise.identity,
+            step_for_step: step_for_step.clone(),
             fragment_operator,
-            unimplied,
-            concrete_subject_wire.clone(),
-            refinement_premise.identity.clone(),
-            premise.identity,
-            step_for_step.clone(),
+            fairness_implied: unimplied.is_none(),
+            unimplied_constraint: unimplied,
+            liveness: matches!(
+                node.clause().property_form(),
+                Some(filament_semantic_value::fairness::PropertyForm::Liveness)
+            ),
+        };
+        let result = settle_clause(
+            facts,
             stutter_closure,
             settled_refinement,
             claim,
@@ -1122,10 +1130,8 @@ fn admit_transfer_snapshots(
     package: &fsl_package::CheckedPackage,
     packages: &ModelPackageInput,
     documents: &DocumentProvision,
-    abstract_subject: &SubjectSelection,
-    concrete_subject: &SubjectSelection,
-    abstract_model_identity: &str,
-    concrete_model_identity: &str,
+    (abstract_subject, abstract_model_identity): (&SubjectSelection, &str),
+    (concrete_subject, concrete_model_identity): (&SubjectSelection, &str),
     limits: AnalyzeLimits,
 ) -> Result<(), TransferExecutionFailure> {
     for (side, subject, model) in [
@@ -1192,15 +1198,19 @@ fn admit_transfer_snapshots(
 /// Settle the native analyze items used as premises for one refinement transfer.
 #[implements("FR-531-AC-69")]
 pub(crate) fn analyze_transfer_items(
-    checked: &fsl_replay::spine::CheckedUnit,
-    package: &fsl_package::CheckedPackage,
+    (checked, package): (
+        &fsl_replay::spine::CheckedUnit,
+        &fsl_package::CheckedPackage,
+    ),
     binding: SubjectBinding<'_>,
     items: Vec<ResolvedItem>,
     engines: &Engines,
     limits: AnalyzeLimits,
     certification: CertificationPolicy,
-    negotiate: &dyn crate::analyze::document::Negotiate,
-    cancel: &filament_exact::Cancel,
+    (negotiate, cancel): (
+        &dyn crate::analyze::document::Negotiate,
+        &filament_exact::Cancel,
+    ),
 ) -> Result<Option<Vec<Value>>, AnalyzeDocumentError> {
     let mut provision = SourceProvision::default();
     for source in std::iter::once(checked.source()).chain(checked.libraries()) {
@@ -1228,37 +1238,13 @@ pub(crate) fn analyze_transfer_items(
 /// Build and settle one transfer from checked declarations and admitted premises.
 #[implements("FR-1030-AC-1", "FR-1030-AC-2")]
 pub(crate) fn settle_clause(
-    package: &str,
-    refinement_node: &filament_exact::NodeKey,
-    clause: &CheckedTemporalClauseNode,
-    fragment_operator: Option<String>,
-    unimplied: Option<FairnessConstraint>,
-    subject: Value,
-    refinement_identity: Value,
-    claim_identity: Value,
-    step_for_step: StepForStep,
+    facts: TransferFacts,
     stutter_closure: bool,
     refinement_value: TransferPremiseValue,
     claim_value: TransferPremiseValue,
     budget: fsl_replay::planner::Budget,
     certification: CertificationPolicy,
 ) -> Result<fsl_replay::planner::SettledTransfer, fsl_replay::planner::KeyWireError> {
-    let facts = TransferFacts {
-        package: package.to_owned(),
-        refinement: refinement_node.clone(),
-        clause: clause.identity().clone(),
-        subject,
-        refinement_identity,
-        abstract_claim_identity: claim_identity,
-        step_for_step,
-        fragment_operator,
-        fairness_implied: unimplied.is_none(),
-        unimplied_constraint: unimplied,
-        liveness: matches!(
-            clause.clause().property_form(),
-            Some(filament_semantic_value::fairness::PropertyForm::Liveness)
-        ),
-    };
     let settlement = TransferSettlement::from_settled_facts(
         &facts,
         stutter_closure,

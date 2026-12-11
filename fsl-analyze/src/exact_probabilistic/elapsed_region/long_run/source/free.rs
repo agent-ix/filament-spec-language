@@ -376,7 +376,10 @@ mod retention_tests {
         let work = WorkScope::new(crate::timed_world::METER);
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), if waiting { "Lower" } else { "Q" });
+        let claim = crate::test_claims::claim_ref(
+            world.package.graph(),
+            if waiting { "Lower" } else { "Q" },
+        );
         let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
             panic!("native delay fraction");
         };
@@ -409,8 +412,7 @@ mod retention_tests {
         let activation = waiting.then_some(&reference);
         let keys = key::NativeKeys::new(
             &timed,
-            &grid.caps,
-            grid.scale,
+            (&grid.caps, grid.scale),
             Some(&reference),
             activation,
             IdentityLimits::default(),

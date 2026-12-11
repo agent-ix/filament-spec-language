@@ -623,8 +623,7 @@ fn every_scheduler(
             predicate,
             weight,
             objective,
-            limits,
-            cancel,
+            crate::exact_probabilistic::SolveControl { limits, cancel },
             &mut candidate.meter,
             &policy_budget,
         ) {
@@ -643,8 +642,7 @@ fn every_scheduler(
             predicate,
             None,
             bound,
-            limits,
-            cancel,
+            crate::exact_probabilistic::SolveControl { limits, cancel },
             &mut refinement_meter,
             &policy_budget,
         ) {

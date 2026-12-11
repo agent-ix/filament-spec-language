@@ -51,14 +51,14 @@ use fsl_replay::{
     DEFAULT_WITNESS_SEED,
 };
 use fsl_route::reductions::Reductions;
+use fsl_semantics::check::PredicateRole;
 use fsl_semantics::model::footprint::SymbolicLocation;
-use fsl_semantics::check::{PredicateRole};
 use fsl_semantics::model::observation::AdmissionFailure;
 
 use super::check::BOUND_POSITIONS;
+use crate::engine_kernel::subject::published_item_budget;
 use crate::model_check::refusal::fault;
 use crate::model_check::refusal::ModelCheckRefusal;
-use crate::engine_kernel::subject::published_item_budget;
 use fsl_foundation::budget::{Budget, OutputAdmission};
 
 #[implements("FR-621-AC-37")]
@@ -700,11 +700,12 @@ fn check_state_graph_with_accounting(
         for (limit, value) in request.limits.used() {
             record.set_limit(limit.as_str(), value)?;
         }
-        if request
-            .items
-            .iter()
-            .any(|item| matches!(item.claim.form().view(), StateGraphFormView::Possible { .. }))
-        {
+        if request.items.iter().any(|item| {
+            matches!(
+                item.claim.form().view(),
+                StateGraphFormView::Possible { .. }
+            )
+        }) {
             record.set_sampling(seed, Some(request.limits.witness_samples))?;
             record.set_limit(
                 ModelCheckLimit::MaxWalkSteps.as_str(),
@@ -794,7 +795,12 @@ fn check_state_graph_with_accounting(
     let possible: Vec<&InstanceView<'_>> = views
         .iter()
         .zip(&request.items)
-        .filter(|(_, item)| matches!(item.claim.form().view(), StateGraphFormView::Possible { .. }))
+        .filter(|(_, item)| {
+            matches!(
+                item.claim.form().view(),
+                StateGraphFormView::Possible { .. }
+            )
+        })
         .flat_map(|(item, _)| item.iter())
         .collect();
     let check_closure = !declared_symmetry.is_trivial();
@@ -821,8 +827,7 @@ fn check_state_graph_with_accounting(
                 request.deadlock_freedom,
                 halt,
                 seed,
-                false,
-                None,
+                (false, None),
                 output_owner,
             );
         }
@@ -864,8 +869,7 @@ fn check_state_graph_with_accounting(
             request.deadlock_freedom,
             halt,
             seed,
-            phase_zero_started,
-            Some(&sampled),
+            (phase_zero_started, Some(&sampled)),
             output_owner,
         );
     }
@@ -1369,8 +1373,7 @@ fn stopped_before_exploring(
     deadlock_freedom: bool,
     halt: Halt,
     seed: u64,
-    phase_zero_started: bool,
-    sampled: Option<&sample::Sampled>,
+    (phase_zero_started, sampled): (bool, Option<&sample::Sampled>),
     output_owner: &mut OutputAdmission,
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
     let end = halt.into_end(output_owner)?;

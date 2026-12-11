@@ -115,8 +115,10 @@ pub(super) fn refinement_item<'a>(
                     abstract_initial,
                     &form,
                     &limits,
-                    output_owner,
-                    cancel,
+                    super::ItemControl {
+                        cancel,
+                        output_owner,
+                    },
                 )
             },
         )
@@ -142,9 +144,12 @@ fn run(
     abstract_initial: AbstractInitial,
     form: &TemporalItem,
     limits: &AnalyzeLimits,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    cancel: &Cancel,
+    control: super::ItemControl<'_>,
 ) -> Result<EngineReport, super::AnalyzeRefusal> {
+    let super::ItemControl {
+        cancel,
+        output_owner,
+    } = control;
     let RefinementTarget {
         refinement,
         package,
@@ -511,8 +516,10 @@ impl<'a> PackageRefinementSubject<'a> {
                     AbstractInitial::from(self.form.abstract_initial.clone()),
                     &self.form,
                     &self.limits,
-                    output_owner,
-                    cancel,
+                    super::ItemControl {
+                        cancel,
+                        output_owner,
+                    },
                 )
             },
         )
