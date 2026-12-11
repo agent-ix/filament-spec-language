@@ -39,7 +39,7 @@ use super::{
 use crate::bounds::ReplayLimits;
 use crate::limits::CallerLimits;
 use crate::outcome::OutcomeDocument;
-use crate::request::StageLimits;
+use crate::limits::spine_limits::StageLimits;
 use crate::spine::RunRefusal;
 use crate::spine::{
     default_accounting, CompileRefusal, DependencyInput, SpineLimits, SpineStage, SuppliedLibrary,

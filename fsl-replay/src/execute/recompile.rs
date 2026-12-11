@@ -8,7 +8,7 @@ use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::identity::DefinitionSourceRef;
 use crate::limits::spine_limits::LimitAboveReader;
 use crate::limits::CallerLimits;
-use crate::request::StageLimits;
+use crate::limits::spine_limits::StageLimits;
 use crate::request::{ReplayPackage, ReplayRequest, ReplayRequestRefusal};
 use crate::spine::{
     self, CompileRefusal, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary,

@@ -1322,7 +1322,7 @@ fn admitted_composite_keys_are_the_keys_replay_converts_against() {
         },
         &Default::default(),
         &crate::spine::DependencyInput::default(),
-        crate::request::StageLimits::default(),
+        crate::limits::spine_limits::StageLimits::default(),
         ReplayLimits::default(),
     ))
     .expect("the unit compiles");
@@ -1377,7 +1377,7 @@ fn admitted_union_node_is_what_replay_converts_a_union_witness_against() {
         },
         &Default::default(),
         &crate::spine::DependencyInput::default(),
-        crate::request::StageLimits::default(),
+        crate::limits::spine_limits::StageLimits::default(),
         ReplayLimits::default(),
     ))
     .expect("the unit compiles");
@@ -1425,7 +1425,7 @@ fn admitted_unit_ids_are_the_units_replay_converts_against() {
         },
         &Default::default(),
         &crate::spine::DependencyInput::default(),
-        crate::request::StageLimits::default(),
+        crate::limits::spine_limits::StageLimits::default(),
         ReplayLimits::default(),
     ))
     .expect("the unit compiles");

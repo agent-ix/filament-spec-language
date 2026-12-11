@@ -1051,7 +1051,7 @@ fn a_duplicate_import_qualifier_is_ambiguous_and_an_unaliased_import_binds_no_na
 #[trace("TC-3199", "TC-3203", "FR-865-AC-18", "FR-865-AC-24", "FR-286-AC-40")]
 #[test]
 fn wrapped_call_site_refusals_keep_their_cause_selection_and_hint() {
-    use crate::request::call_site::CallSiteRefusal;
+    use crate::spine::call_site::CallSiteRefusal;
     use crate::outcome::OutcomeDiagnostic;
     use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::extension::ExtensionRefusal;

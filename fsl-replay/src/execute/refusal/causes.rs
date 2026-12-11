@@ -12,7 +12,7 @@ use fsl_package_base::ObligationIdentity;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::AdmissionFailure;
 
-use crate::request::call_site::value_identity::IdentityEncodeError;
+use crate::spine::call_site::value_identity::IdentityEncodeError;
 use crate::scalar::operator::ScalarOperator;
 
 /// Why a `frame_operation` object is not the operation's declaring object
