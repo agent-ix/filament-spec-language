@@ -18,10 +18,10 @@ pub fn abstract_class_decisions(
     path: &[fsl_eval::simulation::protocol::ProtocolTransition],
 ) -> (bool, bool, bool, bool) {
     (
-        class.covers(transition),
-        class.is_enabled_in(enabled),
-        class.is_taken_by(taken),
-        class.is_taken_along(path),
+        crate::refinement::abstract_class_covers(class, transition),
+        crate::refinement::abstract_class_is_enabled_in(class, enabled),
+        crate::refinement::abstract_class_is_taken_by(class, taken),
+        crate::refinement::abstract_class_is_taken_along(class, path),
     )
 }
 
