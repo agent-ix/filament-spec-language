@@ -105,7 +105,13 @@ fsl-eval, fsl-package, fsl-analyze, fsl-replay, driver, codegen
 Each lower crate keeps the external dependencies it uses today and no more.
 `filament-checked` with `construct` stays on the check crate only (FB-14);
 the value crate reads the admitted division term used by `divide` without
-enabling construction. The model crate likewise depends on
+enabling construction. `observations_of` and its check-only callers, plus the
+checked `PopulationDomain` constructors and the two check-side population
+queries, stay in the existing `fsl-semantics` check module until the rank-3
+check crate is extracted. The population queries temporarily take a model and
+an `EffectiveId`, because the selected domain depends on that evaluation-time
+argument; follow-up work adds a read-side API in `filament-checked` and removes
+the two check queries. The model crate likewise depends on
 `filament-checked` without `construct`, as FR-400 allows for layer-3 `model`.
 This record names no temporal-logic owner: none of the four member crates
 takes `tl-syntax`, `tl-mltl` or `filament-mltl`, so TL lowering does not

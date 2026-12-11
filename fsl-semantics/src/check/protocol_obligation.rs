@@ -51,7 +51,7 @@ use super::check::{
 };
 use super::facts::Definedness;
 use super::lowering::{protocol_location, ProtocolSite};
-use crate::model::footprint::observations_of;
+use crate::check::observations_of;
 use super::protocol_clause::ProtocolDraft;
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use super::state_clause::{population_of, ClauseDeclarations};
