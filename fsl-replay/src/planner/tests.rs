@@ -2136,7 +2136,7 @@ fn a_not_stochastic_cause_names_exactly_one_of_identity_and_idle_tail() {
 #[test]
 fn planner_recording_entry_uses_shared_contract_and_preserves_other_kinds() {
     use crate::planner::{read_result_entry, EntryCause, EntryOrigin};
-    use crate::test_support::recording::entry;
+    use crate::test_support::recording_result_entry as entry;
     let mut value = entry();
     value["request_index"] = json!(0);
     value["backend"] = json!("fsl-analyze");

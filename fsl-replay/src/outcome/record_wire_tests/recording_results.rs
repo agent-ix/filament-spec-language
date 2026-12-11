@@ -4,7 +4,7 @@
 
 use crate::outcome::{read_recording_result_entry, OutcomeReadError, RecordingResultCause};
 use crate::read_outcome_document;
-use crate::test_support::recording::{entry, refusal};
+use crate::test_support::{recording_result_entry as entry, recording_result_refusal as refusal};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
