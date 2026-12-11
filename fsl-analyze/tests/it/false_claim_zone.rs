@@ -225,11 +225,11 @@ fn r31_a_task_product_closure_over_a_reachable_deadline_miss_is_rejected_bad_sta
 #[test]
 fn r30_a_free_delay_certificate_forged_for_a_guard_that_fails_at_delay_zero_is_rejected() {
     use crate::timed_refinement::{
-        certificate_request, free_delay_world_source_owned, obligation, safety_request,
+        certificate_request, free_delay_world, obligation, safety_request,
     };
     use fsl_analyze::zone_check::{check_free_delay_refinement, TimedSafetyOutcome};
     use fsl_replay::check_free_delay_zone_certificate;
-    let holding = free_delay_world_source_owned("self.y >= 0 ms");
+    let holding = free_delay_world("self.y >= 0 ms");
     let certificate = match check_free_delay_refinement(safety_request(&holding), &Cancel::new())
         .expect("the free-delay refinement is admitted")
         .safety
@@ -237,7 +237,7 @@ fn r30_a_free_delay_certificate_forged_for_a_guard_that_fails_at_delay_zero_is_r
         TimedSafetyOutcome::Holds { certificate, .. } => *certificate,
         other => panic!("the guard always holds: {other:?}"),
     };
-    let false_world = free_delay_world_source_owned("self.y > 0 ms");
+    let false_world = free_delay_world("self.y > 0 ms");
     let violated = check_free_delay_refinement(safety_request(&false_world), &Cancel::new())
         .expect("the free-delay refinement is admitted")
         .safety;

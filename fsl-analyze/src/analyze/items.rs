@@ -1036,7 +1036,7 @@ pub(super) fn zone_certificate_with_provision<'a>(
     if let SubjectPackage::Source { package, .. } = request.subject.package {
         request.package_provision = crate::provider::package_provision_for_analysis(
             package,
-            &super::clause_item::model_selections(package),
+            &[],
             cancel,
             request.subject.limits.emit,
         )
