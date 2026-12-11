@@ -113,25 +113,6 @@ impl TargetParameter {
     }
 }
 
-impl ReproducedViolation {
-    /// The violating assignment, in the target's parameter order.
-    pub fn assignment(&self) -> &[Value] {
-        &self.assignment
-    }
-
-    /// The violation the replay reproduced.
-    pub fn violation(&self) -> &Violation {
-        &self.violation
-    }
-
-    /// The assignment encoded with package-authenticated declarations, when replayed from bytes.
-    pub fn package_wire(
-        &self,
-    ) -> Option<&Result<serde_json::Value, crate::CounterexampleWireError>> {
-        self.package_wire.as_ref()
-    }
-}
-
 /// The package a target evaluates over.
 #[derive(Clone, Copy)]
 enum Evaluator<'p> {
