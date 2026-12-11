@@ -287,6 +287,12 @@ pub mod internal {
         pub mod package_admission {
             pub use crate::package_admission::{cause_spelling, CauseSpellingSerializer};
         }
+        #[cfg(feature = "test-support")]
+        pub mod reader_fixtures {
+            pub use crate::read::test_support::{
+                admitted_fixture_graph, fspec_directory, read_fixture_graph,
+            };
+        }
     }
     pub use crate::plan_candidate::{locate_plan_candidate_refusal, plan_candidate_refusal};
     #[doc(hidden)]

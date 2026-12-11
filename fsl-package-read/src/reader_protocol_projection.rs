@@ -15,7 +15,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-mod preparation;
+#[doc(hidden)]
+pub mod preparation;
 pub use preparation::admit_exact_type_copy;
 pub(crate) use preparation::caller::{
     preparation_finish, AdmissionStopped, PreparationCaller, ReaderProvision,
@@ -28,7 +29,7 @@ use filament_checked::node::{
     Arithmetic, CaseArm, CheckedLiteral, Connective, ConnectiveOrigin, IntegerDivisionOperator,
     NodeKind, OrderedKind, RecordField, RecordSlot, Visit,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use filament_contract_model::CheckedBodyLocationOrigin;
 use filament_contract_model::{
     BoundedDomainForm, CheckedNodeId, CheckedNodeKind, CheckedNodeTag, CheckedPackageV2,
@@ -58,7 +59,8 @@ pub use storage::ReaderStorageSink;
 /// table its calls reach, and the frame its locals and case binders use.
 /// Wire terms and producer rows stay inside fsl-package.
 pub struct ReaderProtocolProjection {
-    nodes: Vec<ReaderProjectedNode>,
+    #[doc(hidden)]
+    pub nodes: Vec<ReaderProjectedNode>,
     runtime_positions: Vec<Option<usize>>,
     functions: Vec<ReaderFunction>,
     root: usize,
@@ -674,7 +676,8 @@ impl ReaderProtocolProjection {
     /// than invent one (FR-390).
     #[implements("FR-531-AC-38", "FR-531-AC-39", "FR-940-AC-30")]
     #[implements("FR-226-AC-13")]
-    fn locate_function_bodies(&mut self, admitted: &CheckedPackageV2) -> Result<(), InternalFault> {
+    #[doc(hidden)]
+    pub fn locate_function_bodies(&mut self, admitted: &CheckedPackageV2) -> Result<(), InternalFault> {
         match preparation::body::locate(self, admitted, None) {
             Ok(()) => Ok(()),
             Err(BuildError::Fault(original)) => Err(original),
@@ -701,8 +704,9 @@ impl ReaderProtocolProjection {
     /// Original root-context locations, with caller admission before each
     /// worklist slot, owner-text copy and actual native parent-chain link.
     #[implements("FR-226-AC-13")]
-    #[cfg(test)]
-    fn locate_under_with(
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn locate_under_with(
         &mut self,
         owner: Origin,
         caller: &mut dyn filament_exact::IntegerDecimalBudget,
@@ -1545,7 +1549,8 @@ pub fn admit_equality_decisions(
     admit_equality_decisions_impl(admitted, source, budget)
 }
 
-pub(crate) struct WireIndex<'wire> {
+#[doc(hidden)]
+pub struct WireIndex<'wire> {
     dependencies: Vec<WireIndex<'wire>>,
     populations: Option<&'wire crate::bare::BarePackage<'wire>>,
     equality: std::borrow::Cow<'wire, EqualityDecisions>,
@@ -1742,14 +1747,16 @@ impl<'wire> WireIndex<'wire> {
     /// the equality applications reachable from `root`, whatever the walk
     /// reached first (FR-390-AC-67: `Package` before `Node`).
     #[implements("FR-226-AC-13")]
-    fn equality_refusal(&self, root: &CheckedNodeId) -> Option<EqualityWitnessRefusal> {
+    #[doc(hidden)]
+    pub fn equality_refusal(&self, root: &CheckedNodeId) -> Option<EqualityWitnessRefusal> {
         preparation::equality::refusal_existing(self, root)
     }
 
     /// The same whole-walk equality precedence, funding native reference
     /// traversal, identity comparisons and inspection lists before growth.
     #[implements("FR-226-AC-13")]
-    fn equality_refusal_with(
+    #[doc(hidden)]
+    pub fn equality_refusal_with(
         &self,
         root: &CheckedNodeId,
         caller: &mut dyn filament_exact::IntegerDecimalBudget,
@@ -2058,8 +2065,9 @@ fn function_type_position(
 /// The slot walks of a package read from its bytes alone (FR-533 "Slot
 /// naming on the bytes route"): the projection of FR-390 over the package's
 /// own nodes, the identity witness and the equality rows.
-pub(crate) struct BareWalker<'wire> {
-    index: WireIndex<'wire>,
+#[doc(hidden)]
+pub struct BareWalker<'wire> {
+    pub index: WireIndex<'wire>,
 }
 
 impl<'wire> BareWalker<'wire> {
@@ -2092,7 +2100,7 @@ impl<'wire> BareWalker<'wire> {
         self
     }
 
-    pub(crate) fn new(
+    pub fn new(
         admitted: &'wire CheckedPackageV2,
         identities: &'wire filament_contract_model::SelectedExactIdentities,
         equality: &'wire EqualityDecisions,
@@ -7385,13 +7393,15 @@ impl UnionMembers<'_> {
 /// Reconstruct through the admitted lending cursor. An exhausted cursor or an
 /// unrepresentable coordinate fails the whole function before any projection
 /// node receives a location.
-#[cfg(test)]
-struct CapturedBodyLocation {
-    location: Location,
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub struct CapturedBodyLocation {
+    pub location: Location,
 }
 
-#[cfg(test)]
-fn reconstructed_body_locations(
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn reconstructed_body_locations(
     admitted: &CheckedPackageV2,
     function: &CheckedNodeId,
     work_limit: u64,
@@ -7419,7 +7429,8 @@ fn reconstructed_body_locations(
 /// from the admitted DAG instead: count lending-cursor tasks with memoized
 /// subtree costs, retaining multiplicity at shared references. No full paths
 /// are rebuilt to establish the allowance. Overflow or a cycle is a fault.
-fn body_location_allowance(admitted: &CheckedPackageV2, function: &CheckedNodeId) -> Option<u64> {
+#[doc(hidden)]
+pub fn body_location_allowance(admitted: &CheckedPackageV2, function: &CheckedNodeId) -> Option<u64> {
     let nodes: BTreeMap<_, _> = admitted
         .resolved_graph()
         .nodes
@@ -7510,8 +7521,9 @@ fn body_location_allowance(admitted: &CheckedPackageV2, function: &CheckedNodeId
 }
 
 /// The checker's location of a function-body term, as its row captured it.
-#[cfg(test)]
-fn body_location(
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn body_location(
     admitted: &filament_contract_model::CheckedBodyLocation,
     previous: &Location,
 ) -> Option<Location> {
@@ -7926,18 +7938,20 @@ pub struct RouteTypes {
     pub literal: Option<ValueType>,
 }
 
-struct ReaderProjectedNode {
-    kind: NodeKind<usize, CheckedLiteral>,
+#[doc(hidden)]
+#[allow(missing_docs)]
+pub struct ReaderProjectedNode {
+    pub kind: NodeKind<usize, CheckedLiteral>,
     value_type: ValueType,
     /// Set from the paired row for a slot-walk application; `None` for any
     /// other node, the wire carrying no location of its own for it.
-    location: Option<Location>,
+    pub location: Option<Location>,
     children: Vec<usize>,
     /// The admitted occurrence bound to this particular walk position.
-    occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
+    pub occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
     captured_body: bool,
     /// The explicitly selected region of this exact consuming use.
-    selected_region: Option<fsl_foundation::source::provenance::SourceRegion>,
+    pub selected_region: Option<fsl_foundation::source::provenance::SourceRegion>,
     /// Whether the admitted function-body location walk follows this node.
     body_walk_node: bool,
     /// The shared key already rebuilt by the owning admitted index. A row
@@ -7946,7 +7960,7 @@ struct ReaderProjectedNode {
     /// The original ReaderBuilder dependency ordinal, not a new identity.
     owner: usize,
     /// The application this slot-walk position is a term of (FR-383).
-    term: Option<CheckedNodeId>,
+    pub term: Option<CheckedNodeId>,
     /// A quantity conversion the walk visits directly above this node,
     /// which the enclosing equality's admitted decision applies itself.
     absorbed: Option<CheckedNodeId>,
@@ -8068,8 +8082,16 @@ fn reader_body_walk_node(kind: Option<CheckedNodeKind>) -> bool {
 
 #[cfg(test)]
 mod order_tests {
+
+
     use super::*;
+    use crate::bare::IdentityWitnessRefusal;
+    use filament_exact::PathSegment;
     use ix_trace_rs::trace;
+
+    fn key(name: &str) -> NodeKey {
+        NodeKey::new("pkg", vec![PathSegment::Text(name.to_owned())], 0).expect("a key")
+    }
 
     #[trace("FSpec-FR-322-AC-659")]
     #[test]
@@ -8077,6 +8099,178 @@ mod order_tests {
         let kind = CheckedNodeKind::Value(ValueForm::MapValue);
         assert!(reader_body_walk_node(Some(kind)));
         assert!(!reader_body_walk_node(None));
+    }
+
+
+
+
+
+
+
+    /// Representation admission preserves opaque references and still checks
+    /// every later nested composite in the same projected arena.
+    #[trace("TC-1333", "FR-533-AC-20")]
+    #[test]
+    fn a_reference_does_not_mask_an_unrepresented_composite_in_the_same_projection() {
+        let types = TypeEnvironment::new(Vec::new(), Vec::new()).expect("an empty closed world");
+        let reference = ValueType::Reference(filament_exact::EffectiveId::new(
+            None,
+            filament_exact::OriginalDeclarationKey::new("model", "Node"),
+        ));
+        let nested = |value_type| {
+            ValueType::option(ValueType::map(
+                filament_exact::MapType::new(ValueType::String, value_type, None)
+                    .expect("a leaf key"),
+            ))
+        };
+        let mut projection = ReaderProtocolProjection {
+            runtime_positions: Vec::new(),
+            nodes: vec![ReaderProjectedNode::leaf(
+                NodeKind::Local(0),
+                nested(reference),
+            )],
+            functions: Vec::new(),
+            root: 0,
+            selected_function: None,
+            selected_function_node: None,
+            frame_slots: 2,
+            locals: BTreeMap::new(),
+            prepared_pre_reads: None,
+            prepared_owner: None,
+        };
+        assert!(
+            !projection.has_unrepresented_types(&types),
+            "a reference's native identity does not require an object declaration in the bare value environment"
+        );
+        projection.nodes.push(ReaderProjectedNode::leaf(
+            NodeKind::Local(1),
+            nested(ValueType::Composite(key("missing"))),
+        ));
+        assert!(
+            projection.has_unrepresented_types(&types),
+            "accepting the earlier reference must not hide a later unrepresented composite under wrappers"
+        );
+    }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    fn node(package: &str, node: &str, reason: UnsupportedReason) -> UnsupportedView {
+        UnsupportedView {
+            package: package.to_owned(),
+            locus: ViewLocus::node(key(node)),
+            reason,
+        }
+    }
+
+    fn witness(reason: impl Into<UnsupportedReason>) -> UnsupportedView {
+        UnsupportedView::witness("pkg", reason.into())
+    }
+
+    /// Only a missing type representation can be attributed to a function's
+    /// parameter or result type; an unsupported body operation stays generic.
+    #[trace("TC-1333")]
+    #[test]
+    fn unsupported_root_operation_is_not_a_function_result_type() {
+        let operation = UnsupportedReason::MissingOperationProjection {
+            operation: "future-operation".to_owned(),
+        };
+        assert_eq!(
+            function_type_position(&operation, None, true),
+            None,
+            "a body-root operation refusal must not carry function-result details"
+        );
+        assert_eq!(
+            function_type_position(&UnsupportedReason::MissingTypeRepresentation, None, true),
+            Some(FunctionTypePosition::Result)
+        );
+        assert_eq!(
+            function_type_position(&operation, Some(0), false),
+            None,
+            "an operation refusal must not be attributed to a parameter type"
+        );
+    }
+
+    fn first(views: Vec<UnsupportedView>) -> String {
+        let mut views = views.into_iter();
+        let mut chosen = views.next();
+        for view in views {
+            chosen = first_refusal(chosen, Some(view));
+        }
+        chosen.map(|view| view.reason.name()).unwrap_or_default()
+    }
+
+    /// FR-390-AC-67: view creation reports the first unsupported projection
+    /// by package identity, then locus (`Package` before `Node`), then node
+    /// key, then FR-390's reason order, whatever order they were found in.
+    #[trace("FR-390-AC-67", "TC-1070")]
+    #[test]
+    fn the_first_unsupported_projection_is_by_package_locus_node_and_reason() {
+        let type_at_node = node("pkg", "a", UnsupportedReason::MissingTypeRepresentation);
+        let literal_at_node = node("pkg", "a", UnsupportedReason::MissingLiteralProjection);
+        let foreign = || witness(IdentityWitnessRefusal::Foreign);
+        let missing_identity = || witness(IdentityWitnessRefusal::Missing);
+        let missing_equality = || witness(EqualityWitnessRefusal::Missing);
+        // A Node-locus type refusal and a foreign identity witness: Package first.
+        for views in [
+            vec![type_at_node.clone(), foreign()],
+            vec![foreign(), type_at_node.clone()],
+        ] {
+            assert_eq!(first(views), "foreign-identity-witness");
+        }
+        // A Node-locus literal refusal and a missing equality witness.
+        for views in [
+            vec![literal_at_node.clone(), missing_equality()],
+            vec![missing_equality(), literal_at_node.clone()],
+        ] {
+            assert_eq!(first(views), "missing-equality-witness");
+        }
+        // Both at the Package locus: the reason order breaks the tie.
+        for views in [
+            vec![foreign(), missing_equality()],
+            vec![missing_equality(), foreign()],
+        ] {
+            assert_eq!(first(views), "foreign-identity-witness");
+        }
+        for views in [
+            vec![missing_identity(), missing_equality()],
+            vec![missing_equality(), missing_identity()],
+        ] {
+            assert_eq!(first(views), "missing-identity-witness");
+        }
+        // Ascending package identity precedes locus; ascending node key
+        // precedes reason; reason order decides at one node.
+        let earlier_package = node("aaa", "z", UnsupportedReason::MissingLiteralProjection);
+        assert_eq!(
+            first(vec![
+                witness(IdentityWitnessRefusal::Missing),
+                earlier_package
+            ]),
+            "missing-literal-projection"
+        );
+        assert_eq!(
+            first(vec![
+                node("pkg", "b", UnsupportedReason::MissingTypeRepresentation),
+                literal_at_node.clone(),
+            ]),
+            "missing-literal-projection",
+            "the lower node key wins over an earlier reason"
+        );
+        assert_eq!(
+            first(vec![literal_at_node, type_at_node]),
+            "missing-type-representation"
+        );
     }
 }
 

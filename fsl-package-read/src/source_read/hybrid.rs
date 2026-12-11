@@ -254,6 +254,7 @@ impl<'p> Reader<'p> {
 /// The hybrid route's reading of the type node `id` of `package`, for tests
 /// that hold it against the other route's.
 #[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
 pub fn value_type_of(
     package: &CheckedPackageV2,
     id: &CheckedNodeId,

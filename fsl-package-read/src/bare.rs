@@ -763,6 +763,15 @@ impl<'p> BarePackage<'p> {
         }
     }
 
+    /// Test-support access to the admitted identity witness.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn witness_for_test(
+        &self,
+    ) -> Result<(&BareSupply<'p>, &SelectedExactIdentities), crate::BareSelectionFailure> {
+        self.witness()
+    }
+
     /// The joined identities, when the supply's witness was admitted.
     pub fn identities(&self) -> Option<&SelectedExactIdentities> {
         self.joined.as_ref().and_then(|joined| joined.as_ref().ok())

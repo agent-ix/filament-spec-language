@@ -131,7 +131,8 @@ impl Reservation for LimbReservation<'_> {
 /// None retains the original literal reader's zero-denominator no-projection
 /// policy. Every resource failure remains in the caller's unchanged side slot.
 #[implements("FR-226-AC-17")]
-pub(in crate::reader_protocol_projection) fn construct(
+#[doc(hidden)]
+pub fn construct(
     numerator: &Integer,
     denominator: &Integer,
     meter: &mut Meter,

@@ -18,13 +18,14 @@ use crate::bare_slot::BareProtocolPreparationError;
 /// A private unwinding marker. The original error is moved into PreparationCaller,
 /// never rendered, cloned, or replaced by this marker at the paid boundary.
 #[derive(Clone, Copy)]
-pub(crate) struct AdmissionStopped;
+#[doc(hidden)]
+pub struct AdmissionStopped;
 
 /// The original reader borrows this private operation interface. Its concrete
 /// implementation owns no allowance, retained-data ledger or copy receipt.
 /// Keeping the interface borrowed also lets TypeReader use the same owner
 /// while the enclosing builder retains its work lists.
-pub(crate) trait ReaderProvision {
+pub trait ReaderProvision {
     fn take_failure(&self) -> Option<BareProtocolPreparationError>;
     #[implements("FR-226-AC-13")]
     fn stopped(&self) -> BareProtocolPreparationError {
@@ -153,15 +154,16 @@ pub(crate) trait ReaderProvision {
 /// here for the original literal kernels; no default/session meter is minted.
 /// RefCell permits original read-only lookup methods to admit their native
 /// comparison and copy work without mutating semantic reader state.
-pub(crate) struct PreparationCaller<'a> {
+pub struct PreparationCaller<'a> {
     budget: RefCell<&'a mut dyn DiagnosticPreparationBudget>,
     failure: RefCell<Option<BareProtocolPreparationError>>,
-    pub(super) meter: RefCell<&'a mut Meter>,
+    #[doc(hidden)]
+    pub meter: RefCell<&'a mut Meter>,
 }
 
 impl<'a> PreparationCaller<'a> {
     #[implements("FR-226-AC-13")]
-    pub(crate) fn new(
+    pub fn new(
         budget: &'a mut dyn DiagnosticPreparationBudget,
         meter: &'a mut Meter,
     ) -> Self {
@@ -173,7 +175,7 @@ impl<'a> PreparationCaller<'a> {
     }
 
     #[implements("FR-226-AC-13")]
-    pub(crate) fn take_failure(&self) -> Option<BareProtocolPreparationError> {
+    pub fn take_failure(&self) -> Option<BareProtocolPreparationError> {
         self.failure.borrow_mut().take()
     }
 

@@ -39,6 +39,7 @@ tempfile = { version = "3.27.0", optional = true }
 
 [dev-dependencies]
 fsl-package-base = { workspace = true, features = ["test-support"] }
+fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-cst = { path = "../fsl-cst" }
 fsl-forms = { path = "../fsl-forms" }
 filament-contract-model = { workspace = true, features = ["test-support"] }

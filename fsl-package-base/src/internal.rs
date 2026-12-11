@@ -84,6 +84,12 @@ pub mod checked_package {
         package.source_use_owner.as_ref()
     }
 
+    /// Build the same long dependency closure used by the reader stack test.
+    #[cfg(feature = "test-support")]
+    pub fn dependency_chain_for_test(length: usize) -> CheckedPackage {
+        crate::checked_package::dependency_chain(length)
+    }
+
     /// Store the writer's latest complete emission for this package.
     pub fn remember_emission(package: &CheckedPackage, emission: &Emission) {
         *package

@@ -6,5 +6,13 @@ mod bare_units;
 mod source_enum_catalog;
 mod verification_plan_structural;
 
-#[path = "reader_tests/projection_order_tests.rs"]
 mod projection_order_tests;
+
+#[path = "reader_tests/rational_tests.rs"]
+mod rational_tests;
+
+#[path = "reader_tests/location_tests.rs"]
+mod location_tests;
+
+#[path = "reader_tests/equality_precheck_tests.rs"]
+mod equality_precheck_tests;

@@ -601,7 +601,7 @@ fn display_path(path: &[LibraryName]) -> String {
 /// A chain of `length` packages over one empty checked graph, each
 /// depending on the next under a distinct library name: the shape a
 /// `length`-long library import chain links to, for the stack-depth tests.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[cfg(feature = "std")]
 pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
     use filament_exact::{NodeKey, PathSegment, Presence, ValueType};

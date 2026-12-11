@@ -728,7 +728,7 @@ mod tests {
     /// The FSpec checked-package V2 proposal directory, materialized from the
     /// published files; the view lives as long as the returned handle.
     fn proposals() -> (tempfile::TempDir, std::path::PathBuf) {
-        let view = crate::read::source_read::tests::fspec_directory();
+        let view = crate::read::internal::test_support::reader_fixtures::fspec_directory();
         let proposals = view.path().join("proposals/checked-package-v2");
         (view, proposals)
     }
@@ -744,7 +744,7 @@ mod tests {
         fixture: &str,
         patch: Option<&Value>,
     ) -> (Vec<CheckedSemanticNodeV2>, Vec<CheckedSourceMapEntry>) {
-        crate::read::source_read::tests::admitted_fixture_graph(fixture, patch)
+        crate::read::internal::test_support::reader_fixtures::admitted_fixture_graph(fixture, patch)
     }
 
     /// A model-correspondence body is not a timed aggregate order-key term.
@@ -1028,7 +1028,7 @@ mod tests {
             let fixture = case["fixture"]
                 .as_str()
                 .unwrap_or("fixtures/positive-timed-clause-nodes.json");
-            let outcome = crate::read::source_read::tests::read_fixture_graph(fixture, case.get("patch"));
+            let outcome = crate::read::internal::test_support::reader_fixtures::read_fixture_graph(fixture, case.get("patch"));
             if case["schema"] == "invalid" && case.get("expected").is_none() {
                 let Err((code, locus)) = outcome else {
                     panic!("{id}: expected a typed refusal");

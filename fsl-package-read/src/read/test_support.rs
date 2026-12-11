@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FSpec fixture admission helpers for facade-owned reader tests.
 
+#![allow(unreachable_pub)]
+
 use filament_contract_model::{
     CheckedArtifactRef, CheckedExtensionDefinition, CheckedPackageEvidence,
     CheckedPackageRefusalCode,

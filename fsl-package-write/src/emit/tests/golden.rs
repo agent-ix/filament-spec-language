@@ -444,7 +444,7 @@ const NOT_LOWERED: [&str; 7] = [
 #[trace("FR-093-AC-13", "TC-416")]
 #[test]
 fn conformance_emitted_application_nodes_match_fspec_positive_fixtures() {
-    let view = crate::read::source_read::tests::fspec_directory();
+    let view = crate::read::internal::test_support::reader_fixtures::fspec_directory();
     let directory = view.path().join("proposals/checked-package-v2/fixtures");
     let cases = cases();
     let mut hit = vec![false; cases.len()];

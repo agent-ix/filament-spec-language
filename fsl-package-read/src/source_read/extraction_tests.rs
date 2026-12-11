@@ -12,7 +12,7 @@ use serde_json::Value;
 #[test]
 fn a_dependency_closure_of_any_length_is_held_on_a_small_stack() {
     const LINKS: usize = 100_000;
-    let chain = crate::checked::dependency_chain(LINKS);
+    let chain = fsl_package_base::internal::checked_package::dependency_chain_for_test(LINKS);
     let held = std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(128 * 1024)
