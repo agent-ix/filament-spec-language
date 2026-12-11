@@ -233,8 +233,8 @@ fn checker_buchi_admission_distinguishes_form_phase_and_waiting_facts() {
         let unit = fixture(INFINITE, activation, "eventually holds(c.level = 1)");
         let node = declaration(&unit);
         let clause = node.clause();
-        let keys = BuchiKeys::clause(clause, &context(node), SubjectKind::Ordinary)
-            .expect("checker TP-4");
+        let keys =
+            BuchiKeys::clause(clause, &context(node), SubjectKind::Ordinary).expect("checker TP-4");
         let mut carry = empty();
         carry.obligations.push(Obligation::Current(negative_root()));
         let states = if tag == "each-buchi" {
@@ -316,8 +316,7 @@ fn counted_steps_close_old_each_debts_before_letters_and_new_activations() {
             &format!("{operator}[0,2] holds(c.level = 1)"),
         );
         let node = declaration(&unit);
-        let monitor =
-            Bounded::clause(node.clause(), &context(node)).expect("checker each monitor");
+        let monitor = Bounded::clause(node.clause(), &context(node)).expect("checker each monitor");
         assert!(monitor.each());
         assert_eq!(monitor.start_each(holds, false), BoundedState::Idle);
         assert_eq!(monitor.start_each(holds, true), open(2));

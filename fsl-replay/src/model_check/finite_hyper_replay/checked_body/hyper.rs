@@ -291,12 +291,7 @@ pub(crate) fn evaluate_hyper_atom(
                 &mut live,
                 Some(&context),
             )
-            .cursor_root(
-                condition.body().root(),
-                condition.slots(),
-                None,
-                values,
-            )
+            .cursor_root(condition.body().root(), condition.slots(), None, values)
             .map_err(|fault| CallFailure::Fault(fault.identity().clone()))
         }
         SubjectPackage::Package(input) => {
@@ -326,20 +321,14 @@ pub(crate) fn evaluate_hyper_atom(
                 term.component_reads(),
                 reference_bindings,
             );
-            Driver::new(
-                World::Bare(&world),
-                first,
-                meter,
-                &mut live,
-                Some(&context),
-            )
-            .cursor_root(
-                BareCursor::root(term.projection()),
-                term.projection().frame_slots(),
-                None,
-                values,
-            )
-            .map_err(|fault| CallFailure::Fault(fault.identity().clone()))
+            Driver::new(World::Bare(&world), first, meter, &mut live, Some(&context))
+                .cursor_root(
+                    BareCursor::root(term.projection()),
+                    term.projection().frame_slots(),
+                    None,
+                    values,
+                )
+                .map_err(|fault| CallFailure::Fault(fault.identity().clone()))
         }
     }
 }

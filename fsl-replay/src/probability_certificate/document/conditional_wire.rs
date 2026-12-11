@@ -40,7 +40,11 @@ struct ConditionalParts<D> {
 }
 
 #[implements("FR-920-AC-12")]
-pub(in crate::probability_certificate) fn present_conditional_part<'de, D: Deserialize<'de>, De: serde::Deserializer<'de>>(
+pub(in crate::probability_certificate) fn present_conditional_part<
+    'de,
+    D: Deserialize<'de>,
+    De: serde::Deserializer<'de>,
+>(
     deserializer: De,
 ) -> Result<Option<D>, De::Error> {
     D::deserialize(deserializer).map(Some)

@@ -162,6 +162,7 @@ pub use task_transition::TaskTransitionTemplate;
 mod monitor_plan;
 mod not_digitisable;
 mod object_environment;
+mod object_reference_witness;
 pub mod outcome;
 
 /// FR-286: the typed refusal pairs produced by replay and its spine.
@@ -375,6 +376,8 @@ pub use certificate::task_product::{
     TaskTimeProgress,
 };
 pub use certificate::zone::{LuBounds, Zone, ZoneError};
+#[cfg(feature = "test-support")]
+pub use certificate::zone_certificate::AbstractPackageProvision;
 pub use certificate::zone_certificate::{
     check_free_delay_zone_certificate, check_state_graph_certificate, check_zone_certificate,
     check_zone_certificate_accounted, AcceptanceSet, CertEdge, CertNode, CertifiedItem,
@@ -877,11 +880,11 @@ pub use fsl_foundation::bound::{
 };
 pub use fsl_semantics::model::accounting::ModelNormalizationLimits;
 pub use object_environment::{
-    object_reference_witness, read_object_environment, write_object_environment, EnvironmentLabels,
-    EnvironmentModel, EnvironmentObject, EnvironmentPopulation, ObjectEnvironmentDocument,
-    ObjectEnvironmentRef, ObjectEnvironmentRefusal, ObjectEnvironmentWriteError,
-    ObjectReferenceError,
+    read_object_environment, write_object_environment, EnvironmentLabels, EnvironmentModel,
+    EnvironmentObject, EnvironmentPopulation, ObjectEnvironmentDocument, ObjectEnvironmentRef,
+    ObjectEnvironmentRefusal, ObjectEnvironmentWriteError,
 };
+pub use object_reference_witness::{object_reference_witness, ObjectReferenceError};
 pub use request::{
     ByteProvision, DependencyEntry, DependencyEntryWire, InvocationIdentityCause,
     PackageMemberCause, ReplayPackage, ReplayPackageAdmissionRefusal, ReplayRequest,

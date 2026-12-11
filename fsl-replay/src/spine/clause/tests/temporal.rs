@@ -1652,10 +1652,7 @@ fn observed_replay_request(
                 .nodes()
                 .iter()
                 .position(|node| {
-                    matches!(
-                        node,
-                        filament_checked::model::temporal::FormulaNode::Holds
-                    )
+                    matches!(node, filament_checked::model::temporal::FormulaNode::Holds)
                 })
                 .and_then(|index| clause_node.clause().formula().node_id(index))
                 .map(|node| {
@@ -6352,6 +6349,7 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
             },
             proof_bounds: Vec::new(),
         },
+        package_provision: Ok(None),
         temporal_clock_selections: &[],
         item: CheckItem::Clause { claim: &claim },
         smt_encoding: fsl_eval::smt::SmtEncodingLimits::default(),
@@ -6437,6 +6435,7 @@ fn closure_path_reemits_in(library: &str) {
                 .reference_budget()
                 .map(|(budget, identity)| (std::sync::Arc::clone(budget), identity)),
         },
+        package_provision: Ok(None),
         temporal_clock_selections: selections,
         item: CheckItem::Clause { claim: &claim },
         smt_encoding: fsl_eval::smt::SmtEncodingLimits::default(),

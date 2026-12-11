@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-286's mapping from operation-contract outcomes to terminal records.
 
-use crate::contract_check::{ContractCounterexample, ReadDocument};
 use crate::contract_check::{ContractCheckUnsupported, ContractForm, ReproducedContractViolation};
+use crate::contract_check::{ContractCounterexample, ReadDocument};
 use crate::outcome::engine::ContractOutcome;
 use crate::{IncompleteCause, InconclusiveCause, ModelCheckLimit, TerminalRecord};
 use fsl_eval::simulation::ExpansionLimit;

@@ -745,6 +745,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         }
         crate::model_intake_support::replay_model_graph(
             wire,
+            &world.package,
             &fsl_replay::ModelTraceSubject {
                 timed: Some(fsl_replay::TimedReplay {
                     model: "M".to_owned(),
@@ -776,6 +777,10 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
             fsl_replay::ZoneCertificateRequest {
                 subject: fsl_replay::checked_subject(&(request.clone()), Vec::new())
                     .expect("the zone subject names its package"),
+                package_provision: Ok(Some(crate::timed_world::package_provision(
+                    &world.package,
+                    request.emit,
+                ))),
                 model: "M",
                 max_clocks: DEFAULT_MAX_CLOCKS,
                 item: fsl_replay::CertifiedItem::StateGraph {
@@ -816,6 +821,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         fsl_replay::check_zone_certificate(
             fsl_replay::ZoneCertificateRequest {
                 subject,
+                package_provision: Ok(None),
                 model: &package_model,
                 max_clocks: DEFAULT_MAX_CLOCKS,
                 item: fsl_replay::CertifiedItem::StateGraph {
@@ -2135,6 +2141,7 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
         wire.source = fsl_replay::ReplaySource::ModelGraph(Box::new(envelope));
         let replayed = crate::model_intake_support::replay_model_graph(
             wire,
+            &world.package,
             &fsl_replay::ModelTraceSubject {
                 timed: Some(fsl_replay::TimedReplay {
                     model: "M".to_owned(),
