@@ -5,6 +5,7 @@
 //! its JSON; and the engine's quotient equals the checker's, so a mistake the
 //! two shared would still show as a disagreement here.
 
+use fsl_replay::TaskTransitionTemplateWire;
 use fsl_semantics::check::capability_wire;
 use std::collections::BTreeSet;
 

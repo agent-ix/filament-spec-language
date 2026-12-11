@@ -5,6 +5,7 @@
 
 use filament_semantic_value::catalog::{Category, InternalFault};
 use fsl_foundation::BackendId;
+use fsl_replay::settle::plugin_counterexample_record;
 use fsl_replay::{
     read_backend_provider_envelope, BackendProviderSource, CallSiteRefusal, DeclineCode,
     EvaluatedValue, InconclusiveCause, InputArmResult, ProofRefusalCause, ReplayRefusal,
@@ -386,7 +387,7 @@ fn plugin_counterexample_settles_by_its_replay() {
         unreachable!("the fixture is an input replay");
     };
     let charges = original.charges();
-    let record = TerminalRecord::from_plugin_counterexample(index, plugin(), reproduced);
+    let record = plugin_counterexample_record(index, plugin(), reproduced);
     assert!(matches!(record.value(), TerminalValue::Refuted));
     assert_eq!(record.backend(), Some(&plugin()));
     let Some(ReplayResult::Input(actual)) = record.replay_result() else {
@@ -409,7 +410,7 @@ fn plugin_counterexample_settles_by_its_replay() {
         input_replay(Category::Success, Some(EvaluatedValue::Boolean(true))),
         input_replay(Category::Violation, None),
     ] {
-        let record = TerminalRecord::from_plugin_counterexample(index, plugin(), Ok(replayed));
+        let record = plugin_counterexample_record(index, plugin(), Ok(replayed));
         assert!(matches!(
             record.value(),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
@@ -419,11 +420,11 @@ fn plugin_counterexample_settles_by_its_replay() {
     }
 
     let refusal = ReplayRefusal::Fault(InternalFault::new("plugin-arm", "replay"));
-    let record = TerminalRecord::from_plugin_counterexample(index, plugin(), Err(refusal));
+    let record = plugin_counterexample_record(index, plugin(), Err(refusal));
     assert!(matches!(record.value(), TerminalValue::Failed));
 
     let witness = Ok(violating_replay());
-    let record = TerminalRecord::from_plugin_counterexample(index, plugin(), witness);
+    let record = plugin_counterexample_record(index, plugin(), witness);
     assert!(matches!(record.value(), TerminalValue::Failed));
 }
 
@@ -433,7 +434,7 @@ fn plugin_counterexample_settles_by_its_replay() {
 #[test]
 fn plugin_counterexample_refusal_matches_the_replay_refusal_conversion() {
     let refusal = || ReplayRefusal::Cancelled(fsl_replay::CancelCause::Requested);
-    let record = TerminalRecord::from_plugin_counterexample(
+    let record = plugin_counterexample_record(
         RequestIndex::new(0),
         BackendId::new("acme-prover"),
         Err(refusal()),
@@ -651,7 +652,7 @@ fn reproduced_non_violation_settles_failed() {
             Vec::new(),
             fsl_replay::spine::default_accounting(0),
         ));
-        let record = TerminalRecord::from_plugin_counterexample(
+        let record = plugin_counterexample_record(
             RequestIndex::new(0),
             BackendId::new("acme-prover"),
             Ok(replay),
@@ -700,7 +701,7 @@ fn refused_plugin_results_carry_pl7_diagnostics() {
 
 /// Non-hybrid plugin proof bases settle through the generic entry, which
 /// refuses `bounded-solver`; hybrid bounded-solver proofs use the coverage
-/// check in `from_hybrid_plugin_proof` (FR-250).
+/// check in `hybrid_plugin_proof_record` (FR-250).
 #[test]
 fn every_plugin_basis_is_trusted() {
     use fsl_replay::ProofBasis;

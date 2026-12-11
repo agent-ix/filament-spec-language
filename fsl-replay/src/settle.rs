@@ -3,6 +3,8 @@
 
 use ix_trace_rs::implements;
 
+pub use crate::proof_result::plugin::plugin_counterexample_record;
+
 mod contract_check;
 pub(crate) mod exact_probabilistic;
 mod value_check;

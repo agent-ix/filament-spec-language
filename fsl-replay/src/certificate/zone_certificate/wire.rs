@@ -28,8 +28,9 @@ use serde_json::{Map, Value};
 
 use super::{CertEdge, CertNode, DivergenceWitness, DivergentTarget, ZoneCertificate};
 use crate::certificate::task_product::{
-    child, member, refuse, source_transition, source_transition_wire, TaskProductCertificate,
-    TaskProductShapeReason, TaskProductShapeRefusal, TaskTransitionTemplate, WireResources,
+    child, member, read_task_transition_template, refuse, source_transition,
+    source_transition_wire, TaskProductCertificate, TaskProductShapeReason,
+    TaskProductShapeRefusal, TaskTransitionTemplate, TaskTransitionTemplateWire, WireResources,
 };
 use crate::certificate::zone::LuBounds;
 use crate::reference_codec::{ZoneCertificateReferenceError, ZoneCertificateWireError};
@@ -59,7 +60,7 @@ fn native_edge_read(
     source: bool,
 ) -> Result<EdgeTransitions, ZoneCertificateWireError> {
     if value.get("type").and_then(Value::as_str) == Some("task-transition-template") {
-        Ok((None, Some(TaskTransitionTemplate::read(value, pointer)?)))
+        Ok((None, Some(read_task_transition_template(value, pointer)?)))
     } else if value.is_null() && source {
         Ok((None, None))
     } else {

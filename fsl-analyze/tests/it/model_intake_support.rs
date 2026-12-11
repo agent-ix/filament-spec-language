@@ -20,14 +20,13 @@ pub(crate) fn package_provision(
     package: &fsl_package::CheckedPackage,
     selections: &[fsl_package::TemporalClockSelection],
 ) -> fsl_package_base::PackageProvision {
-    let limits = fsl_package::EmitLimits::fixture();
-    let request = fsl_package::EmitRequest::new(limits)
-        .selections(selections)
-        .through_original_operation();
-    let emission = fsl_package::emit(package, &request.analysis());
-    let closure = fsl_package::provide_closure(package, limits)
-        .expect("fixture package dependency closure emits");
-    fsl_package_base::PackageProvision::new(emission, closure)
+    fsl_package::provide_package(
+        package,
+        selections,
+        fsl_package::EmitLimits::fixture(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("fixture package dependency closure emits")
 }
 
 pub(crate) fn replay_model_trace<P>(

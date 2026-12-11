@@ -4,7 +4,7 @@
 //! `replay_value_parity` and bound with every retained input.
 
 use super::*;
-use crate::call_site::value_identity::ValueParityArgument;
+use crate::request::call_site::value_identity::ValueParityArgument;
 use crate::witness::{NoPayload, WitnessEnvelope, WitnessPacket};
 use crate::{ProfileSelection, TracePosition};
 use filament_exact::{NodeKey, Origin, Role};

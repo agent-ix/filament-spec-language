@@ -11344,45 +11344,6 @@ mod tests {
         );
     }
 
-    /// The spec's spelling of the member a semantic-IR pointer names; a
-    /// pointer outside types/populations/constructs names its member under
-    /// the package document, never the bare root.
-    #[test]
-    fn a_semantic_ir_pointer_maps_to_its_member_path() {
-        for (pointer, spelling) in [
-            ("/ir/types/3/fields/0", "TypeDefinition.fields[0]"),
-            (
-                "/ir/types/3/identity_fields",
-                "TypeDefinition.identityFields",
-            ),
-            (
-                "/ir/populations/1/members/0",
-                "PopulationDefinition.members[0]",
-            ),
-            ("/ir/constructs/2/construct/meaning", "constructs[].meaning"),
-            ("/ir/constructs/2/kind/name", "constructs[].kind.name"),
-            ("/ir/package/identity", "$.package.identity"),
-            ("/ir", "$"),
-            ("", "$"),
-            ("/ir/types/3/operations/1/pre/0", "Operation.pre[0]"),
-            (
-                "/ir/types/3/operations/1/post/2/text",
-                "Operation.post[2].text",
-            ),
-            (
-                "/ir/types/3/operations/1/params/0",
-                "TypeDefinition.operations[1].params[0]",
-            ),
-            ("/ir/unmapped", "$.unmapped"),
-        ] {
-            assert_eq!(
-                semantic_member_path(pointer),
-                spelling.parse().expect("a well-formed member path"),
-                "{pointer}"
-            );
-        }
-    }
-
     /// The expected reader refusal for a generated-origin node (no artifact,
     /// no span) at the spec's spelling of `member`.
     fn malformed(node: &str, member: &str, detail: &str) -> ModelRefusal {
@@ -11577,58 +11538,6 @@ mod tests {
             |document| document["populations"] = serde_json::json!({}),
             malformed("$", "$.populations", "$: populations: not an array"),
         );
-    }
-
-    /// Was `read_records`'s re-parse `expect("validate_with_semantic_ir
-    /// already confirmed these bytes parse as JSON ...")`. The two parsers
-    /// disagreed on a number serde_json cannot represent: the validator's
-    /// former reader accepted `1e400`, and the re-parse panicked on it. The
-    /// current FCD reader rejects its non-finite binary64 value; FSL still
-    /// refuses it at its own boundary with `noncanonical_wire`, pointer and
-    /// lexeme.
-    fn a_member_pointer_resolves_to_the_member_not_the_owning_type() {
-        let document = parse_document(
-            serde_json::json!({
-                "types": [{
-                    "identity": "ix://acme/orders/T",
-                    "fields": [{"identity": "ix://acme/orders/T/f"}],
-                    "operations": [{
-                        "identity": "ix://acme/orders/T/op",
-                        "params": [{"identity": "ix://acme/orders/T/op/p"}],
-                    }],
-                    "relationships": [{"identity": "ix://acme/orders/relationship/T-r-T"}],
-                }],
-            })
-            .to_string()
-            .as_bytes(),
-        );
-        let resolve = |pointer: &str| {
-            declared_node_for_pointer(&document, pointer)
-                .and_then(|node| node.get("identity"))
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        };
-        assert_eq!(
-            resolve("/types/0/fields/0/typeRef").as_deref(),
-            Some("ix://acme/orders/T/f")
-        );
-        assert_eq!(
-            resolve("/types/0/operations/0").as_deref(),
-            Some("ix://acme/orders/T/op")
-        );
-        assert_eq!(
-            resolve("/types/0/operations/0/params/0").as_deref(),
-            Some("ix://acme/orders/T/op/p")
-        );
-        assert_eq!(
-            resolve("/types/0/relationships/0/targetEnd/type").as_deref(),
-            Some("ix://acme/orders/relationship/T-r-T")
-        );
-        assert_eq!(
-            resolve("/types/0/supertypes/0").as_deref(),
-            Some("ix://acme/orders/T")
-        );
-        assert_eq!(resolve("/types/0/relationships"), None);
     }
 
     // FSpec FR-154 "Map types" (FR-154-AC-48, FR-154-AC-49; map-type-vectors.json

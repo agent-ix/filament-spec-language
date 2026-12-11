@@ -16,10 +16,23 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::node_wire::WireNodeId;
 use fsl_foundation::serde_object::required_nullable;
 use fsl_semantics::check::AbstractionKey;
+use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::model::state::ModelState;
 use serde::{Deserialize, Serialize};
 
 use crate::proof_result::claim_forms::{ContractCheckUnsupported, ContractForm};
+use crate::CheckedSubject;
+
+/// The checked package and native subject bindings for an operation-contract
+/// claim. Replay derives its selected clause and model systems from these inputs.
+pub struct ContractReplayRequest<'p> {
+    /// The original checked package, subject bindings and resource ledger.
+    pub subject: CheckedSubject<'p>,
+    /// The exact contract claim occurrence.
+    pub claim: OccurrenceKey,
+    /// The abstract subject's admitted initial snapshots for a simulation item.
+    pub abstract_initial: Vec<DocumentRef>,
+}
 
 /// Why a claim selects no checkable target.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -343,4 +356,36 @@ pub enum ContractRefusal {
     Admission,
     /// A broken invariant.
     Fault(InternalFault),
+}
+
+/// Why a record is no state record (FSpec FR-485-AC-19).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StateRecordRefusal {
+    /// The value is no FR-181 `record`, or its name is not the context's.
+    Record,
+    /// Fewer than `T` entries follow the object fields.
+    TooFewMembers,
+    /// A member is not of the right name.
+    MemberName,
+    /// A population is not a `map`, or an extent not a `set` of link records.
+    MemberForm,
+    /// A map key is not a `reference`.
+    KeyNotReference,
+    /// A map key repeats.
+    KeyRepeated,
+    /// Map keys are not in RFC 8785 byte order.
+    KeyOrder,
+    /// An object record is not named by the declaration-key text of its key's
+    /// `object_type.original`.
+    ObjectName,
+    /// An object record's type is unknown to the reader.
+    ObjectUnknown,
+    /// An object record's fields are not its type's, in declared order.
+    FieldOrder,
+    /// An object is of a type its population does not cover.
+    TypeNotCovered,
+    /// A population holds more objects than its authored maximum.
+    OverMaximum,
+    /// A link end is no object of the state.
+    LinkEnd,
 }

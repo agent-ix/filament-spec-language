@@ -15,7 +15,7 @@
 //! * [`ContractTarget::replay`] re-evaluates a counterexample's case and
 //!   returns a [`ReproducedContractViolation`] only when the same violation
 //!   recurs, the only evidence
-//!   [`crate::TerminalRecord::refuted_by_contract`] accepts.
+//!   `settle::contract_check::refuted_by_contract` accepts.
 //!
 //! The arm holds no implementation engine (FSpec FR-485 "The oracle"): an
 //! item whose operation has an FR-353 implementation binding is not run, and
@@ -53,14 +53,13 @@ use ix_trace_rs::implements;
 mod entry;
 pub mod state_read;
 mod vocabulary;
-pub use entry::{
-    read_contract_counterexample_document, replay_contract_counterexample, ContractReplayRequest,
-};
+pub use entry::{read_contract_counterexample_document, replay_contract_counterexample};
 pub use vocabulary::{
     CaseVerdict, ContractCase, ContractClaim, ContractCounterexample,
     ContractCounterexampleDocument, ContractCounterexampleTag, ContractExecution,
     ContractExecutionDocument, ContractObligation, ContractOperationIdentity, ContractRefusal,
-    ContractSelection, ContractSubject, DocumentArgument, DocumentLocus, DocumentOccurrence,
+    ContractReplayRequest, ContractSelection, ContractSubject, DocumentArgument, DocumentLocus,
+    DocumentOccurrence,
 };
 
 use fsl_eval::simulation::model::{ContractExecutionSource, ContractStateError};

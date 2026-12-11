@@ -4,6 +4,8 @@
 
 use fsl_eval::simulation::protocol::{ProtocolSystem, Ra, Sc, Tso};
 
+use crate::model_check::limits::ReachedLimit;
+
 /// The admitted protocol system's selected memory model.
 pub enum ProtocolSystemKind<'a> {
     /// Sequential consistency.
@@ -12,4 +14,15 @@ pub enum ProtocolSystemKind<'a> {
     Tso(ProtocolSystem<'a, Tso>),
     /// Release-acquire.
     Ra(ProtocolSystem<'a, Ra>),
+}
+
+/// Why a replay charge was not made.
+#[derive(Debug)]
+pub enum ReplayStop {
+    /// A limit of the replay's allowance was reached.
+    Limit(ReachedLimit),
+    /// The run was cancelled; it decides nothing.
+    Cancelled,
+    /// The byte charge could not be accounted (an internal fault).
+    Fault,
 }

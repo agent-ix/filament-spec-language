@@ -13499,6 +13499,10 @@ pub fn read_import_view(
 
 /// Produce the emitted dependency closure of `root` for a later byte-only I2
 /// read. This leaves package admission to the reader crate.
+///
+/// The root is emitted here outside any source operation, so a package linked
+/// from a prepared source owner is refused. A producer of a checker's package
+/// provision uses [`provide_package`], which emits within the operation.
 #[implements("FR-640-AC-17")]
 pub fn provide_closure(
     root: &CheckedPackage,
@@ -13591,6 +13595,10 @@ pub(crate) use use_locations::{
     heap_order as order_metadata, reserve_slot as reserve_metadata_slot, UseProducerBudget,
 };
 mod monitor_plan;
+#[cfg(feature = "std")]
+mod provision;
+#[cfg(feature = "std")]
+pub use provision::provide_package;
 pub(crate) mod protocol_locations;
 pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, MonitorPlanWire};
 mod request;

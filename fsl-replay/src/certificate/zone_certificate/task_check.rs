@@ -52,7 +52,7 @@ use ix_trace_rs::implements;
 use super::super::task_product::{
     same_source_transition, TaskClockCeiling, TaskClosureEvidence, TaskClosureMethod,
     TaskDiagonalConstraint, TaskDiagonalOperator, TaskProductCertificate, TaskSubtraction,
-    TaskTransitionTemplate,
+    TaskTransitionTemplate, TaskTransitionTemplateWire,
 };
 use super::super::zone::{Coverage, DiagonalPredicate, Exact, TargetShape, Zone, ZoneError};
 use super::{

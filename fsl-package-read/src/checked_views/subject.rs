@@ -224,7 +224,7 @@ impl FormulaNodeUse<'_> {
 /// A view cannot be built outside this module:
 ///
 /// ```compile_fail,E0451
-/// use fsl_package::checked_views::TemporalSubjectView;
+/// use fsl_package_read::checked_views::TemporalSubjectView;
 /// fn construct(package: &filament_contract_model::CheckedPackageV2) -> TemporalSubjectView<'_> {
 ///     TemporalSubjectView { package }
 /// }
@@ -235,37 +235,37 @@ impl FormulaNodeUse<'_> {
 /// alone; the control call shows the same shape compiles with a real accessor.
 ///
 /// ```
-/// fn call(view: &fsl_package::checked_views::TemporalSubjectView<'_>) {
+/// fn call(view: &fsl_package_read::checked_views::TemporalSubjectView<'_>) {
 ///     let _ = (view.declaration(), view.occurrences(), view.formula());
 /// }
 /// ```
 ///
 /// ```compile_fail,E0599
-/// fn call(view: &fsl_package::checked_views::TemporalSubjectView<'_>) {
+/// fn call(view: &fsl_package_read::checked_views::TemporalSubjectView<'_>) {
 ///     let _ = view.digest();
 /// }
 /// ```
 ///
 /// ```compile_fail,E0599
-/// fn call(view: &fsl_package::checked_views::TemporalSubjectView<'_>) {
+/// fn call(view: &fsl_package_read::checked_views::TemporalSubjectView<'_>) {
 ///     let _ = view.bytes();
 /// }
 /// ```
 ///
 /// ```compile_fail,E0599
-/// fn call(view: &fsl_package::checked_views::TemporalSubjectView<'_>) {
+/// fn call(view: &fsl_package_read::checked_views::TemporalSubjectView<'_>) {
 ///     let _ = view.identity();
 /// }
 /// ```
 ///
 /// ```compile_fail,E0599
-/// fn call(view: &fsl_package::checked_views::TemporalSubjectView<'_>) {
+/// fn call(view: &fsl_package_read::checked_views::TemporalSubjectView<'_>) {
 ///     let _ = view.package_digest();
 /// }
 /// ```
 ///
 /// ```compile_fail,E0599
-/// fn call(view: &fsl_package::checked_views::TemporalSubjectView<'_>) {
+/// fn call(view: &fsl_package_read::checked_views::TemporalSubjectView<'_>) {
 ///     let _ = view.evaluate(|_| true);
 /// }
 /// ```
@@ -502,7 +502,7 @@ impl<'p> TemporalSubjectView<'p> {
     ///
     /// ```compile_fail,E0308
     /// fn foreign_results(
-    ///     view: &fsl_package::checked_views::TemporalSubjectView<'_>,
+    ///     view: &fsl_package_read::checked_views::TemporalSubjectView<'_>,
     ///     foreign: &std::collections::BTreeMap<
     ///         filament_contract_model::CheckedNodeId,
     ///         Result<filament_contract_model::ExactTypeProjection,
@@ -558,7 +558,7 @@ impl<'p> TemporalSubjectView<'p> {
 /// or dropped while the view is in use.
 ///
 /// ```
-/// use fsl_package::checked_views::temporal_subject;
+/// use fsl_package_read::checked_views::temporal_subject;
 /// fn read(package: filament_contract_model::CheckedPackageV2, id: filament_contract_model::CheckedNodeId) {
 ///     let view = temporal_subject(&package, &id).unwrap();
 ///     let _ = view.declaration();
@@ -567,7 +567,7 @@ impl<'p> TemporalSubjectView<'p> {
 /// ```
 ///
 /// ```compile_fail,E0505
-/// use fsl_package::checked_views::temporal_subject;
+/// use fsl_package_read::checked_views::temporal_subject;
 /// fn read(package: filament_contract_model::CheckedPackageV2, id: filament_contract_model::CheckedNodeId) {
 ///     let view = temporal_subject(&package, &id).unwrap();
 ///     drop(package);

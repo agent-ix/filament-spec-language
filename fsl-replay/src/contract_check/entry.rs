@@ -4,7 +4,6 @@
 use filament_contract_model::CheckedOccurrenceRole;
 use filament_exact::Value;
 use filament_semantic_value::catalog::InternalFault;
-use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
 use fsl_package::{AnalysisView, CheckedPackage};
 use fsl_semantics::model::observation::DocumentRef;
@@ -12,22 +11,11 @@ use ix_trace_rs::implements;
 
 use super::{
     select_contract, ContractClaim, ContractCounterexample, ContractCounterexampleDocument,
-    ContractForm, ContractOperationIdentity, ContractRefusal, ContractSelection,
-    ContractSimulationInput, ContractSubject, ContractTarget, ReadDocument,
+    ContractForm, ContractOperationIdentity, ContractRefusal, ContractReplayRequest,
+    ContractSelection, ContractSimulationInput, ContractSubject, ContractTarget, ReadDocument,
     ReproducedContractViolation,
 };
-use crate::{CheckedSubject, PackageRefinement, RefinementRead, RefinementWorld, SubjectPackage};
-
-/// The checked package and native subject bindings for an operation-contract
-/// claim. Replay derives its selected clause and model systems from these inputs.
-pub struct ContractReplayRequest<'p> {
-    /// The original checked package, subject bindings and resource ledger.
-    pub subject: CheckedSubject<'p>,
-    /// The exact contract claim occurrence.
-    pub claim: OccurrenceKey,
-    /// The abstract subject's admitted initial snapshots for a simulation item.
-    pub abstract_initial: Vec<DocumentRef>,
-}
+use crate::{PackageRefinement, RefinementRead, RefinementWorld, SubjectPackage};
 
 fn fault(invariant: &'static str) -> ContractRefusal {
     ContractRefusal::Fault(InternalFault::new("contract-check", invariant))

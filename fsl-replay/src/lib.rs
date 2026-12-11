@@ -120,18 +120,14 @@ pub use reference_codec::{
     ReferenceHelper, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind, ReferenceScope,
 };
 mod application;
-mod axes;
 pub mod backends;
 mod bounds;
 mod build_inventory;
 mod call_replay_context;
-mod call_requirements;
-mod call_site;
 /// Canonical checked-expression atom labels shared by lowering and reporting.
 pub mod canonical_atom;
 mod certificate;
 mod clause_evaluation;
-mod compile;
 mod compile_entry;
 mod composite;
 pub mod contract_check;
@@ -287,11 +283,12 @@ pub use build_inventory::{
 pub use call_replay_context::{
     run_with_replay_context, CallReplayContext, ReplayContextRun, RunWithReplayContext,
 };
-pub use call_requirements::{
+pub use proof_result::plugin_replay::ReplayRunToken;
+pub use request::call_requirements::{
     call_requirements_for, run_with_requirements, CallRequirement, CallRequirements,
     RunWithRequirements,
 };
-pub use call_site::{
+pub use request::call_site::{
     call_site, locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal, CallSiteSelection,
     CallSiteUnit, ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite, ImportedFunctionName,
     ImportedFunctionSite, OperationSite, PopulationSite, ValueParitySite,
@@ -345,7 +342,7 @@ pub use certificate::task_product::{
     TaskDiagonalConstraint, TaskDiagonalOperator, TaskJobPhase, TaskLiveJob,
     TaskPendingBudgetChange, TaskProductCertificate, TaskProductShapeReason,
     TaskProductShapeRefusal, TaskQueueBound, TaskSchedulerControl, TaskSubtraction,
-    TaskTimeProgress,
+    TaskTimeProgress, TaskTransitionTemplateWire,
 };
 pub use certificate::zone::{LuBounds, Zone, ZoneError};
 #[cfg(feature = "test-support")]
@@ -393,10 +390,10 @@ pub use crate::proof_result::solver_basis::SolverHorizon;
 pub use crate::proof_result::solver_basis::SolverMethod;
 pub use crate::proof_result::solver_basis::SolverOutcome;
 pub use crate::proof_result::solver_basis::SolverStop;
-pub use call_site::value_identity::{
+pub use request::call_site::value_identity::{
     value_parity_obligation, IdentityEncodeError, ValueParityArgument, ValueParityPreimage,
 };
-pub use compile::{CompileRequest, CompileUnit};
+pub use spine::compile::{CompileRequest, CompileUnit};
 pub use compile_entry::{
     acquire_checked_closure, acquire_checked_closure_with_integer_division, compile_admitted,
     compile_package,
@@ -423,13 +420,14 @@ pub use execute::{
 pub use fsl_foundation::{InvalidQualifiedName, QualifiedName};
 pub use hybrid::{
     check_exact_hybrid_plan_certificate, hybrid_locus_site, hybrid_locus_wire,
-    settle_hybrid_candidates, AdmittedHybridProcessItem, AdmittedHybridProcessRequest,
-    BudgetRefusal, CertificateRecord, CertificateStatus, HybridAnswer, HybridEntryRefusal,
-    HybridPlanAnswer, HybridPlanCertificate, HybridPlanSchedule, HybridPlanSolveRequest,
-    HybridPlanVerdict, HybridProcessDependency, HybridProcessDependencyPackage, HybridProcessItem,
-    HybridProcessPackageContext, HybridProcessRequest, HybridProcessRequestRefusal,
-    HybridProcessStage, HybridProvider, HybridSettlement, HybridSolveRequest, HybridVerdict,
-    OptionRefusal, SolverBudget, SolverResult, UnsupportedConstruct, HYBRID_CERTIFICATE_CHECKER,
+    hybrid_plugin_proof_record, settle_hybrid_candidates, AdmittedHybridProcessItem,
+    AdmittedHybridProcessRequest, BudgetRefusal, CertificateRecord, CertificateStatus,
+    HybridAnswer, HybridEntryRefusal, HybridPlanAnswer, HybridPlanCertificate, HybridPlanSchedule,
+    HybridPlanSolveRequest, HybridPlanVerdict, HybridProcessDependency,
+    HybridProcessDependencyPackage, HybridProcessItem, HybridProcessPackageContext,
+    HybridProcessRequest, HybridProcessRequestRefusal, HybridProcessStage, HybridProvider,
+    HybridSettlement, HybridSolveRequest, HybridVerdict, OptionRefusal, SolverBudget, SolverResult,
+    UnsupportedConstruct, HYBRID_CERTIFICATE_CHECKER,
 };
 pub use hybrid_replay::{
     admit as admit_hybrid_trace, check_certificate as check_hybrid_certificate, exact_replay,
@@ -644,7 +642,7 @@ pub use crate::proof_result::cross_check_vocabulary::CrossCheckRefusal;
 pub use crate::proof_result::cross_check_vocabulary::CrossCheckRun;
 pub use crate::proof_result::cross_check_vocabulary::CrossCheckVerdict;
 pub use crate::proof_result::cross_check_vocabulary::SmtCrossCheckTool;
-pub use axes::{ActivationAxis, ExecutionAxis, OutcomeAxes, TruthAxis};
+pub use proof_result::axes::{ActivationAxis, ExecutionAxis, OutcomeAxes, TruthAxis};
 pub use exact_probabilistic::{
     ExactProbabilityCertificate, ExactProbabilityValue, ProbabilisticCounterexample,
     ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness, ProbabilityWitnessPath,
@@ -713,7 +711,8 @@ pub use probability_certificate::{
     write_value_bounds_certificate, write_value_bounds_measure_certificate,
     write_value_bounds_proof_document, write_weighted_long_run_probability_certificate,
     ActivationPhase, BoundMembers, CertificateRole, ChainRefusal, ClaimBinding, ClaimClock,
-    ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail,
+    ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput,
+    DigitalProductKeyRead, DigitalTail,
     ExactProbabilityAcceptance, ExactProbabilityCertificateCheck, GeneralLongRunControl,
     GeneralLongRunDocument, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow,
     LongRunProbabilityComponent, LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind,
@@ -891,8 +890,8 @@ pub use fsl_foundation::node_wire::NodeWireError;
 pub use fsl_foundation::witness::SeparationStep;
 pub use scalar::{
     GeneratedFault, NativeOutcome, OperandIdentity, OperandRefusal, OperatorClaim,
-    OperatorIdentity, OperatorParityReport, OperatorParityResult, ScalarClaim, ScalarOperand,
-    ScalarOperation, ScalarOperator, ScalarOutcome, ValueClaim, ValueIdentity,
+    OperatorIdentity, OperatorParityReport, OperatorParityResult, ScalarAgreementView, ScalarClaim,
+    ScalarOperand, ScalarOperation, ScalarOperator, ScalarOutcome, ValueClaim, ValueIdentity,
 };
 pub use spine::clause::{
     derive_state_clause_witness, replay_frame, replay_state_clause, DerivationRefusal,

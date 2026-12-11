@@ -3,7 +3,7 @@
 
 use filament_exact::Cancel;
 use fsl_package::{CheckedPackage, EmitLimits, EmitRequest};
-use fsl_package_base::{AnalysisEmission, ClosureProvision, PackageProvision};
+use fsl_package_base::PackageProvision;
 use ix_trace_rs::implements;
 
 /// Emit `package`'s source with its clock selections. A package linked from a
@@ -58,23 +58,5 @@ pub(crate) fn package_provision_for_analysis(
     cancel: &Cancel,
     limits: EmitLimits,
 ) -> Result<PackageProvision, fsl_package::ImportViewRefusal> {
-    let request = EmitRequest::new(limits)
-        .selections(selections)
-        .cancel(cancel);
-    let emission = if !fsl_package::has_original_source_operation(package) {
-        fsl_package::emit(package, &request.analysis())
-    } else {
-        let mut owner = fsl_package::UseEmissionBudget::new(limits, cancel);
-        let emission = match fsl_package::source_emission_operation(package, &mut owner) {
-            Ok(mut operation) => operation.emit(&request.analysis()),
-            Err(refusal) => AnalysisEmission::Refused(refusal),
-        };
-        emission
-    };
-    let closure = if matches!(&emission, AnalysisEmission::Complete(_)) {
-        fsl_package::provide_closure(package, limits)?
-    } else {
-        ClosureProvision::default()
-    };
-    Ok(PackageProvision::new(emission, closure))
+    fsl_package::provide_package(package, selections, limits, cancel)
 }
