@@ -712,7 +712,7 @@ fn moved_probabilistic_types_are_admitted_without_admitting_kernel_logic() {
     assert!(outcome.errors.is_empty(), "{}", outcome.report());
     assert_eq!(
         outcome.findings,
-        ["function fsl_eval_kernel::probabilistic::advance is shared outside the trusted base: checker code at fsl-replay/src/certificate.rs:4, producer code at fsl-eval-kernel/src/lib.rs:1"]
+        ["checker code names fsl_eval_kernel::probabilistic::advance outside the trusted base: fsl-replay/src/certificate.rs:4"]
     );
 }
 
