@@ -17383,7 +17383,6 @@ baseline	fsl-eval	reexport	automaton::Undefined
 origin	fsl-eval	reexport	automaton::Violated
 baseline	fsl-eval	reexport	automaton::Violated
 origin	fsl-eval	reexport	automaton::WindowState
-baseline	fsl-eval	reexport	automaton::WindowState
 origin	fsl-eval	reexport	automaton::bounded_formula_verdict
 baseline	fsl-eval	reexport	automaton::bounded_formula_verdict
 origin	fsl-eval	reexport	automaton::bounded_shape
@@ -74486,4 +74485,4 @@ baseline	fsl-string-edge	variant	error::Error::RulesMalformed
 origin	fsl-string-edge	variant	error::Error::RulesRead
 baseline	fsl-string-edge	variant	error::Error::RulesRead
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0xd660e31ac9607b2a
+# active fingerprint: 0x9e55c7e4b9c25e00
