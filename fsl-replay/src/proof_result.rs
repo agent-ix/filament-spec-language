@@ -10,11 +10,12 @@
 use fsl_semantics::check::NegotiationOutcome;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
-use crate::certificate::{CertificateLocus, CertificateRule};
+use crate::certificate::CertificateLocus;
 use crate::hybrid::SolverMethod;
 use crate::hybrid_replay::ReplayRecord;
 use crate::model_check::limits::ModelCheckLimit;
 use crate::model_check::state_graph::{StateGraphPropertyForm, WitnessSource};
+use crate::proof_result::certificate_rule::CertificateRule;
 use crate::proof_result::claim_forms::ClosedFormAnalysis;
 use crate::proof_result::hybrid_trace::HybridTrace;
 use crate::proof_result::native_prefix_refusal::{
@@ -44,6 +45,7 @@ use std::collections::BTreeSet;
 pub(crate) mod assumption_witness;
 mod basis_wire;
 pub(crate) mod certificate_refusals;
+pub(crate) mod certificate_rule;
 pub(crate) mod claim_forms;
 pub(crate) mod closed_form_outcome;
 mod cross_check;
@@ -59,7 +61,7 @@ mod graph_retention_tests;
 mod plugin;
 pub(crate) mod plugin_read;
 mod plugin_refusal;
-mod plugin_replay;
+pub(crate) mod plugin_replay;
 mod read_proof_cap;
 #[cfg(test)]
 mod refusal_value_tests;
@@ -70,6 +72,8 @@ pub use retention::RetainedUncertifiedProof;
 pub(crate) mod native_prefix_refusal;
 pub(crate) mod proof_certificate;
 pub(crate) mod protocol_causes;
+pub(crate) mod protocol_evidence;
+pub(crate) mod protocol_key;
 pub(crate) mod refinement_values;
 pub(crate) mod scalar_agreement;
 pub(crate) mod settlement;
@@ -91,7 +95,6 @@ pub use plugin_refusal::{
     read_plugin_cause_kind, FslOnlyCause, PluginInconclusiveRefused, PluginResultRefusal,
     ValueFault,
 };
-pub use plugin_replay::{PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal};
 pub use tool_failure::ToolFailure;
 pub(crate) use wire_members::{child, first_undefined, name_order};
 
@@ -1955,7 +1958,7 @@ pub struct TerminalRecord<D = crate::RecordedDiagnosticStream> {
     /// Genuine authority captured at verdict settlement; never read from wire.
     verdict_cancellation: Option<fsl_foundation::budget::VerdictCancellation>,
     replay: Option<ReplayResult>,
-    protocol_analysis_key: Option<crate::protocol_analysis::ProtocolAnalysisKey>,
+    protocol_analysis_key: Option<crate::proof_result::protocol_key::ProtocolAnalysisKey>,
     protocol_analysis_root: Option<crate::RuntimeValuePath>,
     /// The one diagnostic a `failed` record carries, when its settlement
     /// names one (FR-192: an internal failure's
@@ -1995,7 +1998,7 @@ pub struct TerminalRecordParts<D = crate::RecordedDiagnosticStream> {
     load_buffering_diagnostics: Option<D>,
     verdict_cancellation: Option<fsl_foundation::budget::VerdictCancellation>,
     replay: Option<ReplayResult>,
-    protocol_analysis_key: Option<crate::protocol_analysis::ProtocolAnalysisKey>,
+    protocol_analysis_key: Option<crate::proof_result::protocol_key::ProtocolAnalysisKey>,
     protocol_analysis_root: Option<crate::RuntimeValuePath>,
     diagnostic: Option<CatalogCode>,
     recording_diagnostic: Option<crate::outcome::RecordingDiagnostic>,
@@ -2504,7 +2507,7 @@ impl TerminalRecord {
         request_index: RequestIndex,
         backend: BackendId,
         value: TerminalValue,
-        key: Option<crate::protocol_analysis::ProtocolAnalysisKey>,
+        key: Option<crate::proof_result::protocol_key::ProtocolAnalysisKey>,
         root: Option<crate::RuntimeValuePath>,
     ) -> Self {
         let mut record = Self::with_backend(request_index, backend, value);
@@ -3277,7 +3280,9 @@ impl TerminalRecord {
 
     /// The original protocol-analysis key retained when its native result settled.
     /// Global-conformance records carry no projection or realizability key.
-    pub fn protocol_analysis_key(&self) -> Option<&crate::protocol_analysis::ProtocolAnalysisKey> {
+    pub fn protocol_analysis_key(
+        &self,
+    ) -> Option<&crate::proof_result::protocol_key::ProtocolAnalysisKey> {
         self.protocol_analysis_key.as_ref()
     }
 

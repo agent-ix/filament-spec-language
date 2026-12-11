@@ -20,6 +20,7 @@ use fsl_package::protocol_view::PortRef;
 use ix_trace_rs::implements;
 
 use super::RunLimit;
+use super::{Action, DecisionKind, Direction};
 use super::{JoinPolicy, OutstandingPolicy};
 use crate::ModelCheckLimit;
 
@@ -740,41 +741,9 @@ impl GlobalStructure {
     }
 }
 
-/// Whether a communication sends or receives.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum Direction {
-    /// A send.
-    Send,
-    /// A receive.
-    Receive,
-}
-
-/// One communication seen from a role (PA-10).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Action {
-    /// Send or receive.
-    pub direction: Direction,
-    /// The other role.
-    pub peer: CheckedNodeId,
-    /// The message type node.
-    pub message_type: CheckedNodeId,
-    /// The global event.
-    pub at: PortRef,
-}
-
-impl Action {
-    fn shape(&self) -> (Direction, &CheckedNodeId, &CheckedNodeId) {
-        (self.direction, &self.peer, &self.message_type)
-    }
-}
-
-/// The kind of a decision point (PA-27) that projection merges at.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DecisionKind {
-    /// A `choice`, owned by its `by` role.
-    Choice,
-    /// A `repeat` guard read, owned by its `by` role.
-    Repeat,
+/// What two actions are compared by, apart from where they happen.
+fn shape(action: &Action) -> (Direction, &CheckedNodeId, &CheckedNodeId) {
+    (action.direction, &action.peer, &action.message_type)
 }
 
 /// A decision point of the structure and its alternatives.
@@ -1044,8 +1013,8 @@ impl GlobalStructure {
         loop {
             let mut front_left = self.minimal(&left);
             let mut front_right = self.minimal(&right);
-            front_left.sort_by(|a, b| (a.shape(), &a.at).cmp(&(b.shape(), &b.at)));
-            front_right.sort_by(|a, b| (a.shape(), &a.at).cmp(&(b.shape(), &b.at)));
+            front_left.sort_by(|a, b| (shape(a), &a.at).cmp(&(shape(b), &b.at)));
+            front_right.sort_by(|a, b| (shape(a), &a.at).cmp(&(shape(b), &b.at)));
             // A layer holding an event beyond the horizon is not known.
             if front_left
                 .iter()
@@ -1062,7 +1031,7 @@ impl GlobalStructure {
             for action in front_left {
                 match remaining_right
                     .iter()
-                    .position(|other| other.shape() == action.shape())
+                    .position(|other| shape(other) == shape(&action))
                 {
                     Some(position) => {
                         let other = remaining_right.remove(position);

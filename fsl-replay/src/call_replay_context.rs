@@ -21,62 +21,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::call_requirements::{associate, package_name_of, CallRequirement, CallRequirements};
 use crate::compile::CompileUnit;
+use crate::identity::PackageId;
 use crate::limits::CallerLimits;
-use crate::proof_result::{PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal};
+use crate::proof_result::plugin_replay::{
+    PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal,
+};
 use crate::request::ReplayRequestWire;
 use crate::spine::{run_reading, Call, CallOutcome, DependencyInput, RunRefusal, RunRequest};
 use crate::witness::CanonicalAssignment;
-
-/// A checked package's identity and document-type contract version,
-/// independent of its contents. `version` is the wire's fixed
-/// `contract_version` tag, not a source-package revision.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct PackageId {
-    identity: Box<str>,
-    version: Box<str>,
-}
-
-impl PackageId {
-    #[implements("FR-404-AC-1", "FR-404-AC-5")]
-    pub(crate) fn from_checked_package(package: &fsl_package::CheckedPackage) -> Self {
-        Self::from_identity(package.checked().package_name())
-    }
-
-    #[implements("FR-404-AC-1", "FR-404-AC-5")]
-    pub(crate) fn from_identity(identity: &str) -> Self {
-        Self {
-            identity: identity.into(),
-            version: fsl_package::CHECKED_PACKAGE_V2.into(),
-        }
-    }
-
-    #[implements("FR-404-AC-2", "FR-404-AC-5")]
-    pub(crate) fn from_package_members(identity: String, version: String) -> Self {
-        Self {
-            identity: identity.into_boxed_str(),
-            version: version.into_boxed_str(),
-        }
-    }
-
-    /// The checked package's library identity.
-    #[implements("FR-404-AC-1", "FR-404-AC-5")]
-    pub fn identity(&self) -> &str {
-        &self.identity
-    }
-
-    /// The checked-package document-type tag (`contract_version`), not a
-    /// source-package revision.
-    #[implements("FR-404-AC-1", "FR-404-AC-5")]
-    pub fn version(&self) -> &str {
-        &self.version
-    }
-}
-
-impl std::fmt::Display for PackageId {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{}@{}", self.identity, self.version)
-    }
-}
 
 /// Opaque process-unique identity for one replay-context run.
 #[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
