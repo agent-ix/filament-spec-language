@@ -27,23 +27,12 @@ use crate::proof_result::{
 use crate::{ExactProbabilityGraphError, ProbabilityDocumentError};
 
 mod vocabulary;
-pub use vocabulary::{NotStatisticalRequest, SubjectLimits};
+pub use vocabulary::{NotStatisticalRequest, StatisticalRecord, SubjectLimits};
 
 /// `runtime_invariant`/`established-invariant-broken`: the diagnostic of an
 /// internal failure (ADR-013 O-16).
 const BROKEN: CatalogCode = CatalogCode::new("runtime_invariant", "established-invariant-broken");
 const NOT_YET: CatalogCode = CatalogCode::new("unsupported_construct", "not-yet-implemented");
-
-/// One EN-4 item's terminal record (FR-192).
-#[derive(Debug)]
-pub struct StatisticalRecord {
-    /// The terminal value.
-    pub value: TerminalValue,
-    /// The one diagnostic a `failed` record carries: an internal failure's
-    /// `runtime_invariant`/`established-invariant-broken`, or the stop's own
-    /// cause for an expansion stop that names no limit.
-    pub diagnostic: Option<CatalogCode>,
-}
 
 impl StatisticalRecord {
     fn of(value: TerminalValue) -> Self {
