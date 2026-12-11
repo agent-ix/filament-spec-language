@@ -48,13 +48,12 @@ pub struct Allowance {
     pub expires: (i64, u32, u32),
 }
 
-/// QSL-4417 gives `check` a named admission module, and the rule then allows
-/// that module instead of these items.
+/// QSL-4442 owns the reviewed package-admission exceptions enumerated below.
 const fn admission(item: &'static str, sites: usize) -> Allowance {
     Allowance {
         item,
         class: Class::PackageAdmission,
-        owner: "QSL-4417",
+        owner: "QSL-4442",
         sites,
         expires: (2027, 3, 31),
     }
@@ -935,11 +934,13 @@ mod tests {
     #[trace("FR-400-AC-80")]
     #[test]
     fn the_allowance_list_is_package_admission_with_one_owner_and_expiry() {
+        assert_eq!(ALLOWED.len(), 14);
+        assert_eq!(ALLOWED.iter().map(|entry| entry.sites).sum::<usize>(), 17);
         for entry in &ALLOWED {
             assert_eq!(entry.class, Class::PackageAdmission, "{}", entry.item);
             assert_eq!(
                 (entry.owner, entry.expires),
-                ("QSL-4417", (2027, 3, 31)),
+                ("QSL-4442", (2027, 3, 31)),
                 "{}",
                 entry.item
             );

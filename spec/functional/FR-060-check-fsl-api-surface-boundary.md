@@ -119,16 +119,24 @@ resolved `check` path.
 
 The allowlist has one class, package admission: the functions that build
 checked terms from a package, and their input, result and refusal types, which
-stay in `check`. Its entries are `package_clause`, `package_run_clause`,
+stay in `check`. The QSL-4442 audit retained these entries because their live
+`fsl-eval` call sites build source-side checked terms and refusals from forms
+already extracted by `fsl-package-read`, using evaluator domain context such
+as the type environment, population bindings and position limits. The reader
+crate's APIs decode and project package data; no existing reader API performs
+these source-check transformations with the same inputs and results. The 14
+distinct entries below cover 17 live source references. Its entries are
+`package_clause`, `package_run_clause`,
 `package_model_time_clause`, `package_hyper_clause`,
 `package_probabilistic_model`, `package_state_graph_claim`,
 `model_time_binding`, `hyper_clause_metadata`, `PackageStateGraphForm`,
 `PackageProbabilistic`, `ClauseCheck`, `PackageClauseRefusal`,
 `PackageProbabilisticRefusal` and `AssemblyRefusal`. Each entry records the
-item, the class, the owner QSL-4417 and the expiry 2027-03-31, and holds as
+item, the class, the owner QSL-4442 and the expiry 2027-03-31, and holds as
 [FR-400](FR-400-separate-checked-terms-from-the-checker.md) states for an
-allowance. QSL-4417 gives `check` a named admission module, and the rule then
-allows that module instead of the items.
+allowance. QSL-4442 tracks these reviewed exceptions while the package split
+continues; the rule allows only the enumerated defining paths and exact site
+counts above.
 
 ### Pending vs. live vs. failing
 
