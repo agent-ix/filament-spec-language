@@ -14,6 +14,10 @@ pub mod native_prefix;
 pub(crate) mod native_prefix;
 #[cfg(feature = "test-support")]
 pub use native_prefix::{with_producer_native_protocol_prefix, ProducerNativeProtocolPrefixView};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use native_prefix::{
+    with_producer_native_protocol_prefix, ProducerNativeProtocolPrefixView,
+};
 pub mod obligation_order;
 pub mod profile;
 pub mod project;
