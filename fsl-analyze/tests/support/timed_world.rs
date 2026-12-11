@@ -908,8 +908,8 @@ pub(crate) fn refining_from(
     )
 }
 
-/// [`refining_from`] with a second, empty native unit in the same checked
-/// package, for source-map identity tests.
+/// [`refining_from`] with a second native unit in the same checked package,
+/// for source-map identity tests.
 pub(crate) fn refining_with_secondary_source(
     abstract_document: &[u8],
     concrete_document: &[u8],
@@ -946,7 +946,8 @@ fn refining_from_units(
              profile t = \"filament.temporal.complete/v1\";\n\
              profile inf = \"filament.temporal.infinite-trace/v1\";\n\
              model A = \"{abstract_package}\";\n\
-             model M = \"{PACKAGE}\";\n"
+             model M = \"{PACKAGE}\";\n\
+             pre Secondary using v on A::Call::send {{ true }}\n"
         );
         let context = fsl_cst::ParserContext::new();
         let units = [

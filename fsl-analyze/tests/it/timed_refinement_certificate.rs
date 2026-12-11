@@ -11,6 +11,8 @@ use filament_exact::{Cancel, Integer};
 use fsl_analyze::zone_check::{
     check_free_delay_refinement, TimedRefinementUndecided, TimedSafetyOutcome,
 };
+use fsl_foundation::diagnostic::{Locus, StageFailure};
+use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_replay::{
     check_free_delay_zone_certificate, check_zone_certificate, CertificateCheckLimits,
     CertificateLocus, CertificateMember, CertificateRejection, CertificateRule, IncompleteCause,
@@ -177,12 +179,23 @@ fn changing_refinement_diagnostic_source_preserves_verdict_and_certificate_bytes
     assert_ne!(sources[0], sources[1]);
 
     let certificate = certified(&world);
+    let second_run_certificate = certified(&world);
     let certificate_bytes = serde_json::to_vec(
         &certificate
             .to_wire(serde_json::json!({"obligation": "same"}))
             .expect("the certificate writes"),
     )
     .expect("the wire value serializes");
+    let second_run_bytes = serde_json::to_vec(
+        &second_run_certificate
+            .to_wire(serde_json::json!({"obligation": "same"}))
+            .expect("the independent certificate writes"),
+    )
+    .expect("the independent wire value serializes");
+    assert_eq!(
+        certificate_bytes, second_run_bytes,
+        "independent runs write identical canonical certificate bytes",
+    );
 
     let primary = check_with(&world, certificate_request(&world), &certificate)
         .expect("the primary diagnostic source is admitted");
@@ -200,17 +213,7 @@ fn changing_refinement_diagnostic_source_preserves_verdict_and_certificate_bytes
 
     assert_eq!(primary, ZoneCertificateVerdict::Accepted);
     assert_eq!(secondary, primary);
-    assert_eq!(
-        serde_json::to_vec(
-            &certificate
-                .to_wire(serde_json::json!({"obligation": "same"}))
-                .expect("the certificate writes"),
-        )
-        .expect("the wire value serializes"),
-        certificate_bytes,
-    );
-
-    let reader_refusal = |artifact_identity: &fsl_foundation::source::provenance::RawSourceRef| {
+    let reader_locus = |artifact_identity: &RawSourceRef| {
         let mut request = certificate_request(&world);
         let fsl_replay::CertifiedItem::Refinement {
             abstract_package: Ok(abstract_package),
@@ -226,28 +229,57 @@ fn changing_refinement_diagnostic_source_preserves_verdict_and_certificate_bytes
         .expect("the abstract package emits");
         let mut wire: serde_json::Value =
             serde_json::from_slice(emission.package().bytes()).expect("emitted JSON");
-        wire["package"]["identity"] = serde_json::json!("test/different-package");
+        wire["name"] = serde_json::json!("test/different-package");
         emission = emission
             .with_package_bytes(serde_json::to_vec(&wire).expect("the modified wire serializes"));
         abstract_package.package = emission.package().clone();
         abstract_package.artifact_identity = artifact_identity.clone();
         match check_with(&world, request, &certificate) {
-            Err(ZoneCertificateRefusal::Provision(refusal)) => {
-                (refusal.code(), format!("{refusal:?}"))
-            }
+            Err(ZoneCertificateRefusal::Provision(refusal)) => match *refusal {
+                fsl_package::ImportViewRefusal::Read { refusal, .. } => match *refusal {
+                    StageFailure::Refused(fsl_package_base::V2ReadRefusal::IdentityMismatch {
+                        locus,
+                        ..
+                    }) => *locus,
+                    other => {
+                        panic!("the package name mismatch has a typed reader refusal: {other:?}")
+                    }
+                },
+                other => panic!("the package name mismatch is an I2 read refusal: {other:?}"),
+            },
             other => panic!("the package name mismatch is a reader refusal: {other:?}"),
         }
     };
-    let (primary_code, primary_locus) = reader_refusal(sources[0]);
-    let (secondary_code, secondary_locus) = reader_refusal(sources[1]);
-    assert_eq!(primary_code, secondary_code);
-    assert!(primary_locus.contains(sources[0].identity()));
-    assert!(secondary_locus.contains(sources[1].identity()));
-    assert_eq!(
-        primary_locus.replace(sources[0].identity(), "<diagnostic-source>"),
-        secondary_locus.replace(sources[1].identity(), "<diagnostic-source>"),
-        "only the reader's diagnostic artifact identity changes",
-    );
+    for source in &sources {
+        assert_eq!(
+            reader_locus(source),
+            Locus::Artifact {
+                identity: (**source).clone(),
+                pointer: "/name".parse().expect("the package name pointer is valid"),
+            },
+            "I2 locates the package-name mismatch at the supplied source",
+        );
+    }
+
+    let nonmember = RawSourceRef::new("test", "not-in-package").expect("valid identity");
+    let mut nonmember_request = certificate_request(&world);
+    let fsl_replay::CertifiedItem::Refinement {
+        abstract_package: Ok(abstract_package),
+        ..
+    } = &mut nonmember_request.item
+    else {
+        panic!("the request carries refinement package evidence");
+    };
+    abstract_package.artifact_identity = nonmember.clone();
+    match check_with(&world, nonmember_request, &certificate) {
+        Err(ZoneCertificateRefusal::Provision(refusal)) => match *refusal {
+            fsl_package::ImportViewRefusal::ArtifactIdentity { identity, .. } => {
+                assert_eq!(identity, nonmember);
+            }
+            other => panic!("the nonmember source identity is refused by the reader: {other:?}"),
+        },
+        other => panic!("the nonmember source identity cannot pass admission: {other:?}"),
+    }
 }
 
 /// FR-900-AC-1: the abstract clock is present in the zone certificate and
