@@ -28,7 +28,7 @@ type SourceKey = Vec<u8>;
 pub mod long_run;
 
 #[path = "elapsed_region/solve.rs"]
-pub mod solve;
+mod solve;
 pub use solve::{solve, solve_at, Solution};
 
 #[derive(Clone)]
@@ -51,7 +51,7 @@ pub struct SourceGraph {
 }
 
 #[path = "elapsed_region/source_region.rs"]
-pub mod source_region;
+mod source_region;
 
 /// Producer-private continuation metadata for an elapsed product.
 pub struct Analysis {

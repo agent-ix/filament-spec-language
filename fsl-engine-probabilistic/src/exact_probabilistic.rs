@@ -25,12 +25,12 @@
 //! probability product key") are built here. The checker re-derives keys
 //! independently from the checked claim.
 
-pub mod build;
+mod build;
 mod class_rows;
 pub use class_rows::target as race_class_target;
-pub mod digital;
+mod digital;
 pub use fsl_engine_kernel::exact_probabilistic::{digital_grid, model_constraints};
-pub mod not_markov;
+mod not_markov;
 
 /// Derive the timed context and scaled horizon for a finite timed measure.
 #[doc(hidden)]
@@ -40,24 +40,24 @@ pub fn timed_measure_objective(
 ) -> Result<(fsl_replay::TimedProbabilityObjective, u64), ProductRefusal> {
     digital::timed_measure_objective(system, claim)
 }
-pub mod fair;
+mod fair;
 pub mod fair_elapsed;
-pub mod fair_interval;
-pub mod finite_horizon;
+mod fair_interval;
+mod finite_horizon;
 pub mod manifest;
 pub mod plan;
-pub mod product_key;
-pub mod region;
+mod product_key;
+mod region;
 pub mod reset_long_run;
-pub mod residual;
-pub mod reward_interval;
+mod residual;
+mod reward_interval;
 pub mod route;
-pub mod rows;
-pub mod store;
-pub mod tail;
-pub mod unbounded;
-pub mod window;
-pub mod witness;
+mod rows;
+mod store;
+mod tail;
+mod unbounded;
+mod window;
+mod witness;
 
 pub use product_key::digital_clock_valuation;
 

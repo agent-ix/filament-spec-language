@@ -15,10 +15,10 @@ use super::super::super::region::Region;
 use crate::zone_check::dbm::{Bound, Dbm};
 
 #[path = "long_run/source.rs"]
-pub mod source;
+mod source;
 
 #[path = "long_run/grid.rs"]
-pub mod grid;
+mod grid;
 
 pub use grid::derive as derive_grid;
 pub use grid::Grid;
