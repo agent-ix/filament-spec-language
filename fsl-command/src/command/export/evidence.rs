@@ -554,11 +554,8 @@ mod tests {
             }
         ));
         let failure = crate::command::RunError::new(error, crate::Sources::default());
-        let document: Value = serde_json::from_slice(
-            &failure
-                .outcome_document(fsl_replay::Operation::Export)
-                .to_bytes()
-                .unwrap(),
+        let document = crate::outcome_format::outcome_document_value(
+            &failure.outcome_document(fsl_replay::Operation::Export),
         )
         .unwrap();
         assert_eq!(document["category"], "incomplete");

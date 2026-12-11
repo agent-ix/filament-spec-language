@@ -16,7 +16,6 @@ use fsl_replay::{
     WitnessValue,
 };
 use ix_trace_rs::trace;
-use serde_json::json;
 use std::collections::BTreeMap;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -391,22 +390,18 @@ fn an_owner_the_unit_does_not_import_refuses_typed() {
     assert_eq!(refusal.cause(), Some("missing-selection"));
 
     let document = fsl_replay::OutcomeDocument::from_replay_refusal(&refusal);
-    let wire: serde_json::Value = serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
-    let schema: serde_json::Value =
-        serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1).unwrap();
-    let schema = jsonschema::JSONSchema::options()
-        .with_draft(jsonschema::Draft::Draft202012)
-        .compile(&schema)
-        .unwrap();
-    assert!(schema.is_valid(&wire), "{wire}");
-    let diagnostic = &wire["diagnostics"][0];
-    assert_eq!(diagnostic["code"], "missing_import", "{wire}");
-    assert_eq!(diagnostic["cause"], "missing-selection", "{wire}");
-    assert_eq!(diagnostic["selection"], "function-owner", "{wire}");
+    let diagnostic =
+        serde_json::to_value(&document.diagnostics()[0]).expect("typed diagnostic projects");
+    assert_eq!(
+        document.category(),
+        filament_semantic_value::catalog::Category::Refusal
+    );
+    assert_eq!(diagnostic["code"], "missing_import");
+    assert_eq!(diagnostic["cause"], "missing-selection");
+    assert_eq!(diagnostic["selection"], "function-owner");
     assert_eq!(
         diagnostic["hint"],
-        "Name a function_owner that the program imports directly, or add the import.",
-        "{wire}"
+        "Name a function_owner that the program imports directly, or add the import."
     );
 
     // A unit importing only `test/wrap`, which imports `test/units`: the lock

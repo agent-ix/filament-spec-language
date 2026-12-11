@@ -56,8 +56,13 @@ fn systems_interface_public_native_run() {
                 serde_json::to_value(&result.value).expect("native result"),
             ),
             Err(error) => {
-                let document = serde_json::to_value(error.outcome_document(Operation::Execute))
-                    .expect("typed refusal outcome");
+                let document: serde_json::Value = serde_json::from_slice(
+                    &fsl_command::outcome_format::outcome_document_bytes(
+                        &error.outcome_document(Operation::Execute),
+                    )
+                    .expect("typed refusal outcome writes"),
+                )
+                .expect("typed refusal outcome");
                 (error.category().exit_code(), document)
             }
         };

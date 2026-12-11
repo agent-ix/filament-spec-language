@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use filament_semantic_value::catalog::Category;
-use fsl_command::command::{RunLimits, RequestOverrides};
+use fsl_command::command::{RequestOverrides, RunLimits};
 use fsl_foundation::SettingName;
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -237,8 +237,7 @@ pub(super) fn execute(
         Err(error) => {
             let outcome = error.outcome_document(fsl_replay::Operation::Monitor);
             let category = outcome.category();
-            let bytes = outcome
-                .to_bytes()
+            let bytes = fsl_command::outcome_format::outcome_document_bytes(&outcome)
                 .map_err(|error| Failure::decode("", error.to_string()))?;
             (bytes, category, false)
         }

@@ -537,8 +537,13 @@ fn stack_safe_prove_provider_deep() {
             }
         ));
         assert!(results.counterexamples.is_empty());
-        let document = serde_json::to_value(results.document().expect("the proof document writes"))
-            .expect("JSON");
+        let document: serde_json::Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(
+                &results.document().expect("the proof document writes"),
+            )
+            .expect("proof document bytes"),
+        )
+        .expect("JSON");
         assert_eq!(document["format"], json!("filament-outcome/1"));
         assert_eq!(document["operation"], json!("analyze"));
         assert_eq!(document["category"], json!("success"), "{document}");

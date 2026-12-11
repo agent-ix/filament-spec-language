@@ -190,10 +190,10 @@ fn genuine_source_and_package_acquisition_failure_retains_original_rows_in_both_
                 let expected_details = json!({"resource":"input bytes", "bound":"1", "actual":bytes.len().to_string()});
                 let failure = reader.recording_result_error(error);
                 let legacy = command::output::error(&failure, false).unwrap();
-                let native_bytes = failure
-                    .outcome_document(Operation::Analyze)
-                    .to_bytes()
-                    .unwrap();
+                let native_bytes = crate::outcome_format::outcome_document_bytes(
+                    &failure.outcome_document(Operation::Analyze),
+                )
+                .unwrap();
                 let native: Value = serde_json::from_slice(&native_bytes).unwrap();
                 let native_items = native["items"].as_array().unwrap();
                 assert_eq!(native_items.len(), 1, "{route}");
@@ -419,10 +419,10 @@ fn genuine_source_and_package_partial_ok_accounting_cannot_use_err_omission() {
                 );
                 let failure = reader.recording_result_error(error);
                 let legacy = command::output::error(&failure, false).unwrap();
-                let native_bytes = failure
-                    .outcome_document(Operation::Analyze)
-                    .to_bytes()
-                    .unwrap();
+                let native_bytes = crate::outcome_format::outcome_document_bytes(
+                    &failure.outcome_document(Operation::Analyze),
+                )
+                .unwrap();
                 let native: Value = serde_json::from_slice(&native_bytes).unwrap();
                 assert_eq!(legacy["details"]["recording"], native["items"], "{route}");
                 let retained = &native["items"][0];

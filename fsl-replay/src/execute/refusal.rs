@@ -698,3 +698,6 @@ impl From<&ReplayRefusal> for TerminalValue {
 pub(crate) fn fault(invariant: &'static str) -> ReplayRefusal {
     ReplayRefusal::Fault(crate::fault::identity("replay", invariant))
 }
+
+#[cfg(test)]
+mod terminal_record_tests;

@@ -1442,7 +1442,7 @@ impl<'a> AnalyzeReadContext<'a> {
             &routes,
             &mut output_admission,
         )?;
-        let native_json = serde_json::to_value(&native)?;
+        let native_json = crate::outcome_format::outcome_document_value(&native)?;
         if document.as_json()["last_stage"] != native_json["last_stage"] {
             return Err(AnalyzeReadError::Context("/last_stage"));
         }

@@ -403,9 +403,7 @@ baseline	file	fsl-replay/src/probability_certificate/document/timed/elapsed/elap
 baseline	file	fsl-replay/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/law_cell.rs	-	3632
 baseline	file	fsl-replay/src/probability_certificate/document/timed/window.rs	-	3603
 baseline	file	fsl-replay/src/proof_result.rs	-	7593
-baseline	file	fsl-replay/src/reference_codec.rs	-	4692
 baseline	file	fsl-replay/src/refinement/step.rs	-	3161
-baseline	file	fsl-replay/src/spine.rs	-	4981
 baseline	file	fsl-replay/src/spine/call/tests.rs	-	3738
 baseline	file	fsl-replay/src/spine/clause.rs	-	4899
 baseline	file	fsl-replay/src/spine/clause/temporal.rs	-	5167
@@ -582,8 +580,6 @@ baseline	function	fsl-replay/src/probability_certificate/witness/undefined.rs	re
 baseline	function	fsl-replay/src/probability_certificate/witness/undefined_timed.rs	replay#1	461
 baseline	function	fsl-replay/src/refinement/step.rs	decide_step#1	353
 baseline	function	fsl-replay/src/scalar_smt.rs	encode_scalar_smt_query#1	308
-baseline	function	fsl-replay/src/spine.rs	check_message_protocol_anchor#1	389
-baseline	function	fsl-replay/src/spine.rs	check_message_temporal#1	349
 baseline	function	fsl-replay/src/spine/clause.rs	run_compiling#1	337
 baseline	function	fsl-replay/src/spine/clause/clause_state.rs	from_bytes#1	347
 baseline	function	fsl-replay/src/spine/clause/temporal.rs	run_temporal_meter#1	875

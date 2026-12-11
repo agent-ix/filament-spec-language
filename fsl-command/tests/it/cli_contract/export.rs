@@ -251,7 +251,10 @@ fn explicit_export_selection_preserves_bounds_and_output_overrides() {
     })
     .unwrap();
     assert_eq!(result.exit_code, 0);
-    let document = serde_json::to_value(result.outcome.unwrap()).unwrap();
+    let document: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&result.outcome.unwrap()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(document["result"]["kind"], "exported");
     let text = document["result"]["export"]["target_text"]
         .as_str()

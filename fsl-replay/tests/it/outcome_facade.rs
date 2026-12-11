@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A driver outside the crate builds and writes the `filament-outcome/1`
-//! document through `fsl_replay`'s root alone, with no serializer of its own.
+//! A driver outside the crate builds typed outcomes through `fsl_replay`'s root.
 
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::BackendId;
@@ -10,11 +9,22 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-/// FR-286-AC-3: a `prove` document built and written through the facade
-/// carries its items in request order under the `filament-outcome/1` format.
+fn typed_projection(document: &OutcomeDocument) -> serde_json::Value {
+    serde_json::json!({
+        "operation": document.operation(),
+        "category": document.category().as_str(),
+        "last_stage": document.last_stage(),
+        "items": document.items(),
+        "diagnostics": document.diagnostics(),
+        "result": document.result_data(),
+    })
+}
+
+/// FR-286-AC-3: a typed `prove` document built through the facade carries its
+/// items in request order.
 #[trace("TC-770", "FR-286-AC-3", "FR-270-AC-5")]
 #[test]
-fn a_driver_writes_a_prove_document_through_the_facade() {
+fn a_driver_builds_a_prove_document_through_the_facade() {
     let backend = BackendId::new("outcome-backend");
     let mut proved = TerminalRecord::proved(RequestIndex::new(0), backend.clone(), 2);
     let mut failed = TerminalRecord::failed(RequestIndex::new(1), backend);
@@ -23,9 +33,7 @@ fn a_driver_writes_a_prove_document_through_the_facade() {
         OutcomeItem::from_terminal(&mut failed),
     ];
     let document = OutcomeDocument::settled(Operation::Prove, Some(OutcomeStage::S8), items);
-    let written: serde_json::Value =
-        serde_json::from_slice(&document.to_bytes().expect("encodes")).expect("is JSON");
-    assert_eq!(written["format"], "filament-outcome/1");
+    let written = typed_projection(&document);
     assert_eq!(written["operation"], "prove");
     assert_eq!(written["last_stage"], "S8");
     assert_eq!(written["category"], "internal-failure");
@@ -41,11 +49,11 @@ fn a_driver_writes_a_prove_document_through_the_facade() {
     assert_ne!(ItemLabel::Proved, ItemLabel::Failed);
 }
 
-/// TC-774 partial: the typed plugin record's JSON keeps its trusted label.
+/// TC-774 partial: the typed plugin record keeps its trusted label.
 /// The separate FR-298 rendering clauses are owned by fsl-inspect.
 #[trace("TC-774", "FR-290-AC-4")]
 #[test]
-fn plugin_proof_json_keeps_the_trusted_certification() {
+fn plugin_proof_keeps_the_trusted_certification() {
     let backend = BackendId::new("acme-prover");
     let basis = read_plugin_basis(&serde_json::json!({"type": "exhaustive"}))
         .expect("exhaustive is an admitted plugin basis");
@@ -56,8 +64,7 @@ fn plugin_proof_json_keeps_the_trusted_certification() {
         Some(OutcomeStage::S8),
         vec![OutcomeItem::from_terminal(&mut record)],
     );
-    let written: serde_json::Value =
-        serde_json::from_slice(&document.to_bytes().expect("encodes")).expect("is JSON");
+    let written = typed_projection(&document);
 
     assert_eq!(written["items"][0]["result"], "proved");
     assert_eq!(written["items"][0]["certification"], "trusted");
@@ -174,8 +181,8 @@ mod determinism {
         )
     }
 
-    /// The outcome document bytes of running `f` in `text`.
-    pub fn document(text: &str) -> Vec<u8> {
+    /// A typed projection of running `f` in `text`.
+    pub fn document(text: &str) -> serde_json::Value {
         let call = Call::new(
             "f".to_owned(),
             Vec::new(),
@@ -196,15 +203,14 @@ mod determinism {
             &Default::default(),
             &Cancel::new(),
         ));
-        OutcomeDocument::from_run(&mut result, None)
-            .expect("non-semantic run outcome serializes")
-            .to_bytes()
-            .expect("encodes")
+        let document = OutcomeDocument::from_run(&mut result, None)
+            .expect("non-semantic run outcome produces an outcome");
+        super::typed_projection(&document)
     }
 
     /// Compile one generated program once, then run each listed function call
     /// independently through the same checked package.
-    fn batch_documents(source: &str, functions: &[&str]) -> Vec<Vec<u8>> {
+    fn batch_documents(source: &str, functions: &[&str]) -> Vec<serde_json::Value> {
         let compilation = ProgramCompilationRequest {
             source: SourceIdentity::new("agent-ix", "test:determinism-batch"),
             path: "program.native".to_owned(),
@@ -235,10 +241,9 @@ mod determinism {
             .into_iter()
             .map(|item| match item {
                 ProgramBatchItemResult::Call(Ok(mut call)) => {
-                    OutcomeDocument::from_call(&mut call.outcome, None)
-                        .expect("non-semantic call outcome serializes")
-                        .to_bytes()
-                        .expect("encodes")
+                    let document = OutcomeDocument::from_call(&mut call.outcome, None)
+                        .expect("non-semantic call outcome produces an outcome");
+                    super::typed_projection(&document)
                 }
                 ProgramBatchItemResult::Call(Err(refusal)) => {
                     panic!("unexpected generated call refusal: {refusal:?}")
@@ -270,7 +275,7 @@ mod determinism {
         fold: Fold,
         elements: &[u8],
         permuted: &[u8],
-    ) -> (Vec<u8>, Vec<u8>) {
+    ) -> (serde_json::Value, serde_json::Value) {
         let first = source(kind, fold, elements);
         let second = source(kind, fold, permuted);
         let combined = paired_source(&first, &second);
@@ -352,15 +357,15 @@ mod determinism {
         }
     }
 
-    /// Provenance: QSL-2063 P1. The 256 generated cases cover repeated call outcomes and include
-    /// a real clause-run violation with its refuted-claim witness.
+    /// Provenance: QSL-2063 P1. The 256 generated cases cover repeated typed call outcomes and
+    /// include a real clause-run violation with its refuted-claim witness.
     #[trace("TC-468", "FR-109-AC-1")]
     #[test]
-    fn same_request_twice_gives_byte_identical_outcomes() {
+    fn same_request_twice_gives_identical_typed_outcomes() {
         let counts = std::cell::Cell::new((0u32, 0u32));
         let violation_checked = std::cell::Cell::new(false);
         prop::run(
-            "same_request_twice_gives_byte_identical_outcomes",
+            "same_request_twice_gives_identical_typed_outcomes",
             prop::config(256),
             &requests(vec![Kind::Sequence, Kind::Set, Kind::Bag]),
             |request| {
@@ -377,33 +382,27 @@ mod determinism {
                 };
                 prop_assert_eq!(&first, &second, "{}", text);
                 if !violation_checked.replace(true) {
-                    let child_version = i64::from(
-                        request
-                            .elements
-                            .iter()
-                            .copied()
-                            .map(u32::from)
-                            .sum::<u32>()
-                            % 2,
+                    let child_version =
+                        i64::from(request.elements.iter().copied().map(u32::from).sum::<u32>() % 2);
+                    let first = super::typed_projection(
+                        &super::super::clause_evaluation_facade::parent_order_violation_document(
+                            child_version,
+                        ),
                     );
-                    let first =
-                        super::super::clause_evaluation_facade::parent_order_violation_document_bytes(
+                    let second = super::typed_projection(
+                        &super::super::clause_evaluation_facade::parent_order_violation_document(
                             child_version,
-                        );
-                    let second =
-                        super::super::clause_evaluation_facade::parent_order_violation_document_bytes(
-                            child_version,
-                        );
+                        ),
+                    );
                     prop_assert_eq!(&first, &second, "child version {}", child_version);
-                    let written: serde_json::Value = serde_json::from_slice(&first).expect("JSON");
-                    prop_assert_eq!(&written["category"], "violation");
-                    prop_assert_eq!(&written["items"][0]["result"], "refuted");
+                    prop_assert_eq!(&first["category"], "violation");
+                    prop_assert_eq!(&first["items"][0]["result"], "refuted");
                     prop_assert!(
-                        !written["items"][0]["witness"].is_null(),
+                        !first["items"][0]["witness"].is_null(),
                         "the violation document carries its counterexample witness"
                     );
                 }
-                let success = String::from_utf8_lossy(&first).contains("\"category\":\"success\"");
+                let success = first["category"] == "success";
                 prop_assert_eq!(success, expected, "{}", text);
                 let (c, r) = counts.get();
                 counts.set(if expected { (c + 1, r) } else { (c, r + 1) });
@@ -434,7 +433,7 @@ mod determinism {
             assert!(
                 run_value(&text).is_some(),
                 "{fold:?} did not complete:\n{text}\n{}",
-                String::from_utf8_lossy(&document(&text))
+                document(&text)
             );
         }
     }
@@ -446,8 +445,7 @@ mod determinism {
         let text = source(Kind::Bag, Fold::SumNarrow, &[3, 4, 5]);
         let (first, second) = (document(&text), document(&text));
         assert_eq!(first, second);
-        let written: serde_json::Value = serde_json::from_slice(&first).unwrap();
-        assert_ne!(written["category"], "success", "{written}");
+        assert_ne!(first["category"], "success", "{first}");
     }
 
     /// Provenance: QSL-2063 P2. Permuting the elements of a Set or Bag literal leaves the
@@ -567,8 +565,7 @@ mod determinism {
                         "{HEADER}function f using v(): Int[0, 9] pure {{ let s: Sequence<Int[0, 9]>[0, 4] = ({}) in (s[{at}]) }}\n",
                         literal(Kind::Sequence, elements)
                     );
-                    let written: serde_json::Value =
-                        serde_json::from_slice(&document(&text)).expect("JSON");
+                    let written = document(&text);
                     prop_assert_eq!(
                         &written["diagnostics"][0]["cause"],
                         "unproved-presence",

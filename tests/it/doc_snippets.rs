@@ -165,9 +165,11 @@ fn run_at_stage(fence: &Fence) -> Result<Option<String>, String> {
 }
 
 fn first_refusal(document: &OutcomeDocument) -> Result<Option<String>, String> {
-    let value: Value =
-        serde_json::from_slice(&document.to_bytes().map_err(|error| error.to_string())?)
-            .map_err(|error| error.to_string())?;
+    let value: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(document)
+            .map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())?;
     if value["category"] == "success" {
         return Ok(None);
     }

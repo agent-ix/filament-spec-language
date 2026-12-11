@@ -20,7 +20,7 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
-use fsl_replay::outcome::ProtocolConformanceOutput;
+use fsl_replay::outcome::{ProtocolConformanceOutput, RecordingConformanceOutput};
 use fsl_replay::TemporalCounterexample;
 use fsl_replay::{CounterexampleKind, FamilyPayload, ReplayLimits, TerminalRecord};
 use ix_trace_rs::implements;
@@ -842,18 +842,19 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
             ));
         }
     };
-    let accounting = match fsl_replay::outcome::recording_accounting::RecordingAccountingStorage::prepare(
-        system, original, cancel, locus,
-    ) {
-        Ok(accounting) => accounting,
-        Err(error) => {
-            return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Recording(
-                Box::new(super::recording::RecordingRefusal::native_prefix_failure(
-                    error,
-                )),
-            ));
-        }
-    };
+    let accounting =
+        match fsl_replay::outcome::recording_accounting::RecordingAccountingStorage::prepare(
+            system, original, cancel, locus,
+        ) {
+            Ok(accounting) => accounting,
+            Err(error) => {
+                return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Recording(
+                    Box::new(super::recording::RecordingRefusal::native_prefix_failure(
+                        error,
+                    )),
+                ));
+            }
+        };
     let owned_root = match assessed_root.recording_copy_funded(system, original, cancel, locus) {
         Ok(root) => root,
         Err(error) => {
@@ -3503,6 +3504,7 @@ pub(crate) fn recording_output(
         &mut |_, _| Ok(()),
     )
     .expect("the original plain recording projection serializes")
+    .into_ordinary()
 }
 
 /// The wire results of a recording's obligations.
@@ -3550,7 +3552,7 @@ pub(crate) fn recording_output_funded<M: fsl_eval::simulation::protocol::MemoryM
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
-) -> Result<std::sync::Arc<ProtocolConformanceOutput>, super::recording::RecordingRefusal> {
+) -> Result<std::sync::Arc<RecordingConformanceOutput>, super::recording::RecordingRefusal> {
     let mut admit = |kind, amount| {
         fsl_replay::protocol_analysis::admit_native_protocol_charge(
             system, original, cancel, kind, amount, locus,
@@ -3559,7 +3561,7 @@ pub(crate) fn recording_output_funded<M: fsl_eval::simulation::protocol::MemoryM
     };
     admit(
         filament_contract_model::NativeJoinChargeKind::Storage,
-        (std::mem::size_of::<ProtocolConformanceOutput>() + 2 * std::mem::size_of::<usize>())
+        (std::mem::size_of::<RecordingConformanceOutput>() + 2 * std::mem::size_of::<usize>())
             as u128,
     )?;
     let output = project_recording_output(
@@ -3608,14 +3610,14 @@ fn project_recording_output(
         filament_contract_model::NativeJoinChargeKind,
         u128,
     ) -> Result<(), super::recording::RecordingRefusal>,
-) -> Result<ProtocolConformanceOutput, super::recording::RecordingRefusal> {
+) -> Result<RecordingConformanceOutput, super::recording::RecordingRefusal> {
     let obligations =
         project_recording_obligations(&assessment.obligations, identity, witness, cause, admit)?;
     let mut premises = recording_output_vec(assessment.closure.premises.len(), admit)?;
     for original in &assessment.closure.premises {
         premises.push(premise(original)?);
     }
-    Ok(ProtocolConformanceOutput {
+    Ok(RecordingConformanceOutput {
         obligations,
         closure: fsl_replay::ConformanceClosureOutput {
             state: recording_output_text(&assessment.closure.state, admit)?,

@@ -149,6 +149,7 @@ fn fsl_command_run_text_includes_paid_short_witness_values() {
     .expect("JSON outcome renders with the same retained source map");
     assert_eq!(
         json.value().bytes(),
-        document.to_bytes().expect("outcome document serializes")
+        fsl_command::outcome_format::outcome_document_bytes(document)
+            .expect("outcome document serializes")
     );
 }

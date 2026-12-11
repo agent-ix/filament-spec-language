@@ -235,7 +235,7 @@ mod deep_tests {
     use ix_trace_rs::trace;
 
     use super::*;
-    use crate::hybrid_replay::deep::{on_small_stack, DEPTH};
+    use crate::hybrid_replay::stack::{on_small_stack, DEPTH};
 
     /// TC-902: the atoms of a 100,000-deep claim formula are collected in
     /// order, and the last is found by its position, on a 512 KiB stack, by

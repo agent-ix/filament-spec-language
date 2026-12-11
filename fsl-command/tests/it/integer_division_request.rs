@@ -62,7 +62,11 @@ fn run_body(law: Option<Value>, function: &str) -> Value {
 
 /// The FR-286 outcome document of a refused command.
 fn outcome(error: &command::RunError, operation: Operation) -> Value {
-    serde_json::from_slice(&error.outcome_document(operation).to_bytes().unwrap()).unwrap()
+    serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document(operation))
+            .unwrap(),
+    )
+    .unwrap()
 }
 
 /// The definition identity the law name `law` selects.
@@ -96,8 +100,11 @@ fn division_laws(package: &[u8]) -> Vec<String> {
 
 /// `(code, cause, message)` of a refused command's first diagnostic.
 fn refusal(error: &command::RunError, operation: Operation) -> (String, String, String) {
-    let document: Value =
-        serde_json::from_slice(&error.outcome_document(operation).to_bytes().unwrap()).unwrap();
+    let document: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document(operation))
+            .unwrap(),
+    )
+    .unwrap();
     let diagnostic = &document["diagnostics"][0];
     (
         diagnostic["code"].as_str().unwrap_or_default().to_owned(),

@@ -6829,6 +6829,19 @@ struct SettledParts {
     graphs: super::DocumentGraphs,
 }
 
+/// Whether an item's conformance members, shared recording rows first, publish
+/// a replay result; an item with neither is not held back.
+fn replay_was_published(
+    shared: Option<&fsl_replay::outcome::SharedRecordingOutput>,
+    ordinary: Option<&fsl_replay::outcome::ProtocolConformanceOutput>,
+) -> bool {
+    match (shared, ordinary) {
+        (Some(shared), _) => shared.output().replay.is_some(),
+        (None, Some(ordinary)) => ordinary.replay.is_some(),
+        (None, None) => true,
+    }
+}
+
 /// The FR-621 document of a run: the engines' records beside the items
 /// settled without running, each item's entry, the aggregate, the registry
 /// and the exit code. The source route and the package route (FR-850)
@@ -7001,9 +7014,7 @@ fn write_run(
             .collect(),
     );
     let mut category = base.category();
-    let mut document = serde_json::to_value(&base).map_err(|_| AnalyzeDocumentError::Fault)?;
-    document["operation"] =
-        serde_json::to_value(operation).map_err(|_| AnalyzeDocumentError::Fault)?;
+    let mut document = outcome_document_data_value(&base, operation)?;
     let written: Vec<Value> = document["items"].as_array().cloned().unwrap_or_default();
     let mut items = Vec::with_capacity(records.len());
     let mut unavailable = BTreeSet::new();
@@ -7065,25 +7076,22 @@ fn write_run(
             ),
         }
         .map_err(accounting_document_error)?;
-        let replay_was_published = outcome
-            .shared_recording_outputs
-            .get(&index)
-            .map(fsl_replay::outcome::SharedRecordingOutput::output)
-            .or_else(|| outcome.protocol_conformance.get(&index))
-            .is_none_or(|conformance| conformance.replay.is_some());
-        let target = replay_was_published
-            .then(|| {
-                outcome
-                    .counterexamples
-                    .iter()
-                    .find(|found| found.request_index == index)
-                    .and_then(|found| {
-                        claim_name
-                            .as_deref()
-                            .and_then(|name| replay_target(found, name))
-                    })
-            })
-            .flatten();
+        let target = replay_was_published(
+            outcome.shared_recording_outputs.get(&index),
+            outcome.protocol_conformance.get(&index),
+        )
+        .then(|| {
+            outcome
+                .counterexamples
+                .iter()
+                .find(|found| found.request_index == index)
+                .and_then(|found| {
+                    claim_name
+                        .as_deref()
+                        .and_then(|name| replay_target(found, name))
+                })
+        })
+        .flatten();
         let mut axes = OutcomeAxes::of_record(record.value(), disposed);
         if !disposed {
             if let Some(super::Counterexample::StateGraph(graph)) = outcome
@@ -7184,9 +7192,7 @@ fn write_run(
         )
         .map_err(outcome_item_document_error)?;
         category = base.category();
-        document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
-        document["operation"] =
-            serde_json::to_value(operation).map_err(|_| AnalyzeDocumentError::Fault)?;
+        document = outcome_document_data_value(&base, operation)?;
         if document["category"] != "internal-failure" {
             document["last_stage"] =
                 serde_json::to_value(entered_stage).map_err(|_| AnalyzeDocumentError::Fault)?;
@@ -7337,9 +7343,14 @@ fn unavailable_graph_item(
         output_owner,
     )
     .map_err(outcome_item_document_error)?;
-    let document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
+    let written = serde_json::to_value(base.items())
+        .map_err(|_| AnalyzeDocumentError::Fault)?
+        .as_array()
+        .and_then(|items| items.first())
+        .cloned()
+        .ok_or(AnalyzeDocumentError::Fault)?;
     item_document(
-        document["items"][0].clone(),
+        written,
         ItemMembers {
             recording_payload: None,
             accounting: fsl_replay::outcome::accounting::ItemAccounting::from_terminal_using(
@@ -7360,6 +7371,32 @@ fn unavailable_graph_item(
         },
         None,
     )
+}
+
+fn outcome_document_data_value(
+    document: &fsl_replay::OutcomeDocument,
+    operation: fsl_replay::Operation,
+) -> Result<Value, AnalyzeDocumentError> {
+    let items = serde_json::to_value(document.items()).map_err(|_| AnalyzeDocumentError::Fault)?;
+    let diagnostics =
+        serde_json::to_value(document.diagnostics()).map_err(|_| AnalyzeDocumentError::Fault)?;
+    let result =
+        serde_json::to_value(document.result_data()).map_err(|_| AnalyzeDocumentError::Fault)?;
+    let mut value = json!({
+        "format": fsl_replay::OUTCOME_FORMAT,
+        "operation": operation,
+        "last_stage": document.last_stage(),
+        "category": document.category().as_str(),
+        "items": items,
+        "diagnostics": diagnostics,
+        "artifacts": [],
+        "result": result,
+    });
+    if document.empty_lifecycle_members() {
+        value["registry"] = json!([]);
+        value["aggregate"] = json!({"status": "incomplete", "gaps": []});
+    }
+    Ok(value)
 }
 
 /// Whether an item of `kind` has an activation scope, so it carries
@@ -8132,15 +8169,18 @@ pub fn test_support_prove_item(
     )?;
     let mut items = [entry];
     project_prove_results(&mut items)?;
-    let mut document = serde_json::to_value(
-        fsl_replay::OutcomeDocument::new(
-            fsl_replay::Operation::Prove,
-            Some(fsl_replay::OutcomeStage::S6c),
-            record.value().category(),
-        )
-        .with_empty_lifecycle_members(),
-    )
-    .map_err(|_| AnalyzeDocumentError::Fault)?;
+    let mut document = json!({
+        "format": fsl_replay::OUTCOME_FORMAT,
+        "operation": "prove",
+        "last_stage": "S6c",
+        "category": record.value().category().as_str(),
+        "items": [],
+        "diagnostics": [],
+        "artifacts": [],
+        "aggregate": {"status": "incomplete", "gaps": []},
+        "registry": [],
+        "result": null,
+    });
     let gaps = if is_nonvacuous_proof(record.value())
         || matches!(record.value(), TerminalValue::Measured(_))
     {

@@ -4364,19 +4364,19 @@ fn recursive_fixture_canonical_bytes_are_stable() {
     let fixtures = [
         (
             Fixture::RecursiveF,
-            include_bytes!("../../../../fsl-package/tests/fixtures/scc-order/recursive-f.json").as_slice(),
+            include_bytes!("../../../../fsl-package-write/tests/fixtures/scc-order/recursive-f.json").as_slice(),
         ),
         (
             Fixture::Tree,
-            include_bytes!("../../../../fsl-package/tests/fixtures/scc-order/tree.json").as_slice(),
+            include_bytes!("../../../../fsl-package-write/tests/fixtures/scc-order/tree.json").as_slice(),
         ),
         (
             Fixture::ExtentRecords,
-            include_bytes!("../../../../fsl-package/tests/fixtures/scc-order/extent-records.json").as_slice(),
+            include_bytes!("../../../../fsl-package-write/tests/fixtures/scc-order/extent-records.json").as_slice(),
         ),
         (
             Fixture::CyclicEquality,
-            include_bytes!("../../../../fsl-package/tests/fixtures/scc-order/cyclic-equality.json").as_slice(),
+            include_bytes!("../../../../fsl-package-write/tests/fixtures/scc-order/cyclic-equality.json").as_slice(),
         ),
     ];
 

@@ -6,6 +6,13 @@ extern crate alloc;
 #[cfg(feature = "std")]
 use ix_trace_rs::implements;
 
+/// FR-286: the typed refusal pairs emitted by checked-package admission.
+pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
+    fsl_foundation::diagnostic::CatalogCode::new("unknown_wire", "unsupported-wire"),
+    fsl_foundation::diagnostic::CatalogCode::new("unknown_required_feature", "unsupported-feature"),
+    fsl_foundation::diagnostic::CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
+];
+
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub(crate) mod checked {
@@ -279,7 +286,11 @@ pub mod internal {
     pub mod test_support {
         #[cfg(feature = "test-support")]
         pub mod package_admission {
-            pub use crate::package_admission::{cause_spelling, CauseSpellingSerializer};
+            pub use crate::package_admission::{
+                admit_checked_package, admit_checked_package_with_budget,
+                admit_checked_package_with_dependencies, cause_spelling, CauseSpellingSerializer,
+                PackageDocumentSource,
+            };
         }
         #[cfg(feature = "test-support")]
         pub mod reader_fixtures {

@@ -9,11 +9,12 @@ use ix_trace_rs::implements;
 use serde::Serialize;
 
 use crate::outcome::call_record::CallRefusal;
+use crate::outcome::call_site_refusal::CallSiteRefusal;
+use crate::outcome::front_end_refusal::CompileRefusal;
 use crate::outcome::hint;
 use crate::outcome::label::Operation;
 use crate::outcome::locus::{snapshot_admission_locus, OutcomeLocus};
 use crate::outcome::recording_header::{RecordingHeaderDetail, RecordingHeaderScalar, FIELDS};
-use crate::spine::CompileRefusal;
 
 /// The diagnostic a disposition-settled item carries: its catalog code and
 /// cause, and its `detail` keyed by FR-272 payload names (FSpec FR-331).
@@ -249,7 +250,7 @@ impl OutcomeDiagnostic {
     /// detail helpers, borrowing its request-owner refusal without replacement.
     /// QSL-3899 requires this transport; no broader funding claim is made.
     #[implements("FR-286-AC-43")]
-    pub fn from_cause_codec_error(error: &crate::CauseCodecError) -> Self {
+    pub fn from_cause_codec_error(error: &crate::result::CauseCodecError) -> Self {
         let (code, cause) = error.catalog();
         let diagnostic = Self::new(Some(cause), code.as_str(), None, error.to_string());
         if let Some(failure) = error.output_admission_failure() {
@@ -538,7 +539,7 @@ impl OutcomeDiagnostic {
 
     /// The diagnostic of a refused call site: its catalog code and cause, the
     /// kind of a missing selection and the refusal's message.
-    pub fn from_call_site_refusal(refusal: &crate::CallSiteRefusal) -> Self {
+    pub fn from_call_site_refusal(refusal: &CallSiteRefusal) -> Self {
         Self::new(
             refusal.cause(),
             refusal.code().as_str(),

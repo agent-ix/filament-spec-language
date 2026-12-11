@@ -385,7 +385,7 @@ impl fmt::Display for ExactReal {
 mod deep_tests {
     use ix_trace_rs::trace;
 
-    use super::super::deep::{on_stack, TIGHT_STACK};
+    use super::super::stack::{on_stack, TIGHT_STACK};
     use super::*;
 
     /// TC-902: the simplest rational between two ratios of neighbouring

@@ -2552,7 +2552,10 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
     }
     let document = analyze_document(&mut terminals, &found, &mut engine_output_admission)
         .expect("refutations have their bodies");
-    let wire: serde_json::Value = serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
+    let wire: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
+    )
+    .unwrap();
     let items = wire["items"].as_array().unwrap();
     assert_eq!(wire["last_stage"], "S8");
     assert_eq!(items.len(), 2);

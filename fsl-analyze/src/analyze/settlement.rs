@@ -454,8 +454,13 @@ mod zone_document_tests {
         let original = crate::analyze::copy_replay_documents([b"x".as_slice()], &mut owner)
             .expect_err("the request owner denies the first replay document visit");
         let error = crate::analyze::AnalyzeRefusal::ReplayMaterialization(Box::new(original));
-        let document = serde_json::to_value(error.document_for(fsl_replay::Operation::Analyze))
-            .expect("the replay denial serializes through the canonical analyzer writer");
+        let document: serde_json::Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(
+                &error.document_for(fsl_replay::Operation::Analyze),
+            )
+            .expect("the replay denial writes through the canonical analyzer writer"),
+        )
+        .expect("the replay denial serializes through the canonical analyzer writer");
         assert_eq!(document["last_stage"], "S6c");
         assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
         assert_eq!(
@@ -516,8 +521,13 @@ mod zone_document_tests {
                 original,
                 code: expected_code,
             };
-            let document = serde_json::to_value(error.document_for(fsl_replay::Operation::Analyze))
-                .expect("the source-key refusal serializes through the canonical analyzer writer");
+            let document: serde_json::Value = serde_json::from_slice(
+                &fsl_command::outcome_format::outcome_document_bytes(
+                    &error.document_for(fsl_replay::Operation::Analyze),
+                )
+                .expect("the source-key refusal writes through the canonical analyzer writer"),
+            )
+            .expect("the source-key refusal serializes through the canonical analyzer writer");
             assert_eq!(document["diagnostics"][0]["code"], expected_code.as_str());
             if allocation {
                 assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");

@@ -8,7 +8,7 @@ use filament_walk::drop_children;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use ix_trace_rs::implements;
 
-use super::ParameterDomain;
+use super::vocabulary::ParameterDomain;
 
 impl Drop for ParameterDomain {
     #[implements("FR-356-AC-14")]

@@ -16,6 +16,8 @@
 //! region checker independently reconstructs class choices. Every body
 //! refusal is `invalid_runtime_input`/`invalid-value`.
 
+pub(crate) mod key_scope;
+
 use ix_trace_rs::implements;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -135,7 +137,7 @@ impl Schedule {
         cancel: &filament_exact::Cancel,
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
         use fsl_eval::simulation::model::ModelKeyError;
-        let scope = crate::shared_wire::key_scope::ModelKeyScope::new(identity, budget, cancel);
+        let scope = key_scope::ModelKeyScope::new(identity, budget, cancel);
         let document = scope.read(bytes)?;
         let Node::Array(mut parts) = document.root().node() else {
             return Err(ModelKeyError::Unsupported("drawn pending Schedule"));
@@ -167,7 +169,7 @@ impl Schedule {
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
         cancel: &filament_exact::Cancel,
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
-        let scope = crate::shared_wire::key_scope::ModelKeyScope::new(identity, budget, cancel);
+        let scope = key_scope::ModelKeyScope::new(identity, budget, cancel);
         let document = scope.read(bytes)?;
         Self::from_node_with_scope(document.root(), &scope)
     }
@@ -175,7 +177,7 @@ impl Schedule {
     #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
     pub(crate) fn from_node_with_scope(
         node: NodeRef<'_>,
-        scope: &crate::shared_wire::key_scope::ModelKeyScope<'_>,
+        scope: &key_scope::ModelKeyScope<'_>,
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
         Self::admit_node(node).map_err(|_| {
             fsl_eval::simulation::model::ModelKeyError::Unsupported("canonical Schedule triple")

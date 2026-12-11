@@ -82,10 +82,10 @@ fn execute_selected(
             .value
             .to_bytes()
             .map_err(|error| Failure::decode("", error.to_string())),
-        Err(error) => error
-            .outcome_document(fsl_replay::Operation::Analyze)
-            .to_bytes()
-            .map_err(|error| Failure::decode("", error.to_string())),
+        Err(error) => fsl_command::outcome_format::outcome_document_bytes(
+            &error.outcome_document(fsl_replay::Operation::Analyze),
+        )
+        .map_err(|error| Failure::decode("", error.to_string())),
     }?;
     let actual = fsl_foundation::unique_json::read(&bytes)
         .map_err(|message| Failure::decode("", message))?;

@@ -675,9 +675,7 @@ pub(super) fn run(
 fn outcome_item(clause: &str, report: &crate::spine::clause::ClauseRunReport) -> serde_json::Value {
     let document = crate::OutcomeDocument::from_clause_runs(None, [(clause, report)])
         .expect("the completed clause run becomes an outcome item");
-    let bytes = document.to_bytes().expect("the outcome document encodes");
-    let value: serde_json::Value = serde_json::from_slice(&bytes).expect("outcome JSON");
-    value["items"][0].clone()
+    serde_json::to_value(&document.items()[0]).expect("typed outcome item serializes")
 }
 
 fn assert_outcome_witness_names_history(item: &serde_json::Value) {

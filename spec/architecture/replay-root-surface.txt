@@ -624,7 +624,6 @@ use OutcomeItemError
 use OutcomeLocus
 use OutcomeReadError
 use OutcomeStage
-use OutcomeWriteError
 use OwnedCheckItem
 use PLAN_ROOT_BINDINGS
 use PackageEvaluator

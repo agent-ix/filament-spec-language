@@ -607,7 +607,10 @@ fn review_fix_deep_completed_values_use_actual_depth_policy() {
         })
         .expect("deep call completes");
         assert_eq!(result.exit_code, 0);
-        let bytes = result.outcome.expect("call outcome").to_bytes().unwrap();
+        let bytes = fsl_command::outcome_format::outcome_document_bytes(
+            &result.outcome.expect("call outcome"),
+        )
+        .unwrap();
         // This regression deliberately exceeds serde's default test-reader cap.
         let mut reader = serde_json::Deserializer::from_slice(&bytes);
         reader.disable_recursion_limit();

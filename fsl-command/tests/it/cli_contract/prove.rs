@@ -183,8 +183,13 @@ fn caller_certification_does_not_hide_an_invalid_request_member() {
         },
     )
     .expect_err("a non-boolean request member remains a refusal");
-    let document = serde_json::to_value(error.outcome_document(fsl_replay::Operation::Prove))
-        .expect("the refusal document is JSON");
+    let document: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &error.outcome_document(fsl_replay::Operation::Prove),
+        )
+        .expect("the refusal document writes"),
+    )
+    .expect("the refusal document is JSON");
     assert_eq!(document["category"], "refusal");
     assert_eq!(document["diagnostics"][0]["code"], "invalid-request");
     assert!(document["diagnostics"][0]["message"]

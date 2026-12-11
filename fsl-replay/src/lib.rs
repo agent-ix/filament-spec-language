@@ -674,7 +674,7 @@ pub use outcome::{
     ConformanceRecoveryOutcome, ConformanceReplayOutput, CounterexampleWireError, ExecuteResult,
     ItemCause, ModelCounterexampleWire, OmittedWitness, OutcomeDiagnosticRead, OutcomeDocument,
     OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeReadError, OutcomeStage,
-    OutcomeWriteError, ParityReason, ProbabilisticValueSchema, RecordingResultCause,
+    ParityReason, ProbabilisticValueSchema, RecordingResultCause,
     TemporalCounterexampleReadRefusal, TraceAlphabet, UnspelledMember, WitnessDeclarations,
 };
 pub use planner::{

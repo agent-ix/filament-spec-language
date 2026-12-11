@@ -176,7 +176,10 @@ fn a_refuted_exact_probabilistic_item_is_spelled_and_its_path_set_replays() {
         &mut output_admission,
     )
     .expect("the refuted item carries its counterexample");
-    let written = serde_json::to_value(&document).expect("serializes");
+    let written: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document).expect("serializes"),
+    )
+    .expect("outcome document is JSON");
     assert_eq!(written["items"][0]["counterexample"], *wire);
     // Replay reproduces the spelled evidence's path set.
     let fsl_analyze::analyze::Counterexample::Probabilistic(witness) = &item.counterexample else {
