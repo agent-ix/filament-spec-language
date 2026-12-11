@@ -151,7 +151,7 @@ note = "spine -> clause; re-export, leaves with the facade at extraction"
 item = "spine::clause::ClauseDisposition"
 class = "move-down"
 held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
+note = "spine -> clause; re-export, leaves with the facade at extraction; also used by native_result Disposition::of (ADR-039)"
 
 [[item]]
 item = "spine::clause::ClauseRunBatchOutcome"
