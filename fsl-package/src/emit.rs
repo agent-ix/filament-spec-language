@@ -13499,16 +13499,34 @@ pub fn read_import_view(
     limits: V2ReadLimits,
     emit: EmitLimits,
 ) -> Result<ImportView, ImportViewRefusal> {
+    if !emission.omitted().is_empty() {
+        return Err(ImportViewRefusal::Emission {
+            package: identity,
+            refusal: None,
+        });
+    }
     let emissions = provide_closure_emissions(package, emit, Some(admitted))?;
-    crate::read::read_import_view_from_closure(
-        package,
-        emission,
+    let closure = fsl_package_base::ClosureProvision::new(emissions);
+    fsl_package_read::internal::read::read_import_view_with_evidence(
+        emission.package(),
+        package.checker_record().source().clone(),
         identity,
         domain_packages,
         admitted,
         limits,
-        &emissions,
+        &closure,
+        emission.evidence(),
     )
+}
+
+/// Produce the emitted dependency closure of `root` for a later byte-only I2
+/// read. This leaves package admission to the reader crate.
+#[implements("FR-640-AC-17")]
+pub fn provide_closure(
+    root: &CheckedPackage,
+    limits: EmitLimits,
+) -> Result<fsl_package_base::ClosureProvision, ImportViewRefusal> {
+    provide_closure_emissions(root, limits, None).map(fsl_package_base::ClosureProvision::new)
 }
 
 /// Supply the reader evidence with the admitted package of every direct

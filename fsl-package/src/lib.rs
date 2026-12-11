@@ -238,7 +238,7 @@ pub use emit::UseEmissionBudget;
 pub use emit::{
     checked_occurrence, clock_configuration_invalid_field, clock_kind,
     declaration_less_function_id, emit, emit_monitor_plan_over, emit_timed_models,
-    hyper_clock_name, hyper_wrapper, is_model_binding_name, profile_clock_kind,
+    hyper_clock_name, hyper_wrapper, is_model_binding_name, profile_clock_kind, provide_closure,
     read_evaluation_emission, read_evaluation_package, read_import_view, supply_closure, Analysis,
     Dependency, EmitPurpose, EmitRequest, Linked, MonitorPlanWire, Package, ProtocolEmission,
     ProtocolEmissionAggregate, ProtocolEmissionResult, ProtocolResults, RegionResolver,

@@ -13,7 +13,8 @@ use fsl_foundation::source::provenance::PackageSourceMap;
 use fsl_package_base::wire_id::WireIdError;
 use fsl_package_base::{Emission, EmitLimits, EmitRefusal, TemporalClockSelection};
 #[cfg(test)]
-pub(crate) use fsl_package_read::internal::read::tests;
+#[path = "read/test_support.rs"]
+pub(crate) mod tests;
 pub(crate) use fsl_package_read::internal::read::{
     emitted_hyper_identity, emitted_hyper_wrapper, emitted_state_graph_identity, hyper_wrappers,
     raw_source_ref, read_checked_package_v2_at, source_region, wire_graph, wire_graph_with, V2Read,
@@ -25,13 +26,14 @@ pub(crate) use fsl_package_read::internal::read::{
 };
 pub use fsl_package_read::{
     checked_package_refusal_code, hyper_roots, resolve_hyper_root, resolve_schedulability_root,
-    resolve_state_graph_root, schedulability_roots, state_graph_roots, CheckedClockPlace,
-    CheckedConstraintTarget, CheckedGuardPart, CheckedGuardQuantifier, CheckedResetTarget,
-    CheckedTimeSource, CheckedTimeSourceKind, ClockComparison, ClockConstraintNode, ClockGuardNode,
-    ClockPathStep, ClockResetNode, HyperRoot, HyperRootUnresolved, ImportViewRefusal,
-    ResolvedClockPathStep, SchedulabilityRoot, SourceMapDefect, StateGraphKind, StateGraphRoot,
-    TimeInvariantNode, TimedLiteralTypes, TimedModelError, TimedModelNodes, TimedNodeMetadata,
-    UnsupportedWire, UrgencyNode, V2ReadLimits, V2ReadRefusal,
+    resolve_state_graph_root, schedulability_roots, state_graph_roots, AdmittedPackages,
+    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardPart, CheckedGuardQuantifier,
+    CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind, ClockComparison,
+    ClockConstraintNode, ClockGuardNode, ClockPathStep, ClockResetNode, HyperRoot,
+    HyperRootUnresolved, ImportViewRefusal, ResolvedClockPathStep, SchedulabilityRoot,
+    SourceMapDefect, StateGraphKind, StateGraphRoot, TimeInvariantNode, TimedLiteralTypes,
+    TimedModelError, TimedModelNodes, TimedNodeMetadata, UnsupportedWire, UrgencyNode,
+    V2ReadLimits, V2ReadRefusal,
 };
 use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage};
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -175,48 +177,6 @@ pub(crate) fn compound_unit_using(
     Ok(Some(filament_exact::UnitId::compound(terms)))
 }
 
-/// ADR-015 D-1 step 6: read `package`'s `emission` through the I2
-/// reader under the expected `identity`, into an [`ImportView`]. The lock is checked against the
-/// emission's own evidence of the artifacts it compiled against, against
-/// `domain_packages` (FR-056's package input, by identity) for
-/// its `model_root` nodes, and against the admitted package of every entry
-/// of its `dependency_selections` (FSpec FR-322-AC-36): taken from
-/// `admitted`, by library name, where an earlier read admitted it, and
-/// otherwise read the same way from the closure `package` holds. Every
-/// package this read admits, `package` among them, is added to `admitted`
-/// for the next read. Every read runs under `limits`, the caller's `i2.*`
-/// ceilings.
-///
-/// The artifact evidence is vacuous by construction: it is the emission's
-/// own record of what it compiled against, so it cannot disagree with the
-/// lock. The authority for a library is its source compile (ADR-015 D-1);
-/// this read only turns the emitted bytes into the view E3 resolves
-/// against, through the one verified-binding path (ADR-011 §4).
-pub(crate) fn read_import_view_from_closure(
-    package: &CheckedPackage,
-    emission: &Emission,
-    identity: LibraryName,
-    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
-    admitted: &mut AdmittedPackages,
-    limits: V2ReadLimits,
-    emissions: &BTreeMap<LibraryName, Emission>,
-) -> Result<ImportView, ImportViewRefusal> {
-    let mut held = BTreeMap::new();
-    hold_closure(package, &mut held);
-    let mut reader = ClosureReader {
-        held,
-        domain_packages,
-        admitted: std::mem::take(&mut admitted.0),
-        limits,
-        emissions,
-    };
-    let read = reader.read_emitted(package, emission, identity.clone());
-    admitted.0 = reader.admitted;
-    let read = read?;
-    admitted.0.insert(identity, Arc::clone(&read.admitted));
-    Ok(read.package)
-}
-
 /// The native identity witness a reader-backed evaluation view projects over
 /// (FR-390 "Evaluation witness supply"). `None` is a missing witness; the
 /// reader validates a supplied one against the admitted package, so the
@@ -350,7 +310,7 @@ pub(crate) fn read_evaluation_emission<'package>(
         emission: emission.clone(),
         witnesses: Box::new(witnesses),
         read,
-        dependencies: AdmittedPackages(closure),
+        dependencies: fsl_package_read::internal::read::admitted_packages_from_map(closure),
         reader_nodes,
         identity: admitted_identity,
     })
@@ -677,24 +637,6 @@ fn reader_node_keys(
         .iter()
         .map(|node| graph.key(&node.node_id))
         .collect()
-}
-
-/// The packages [`read_import_view`] calls have admitted, by library name:
-/// one compile's reads share it, so each package of the closure is read
-/// once.
-#[derive(Debug, Default)]
-pub struct AdmittedPackages(BTreeMap<LibraryName, Arc<CheckedPackageV2>>);
-
-impl AdmittedPackages {
-    /// Share an already authenticated library without re-reading or copying
-    /// its graph. Handoff persistence retains this same acquisition.
-    pub fn shared_package(&self, name: &LibraryName) -> Option<Arc<CheckedPackageV2>> {
-        self.0.get(name).map(Arc::clone)
-    }
-    /// The package a [`read_import_view`] call admitted at `name`.
-    pub fn package(&self, name: &LibraryName) -> Option<&CheckedPackageV2> {
-        self.0.get(name).map(Arc::as_ref)
-    }
 }
 
 /// Supply `evidence` with the admitted package of every entry of

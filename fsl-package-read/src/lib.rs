@@ -32,8 +32,8 @@ pub use source_operation::SourceOperationClause;
 
 #[cfg(feature = "std")]
 pub use fsl_package_base::{
-    NativeJoinLimits, ObligationIdentity, ObligationIdentityError, SourceMapDefect,
-    UnsupportedWire, V2ReadLimits, V2ReadRefusal,
+    ClosureProvision, NativeJoinLimits, ObligationIdentity, ObligationIdentityError,
+    SourceMapDefect, UnsupportedWire, V2ReadLimits, V2ReadRefusal,
 };
 
 #[cfg(feature = "std")]
@@ -89,13 +89,42 @@ pub mod internal {
     #[doc(hidden)]
     pub mod read {
         #[cfg(any(test, feature = "test-support"))]
-        pub use crate::read::test_support as tests;
-        #[cfg(any(test, feature = "test-support"))]
         pub use crate::read::{
             read_checked_package_v2, read_v2, reset_wire_graph_build_count, strict_read_count,
             wire_graph_build_count, Read, V2ReadOutcome,
         };
         pub use crate::read::{read_checked_package_v2_at, V2Read};
+
+        pub fn admitted_packages_from_map(
+            packages: alloc::collections::BTreeMap<
+                fsl_semantics::library::LibraryName,
+                alloc::sync::Arc<filament_contract_model::CheckedPackageV2>,
+            >,
+        ) -> crate::AdmittedPackages {
+            crate::AdmittedPackages(packages)
+        }
+
+        pub fn read_import_view_with_evidence(
+            package: &fsl_package_base::EmittedPackage,
+            artifact_identity: fsl_foundation::source::provenance::RawSourceRef,
+            identity: fsl_semantics::library::LibraryName,
+            domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
+            admitted: &mut crate::AdmittedPackages,
+            limits: fsl_package_base::V2ReadLimits,
+            closure: &fsl_package_base::ClosureProvision,
+            evidence: &filament_contract_model::CheckedPackageEvidence,
+        ) -> Result<fsl_semantics::library::ImportView, crate::ImportViewRefusal> {
+            crate::read::read_import_view_with_evidence(
+                package,
+                artifact_identity,
+                identity,
+                domain_packages,
+                admitted,
+                limits,
+                closure,
+                evidence,
+            )
+        }
 
         pub fn project_clock_place(
             node: &filament_contract_model::CheckedSemanticNodeV2,

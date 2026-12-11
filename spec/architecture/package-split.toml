@@ -16,6 +16,7 @@ name = "fsl-package-base"
 rank = 0
 paths = [
     "base",
+    "closure_provision",
     "native_row",
     "number",
     "native_join_failure",

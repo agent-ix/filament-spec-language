@@ -24,6 +24,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::{Code, JsonPointer, LimitExceeded, Locus, StageFailure, Staged};
 use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 use fsl_foundation::Setting;
+use fsl_package_base::{ClosureProvision, EmittedPackage};
 use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage};
 use fsl_semantics::model::intake::ModelPackageInput;
 
@@ -38,24 +39,246 @@ mod hyper_root;
 mod model_correspondence;
 mod schedulability_root;
 mod state_graph_root;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests;
+mod timed_model;
 
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
-pub mod test_support {
-    pub use super::tests::{admitted_fixture_graph, fspec_directory, read_fixture_graph};
+/// Packages admitted by prior I2 reads, keyed by their declared library name.
+#[derive(Debug, Default)]
+pub struct AdmittedPackages(BTreeMap<LibraryName, Arc<CheckedPackageV2>>);
 
-    /// Admit one published FSpec fixture with its selected extension, dependency,
-    /// and domain-document evidence for a facade-side reader test.
-    pub fn admitted_fixture(
-        fixture: &str,
-        envelope: &serde_json::Value,
-    ) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
-        super::tests::admitted_fixture(fixture, envelope)
+impl AdmittedPackages {
+    /// Share an already admitted package without re-reading or copying it.
+    pub fn shared_package(&self, name: &LibraryName) -> Option<Arc<CheckedPackageV2>> {
+        self.0.get(name).map(Arc::clone)
+    }
+
+    /// The package a prior read admitted at `name`.
+    pub fn package(&self, name: &LibraryName) -> Option<&CheckedPackageV2> {
+        self.0.get(name).map(Arc::as_ref)
     }
 }
-mod timed_model;
+
+/// Read an emitted package and its dependency closure through I2.
+///
+/// The artifact identity must occur in the admitted root source map. Dependency
+/// emissions are read only after their own dependencies, with exact package
+/// identities selected by each package lock.
+#[implements("FR-640-AC-17")]
+pub fn read_import_view(
+    package: &EmittedPackage,
+    artifact_identity: RawSourceRef,
+    identity: LibraryName,
+    domain_packages: &ModelPackageInput,
+    admitted: &mut AdmittedPackages,
+    limits: V2ReadLimits,
+    closure: &ClosureProvision,
+) -> Result<ImportView, ImportViewRefusal> {
+    read_import_view_with_evidence(
+        package,
+        artifact_identity,
+        identity,
+        domain_packages,
+        admitted,
+        limits,
+        closure,
+        &CheckedPackageEvidence::new(),
+    )
+}
+
+pub(crate) fn read_import_view_with_evidence(
+    package: &EmittedPackage,
+    artifact_identity: RawSourceRef,
+    identity: LibraryName,
+    domain_packages: &ModelPackageInput,
+    admitted: &mut AdmittedPackages,
+    limits: V2ReadLimits,
+    closure: &ClosureProvision,
+    root_evidence: &CheckedPackageEvidence,
+) -> Result<ImportView, ImportViewRefusal> {
+    let mut pending: Vec<(LibraryName, bool)> = package
+        .identity()
+        .lock
+        .dependency_selections
+        .iter()
+        .rev()
+        .map(|selection| {
+            LibraryName::new(selection.identity.as_ref())
+                .map(|identity| (identity, false))
+                .map_err(|_| ImportViewRefusal::UnheldDependency {
+                    identity: identity.clone(),
+                })
+        })
+        .collect::<Result<_, _>>()?;
+
+    while let Some((dependency, expanded)) = pending.pop() {
+        if admitted.0.contains_key(&dependency) {
+            continue;
+        }
+        let emission =
+            closure
+                .emissions()
+                .get(&dependency)
+                .ok_or_else(|| ImportViewRefusal::Emission {
+                    package: dependency.clone(),
+                    refusal: None,
+                })?;
+        if !expanded {
+            pending.push((dependency.clone(), true));
+            for selection in emission
+                .package()
+                .identity()
+                .lock
+                .dependency_selections
+                .iter()
+                .rev()
+            {
+                let child = LibraryName::new(selection.identity.as_ref()).map_err(|_| {
+                    ImportViewRefusal::UnheldDependency {
+                        identity: dependency.clone(),
+                    }
+                })?;
+                if !admitted.0.contains_key(&child) {
+                    pending.push((child, false));
+                }
+            }
+            continue;
+        }
+        if !emission.omitted().is_empty() {
+            return Err(ImportViewRefusal::Emission {
+                package: dependency,
+                refusal: None,
+            });
+        }
+        let mut evidence = emission.evidence().clone();
+        add_domain_evidence(&mut evidence, domain_packages, dependency.clone())?;
+        add_dependency_evidence(
+            &mut evidence,
+            &emission.package().identity().lock.dependency_selections,
+            admitted,
+            dependency.clone(),
+        )?;
+        let read = read_checked_package_v2_at(
+            emission.package().bytes(),
+            dependency.clone(),
+            emission.artifact_identity().clone(),
+            limits,
+            &evidence,
+        )
+        .map_err(|refusal| ImportViewRefusal::Read {
+            package: dependency.clone(),
+            refusal: Box::new(refusal),
+        })?
+        .into_value();
+        if !source_map_has_identity(
+            &read.source_map,
+            &read.admitted,
+            emission.artifact_identity(),
+        )? {
+            return Err(ImportViewRefusal::ArtifactIdentity {
+                package: dependency,
+                identity: emission.artifact_identity().clone(),
+            });
+        }
+        admitted.0.insert(dependency, Arc::clone(&read.admitted));
+    }
+
+    let mut evidence = root_evidence.clone();
+    add_domain_evidence(&mut evidence, domain_packages, identity.clone())?;
+    add_dependency_evidence(
+        &mut evidence,
+        &package.identity().lock.dependency_selections,
+        admitted,
+        identity.clone(),
+    )?;
+    for feature in &package.identity().lock.required_features {
+        evidence.support_feature(feature.to_string());
+    }
+    let read = read_checked_package_v2_at(
+        package.bytes(),
+        identity.clone(),
+        artifact_identity.clone(),
+        limits,
+        &evidence,
+    )
+    .map_err(|refusal| ImportViewRefusal::Read {
+        package: identity.clone(),
+        refusal: Box::new(refusal),
+    })?
+    .into_value();
+    if !source_map_has_identity(&read.source_map, &read.admitted, &artifact_identity)? {
+        return Err(ImportViewRefusal::ArtifactIdentity {
+            package: identity,
+            identity: artifact_identity,
+        });
+    }
+    let view = read.package;
+    admitted.0.insert(identity, Arc::clone(&read.admitted));
+    Ok(view)
+}
+
+fn add_domain_evidence(
+    evidence: &mut CheckedPackageEvidence,
+    domain_packages: &ModelPackageInput,
+    package: LibraryName,
+) -> Result<(), ImportViewRefusal> {
+    for (identity, document) in domain_packages.iter() {
+        evidence
+            .insert_domain_package_document(identity.as_str(), document.to_json_bytes())
+            .map_err(|conflict| ImportViewRefusal::Evidence {
+                package: package.clone(),
+                conflict,
+            })?;
+    }
+    Ok(())
+}
+
+fn add_dependency_evidence(
+    evidence: &mut CheckedPackageEvidence,
+    selections: &[filament_contract_model::CheckedDependencySelection],
+    admitted: &AdmittedPackages,
+    package: LibraryName,
+) -> Result<(), ImportViewRefusal> {
+    for selection in selections {
+        let identity = LibraryName::new(selection.identity.as_ref()).map_err(|_| {
+            ImportViewRefusal::UnheldDependency {
+                identity: package.clone(),
+            }
+        })?;
+        let dependency = admitted.0.get(&identity).cloned().ok_or_else(|| {
+            ImportViewRefusal::UnheldDependency {
+                identity: identity.clone(),
+            }
+        })?;
+        evidence
+            .insert_dependency_package(identity.as_str(), dependency)
+            .map_err(|conflict| ImportViewRefusal::Evidence {
+                package: identity,
+                conflict,
+            })?;
+    }
+    Ok(())
+}
+
+fn source_map_has_identity(
+    source_map: &PackageSourceMap,
+    package: &CheckedPackageV2,
+    expected: &RawSourceRef,
+) -> Result<bool, ImportViewRefusal> {
+    let graph = wire_graph(package).map_err(|_| ImportViewRefusal::Read {
+        package: LibraryName::of_package(package),
+        refusal: Box::new(StageFailure::Fault(InternalFault::new(
+            "I2",
+            "admitted-node-ids-rebuild-structural-keys",
+        ))),
+    })?;
+    Ok(graph.keys().iter().any(|node| {
+        source_map
+            .occurrences(node)
+            .flat_map(|(_, regions)| regions.iter())
+            .any(|region| region.source() == expected)
+    }))
+}
 
 pub use clause_root::ClauseRootUnresolved;
 
@@ -578,6 +801,15 @@ pub enum ImportViewRefusal {
     UnheldDependency {
         /// The closure entry's identity.
         identity: LibraryName,
+    },
+    /// The source identity supplied for a package is absent from its admitted
+    /// source map.
+    #[error("the source identity {identity:?} is not present in package {package}")]
+    ArtifactIdentity {
+        /// The library identity whose source map did not bind the identity.
+        package: LibraryName,
+        /// The producer-supplied source identity that failed binding.
+        identity: RawSourceRef,
     },
     /// Evidence supplied for `package` conflicts with evidence already held
     /// under the same key.
