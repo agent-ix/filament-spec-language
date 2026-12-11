@@ -20,8 +20,8 @@ use filament_exact::{Integer, Rational};
 use fsl_eval::fairness::{Analysis, FairnessRefinementStep, Outcome};
 use fsl_eval::simulation::model::states_non_zeno;
 use fsl_replay::{
-    AcceptanceSet, CertEdge, CertNode, ComponentReason, Components, DivergenceWitness,
-    DivergentTarget, FairnessMember, LuBounds, NonZeno, ProductMark, SilentMove,
+    AcceptanceSet, CertEdge, ComponentReason, Components, DivergenceWitness, DivergentTarget,
+    FairnessMember, LuBounds, NonZeno, ProductMark, SilentMove, StoredCertNode,
     UNDEFINED_POSITION_STATE,
 };
 use num_bigint::BigInt;
@@ -92,7 +92,7 @@ impl Run<'_, '_, '_> {
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
                     )
                     .map_err(|_| Halt::Refusal(ZoneCheckRefusal::Fault("state-key")))?;
-                nodes.push(CertNode {
+                nodes.push(StoredCertNode {
                     state_key,
                     automaton_state: match vertex.undefined {
                         Some(_) => UNDEFINED_POSITION_STATE,

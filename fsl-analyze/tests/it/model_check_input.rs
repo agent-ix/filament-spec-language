@@ -634,7 +634,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
     let nodes = graph
         .nodes
         .iter()
-        .map(|node| fsl_replay::CertNode {
+        .map(|node| fsl_replay::StoredCertNode {
             state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(
                 system
                     .state_key(
@@ -645,7 +645,16 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
                     .0,
             ),
             automaton_state: 0,
-            zone: fsl_replay::Zone::universe(2),
+            zone: fsl_replay::StoredZone::new(
+                2,
+                vec![
+                    Some((Integer::zero(), false)),
+                    Some((Integer::zero(), false)),
+                    None,
+                    Some((Integer::zero(), false)),
+                ],
+            )
+            .expect("four bounds"),
             locked: false,
             product: None,
         })
@@ -664,7 +673,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         })
         .collect::<Vec<_>>();
     let certificate = |claim: &filament_checked::model::state_graph::CheckedStateGraphClaim| {
-        fsl_replay::ZoneCertificate {
+        fsl_replay::StoredZoneCertificate {
             obligation: ItemObligation {
                 subject: (),
                 kind: ObligationKind::StateGraphAuthored(
@@ -789,7 +798,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
                 },
             },
             &valid.obligation,
-            &valid,
+            &fsl_replay::read_stored_certificate(valid.clone()).expect("a matrix"),
             fsl_replay::CertificateCheckLimits::default(),
             &Cancel::new()
         )
@@ -830,7 +839,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
                 },
             },
             &valid.obligation,
-            &valid,
+            &fsl_replay::read_stored_certificate(valid.clone()).expect("a matrix"),
             fsl_replay::CertificateCheckLimits::default(),
             &Cancel::new(),
         )

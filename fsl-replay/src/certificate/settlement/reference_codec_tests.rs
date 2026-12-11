@@ -4,6 +4,7 @@
 use crate::reference_codec::tests::Budget;
 use crate::reference_codec::{ReferenceCodecError, ReferenceFailure};
 use crate::spine::reference_codec_tests::with_carrier_codec;
+use crate::certificate::zone_certificate::ZoneCertificateWire;
 use filament_exact::{Cancel, Integer, IntegerDecimalBudget};
 use fsl_eval::simulation::model::ModelKeyError;
 use ix_trace_rs::trace;

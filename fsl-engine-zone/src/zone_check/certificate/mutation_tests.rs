@@ -17,6 +17,7 @@ use fsl_replay::{
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 
 use ix_trace_rs::trace;
+use fsl_replay::ZoneCertificateWire as _;
 use serde_json::{json, Value};
 
 const TIMED: &str = "profile tt = \"filament.temporal.timed/v1\";\n";
@@ -181,6 +182,7 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
         &ef_nodes,
     )
     .expect("the typed zone certificate is built");
+    let certificate = fsl_replay::read_stored_certificate(certificate).expect("a matrix");
     let identity = fsl_replay::certificate_identity_wire(&occurrence, "M")
         .expect("the certificate identity is encoded");
     let fixture = AdapterCertificate {

@@ -309,7 +309,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                 panic!("expected a genuine proof");
             };
             let check_limits = fsl_replay::CertificateCheckLimits::default();
-            let check = |claim, certificate: &fsl_replay::ZoneCertificate<ItemObligation<()>>| {
+            let check = |claim, certificate: &fsl_replay::StoredZoneCertificate<ItemObligation<()>>| {
                 fsl_replay::check_zone_certificate(
                     fsl_replay::ZoneCertificateRequest {
                         subject: fsl_replay::checked_subject(&simulation, Vec::new())
@@ -320,7 +320,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                         item: fsl_replay::CertifiedItem::Clause { claim },
                     },
                     &certificate.obligation,
-                    certificate,
+                    &fsl_replay::read_stored_certificate(certificate.clone()).expect("a matrix"),
                     check_limits,
                     &cancel,
                 )

@@ -30,12 +30,12 @@ mod task_product;
 mod task_symbolic;
 mod time_lock;
 
-pub use refine::{check_timed_refinement_retaining_systems, TimedRefinementRun};
 pub use refine::{
     check_free_delay_refinement, check_timed_refinement, TimedLivenessHalf, TimedLivenessOutcome,
     TimedRefinementOutcome, TimedRefinementRefusal, TimedRefinementRequest, TimedRefinementStop,
     TimedRefinementUndecided, TimedSafetyOutcome,
 };
+pub use refine::{check_timed_refinement_retaining_systems, TimedRefinementRun};
 pub mod manifest;
 pub use dbm::{Bound, Dbm, DbmError};
 pub use scale::{scale_constants, ScaledConstants};
@@ -49,8 +49,7 @@ pub use state_graph::{
     decide_timed_state_graph, decide_timed_state_graph_with_constraint, TimedStateGraphDecision,
 };
 pub use task_certificate::{
-    no_release_task_product_certificate, read_back_unchanged, read_back_unchanged_with_source,
-    task_product_certificate, TaskCertificateRefusal,
+    no_release_task_product_certificate, task_product_certificate, TaskCertificateRefusal,
 };
 pub use task_product::{
     check_task_product, check_task_product_with_cancel, TaskProductSearchFrontier,

@@ -100,7 +100,9 @@ fn r23_a_deadlock_freedom_certificate_capped_below_the_deadlock_is_rejected_init
     certificate.obligation.kind = ObligationKind::DeadlockFreedom;
     let scale = certificate.scale.clone();
     for listed in &mut certificate.nodes {
-        listed.zone.constrain(1, 0, &scale, false).expect("a clock");
+        crate::timed_world::edit_zone(&mut listed.zone, |zone| {
+            zone.constrain(1, 0, &scale, false).expect("a clock");
+        });
     }
     let checked = verdict(&guarded, &certificate);
     assert!(
@@ -246,7 +248,7 @@ fn r30_a_free_delay_certificate_forged_for_a_guard_that_fails_at_delay_zero_is_r
     let checked = check_free_delay_zone_certificate(
         certificate_request(&false_world),
         &obligation(&false_world),
-        &certificate,
+        &fsl_replay::read_stored_certificate(certificate.clone()).expect("a matrix"),
         CertificateCheckLimits::default(),
         &Cancel::new(),
     )

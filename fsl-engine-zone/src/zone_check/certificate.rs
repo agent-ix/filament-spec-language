@@ -17,8 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::Integer;
 use fsl_replay::{
-    CertEdge, CertNode, Components, DivergenceWitness, DivergentTarget, LuBounds, NonZeno,
-    SilentMove, StateGraphCertificateForm, StateGraphPart, Zone, ZoneCertificate,
+    CertEdge, Components, DivergenceWitness, DivergentTarget, LuBounds, NonZeno, SilentMove,
+    StateGraphCertificateForm, StateGraphPart, StoredCertNode, StoredZone, StoredZoneCertificate,
 };
 use fsl_route::deadlock::ItemObligation;
 use num_bigint::BigInt;
@@ -40,7 +40,7 @@ use super::{Bound, Dbm, ZoneCheckRefusal};
 pub(super) struct Proof {
     pub(super) scale: Integer,
     pub(super) lu_bounds: LuBounds,
-    pub(super) nodes: Vec<CertNode>,
+    pub(super) nodes: Vec<StoredCertNode>,
     pub(super) edges: Vec<CertEdge>,
     pub(super) initials: Vec<usize>,
     pub(super) components: Option<Components>,
@@ -52,8 +52,8 @@ pub(super) struct Proof {
 
 impl Proof {
     /// The certificate of `obligation`.
-    pub(super) fn proving<O>(self, obligation: O) -> ZoneCertificate<O> {
-        ZoneCertificate {
+    pub(super) fn proving<O>(self, obligation: O) -> StoredZoneCertificate<O> {
+        StoredZoneCertificate {
             obligation,
             scale: self.scale,
             lu_bounds: self.lu_bounds,
@@ -79,7 +79,7 @@ pub fn state_graph_certificate<S>(
     obligation: ItemObligation<S>,
     form: StateGraphCertificateForm,
     ef_nodes: &[usize],
-) -> Result<ZoneCertificate<ItemObligation<S>>, ZoneCheckRefusal> {
+) -> Result<StoredZoneCertificate<ItemObligation<S>>, ZoneCheckRefusal> {
     let nodes = graph
         .nodes
         .iter()
@@ -91,7 +91,7 @@ pub fn state_graph_certificate<S>(
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                 )
                 .map_err(|_| ZoneCheckRefusal::Fault("state-graph-certificate-key"))?;
-            Ok(CertNode {
+            Ok(StoredCertNode {
                 state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(bytes),
                 automaton_state: 0,
                 zone: core_zone(&node.zone)
@@ -127,7 +127,7 @@ pub fn state_graph_certificate<S>(
         form,
         ef_nodes: ef_nodes.to_vec(),
     });
-    Ok(ZoneCertificate {
+    Ok(StoredZoneCertificate {
         obligation,
         scale: Integer::from_big(graph.scale.clone()),
         lu_bounds: LuBounds {
@@ -178,7 +178,7 @@ impl Run<'_, '_, '_> {
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                 )
                 .map_err(|_| Halt::Refusal(ZoneCheckRefusal::Fault("state-key")))?;
-            nodes.push(CertNode {
+            nodes.push(StoredCertNode {
                 state_key,
                 automaton_state: node.q,
                 zone: core_zone(&node.zone)?,
@@ -277,27 +277,26 @@ impl Run<'_, '_, '_> {
     }
 }
 
-/// The core zone of dimension `dim` over the matrix `bounds` (row-major, `None`
-/// for infinity), which the producer has closed with its own DBM code: each
-/// bound is stored as the core encodes it, `2c` strict and `2c + 1` non-strict.
+/// The stored zone of dimension `dim` over the matrix `bounds` (row-major,
+/// `None` for infinity), which the producer has closed with its own DBM code.
 /// The core accepts the stored matrix only when it is its own closure
 /// (ADR-026 CF-6).
 pub(super) fn stored_zone(
     dim: usize,
     bounds: impl IntoIterator<Item = Option<(BigInt, bool)>>,
-) -> Option<Zone> {
-    Zone::from_stored_bounds(
+) -> Option<StoredZone> {
+    StoredZone::new(
         dim,
         bounds
             .into_iter()
-            .map(|bound| bound.map(|(value, strict)| (Integer::from_big(value), strict))),
+            .map(|bound| bound.map(|(value, strict)| (Integer::from_big(value), strict)))
+            .collect(),
     )
-    .ok()
 }
 
-/// `zone` as the core's zone, which the certificate carries: the same matrix
+/// `zone` as the stored zone the certificate carries: the same matrix
 /// (ADR-026 CF-6).
-pub(super) fn core_zone(zone: &Dbm) -> Result<Zone, Halt> {
+pub(super) fn core_zone(zone: &Dbm) -> Result<StoredZone, Halt> {
     let dim = zone.dim();
     let mut bounds = Vec::with_capacity(dim * dim);
     for i in 0..dim {

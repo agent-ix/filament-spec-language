@@ -7,21 +7,30 @@ use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
 use ix_trace_rs::trace;
 
-use super::{certificate_bytes, CertEdge, CertNode, LuBounds, Zone, ZoneCertificate};
+use super::vocabulary::{StoredCertNode, StoredZone, StoredZoneCertificate};
+use super::{
+    certificate_bytes, read_stored_certificate, CertEdge, LuBounds, ZoneCertificate,
+    ZoneCertificateWire,
+};
 use crate::model_check::state_graph::GraphEvidenceEnvelope;
 
 /// Two nodes over a strict, a non-strict, an infinite and a many-limb bound,
 /// and one edge.
 fn certificate<O>(obligation: O) -> ZoneCertificate<O> {
+    read_stored_certificate(stored(obligation)).expect("four bounds")
+}
+
+/// The same certificate as an engine stores it.
+fn stored<O>(obligation: O) -> StoredZoneCertificate<O> {
     let bound = |value: i64, strict: bool| Some((Integer::from(value), strict));
-    let node = |key: &[u8], cells: Vec<Option<(Integer, bool)>>| CertNode {
+    let node = |key: &[u8], cells: Vec<Option<(Integer, bool)>>| StoredCertNode {
         state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.to_vec()),
         automaton_state: 0,
-        zone: Zone::from_stored_bounds(2, cells).expect("four bounds"),
+        zone: StoredZone::new(2, cells).expect("four bounds"),
         locked: false,
         product: None,
     };
-    ZoneCertificate {
+    StoredZoneCertificate {
         obligation,
         scale: Integer::from(3_i64),
         lu_bounds: LuBounds {
@@ -109,9 +118,7 @@ fn unit_obligation() -> ItemObligation<()> {
 fn the_wire_spells_each_stored_bound() {
     let mut certificate = certificate(());
     certificate.edges.clear();
-    let wire = certificate
-        .to_wire(serde_json::json!({}))
-        .expect("a wire");
+    let wire = certificate.to_wire(serde_json::json!({})).expect("a wire");
     assert_eq!(
         wire.to_string(),
         r#"{"bounds":[],"edges":[],"identity":{},"initials":[0],"nodes":[{"automaton":0,"state":{"key":"WzAsW11d"},"zone":[[{"bound":"0","strict":false},{"bound":"0","strict":false}],["infinity",{"bound":"0","strict":false}]]},{"automaton":0,"state":{"key":"WzEsW11d"},"zone":[[{"bound":"0","strict":false},{"bound":"-5","strict":true}],[{"bound":"9223372036854775807","strict":false},{"bound":"0","strict":false}]]}],"scale":"3"}"#
@@ -129,7 +136,7 @@ fn the_certificate_byte_charge_counts_each_node_cell_and_edge() {
 #[test]
 fn an_envelope_retains_its_certificate_at_its_node_and_edge_sizes() {
     let plain = envelope();
-    let retaining = envelope().with_zone_certificate(certificate(unit_obligation()));
+    let retaining = envelope().with_zone_certificate(stored(unit_obligation()));
 
     assert_eq!(std::mem::size_of::<GraphEvidenceEnvelope>(), 456);
     assert_eq!(retaining.measured_bytes() - plain.measured_bytes(), 528);

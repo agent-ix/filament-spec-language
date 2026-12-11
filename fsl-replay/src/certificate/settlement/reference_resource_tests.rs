@@ -2,6 +2,7 @@
 //! Shared work and storage budget of the certificate reference scalar carriers.
 
 use crate::spine::reference_codec_tests::with_carrier_codec;
+use crate::certificate::zone_certificate::ZoneCertificateWire;
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_eval::simulation::model::ModelKeyError;
 use ix_trace_rs::trace;

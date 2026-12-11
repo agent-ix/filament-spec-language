@@ -9,17 +9,84 @@ pub use fsl_engine_zone::zone_check::{
     check_task_product_with_cancel, check_timed_model, check_timed_refinement,
     concretise_timed_state_graph_path, decide_timed_state_graph,
     decide_timed_state_graph_with_constraint, explore_task_symbolic, explore_timed_state_graph,
-    no_release_task_product_certificate, read_back_unchanged, read_back_unchanged_with_source,
-    scale_constants, task_product_certificate, Bound, Dbm, DbmError, ScaledConstants, SymbolicEdge,
-    SymbolicGraph, SymbolicIdentity, SymbolicStop, SymbolicVertex, TaskCertificateRefusal,
-    TaskProductSearchFrontier, TaskProductSearchLimits, TaskProductSearchOutcome,
-    TaskProductSearchRefusal, TaskProductSearchRefutation, TaskProductSearchStop,
-    TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementOutcome, TimedRefinementRefusal,
-    TimedRefinementRequest, TimedRefinementStop, TimedRefinementUndecided, TimedSafetyOutcome,
-    TimedStateGraph, TimedStateGraphDecision, TimedStateGraphEdge, TimedStateGraphNode,
-    TimedStateGraphUndefined, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
-    ZoneCheckRefusal, ZoneCheckRequest, ZoneReduction, ZoneStats, ZoneStop, ZoneUndecided,
+    no_release_task_product_certificate, scale_constants, task_product_certificate, Bound, Dbm,
+    DbmError, ScaledConstants, SymbolicEdge, SymbolicGraph, SymbolicIdentity, SymbolicStop,
+    SymbolicVertex, TaskCertificateRefusal, TaskProductSearchFrontier, TaskProductSearchLimits,
+    TaskProductSearchOutcome, TaskProductSearchRefusal, TaskProductSearchRefutation,
+    TaskProductSearchStop, TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementOutcome,
+    TimedRefinementRefusal, TimedRefinementRequest, TimedRefinementStop, TimedRefinementUndecided,
+    TimedSafetyOutcome, TimedStateGraph, TimedStateGraphDecision, TimedStateGraphEdge,
+    TimedStateGraphNode, TimedStateGraphUndefined, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits,
+    ZoneCheckOutcome, ZoneCheckRefusal, ZoneCheckRequest, ZoneReduction, ZoneStats, ZoneStop,
+    ZoneUndecided,
 };
 pub(crate) use fsl_engine_zone::zone_check::{
     check_timed_refinement_retaining_systems, TimedRefinementRun,
 };
+
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_replay::{
+    read_stored_certificate, StoredZoneCertificate, ZoneCertificate, ZoneCertificateWire,
+};
+
+/// The wire `built` writes and the certificate the checker reads from it, or
+/// `None` when the reading is not `built`: a different identity, `admitted`
+/// witness (start, path and divergent target: the wire carries no target, so
+/// a changed one shows only in the decoded value) or respelling. Transitions
+/// are equal by wire spelling, never structurally.
+pub fn read_back_unchanged(
+    built: &StoredZoneCertificate<OccurrenceKey>,
+    identity: serde_json::Value,
+    claim: &OccurrenceKey,
+) -> Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)> {
+    read_back(built, identity, claim, None)
+}
+
+/// Reads the emitted task certificate with genuine source clock identities.
+/// Its LU bounds, guard fragments, delay edges and admission witness must all
+/// survive the round trip unchanged before the independent check runs.
+pub fn read_back_unchanged_with_source(
+    built: &StoredZoneCertificate<OccurrenceKey>,
+    identity: serde_json::Value,
+    claim: &OccurrenceKey,
+    source: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
+) -> Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)> {
+    read_back(built, identity, claim, Some(source))
+}
+
+fn read_back(
+    built: &StoredZoneCertificate<OccurrenceKey>,
+    identity: serde_json::Value,
+    claim: &OccurrenceKey,
+    source: Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>>,
+) -> Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)> {
+    let checked = read_stored_certificate(built.clone()).ok()?;
+    let wire = match source {
+        Some(source) => checked.to_wire_with_source(identity.clone(), source),
+        None => checked.to_wire(identity.clone()),
+    }
+    .ok()?;
+    let (read, read_identity) = match source {
+        Some(source) => ZoneCertificate::from_wire_with_source(&wire, claim.clone(), source),
+        None => ZoneCertificate::from_wire(&wire, claim.clone()),
+    }
+    .ok()?;
+    let written = match source {
+        Some(source) => read.to_wire_with_source(read_identity.clone(), source),
+        None => read.to_wire(read_identity.clone()),
+    }
+    .ok()?;
+    (read_identity == identity
+        && read.admitted == built.admitted
+        && read.lu_bounds == built.lu_bounds
+        && read.edges.len() == built.edges.len()
+        && read.edges.iter().zip(&built.edges).all(|(read, built)| {
+            read.from == built.from
+                && read.to == built.to
+                && read.part == built.part
+                && read.horizon == built.horizon
+                && read.silent == built.silent
+        })
+        && written == wire)
+        .then_some((wire, read))
+}

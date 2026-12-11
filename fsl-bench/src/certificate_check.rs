@@ -260,7 +260,9 @@ fn zone(mutation: u8, index: usize) {
         panic!("safe timed seed has a divergent quiescent state");
     };
     let mut certificate = *certificate;
-    let check = |certificate: &ZoneCertificate<ItemObligation<&'static str>>| {
+    let check = |certificate: &fsl_replay::StoredZoneCertificate<ItemObligation<&'static str>>| {
+        let certificate =
+            &fsl_replay::read_stored_certificate(certificate.clone()).expect("a matrix");
         fsl_replay::check_zone_certificate(
             ZoneCertificateRequest {
                 subject: fsl_replay::checked_subject(&simulation(&world), Vec::new())
