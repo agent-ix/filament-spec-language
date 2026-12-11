@@ -101,29 +101,7 @@ pub mod internal {
                 alloc::sync::Arc<filament_contract_model::CheckedPackageV2>,
             >,
         ) -> crate::AdmittedPackages {
-            crate::AdmittedPackages(packages)
-        }
-
-        pub fn read_import_view_with_evidence(
-            package: &fsl_package_base::EmittedPackage,
-            artifact_identity: fsl_foundation::source::provenance::RawSourceRef,
-            identity: fsl_semantics::library::LibraryName,
-            domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
-            admitted: &mut crate::AdmittedPackages,
-            limits: fsl_package_base::V2ReadLimits,
-            closure: &fsl_package_base::ClosureProvision,
-            evidence: &filament_contract_model::CheckedPackageEvidence,
-        ) -> Result<fsl_semantics::library::ImportView, crate::ImportViewRefusal> {
-            crate::read::read_import_view_with_evidence(
-                package,
-                artifact_identity,
-                identity,
-                domain_packages,
-                admitted,
-                limits,
-                closure,
-                evidence,
-            )
+            crate::read::admitted_packages_from_map(packages)
         }
 
         pub fn project_clock_place(

@@ -59,6 +59,12 @@ impl AdmittedPackages {
     }
 }
 
+pub(crate) fn admitted_packages_from_map(
+    packages: BTreeMap<LibraryName, Arc<CheckedPackageV2>>,
+) -> AdmittedPackages {
+    AdmittedPackages(packages)
+}
+
 /// Read an emitted package and its dependency closure through I2.
 ///
 /// The artifact identity must occur in the admitted root source map. Dependency
@@ -73,28 +79,6 @@ pub fn read_import_view(
     admitted: &mut AdmittedPackages,
     limits: V2ReadLimits,
     closure: &ClosureProvision,
-) -> Result<ImportView, ImportViewRefusal> {
-    read_import_view_with_evidence(
-        package,
-        artifact_identity,
-        identity,
-        domain_packages,
-        admitted,
-        limits,
-        closure,
-        &CheckedPackageEvidence::new(),
-    )
-}
-
-pub(crate) fn read_import_view_with_evidence(
-    package: &EmittedPackage,
-    artifact_identity: RawSourceRef,
-    identity: LibraryName,
-    domain_packages: &ModelPackageInput,
-    admitted: &mut AdmittedPackages,
-    limits: V2ReadLimits,
-    closure: &ClosureProvision,
-    root_evidence: &CheckedPackageEvidence,
 ) -> Result<ImportView, ImportViewRefusal> {
     let mut pending: Vec<(LibraryName, bool)> = package
         .identity()
@@ -183,7 +167,10 @@ pub(crate) fn read_import_view_with_evidence(
         admitted.0.insert(dependency, Arc::clone(&read.admitted));
     }
 
-    let mut evidence = root_evidence.clone();
+    // The checked producer carries extension definitions needed by admission;
+    // the reader still derives wire rows from these bytes and supplies current
+    // domain and dependency evidence below.
+    let mut evidence = closure.root_evidence().clone();
     add_domain_evidence(&mut evidence, domain_packages, identity.clone())?;
     add_dependency_evidence(
         &mut evidence,
@@ -854,6 +841,7 @@ impl ImportViewRefusal {
                 ..
             } => refusal.code(),
             Self::Emission { refusal: None, .. } => Code::UnsupportedProjection,
+            Self::ArtifactIdentity { .. } => Code::InvalidSourceMap,
             Self::UnheldDependency { .. } | Self::Evidence { .. } => Code::RuntimeInvariant,
             Self::Read { refusal, .. } => match refusal.as_ref() {
                 StageFailure::Refused(refusal) => refusal.code(),

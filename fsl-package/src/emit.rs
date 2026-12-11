@@ -13506,8 +13506,11 @@ pub fn read_import_view(
         });
     }
     let emissions = provide_closure_emissions(package, emit, Some(admitted))?;
-    let closure = fsl_package_base::ClosureProvision::new(emissions);
-    fsl_package_read::internal::read::read_import_view_with_evidence(
+    let closure = fsl_package_base::ClosureProvision::new(
+        emissions,
+        emission.evidence().clone(),
+    );
+    fsl_package_read::read_import_view(
         emission.package(),
         package.checker_record().source().clone(),
         identity,
@@ -13515,7 +13518,6 @@ pub fn read_import_view(
         admitted,
         limits,
         &closure,
-        emission.evidence(),
     )
 }
 
@@ -13526,7 +13528,17 @@ pub fn provide_closure(
     root: &CheckedPackage,
     limits: EmitLimits,
 ) -> Result<fsl_package_base::ClosureProvision, ImportViewRefusal> {
-    provide_closure_emissions(root, limits, None).map(fsl_package_base::ClosureProvision::new)
+    let root_emission = emit(root, &EmitRequest::new(limits)).map_err(|refusal| {
+        ImportViewRefusal::Emission {
+            package: root.identity().clone(),
+            refusal: Some(Box::new(refusal)),
+        }
+    })?;
+    let emissions = provide_closure_emissions(root, limits, None)?;
+    Ok(fsl_package_base::ClosureProvision::new(
+        emissions,
+        root_emission.evidence().clone(),
+    ))
 }
 
 /// Supply the reader evidence with the admitted package of every direct
