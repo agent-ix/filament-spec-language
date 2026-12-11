@@ -3,4 +3,25 @@
 //! `fsl-engine-explicit`: ADR-040 layer A2's explicit-state engine.
 #![forbid(unsafe_code)]
 
+macro_rules! test_support_public {
+    ($fallback:vis, $(#[$attr:meta])* enum $($item:tt)*) => {
+        #[cfg(feature = "test-support")]
+        $(#[$attr])*
+        pub enum $($item)*
+
+        #[cfg(not(feature = "test-support"))]
+        $(#[$attr])*
+        $fallback enum $($item)*
+    };
+    ($fallback:vis, $(#[$attr:meta])* trait $($item:tt)*) => {
+        #[cfg(feature = "test-support")]
+        $(#[$attr])*
+        pub trait $($item)*
+
+        #[cfg(not(feature = "test-support"))]
+        $(#[$attr])*
+        $fallback trait $($item)*
+    };
+}
+
 pub mod model_check;

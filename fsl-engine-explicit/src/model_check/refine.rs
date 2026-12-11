@@ -86,7 +86,7 @@ use super::graph::{admit_candidate, drive_fifo, CandidateAdmission};
 use super::initial::{admit_initial, Refused};
 use super::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
 use super::{refusal::fault, FingerprintOptions, ModelCheckRefusal};
-use crate::engine_kernel::subject::published_item_budget;
+use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
 use fsl_foundation::budget::Budget;
 use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 

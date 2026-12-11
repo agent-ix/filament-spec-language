@@ -58,7 +58,7 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use super::check::BOUND_POSITIONS;
 use crate::model_check::refusal::fault;
 use crate::model_check::refusal::ModelCheckRefusal;
-use crate::engine_kernel::subject::published_item_budget;
+use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
 use fsl_foundation::budget::{Budget, OutputAdmission};
 
 #[implements("FR-621-AC-37")]

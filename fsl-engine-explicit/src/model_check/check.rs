@@ -154,7 +154,7 @@ use super::graph::{admit_candidate, drive_fifo, CandidateAdmission, RetainedTran
 use super::initial::{admit_initial, Refused};
 use super::reduce::{self, InstanceGroup, TableForm};
 use super::spill::{Frontier, Scratch, SeenSet, StateKeyStore};
-use crate::engine_kernel::subject::published_item_budget;
+use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
 use fsl_route::reductions::Reductions;
 use lanes::{keyable, LaneStore};
@@ -252,7 +252,7 @@ impl<'a> ModelCheckRequest<'a> {
         'a: 'i,
     {
         Some(fsl_replay::CertificateRequest {
-            subject: crate::engine_kernel::subject::checked_model_subject(subject)?,
+            subject: fsl_engine_kernel::engine_kernel::subject::checked_model_subject(subject)?,
             temporal_clock_selections,
             item: Self::check_item(item, claim)?,
             smt_encoding,
@@ -1547,7 +1547,7 @@ pub fn protocol_certificate_request<'a>(
     let item = ModelCheckRequest::check_item(&item, claim.or(source_claim.as_ref()))?.into_owned();
     Some(fsl_replay::ProtocolCertificateRequest {
         subject: fsl_replay::ProtocolCheckSubject {
-            model: crate::engine_kernel::subject::checked_model_subject(&subject.model)?,
+            model: fsl_engine_kernel::engine_kernel::subject::checked_model_subject(&subject.model)?,
             protocol: subject.protocol,
             over: subject.over,
             roles: subject.roles,
@@ -1660,7 +1660,7 @@ pub fn check_protocol_with_cycle_reads(
     .and_then(|output| output)
 }
 
-test_support_public!(pub(crate),
+test_support_public!(pub,
 /// Settle a protocol outcome while its exact admitted native system is alive.
 /// An implementation performs all work that borrows the system before returning;
 /// the output cannot retain this check's local subject borrow.
