@@ -11,7 +11,7 @@
 
 use crate::certificate::CertificateRule;
 use crate::model_check::settle::Truth;
-use crate::proof_result::settling::{settled_record, SettledEvidence};
+use crate::proof_result::settling::{refuted_record, settled_record, SettledEvidence};
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis,
     SharedCertificateLocus, TerminalRecord, TerminalValue, UnavailabilityCause,
@@ -98,6 +98,10 @@ impl StepSimulationSettlement {
     /// simulation record at `request_index`, which `backend` settled. A
     /// per-step record never settles `refuted`, so it carries no replay.
     pub fn into_terminal(self, request_index: RequestIndex, backend: BackendId) -> TerminalRecord {
+        if matches!(self.value.native_value(), TerminalValue::Refuted) {
+            // A hand-built `refuted` value keeps the record it always had.
+            return refuted_record(request_index, backend, None);
+        }
         settled_record(request_index, backend, self.value, SettledEvidence::default())
     }
 }

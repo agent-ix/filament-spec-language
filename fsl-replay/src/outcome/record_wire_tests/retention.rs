@@ -4,6 +4,7 @@
 use crate::proof_result::retention_fixtures::{
     original, owner, reduction_buffer, uncertified_proof,
 };
+use crate::proof_result::settlement::TerminalRecordSettlement;
 use crate::proof_result::settling::{settled_record, SettledEvidence};
 use crate::proof_result::*;
 use fsl_foundation::budget::OutputAdmission;
