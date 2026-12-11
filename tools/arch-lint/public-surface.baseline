@@ -52911,7 +52911,7 @@ baseline	fsl-replay	struct	call_replay_context::PackageId
 origin	fsl-replay	struct	call_replay_context::ReplayContextRun
 baseline	fsl-replay	struct	call_replay_context::ReplayContextRun
 origin	fsl-replay	struct	call_replay_context::ReplayRunToken
-baseline	fsl-replay	struct	call_replay_context::ReplayRunToken
+baseline	fsl-replay	struct	proof_result::plugin_replay::ReplayRunToken	replaces	fsl-replay	struct	call_replay_context::ReplayRunToken
 origin	fsl-replay	struct	call_replay_context::RunWithReplayContext
 baseline	fsl-replay	struct	call_replay_context::RunWithReplayContext
 origin	fsl-replay	struct	call_requirements::CallRequirement
@@ -73226,4 +73226,4 @@ baseline	fsl-package-base	reexport	NativeJoinLimits::budget	replaces	fsl-package
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_probabilistic_facts	replaces	fsl-eval	method	simulation::model::input::ModelCheckInput::probabilistic_facts
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x5d02cc76d4d3b6af
+# active fingerprint: 0xe1843f4354274d84
