@@ -4,7 +4,7 @@
 //! The public root path carries the selected protocol-number profile:
 //!
 //! ```
-//! use fsl_package::number::{
+//! use fsl_package_base::number::{
 //!     ExactInteger, ExactRational, NumberComponent, NumberError, NumberWire,
 //!     ProtocolNumber, NUMERIC_PROFILE,
 //! };
@@ -98,7 +98,7 @@ impl ExactInteger {
 /// Private fields prevent bypassing that validation:
 ///
 /// ```compile_fail,E0451
-/// use fsl_package::number::ExactRational;
+/// use fsl_package_base::number::ExactRational;
 /// let invalid = ExactRational { numerator: 1, denominator: 0 };
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
