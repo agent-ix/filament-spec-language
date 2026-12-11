@@ -9,8 +9,8 @@ use fsl_semantics::check::{ApplicationTerm, LeafTerm, LiteralValue, MemberTerm, 
 
 use filament_semantic_value::catalog::InternalFault;
 
-use super::operator_parity::ScalarIdentityMismatch;
 use super::ReplayRefusal;
+use super::ScalarIdentityMismatch;
 use crate::scalar::{OperandIdentity, ScalarOperand, ScalarOperation};
 use filament_semantic_value::declaration::EqualityOperator;
 

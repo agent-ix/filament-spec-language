@@ -359,8 +359,9 @@ pub use certificate::smt::{
 };
 pub use certificate::state_graph::{check_state_graph, StateGraphCertificateRequest};
 pub use certificate::subject::{
-    CheckedProductSubject, CheckedSubject, ModelTraceSubject, ProtocolCheckSubject, SubjectBinding,
-    SubjectPackage, SubjectRunLimits, TimedReplay,
+    checked_subject, subject_binding, subject_run_limits, CheckedProductSubject, CheckedSubject,
+    ModelTraceSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
+    TimedReplay,
 };
 pub use certificate::task_product::{
     TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling, TaskClosureEvidence, TaskClosureMethod,
@@ -426,14 +427,17 @@ pub use composite::{
 };
 pub use exact_probabilistic::ExactProbBuildIssue;
 pub use exact_probabilistic::ExactProbBuildRecord;
+pub use execute::refusal::causes::{
+    DependencySelectionsCause, FrameIdentityMismatch, MalformedOperationReason, PackageReadRefusal,
+    ParityBoundRefusal, ScalarIdentityMismatch,
+};
 #[cfg(feature = "bench-counters")]
 pub use execute::ParseCounts;
 pub use execute::{
     parity_obligation, replay, replay_composite_parity, replay_frame, replay_operator_parity,
-    replay_value_parity, settle_verified_shadow, BoundEntries, DependencySelectionsCause, Domain,
-    FrameIdentityMismatch, FrameReplayResult, MalformedOperationReason, PackageReadRefusal,
-    ParityArgument, ParityBoundRefusal, ParityPreimage, ReplayJob, ReplayRefusal, ReplayRoute,
-    ScalarIdentityMismatch, ValueParityReport, ValueParityResult,
+    replay_value_parity, settle_verified_shadow, BoundEntries, Domain, FrameReplayResult,
+    ParityArgument, ParityPreimage, ReplayJob, ReplayRefusal, ReplayRoute, ValueParityReport,
+    ValueParityResult,
 };
 pub use fsl_foundation::{InvalidQualifiedName, QualifiedName};
 pub use hybrid::{
@@ -574,11 +578,10 @@ pub use model_check::replay::{
     ProtocolTraceRun, ProtocolTraceSubject, StrongFairnessHint,
 };
 pub use model_check::settle::{
-    checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
-    settle_protocol_check, settle_protocol_verdict_before_diagnostics, settle_smt_proof,
-    settle_smt_proof_with_evidence, smt_query_digest, subject_binding, subject_run_limits,
-    ModelCheckRecord, ModelCheckTerminalRetentionError, SmtProofSettlement, Truth, EXPLICIT_STATE,
-    K_INDUCTION,
+    settle_model_check, settle_model_check_over_stutter_closure, settle_protocol_check,
+    settle_protocol_verdict_before_diagnostics, settle_smt_proof, settle_smt_proof_with_evidence,
+    smt_query_digest, ModelCheckRecord, ModelCheckTerminalRetentionError, SmtProofSettlement,
+    Truth, EXPLICIT_STATE, K_INDUCTION,
 };
 #[cfg(feature = "test-support")]
 pub use model_check::settle::{
@@ -853,7 +856,7 @@ pub use filament_semantic_value::call::InputRefusal;
 // `FiniteBound::cardinality`/`integer_range`/`depth`, `IntegerInterval::new` and `Integer`'s `From`
 // conversions -- and the refusals they return. None is a T-12-governed
 // constructor (ADR-011 §3 FB-05).
-pub use execute::{ObjectEnvironmentFailure, Unresolved};
+pub use execute::refusal::causes::{ObjectEnvironmentFailure, Unresolved};
 pub use filament_checked::model::domain_package::DomainPackageRef;
 pub use filament_exact::{EmptyInterval, Incomplete, Integer, IntegerInterval};
 pub use filament_semantic_value::bound::DomainKey;
@@ -926,7 +929,8 @@ pub use fsl_semantics::model::observation::{
 // result, and the FR-106 observation types a payload is built from and a
 // refusal names, re-exported so CG can name and build them through this
 // crate (ADR-011 FB-05).
-pub use execute::{replay_state_clause, ClauseIdentityMismatch, StateClauseReplayResult};
+pub use execute::refusal::causes::ClauseIdentityMismatch;
+pub use execute::{replay_state_clause, StateClauseReplayResult};
 pub use filament_semantic_value::temporal::StateClauseKind;
 pub use fsl_semantics::model::observation::{
     AnchorKind, ClauseSelectionInput, ObservationForm, ObservationLimits, SelectedAnchor,

@@ -105,7 +105,8 @@ pub(super) use self::timed::timed_prefix;
 
 use crate::bounds::ReplayLimits;
 use crate::certificate::subject::{CheckedSubject, ModelTraceSubject, SubjectPackage, TimedReplay};
-use crate::execute::{recompile_with_temporal_selections, request_limits, ReplayRefusal};
+use crate::execute::recompile::{recompile_with_temporal_selections, request_limits};
+use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::{
     ClosureStutter, CounterexampleKind, Lasso, StepSite, TemporalCounterexample,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
@@ -872,17 +873,12 @@ fn read_hint_identity<'de, D: serde::Deserializer<'de>>(
 
 #[implements("FR-621-AC-37")]
 fn write_hint_position<S: serde::Serializer>(position: &u64, writer: S) -> Result<S::Ok, S::Error> {
-    use serde::Serialize;
-    crate::outcome::accounting::AccountingCount::new(*position)
-        .map_err(serde::ser::Error::custom)?
-        .serialize(writer)
+    crate::shared_wire::write_safe_count(*position, writer)
 }
 
 #[implements("FR-621-AC-38")]
 fn read_hint_position<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<u64, D::Error> {
-    use serde::Deserialize;
-    crate::outcome::accounting::AccountingCount::deserialize(reader)
-        .map(crate::outcome::accounting::AccountingCount::get)
+    crate::shared_wire::read_safe_count(reader)
 }
 
 impl StrongFairnessHint {
@@ -1069,7 +1065,7 @@ impl HandoffSupply<'_> {
         ReplayRefusal,
     > {
         let malformed =
-            || ReplayRefusal::PackageRead(crate::execute::PackageReadRefusal::Malformed);
+            || ReplayRefusal::PackageRead(crate::execute::refusal::PackageReadRefusal::Malformed);
         let admission_refusal =
             |refusal: fsl_package::PackageAdmissionRefusal| admission_replay_refusal(refusal);
         let mut evidence =
@@ -1156,7 +1152,7 @@ pub(crate) fn handoff_join_refusal(
 ) -> ReplayRefusal {
     match refusal {
         fsl_package_base::DependencyJoinRefusal::Name { .. } => {
-            ReplayRefusal::PackageRead(crate::execute::PackageReadRefusal::Malformed)
+            ReplayRefusal::PackageRead(crate::execute::refusal::PackageReadRefusal::Malformed)
         }
         fsl_package_base::DependencyJoinRefusal::Native(failure) => {
             native_join_refusal(failure, budget, "handoff-supply-joins")
@@ -1206,7 +1202,8 @@ fn native_join_refusal(
 
 #[cfg(test)]
 mod host_allocation_admission_tests {
-    use super::{admission_replay_refusal, HandoffSupply, ReplayRefusal};
+    use crate::execute::refusal::ReplayRefusal;
+    use crate::model_check::replay::{admission_replay_refusal, HandoffSupply};
     use filament_contract_model::{
         CatalogReadError, CheckedPackageBudgetIncomplete, CheckedPackageHostAllocationFailed,
         CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageReadExhausted,
@@ -4883,7 +4880,7 @@ impl<State> Constraints<State> for NoConstraints {
 
 #[cfg(test)]
 mod automaton_refusal_tests {
-    use super::ModelTraceRefusal;
+    use crate::model_check::replay::ModelTraceRefusal;
     use fsl_eval::automaton::AutomatonError;
     use fsl_foundation::diagnostic::Code;
 

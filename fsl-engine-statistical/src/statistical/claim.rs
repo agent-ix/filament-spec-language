@@ -4,11 +4,12 @@
 //! parameters; and the reduction of a quantile claim to a probability bound
 //! over an event (ADR-024 PF-4).
 
+use filament_checked::model::probabilistic::ProbScheduler;
 use filament_exact::Rational;
 use fsl_replay::statistical::{
-    BoundComparison, ClaimForm, StatisticalConfidence, MeasureValue, StatisticalRefusal, VerdictBound,
+    BoundComparison, ClaimForm, MeasureValue, StatisticalConfidence, StatisticalRefusal,
+    VerdictBound,
 };
-use filament_checked::model::probabilistic::ProbScheduler;
 
 use super::bounds::int;
 

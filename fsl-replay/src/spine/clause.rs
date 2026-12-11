@@ -37,12 +37,9 @@ mod clause_state;
 mod correction;
 mod disposition_walk;
 mod late_data;
-mod ledger_wire;
 pub(crate) mod model_trace;
-mod native_failure;
 mod package_authentication;
 mod package_state;
-mod progress;
 mod temporal;
 mod trace_refusal;
 mod trace_subject;
@@ -52,14 +49,8 @@ pub use clause_state::{
     ClauseRefusal, ClauseState, ClauseTraceKind, CLAUSE_STATE_FORMAT,
 };
 pub(crate) use correction::run_correction;
-pub use correction::{
-    read_evidence_ledger, settle_correction, settle_run_correction, CorrectionRecord,
-    CorrectionRefusal, EvidenceLedgerFile, EvidenceLedgerReadError, RunRelation,
-    EVIDENCE_LEDGER_FORMAT,
-};
-pub use ledger_wire::{read_ledger, write_ledger};
+pub use correction::{settle_correction, settle_run_correction, CorrectionRecord};
 pub use model_trace::{run_package_behaviours, PackageBehaviours};
-pub use native_failure::{IdentityEncodingRefusal, NativeConstructionFailure};
 pub use package_authentication::{
     authenticate_emission, AuthenticationFailure, PackageAuthentication, PackagesStage,
 };
@@ -67,28 +58,18 @@ pub use package_state::{
     package_function_claim_refusal, package_function_claim_report,
     package_function_claim_snapshot_refusal, run_package_state_clause, PackageStateClauseRequest,
 };
-pub use progress::{
-    ContradictedDimension, LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure,
-    ProgressCompleteness, ProgressContradiction, ProgressLedger, ProgressLedgerEntry,
-    ProgressLimitReached, ProgressLowerBoundary, ProgressValue,
-};
 pub use temporal::TemporalBounds;
 use temporal::TemporalRun;
 pub use temporal::{
     admit_progress, authenticate_package_trace, clause_trace_binding, disposition_report,
     name_clause_atom, render_clause_atom, run_package_sampled, run_package_snapshots,
-    run_package_temporal, run_package_valuation, sample_position, AdmittedLate,
-    FiniteWindowAssessment, FiniteWindowPremises, FiniteWindowReport, FiniteWindowReportView,
-    FiniteWindowSupport, LateEntry, LateInputs, OverObject, PackageSampledRequest,
-    PackageSelectionNotRead, PackageSnapshotRequest, PackageTemporalRequest, ProgressRefusal,
-    RenderedClauseAtom, SharedFiniteWindowReport, SharedWindowEvaluation, TemporalAuthentication,
-    TimedObservation, TimestampedCover, TimestampedMissingValuation, TimestampedObservation,
-    TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput,
+    run_package_temporal, run_package_valuation, AdmittedLate, FiniteWindowPremises,
+    FiniteWindowReport, FiniteWindowReportView, FiniteWindowSupport, LateEntry,
+    PackageSampledRequest, PackageSelectionNotRead, PackageSnapshotRequest, PackageTemporalRequest,
+    RenderedClauseAtom, SharedFiniteWindowReport, TemporalAuthentication,
 };
-pub(crate) use temporal::{trace_refusal, verdict};
 pub use trace_refusal::profile_reads;
 pub use trace_refusal::TraceRefusal;
-pub(crate) use trace_refusal::REASONS as TRACE_REFUSAL_REASONS;
 pub use trace_subject::{
     run_package_trace_subject, run_trace_subject_clause, PackageTraceSubjectRequest,
     TraceSubjectClauseRequest,
@@ -98,7 +79,16 @@ use super::call::{
     convert_call_failure, convert_outcome, run_compiled as run_call_compiled, select, CallSources,
 };
 pub(crate) use super::call::{CallOutcome, CallValue, RunRefusal};
+use super::clause_request::Unit;
 use super::lifecycle as front_end;
+use super::run_vocabulary::OperationContractViolation;
+use super::temporal_verdict::FiniteWindowAssessment;
+use super::{
+    ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
+    NativeConstructionFailure, ProgressContradiction, ProgressLedger, ProgressRefusal,
+    ProgressValue, TemporalIndeterminateReason, TemporalTraceRefusal, TemporalUndefinedCause,
+    TemporalVerdict,
+};
 use super::{
     ClauseRunStage, CompileRefusal, DependencyInput, OperationName, RequestClocks, SpineLimits,
 };
@@ -109,215 +99,6 @@ pub use fsl_foundation::consequent::{
     ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservationLimits,
     ConsequentState,
 };
-
-/// FR-109's `Function` selection argument value: FR-100's canonical
-/// integer, or an object reference resolved in the selection's current
-/// snapshot.
-#[derive(Clone, Debug)]
-pub enum ClauseArgumentValue {
-    /// A canonical integer (FR-100's rule): the integer itself, or `0`/`1`
-    /// for a `Boolean` parameter.
-    Integer(i64),
-    /// `{"reference": {population, key}}`.
-    Reference {
-        /// The population identity.
-        population: fsl_semantics::model::key::PopulationKey,
-        /// The object's declared key.
-        key: String,
-    },
-    /// Any other FR-650 run value form, read against the parameter's type.
-    Form(serde_json::Value),
-}
-
-/// One `{parameter, value}` argument of a `Function` selection.
-#[derive(Clone, Debug)]
-pub struct ClauseArgument {
-    /// The parameter's declared name.
-    pub parameter: String,
-    /// The argument's value.
-    pub value: ClauseArgumentValue,
-}
-
-/// FR-109's selection: a state clause (FR-106's [`ClauseSelection`]), a
-/// Boolean function run as a claim, (FR-115) an operation frame, or (FR-330)
-/// a temporal clause over a supplied trace.
-#[derive(Clone, Debug)]
-pub enum ClauseRunSelection {
-    /// A state clause, admitted per FR-106.
-    Clause(ClauseSelection),
-    /// A state clause with its selected current snapshot's caller path.
-    ClauseWithPath {
-        /// The selected state clause.
-        selection: ClauseSelection,
-        /// The caller's path for its current snapshot, when retained.
-        snapshot_path: Option<String>,
-    },
-    /// A function, called as a claim (FR-109's own `Function` selection).
-    Function {
-        /// The function's name (FR-100's `function` rule; one segment,
-        /// resolved by `super::call::select`).
-        name: String,
-        /// The call's arguments, one per parameter, in any order.
-        arguments: Vec<ClauseArgument>,
-        /// The current snapshot each object argument resolves against.
-        snapshot: DocumentRef,
-        /// The caller's path for the snapshot, when retained by its adapter.
-        snapshot_path: Option<String>,
-    },
-    /// A public-command function claim with canonical arguments and the
-    /// caller's supplied-value limits and cancellation handle.
-    CanonicalFunction {
-        /// The selected predicate's name.
-        name: String,
-        /// Canonical values exactly as the public request supplied them.
-        arguments: Vec<super::WireArgument>,
-        /// The caller's current snapshot, including its genuine document bytes.
-        snapshot: super::SuppliedObservation,
-        /// The caller's cumulative supplied-value ceilings.
-        supplied: filament_semantic_value::supplied_stop::SuppliedLimits,
-        /// The handle shared by compilation, conversion and execution.
-        cancel: Cancel,
-    },
-    /// FR-115: an operation's frame, checked over one invocation. The
-    /// request carries no frame and no permission: the frame comes only from
-    /// the compiled package (FSpec FR-013-AC-3).
-    Frame {
-        /// The operation `M::T::op`.
-        operation: OperationName,
-        /// The `filament.state.invocation/v1` document, with its pre and post
-        /// snapshots in the provision.
-        invocation: DocumentRef,
-    },
-    /// FR-330: a temporal clause, run over a supplied trace.
-    Temporal {
-        /// The temporal clause's declared name.
-        name: String,
-        /// The observations the clause is run over.
-        trace: TraceInput,
-        /// The object the clause's `over` parameter names, resolved in the
-        /// observation at position 0.
-        over: OverObject,
-        /// FR-502: the progress ledger the caller carries from its earlier
-        /// requests of this clause; `None` evaluates the trace alone.
-        ledger: Option<ProgressLedger>,
-    },
-    /// FR-641: a temporal clause over a declared record trace subject, run over
-    /// a trace of record samples. Each position of `trace` is a sample carried
-    /// as [`sample_position`]; the clause's subject parameter is bound to the
-    /// sample at each position and no `over` object exists.
-    SampledTemporal {
-        /// The temporal clause's declared name.
-        name: String,
-        /// The samples the clause is run over.
-        trace: TraceInput,
-        /// FR-502: the progress ledger carried from earlier requests.
-        ledger: Option<ProgressLedger>,
-    },
-}
-
-impl ClauseRunSelection {
-    /// The name an FR-286 `monitor` item carries for this selection: the
-    /// clause, function or temporal clause name, or the frame's operation
-    /// as `M::T::op`.
-    #[must_use]
-    pub fn clause_name(&self) -> String {
-        match self {
-            Self::Clause(selection) | Self::ClauseWithPath { selection, .. } => {
-                selection.name.clone()
-            }
-            Self::CanonicalFunction { name, .. }
-            | Self::Function { name, .. }
-            | Self::Temporal { name, .. }
-            | Self::SampledTemporal { name, .. } => name.clone(),
-            Self::Frame { operation, .. } => format!(
-                "{}::{}::{}",
-                operation.model.as_str(),
-                operation.object.as_str(),
-                operation.operation.as_str()
-            ),
-        }
-    }
-
-    /// FR-645: the member path, from `clause`, of the part of the request's
-    /// trace that the trace refusal `reason` is about; `None` for a selection
-    /// that holds no trace.
-    pub fn request_pointer(&self, reason: &str) -> Option<String> {
-        match self {
-            Self::Temporal { trace, .. } | Self::SampledTemporal { trace, .. } => {
-                Some(trace.request_pointer(reason))
-            }
-            Self::Clause(_)
-            | Self::ClauseWithPath { .. }
-            | Self::Function { .. }
-            | Self::CanonicalFunction { .. }
-            | Self::Frame { .. } => None,
-        }
-    }
-}
-
-/// FR-109 Inputs' unit: the program source, or an I3 extracted source.
-///
-/// `#[non_exhaustive]`: the `Extracted` variant exists only under the
-/// `filament-extraction` feature, and Cargo unifies features across a build,
-/// so a downstream match must not rely on which variants it sees.
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum ClauseRunSource {
-    /// The unit's source bytes and its four FR-001 labels.
-    Program {
-        /// The unit's four FR-001 labels.
-        identity: SourceIdentity,
-        /// The source's display path; only displayed, never opened.
-        path: String,
-        /// The unit's source bytes.
-        bytes: Vec<u8>,
-    },
-    /// An I3 extracted source (ADR-011 I3, `fsl-source`): the verified body
-    /// `fsl_source::extract` returned. Its body, with the body's own
-    /// identity and path, is the unit `compile` reads. Its declared fence language
-    /// must be `ix:native`, or the run reports
-    /// [`ClauseDisposition::UnknownLanguage`] at stage `compile`.
-    #[cfg(feature = "filament-extraction")]
-    Extracted(fsl_source::ExtractedSource),
-}
-
-/// The unit a [`ClauseRunSource`] compiles, borrowed from it.
-struct Unit<'a> {
-    identity: &'a SourceIdentity,
-    path: &'a str,
-    bytes: &'a [u8],
-    /// The I3 extracted clause's declared fence language; `None` for a
-    /// program source, whose language is its own header's.
-    language: Option<&'a str>,
-}
-
-impl ClauseRunSource {
-    fn unit(&self) -> Unit<'_> {
-        match self {
-            Self::Program {
-                identity,
-                path,
-                bytes,
-            } => Unit {
-                identity,
-                path,
-                bytes,
-                language: None,
-            },
-            #[cfg(feature = "filament-extraction")]
-            Self::Extracted(extracted) => {
-                let map = extracted.map();
-                let body = map.body();
-                Unit {
-                    identity: body.identity(),
-                    path: body.path(),
-                    bytes: body.text().as_bytes(),
-                    language: Some(extracted.language()),
-                }
-            }
-        }
-    }
-}
 
 /// The number of clauses an extracted unit declares, or `None` for a program
 /// source. A clause is a state clause or a temporal clause. It reads the
@@ -338,33 +119,6 @@ fn extracted_clause_count(unit: &Unit<'_>, parsed: &front_end::ParsedUnitSource)
             })
             .count(),
     )
-}
-
-/// FR-109 Inputs: one clause-run request.
-pub struct ClauseRunRequest {
-    /// The unit: program source bytes, or an I3 extracted source.
-    pub source: ClauseRunSource,
-    /// The package manifest's top-level name; never derived from source.
-    pub package_name: String,
-    /// FR-056's package input.
-    pub packages: fsl_semantics::model::intake::ModelPackageInput,
-    /// FR-099's dependency input.
-    pub dependencies: DependencyInput,
-    /// FR-106's snapshot provision.
-    pub snapshots: fsl_semantics::model::observation::DocumentProvision,
-    /// FR-106's invocation provision.
-    pub invocations: fsl_semantics::model::observation::DocumentProvision,
-    /// The selection.
-    pub selection: ClauseRunSelection,
-    /// The spine's stage limits.
-    pub limits: SpineLimits,
-    /// FR-106's observation limits.
-    pub observation_limits: ObservationLimits,
-    /// The evaluation meter's accounting limits (FR-100's `accounting` object).
-    pub accounting: ScalarLimits,
-    /// FR-640: the clock configurations of the unit's clock-bearing
-    /// declarations, by clock name; empty when the request supplied none.
-    pub clocks: RequestClocks,
 }
 
 /// Why [`run_clause`] returned no report: a request that cannot be formed
@@ -498,27 +252,6 @@ pub enum ClauseDisposition {
     /// atom's reading at each position and the clause's native value at each
     /// activation position. Only [`run_temporal_valuation`] reports it.
     TemporalValuation(Box<TemporalValuation>),
-}
-
-/// The model operation clause that failed during a `frame` run (FR-702).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OperationContractViolation {
-    /// The operation's checked declaration key.
-    pub operation: filament_checked::key::DeclarationKey,
-    /// The operation's authored name.
-    pub operation_name: String,
-    /// Whether the failed clause is a `requires` or an `ensures`.
-    pub kind: filament_semantic_value::location::OperationClauseKind,
-    /// The failed clause's zero-based position in its list.
-    pub position: usize,
-    /// The kept clause's source artifact id, when its origin names one.
-    pub artifact: Option<String>,
-    /// The kept clause's source span, when its origin carries one.
-    pub span: Option<fsl_foundation::source::LocatedSpan>,
-    /// The FR-103 model-operation-clause origin.
-    pub origin: filament_semantic_value::location::ExpressionOwner,
-    /// The authored operation member, such as `Operation.post[0]`.
-    pub member: fsl_semantics::model::refusal::MemberPath,
 }
 
 /// What a valuation run of a temporal clause reads (FR-757, FR-931): the
@@ -1166,361 +899,6 @@ pub fn temporal_batch_outcome<'a>(
 /// The exit of [`temporal_batch_outcome`]: 0 for no outcome.
 pub fn temporal_batch_exit_code<'a>(outcomes: impl IntoIterator<Item = &'a TemporalVerdict>) -> u8 {
     temporal_batch_outcome(outcomes).map_or(0, |(_, exit)| exit)
-}
-
-/// The settlement of a temporal clause on one trace (FR-327 "Outputs"), as
-/// the spine reports it (FR-100-AC-8: the spine's public surface owns its
-/// types). Positions are zero-based trace indices.
-#[derive(Debug)]
-pub enum TemporalVerdict {
-    /// A closed, complete trigger scope admitted no activation; no truth.
-    Inactive,
-    /// `Completed(true)`: every activation evaluated true. Evidence for this
-    /// trace only (`tested`), never `proved` (ADR-014 section 8).
-    Holds,
-    /// `Completed(false)`: the first activation, in position order, that
-    /// evaluated false.
-    Violated {
-        /// The position of that activation.
-        at: u64,
-    },
-    /// The claim is not defined on the trace (ADR-018 UE-2); it does not
-    /// hold on it.
-    Undefined {
-        /// The first position at which an atom the clause reads is
-        /// undefined.
-        at: u64,
-        /// The first undefined atom at `at`, in clause-node order.
-        cause: TemporalUndefinedCause,
-    },
-    /// A finite prefix that neither shows a bad prefix nor can show more
-    /// (FR-328): O-16 inconclusive.
-    Pending,
-    /// A finite-window activation whose inclusive deadline is still ahead.
-    PendingWindow {
-        /// The activation position.
-        at: u64,
-        /// The first watermark tick that can establish the activation.
-        deadline: u64,
-    },
-    /// An event-position activation that only a further observation can
-    /// resolve (FR-504): its deadline is `NextEvent`, because event position
-    /// does not advance in silence.
-    PendingNextEvent {
-        /// The activation position.
-        at: u64,
-    },
-    /// A closed finite window whose evidence leaves the truth unresolved.
-    Indeterminate {
-        /// The activation position.
-        at: u64,
-        /// The unresolved evidence reason.
-        reason: TemporalIndeterminateReason,
-    },
-    /// The clause has a fairness set and the trace carries no enabledness
-    /// to check it against (FR-328, FR-329): O-16 unsupported.
-    MissingFairnessPremise {
-        /// The first constraint of the checked fairness set.
-        constraint: filament_semantic_value::fairness::FairnessConstraint,
-    },
-    /// The work budget ran out; no truth value (ADR-014 TR-5).
-    Incomplete(filament_exact::Incomplete),
-    /// A family semantic-incomplete cause, distinct from meter exhaustion.
-    FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
-    /// The original semantic cause retained by a carried stream.
-    SharedFamilyIncomplete(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
-    /// The replay-owned view of the semantic incomplete cause retained by a
-    /// carried window.
-    SharedWindowFamilyIncomplete(std::sync::Arc<SharedWindowEvaluation>),
-    /// The replay-owned view of the undefined cause retained by a carried
-    /// window.
-    SharedWindowUndefined(std::sync::Arc<SharedWindowEvaluation>),
-    /// FR-853: the caller cancelled a stepping monitor while the clause was
-    /// still open, with the handle's FR-276 cause; no truth value.
-    Cancelled(filament_exact::CancelCause),
-    /// An `on each` activation guard could not be established, so no
-    /// temporal instance was evaluated (FR-044-AC-7); no truth value.
-    ActivationIncomplete {
-        /// The trace position whose activation guard was unresolved.
-        at: u64,
-        /// The checked source identity of the guard that could not be
-        /// established.
-        guard: filament_semantic_value::location::ExpressionLocation,
-    },
-    /// A window aggregate outgrew `max_window_values` (FR-194; ADR-018
-    /// V-7); no truth value.
-    WindowLimitReached {
-        /// The limit's name, `max_window_values`.
-        limit: &'static str,
-        /// The limit's value in this run.
-        value: u64,
-        /// The setting that raises it, `monitor.max_window_values`.
-        setting: &'static str,
-    },
-    /// The progress ledger's covered positions outgrew `progress.
-    /// covered_positions` (FR-502); no truth value, ledger unchanged.
-    ProgressLimitReached(ProgressLimitReached),
-    /// A model-arm run's expansion stopped at a bound its request does not
-    /// carry or at an `accounting.*` counter (FR-203, FR-255): the limit it
-    /// reached and the value it ran under; no truth value.
-    ExpansionLimitReached(crate::model_check::limits::ReachedLimit),
-}
-
-impl TemporalVerdict {
-    /// The catalog category of this verdict (FR-285): `pending` and
-    /// `indeterminate` are the catalog's own. The label and exit are the
-    /// category's, and FSL keeps no table of them.
-    #[implements("FR-356-AC-14")]
-    pub fn category(&self) -> filament_semantic_value::catalog::Category {
-        use filament_semantic_value::catalog::Category;
-        match self {
-            Self::Holds | Self::Inactive => Category::Success,
-            Self::Undefined {
-                cause: TemporalUndefinedCause::InsufficientData { .. },
-                ..
-            } => Category::Undefined,
-            Self::Violated { .. } | Self::Undefined { .. } | Self::SharedWindowUndefined(_) => {
-                Category::Violation
-            }
-            Self::Pending | Self::PendingWindow { .. } | Self::PendingNextEvent { .. } => {
-                Category::Pending
-            }
-            Self::Indeterminate { .. } => Category::Indeterminate,
-            Self::MissingFairnessPremise { .. } => Category::Unsupported,
-            Self::Incomplete(_)
-            | Self::FamilyIncomplete(_)
-            | Self::SharedFamilyIncomplete(_)
-            | Self::SharedWindowFamilyIncomplete(_)
-            | Self::Cancelled(_)
-            | Self::ActivationIncomplete { .. }
-            | Self::WindowLimitReached { .. }
-            | Self::ProgressLimitReached(_)
-            | Self::ExpansionLimitReached(_) => Category::Incomplete,
-        }
-    }
-
-    /// FR-266's Temporal row: `closed-scope` for `Completed(true)`,
-    /// `Completed(false)` and an `Undefined` that is a violation, `unsettled`
-    /// for a pending result and a cancelled one (FR-853: the trace may still
-    /// decide it), and `unavailable` for every other verdict.
-    pub fn basis(&self) -> SettlementBasis {
-        use filament_semantic_value::catalog::Category;
-        if let Self::Cancelled(_) = self {
-            return SettlementBasis::Unsettled;
-        }
-        match self.category() {
-            Category::Success | Category::Violation => SettlementBasis::ClosedScope,
-            Category::Pending => SettlementBasis::Unsettled,
-            Category::Undefined
-            | Category::Refusal
-            | Category::Unsupported
-            | Category::Incomplete
-            | Category::Indeterminate
-            | Category::Inconclusive
-            | Category::InternalFailure => SettlementBasis::Unavailable,
-        }
-    }
-}
-
-impl TemporalUndefinedCause {
-    /// The undefined value's FR-100 reason: the kernel's own spelling, a
-    /// family record's reason, or `insufficient-data` for a window.
-    pub fn reason(&self) -> &'static str {
-        match self {
-            Self::Kernel(undefined) => crate::spine::kernel_undefined_reason(undefined.clone()),
-            Self::Family(record) => record.reason.as_str(),
-            Self::InsufficientData { .. } => "insufficient-data",
-        }
-    }
-}
-
-/// Why closed finite-window evidence cannot determine a Boolean result.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum TemporalIndeterminateReason {
-    /// A required atom valuation is absent.
-    MissingValuation {
-        /// Position containing the absent valuation.
-        position: u64,
-        /// Atom whose valuation is absent.
-        atom: String,
-        /// The assessed instance, set only for an instance-bound atom of an
-        /// evidence call (FR-524); `None` otherwise.
-        instance: Option<String>,
-        /// The other instances that hold a valuation of the atom at the
-        /// position; empty unless `instance` is set.
-        also_held_by: Vec<String>,
-    },
-    /// Conflicting atom valuations were admitted at one position.
-    ConflictingValuation {
-        /// Position containing conflicting values.
-        position: u64,
-        /// Atom with conflicting values.
-        atom: String,
-    },
-    /// The completeness assertion does not cover the established window.
-    IncompleteInput,
-    /// A past operator reaches before a non-authoritative history cutoff.
-    MissingHistory,
-    /// A counter cover straddles an interval boundary.
-    StraddlesBound,
-}
-
-/// Why an atom has no value at a position (ADR-018 UE-2).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum TemporalUndefinedCause {
-    /// The kernel `Outcome::Undefined`, for example division by zero.
-    Kernel(filament_exact::Undefined),
-    /// A family's `FamilyResult::Undefined` record.
-    Family(filament_semantic_value::catalog::UndefinedRecord),
-    /// A window aggregate held fewer values than its `min_count` (ADR-024
-    /// WA-4).
-    InsufficientData {
-        /// The aggregate atom's zero-based formula occurrence.
-        atom: usize,
-        /// The values the window held.
-        count: u64,
-        /// The term's `min_count`.
-        min_count: u64,
-    },
-}
-
-/// Why the temporal evaluator could not read the supplied trace at all.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum TemporalTraceRefusal {
-    /// The original physical allocation failure, with its available expression point.
-    #[error("native construction failed: {0:?}")]
-    NativeConstruction(NativeConstructionFailure),
-    /// Canonical identity encoding preserved the selected caller allowance.
-    #[error(transparent)]
-    Encoding(IdentityEncodingRefusal),
-    /// A finite trace holds no observation (FR-327 "Inputs").
-    #[error("a finite trace holds at least one observation")]
-    EmptyTrace,
-    /// A tuple whose component count differs from the hyper clause's trace
-    /// variables (FR-175 "Inputs").
-    #[error("the tuple holds {found} traces for {expected} trace variables")]
-    TupleArity {
-        /// The clause's trace variables.
-        expected: usize,
-        /// The components supplied.
-        found: usize,
-    },
-    /// A hyper clause with `align skip` (HP-6, FR-178) handed to the lockstep
-    /// evaluator: such a clause is read over projected prefixes, never in
-    /// lockstep.
-    #[error("a clause with `align skip` is read over projected prefixes, not in lockstep")]
-    AlignSkipNotLockstep,
-    /// A clause that is not projection-aligned (HP-6) handed to the projected
-    /// prefix evaluator: a projected prefix is read for an `align skip`
-    /// clause only.
-    #[error("a projected prefix is read for a projection-aligned (HP-6) clause only")]
-    NotProjectionAligned,
-    /// A lasso with an empty loop (FR-329 "Lasso shape").
-    #[error("a lasso holds at least one loop position")]
-    EmptyLoop,
-    /// Two equal-stamp positions used by an order-sensitive operator lack
-    /// comparable keys from one authority.
-    #[error("timestamped position {position} has no comparable same-stamp order key")]
-    SameStampOrderUnavailable {
-        /// Later admitted position where ordering became ambiguous.
-        position: u64,
-    },
-    /// A lasso's prefix and loop together exceed `u64` positions.
-    #[error("a lasso's prefix and loop exceed u64 positions")]
-    TraceTooLong,
-    /// A lasso under a bounded profile: only the infinite-trace profile
-    /// reads one (FR-329), but for a lasso whose loop has no counted step
-    /// (ADR-027 PB-3, FR-338), which never leaves a bounded horizon. Remaining
-    /// work: STD-254 settles that exception against FR-329.
-    #[error("a lasso is read under the infinite-trace profile only, not {profile:?}")]
-    LassoUnderBoundedProfile {
-        /// The clause's profile.
-        profile: filament_checked::model::temporal::TemporalProfile,
-    },
-    /// The profile reads timestamped instants, which a position trace does
-    /// not carry.
-    #[error("{profile:?} reads timestamped instants, which this trace does not carry")]
-    ProfileNotEvaluated {
-        /// The clause's profile.
-        profile: filament_checked::model::temporal::TemporalProfile,
-    },
-    /// A position is outside the represented trace (FR-327 "Positions").
-    #[error(transparent)]
-    Position(TemporalPositionRefusal),
-    /// A window aggregate cannot be read on the trace.
-    #[error(transparent)]
-    Window(TemporalWindowRefusal),
-    /// An invariant of the checked clause or the evaluator broke.
-    #[error("temporal evaluation broke invariant {0:?}")]
-    Fault(InternalFault),
-}
-
-impl TemporalTraceRefusal {
-    /// The catalog code of this refusal: `invalid_runtime_input`/`invalid-value`
-    /// for a malformed trace or position (FR-327, FR-329),
-    /// `unsupported_construct`/`expression-form` for a profile or trace shape
-    /// the evaluator does not read, and
-    /// `runtime_invariant`/`established-invariant-broken` for a fault.
-    #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
-        use filament_semantic_value::catalog::CatalogCode;
-        match self {
-            Self::NativeConstruction(_) => fsl_foundation::diagnostic::ALLOCATION_FAILED,
-            Self::EmptyTrace
-            | Self::EmptyLoop
-            | Self::SameStampOrderUnavailable { .. }
-            | Self::TraceTooLong
-            | Self::TupleArity { .. }
-            | Self::Position(_)
-            | Self::Window(_) => CatalogCode::new("invalid_runtime_input", "invalid-value"),
-            Self::AlignSkipNotLockstep
-            | Self::NotProjectionAligned
-            | Self::LassoUnderBoundedProfile { .. }
-            | Self::ProfileNotEvaluated { .. } => {
-                CatalogCode::new("unsupported_construct", "expression-form")
-            }
-            Self::Encoding(error) => error.catalog_code(),
-            Self::Fault(fault) => fault.catalog_code(),
-        }
-    }
-}
-
-/// Why a trace position descriptor is refused (FR-327 "Positions").
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum TemporalPositionRefusal {
-    /// The descriptor is empty or holds a byte that is not an ASCII digit.
-    #[error("a trace position is decimal ASCII digits")]
-    NotDecimal,
-    /// The descriptor has a leading zero.
-    #[error("a trace position has no leading zero")]
-    LeadingZero,
-    /// The descriptor exceeds `u64`.
-    #[error("a trace position exceeds u64")]
-    Overflow,
-    /// The decoded position lies outside the represented trace.
-    #[error("trace position TemporalPosition({position}) lies outside the represented trace")]
-    OutsideTrace {
-        /// The refused position.
-        position: u64,
-    },
-}
-
-/// Why a window aggregate cannot be read on the trace.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum TemporalWindowRefusal {
-    /// The position is not on the trace.
-    #[error("position {position} is outside the trace")]
-    OutsideTrace {
-        /// The refused position.
-        position: u64,
-    },
-    /// A position window on a timestamped trace, or a duration window on a
-    /// trace without time stamps.
-    #[error("the window's kind does not match the trace's profile")]
-    WindowKindMismatch,
-    /// Time stamps are not in non-decreasing order.
-    #[error("time stamps do not decrease along a trace")]
-    TimestampsDecrease,
 }
 
 /// FR-109 Outputs' usage: "the admission work and the evaluation meter

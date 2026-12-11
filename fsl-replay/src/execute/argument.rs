@@ -242,6 +242,14 @@ pub(crate) struct ReferenceModel<'a> {
     limits: ModelNormalizationLimits,
 }
 
+/// Where a reference argument's universe is read from, over `package`.
+pub(crate) fn reference_model<'a>(
+    compiled: &'a super::Recompiled,
+    package: &'a CheckedPackage,
+) -> ReferenceModel<'a> {
+    ReferenceModel::new(package, &compiled.packages, compiled.model_limits)
+}
+
 impl<'a> ReferenceModel<'a> {
     /// The selected model owners used for reference universes and object
     /// environment admission.

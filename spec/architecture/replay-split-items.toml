@@ -100,28 +100,10 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
 
 [[item]]
-item = "execute::recompile"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "certificate -> engine; function or constant, body not checked"
-
-[[item]]
 item = "execute::ReplayRefusal"
 class = "invert"
 held_by = ["#4555", "#4939"]
 note = "certificate -> engine, envelopes -> engine, spine -> engine"
-
-[[item]]
-item = "execute::refusal::ReplayRefusal"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "certificate -> engine"
-
-[[item]]
-item = "execute::request_limits"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "certificate -> engine, spine -> engine; function or constant, body not checked"
 
 [[item]]
 item = "hybrid_replay::HybridCounterexample"
@@ -152,18 +134,6 @@ item = "model_check::graph_settle::StateGraphRecord"
 class = "invert"
 held_by = ["#4555", "#4939"]
 note = "engine -> settle, envelopes -> settle"
-
-[[item]]
-item = "model_check::hyper_replay::subject::hyper_clause"
-class = "move-down"
-held_by = ["#4555"]
-note = "certificate -> engine; function or constant, body not checked"
-
-[[item]]
-item = "model_check::hyper_replay::subject::relation_descriptor"
-class = "move-down"
-held_by = ["#4555"]
-note = "certificate -> engine; function or constant, body not checked"
 
 [[item]]
 item = "model_check::hyper_settle::HyperRecord"
@@ -208,12 +178,6 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> settle"
 
 [[item]]
-item = "model_check::settle::checked_subject"
-class = "move-down"
-held_by = ["#4555", "#4556"]
-note = "engine -> settle; function or constant, body not checked"
-
-[[item]]
 item = "model_check::settle::Execution"
 class = "move-down"
 held_by = ["#4555"]
@@ -229,12 +193,6 @@ note = "engine -> settle, envelopes -> settle"
 item = "model_check::settle::Truth"
 class = "move-down"
 held_by = ["#4555"]
-note = "engine -> settle"
-
-[[item]]
-item = "outcome::accounting::AccountingCount"
-class = "move-down"
-held_by = ["#4555", "#5054"]
 note = "engine -> settle"
 
 [[item]]
@@ -388,22 +346,58 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> certificate"
 
 [[item]]
-item = "refinement::StepVerdict"
-class = "move-down"
+item = "refinement::protocol_witness::RefinementWitness"
+class = "invert"
 held_by = []
-note = "certificate -> engine"
+note = "certificate -> engine; re-export, leaves with the facade at extraction"
 
 [[item]]
-item = "refinement::SubjectRefusal"
+item = "refinement::protocol_witness::RefinementWitnessError"
 class = "move-down"
 held_by = []
-note = "certificate -> engine"
+note = "certificate -> engine; re-export, leaves with the facade at extraction"
 
 [[item]]
-item = "refinement::Taken"
+item = "refinement::step_view::ProtocolStep"
 class = "move-down"
 held_by = []
-note = "certificate -> engine"
+note = "certificate -> engine; re-export, leaves with the facade at extraction"
+
+[[item]]
+item = "refinement::step_view::ProtocolStepView"
+class = "move-down"
+held_by = []
+note = "certificate -> engine; re-export, leaves with the facade at extraction"
+
+[[item]]
+item = "refinement::step_view::ProtocolSteps"
+class = "move-down"
+held_by = []
+note = "certificate -> engine; re-export, leaves with the facade at extraction"
+
+[[item]]
+item = "refinement::step_view::StateIndex"
+class = "move-down"
+held_by = []
+note = "certificate -> engine; re-export, leaves with the facade at extraction"
+
+[[item]]
+item = "refinement::step_view::StepViewRefusal"
+class = "move-down"
+held_by = []
+note = "certificate -> engine; re-export, leaves with the facade at extraction"
+
+[[item]]
+item = "refinement::step_view::UnsteppedConstruct"
+class = "move-down"
+held_by = []
+note = "certificate -> engine; re-export, leaves with the facade at extraction"
+
+[[item]]
+item = "refinement::step_view::step_view_over"
+class = "move-down"
+held_by = []
+note = "certificate -> engine; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "request::ReplayRequestRefusal"
@@ -497,7 +491,7 @@ note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::clause_state::Advance"
-class = "invert"
+class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause"
 
@@ -580,32 +574,20 @@ held_by = ["#4555"]
 note = "spine -> clause"
 
 [[item]]
-item = "spine::clause::ClauseArgument"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::ClauseArgumentValue"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
 item = "spine::clause::ClauseCheck"
-class = "invert"
+class = "move-down"
 held_by = ["#4555"]
 note = "engine -> clause, spine -> clause"
 
 [[item]]
 item = "spine::clause::ClauseDisposition"
-class = "invert"
+class = "move-down"
 held_by = ["#4555"]
 note = "envelopes -> clause, spine -> clause"
 
 [[item]]
 item = "spine::clause::ClauseRunBatchOutcome"
-class = "invert"
+class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause"
 
@@ -626,24 +608,6 @@ item = "spine::clause::ClauseRunReport"
 class = "invert"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> clause, spine -> clause"
-
-[[item]]
-item = "spine::clause::ClauseRunRequest"
-class = "invert"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::ClauseRunSelection"
-class = "invert"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::ClauseRunSource"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::ClauseRunUsage"
@@ -712,46 +676,10 @@ held_by = ["#4555"]
 note = "spine -> clause"
 
 [[item]]
-item = "spine::clause::correction::CorrectionRefusal"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::correction::EVIDENCE_LEDGER_FORMAT"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::correction::EvidenceLedgerFile"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::correction::EvidenceLedgerReadError"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> clause, spine -> clause"
-
-[[item]]
-item = "spine::clause::correction::read_evidence_ledger"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
 item = "spine::clause::correction::run_correction"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::correction::RunRelation"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::correction::settle_correction"
@@ -767,21 +695,9 @@ note = "spine -> clause; function or constant, body not checked"
 
 [[item]]
 item = "spine::clause::FrameCheck"
-class = "invert"
+class = "move-down"
 held_by = ["#4555"]
 note = "engine -> clause, spine -> clause"
-
-[[item]]
-item = "spine::clause::ledger_wire::read_ledger"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::ledger_wire::write_ledger"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
 
 [[item]]
 item = "spine::clause::model_trace::PackageBehaviours"
@@ -794,24 +710,6 @@ item = "spine::clause::model_trace::run_package_behaviours"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::native_failure::IdentityEncodingRefusal"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::native_failure::NativeConstructionFailure"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::OperationContractViolation"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::package_authentication::authenticate_emission"
@@ -887,90 +785,18 @@ note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::ProgramBatchRefusal"
-class = "invert"
+class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::ProgramBatchSelection"
-class = "invert"
+class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::ProgramCompilationRequest"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::progress::ContradictedDimension"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::progress::LedgerBinding"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::progress::ObservedPosition"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::progress::ProgressAssertion"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::progress::ProgressClosure"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::progress::ProgressCompleteness"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::progress::ProgressContradiction"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::progress::ProgressLedger"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::progress::ProgressLedgerEntry"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::progress::ProgressLimitReached"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::progress::ProgressLowerBoundary"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::progress::ProgressValue"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause"
@@ -995,7 +821,7 @@ note = "spine -> clause; function or constant, body not checked"
 
 [[item]]
 item = "spine::clause::ClauseRun"
-class = "invert"
+class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause"
 
@@ -1084,12 +910,6 @@ held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
 
 [[item]]
-item = "spine::clause::temporal::FiniteWindowAssessment"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
 item = "spine::clause::temporal::FiniteWindowPremises"
 class = "move-down"
 held_by = ["#4555"]
@@ -1114,22 +934,10 @@ held_by = ["#4555"]
 note = "spine -> clause"
 
 [[item]]
-item = "spine::clause::temporal::LateInputs"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
 item = "spine::clause::temporal::name_clause_atom"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::temporal::OverObject"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::temporal::package_selection::PackageSelectionNotRead"
@@ -1151,18 +959,12 @@ note = "spine -> clause; function or constant, body not checked"
 
 [[item]]
 item = "spine::clause::temporal::PackageSampledRequest"
-class = "invert"
+class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::temporal::PackageTemporalRequest"
-class = "invert"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::temporal::ProgressRefusal"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause"
@@ -1204,97 +1006,7 @@ held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
 
 [[item]]
-item = "spine::clause::temporal::sample_position"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
 item = "spine::clause::temporal::TemporalAuthentication"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::temporal::TimedObservation"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::temporal::TimestampedCover"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::temporal::TimestampedMissingValuation"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::temporal::TimestampedObservation"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::temporal::TimestampedOrderKey"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::temporal::TimestampedWindow"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::temporal::trace_refusal"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::temporal::TraceBinding"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::temporal::TraceInput"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::temporal::verdict"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::TemporalIndeterminateReason"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::TemporalPositionRefusal"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::TemporalTraceRefusal"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::TemporalUndefinedCause"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause"
@@ -1306,25 +1018,7 @@ held_by = ["#4555"]
 note = "envelopes -> clause, spine -> clause"
 
 [[item]]
-item = "spine::clause::TemporalVerdict"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::TemporalWindowRefusal"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
 item = "spine::clause::trace_refusal::profile_reads"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::trace_refusal::REASONS"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"

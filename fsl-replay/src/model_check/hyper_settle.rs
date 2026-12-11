@@ -1036,8 +1036,11 @@ fn with_hyper_replay<T>(
         .subjects
         .iter()
         .map(|subject| {
-            crate::checked_subject(&subject.simulation, subject.proof_bounds.clone())
-                .ok_or_else(fault)
+            crate::certificate::subject::checked_subject(
+                &subject.simulation,
+                subject.proof_bounds.clone(),
+            )
+            .ok_or_else(fault)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let first = subjects.first().ok_or_else(fault)?;

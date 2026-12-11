@@ -29,6 +29,7 @@ fsl-engine-explicit = { path = "../fsl-engine-explicit" }
 # ADR-040 D-2/D-10: FR-650 engine implementation; this crate keeps facade modules.
 fsl-engine-plan = { path = "../fsl-engine-plan" }
 fsl-engine-zone = { path = "../fsl-engine-zone" }
+fsl-engine-statistical = { path = "../fsl-engine-statistical" }
 # ADR-040 D-2/D-10: runtime monitors live in the rank-A1 producer crate.
 fsl-monitor = { path = "../fsl-monitor" }
 fsl-cst = { path = "../fsl-cst" }
@@ -80,7 +81,7 @@ tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c86
 # and the candidate that `Por::ample` decides on. Only the dev-dependency on
 # this crate enables the feature; no shipped build has the methods.
 [features]
-test-support = ["fsl-eval/test-support", "fsl-replay/test-support", "fsl-engine-kernel/test-support", "fsl-engine-arms/test-support", "fsl-engine-explicit/test-support", "fsl-engine-probabilistic/test-support"]
+test-support = ["fsl-eval/test-support", "fsl-replay/test-support", "fsl-engine-kernel/test-support", "fsl-engine-arms/test-support", "fsl-engine-explicit/test-support", "fsl-engine-probabilistic/test-support", "fsl-engine-statistical/test-support"]
 engine-probe = ["fsl-eval/engine-probe", "fsl-engine-explicit/engine-probe"]
 [dev-dependencies]
 # Unit tests exercise the shared producer kernel's scripted test seam.
