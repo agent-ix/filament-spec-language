@@ -121,7 +121,7 @@ pub(crate) fn emitted_identity(
 
 /// The node ids of the body wrappers of every hyper clause of `package`:
 /// `temporal`/`temporal_clause` nodes that are no clause of their own.
-pub(super) fn wrappers(package: &CheckedPackageV2) -> BTreeSet<CheckedNodeId> {
+pub(crate) fn wrappers(package: &CheckedPackageV2) -> BTreeSet<CheckedNodeId> {
     package
         .resolved_graph()
         .nodes

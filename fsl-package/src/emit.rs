@@ -7282,7 +7282,9 @@ pub fn emit_timed_models(
         .collect::<BTreeSet<_>>();
     let mut timed = BTreeMap::new();
     for model in models {
-        let written = model.write_nodes()?;
+        let written = timed_model::write_nodes(&model).map_err(|error| {
+            fsl_package_base::EmitRefusal::TimedModelWriterInvariant(error.invariant())
+        })?;
         for node in written {
             if CheckedNodeTag::from_wire(&node.node_tag) != Some(CheckedNodeTag::TimedModel) {
                 return Err(fsl_package_base::EmitRefusal::TimedModelNodeSetMismatch);
@@ -8104,7 +8106,10 @@ fn emit_package_nodes(
             nodes.iter().map(|node| node.node_id.clone()).collect();
         let mut clock_place_nodes = ClockPlaces::new();
         for node in &nodes {
-            clock_place_nodes.insert(node.node_id.clone(), CheckedClockPlace::project(node));
+            clock_place_nodes.insert(
+                node.node_id.clone(),
+                fsl_package_read::internal::read::project_clock_place(node),
+            );
         }
         let text_type = match literal_type(&nodes, "text") {
             Some(id) => id,
@@ -8539,37 +8544,41 @@ fn emit_package_nodes(
     drop((declared_forms, source_keys));
     drop(ids_table);
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::FinalEncode));
-    let package = fsl_package_base::internal::emitted_package(graph.checked().package_name(), &lock, |name| {
-        encode_checked_package_v2_with_type_invariant_forms(
-            name,
-            &lock,
-            &semantic_graph,
-            CheckedPackageSourceCorrespondenceRef {
-                source_map: &source_map,
-                refinement_step_rows: (!step_rows.is_empty()).then_some(step_rows.as_slice()),
-            },
-            CheckedPackageSidecarsRef {
-                checked_term_data: checked_term_data.as_ref(),
-                temporal_bindings: (!temporal_bindings.is_empty())
-                    .then_some(temporal_bindings.as_slice()),
-                temporal_clause_names: (!temporal_clause_names.is_empty())
-                    .then_some(temporal_clause_names.as_slice()),
-                claim_names: (!claim_names.is_empty()).then_some(claim_names.as_slice()),
-                operation_effects: operation_effects.as_deref(),
-                operation_bodies: operation_body_rows.as_deref(),
-                schedulability_claims: (!schedulability_claim_rows.is_empty())
-                    .then_some(schedulability_claim_rows.as_slice()),
-            },
-            (!requirement_rows.is_empty()).then_some(requirement_rows.as_slice()),
-            Some(&correlation_rows),
-            (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
-            type_invariant_forms.as_deref(),
-            &capability_report,
-            &diagnostics,
-            fsl_package_base::internal::canonical_limits(limits),
-        )
-        .map_err(fsl_package_base::EmitRefusal::from)
-    })?;
+    let package = fsl_package_base::internal::emitted_package(
+        graph.checked().package_name(),
+        &lock,
+        |name| {
+            encode_checked_package_v2_with_type_invariant_forms(
+                name,
+                &lock,
+                &semantic_graph,
+                CheckedPackageSourceCorrespondenceRef {
+                    source_map: &source_map,
+                    refinement_step_rows: (!step_rows.is_empty()).then_some(step_rows.as_slice()),
+                },
+                CheckedPackageSidecarsRef {
+                    checked_term_data: checked_term_data.as_ref(),
+                    temporal_bindings: (!temporal_bindings.is_empty())
+                        .then_some(temporal_bindings.as_slice()),
+                    temporal_clause_names: (!temporal_clause_names.is_empty())
+                        .then_some(temporal_clause_names.as_slice()),
+                    claim_names: (!claim_names.is_empty()).then_some(claim_names.as_slice()),
+                    operation_effects: operation_effects.as_deref(),
+                    operation_bodies: operation_body_rows.as_deref(),
+                    schedulability_claims: (!schedulability_claim_rows.is_empty())
+                        .then_some(schedulability_claim_rows.as_slice()),
+                },
+                (!requirement_rows.is_empty()).then_some(requirement_rows.as_slice()),
+                Some(&correlation_rows),
+                (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
+                type_invariant_forms.as_deref(),
+                &capability_report,
+                &diagnostics,
+                fsl_package_base::internal::canonical_limits(limits),
+            )
+            .map_err(fsl_package_base::EmitRefusal::from)
+        },
+    )?;
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::FinalEncode));
 
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::RetainedPostEncode));
@@ -8905,7 +8914,10 @@ fn emit_time_source_models(
         nodes.iter().map(|node| node.node_id.clone()).collect();
     let mut clock_place_nodes = ClockPlaces::new();
     for node in nodes.iter() {
-        clock_place_nodes.insert(node.node_id.clone(), CheckedClockPlace::project(node));
+        clock_place_nodes.insert(
+            node.node_id.clone(),
+            fsl_package_read::internal::read::project_clock_place(node),
+        );
     }
     let text_type = match literal_type(nodes, "text") {
         Some(id) => id,
@@ -9010,7 +9022,7 @@ fn write_time_source(
         .declared_in
         .clone()
         .unwrap_or_else(|| graph.source().clone());
-    let mut model = TimedModelNodes::from_checked_time_source(
+    let mut model = timed_model::from_checked_time_source(
         source,
         placeholder("source")?,
         root_id,
@@ -9072,7 +9084,9 @@ fn write_time_source(
                     "a clock place S3 wrote is emitted",
                 ),
             )?;
-            written.clone().map_err(fsl_package_base::EmitRefusal::from)
+            written.clone().map_err(|error| {
+                fsl_package_base::EmitRefusal::TimedModelWriterInvariant(error.invariant())
+            })
         })
         .collect::<Result<_, _>>()?;
     // FSpec FR-322 "Timed-model nodes": one `urgency` node for each
@@ -9219,7 +9233,9 @@ fn write_time_source(
     for nominal in &source.nominal_nodes {
         write_time_nominal(ids, graph, nominal, &source_region, nodes, source_map)?;
     }
-    for node in model.write_nodes()? {
+    for node in timed_model::write_nodes(&model).map_err(|error| {
+        fsl_package_base::EmitRefusal::TimedModelWriterInvariant(error.invariant())
+    })? {
         // A clock place is S3's node, emitted with the graph.
         if existing_node_ids.contains(&node.node_id) {
             continue;
@@ -11172,7 +11188,9 @@ fn claim_name_rows(
         .iter()
         .zip(graph.probabilistic_facts().claims())
     {
-        let occurrence = claim.occurrence().ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+        let occurrence = claim
+            .occurrence()
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         sites.push((occurrence.clone(), claim.name(), facts.span()));
     }
     for (index, claim) in graph.checked().task_sets().claims().iter().enumerate() {
@@ -11203,7 +11221,9 @@ fn claim_name_rows(
         .iter()
         .zip(graph.hyper_clause_facts())
     {
-        let occurrence = hyper.occurrence().ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+        let occurrence = hyper
+            .occurrence()
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         sites.push((occurrence.clone(), hyper.name(), facts.span()));
     }
     // A finite-trace hyper clause is likewise one `hyperproperty` claim node.
@@ -11632,7 +11652,9 @@ fn temporal_binding_rows(
         .iter()
         .zip(graph.hyper_clause_facts())
     {
-        let occurrence = hyper.occurrence().ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+        let occurrence = hyper
+            .occurrence()
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         // FSpec FR-322 "Temporal clause names": the body wrapper has no name
         // row; the clause is named on its `hyperproperty` node's
         // `claim_names` row.
@@ -11714,7 +11736,9 @@ fn temporal_binding_rows(
             .identity()
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?
             .clone();
-        let occurrence = hyper.occurrence().ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+        let occurrence = hyper
+            .occurrence()
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let location = recorded_location(graph, occurrence.node(), occurrence.origin())?;
         let region = graph
             .region(location)
@@ -13390,6 +13414,7 @@ pub(crate) mod identity_rows;
 mod location_paths;
 mod original_roots;
 mod source_operation;
+mod timed_model;
 mod use_budget;
 pub use use_budget::UseEmissionBudget;
 
@@ -13474,16 +13499,44 @@ pub fn read_import_view(
     limits: V2ReadLimits,
     emit: EmitLimits,
 ) -> Result<ImportView, ImportViewRefusal> {
+    if !emission.omitted().is_empty() {
+        return Err(ImportViewRefusal::Emission {
+            package: identity,
+            refusal: None,
+        });
+    }
     let emissions = provide_closure_emissions(package, emit, Some(admitted))?;
-    crate::read::read_import_view_from_closure(
-        package,
-        emission,
+    let closure = fsl_package_base::ClosureProvision::new(
+        emissions,
+        emission.evidence().clone(),
+    );
+    fsl_package_read::read_import_view(
+        emission.package(),
+        package.checker_record().source().clone(),
         identity,
         domain_packages,
         admitted,
         limits,
-        &emissions,
+        &closure,
     )
+}
+
+/// Produce the emitted dependency closure of `root` for a later byte-only I2
+/// read. This leaves package admission to the reader crate.
+#[implements("FR-640-AC-17")]
+pub fn provide_closure(
+    root: &CheckedPackage,
+    limits: EmitLimits,
+) -> Result<fsl_package_base::ClosureProvision, ImportViewRefusal> {
+    let root_emission = emit(root, &EmitRequest::new(limits))
+        .map_err(|refusal| ImportViewRefusal::RootEmission {
+            refusal: Box::new(refusal),
+        })?;
+    let emissions = provide_closure_emissions(root, limits, None)?;
+    Ok(fsl_package_base::ClosureProvision::new(
+        emissions,
+        root_emission.evidence().clone(),
+    ))
 }
 
 /// Supply the reader evidence with the admitted package of every direct

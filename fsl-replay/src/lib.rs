@@ -437,10 +437,9 @@ pub use execute::refusal::causes::{
 #[cfg(feature = "bench-counters")]
 pub use execute::ParseCounts;
 pub use execute::{
-    parity_obligation, replay, replay_composite_parity, replay_frame, replay_operator_parity,
-    replay_value_parity, settle_verified_shadow, BoundEntries, Domain, FrameReplayResult,
-    ParityArgument, ParityPreimage, ReplayJob, ReplayRefusal, ReplayRoute, ValueParityReport,
-    ValueParityResult,
+    parity_obligation, replay, replay_composite_parity, replay_operator_parity,
+    replay_value_parity, settle_verified_shadow, BoundEntries, Domain, ParityArgument,
+    ParityPreimage, ReplayJob, ReplayRefusal, ReplayRoute, ValueParityReport, ValueParityResult,
 };
 pub use fsl_foundation::{InvalidQualifiedName, QualifiedName};
 pub use hybrid::{
@@ -906,11 +905,14 @@ pub use target::{
 // through this crate (ADR-011 FB-05).
 pub use fsl_foundation::node_wire::NodeWireError;
 pub use fsl_foundation::witness::SeparationStep;
-pub use model_check::{derive_state_clause_witness, DerivationRefusal};
 pub use scalar::{
     GeneratedFault, NativeOutcome, OperandIdentity, OperandRefusal, OperatorClaim,
     OperatorIdentity, OperatorParityReport, OperatorParityResult, ScalarClaim, ScalarOperand,
     ScalarOperation, ScalarOperator, ScalarOutcome, ValueClaim, ValueIdentity,
+};
+pub use spine::clause::{
+    derive_state_clause_witness, replay_frame, replay_state_clause, DerivationRefusal,
+    FrameReplayResult, StateClauseReplayResult,
 };
 pub use witness::{
     CanonicalAssignment, ClaimedChange, DecodeRefusal, EntryFault, EnvelopeSource, FamilyPayload,
@@ -936,7 +938,6 @@ pub use fsl_semantics::model::observation::{
 // refusal names, re-exported so CG can name and build them through this
 // crate (ADR-011 FB-05).
 pub use execute::refusal::causes::ClauseIdentityMismatch;
-pub use execute::{replay_state_clause, StateClauseReplayResult};
 pub use filament_semantic_value::temporal::StateClauseKind;
 pub use fsl_semantics::model::observation::{
     AnchorKind, ClauseSelectionInput, ObservationForm, ObservationLimits, SelectedAnchor,

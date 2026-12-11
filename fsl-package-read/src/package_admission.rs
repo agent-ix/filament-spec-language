@@ -66,7 +66,7 @@ pub enum PackageAdmissionReaderFailure {
 /// selected domain package, a supplied document its selection does not admit,
 /// or a read ceiling reached.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn admit_checked_package(
+pub fn admit_checked_package(
     bytes: &[u8],
     documents: &BTreeMap<String, Vec<u8>>,
     limits: V2ReadLimits,
@@ -80,7 +80,7 @@ pub(crate) fn admit_checked_package(
 /// # Errors
 /// Returns the original strict reader refusal or a conflicting evidence refusal.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn admit_checked_package_with_dependencies(
+pub fn admit_checked_package_with_dependencies(
     bytes: &[u8],
     documents: &BTreeMap<String, Vec<u8>>,
     dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
@@ -89,13 +89,13 @@ pub(crate) fn admit_checked_package_with_dependencies(
     let evidence = checked_package_evidence_for_tests(documents, dependencies)?;
     match read_checked_package(bytes, limits.for_ir(), &evidence) {
         CheckedPackageDispatchResult::AdmittedV2(package) => {
-            if let Some(refusal) = crate::bare_synthesis::plan_candidate_refusal(&package) {
+            if let Some(refusal) = crate::internal::plan_candidate_refusal(&package) {
                 return Err(of_reader_refusal(&refusal));
             }
             Ok(*package)
         }
         CheckedPackageDispatchResult::Refused(mut refusal) => {
-            crate::bare_synthesis::locate_plan_candidate_refusal(bytes, &mut refusal);
+            crate::internal::locate_plan_candidate_refusal(bytes, &mut refusal);
             Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes)))
         }
         CheckedPackageDispatchResult::Incomplete(incomplete) => {
@@ -167,7 +167,7 @@ fn host_allocation_failed(
 /// # Errors
 /// Preserves strict-reader refusals and cumulative typed budget denials.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn admit_checked_package_with_budget(
+pub fn admit_checked_package_with_budget(
     bytes: &[u8],
     documents: &BTreeMap<String, Vec<u8>>,
     dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
@@ -199,13 +199,13 @@ pub fn admit_checked_package_with_evidence(
         budget,
     ) {
         Read::AdmittedV2(package) => {
-            if let Some(refusal) = crate::bare_synthesis::plan_candidate_refusal(&package) {
+            if let Some(refusal) = crate::internal::plan_candidate_refusal(&package) {
                 return Err(of_reader_refusal(&refusal));
             }
             Ok(*package)
         }
         Read::Refused(mut refusal) => {
-            crate::bare_synthesis::locate_plan_candidate_refusal(bytes, &mut refusal);
+            crate::internal::locate_plan_candidate_refusal(bytes, &mut refusal);
             Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes)))
         }
         Read::BudgetIncomplete(incomplete) => Err(budget_incomplete_refusal(incomplete)),
@@ -235,14 +235,12 @@ pub fn read_checked_package_with_extensions(
         &catalog,
         budget,
     ) {
-        Read::AdmittedV2(package) => {
-            match crate::bare_synthesis::plan_candidate_refusal(&package) {
-                Some(refusal) => Read::Refused(refusal),
-                None => Read::AdmittedV2(package),
-            }
-        }
+        Read::AdmittedV2(package) => match crate::internal::plan_candidate_refusal(&package) {
+            Some(refusal) => Read::Refused(refusal),
+            None => Read::AdmittedV2(package),
+        },
         Read::Refused(mut refusal) => {
-            crate::bare_synthesis::locate_plan_candidate_refusal(bytes, &mut refusal);
+            crate::internal::locate_plan_candidate_refusal(bytes, &mut refusal);
             Read::Refused(refusal)
         }
         outcome @ (Read::BudgetIncomplete(_)
@@ -663,6 +661,11 @@ impl PackageAdmissionRefusal {
     }
 }
 
+/// Serializer that extracts the spelling of an upstream unit variant.
+#[cfg(feature = "test-support")]
+pub struct CauseSpellingSerializer;
+/// The internal serializer when test-support is disabled.
+#[cfg(not(feature = "test-support"))]
 pub(crate) struct CauseSpellingSerializer;
 
 macro_rules! reject_non_unit_variant_methods {
@@ -798,6 +801,16 @@ impl serde::Serializer for CauseSpellingSerializer {
     }
 }
 
+/// Returns the serde spelling of an upstream unit-variant cause.
+#[cfg(feature = "test-support")]
+pub fn cause_spelling(
+    cause: CheckedPackageRefusalCause,
+) -> Result<&'static str, serde_json::Error> {
+    serde::Serialize::serialize(&cause, CauseSpellingSerializer)
+}
+
+/// Internal implementation used by admission in production builds.
+#[cfg(not(feature = "test-support"))]
 pub(crate) fn cause_spelling(
     cause: CheckedPackageRefusalCause,
 ) -> Result<&'static str, serde_json::Error> {

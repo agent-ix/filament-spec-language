@@ -45,14 +45,12 @@ pub use source_enum_catalog::{EnumScope, SourceEnumCatalog};
 #[cfg(feature = "std")]
 mod reference_catalog;
 #[cfg(feature = "std")]
-pub use reference_catalog::{ReferenceCatalog, ReferenceCatalogError, ReferenceDeclaration};
-#[cfg(feature = "std")]
-mod semantic_reference;
-#[cfg(feature = "std")]
-pub use semantic_reference::{
+pub use fsl_package_read::{
     consume_semantic_reference, SemanticReferenceError, SemanticReferenceErrorCode,
     SemanticReferenceSupport,
 };
+#[cfg(feature = "std")]
+pub use reference_catalog::{ReferenceCatalog, ReferenceCatalogError, ReferenceDeclaration};
 
 /// FR-286: the typed refusal pairs produced by package admission and emission.
 pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
@@ -61,8 +59,6 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
     fsl_foundation::diagnostic::CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
 ];
 
-#[cfg(feature = "std")]
-mod abstraction_bindings;
 #[cfg(feature = "std")]
 mod analysis_emission;
 #[cfg(feature = "std")]
@@ -102,11 +98,11 @@ pub use refinement_view::{
 #[cfg(feature = "std")]
 mod model_relation_form;
 #[cfg(feature = "std")]
+pub use analysis_view::{AnalysisView, ClaimOccurrence, DependencyClosure, ValueFunction};
+#[cfg(feature = "std")]
 pub mod occurrence_source;
 #[cfg(feature = "std")]
-pub use abstraction_bindings::{AbstractionBindingRefusal, PackageAbstractionBindings};
-#[cfg(feature = "std")]
-pub use analysis_view::{AnalysisView, ClaimOccurrence, DependencyClosure, ValueFunction};
+pub use fsl_package_read::{AbstractionBindingRefusal, PackageAbstractionBindings};
 #[cfg(feature = "std")]
 pub use model_input_form::UnreadModelForm;
 #[cfg(feature = "std")]
@@ -242,7 +238,7 @@ pub use emit::UseEmissionBudget;
 pub use emit::{
     checked_occurrence, clock_configuration_invalid_field, clock_kind,
     declaration_less_function_id, emit, emit_monitor_plan_over, emit_timed_models,
-    hyper_clock_name, hyper_wrapper, is_model_binding_name, profile_clock_kind,
+    hyper_clock_name, hyper_wrapper, is_model_binding_name, profile_clock_kind, provide_closure,
     read_evaluation_emission, read_evaluation_package, read_import_view, supply_closure, Analysis,
     Dependency, EmitPurpose, EmitRequest, Linked, MonitorPlanWire, Package, ProtocolEmission,
     ProtocolEmissionAggregate, ProtocolEmissionResult, ProtocolResults, RegionResolver,
@@ -699,13 +695,19 @@ const TEST_PACKAGE_NAME: &str = "pkg";
 #[cfg(feature = "std")]
 mod dependency_artifact;
 #[cfg(feature = "std")]
-mod package_admission;
+mod package_admission {
+    pub(crate) use fsl_package_read::internal::package_admission::*;
+    #[cfg(test)]
+    pub(crate) use fsl_package_read::internal::test_support::package_admission::{
+        cause_spelling, CauseSpellingSerializer,
+    };
+}
 #[cfg(feature = "std")]
 mod source_supply;
 #[cfg(feature = "std")]
 pub use dependency_artifact::DependencyArtifact;
 #[cfg(feature = "std")]
-pub use package_admission::{
+pub use fsl_package_read::internal::package_admission::{
     admit_checked_package_with_catalog, admit_checked_package_with_evidence,
     checked_package_evidence, incomplete_limit, read_checked_package_with_extensions,
     PackageAdmissionReaderFailure, PackageAdmissionRefusal,
