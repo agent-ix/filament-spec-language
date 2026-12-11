@@ -151,6 +151,44 @@ fn r12_a_quantile_above_its_hand_mass_is_rejected_threshold_missed() {
     ));
 }
 
+/// R-13, `value-bounds/v1`, expected reward over two initial states past the
+/// rational budget.
+///
+/// Hand derivation: from `phase = 0` only `fast` is enabled, costing 20 a try
+/// and succeeding with 1/2, so 40 expected; from `phase = 2` only `slow`,
+/// costing 1 and succeeding with 1/10, so 10. The claim takes the least, 10:
+/// at least 1/2 holds and at least 15 is false, though 40 meets it.
+#[trace("FR-1051-AC-16", "FR-1042-AC-36")]
+#[test]
+fn r13_a_value_bound_a_later_initial_state_misses_is_rejected_threshold_missed() {
+    for order in [[0, 2], [2, 0]] {
+        let world = crate::several_initial_bounds::costs(&order);
+        let record = crate::several_initial_bounds::run(&world, "True", |limits| {
+            limits.max_rational_bits = 5;
+        });
+        let (basis, document) = crate::several_initial_bounds::proved(&record);
+        assert!(matches!(basis, fsl_replay::ProofBasis::ValueBounds { .. }));
+        assert!(accepted(&check(&world, "True", &document)), "{order:?}");
+        let forged = crate::several_initial_bounds::for_claim(&world, "False", &document);
+        let checked = check(&world, "False", &forged);
+        assert_eq!(
+            rejected_rule(&checked),
+            Some(ProbabilityCertificateRule::ThresholdMissed),
+            "{order:?}: {checked:?}"
+        );
+        let record = crate::several_initial_bounds::run(&world, "False", |limits| {
+            limits.max_rational_bits = 5;
+        });
+        assert!(
+            !matches!(
+                record.terminal().map(|terminal| terminal.value()),
+                Some(TerminalValue::Proved { .. })
+            ),
+            "{order:?}: {record:#?}"
+        );
+    }
+}
+
 const EACH: &str = "probabilistic TrueEach using inf on M under Even on each (k: M::Msg) when (not k.delivered) { probability >= rational(9,10) [ eventually holds(k.delivered) ] }\n\
      probabilistic FalseEach using inf on M under Even on each (k: M::Msg) when (not k.delivered) { probability >= rational(99,100) [ eventually holds(k.delivered) ] }\n";
 

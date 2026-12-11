@@ -1,0 +1,486 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Claims over two initial states with different values (FR-203, FR-1042):
+//! the producer settles, bounds and lists every initial state, and the
+//! independent checker reads a document at the least favourable one,
+//! whichever comes first.
+
+use crate::prob_world::{self, World};
+use crate::probability_forgery_support::check;
+use filament_exact::{Cancel, Integer, Rational};
+use fsl_analyze::analyze::{
+    analyze_items, claim_identity, exact_probabilistic_item, AnalyzeRecord, Engines,
+};
+use fsl_replay::{
+    ExactOrBounds, ExactProbabilityCertificateCheck, IncompleteCause, ModelCheckLimits,
+    ProbabilityCertificateLocus, ProbabilityCertificateRule, ProofBasis, TerminalValue,
+};
+use ix_trace_rs::trace;
+
+fn ratio(numerator: i64, denominator: i64) -> Rational {
+    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+}
+
+/// Two loops over `phase`, one operation each: `fast` from 0 and `slow` from
+/// 2, each drawing the next phase by its weights. Phases 1 and 3 are terminal.
+fn two_loops(fast: &str, slow: &str, claims: &[(&str, &str)], initials: &[i64]) -> World {
+    two_loops_with("Even", fast, slow, "", claims, initials)
+}
+
+/// [`two_loops`] under `scheduler`, with `extra` declarations.
+fn two_loops_with(
+    scheduler: &str,
+    fast: &str,
+    slow: &str,
+    extra: &str,
+    claims: &[(&str, &str)],
+    initials: &[i64],
+) -> World {
+    let claims = claims
+        .iter()
+        .map(|(name, body)| format!("probabilistic {name} using inf on M over (x: M::Item) under {scheduler} on origin {{ {body} }}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let phase = "ix://test/qsl4498/Phase";
+    let model = prob_world::Model {
+        package: "test/qsl4498",
+        object: "Item",
+        population: "items",
+        key: "x",
+        integers: vec![("Phase", 0, 3)],
+        fields: vec![("phase", phase.to_owned())],
+        operations: ["fast", "slow"]
+            .into_iter()
+            .map(|name| prob_world::Operation {
+                name,
+                parameters: vec![("next", phase.to_owned())],
+                modifies: vec!["phase"],
+                deletes: false,
+            })
+            .collect(),
+        body: format!(
+            "pre LiveFast using v on M::Item::fast {{ self.phase = 0 }}\n\
+             post Fasted using v on M::Item::fast {{ self.phase = next }}\n\
+             pre LiveSlow using v on M::Item::slow {{ self.phase = 2 }}\n\
+             post Slowed using v on M::Item::slow {{ self.phase = next }}\n\
+             random Item::fast(next) ~ {{ {fast} }};\n\
+             random Item::slow(next) ~ {{ {slow} }};\n\
+             terminal Done using v on M when {{ self.phase = 1 or self.phase = 3 }};\n\
+             {extra}\
+             workload Even on M {{ weight Item::fast = 1; weight Item::slow = 1; }}\n{claims}\n"
+        ),
+        initial: serde_json::json!({"phase": {"integer": "0"}}),
+    };
+    let initials = initials
+        .iter()
+        .map(|phase| serde_json::json!({"phase": {"integer": phase.to_string()}}))
+        .collect::<Vec<_>>();
+    World::with_initials(&model, &initials)
+}
+
+/// Retry loops into phase 1 paying 20 a try at 1/2 (cost 40) and 1 at 1/10
+/// (cost 10), with claims on both sides of their costs.
+pub(crate) fn costs(initials: &[i64]) -> World {
+    costs_under("Even", initials)
+}
+
+/// [`costs`] under `scheduler`.
+pub(crate) fn costs_under(scheduler: &str, initials: &[i64]) -> World {
+    let claims = [
+        ("True", ">= rational(1, 2)"),
+        ("False", ">= rational(15, 1)"),
+        ("Capped", "<= rational(15, 1)"),
+        ("Floor", ">= rational(5, 1)"),
+        ("Ceiling", "<= rational(50, 1)"),
+    ]
+    .map(|(name, bound)| {
+        (
+            name,
+            format!("expected accumulate cost until holds(x.phase = 1) {bound}"),
+        )
+    });
+    let claims = claims
+        .iter()
+        .map(|(name, body)| (*name, body.as_str()))
+        .collect::<Vec<_>>();
+    two_loops_with(
+        scheduler,
+        "0: 1, 1: 1",
+        "2: 9, 1: 1",
+        "reward cost on Item::fast = 20;\n reward cost on Item::slow = 1;\n",
+        &claims,
+        initials,
+    )
+}
+
+/// The loops of [`reachability`] as long-run fractions of phase 1: 1/2 from
+/// phase 0 and 3/4 from phase 2.
+fn fractions(scheduler: &str, initials: &[i64]) -> World {
+    two_loops_with(
+        scheduler,
+        "0: 1, 1: 1, 3: 1",
+        "2: 1, 1: 3, 3: 1",
+        "",
+        &[
+            (
+                "High",
+                "long_run_fraction holds(x.phase = 1) >= rational(3,5)",
+            ),
+            (
+                "Tight",
+                "long_run_fraction holds(x.phase = 1) <= rational(3,5)",
+            ),
+        ],
+        initials,
+    )
+}
+
+/// `name` is refuted by a witness rooted at the initial state that violates
+/// its bound: the one `violating` alone starts from.
+fn refuted_from(world: &World, alone: &World, name: &str, context: &str) -> Option<String> {
+    let record = run(world, name, |_| {});
+    let value = record.terminal().map(|terminal| terminal.value());
+    if !matches!(value, Some(TerminalValue::Refuted)) {
+        return Some(format!("{context} {name}: not refuted: {value:?}"));
+    }
+    let expected = run(alone, name, |_| {});
+    let key = |record: &AnalyzeRecord| {
+        record
+            .probabilistic_counterexample
+            .as_ref()
+            .map(|witness| witness.evidence().initial_key.clone())
+    };
+    (key(&record).is_none() || key(&record) != key(&expected)).then(|| {
+        format!("{context} {name}: the witness is not rooted at the violating initial state")
+    })
+}
+
+/// One initial state meets the bound and the other misses it, in both orders:
+/// the refutation is reproduced from the state that misses it.
+#[trace("FR-203-AC-24", "FR-202-AC-49")]
+#[test]
+fn qsl4498_a_split_expected_reward_is_refuted_from_the_violating_initial_state() {
+    let mut wrong = Vec::new();
+    for scheduler in ["Even", "every scheduler"] {
+        for order in [[0, 2], [2, 0]] {
+            let world = costs_under(scheduler, &order);
+            let context = format!("{scheduler} {order:?}");
+            // Cost 10 misses `>= 15`; cost 40 misses `<= 15`.
+            for (name, violating) in [("False", 2), ("Capped", 0)] {
+                let alone = costs_under(scheduler, &[violating]);
+                wrong.extend(refuted_from(&world, &alone, name, &context));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Both initial states meet the bound: proved, whichever comes first.
+#[trace("FR-203-AC-24")]
+#[test]
+fn qsl4498_a_workload_expected_reward_proves_over_two_initial_states() {
+    let mut wrong = Vec::new();
+    for order in [[0, 2], [2, 0]] {
+        for name in ["Floor", "Ceiling"] {
+            let record = run(&costs(&order), name, |_| {});
+            let value = record.terminal().map(|terminal| terminal.value());
+            if !matches!(value, Some(TerminalValue::Proved { .. })) {
+                wrong.push(format!("{order:?} {name}: {value:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A long-run fraction split over two initial states, in both orders.
+#[trace("FR-203-AC-24", "FR-202-AC-49")]
+#[test]
+fn qsl4498_a_split_long_run_fraction_is_refuted_from_the_violating_initial_state() {
+    let mut wrong = Vec::new();
+    for scheduler in ["Even", "every scheduler"] {
+        for order in [[0, 2], [2, 0]] {
+            let world = fractions(scheduler, &order);
+            let context = format!("{scheduler} {order:?}");
+            for (name, violating) in [("High", 0), ("Tight", 2)] {
+                let alone = fractions(scheduler, &[violating]);
+                wrong.extend(refuted_from(&world, &alone, name, &context));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Reachability of phase 1 is 1/2 from phase 0 and 3/4 from phase 2: each
+/// loop ends in 1 or 3, in the ratio 1:1 and 3:1.
+fn reachability(initials: &[i64]) -> World {
+    let claims = [
+        ("Low", ">= rational(1,4)"),
+        ("High", ">= rational(3,5)"),
+        ("Wide", "<= rational(9,10)"),
+        ("Tight", "<= rational(3,5)"),
+        ("AtLeast", ">= rational(1,2)"),
+        ("AtMost", "<= rational(3,4)"),
+    ]
+    .map(|(name, bound)| {
+        (
+            name,
+            format!("probability {bound} [ eventually holds(x.phase = 1) ]"),
+        )
+    });
+    let claims = claims
+        .iter()
+        .map(|(name, body)| (*name, body.as_str()))
+        .collect::<Vec<_>>();
+    two_loops("0: 1, 1: 1, 3: 1", "2: 1, 1: 3, 3: 1", &claims, initials)
+}
+
+pub(crate) fn run(
+    world: &World,
+    name: &str,
+    set: impl FnOnce(&mut fsl_analyze::exact_probabilistic::ExactProbLimits),
+) -> AnalyzeRecord {
+    let mut request = world.request(name, ModelCheckLimits::default());
+    set(&mut request.limits);
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    analyze_items(
+        &Engines::fsl().expect("EN-5 registers"),
+        vec![exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(0),
+            request,
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
+    )
+    .expect("the analysis output allowance admits this request")
+    .remove(0)
+}
+
+/// The proof basis of a `proved` record and its claim-side document.
+pub(crate) fn proved(record: &AnalyzeRecord) -> (&ProofBasis, serde_json::Value) {
+    let terminal = record.terminal().expect("the claim settles");
+    let TerminalValue::Proved { basis, .. } = terminal.value() else {
+        panic!("proved: {record:#?}");
+    };
+    let document = terminal
+        .exact_certificate_document()
+        .expect("a certified proof keeps its document");
+    (
+        basis,
+        serde_json::from_slice(document).expect("a certificate document is JSON"),
+    )
+}
+
+/// `document` written for claim `name`: its identity alone changes, since
+/// claims of one event differ only in their bound, which no document carries.
+pub(crate) fn for_claim(
+    world: &World,
+    name: &str,
+    document: &serde_json::Value,
+) -> serde_json::Value {
+    let identity = claim_identity(world.claim(name)).expect("the claim has a checked identity");
+    let mut written = document.clone();
+    let node = fsl_foundation::node_wire::WireNodeId(identity.node().clone());
+    written["identity"] = serde_json::json!({
+        "model": identity.model().map(|model| model.as_str()),
+        "node_id": serde_json::to_value(node).expect("a node identity encodes"),
+        "ordinal": identity.ordinal(),
+    });
+    written
+}
+
+/// The product state a `ThresholdMissed` rejection names.
+fn missed_at(
+    world: &World,
+    name: &str,
+    document: &serde_json::Value,
+) -> ProbabilityCertificateLocus {
+    let checked = check(world, name, document);
+    let Ok(ExactProbabilityCertificateCheck::Rejected(rejection)) = checked else {
+        panic!("{name}: a false claim is rejected: {checked:?}");
+    };
+    assert_eq!(
+        rejection.rule,
+        ProbabilityCertificateRule::ThresholdMissed,
+        "{name}"
+    );
+    rejection.at
+}
+
+/// A true claim's entries, in initial-state order, enclose `values` and its
+/// aggregate encloses `claim_value`.
+fn assert_entries(basis: &ProofBasis, values: &[Rational], claim_value: &Rational, exact: bool) {
+    let entries = match basis {
+        ProofBasis::ExactValue { value, entries, .. } if exact => {
+            assert_eq!(value.value(), claim_value);
+            entries
+        }
+        ProofBasis::ValueBounds {
+            lower,
+            upper,
+            entries,
+            ..
+        } if !exact => {
+            assert!(lower.value() <= claim_value);
+            assert!(
+                matches!(upper, fsl_replay::ExactBound::Finite(upper) if upper.value() >= claim_value)
+            );
+            entries
+        }
+        other => panic!("exact {exact}: {other:?}"),
+    };
+    assert_eq!(entries.len(), values.len());
+    for (index, (entry, value)) in entries.iter().zip(values).enumerate() {
+        assert_eq!(usize::try_from(entry.initial).ok(), Some(index));
+        match &entry.value {
+            ExactOrBounds::Exact { value: offered } => assert_eq!(offered.value(), value),
+            ExactOrBounds::Bounds { lower, upper } => {
+                assert!(lower.value() <= value);
+                assert!(
+                    matches!(upper, fsl_replay::ExactBound::Finite(upper) if upper.value() >= value)
+                );
+            }
+        }
+    }
+}
+
+/// Exact and interval documents of a true claim, rewritten for a claim whose
+/// threshold one initial state misses, are rejected at that state in both
+/// orders; the true claim lists both states.
+#[trace("FR-1042-AC-36", "FR-203-AC-23")]
+#[test]
+fn qsl4498_reachability_is_read_at_the_least_favourable_initial_state() {
+    for exact in [true, false] {
+        let mut loci = Vec::new();
+        for (order, values) in [
+            ([0, 2], [ratio(1, 2), ratio(3, 4)]),
+            ([2, 0], [ratio(3, 4), ratio(1, 2)]),
+        ] {
+            let world = reachability(&order);
+            let bits = |limits: &mut fsl_analyze::exact_probabilistic::ExactProbLimits| {
+                if !exact {
+                    limits.max_rational_bits = 1;
+                }
+            };
+            let mut at = Vec::new();
+            for (truth, falsity, claim_value) in
+                [("Low", "High", ratio(1, 2)), ("Wide", "Tight", ratio(3, 4))]
+            {
+                let record = run(&world, truth, bits);
+                let (basis, document) = proved(&record);
+                assert_entries(basis, &values, &claim_value, exact);
+                assert!(matches!(
+                    check(&world, truth, &document),
+                    Ok(ExactProbabilityCertificateCheck::Accepted(_))
+                ));
+                at.push(missed_at(
+                    &world,
+                    falsity,
+                    &for_claim(&world, falsity, &document),
+                ));
+                let record = run(&world, falsity, bits);
+                assert!(
+                    !matches!(
+                        record.terminal().map(|terminal| terminal.value()),
+                        Some(TerminalValue::Proved { .. })
+                    ),
+                    "{order:?} {falsity}: {record:#?}"
+                );
+            }
+            loci.push(at);
+        }
+        assert_eq!(
+            loci[0], loci[1],
+            "exact {exact}: the same state in both orders"
+        );
+        assert_ne!(loci[0][0], loci[0][1]);
+    }
+}
+
+/// One initial state equal to the threshold never separates from it, so the
+/// interval stops at the precision limit with the claim's own ends: the least
+/// under `>=` and the greatest under `<=`.
+#[trace("FR-203-AC-23", "FR-198-AC-4")]
+#[test]
+fn qsl4498_a_reachability_precision_budget_reports_the_claim_ends() {
+    for order in [[0, 2], [2, 0]] {
+        let world = reachability(&order);
+        for (name, value) in [("AtLeast", ratio(1, 2)), ("AtMost", ratio(3, 4))] {
+            let record = run(&world, name, |limits| {
+                limits.max_rational_bits = 1;
+                limits.max_iterations = 40;
+                limits.precision_bits = 8;
+                limits.max_precision_bits = 8;
+            });
+            let Some(TerminalValue::Incomplete(IncompleteCause::PrecisionBudget { lower, upper })) =
+                record.terminal().map(|terminal| terminal.value())
+            else {
+                panic!("{order:?} {name}: a precision budget: {record:#?}");
+            };
+            let (lower, upper) = (lower.value(), upper.value());
+            assert!(
+                *lower <= value && value <= *upper && upper.sub(lower) <= ratio(1, 8),
+                "{order:?} {name}: {lower:?} {value:?} {upper:?}"
+            );
+        }
+    }
+}
+
+/// FR-201: a state-event document over one initial state does not prove the
+/// claim over two: the checker values every initial state, acyclic or cyclic.
+#[trace("FR-201-AC-1", "FR-203-AC-23")]
+#[test]
+fn qsl4498_a_state_event_document_of_one_initial_state_does_not_cover_two() {
+    let claims = [(
+        "Until",
+        "probability >= rational(2,5) [ holds(x.phase <= 2) until holds(x.phase = 1) ]",
+    )];
+    for (fast, slow) in [
+        ("1: 1, 3: 1", "1: 1, 3: 4"),
+        ("0: 1, 1: 1, 3: 1", "2: 1, 1: 1, 3: 4"),
+    ] {
+        let one = two_loops(fast, slow, &claims, &[0]);
+        let record = run(&one, "Until", |_| {});
+        let (_, document) = proved(&record);
+        for order in [[0, 2], [2, 0]] {
+            let two = two_loops(fast, slow, &claims, &order);
+            let checked = check(&two, "Until", &document);
+            assert!(
+                !matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
+                "{fast} {order:?}: {checked:?}"
+            );
+        }
+    }
+}
+
+/// A long-run witness renamed to the initial state that meets the bound is
+/// not reproduced: 3/4 from phase 2 meets `>= 3/5`.
+#[trace("FR-202-AC-49")]
+#[test]
+fn qsl4498_a_long_run_witness_naming_a_satisfying_initial_state_is_not_refuted() {
+    let mut wrong = Vec::new();
+    for scheduler in ["Even", "every scheduler"] {
+        for order in [[0, 2], [2, 0]] {
+            let world = fractions(scheduler, &order);
+            let satisfying = std::cell::RefCell::new(None);
+            crate::false_claim_witnesses::tampered(&world, "Tight", |witness| {
+                *satisfying.borrow_mut() =
+                    Some((witness.initial.clone(), witness.initial_key.clone()));
+            });
+            let (state, key) = satisfying.into_inner().expect("the phase 2 witness");
+            let record = crate::false_claim_witnesses::tampered(&world, "High", |witness| {
+                assert!(witness.initial_key != key, "the forgery changes the root");
+                witness.initial = state.clone();
+                witness.initial_key = key.clone();
+            });
+            let value = record.terminal().map(|terminal| terminal.value());
+            if !matches!(value, Some(TerminalValue::Inconclusive(_))) {
+                wrong.push(format!("{scheduler} {order:?}: {value:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
