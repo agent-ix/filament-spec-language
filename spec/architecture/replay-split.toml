@@ -145,6 +145,9 @@ paths = [
     # The probability document's ceilings, timed route and form, and workload
     # refusal causes; the codec and checker stay at the certificate rank.
     "probability_certificate::document::vocabulary",
+    # The activation phase, the digital product key's members and the monitor
+    # member they hold; the key codec and checker stay at certificate rank.
+    "probability_certificate::vocabulary", "probability_certificate::monitor_member",
 ]
 
 [[crates]]

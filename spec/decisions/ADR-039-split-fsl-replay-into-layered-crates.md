@@ -380,6 +380,18 @@ called by the checker, so at extraction they are widened to it (criterion 3).
 they hold `TimedChain` and `ChainRefusal` of
 `probability_certificate::timed_chain`, which is at the certificate rank.
 
+**Digital product key members below the engines (QSL-4421).**
+`probability_certificate::vocabulary` holds `ActivationPhase`, `DigitalTail`,
+`DigitalClockKey`, `DigitalDeadlineKey` and `DigitalProductKeyInput`, and the
+module `probability_certificate::monitor_member` is base as it stands:
+`MonitorMember` with its non-recursive `Clone`, `PartialEq`, `Debug` and
+`Drop`. Both stay FR-1051 checker code (`probability_certificate/**`). The key
+encoder `digital_probability_product_key` stays at the certificate rank, and so
+does the reader `DigitalProductKeyInput::read`, now the extension trait
+`DigitalProductKeyRead` there. `DigitalTail::tag` stays visible to
+`probability_certificate` only, so at extraction it is widened to the checker
+(criterion 3).
+
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at
 extraction (criterion 3); until then no visibility changes and no `widened`
