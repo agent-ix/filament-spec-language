@@ -505,7 +505,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             view.capability_report,
-            fsl_package_base::Emission::capability_report(emission)
+            fsl_package_base::Emission::capability_report(&emission)
         );
         let selected_entries = (view.dependencies.len()
             + view.model_selections.len()
@@ -680,7 +680,7 @@ pub(crate) mod tests {
         assert_eq!(view.loci[0].0, document.diagnostics()[0].locus().cloned());
         assert_eq!(
             view.loci[0].1,
-            fsl_package_base::Emission::source_map(emission)
+            fsl_package_base::Emission::source_map(&emission)
                 .regions(&key)
                 .unwrap()
         );
