@@ -248,7 +248,6 @@ const CLASSES: Classes = Classes {
         "spine/clause/temporal/source_render.rs",
         "spine/clause/trace_refusal.rs",
         "spine/clause/trace_subject.rs",
-        "spine/analysis_key.rs",
         "spine/clause_request.rs",
         "spine/evidence_ledger.rs",
         "spine/ledger_wire.rs",
