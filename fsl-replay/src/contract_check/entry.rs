@@ -2,7 +2,6 @@
 //! Checked-package admission for operation-contract replay.
 
 use filament_contract_model::CheckedOccurrenceRole;
-use filament_exact::Value;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
 use fsl_package::{AnalysisView, CheckedPackage};
@@ -12,7 +11,7 @@ use ix_trace_rs::implements;
 use super::{
     select_contract, ContractClaim, ContractCounterexample, ContractCounterexampleDocument,
     ContractForm, ContractOperationIdentity, ContractRefusal, ContractReplayRequest,
-    ContractSelection, ContractSimulationInput, ContractSubject, ContractTarget, ReadDocument,
+    ContractSelection, ContractSimulationData, ContractSubject, ContractTarget, ReadDocument,
     ReproducedContractViolation,
 };
 use crate::{PackageRefinement, RefinementRead, RefinementWorld, SubjectPackage};
@@ -65,30 +64,15 @@ struct Simulation<'a> {
     initial: &'a [DocumentRef],
 }
 
-impl ContractSimulationInput for Simulation<'_> {
-    fn refinement(&self) -> &dyn RefinementRead {
-        self.refinement
-    }
-    fn proof_eligible(&self) -> bool {
-        true
-    }
-    fn operation(&self, row: usize) -> Option<ContractOperationIdentity> {
-        self.operations.get(row).cloned().flatten()
-    }
-    fn world(&self) -> &dyn RefinementWorld {
-        self.world
-    }
-    fn abstract_initial(&self) -> &[DocumentRef] {
-        self.initial
-    }
-    fn typed_value_json(&self, value: &Value) -> Option<serde_json::Value> {
-        let input = self.world.refinement_input();
-        fsl_eval::simulation::model::typed_value_json(
-            value,
-            input.types,
-            input.variant_types,
-            input.enums,
-        )
+impl Simulation<'_> {
+    fn data(&self) -> ContractSimulationData<'_> {
+        ContractSimulationData {
+            refinement: self.refinement,
+            proof_eligible: true,
+            world: self.world,
+            operations: &self.operations,
+            abstract_initial: self.initial,
+        }
     }
 }
 
@@ -227,11 +211,12 @@ fn with_simulation<R>(
     simulation: &Simulation<'_>,
     read: impl FnOnce(&ContractTarget<'_, '_>) -> Result<R, super::ContractCheckError>,
 ) -> Result<R, ContractRefusal> {
+    let data = simulation.data();
     let systems = crate::refinement::open_systems(
-        simulation.refinement,
+        data.refinement,
         &request.subject.simulation(),
-        simulation.world,
-        request.abstract_initial.clone(),
+        data.world,
+        data.abstract_initial.to_vec(),
     )
     .map_err(|refusal| match refusal {
         crate::SubjectRefusal::Admission(_) => ContractRefusal::Admission,
@@ -240,7 +225,7 @@ fn with_simulation<R>(
     let target = ContractTarget {
         claim,
         package,
-        simulation: Some(simulation),
+        simulation: Some(&data),
         concrete: &systems.concrete,
         abstract_system: Some(&systems.abstract_system),
     };

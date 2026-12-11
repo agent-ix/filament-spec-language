@@ -40,7 +40,7 @@ use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::contract_check::{
     CaseVerdict, ContractCase, ContractCheckUnsupported, ContractClaim, ContractForm,
-    ContractSimulationInput, ContractSubject, ReproducedContractViolation,
+    ContractSimulationData, ContractSubject, ReproducedContractViolation,
 };
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay::{Cancel, ModelCheckLimit, SubjectRefusal};
@@ -82,7 +82,7 @@ pub enum ContractInput<'a> {
         form: Box<fsl_package::PackageModelRelationForm>,
     },
     /// The route-owned typed input for a refinement simulation.
-    Simulation(&'a dyn ContractSimulationInput),
+    Simulation(&'a ContractSimulationData<'a>),
     /// A declaration-owned refusal for an ineligible refinement simulation.
     NotStepSimulatable,
 }
@@ -147,11 +147,10 @@ pub fn check_contract(
     }
     let package = request_package(&request);
     let source_simulation = source_simulation(&request, package);
+    let source_data = source_simulation.as_ref().map(SourceSimulationInput::data);
     let simulation = match request.input.as_ref() {
         Some(ContractInput::Simulation(simulation)) => Some(*simulation),
-        _ => source_simulation
-            .as_ref()
-            .map(|simulation| simulation as &dyn ContractSimulationInput),
+        _ => source_data.as_ref(),
     };
     if matches!(
         request.input.as_ref(),
@@ -299,11 +298,10 @@ pub fn read_received(
     }
     let package = request_package(&request);
     let source_simulation = source_simulation(&request, package);
+    let source_data = source_simulation.as_ref().map(SourceSimulationInput::data);
     let simulation = match request.input.as_ref() {
         Some(ContractInput::Simulation(simulation)) => Some(*simulation),
-        _ => source_simulation
-            .as_ref()
-            .map(|simulation| simulation as &dyn ContractSimulationInput),
+        _ => source_data.as_ref(),
     };
     let (concrete, abstract_system) = open(&request, package, simulation)?;
     let replay = replay_request(&request)?;
@@ -355,57 +353,19 @@ struct SourceSimulationInput<'a> {
     package: &'a CheckedPackage,
     world: &'a CheckedPackage,
     refinement: fsl_replay::SourceRefinement<'a>,
+    operations: Vec<Option<fsl_replay::contract_check::ContractOperationIdentity>>,
     abstract_initial: &'a [DocumentRef],
 }
 
-impl ContractSimulationInput for SourceSimulationInput<'_> {
-    #[implements("FR-940-AC-54")]
-    fn refinement(&self) -> &dyn fsl_replay::RefinementRead {
-        &self.refinement
-    }
-
-    #[implements("FR-940-AC-54")]
-    fn proof_eligible(&self) -> bool {
-        self.refinement.facts().proof_eligible()
-    }
-
-    #[implements("FR-940-AC-54")]
-    fn operation(
-        &self,
-        row: usize,
-    ) -> Option<fsl_replay::contract_check::ContractOperationIdentity> {
-        let (declaring, name) = self.refinement.facts().step(row)?.concrete_operation()?;
-        let anchor = self
-            .package
-            .checker_record()
-            .operation_anchor_of(declaring.clone(), name)?
-            .clone();
-        Some(fsl_replay::contract_check::ContractOperationIdentity {
-            declaring,
-            name: name.to_owned(),
-            anchor,
-        })
-    }
-
-    #[implements("FR-940-AC-54")]
-    fn world(&self) -> &dyn fsl_replay::RefinementWorld {
-        self.world
-    }
-
-    #[implements("FR-940-AC-54")]
-    fn abstract_initial(&self) -> &[DocumentRef] {
-        self.abstract_initial
-    }
-
-    #[implements("FR-940-AC-54")]
-    fn typed_value_json(&self, value: &filament_exact::Value) -> Option<serde_json::Value> {
-        let scope = self.world.checked().scope();
-        fsl_eval::simulation::model::typed_value_json(
-            value,
-            scope.types(),
-            scope.variant_types(),
-            scope.enums(),
-        )
+impl SourceSimulationInput<'_> {
+    fn data(&self) -> ContractSimulationData<'_> {
+        ContractSimulationData {
+            refinement: &self.refinement,
+            proof_eligible: self.refinement.facts().proof_eligible(),
+            world: self.world,
+            operations: &self.operations,
+            abstract_initial: self.abstract_initial,
+        }
     }
 }
 
@@ -429,10 +389,25 @@ fn source_simulation<'a>(
         .checker_record()
         .refinement_emitting(request.claim.claim().node())?;
     let refinement = fsl_replay::SourceRefinement::new(refinement, facts);
+    let operations = (0..refinement.refinement().steps().len())
+        .map(|row| {
+            let (declaring, name) = refinement.facts().step(row)?.concrete_operation()?;
+            let anchor = package
+                .checker_record()
+                .operation_anchor_of(declaring.clone(), name)?
+                .clone();
+            Some(fsl_replay::contract_check::ContractOperationIdentity {
+                declaring,
+                name: name.to_owned(),
+                anchor,
+            })
+        })
+        .collect();
     Some(SourceSimulationInput {
         package,
         world: abstract_subject.package,
         refinement,
+        operations,
         abstract_initial: &abstract_subject.initial,
     })
 }
@@ -441,14 +416,14 @@ fn source_simulation<'a>(
 fn open<'a>(
     request: &ContractRequest<'a>,
     package: Option<&'a CheckedPackage>,
-    simulation: Option<&'a dyn ContractSimulationInput>,
+    simulation: Option<&ContractSimulationData<'a>>,
 ) -> Result<Systems<'a>, ContractRefusal> {
     if let Some(simulation) = simulation {
-        let abstract_initial = simulation.abstract_initial().to_vec();
+        let abstract_initial = simulation.abstract_initial.to_vec();
         return fsl_engine_kernel::model_check::refinement_kernel::open_systems(
-            simulation.refinement(),
+            simulation.refinement,
             &request.subject,
-            simulation.world(),
+            simulation.world,
             abstract_initial,
         )
         .map(|systems| (systems.concrete, Some(systems.abstract_system)))
@@ -500,7 +475,7 @@ pub enum ContractReport {
 #[implements("FR-940-AC-54")]
 fn simulation_target<'s, 'a>(
     claim: ContractClaim,
-    simulation: &'s dyn ContractSimulationInput,
+    simulation: &'s ContractSimulationData<'s>,
     concrete: &'s ModelSystem<'a>,
     abstract_system: Option<&'s ModelSystem<'a>>,
 ) -> Result<Result<ContractTarget<'s, 'a>, ContractCheckUnsupported>, InternalFault> {
@@ -513,7 +488,7 @@ fn simulation_target<'s, 'a>(
             "simulation-input-names-simulation-claim",
         ));
     }
-    if !simulation.proof_eligible() {
+    if !simulation.proof_eligible {
         return Ok(Err(ContractCheckUnsupported::NoContractLevelReading));
     }
     if abstract_system.is_none() {
@@ -567,7 +542,7 @@ fn replay_request<'a>(
         };
     }
     let abstract_initial = match request.input.as_ref() {
-        Some(ContractInput::Simulation(simulation)) => simulation.abstract_initial().to_vec(),
+        Some(ContractInput::Simulation(simulation)) => simulation.abstract_initial.to_vec(),
         _ => request
             .abstract_subject
             .as_ref()
