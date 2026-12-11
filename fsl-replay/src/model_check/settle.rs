@@ -47,7 +47,8 @@ use crate::model_check::replay::{
 };
 use crate::proof_result::proof_certificate::ProofCertificate;
 use crate::proof_result::settling::{
-    record_provenance, refuted_record, settled_record, RetainedProvenance, SettledEvidence,
+    attach_warnings, record_provenance, refuted_record, settled_record, RetainedProvenance,
+    SettledEvidence,
 };
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
@@ -608,7 +609,7 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
             value,
             counterexample.as_deref(),
         )?;
-        let terminal = warnings.attach_to_terminal(terminal);
+        let terminal = attach_warnings(warnings, terminal);
         Ok(record_provenance(
             terminal,
             RetainedProvenance {

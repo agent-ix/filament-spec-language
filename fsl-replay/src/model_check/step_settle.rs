@@ -102,7 +102,12 @@ impl StepSimulationSettlement {
             // A hand-built `refuted` value keeps the record it always had.
             return refuted_record(request_index, backend, None);
         }
-        settled_record(request_index, backend, self.value, SettledEvidence::default())
+        settled_record(
+            request_index,
+            backend,
+            self.value,
+            SettledEvidence::default(),
+        )
     }
 }
 

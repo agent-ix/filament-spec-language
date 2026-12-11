@@ -57,8 +57,8 @@
 //! ```
 
 use super::{
-    warning_retention, CatalogCode, CrossCheckRun, InconclusiveCause, RetainedWarningSource,
-    TerminalRecord, TerminalValue,
+    warning_retention, CatalogCode, CrossCheckRun, InconclusiveCause, RecordWarnings,
+    RetainedWarningSource, TerminalRecord, TerminalValue,
 };
 use crate::{ExactProbabilityCertificate, RecordedDiagnosticStream, ReplayResult};
 use fsl_foundation::budget::VerdictCancellation;
@@ -128,7 +128,13 @@ pub(crate) fn refuted_record(
 }
 
 /// `record` with the members `provenance` names.
-#[implements("FR-226-AC-6", "FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82", "FSpec-FR-331-AC-87")]
+#[implements(
+    "FR-226-AC-6",
+    "FR-226-AC-13",
+    "FSpec-FR-331-AC-79",
+    "FSpec-FR-331-AC-82",
+    "FSpec-FR-331-AC-87"
+)]
 pub(crate) fn record_provenance(
     mut record: TerminalRecord,
     provenance: RetainedProvenance,
@@ -182,10 +188,25 @@ pub(crate) fn trusted_proof(
     TerminalRecord::trusted_proof(request_index, plugin, basis)
 }
 
-/// The storage value of `record`, for a codec view that retains the same
-/// admitted source.
+/// The storage value of `record`: the handle the shared-source tests compare.
+#[cfg(test)]
 pub(crate) fn storage_value(record: &TerminalRecord) -> &TerminalValue {
     record.storage_value()
+}
+
+/// The admitted proof source `record` retains, when its proof stands on a
+/// shared source.
+pub(crate) fn proof_source(record: &TerminalRecord) -> Option<&std::sync::Arc<TerminalValue>> {
+    record.storage_value().proof_source()
+}
+
+/// `terminal` with the warnings `warnings` retained: an owned list moves, an
+/// admitted source is forwarded.
+pub(crate) fn attach_warnings(
+    warnings: RecordWarnings,
+    terminal: TerminalRecord,
+) -> TerminalRecord {
+    warnings.attach_to_terminal(terminal)
 }
 
 /// Move the original diagnostic field of `record` into its final holder.

@@ -114,7 +114,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::certificate::CertificateRule;
 use crate::model_check::state_graph::WitnessSource;
 use crate::outcome::spine_stage::SpineStage;
-use crate::proof_result::settling::{storage_value, take_load_buffering_diagnostics};
+use crate::proof_result::settling::{proof_source, take_load_buffering_diagnostics};
 use crate::proof_result::verdict_label::ResultLabel;
 use crate::proof_result::{
     Certification, CrossCheck, CrossCheckVerdict, DeclineCode, IncompleteCause, InconclusiveCause,
@@ -615,7 +615,7 @@ impl BasisPreparation {
             TerminalValue::Proved { basis, .. }
                 if ItemLabel::of(record.value()) == ItemLabel::Proved
                     && record.backend_basis().is_none()
-                    && storage_value(&record).proof_source().is_none() =>
+                    && proof_source(&record).is_none() =>
             {
                 Some(basis)
             }
@@ -4025,7 +4025,7 @@ impl OutcomeItem {
                 if result == ItemLabel::Proved {
                     (
                         Some(record.backend_basis().map_or_else(
-                            || match storage_value(&record).proof_source() {
+                            || match proof_source(&record) {
                                 Some(source) => {
                                     ProofBasisOutput::SharedSource(std::sync::Arc::clone(source))
                                 }

@@ -471,7 +471,8 @@ moved or widened: the settle entry points still take them.
 | `set_cross_check`, `cross_check_disagreement(record, cause)` | The cross-check table's two writes; the second takes an `InconclusiveCause`, so it cannot yield `refuted` | settle |
 | `trusted_proof` | Free wrapper over the base table of plugin-claimable bases | certificate |
 | `invalid_not_markov` | The not-Markov check `of_hyper` reports as a refusal | settle |
-| `storage_value`, `take_load_buffering_diagnostics`, `retained_warning_count` | Readers that make no verdict | outcome |
+| `proof_source`, `take_load_buffering_diagnostics`, `retained_warning_count` (and `storage_value`, for unit tests only) | Readers that make no verdict; `proof_source` is the free form of the base getter the outcome writer calls | outcome |
+| `attach_warnings(warnings, record)` | The free form of `RecordWarnings::attach_to_terminal`: an owned list moves into the record, an admitted source is forwarded | settle |
 
 The engine crates are forbidden to name the kit (`engine-homes.toml`
 `settling_items`). The planner reader assembles a result entry it reads back:
@@ -486,8 +487,11 @@ public API) is not met by the existing public constructors
 and `StatisticalRecord`, and `plugin_counterexample_record` given a facade-built
 input arm). That is a separate defect, QSL-4519, and this block does not change
 it and adds no new path. A hand-built `StepSimulationSettlement` or
-`StatisticalRecord` with a `refuted` value now settles `failed`, since both
-state that they never settle `refuted`.
+`StatisticalRecord` with a `refuted` value still settles `refuted`, with no
+replay result, as before: both route that one value through `refuted_record`
+and every other value through `settled_record`. `statistical::settle` belongs to
+the settle crate (ADR-040), so `StatisticalRecord::into_terminal` needs no
+engine widening.
 
 `statistical::settle` is ranked engine in `replay-split.toml` and settle here
 (ADR-040); the replay lane decides which, and this block changes neither.

@@ -84,7 +84,12 @@ impl StatisticalRecord {
             // A hand-built `refuted` value keeps the record it always had.
             refuted_record(request_index, backend, None)
         } else {
-            settled_record(request_index, backend, self.value, SettledEvidence::default())
+            settled_record(
+                request_index,
+                backend,
+                self.value,
+                SettledEvidence::default(),
+            )
         };
         let diagnostic = self.diagnostic.or(record.diagnostic());
         record.with_diagnostic(diagnostic)
