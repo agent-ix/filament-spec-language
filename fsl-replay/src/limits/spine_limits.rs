@@ -324,9 +324,11 @@ impl fsl_foundation::SettingLimits for PackageEmissionLimits {
     fn set_bound(&mut self, setting: fsl_foundation::Setting, bound: u64) -> bool {
         let mut emit = self.emit();
         let changed = emit.set_bound(setting, bound);
-        self.output_bytes = emit.output_bytes;
-        self.use_location_work_units = emit.use_location_work_units;
-        self.use_location_storage = emit.use_location_storage;
+        let (output_bytes, use_location_work_units, use_location_storage) =
+            fsl_package_base::internal::emit_limit_values(&emit);
+        self.output_bytes = output_bytes;
+        self.use_location_work_units = use_location_work_units;
+        self.use_location_storage = use_location_storage;
         changed
     }
 }

@@ -2,6 +2,7 @@
 //! Cross-crate construction access for the package writer and reader.
 
 use alloc::vec::Vec;
+use filament_checked::model::temporal::TemporalProfile;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -212,6 +213,47 @@ pub fn temporal_clock_selection_fields(
         selection.declaration_span,
         selection.trace.as_ref(),
     )
+}
+
+/// Read the clock and cause used to locate a refused dependency selection.
+pub fn clock_selection_refusal_fields(
+    refusal: &crate::ClockSelectionRefusal,
+) -> (&crate::ClockSelectionCause, &str) {
+    (&refusal.cause, &refusal.clock)
+}
+
+/// Construct a clock-selection declaration payload at the package boundary.
+pub fn clock_selection_declaration(
+    name: String,
+    profile: TemporalProfile,
+) -> crate::ClockSelectionDeclaration {
+    crate::ClockSelectionDeclaration { name, profile }
+}
+
+/// Construct a clock-selection refusal payload at the package boundary.
+pub fn clock_selection_refusal(
+    cause: crate::ClockSelectionCause,
+    clock: String,
+    declaration: Option<crate::ClockSelectionDeclaration>,
+    supplied: Option<&'static str>,
+    unit: Option<String>,
+) -> crate::ClockSelectionRefusal {
+    crate::ClockSelectionRefusal {
+        cause,
+        clock,
+        declaration,
+        supplied,
+        unit,
+    }
+}
+
+/// Attach the parsed hyper-trace identity to a selected clock configuration.
+pub fn temporal_clock_selection_with_trace(
+    mut selection: crate::TemporalClockSelection,
+    trace: Option<Box<str>>,
+) -> crate::TemporalClockSelection {
+    selection.trace = trace;
+    selection
 }
 
 /// Read the emitted declaration and occurrence identity of one temporal clause.

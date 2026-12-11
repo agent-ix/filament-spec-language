@@ -2409,19 +2409,21 @@ fn package_with_temporal_selections_impl(
         &|_| None,
         |work| -> Result<EmittedUnit, StageError> {
             for selection in selections {
+                let (_, _, selection_source, selection_span, _) =
+                    fsl_package_base::internal::temporal_clock_selection_fields(selection);
                 let source_is_compiled = checked
                     .sources
                     .iter()
-                    .any(|source| selection.source == *source.reference())
+                    .any(|source| selection_source == source.reference())
                     || checked
                         .libraries
                         .iter()
-                        .any(|source| selection.source == *source.reference());
+                        .any(|source| selection_source == source.reference());
                 if !source_is_compiled {
                     return Err(Box::new(CompileRefusal::Emit(
                         fsl_package_base::EmitRefusal::SurplusTemporalClockSelection {
-                            source_ref: selection.source.clone(),
-                            span: selection.declaration_span,
+                            source_ref: selection_source.clone(),
+                            span: selection_span,
                         },
                         None,
                     ))
@@ -2431,10 +2433,12 @@ fn package_with_temporal_selections_impl(
             let own: Vec<_> = selections
                 .iter()
                 .filter(|selection| {
+                    let (_, _, selection_source, _, _) =
+                        fsl_package_base::internal::temporal_clock_selection_fields(selection);
                     checked
                         .sources
                         .iter()
-                        .any(|source| source.reference() == &selection.source)
+                        .any(|source| source.reference() == selection_source)
                 })
                 .cloned()
                 .collect();
@@ -3403,7 +3407,9 @@ fn temporal_selections_for_source(
 ) -> Vec<fsl_package_base::TemporalClockSelection> {
     selections
         .iter()
-        .filter(|selection| selection.source == *source)
+        .filter(|selection| {
+            fsl_package_base::internal::temporal_clock_selection_fields(selection).2 == source
+        })
         .cloned()
         .collect()
 }
@@ -3416,9 +3422,13 @@ fn clock_units(
 ) -> Vec<fsl_semantics::check::ClockUnitSelection> {
     selections
         .iter()
-        .map(|selection| fsl_semantics::check::ClockUnitSelection {
-            declaration_span: selection.declaration_span,
-            clock: (&selection.clock).into(),
+        .map(|selection| {
+            let (clock, _, _, declaration_span, _) =
+                fsl_package_base::internal::temporal_clock_selection_fields(selection);
+            fsl_semantics::check::ClockUnitSelection {
+                declaration_span,
+                clock: clock.into(),
+            }
         })
         .collect()
 }

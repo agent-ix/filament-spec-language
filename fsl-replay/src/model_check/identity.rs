@@ -27,7 +27,7 @@ use fsl_package::{
     read_import_view, resolve_clause_root, resolve_hyper_root, resolve_state_graph_root,
     AdmittedPackageRead, AdmittedPackages, AnalysisEmission, CheckedPackage, CheckedPackageV2,
     ClauseRootUnresolved, EmissionIdentityKind, EmitRefusal, ImportViewRefusal,
-    TemporalClockSelection, UseEmissionBudget, V2ReadLimits,
+    TemporalClockSelection, UseEmissionBudget,
 };
 use fsl_package_base::{EmissionGraph, EmissionIdentity};
 use fsl_semantics::library::LibraryName;
@@ -378,10 +378,7 @@ fn read_back<'a>(
         // join, so it asks for no native storage: a join attempted here is
         // refused at once rather than allowed an invented allowance. Every
         // other I2 bound is the caller's (`i2.*`, FR-255), carried by `emit`.
-        V2ReadLimits {
-            storage: 0,
-            ..emit.read_limits()
-        },
+        emit.read_limits().with_storage(0),
         emit,
     )
     .map_err(|refusal| match refusal {

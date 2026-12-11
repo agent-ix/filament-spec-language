@@ -17,7 +17,6 @@ use fsl_package::{
     read_import_view, resolve_clause_root, resolve_hyper_root, resolve_state_graph_root,
     AdmittedPackages, AnalysisEmission, CheckedPackage, CheckedPackageV2, ClauseRootUnresolved,
     EmissionGraph, EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection,
-    V2ReadLimits,
 };
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
@@ -263,10 +262,7 @@ fn read_back(
         &mut admitted,
         // The root lookup reads nodes and joins no native identity, so it asks
         // for no native storage; every other I2 bound is the caller's.
-        V2ReadLimits {
-            storage: 0,
-            ..emit.read_limits()
-        },
+        emit.read_limits().with_storage(0),
         emit,
     )
     .map_err(|refusal| match refusal {

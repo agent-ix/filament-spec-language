@@ -46,7 +46,7 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::serde_object::Object;
 use fsl_foundation::source::Source;
-use fsl_package::number::ExactRational;
+use fsl_package_base::number::ExactRational;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     admit_record_sample, DocumentProvision, DocumentRef, ObservationLimits,
