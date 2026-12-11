@@ -704,7 +704,7 @@ fn an_importer_keeps_the_library_emission_it_linked() {
          profile v = \"filament.value.complete/v1\";\n\
          function noop using v(): Boolean pure { true }\n";
     let importer = |name: &str| {
-        CheckedPackage::link_with(
+        fsl_package::link_with(
             checked(plain, name),
             vec![Import {
                 identity: identity.clone(),
@@ -760,7 +760,7 @@ fn an_importer_keeps_the_library_emission_it_linked() {
         "authority-second"
     );
 
-    let refusal = CheckedPackage::link_with(
+    let refusal = fsl_package::link_with(
         checked(plain, "test/top"),
         [("test/left", emitted_before), ("test/right", right)]
             .into_iter()

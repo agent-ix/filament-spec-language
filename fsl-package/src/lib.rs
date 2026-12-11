@@ -24,13 +24,15 @@ extern crate alloc;
 pub use filament_contract_model as contract_model;
 
 #[cfg(feature = "std")]
-mod source_enum_catalog;
+pub use fsl_package_base::{SourceEnumCatalogError, SourceEnumRowKind, SourceEnumUnsupportedScope};
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::source_enum_catalog;
+#[cfg(feature = "std")]
+pub use fsl_package_read::source_enum_catalog::{EnumScope, SourceEnumCatalog};
 /// Construct a selected temporal clock for an exact checked declaration.
 #[cfg(feature = "std")]
 #[doc(hidden)]
-pub use emit::temporal_clock_selection;
-#[cfg(feature = "std")]
-pub use fsl_package_base::{SourceEnumCatalogError, SourceEnumRowKind, SourceEnumUnsupportedScope};
+pub use fsl_package_write::temporal_clock_selection;
 /// Derive the reader's equality witness from one checked package emission.
 #[cfg(feature = "std")]
 #[doc(hidden)]
@@ -39,18 +41,18 @@ pub use read::equality_reader::equality_witness;
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub use read::identity_rows::identity_rows;
-#[cfg(feature = "std")]
-pub use source_enum_catalog::{EnumScope, SourceEnumCatalog};
 
 #[cfg(feature = "std")]
-mod reference_catalog;
+pub(crate) use fsl_package_read::reference_catalog;
+#[cfg(feature = "std")]
+pub use fsl_package_read::reference_catalog::{
+    ReferenceCatalog, ReferenceCatalogError, ReferenceDeclaration,
+};
 #[cfg(feature = "std")]
 pub use fsl_package_read::{
     consume_semantic_reference, SemanticReferenceError, SemanticReferenceErrorCode,
     SemanticReferenceSupport,
 };
-#[cfg(feature = "std")]
-pub use reference_catalog::{ReferenceCatalog, ReferenceCatalogError, ReferenceDeclaration};
 
 /// FR-286: the typed refusal pairs produced by package admission and emission.
 pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
@@ -60,9 +62,27 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 ];
 
 #[cfg(feature = "std")]
-mod analysis_emission;
+pub use analysis_view::{AnalysisView, ClaimOccurrence, DependencyClosure, ValueFunction};
 #[cfg(feature = "std")]
-mod analysis_view;
+pub use bare_synthesis::{is_plan_synthesis, BareSynthesis, BareSynthesisObjective};
+#[cfg(feature = "std")]
+pub use bare_term::BareUseProjectionRefusal;
+#[cfg(feature = "std")]
+pub use bare_timed::BareTimedModelFailure;
+#[cfg(feature = "std")]
+pub use clock_authority::{ClockDeclarationTableError, ClockDeclarations};
+#[cfg(feature = "std")]
+pub use composition_context::{CompositionModelContext, CompositionModelContextRefusal};
+#[cfg(feature = "std")]
+pub use composition_view::{
+    CompositionMember, CompositionMemberValue, CompositionView, CompositionViewRefusal,
+    OwnedNodeRef,
+};
+#[cfg(feature = "std")]
+pub use fsl_package_base::number;
+#[cfg(feature = "std")]
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_base::obligation_identity;
 #[cfg(feature = "std")]
 pub use fsl_package_base::{AnalysisEmission, EmissionGraph};
 #[cfg(feature = "std")]
@@ -75,32 +95,82 @@ pub use fsl_package_base::{
     TemporalClockSelection, TemporalRows,
 };
 #[cfg(feature = "std")]
-mod composition_context;
 #[cfg(feature = "std")]
-pub use composition_context::{CompositionModelContext, CompositionModelContextRefusal};
+pub(crate) use fsl_package_read::analysis_view;
 #[cfg(feature = "std")]
-mod composition_view;
+pub(crate) use fsl_package_read::bare;
 #[cfg(feature = "std")]
-mod operation_rows;
+pub(crate) use fsl_package_read::bare_probability;
 #[cfg(feature = "std")]
-mod refinement_body;
+pub(crate) use fsl_package_read::bare_slot;
 #[cfg(feature = "std")]
-mod refinement_view;
+pub(crate) use fsl_package_read::bare_state_graph;
 #[cfg(feature = "std")]
-pub use composition_view::{
-    CompositionMember, CompositionMemberValue, CompositionView, CompositionViewRefusal,
-    OwnedNodeRef,
-};
+pub(crate) use fsl_package_read::bare_synthesis;
 #[cfg(feature = "std")]
-pub use refinement_view::{
-    RefinementRowRefusal, RefinementView, RefinementViewCode, RefinementViewRefusal,
-};
+pub(crate) use fsl_package_read::bare_term;
 #[cfg(feature = "std")]
-mod model_relation_form;
+pub(crate) use fsl_package_read::bare_terminal;
 #[cfg(feature = "std")]
-pub use analysis_view::{AnalysisView, ClaimOccurrence, DependencyClosure, ValueFunction};
+pub(crate) use fsl_package_read::bare_timed;
 #[cfg(feature = "std")]
-pub mod occurrence_source;
+pub(crate) use fsl_package_read::bare_type_invariant;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::bare_units;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::bare_world;
+#[cfg(feature = "std")]
+#[cfg(feature = "std")]
+#[cfg(feature = "std")]
+pub use fsl_package_read::checked_views;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::clock_authority;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::composition_context;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::composition_view;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::equality_file;
+#[cfg(feature = "std")]
+pub use fsl_package_read::evaluation_view;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::export;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::introduced_binders;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::model_input_form;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::model_relation_form;
+#[cfg(feature = "std")]
+pub use fsl_package_read::occurrence_source;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::probabilistic_read;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::protocol_activation;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::protocol_occurrence;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::protocol_occurrence_key;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::protocol_selection;
+#[cfg(feature = "std")]
+pub use fsl_package_read::protocol_view;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::reader_protocol_projection;
+#[cfg(feature = "std")]
+#[cfg(feature = "std")]
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::refinement_view;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::source_model_read;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::source_read as read;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::term_scan;
+#[cfg(feature = "std")]
+pub use fsl_package_read::verification_plan;
+#[cfg(feature = "std")]
+pub use fsl_package_read::SourceOperationClause;
 #[cfg(feature = "std")]
 pub use fsl_package_read::{AbstractionBindingRefusal, PackageAbstractionBindings};
 #[cfg(feature = "std")]
@@ -113,91 +183,14 @@ pub use model_relation_form::{
 #[cfg(feature = "std")]
 pub use occurrence_source::{UseSourceCoordinate, UseSourceRefusal};
 #[cfg(feature = "std")]
-mod bare;
-#[cfg(feature = "std")]
-mod clock_authority;
-#[cfg(feature = "std")]
-pub use clock_authority::{ClockDeclarationTableError, ClockDeclarations};
-#[cfg(feature = "std")]
-mod bare_probability;
-#[cfg(feature = "std")]
-mod bare_slot;
-#[cfg(feature = "std")]
-mod bare_state_graph;
-#[cfg(feature = "std")]
-mod bare_synthesis;
-#[cfg(feature = "std")]
-mod bare_term;
-#[cfg(feature = "std")]
-mod bare_type_invariant;
-#[cfg(feature = "std")]
-pub use bare_term::BareUseProjectionRefusal;
-#[cfg(feature = "std")]
-mod bare_terminal;
-#[cfg(feature = "std")]
-mod bare_timed;
-#[cfg(feature = "std")]
-pub use bare_timed::BareTimedModelFailure;
-#[cfg(feature = "std")]
-mod bare_units;
-#[cfg(feature = "std")]
-mod bare_world;
-#[cfg(feature = "std")]
-pub use bare_synthesis::{is_plan_synthesis, BareSynthesis, BareSynthesisObjective};
-#[cfg(feature = "std")]
-mod base;
-mod checked;
-#[cfg(feature = "std")]
-#[cfg(feature = "std")]
-pub mod checked_views;
-#[cfg(feature = "std")]
-#[cfg(feature = "std")]
-mod emit;
-#[cfg(feature = "std")]
-mod equality_file;
-pub mod evaluation_view;
-mod export;
-#[cfg(all(test, feature = "std"))]
-mod heavy_test;
-#[cfg(feature = "std")]
-mod introduced_binders;
-#[cfg(feature = "std")]
-mod model_input_form;
-#[cfg(feature = "std")]
-mod native_row;
-#[cfg(feature = "std")]
-pub(crate) use fsl_package_base::obligation_identity;
-#[cfg(feature = "std")]
-mod probabilistic_read;
-#[cfg(feature = "std")]
-mod read;
-#[cfg(feature = "std")]
-mod source_model_read;
-#[cfg(feature = "std")]
-mod term_scan;
-#[cfg(feature = "std")]
-pub use fsl_package_base::number;
-#[cfg(feature = "std")]
 pub use probabilistic_read::ProbabilisticReadFault;
+#[cfg(feature = "std")]
+pub use refinement_view::{
+    RefinementRowRefusal, RefinementView, RefinementViewCode, RefinementViewRefusal,
+};
 #[cfg(feature = "std")]
 pub use source_model_read::{SourceModel, SourceModelFault, UnreadSourceParameter};
 #[cfg(feature = "std")]
-mod protocol_activation;
-#[cfg(feature = "std")]
-mod protocol_occurrence;
-#[cfg(feature = "std")]
-mod protocol_occurrence_key;
-mod protocol_selection;
-mod source_operation;
-pub use source_operation::SourceOperationClause;
-#[cfg(feature = "std")]
-pub mod protocol_view;
-#[cfg(feature = "std")]
-mod reader_protocol_projection;
-#[cfg(feature = "std")]
-pub mod verification_plan;
-#[cfg(feature = "std")]
-mod verification_plan_write;
 pub mod wire_id;
 
 #[cfg(feature = "std")]
@@ -225,25 +218,8 @@ pub use bare_terminal::{BareTerminal, BareTerminalDeclaration, BareTerminalPredi
 pub use bare_type_invariant::{BareFundingFailure, BareTypeInvariant, BareTypeInvariantFailure};
 #[cfg(feature = "std")]
 pub use bare_world::{BareStateObjectFailure, BareWorld};
-pub use checked::{CheckedPackage, ResolvedDependency};
-#[cfg(feature = "std")]
-pub use checked::{Import, LinkRefusal};
 #[cfg(feature = "std")]
 pub use checked_views::BareHyperTerm;
-#[cfg(feature = "std")]
-pub use emit::write_operand_slots;
-#[cfg(feature = "std")]
-pub use emit::UseEmissionBudget;
-#[cfg(feature = "std")]
-pub use emit::{
-    checked_occurrence, clock_configuration_invalid_field, clock_kind,
-    declaration_less_function_id, emit, emit_monitor_plan_over, emit_timed_models,
-    hyper_clock_name, hyper_wrapper, is_model_binding_name, profile_clock_kind, provide_closure,
-    read_evaluation_emission, read_evaluation_package, read_import_view, supply_closure, Analysis,
-    Dependency, EmitPurpose, EmitRequest, Linked, MonitorPlanWire, Package, ProtocolEmission,
-    ProtocolEmissionAggregate, ProtocolEmissionResult, ProtocolResults, RegionResolver,
-    SourceEmissionOperation,
-};
 #[cfg(feature = "std")]
 pub use equality_file::{
     EqualityFileRefusal, EqualityWitnessRefusal, ReadEqualityRows, EQUALITY_FORMAT,
@@ -255,10 +231,11 @@ pub use evaluation_view::{
 pub use export::{export_bindings, BoundItem, ExportRefusal, UnboundElement};
 #[cfg(feature = "std")]
 pub use fsl_package_base::NativeJoinLimitError;
+pub use fsl_package_base::{CheckedPackage, ResolvedDependency};
 #[cfg(feature = "std")]
 pub use fsl_package_base::{EmitLimits, EmittedPackage, NativeJoinLimits, V2ReadLimits};
 #[cfg(feature = "std")]
-pub use read::{
+pub use fsl_package_read::{
     checked_package_refusal_code, clause_roots, hyper_roots, read_hybrids, read_terminal,
     read_terminals, resolve_clause_root, resolve_hyper_root, resolve_schedulability_root,
     resolve_state_graph_root, resolve_terminals, schedulability_roots, state_graph_roots,
@@ -273,6 +250,25 @@ pub use read::{
     TimeInvariantNode, TimedLiteralTypes, TimedModelError, TimedModelNodes, TimedNodeMetadata,
     UnsupportedWire, UrgencyNode, V2ReadRefusal, WitnessSupplyFailure,
 };
+#[cfg(feature = "std")]
+pub use fsl_package_write::emit::emit;
+#[cfg(feature = "std")]
+pub use fsl_package_write::write_operand_slots;
+#[cfg(feature = "std")]
+pub use fsl_package_write::UseEmissionBudget;
+#[cfg(feature = "std")]
+pub use fsl_package_write::{
+    checked_occurrence, clock_configuration_invalid_field, clock_kind,
+    declaration_less_function_id, emit_monitor_plan_over, emit_timed_models,
+    has_original_source_operation, hyper_clock_name, hyper_wrapper, is_model_binding_name,
+    link_prepared, link_with, link_with_prepared, original_source_operation, profile_clock_kind,
+    provide_closure, read_evaluation_emission, read_evaluation_package, read_import_view,
+    source_emission_operation, supply_closure, Analysis, Dependency, EmitPurpose, EmitRequest,
+    Linked, MonitorPlanWire, Package, ProtocolEmission, ProtocolEmissionAggregate,
+    ProtocolEmissionResult, ProtocolResults, RegionResolver, SourceEmissionOperation,
+};
+#[cfg(feature = "std")]
+pub use fsl_package_write::{Import, LinkRefusal};
 
 #[cfg(feature = "std")]
 pub use filament_contract_model::{
@@ -281,15 +277,19 @@ pub use filament_contract_model::{
 };
 #[cfg(feature = "std")]
 pub use fsl_package_base::{NativeRowError, NativeRowErrorCode};
+#[cfg(feature = "std")]
+pub use fsl_package_write::{
+    clock_claim_unnamed, emit_verification_plans, write_verification_plan,
+};
 pub use obligation_identity::{
     ModelIdentity, ObligationIdentity, ObligationIdentityCodecError, ObligationIdentityError,
 };
 #[cfg(feature = "std")]
 pub use protocol_occurrence::{
-    protocol_occurrence_schemas_from_read, CompensationEntry, ControlEntry, ControlOperator,
-    ControlOwner, OccurrenceRefusal, ProtocolOccurrence, ProtocolOccurrenceSchema, RepeatDimension,
-    RoleLifetime, RoleModelMember, RoleReplication, RoleSlot, RuntimeBindingRequirement,
-    SubjectKind,
+    protocol_occurrence_schemas, protocol_occurrence_schemas_from_read, CompensationEntry,
+    ControlEntry, ControlOperator, ControlOwner, OccurrenceRefusal, ProtocolOccurrence,
+    ProtocolOccurrenceSchema, RepeatDimension, RoleLifetime, RoleModelMember, RoleReplication,
+    RoleSlot, RuntimeBindingRequirement, SubjectKind,
 };
 #[cfg(feature = "std")]
 pub use protocol_occurrence_key::{
@@ -312,10 +312,6 @@ pub use verification_plan::{
     VerificationPlanPathSegment, VerificationPlanRefusal, VerificationPlanSource,
     VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
 };
-#[cfg(feature = "std")]
-pub use verification_plan_write::{
-    clock_claim_unnamed, emit_verification_plans, write_verification_plan,
-};
 
 #[cfg(feature = "std")]
 pub use filament_contract_model::{
@@ -333,7 +329,7 @@ pub use filament_contract_model::{
 // `Cargo.toml`), so a dependent crate's own tests can reach it while it
 // compiles into no shipped build.
 #[cfg(all(feature = "std", feature = "test-support"))]
-pub use emit::checked_node_id_of;
+pub use fsl_package_write::checked_node_id_of;
 
 /// Test-only instrumentation for focused emitter regression tests.
 #[cfg(all(feature = "std", any(test, feature = "test-support")))]
@@ -369,105 +365,15 @@ pub mod test_support {
         fsl_package_base::selected_source_collection_row_to_ir(row, budget, locus)
     }
 
-    /// One explicit observer supplied for one emission. Production entrypoints
-    /// use a no-op observer; test-support callers own accumulated state.
-    #[allow(missing_docs)]
-    pub trait EmitProbe {
-        fn repeated_operand_rewrite(&self) -> bool {
-            false
-        }
-        fn repeated_read_index_rewrite(&self) -> bool {
-            false
-        }
-        fn repeated_compile_index_rewrites(&self) -> bool {
-            false
-        }
-        fn use_location_spend(&mut self, _work: u64, _storage: u64) {}
-        fn event(&mut self, event: EmitProbeEvent<'_>);
-    }
-
-    /// The S4 emission phase reported to an observer.
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    #[allow(missing_docs)]
-    pub enum S4Phase {
-        PreLockGraphTemporal,
-        Lock,
-        Inspection,
-        Index,
-        ProducerTemporalClaimTerm,
-        SourceRequirementOperand,
-        FinalEncode,
-        RetainedPostEncode,
-        RetainedSummary,
-        RetainedDisposition,
-        RetainedEmissionAssembly,
-        RetainedIdentitySelection,
-    }
-
-    /// Test-only write-index rewrite work report.
-    #[derive(Clone, Copy, Debug, Default)]
-    pub struct WriteIndexDiagnostics {
-        /// Linear mapping build, one-pass slot visits/lookups and sidecars.
-        pub linear_work_units: usize,
-        /// Slot visits and path allowances for repeated replacement scans.
-        pub repeated_scan_work_units: usize,
-        /// ID slots visited by one pass over document nodes.
-        pub one_pass_id_slots: usize,
-        /// Number of structural ID rewrites collected.
-        pub changed_ids: usize,
-        /// Structural-key lookups in the linear mapping and sidecar passes.
-        pub structural_key_lookups: usize,
-    }
-
-    /// Test-only work report for document-node operand restoration.
-    #[derive(Clone, Copy, Debug, Default)]
-    pub struct DocumentNodeDiagnostics {
-        /// Linear slot visits, path inspections, and operand-row lookups.
-        pub linear_work_units: usize,
-        /// Slot visits and path allowances for repeated replacement scans.
-        pub repeated_scan_work_units: usize,
-        /// ID slots visited by one pass over document nodes.
-        pub one_pass_id_slots: usize,
-        /// Number of structural ID replacements collected.
-        pub changed_ids: usize,
-        /// Operand-row lookups performed while restoring index segments.
-        pub operand_row_lookups: usize,
-    }
-
-    /// Retained-path counts for interpreting S4 subphase timings.
-    #[derive(Clone, Copy, Debug, Default)]
-    pub struct S4RetainedCounts {
-        /// Number of nodes in the typed semantic graph before disposition.
-        pub graph_node_count: usize,
-        /// Selected exact declaration rows.
-        pub exact_declaration_count: usize,
-        /// Selected exact field rows.
-        pub exact_field_count: usize,
-        /// Whether the caller requested typed nodes to be retained.
-        pub keep_nodes: bool,
-        /// Number of document nodes produced after disposition.
-        pub document_node_count: usize,
-    }
-
-    /// One event emitted while constructing a checked package.
-    #[derive(Clone, Copy)]
-    #[allow(missing_docs)]
-    pub enum EmitProbeEvent<'a> {
-        NodeIdSlotVisited,
-        ReadIndexWork(usize),
-        WriteIndexDiagnostics(WriteIndexDiagnostics),
-        DocumentNodeDiagnostics(DocumentNodeDiagnostics),
-        PhaseStarted(S4Phase),
-        PhaseFinished(S4Phase),
-        RetainedCounts(S4RetainedCounts),
-        TypedGraph(&'a [CheckedSemanticNodeV2], &'a [CheckedSourceMapEntry]),
-        OperandNodeBuffer(usize),
-    }
+    pub use fsl_package_write::test_support::{
+        DocumentNodeDiagnostics, EmissionProbe, EmitProbe, EmitProbeEvent, S4Phase,
+        S4RetainedCounts, WriteIndexDiagnostics,
+    };
 
     /// How many strict `filament.checked-package/v2` reads the calling thread
     /// has started; a test takes the difference across one operation.
     pub fn strict_read_count() -> usize {
-        crate::read::strict_read_count()
+        fsl_package_read::internal::read::strict_read_count()
     }
     /// Timings for major S4 emission subphases, in microseconds.
     #[derive(Clone, Copy, Debug, Default)]
@@ -497,50 +403,6 @@ pub mod test_support {
         /// Exact identity-row membership selection.
         pub retained_identity_selection_us: u128,
     }
-
-    /// Configuration and event forwarding for one emission. The observer
-    /// closure belongs to the caller, which owns all counters and timing.
-    pub struct EmissionProbe<'a> {
-        repeated_operand_rewrite: bool,
-        repeated_read_index_rewrite: bool,
-        repeated_compile_index_rewrites: bool,
-        observer: &'a mut (dyn for<'event> FnMut(EmitProbeEvent<'event>) + 'a),
-    }
-
-    impl<'a> EmissionProbe<'a> {
-        pub fn new(observer: &'a mut (dyn for<'event> FnMut(EmitProbeEvent<'event>) + 'a)) -> Self {
-            Self {
-                repeated_operand_rewrite: false,
-                repeated_read_index_rewrite: false,
-                repeated_compile_index_rewrites: false,
-                observer,
-            }
-        }
-        pub fn force_repeated_operand_rewrite(&mut self) {
-            self.repeated_operand_rewrite = true;
-        }
-        pub fn force_repeated_read_index_rewrite(&mut self) {
-            self.repeated_read_index_rewrite = true;
-        }
-        pub fn force_repeated_compile_index_rewrites(&mut self) {
-            self.repeated_compile_index_rewrites = true;
-        }
-    }
-
-    impl EmitProbe for EmissionProbe<'_> {
-        fn repeated_operand_rewrite(&self) -> bool {
-            self.repeated_operand_rewrite
-        }
-        fn repeated_read_index_rewrite(&self) -> bool {
-            self.repeated_read_index_rewrite
-        }
-        fn repeated_compile_index_rewrites(&self) -> bool {
-            self.repeated_compile_index_rewrites
-        }
-        fn event(&mut self, event: EmitProbeEvent<'_>) {
-            (self.observer)(event);
-        }
-    }
 }
 
 // ADR-011 §4 I2: `read_checked_package_v2` and its staged outcome remain
@@ -552,7 +414,7 @@ pub mod test_support {
 ///
 /// ```compile_fail,E0599
 /// fn named(graph: fsl_semantics::check::SourceCheckedGraph) {
-///     let _ = fsl_package::CheckedPackage::link_with(graph, Vec::new());
+///     let _ = fsl_package::link_with(graph, Vec::new(), EmitLimits::default());
 /// }
 /// ```
 ///
@@ -693,7 +555,7 @@ mod behind_std {}
 const TEST_PACKAGE_NAME: &str = "pkg";
 
 #[cfg(feature = "std")]
-mod dependency_artifact;
+pub(crate) use fsl_package_read::dependency_artifact;
 #[cfg(feature = "std")]
 mod package_admission {
     pub(crate) use fsl_package_read::internal::package_admission::*;
@@ -703,7 +565,6 @@ mod package_admission {
     };
 }
 #[cfg(feature = "std")]
-mod source_supply;
 #[cfg(feature = "std")]
 pub use dependency_artifact::DependencyArtifact;
 #[cfg(feature = "std")]
@@ -713,7 +574,9 @@ pub use fsl_package_read::internal::package_admission::{
     PackageAdmissionReaderFailure, PackageAdmissionRefusal,
 };
 #[cfg(feature = "std")]
-pub use source_supply::{SourceSupply, SourceSupplyRefusal};
+pub use fsl_package_read::source_operation::select_source_operation_clause;
+#[cfg(feature = "std")]
+pub use fsl_package_write::{source_supply, SourceSupply, SourceSupplyRefusal};
 #[cfg(all(feature = "std", any(test, feature = "test-support")))]
 mod package_admission_test_api {
     use std::collections::BTreeMap;

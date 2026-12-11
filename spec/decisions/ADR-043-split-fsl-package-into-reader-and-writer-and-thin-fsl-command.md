@@ -61,6 +61,10 @@ There are 20 public `emit_*` free functions in `emit.rs` (`:6605` to
 `test` or `test-support`. `SourceEmissionOperation` has 11 more `emit*`
 methods (`emit/source_operation.rs:117` to `:305`).
 
+`select_source_operation_clause` is a read-side free function over
+`&CheckedPackage`, alongside `SourceOperationClause`; writer emission may use
+the reader's source-operation discovery helpers but owns no selector.
+
 `protocol_artifact_v1.rs` (50 lines) and `protocol_artifact_v2.rs` (91 lines)
 have no user outside their own tests (`fsl-package/tests/it/`). Search of
 filament-driver, filament-contract-codegen, filament-contract-ir,
@@ -148,9 +152,9 @@ A crate refers only to crates of lower rank.
 
 | Rank | Crate | Holds | Production lines (estimate) |
 | --- | --- | --- | --- |
-| 0 | `fsl-package-base` | The S4 `CheckedPackage` value and its accessors; the records both sides exchange: the `Emission` record and its row types, `EmissionIdentity`, `AnalysisEmission` and `EmissionGraph`, the refusal records `EmitRefusal` and `V2ReadRefusal`, `SourceObjectMemberFacts`, `SourceObjectOperationFacts`, the timed-model value types, `TemporalClockSelection`; the new `PackageProvision` and `ClosureProvision` (below); the limit types `EmitLimits`, `V2ReadLimits`, `NativeJoinLimits`; `ObligationIdentity` and its wire form; `native_row`, `number`, `term_scan` | 2,700 today, about 6,000 after the moves |
+| 0 | `fsl-package-base` | The S4 `CheckedPackage` value and its data-only accessors; the records both sides exchange: the `Emission` record and its row types, `EmissionIdentity`, `AnalysisEmission` and `EmissionGraph`, the refusal records `EmitRefusal` and `V2ReadRefusal`, `SourceObjectMemberFacts`, `SourceObjectOperationFacts`, the timed-model value types, `TemporalClockSelection`; the caller-owned `UseEmissionBudget` carrier retained by `CheckedPackage` (its source check, charge and emission operations stay in the writer); the new `PackageProvision` and `ClosureProvision` (below); the limit types `EmitLimits`, `V2ReadLimits`, `NativeJoinLimits`; `ObligationIdentity` and its wire form; `native_row`, `number`, `term_scan` | 2,700 today, about 6,000 after the moves |
 | 1 | `fsl-package-read` | The I2 reader and admission (`checked_v2`, `package_admission`), the byte-only round-trip reads (`read_import_view`, `read_evaluation_emission`, `supply_closure`, `AdmittedPackages`), the package-route views (`bare*`, `checked_views`, `protocol_view`, `reader_protocol_projection`, `analysis_view`, `evaluation_view`, `composition_*`, `refinement_view`, `occurrence_source`, `protocol_*`), `equality_file`, `source_model_read`, `reference_catalog`, the read half of `verification_plan` | about 53,500 |
-| 2 | `fsl-package-write` | The emitter (`emit.rs`, `emit/`), the emitting half of `analysis_emission`, `source_supply`, the emission methods of `CheckedPackage` (`link_with`, `source_emission_operation`), the emit half of `verification_plan`, `read_evaluation_package` (emit, then read), and `provide_closure`, which emits the closure libraries a root did not link | about 28,000 |
+| 2 | `fsl-package-write` | The emitter (`emit.rs`, `emit/`), the emitting half of `analysis_emission`, `source_supply`, `link_with` and `source_emission_operation` as free functions taking `&CheckedPackage` where applicable, the emit half of `verification_plan`, `read_evaluation_package` (emit, then read), and `provide_closure`, which emits the closure libraries a root did not link | about 28,000 |
 | top | `fsl-package` | The facade: re-exports only | under 100 |
 
 The one remaining dependency between the writer and the reader points from
@@ -169,6 +173,11 @@ emits nothing. Its `EmitLimits` parameter goes; its read limits stay.
 `AdmittedPackageRead` stays in the reader. It holds the `Emission` record from
 the base, not the writer's process types, so `analysis_view`,
 `evaluation_view` and `reference_catalog` keep reading it.
+
+`fsl-package-base` owns the `UseEmissionBudget` carrier because `CheckedPackage`
+retains it as data; its source-check, charging and emission operations remain
+in `fsl-package-write`. A later change may lift writer state out of the base,
+but this extraction does not.
 
 All three crates depend on `fsl-semantics` and `filament-contract-model` as
 layer 4 does today. `filament-contract-model` stays behind the `std` feature,

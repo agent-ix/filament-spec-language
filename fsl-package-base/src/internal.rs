@@ -11,6 +11,122 @@ use filament_semantic_value::provenance::OccurrenceKey;
 
 use crate::{EmissionGraph, EmissionIdentity, EmitRefusal};
 
+/// Data-only access for the rank-2 package writer. This module is hidden from
+/// the facade because these functions expose CheckedPackage's internal state.
+#[doc(hidden)]
+pub mod checked_package {
+    use alloc::{collections::BTreeMap, collections::BTreeSet, sync::Arc};
+    use std::sync::Mutex;
+
+    use fsl_semantics::{check::SourceCheckedGraph, library::LibraryName};
+
+    use crate::{
+        CheckedPackage, DependencyPath, Emission, ResolvedDependency, UseEmissionBudgetState,
+    };
+
+    /// The resolved dependency closure retained by a checked package.
+    pub fn selections(
+        package: &CheckedPackage,
+    ) -> &BTreeMap<LibraryName, ResolvedDependency> {
+        &package.selections
+    }
+
+    /// The package selected by one resolved dependency.
+    pub fn selected_package(dependency: &ResolvedDependency) -> &Arc<CheckedPackage> {
+        &dependency.package
+    }
+
+    /// Construct a direct dependency selection.
+    pub fn direct_selection(package: Arc<CheckedPackage>) -> ResolvedDependency {
+        ResolvedDependency {
+            package,
+            path: DependencyPath::Direct,
+        }
+    }
+
+    /// Construct a dependency selection reached through its first import.
+    pub fn via_selection(
+        first: LibraryName,
+        package: Arc<CheckedPackage>,
+    ) -> ResolvedDependency {
+        ResolvedDependency {
+            package: Arc::clone(&package),
+            path: DependencyPath::Via { first, package },
+        }
+    }
+
+    /// Record a linked dependency closure on a freshly linked package.
+    pub fn set_link_closure(
+        package: &mut CheckedPackage,
+        dependencies: BTreeMap<LibraryName, Arc<CheckedPackage>>,
+        selections: BTreeMap<LibraryName, ResolvedDependency>,
+        dependency_emissions: BTreeMap<LibraryName, Arc<Emission>>,
+        direct_imports: BTreeSet<LibraryName>,
+    ) {
+        package.dependencies = dependencies;
+        package.selections = selections;
+        package.dependency_emissions = dependency_emissions;
+        package.direct_imports = direct_imports;
+    }
+
+    /// Retain the original source-use owner on a package.
+    pub fn set_source_use_owner(
+        package: &mut CheckedPackage,
+        owner: Arc<Mutex<UseEmissionBudgetState>>,
+    ) {
+        package.source_use_owner = Some(owner);
+    }
+
+    /// The retained original source-use owner, if present.
+    pub fn source_use_owner(
+        package: &CheckedPackage,
+    ) -> Option<&Arc<Mutex<UseEmissionBudgetState>>> {
+        package.source_use_owner.as_ref()
+    }
+
+    /// Build the same long dependency closure used by the reader stack test.
+    #[cfg(feature = "test-support")]
+    pub fn dependency_chain_for_test(length: usize) -> CheckedPackage {
+        crate::checked_package::dependency_chain(length)
+    }
+
+    /// Store the writer's latest complete emission for this package.
+    pub fn remember_emission(package: &CheckedPackage, emission: &Emission) {
+        *package
+            .emission
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(emission.clone()));
+    }
+
+    /// The linked checked graph and its admitted emission for one dependency.
+    pub fn linked_dependency<'a>(
+        package: &'a CheckedPackage,
+        identity: &fsl_semantics::library::LibraryName,
+    ) -> Option<(&'a SourceCheckedGraph, &'a Emission)> {
+        let selected = package.selections.get(identity)?;
+        Some((&selected.package.graph, package.dependency_emissions.get(identity)?.as_ref()))
+    }
+
+    /// Build a checked package and attach its linked closure.
+    pub fn linked(
+        graph: SourceCheckedGraph,
+        dependencies: BTreeMap<LibraryName, Arc<CheckedPackage>>,
+        selections: BTreeMap<LibraryName, ResolvedDependency>,
+        dependency_emissions: BTreeMap<LibraryName, Arc<Emission>>,
+        direct_imports: BTreeSet<LibraryName>,
+    ) -> CheckedPackage {
+        let mut package = CheckedPackage::link(graph);
+        set_link_closure(
+            &mut package,
+            dependencies,
+            selections,
+            dependency_emissions,
+            direct_imports,
+        );
+        package
+    }
+}
+
 pub use crate::base::{IdentityRowSelection, RetainedNodes};
 
 /// Read the stable wire tag for a clock-selection refusal cause.

@@ -315,7 +315,7 @@ pub(super) fn registration_is_decided_from_the_packages_admitted_signature() {
         )
         .unwrap();
     let guard_key = graph.function_identity("internal_guard").expect("declared");
-    let root = CheckedPackage::link_with(
+    let root = fsl_package::link_with(
         graph,
         vec![Import {
             identity: LibraryName::new("lib.g").unwrap(),
