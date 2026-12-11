@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared FR-650 plan-certificate data and rule interface.
 
-pub(crate) use crate::plan_limits::{PlanLimit, PlanSearchLimits};
+pub(crate) use crate::limits::plan_search::{PlanLimit, PlanSearchLimits};
 use filament_exact::{CancelCause, LimitKind, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{

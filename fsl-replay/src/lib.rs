@@ -146,7 +146,6 @@ mod identity;
 mod instance_records;
 mod limits;
 mod model_check;
-mod plan_limits;
 mod replay_model_input;
 pub use replay_model_input::{PackageEvaluator, PackageModelCheckInput, PackageWindowEvaluation};
 mod scalar_smt;
