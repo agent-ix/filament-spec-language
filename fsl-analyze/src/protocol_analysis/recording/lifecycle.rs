@@ -111,12 +111,14 @@ impl RecordingNativeFacts {
         }
     }
 
+    /// The original refusal classified as stopped.
     pub fn stopped(&self) -> Option<&fsl_replay::NativeProtocolPrefixRefusal> {
         match &self.authority {
             NativeAuthority::OriginalStopped(error) => Some(error),
             _ => None,
         }
     }
+    /// The owner refusal that stopped recording preparation, if one did.
     pub fn owner_refusal(&self) -> Option<&RecordingRefusal> {
         match &self.authority {
             NativeAuthority::OwnerRefused(error) => Some(error),
