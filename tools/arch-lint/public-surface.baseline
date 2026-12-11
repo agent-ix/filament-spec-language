@@ -35317,21 +35317,21 @@ baseline	fsl-replay	field	certificate::product::ProductClosureRequest::meter
 origin	fsl-replay	field	certificate::product::ProductClosureRequest::subject
 baseline	fsl-replay	field	certificate::product::ProductClosureRequest::subject
 origin	fsl-replay	field	certificate::product::ProductEvidence::automaton
-baseline	fsl-replay	field	certificate::product::ProductEvidence::automaton
+baseline	fsl-replay	field	certificate::product::vocabulary::ProductEvidence::automaton	replaces	fsl-replay	field	certificate::product::ProductEvidence::automaton
 origin	fsl-replay	field	certificate::product::ProductEvidence::cancel
-baseline	fsl-replay	field	certificate::product::ProductEvidence::cancel
+baseline	fsl-replay	field	certificate::product::vocabulary::ProductEvidence::cancel	replaces	fsl-replay	field	certificate::product::ProductEvidence::cancel
 origin	fsl-replay	field	certificate::product::ProductEvidence::clause
-baseline	fsl-replay	field	certificate::product::ProductEvidence::clause
+baseline	fsl-replay	field	certificate::product::vocabulary::ProductEvidence::clause	replaces	fsl-replay	field	certificate::product::ProductEvidence::clause
 origin	fsl-replay	field	certificate::product::ProductEvidence::edges
-baseline	fsl-replay	field	certificate::product::ProductEvidence::edges
+baseline	fsl-replay	field	certificate::product::vocabulary::ProductEvidence::edges	replaces	fsl-replay	field	certificate::product::ProductEvidence::edges
 origin	fsl-replay	field	certificate::product::ProductEvidence::instance
-baseline	fsl-replay	field	certificate::product::ProductEvidence::instance
+baseline	fsl-replay	field	certificate::product::vocabulary::ProductEvidence::instance	replaces	fsl-replay	field	certificate::product::ProductEvidence::instance
 origin	fsl-replay	field	certificate::product::ProductEvidence::members
-baseline	fsl-replay	field	certificate::product::ProductEvidence::members
+baseline	fsl-replay	field	certificate::product::vocabulary::ProductEvidence::members	replaces	fsl-replay	field	certificate::product::ProductEvidence::members
 origin	fsl-replay	field	certificate::product::ProductEvidence::reduction
-baseline	fsl-replay	field	certificate::product::ProductEvidence::reduction
+baseline	fsl-replay	field	certificate::product::vocabulary::ProductEvidence::reduction	replaces	fsl-replay	field	certificate::product::ProductEvidence::reduction
 origin	fsl-replay	field	certificate::product::ProductEvidence::systems
-baseline	fsl-replay	field	certificate::product::ProductEvidence::systems
+baseline	fsl-replay	field	certificate::product::vocabulary::ProductEvidence::systems	replaces	fsl-replay	field	certificate::product::ProductEvidence::systems
 origin	fsl-replay	field	certificate::product::ProductStateKey::0
 baseline	fsl-replay	field	model_check::outcome::ProductStateKey::0	replaces	fsl-replay	field	certificate::product::ProductStateKey::0
 origin	fsl-replay	field	certificate::product::relation::HyperExecutionEdges::execution
@@ -38004,11 +38004,11 @@ origin	fsl-replay	field	protocol_analysis::UnsupportedCause::slug
 origin	fsl-replay	field	protocol_analysis::arena::Arena::system
 baseline	fsl-replay	field	protocol_analysis::arena::Arena::system
 origin	fsl-replay	field	protocol_analysis::arena::RoleStep::action
-baseline	fsl-replay	field	protocol_analysis::arena::RoleStep::action
+baseline	fsl-replay	field	protocol_analysis::arena::vocabulary::RoleStep::action	replaces	fsl-replay	field	protocol_analysis::arena::RoleStep::action
 origin	fsl-replay	field	protocol_analysis::arena::RoleStep::observed
-baseline	fsl-replay	field	protocol_analysis::arena::RoleStep::observed
+baseline	fsl-replay	field	protocol_analysis::arena::vocabulary::RoleStep::observed	replaces	fsl-replay	field	protocol_analysis::arena::RoleStep::observed
 origin	fsl-replay	field	protocol_analysis::arena::RoleStep::role
-baseline	fsl-replay	field	protocol_analysis::arena::RoleStep::role
+baseline	fsl-replay	field	protocol_analysis::arena::vocabulary::RoleStep::role	replaces	fsl-replay	field	protocol_analysis::arena::RoleStep::role
 origin	fsl-replay	field	protocol_analysis::artifact::AssessedRootDraft::object
 baseline	fsl-replay	field	protocol_analysis::artifact::AssessedRootDraft::object
 origin	fsl-replay	field	protocol_analysis::artifact::AssessedRootDraft::observation
@@ -43100,15 +43100,15 @@ baseline	fsl-replay	method	protocol_analysis::arena::Arena::bind
 origin	fsl-replay	method	protocol_analysis::arena::Arena::classify
 baseline	fsl-replay	method	protocol_analysis::arena::Arena::classify
 origin	fsl-replay	method	protocol_analysis::arena::ArenaNames::channel_members
-baseline	fsl-replay	method	protocol_analysis::arena::ArenaNames::channel_members
+baseline	fsl-replay	method	protocol_analysis::arena::vocabulary::ArenaNames::channel_members	replaces	fsl-replay	method	protocol_analysis::arena::ArenaNames::channel_members
 origin	fsl-replay	method	protocol_analysis::arena::ArenaNames::clause
-baseline	fsl-replay	method	protocol_analysis::arena::ArenaNames::clause
+baseline	fsl-replay	method	protocol_analysis::arena::vocabulary::ArenaNames::clause	replaces	fsl-replay	method	protocol_analysis::arena::ArenaNames::clause
 origin	fsl-replay	method	protocol_analysis::arena::ArenaNames::control_members
-baseline	fsl-replay	method	protocol_analysis::arena::ArenaNames::control_members
+baseline	fsl-replay	method	protocol_analysis::arena::vocabulary::ArenaNames::control_members	replaces	fsl-replay	method	protocol_analysis::arena::ArenaNames::control_members
 origin	fsl-replay	method	protocol_analysis::arena::ArenaNames::finish
-baseline	fsl-replay	method	protocol_analysis::arena::ArenaNames::finish
+baseline	fsl-replay	method	protocol_analysis::arena::vocabulary::ArenaNames::finish	replaces	fsl-replay	method	protocol_analysis::arena::ArenaNames::finish
 origin	fsl-replay	method	protocol_analysis::arena::ArenaNames::roles
-baseline	fsl-replay	method	protocol_analysis::arena::ArenaNames::roles
+baseline	fsl-replay	method	protocol_analysis::arena::vocabulary::ArenaNames::roles	replaces	fsl-replay	method	protocol_analysis::arena::ArenaNames::roles
 origin	fsl-replay	method	protocol_analysis::arena::Seen::exceeds
 baseline	fsl-replay	method	protocol_analysis::arena::Seen::exceeds
 origin	fsl-replay	method	protocol_analysis::arena::Seen::extended
@@ -48038,21 +48038,13 @@ baseline	fsl-replay	reexport	ProductClosureRequest::meter
 origin	fsl-replay	reexport	ProductClosureRequest::subject
 baseline	fsl-replay	reexport	ProductClosureRequest::subject
 origin	fsl-replay	reexport	ProductEvidence::automaton
-baseline	fsl-replay	reexport	ProductEvidence::automaton
 origin	fsl-replay	reexport	ProductEvidence::cancel
-baseline	fsl-replay	reexport	ProductEvidence::cancel
 origin	fsl-replay	reexport	ProductEvidence::clause
-baseline	fsl-replay	reexport	ProductEvidence::clause
 origin	fsl-replay	reexport	ProductEvidence::edges
-baseline	fsl-replay	reexport	ProductEvidence::edges
 origin	fsl-replay	reexport	ProductEvidence::instance
-baseline	fsl-replay	reexport	ProductEvidence::instance
 origin	fsl-replay	reexport	ProductEvidence::members
-baseline	fsl-replay	reexport	ProductEvidence::members
 origin	fsl-replay	reexport	ProductEvidence::reduction
-baseline	fsl-replay	reexport	ProductEvidence::reduction
 origin	fsl-replay	reexport	ProductEvidence::systems
-baseline	fsl-replay	reexport	ProductEvidence::systems
 origin	fsl-replay	reexport	ProductMark::divergent
 baseline	fsl-replay	reexport	ProductMark::divergent
 origin	fsl-replay	reexport	ProductMark::instance
@@ -73204,4 +73196,4 @@ baseline	fsl-package-base	reexport	NativeJoinLimits::budget	replaces	fsl-package
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_probabilistic_facts	replaces	fsl-eval	method	simulation::model::input::ModelCheckInput::probabilistic_facts
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x27545d52a3937cf5
+# active fingerprint: 0x29ec866386c75912
