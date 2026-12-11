@@ -629,7 +629,7 @@ pub fn execute_plan_with<T, E>(
         universes: model.universes.clone(),
         expansion: model.expansion,
         observation: model.observation,
-        emit: model.emit.clone(),
+        emit: model.emit,
     };
     let system =
         admit_plan_model(package, synthesis, model).map_err(PlanRenderFailure::analysis)?;

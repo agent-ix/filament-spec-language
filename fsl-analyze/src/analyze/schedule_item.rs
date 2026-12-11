@@ -18,8 +18,7 @@ use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     ClosedFormAnalysis, ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, DeclineCode,
-    MissEvidence, ProofRefusalCause, QualifiedName, ScheduleSubject, TaskSetRefusal,
-    TerminalValue,
+    MissEvidence, ProofRefusalCause, QualifiedName, ScheduleSubject, TaskSetRefusal, TerminalValue,
 };
 use fsl_route::Mode;
 
@@ -298,24 +297,31 @@ fn subject_of(
     let checked = model
         .claims()
         .iter()
-        .find(|checked| fsl_semantics::source::schedule_claim_occurrence(checked).as_ref() == Some(claim))
+        .find(|checked| {
+            fsl_semantics::source::schedule_claim_occurrence(checked).as_ref() == Some(claim)
+        })
         .ok_or(Lowering::Absent)?;
     let set = model.task_set_of(checked).ok_or(Lowering::Absent)?;
-    let name = QualifiedName::new(vec![identifier(&set.name())?]).map_err(|_| Lowering::Absent)?;
-    let tasks = set.tasks().iter().map(task).collect::<Result<Vec<_>, _>>()?;
+    let name = QualifiedName::new(vec![identifier(set.name())?]).map_err(|_| Lowering::Absent)?;
+    let tasks = set
+        .tasks()
+        .iter()
+        .map(task)
+        .collect::<Result<Vec<_>, _>>()?;
     let task_set = admission::task_set(name, tasks).map_err(Lowering::Refused)?;
     let claim = match &checked.claim() {
-        filament_checked::model::task::ScheduleClaim::Schedulable(policy) => ClosedFormScheduleClaim::Schedulable(*policy),
-        filament_checked::model::task::ScheduleClaim::Response { task, bound } => ClosedFormScheduleClaim::Response {
-            task: identifier(task)?,
-            bound: bound.clone(),
-        },
+        filament_checked::model::task::ScheduleClaim::Schedulable(policy) => {
+            ClosedFormScheduleClaim::Schedulable(*policy)
+        }
+        filament_checked::model::task::ScheduleClaim::Response { task, bound } => {
+            ClosedFormScheduleClaim::Response {
+                task: identifier(task)?,
+                bound: bound.clone(),
+            }
+        }
     };
     let subject = admission::subject(task_set, claim).map_err(Lowering::Refused)?;
-    let unit = set
-        .unit()
-        .map(str::to_owned)
-        .unwrap_or_default();
+    let unit = set.unit().map(str::to_owned).unwrap_or_default();
     Ok((subject, checked.name().to_owned(), unit))
 }
 

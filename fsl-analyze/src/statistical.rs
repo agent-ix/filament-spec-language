@@ -1049,7 +1049,7 @@ impl Plan<'_> {
                             }
                             Err(_) => None,
                         };
-                        let completed = matches!(&drawn, Ok(_));
+                        let completed = drawn.is_ok();
                         // Preserve a completed result and its size accounting
                         // in the ordered prefix before honoring cancellation.
                         if let Some(sample_steps) = sample_steps {

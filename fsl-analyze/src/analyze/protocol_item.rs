@@ -32,7 +32,6 @@ use fsl_replay::{
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 
-
 use super::clause_item::{
     clause_name, replay_wire, request_and_envelope_model_subject, ReplayInputs, ReplayShape,
     WireParts, CLAUSE_TRANSCRIPT,
@@ -436,7 +435,7 @@ pub(super) fn protocol_clause_item<'a>(
                 ) else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
-                Ok(settle_protocol_item(
+                settle_protocol_item(
                     index,
                     ProtocolItem {
                         request: ProtocolCheckRequest {
@@ -464,7 +463,7 @@ pub(super) fn protocol_clause_item<'a>(
                     &form.reductions,
                     output_owner,
                     cancel,
-                )?)
+                )
             },
         )
         .claimed(anchored)
@@ -505,7 +504,7 @@ fn replay_protocol(
                 .package
                 .graph()
                 .protocol_node_keys(protocol_name)
-                .and_then(|keys| keys.clause().clone())
+                .and_then(|keys| keys.clause())
                 .ok_or_else(|| fault("loop-proof-protocol-identity"))?;
             OccurrenceKey::new(
                 protocol_node.clone(),

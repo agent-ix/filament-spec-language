@@ -25,9 +25,7 @@ pub(super) fn refute(
     if request.route != TimedProbabilityRoute::Digital || !request.claim.fairness().is_empty() {
         return None;
     }
-    let Some((_, _, start)) = single_initial(&product.initial) else {
-        return None;
-    };
+    let (_, _, start) = single_initial(&product.initial)?;
     let mut cx =
         proof_document::Cx::new(request.document_limits, request.cancel, Some(request.work));
     if let Err(error) = cx.charge(
@@ -274,9 +272,7 @@ pub(super) fn refute(
             ))
         }
     };
-    let Some(initial) = single_initial(initials.as_slice()) else {
-        return None;
-    };
+    let initial = single_initial(initials.as_slice())?;
     let mut witness = ProbabilisticCounterexample {
         item: request.identity.clone(),
         binding: request.binding.cloned(),

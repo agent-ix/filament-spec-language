@@ -65,7 +65,8 @@ pub(super) fn run(
         | filament_checked::model::probabilistic::ProbForm::Probability {
             event:
                 filament_checked::model::probabilistic::Event::Compare {
-                    measure: filament_checked::model::probabilistic::BoundedMeasure::Fraction(fraction),
+                    measure:
+                        filament_checked::model::probabilistic::BoundedMeasure::Fraction(fraction),
                     ..
                 },
             ..
@@ -97,7 +98,9 @@ pub(super) fn run(
             ..
         }
     ) {
-        return match crate::engine_kernel::on_each_instancing::on_each_has_instance(&system, claim, cancel) {
+        return match crate::engine_kernel::on_each_instancing::on_each_has_instance(
+            &system, claim, cancel,
+        ) {
             Ok(crate::engine_kernel::on_each_instancing::OnEachInstances::NoInitialState) => {
                 EngineReport::Exact(Box::new(ExactReport::NoInitialState))
             }
@@ -328,7 +331,7 @@ fn finish_undefined(
 ) -> EngineReport {
     match replayed {
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(token)) => {
-            let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(&claim.form())
+            let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(claim.form())
             else {
                 return super::not_yet(NOT_YET);
             };
@@ -503,10 +506,14 @@ fn reset_certificate(
     };
     let objective = match &claim.form() {
         filament_checked::model::probabilistic::ProbForm::Probability { bound, .. }
-        | filament_checked::model::probabilistic::ProbForm::MeanOfFraction { bound, .. } => match bound {
-            filament_checked::model::probabilistic::Bound::AtLeast(_) => UnboundedObjective::Min,
-            filament_checked::model::probabilistic::Bound::AtMost(_) => UnboundedObjective::Max,
-        },
+        | filament_checked::model::probabilistic::ProbForm::MeanOfFraction { bound, .. } => {
+            match bound {
+                filament_checked::model::probabilistic::Bound::AtLeast(_) => {
+                    UnboundedObjective::Min
+                }
+                filament_checked::model::probabilistic::Bound::AtMost(_) => UnboundedObjective::Max,
+            }
+        }
         _ => return Err(fsl_replay::ProbabilityDocumentError::Unsupported),
     };
     let (values, choices) = crate::exact_probabilistic::decide_reset_process(
@@ -663,12 +670,13 @@ fn on_each_window_document(
                     ));
                 }
             }
-            let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias)
-                .map_err(|_| {
-                    WindowDocumentFailure::Document(
-                        fsl_replay::ProbabilityDocumentError::Unsupported,
-                    )
-                })?;
+            let timed =
+                fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias)
+                    .map_err(|_| {
+                        WindowDocumentFailure::Document(
+                            fsl_replay::ProbabilityDocumentError::Unsupported,
+                        )
+                    })?;
             let built = crate::exact_probabilistic::build_activation_frontier(
                 system,
                 timed,
@@ -711,10 +719,10 @@ fn on_each_window_document(
                 let timed =
                     fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias)
                         .map_err(|_| {
-                            WindowDocumentFailure::Document(
-                                fsl_replay::ProbabilityDocumentError::Unsupported,
-                            )
-                        })?;
+                        WindowDocumentFailure::Document(
+                            fsl_replay::ProbabilityDocumentError::Unsupported,
+                        )
+                    })?;
                 let (document, window_initial, post_value) = super::on_each_window_document(
                     system,
                     timed,

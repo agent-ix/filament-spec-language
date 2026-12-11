@@ -14,10 +14,10 @@
 use std::collections::HashMap;
 
 use super::*;
+use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_exact::{CancelCause, Integer};
 use fsl_eval::simulation::model::TimedState;
 use fsl_replay::{TimedChain, TimedChainBranch, TimedChainState};
-use filament_checked::model::probabilistic::CheckedPredicate;
 use num_integer::Integer as _;
 use num_traits::ToPrimitive;
 
@@ -145,7 +145,9 @@ impl Query<'_, '_, '_> {
         let mut largest = match self.bound {
             Bound::AtLeast(value) | Bound::AtMost(value) => value.clone(),
         };
-        for constraint in crate::exact_probabilistic::model_constraints::model_constraints(self.timed) {
+        for constraint in
+            crate::exact_probabilistic::model_constraints::model_constraints(self.timed)
+        {
             if *constraint.bound() > largest {
                 largest = constraint.bound().clone();
             }
@@ -308,7 +310,7 @@ impl Query<'_, '_, '_> {
                     work.charge(1)?;
                     let Some(delayed) = self
                         .timed
-                        .delay(&state, &delay)
+                        .delay(&state, delay)
                         .map_err(|_| Stop::Declined)?
                     else {
                         break;

@@ -12,17 +12,15 @@ use filament_checked::model::probabilistic::ReachTarget;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Identifier, Meter, Rational, Value};
-use fsl_eval::automaton::{
-    translate_body, Monitor, PropertyAutomaton, StateId,
-};
+use fsl_eval::automaton::{translate_body, Monitor, PropertyAutomaton, StateId};
 use fsl_foundation::Span;
 
 use crate::model_check::false_extension::false_extension_rejects;
 
-use crate::engine_kernel::formula_monitor::{read_letter, PlanFault};
 use super::{
     Accumulator, FormulaState, MonitorState, MonitorVerdict, PredicateRole, UndefinedRead,
 };
+use crate::engine_kernel::formula_monitor::{read_letter, PlanFault};
 
 /// The state predicates a claim reads at each model state, in the order
 /// their truths are kept.
@@ -77,7 +75,7 @@ impl<'c> Plan<'c> {
                 let evaluator_formula = formula.formula();
                 let evaluator_profile = profile;
                 let automaton = translate_body(
-                    &evaluator_formula,
+                    evaluator_formula,
                     evaluator_profile,
                     max_automaton_states,
                     meter,
@@ -207,7 +205,7 @@ impl<'c> Plan<'c> {
                     window: fraction.window(),
                     weight: reward_weight(fraction.weight(), span)?,
                 }),
-                vec![role(PredicateRole::Target, &fraction.predicate())],
+                vec![role(PredicateRole::Target, fraction.predicate())],
             ),
         })
     }

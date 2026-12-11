@@ -2686,7 +2686,6 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 limits: form.limits.limits,
                 max_depth: form.max_depth,
                 max_candidates: form.max_candidates,
-                ..ClauseExplorationLimits::default()
             },
         )
         .map_err(|refusal| match refusal {
@@ -4559,7 +4558,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     Some(recording_identity) => {
                         let subject = match item.form.as_ref() {
                             Some(ItemForm::Temporal(form)) => match crate::protocol_analysis::conformance::recording_subject(
-                                &self.input.input(), &self.binding, &self.limits, form,
+                                &self.input.input(), self.binding, &self.limits, form,
                             ) {
                                 Ok(subject) => subject,
                                 Err(refusal) => return crate::protocol_analysis::conformance::recording_subject_refusal(
