@@ -100,42 +100,6 @@ held_by = []
 note = "certificate -> engine; re-export, leaves with the facade at extraction"
 
 [[item]]
-item = "refinement::step_view::ProtocolStep"
-class = "move-down"
-held_by = []
-note = "certificate -> engine; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "refinement::step_view::ProtocolStepView"
-class = "move-down"
-held_by = []
-note = "certificate -> engine; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "refinement::step_view::ProtocolSteps"
-class = "move-down"
-held_by = []
-note = "certificate -> engine; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "refinement::step_view::StateIndex"
-class = "move-down"
-held_by = []
-note = "certificate -> engine; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "refinement::step_view::StepViewRefusal"
-class = "move-down"
-held_by = []
-note = "certificate -> engine; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "refinement::step_view::UnsteppedConstruct"
-class = "move-down"
-held_by = []
-note = "certificate -> engine; re-export, leaves with the facade at extraction"
-
-[[item]]
 item = "refinement::step_view::step_view_over"
 class = "move-down"
 held_by = []

@@ -15,140 +15,15 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use filament_contract_model::CheckedNodeId;
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::{ModelFinding, ModelSystem, TerminalClass};
-use fsl_eval::simulation::protocol::{
-    ProtocolFairnessError, ProtocolRefusal, ProtocolTransition, StepKind, Unsupported,
+use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTransition, StepKind};
+
+use super::protocol_system::AbstractProtocolSystem;
+use super::vocabulary::{
+    ProtocolStep, ProtocolStepView, ProtocolSteps, StateIndex, StepViewRefusal, UnsteppedConstruct,
 };
-use fsl_eval::simulation::{EncodingRefusal, ExpansionStop};
-use fsl_package::protocol_view::ViewRefusal;
-use fsl_semantics::model::observation::AdmissionFailure;
-
-use super::protocol_system::{AbstractProtocolSystem, ProtocolAssumptionFairness};
 use crate::protocol_analysis::arena::ArenaNames;
-
-/// A state of a [`ProtocolSteps`] view, by its index in discovery order.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct StateIndex(pub usize);
-
-/// One labelled step of a protocol view.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProtocolStep {
-    /// The state it leaves.
-    pub from: StateIndex,
-    /// The state it reaches.
-    pub to: StateIndex,
-    /// Its kind.
-    pub kind: StepKind,
-    /// The checked node of the control it steps, or of the clause's
-    /// `finish` member for a `finish` step; `None` for a step of no
-    /// control (a memory step, a `spawn`, a `retire`, an `activate`, a
-    /// compensation step).
-    pub node: Option<CheckedNodeId>,
-    /// For a `send` or a `receive`, the checked node of its channel.
-    pub channel: Option<CheckedNodeId>,
-    /// Its binder record in FR-181's typed canonical bytes; `None` for a
-    /// step with no record binder.
-    pub record: Option<Vec<u8>>,
-    /// The exact `fsl-eval` transition, for replay.
-    pub transition: ProtocolTransition,
-}
-
-/// The reachable state graph of a protocol `fsl-eval` steps exactly.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProtocolSteps {
-    /// The number of states; every [`StateIndex`] is below it.
-    pub states: usize,
-    /// The initial states, ascending.
-    pub initial: Vec<StateIndex>,
-    /// The states with no step that a terminal declaration intends,
-    /// ascending. A state with no step outside this list is a deadlock.
-    pub final_states: Vec<StateIndex>,
-    /// Every step, by source state, then in `fsl-eval`'s canonical
-    /// successor order.
-    pub steps: Vec<ProtocolStep>,
-    /// The assumptions the protocol's behaviour rests on: its derived
-    /// scheduler and memory fairness and the operation fairness of each
-    /// directly required temporal clause (FR-148).
-    pub assumptions: Vec<ProtocolAssumptionFairness>,
-}
-
-/// A construct the view does not step exactly.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum UnsteppedConstruct {
-    /// The protocol clause is activated `on each` trigger: `fsl-eval` steps
-    /// its instances only up to the live-instance bound.
-    ActivationOnEach(CheckedNodeId),
-    /// The role has a replicated population, which `fsl-eval` steps only
-    /// over the request's finite universe.
-    ReplicatedRole(CheckedNodeId),
-    /// A construct `fsl-eval` refuses to step.
-    Construct(Unsupported),
-    /// Another `unsupported_construct` refusal of the protocol system: a
-    /// weak-access shape, a recovery view or a node footprint.
-    Refused(ProtocolRefusal),
-}
-
-/// A linked protocol's step view.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ProtocolStepView {
-    /// Every reachable state and step.
-    Steps(ProtocolSteps),
-    /// The constructs that keep the view from being exact, in the order
-    /// activation, roles in view order, then the `fsl-eval` refusal. No
-    /// step is returned.
-    Unsupported(Vec<UnsteppedConstruct>),
-}
-
-/// Why no view was built.
-#[derive(Debug, thiserror::Error)]
-pub enum StepViewRefusal {
-    /// A protocol read refused.
-    #[error(transparent)]
-    View(#[from] ViewRefusal),
-    /// The subject's model system did not admit.
-    #[error("the protocol subject's model did not admit")]
-    Admission(Box<AdmissionFailure>),
-    /// The protocol system refused the subject for a reason other than an
-    /// unsupported construct.
-    #[error(transparent)]
-    Protocol(ProtocolRefusal),
-    /// An expansion stopped: a budget ran out or an evaluation broke.
-    #[error("the protocol expansion stopped: {}/{}", .0.cause.code(), .0.cause.cause())]
-    Stopped(ExpansionStop),
-    /// A reached state's findings or terminal class are undetermined.
-    #[error("state {0:?} is undetermined")]
-    Undetermined(StateIndex),
-    /// The memory bound or the live-instance bound left a state unexpanded.
-    #[error("a method bound cut state {0:?}")]
-    Cut(StateIndex),
-    /// The protocol reaches more than the caller's state limit.
-    #[error("the protocol reaches more than {max_states} states")]
-    StateLimit {
-        /// The limit.
-        max_states: usize,
-    },
-    /// A step names a control or channel the linked package does not hold
-    /// under exactly one name.
-    #[error("the step at `{0}` names no node of the linked package")]
-    UnnamedNode(String),
-    /// A state has no canonical key.
-    #[error("a state has no canonical key: {0:?}")]
-    Encoding(EncodingRefusal),
-    /// The protocol's assumptions did not resolve.
-    #[error(transparent)]
-    Fairness(#[from] ProtocolFairnessError),
-    /// A state is not a state of the admitted system.
-    #[error("a protocol state belongs to no admitted system")]
-    Fault,
-}
-
-impl From<ExpansionStop> for StepViewRefusal {
-    fn from(stop: ExpansionStop) -> Self {
-        Self::Stopped(stop)
-    }
-}
 
 /// FR-578: the step view over the protocol subject `subject`, whose clause's
 /// steps resolve to the linked package's nodes through `names`

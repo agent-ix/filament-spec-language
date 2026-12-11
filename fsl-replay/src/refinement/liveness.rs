@@ -13,62 +13,16 @@ use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::fairness::{Constraint, EdgeLabel, FairnessError, Identity, Vertex};
+use fsl_eval::fairness::{Constraint, EdgeLabel, Identity, Vertex};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use ix_trace_rs::implements;
 
 use crate::certificate::scc::{has_fair_cycle, ProductGraph};
 use crate::refinement::failure::Taken;
-
-/// One hidden abstract candidate at one position of a concrete lasso.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CandidateFairState {
-    /// Stable ordinal of this candidate in the position's canonical block order.
-    pub ordinal: usize,
-    /// The canonical key of this candidate state.
-    pub key: Vec<u8>,
-    /// Abstract transitions enabled by this candidate alone.
-    pub enabled: Vec<Identity>,
-}
-
-/// One candidate-preserving edge of a concrete lasso.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CandidateFairStep {
-    /// Candidate ordinal at the source position.
-    pub pre_candidate: usize,
-    /// Candidate key at the source position.
-    pub pre_state: Vec<u8>,
-    /// Abstract transition taken, or `None` for candidate stutter.
-    pub transition: Option<Identity>,
-    /// Candidate ordinal at the next lasso position.
-    pub post_candidate: usize,
-    /// Candidate key at the next lasso position.
-    pub post_state: Vec<u8>,
-    /// The steps after `transition` when the edge runs through intermediate
-    /// configurations (a protocol trace's internal closure), in order; empty
-    /// for a single step.
-    pub interior: Vec<CandidateFairHop>,
-}
-
-/// One further step of a candidate edge that passes through intermediate
-/// configurations.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CandidateFairHop {
-    /// Abstract transitions enabled at the configuration this hop leaves.
-    pub enabled: Vec<Identity>,
-    /// The abstract transition the hop takes, or `None` for a step of no class.
-    pub transition: Option<Identity>,
-}
-
-/// Why a hidden-candidate lasso could not be checked.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CandidateLivenessError {
-    /// Candidate rows do not form a closed graph over the supplied positions.
-    InvalidGraph,
-    /// The fairness graph checker was cancelled or refused its input.
-    Fairness(FairnessError),
-}
+use crate::refinement::vocabulary::{
+    CandidateFairState, CandidateFairStep, CandidateLivenessError,
+};
 
 /// Resolve a candidate row's destination ordinal from its occurrence among
 /// ordered relation rows with the same post-state. Duplicate keys retain
@@ -416,8 +370,8 @@ mod candidate_tests {
     use super::{
         candidate_edge_target_ordinal, candidate_lasso_has_fair_run,
         candidate_lasso_has_fair_run_with_recurring_edge, candidate_stutter_target_ordinal,
-        CandidateFairHop, CandidateFairState, CandidateFairStep,
     };
+    use crate::refinement::vocabulary::{CandidateFairHop, CandidateFairState, CandidateFairStep};
     use filament_exact::Cancel;
     use fsl_eval::fairness::{Constraint, Identity};
     use ix_trace_rs::trace;

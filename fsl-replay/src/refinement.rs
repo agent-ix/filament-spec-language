@@ -21,6 +21,7 @@ mod replay_subject;
 mod step;
 mod step_view;
 pub(crate) mod subject;
+pub(crate) mod vocabulary;
 
 pub(crate) use clock_enabled::ClockReadError;
 pub use clock_enabled::{loop_segments, Segment};
@@ -43,17 +44,15 @@ pub use history::{initial_history, step_history, HistoryValues};
 pub use liveness::{
     abstract_classes, candidate_edge_target_ordinal, candidate_lasso_has_fair_run,
     candidate_lasso_has_fair_run_with_recurring_edge, candidate_stutter_target_ordinal,
-    AbstractClass, CandidateFairHop, CandidateFairState, CandidateFairStep, CandidateLivenessError,
+    AbstractClass,
 };
 pub use map::{
     map_state, EvalFailure, HiddenSlot, MappedState, MappingFailure, MappingUndetermined,
 };
 pub use outcome::{LivenessHalf, RefinementOutcome, SafetyOutcome, SafetyUndecided};
 pub use package::{OpenArgumentRows, PackageRefinement, PackageRefinementRefusal};
+pub use protocol_system::AbstractProtocolSystem;
 pub(crate) use protocol_system::ReplayStop;
-pub use protocol_system::{
-    AbstractProtocolSystem, ProtocolAssumptionFairness, ProtocolCandidate, RequiredTemporalFairness,
-};
 pub(crate) use step::closure_path_node_bytes;
 pub use step::{
     abstract_step_arguments, check_initial, check_protocol_initial,
@@ -81,14 +80,16 @@ pub use replay_subject::RefinementReplayRequest;
 pub(crate) use replay_subject::{
     with_systems as with_replay_systems, with_systems_accounted as with_replay_systems_accounted,
 };
-pub use step_view::{
-    step_view_over, ProtocolStep, ProtocolStepView, ProtocolSteps, StateIndex, StepViewRefusal,
-    UnsteppedConstruct,
-};
+pub use step_view::step_view_over;
 pub use subject::{
     open_protocol_systems, open_protocol_systems_with_initial_limit, open_systems,
-    open_systems_with_initial_limit, with_protocol_systems_with_initial_limit, AbstractInitial,
-    AbstractProtocolBinding, ProtocolSystemsRefusal, RefinementSystems, SubjectRefusal,
+    open_systems_with_initial_limit, with_protocol_systems_with_initial_limit, RefinementSystems,
+};
+pub use vocabulary::{
+    AbstractInitial, AbstractProtocolBinding, CandidateFairHop, CandidateFairState,
+    CandidateFairStep, CandidateLivenessError, ProtocolAssumptionFairness, ProtocolCandidate,
+    ProtocolStep, ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal,
+    RequiredTemporalFairness, StateIndex, StepViewRefusal, SubjectRefusal, UnsteppedConstruct,
 };
 
 pub(crate) use step::stop_verdict;

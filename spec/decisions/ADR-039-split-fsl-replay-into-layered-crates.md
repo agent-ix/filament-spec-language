@@ -102,6 +102,12 @@ while its `InstanceRecord` implementation remains in the engine. The
 `model_check::graph_settle` and `model_check::state_graph` paths remain as
 compatibility re-exports. FR-1051's class-by-file assignment is unchanged.
 
+The protocol, subject and candidate data of a refinement (the step view's
+values, the subject openers' inputs, systems record and refusals, and the
+candidate lasso rows) are base-owned in `refinement::vocabulary`. The step
+view, the openers and the lasso check stay at their ranks. The file stays
+under `refinement/**` and stays FR-1051 checker-class code.
+
 The outcome vocabulary that lower crates use (locus, diagnostic, item label,
 counterexample wire) belongs to the base crate. The rest of `outcome` is the
 rank-5 document crate, except `outcome::engine` and `outcome::accounting`,
