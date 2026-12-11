@@ -217,8 +217,10 @@ pub(super) fn prepare(
             else {
                 return Err(ProbabilityDocumentError::Malformed.into());
             };
-            let operation =
-                filament_exact::RationalArithmetic::Divide(numerator, &probability.value);
+            let operation = filament_exact::RationalArithmetic::Divide(
+                &numerator,
+                &probability.value,
+            );
             let bits = filament_exact::rational_arithmetic_bits(operation)
                 .to_u64()
                 .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;

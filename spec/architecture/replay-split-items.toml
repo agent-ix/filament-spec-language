@@ -64,12 +64,6 @@ held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "certificate::task_product::TaskTransitionTemplate"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
 item = "certificate::task_product::wire::TaskProductShapeRefusal"
 class = "move-down"
 held_by = []

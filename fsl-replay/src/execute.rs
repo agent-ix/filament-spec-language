@@ -265,7 +265,7 @@ fn producer_native_join_refusal(
 /// #     },
 /// # );
 /// let replayed = replay(ReplayJob::new(
-///     wire,
+///     ReplayRequest::decode(wire, ReplayLimits::default()),
 ///     &fsl_semantics::model::intake::ModelPackageInput::new(),
 ///     ReplayLimits::default(),
 ///     &mut output_admission,
@@ -356,7 +356,7 @@ fn producer_native_join_refusal(
 /// #     },
 /// # );
 /// let replayed = replay(ReplayJob::new(
-///     wire,
+///     ReplayRequest::decode(wire, ReplayLimits::default()),
 ///     &fsl_semantics::model::intake::ModelPackageInput::new(),
 ///     ReplayLimits::default(),
 ///     &mut output_admission,
@@ -596,7 +596,7 @@ fn replay_observed_temporal(
 /// Which input a [`replay`] evaluates from.
 #[derive(Clone, Copy, Debug)]
 pub enum ReplayRoute<'a> {
-    /// Decode the request and recompile its source (FR-098).
+    /// Recompile the admitted request's source (FR-098).
     Source {
         /// Explicit clock configurations for checked temporal clauses.
         temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
@@ -620,8 +620,11 @@ pub struct ParseCounts {
 
 /// What one [`replay`] reads and spends.
 pub struct ReplayJob<'a> {
-    /// The typed request.
-    pub wire: ReplayRequestWire,
+    /// The edge's route-specific request admission result.
+    ///
+    /// Replay checks cancellation before surfacing an admission refusal, as it
+    /// did when admission ran inside the executor.
+    pub request: Result<ReplayRequest, ReplayRequestRefusal>,
     /// The admitted domain packages.
     pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     /// Which input the replay evaluates from.
@@ -648,13 +651,13 @@ pub struct ReplayJob<'a> {
 impl<'a> ReplayJob<'a> {
     /// A source-route replay with no clock selections and no cancel handle.
     pub fn new(
-        wire: ReplayRequestWire,
+        request: Result<ReplayRequest, ReplayRequestRefusal>,
         packages: &'a fsl_semantics::model::intake::ModelPackageInput,
         limits: ReplayLimits,
         output_owner: &'a mut fsl_foundation::budget::OutputAdmission,
     ) -> Self {
         Self {
-            wire,
+            request,
             packages,
             route: ReplayRoute::Source {
                 temporal_selections: &[],
@@ -675,7 +678,7 @@ impl<'a> ReplayJob<'a> {
     }
 }
 
-/// FR-098: decode and replay a typed request on the job's route. An observed
+/// FR-098: replay an admitted request on the job's route. An observed
 /// temporal counterexample source dispatches to FR-331 after the common
 /// request and package checks.
 ///
@@ -688,7 +691,7 @@ impl<'a> ReplayJob<'a> {
 /// `FunctionCall` charge point.
 pub fn replay(job: ReplayJob<'_>) -> Result<ReplayResult, ReplayRefusal> {
     let ReplayJob {
-        wire,
+        request,
         packages,
         route,
         limits,
@@ -712,7 +715,7 @@ pub fn replay(job: ReplayJob<'_>) -> Result<ReplayResult, ReplayRefusal> {
             #[cfg(feature = "bench-counters")]
             if let Some(counts) = parse_counts {
                 return replay_with_cancel_temporal_selections_and_counter(
-                    wire,
+                    request,
                     packages,
                     temporal_selections,
                     limits,
@@ -722,7 +725,7 @@ pub fn replay(job: ReplayJob<'_>) -> Result<ReplayResult, ReplayRefusal> {
                 );
             }
             replay_with_cancel_temporal_selections_and_counter(
-                wire,
+                request,
                 packages,
                 temporal_selections,
                 limits,
@@ -732,7 +735,7 @@ pub fn replay(job: ReplayJob<'_>) -> Result<ReplayResult, ReplayRefusal> {
             )
         }
         ReplayRoute::CheckedPackage(supply) => {
-            replay_from_checked_package(wire, packages, supply, limits, cancel, output_owner)
+            replay_from_checked_package(request, packages, supply, limits, cancel, output_owner)
         }
     }
 }
@@ -765,7 +768,7 @@ impl ParseCallCounter for CallerParseCounts<'_> {
     "FSpec-FR-336-AC-21"
 )]
 fn replay_from_checked_package(
-    wire: ReplayRequestWire,
+    request: Result<ReplayRequest, ReplayRequestRefusal>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     supply: crate::HandoffSupply<'_>,
     replay_limits: ReplayLimits,
@@ -775,7 +778,7 @@ fn replay_from_checked_package(
     if let Some(cause) = cancel.cause() {
         return Err(ReplayRefusal::Cancelled(cause));
     }
-    let request = ReplayRequest::decode_package_route(wire, replay_limits)?;
+    let request = request.map_err(ReplayRefusal::Request)?;
     let caller = request_limits(
         request.stage_limits(),
         request.accounting_limits(),
@@ -1113,7 +1116,7 @@ fn strict_projection_refusal(
 #[implements("FR-071-AC-33")]
 #[implements("FR-276-AC-1")]
 fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
-    wire: ReplayRequestWire,
+    request: Result<ReplayRequest, ReplayRequestRefusal>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
@@ -1124,7 +1127,7 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     if let Some(cause) = cancel.cause() {
         return Err(ReplayRefusal::Cancelled(cause));
     }
-    let request = ReplayRequest::decode(wire, replay_limits)?;
+    let request = request.map_err(ReplayRefusal::Request)?;
     if matches!(request.source(), ReplaySource::ProtocolAnalysis(_)) {
         return Err(ReplayRefusal::WrongProtocolAnalysisEntry);
     }
