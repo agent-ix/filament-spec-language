@@ -726,6 +726,7 @@ normal = [
     "fsl-engine-kernel",
     "fsl-eval",
     "fsl-foundation",
+    "fsl-package-base",
     "fsl-package",
     "fsl-replay",
     "fsl-route",

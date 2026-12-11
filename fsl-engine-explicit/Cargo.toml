@@ -18,6 +18,7 @@ filament-walk = { workspace = true }
 fsl-engine-kernel = { path = "../fsl-engine-kernel" }
 fsl-eval = { path = "../fsl-eval" }
 fsl-foundation = { path = "../fsl-foundation" }
+fsl-package-base = { path = "../fsl-package-base" }
 fsl-package = { path = "../fsl-package" }
 fsl-replay = { path = "../fsl-replay" }
 fsl-route = { path = "../fsl-route" }

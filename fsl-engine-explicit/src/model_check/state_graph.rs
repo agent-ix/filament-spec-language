@@ -53,7 +53,6 @@ use fsl_replay::{
     DEFAULT_WITNESS_SEED,
 };
 use fsl_route::reductions::Reductions;
-use fsl_semantics::check::PredicateRole;
 use fsl_semantics::model::footprint::SymbolicLocation;
 use fsl_semantics::model::observation::AdmissionFailure;
 
