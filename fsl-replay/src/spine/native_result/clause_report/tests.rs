@@ -210,20 +210,13 @@ mod family_incomplete_call_wire_tests {
 }
 
 mod execution_refusal_tests {
+    use crate::spine::call_location_fixture::location;
     use crate::spine::RunRefusal;
     use filament_eval::{
         ExecutionBackendChoice, PrepareLimitReached, PrepareSetting, UnsupportedCause,
         UnsupportedEntry, UntranslatableConstruct,
     };
-    use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
     use ix_trace_rs::trace;
-
-    fn location() -> ExpressionLocation {
-        ExpressionLocation::root(ExpressionOwner::Body {
-            function: "id".to_owned(),
-            index: 2,
-        })
-    }
 
     /// FR-294, FR-279: the native result's refusal record carries the
     /// untranslatable construct's `backend`, `construct`, `construct_name` and

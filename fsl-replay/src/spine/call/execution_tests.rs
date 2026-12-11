@@ -4,6 +4,7 @@
 use super::*;
 use crate::limits::spine_limits::{default_accounting, DEFAULT_WORK_UNITS};
 use crate::outcome::OutcomeDocument;
+use crate::spine::call_location_fixture::location;
 use crate::spine::run;
 use crate::spine::DependencyInput;
 use filament_eval::{
@@ -15,7 +16,6 @@ use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFai
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::{Category, InternalFault};
 use filament_semantic_value::incomplete::IncompleteCoded;
-use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::execution::{
     CallLimits, EntrySelection, ExecuteLimits, ExecuteRequest, ExecuteSelection, ExecutionBackend,
@@ -195,13 +195,6 @@ fn direct(
         &ObjectEnvironment::default(),
         &mut meter,
     )
-}
-
-fn location() -> ExpressionLocation {
-    ExpressionLocation::root(ExpressionOwner::Body {
-        function: "id".to_owned(),
-        index: 2,
-    })
 }
 
 /// A test backend standing in for `aot` or `jit`. It runs the interpreter
