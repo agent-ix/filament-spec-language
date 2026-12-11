@@ -16,52 +16,28 @@ use ix_trace_rs::implements;
 pub struct V2ReadLimits {
     /// Offered bytes, checked here and handed to IR as its `bytes`
     /// (`i2.input_bytes`). Defaults to 16 MiB.
-    #[cfg(feature = "test-support")]
     pub artifact_bytes: usize,
-    #[cfg(not(feature = "test-support"))]
-    pub(crate) artifact_bytes: usize,
     /// IR's semantic-graph node ceiling (`i2.nodes`).
-    #[cfg(feature = "test-support")]
     pub nodes: u64,
-    #[cfg(not(feature = "test-support"))]
-    pub(crate) nodes: u64,
     /// IR's graph dependency-edge ceiling (`i2.edges`).
-    #[cfg(feature = "test-support")]
     pub edges: u64,
-    #[cfg(not(feature = "test-support"))]
-    pub(crate) edges: u64,
     /// IR's combined semantic-occurrence and source-map-entry ceiling
     /// (`i2.occurrences`).
-    #[cfg(feature = "test-support")]
     pub occurrences: u64,
-    #[cfg(not(feature = "test-support"))]
-    pub(crate) occurrences: u64,
     /// IR's diagnostic-entry ceiling (`i2.diagnostics`).
-    #[cfg(feature = "test-support")]
     pub diagnostics: u64,
-    #[cfg(not(feature = "test-support"))]
-    pub(crate) diagnostics: u64,
     /// IR's semantic-term validation-visit ceiling (`i2.work_units`). The
     /// native identity joins of one pass share this as their work ceiling.
-    #[cfg(feature = "test-support")]
     pub work: u64,
-    #[cfg(not(feature = "test-support"))]
-    pub(crate) work: u64,
     /// The logical-storage ceiling the native identity joins of one pass
     /// share (FR-358): owned containers, rows, keys, handles and copied
     /// bytes, not allocator bytes and not [`Self::artifact_bytes`]. It is
     /// required and raised by `i2.native_join_storage`.
-    #[cfg(feature = "test-support")]
     pub storage: u64,
-    #[cfg(not(feature = "test-support"))]
-    pub(crate) storage: u64,
     /// Heap bytes requested by strict V2 reads (`i2.read_storage_bytes`).
     /// Defaults to the published 16 MiB when an outer caller uses
     /// [`Self::bounded`].
-    #[cfg(feature = "test-support")]
     pub read_storage_bytes: u64,
-    #[cfg(not(feature = "test-support"))]
-    pub(crate) read_storage_bytes: u64,
 }
 
 /// FR-255: the one mapping from each field to its setting.
@@ -106,16 +82,10 @@ impl SettingLimits for V2ReadLimits {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NativeJoinLimits {
     /// Native inspection and validation steps.
-    #[cfg(feature = "test-support")]
     pub work: u64,
-    #[cfg(not(feature = "test-support"))]
-    pub(crate) work: u64,
     /// Logical ownership units: containers, rows, keys, handles and copied
     /// bytes.
-    #[cfg(feature = "test-support")]
     pub storage: u64,
-    #[cfg(not(feature = "test-support"))]
-    pub(crate) storage: u64,
 }
 
 impl NativeJoinLimits {
