@@ -128,6 +128,9 @@ paths = [
     "value_check::domain_walk", "not_digitisable::vocabulary",
     # A task-product key is plain data; its checker stays at certificate rank.
     "certificate::task_product::key",
+    # The probability document's ceilings, timed route and form, and workload
+    # refusal causes; the codec and checker stay at the certificate rank.
+    "probability_certificate::document::vocabulary",
 ]
 
 [[crates]]
