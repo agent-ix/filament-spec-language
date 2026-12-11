@@ -250,6 +250,18 @@ functions in the higher crate.
 | `ZoneCertificate`, `CertEdge`, `CertNode` | `model_check::state_graph`, `reference_codec::output` | Inverted (criterion 2): `GraphEvidenceEnvelope` holds the certificate behind the base trait `RetainedZoneCertificate`, which `certificate::zone_certificate::retention` implements, and takes the retained size from it, so `CertNode` and `CertEdge` are no longer named below the checker. `with_zone_certificate`, `zone_certificate` and `ReferenceScope::retain_zone_certificate` are written in that module. Producer code calls two of them as method calls, which the trusted-base scan does not see, so they are recorded as codec functions: `GraphEvidenceEnvelope::with_zone_certificate` as C-2, it stores the certificate its caller built and derives no member value; `ReferenceScope::retain_zone_certificate` as C-1, it writes the typed certificate to its wire value through `ZoneCertificate::to_wire_with_references` and keeps that value. The writer places the stored members (the stored LU bounds once for each distinct node state and clock, the clock names as the supplied source spells them, `automaton` as 0, the only admitted value), refuses the forms it cannot write, and judges no claim. At extraction the three methods become extension traits that the facade re-exports, and the base trait and the envelope's two slot methods become `pub`. `request` asks whether the slot is filled and `model_check::graph_replay` asks whether it gives back a zone certificate; with one implementor the answers are equal. Rust cannot seal a trait that another crate implements, so the extraction change makes `graph_replay` refuse an envelope whose slot is filled with anything else, and the two reads then differ only on a refused request |
 | `ProbabilityProductKey` | `product_action`, `proof_result` | Moved to `product_action` (base) with `from_canonical_bytes` and `as_bytes`; the trusted-base codec record names that path. The other methods call checker codecs, so they stay written in `probability_certificate` and become an extension trait in the certificate crate that the facade re-exports |
 
+**Clause run report readers below clause rank.** `native_result` and
+`refinement` are spine modules whose public entries take a `ClauseRunReport`.
+Each declares a trait (`NativeClauseRun`, `ClauseItemSource`,
+`ClassifiableClauseRun`) and its `clause_report` child, which
+`replay-split.toml` gives to the clause rank, implements it for the report.
+The traits are in private modules, so no other crate can name or implement
+them. `fsl_replay::ClauseRunReport` is the report's public path. At extraction
+the traits are widened to the clause crate (criterion 3) and the two child
+files move into it, which needs the wire types they build to be widened too.
+`ClauseDisposition`'s own projections (`Disposition::of`) are still written in
+`native_result`.
+
 ### Known tool limits
 
 - A widened method or field counts as called when any method call or field

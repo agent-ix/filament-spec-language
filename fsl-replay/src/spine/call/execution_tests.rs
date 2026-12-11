@@ -1534,7 +1534,7 @@ fn run_with_backends_projects_fields_and_propagates_same_meter_exhaustion() {
 #[trace("TC-778", "FR-294-AC-7")]
 #[test]
 fn the_native_result_renders_the_unsupported_and_prepare_limit_refusals() {
-    let report = |refusal: RunRefusal| crate::spine::ClauseRunReport {
+    let report = |refusal: RunRefusal| crate::spine::clause::ClauseRunReport {
         binding: None,
         usage: Default::default(),
         basis: crate::proof_result::SettlementBasis::Unavailable,
