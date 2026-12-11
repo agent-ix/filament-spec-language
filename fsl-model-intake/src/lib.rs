@@ -1069,7 +1069,11 @@ mod conversion_tests {
         assert_eq!(value_from_json(&parsed(text)).unwrap(), expected);
     }
 
-    #[trace("FR-056-AC-19")]
+    // Pointers that name an identified member (`/types/0/operations/0`,
+    // `.../params/0`, `/types/0/relationships`) resolve to the enclosing type
+    // today, and no test asserts "member resolves to member" any more. This
+    // test pins only the pointer-to-member-path spelling.
+    #[trace("FR-056-AC-19", "FR-260-AC-6")]
     #[test]
     fn a_semantic_ir_pointer_maps_to_its_member_path() {
         for (pointer, spelling) in [
@@ -1081,6 +1085,21 @@ mod conversion_tests {
             ("/ir/package/identity", "$.package.identity"),
             ("/ir/unmapped", "$.unmapped"),
             ("/ir", "$"),
+            ("", "$"),
+            (
+                "/ir/types/3/identityFields",
+                "TypeDefinition.identityFields",
+            ),
+            ("/ir/constructs/2/kind/name", "constructs[].kind.name"),
+            ("/ir/types/3/operations/1/pre/0", "Operation.pre[0]"),
+            (
+                "/ir/types/3/operations/1/post/2/text",
+                "Operation.post[2].text",
+            ),
+            (
+                "/ir/types/3/operations/1/params/0",
+                "TypeDefinition.operations[1].params[0]",
+            ),
         ] {
             assert_eq!(
                 super::fcd_member_path(pointer),
