@@ -51,6 +51,14 @@ struct CaptureStepInput<'a, State> {
     initial: bool,
 }
 
+struct CaptureLaneInput<'a, State> {
+    state: &'a State,
+    position: Option<&'a StepPosition>,
+    counting: CaptureCounting,
+    activation: CaptureActivation,
+    scope: CaptureScope,
+}
+
 struct Pending<S: SubjectSystem> {
     state: S::State,
     at: ProductStateRef,
@@ -321,14 +329,16 @@ impl<S: ClauseConstraints> Check<'_, S> {
                     monitor,
                     binding,
                     lane,
-                    state,
-                    position,
-                    counting,
-                    CaptureActivation::NotActivated,
-                    if scoped {
-                        CaptureScope::Scoped
-                    } else {
-                        CaptureScope::Unscoped
+                    CaptureLaneInput {
+                        state,
+                        position,
+                        counting,
+                        activation: CaptureActivation::NotActivated,
+                        scope: if scoped {
+                            CaptureScope::Scoped
+                        } else {
+                            CaptureScope::Unscoped
+                        },
                     },
                 )?);
             }
@@ -393,14 +403,16 @@ impl<S: ClauseConstraints> Check<'_, S> {
                 monitor,
                 binding,
                 &lane,
-                state,
-                position,
-                counting,
-                CaptureActivation::Activated,
-                if scoped {
-                    CaptureScope::Scoped
-                } else {
-                    CaptureScope::Unscoped
+                CaptureLaneInput {
+                    state,
+                    position,
+                    counting,
+                    activation: CaptureActivation::Activated,
+                    scope: if scoped {
+                        CaptureScope::Scoped
+                    } else {
+                        CaptureScope::Unscoped
+                    },
                 },
             )?);
         }
@@ -415,12 +427,15 @@ impl<S: ClauseConstraints> Check<'_, S> {
         monitor: &mut Monitor<PropertyAutomaton>,
         binding: &fsl_eval::model_subject::ModelInstance,
         lane: &Lane,
-        state: &S::State,
-        position: Option<&StepPosition>,
-        counting: CaptureCounting,
-        activation: CaptureActivation,
-        scope: CaptureScope,
+        input: CaptureLaneInput<'_, S::State>,
     ) -> Step<Lane> {
+        let CaptureLaneInput {
+            state,
+            position,
+            counting,
+            activation,
+            scope,
+        } = input;
         let ModelCheckItem::Clause { letters, .. } = self.item else {
             return Err(fault("a-capture-monitor-has-a-clause").into());
         };
