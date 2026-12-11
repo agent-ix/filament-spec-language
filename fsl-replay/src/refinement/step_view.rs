@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, VecDeque};
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::{ModelFinding, ModelSystem, TerminalClass};
 use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTransition, StepKind};
+use ix_trace_rs::implements;
 
 use super::protocol_system::AbstractProtocolSystem;
 use super::vocabulary::{
@@ -149,6 +150,7 @@ fn undetermined(finding: &ModelFinding) -> bool {
     }
 }
 
+#[implements("FR-578-AC-1", "FR-578-AC-7")]
 fn step(
     system: &AbstractProtocolSystem<'_>,
     names: &ArenaNames,

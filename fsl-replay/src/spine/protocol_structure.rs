@@ -652,7 +652,7 @@ pub fn replay_protocol_analysis(
 /// # Errors
 ///
 /// [`ViewRefusal`] when a protocol read refuses.
-#[implements("FR-571-AC-4")]
+#[implements("FR-571-AC-4", "FR-578-AC-7")]
 pub fn arena_names(
     package: &CheckedPackageV2,
     protocol: &CheckedNodeId,
