@@ -9,10 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::Value;
 
-use super::wire::{
-    present, CallLocation, Category, DeclarationKeyWire, Disposition, DocumentRefWire, Outcome,
-    Stage,
-};
+use super::wire::{present, CallLocation, Category, Disposition, DocumentRefWire, Outcome, Stage};
 use super::{NativeRunReadError, NativeRunResultError};
 use crate::limits::AccountingLimits;
 use crate::model_check::counterexample::{
@@ -21,16 +18,17 @@ use crate::model_check::counterexample::{
 use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
 use crate::result::CauseCodecError;
+use crate::shared_wire::{nullable, FairnessRead};
 use crate::spine::{
     ProgressLimitReached, ProgressRefusal, TemporalIndeterminateReason, TemporalPositionRefusal,
     TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict, TemporalWindowRefusal,
 };
+use fsl_eval::temporal::ObservedLocus;
+use fsl_eval::temporal::TemporalOutcome;
 use fsl_foundation::progress::{
     ContradictedDimension, ObservedPosition, ProgressClosure, ProgressCompleteness,
     ProgressContradiction,
 };
-use fsl_eval::temporal::ObservedLocus;
-use fsl_eval::temporal::TemporalOutcome;
 use ix_trace_rs::implements;
 
 mod model_read;
@@ -1386,116 +1384,6 @@ impl TemporalRecord {
     }
 }
 
-/// FSpec FR-364's fairness member as read.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "the closed read shape validates every field during deserialization"
-)]
-pub struct FairnessRead {
-    /// `weak` or `strong`.
-    pub kind: FairnessKindRead,
-    /// `whole` or `each`.
-    pub granularity: FairnessGranularityRead,
-    /// The resolved operation.
-    pub operation: FairnessOperationRead,
-}
-
-impl FairnessRead {
-    /// The typed constraint this record restores.
-    pub(crate) fn typed(&self) -> filament_semantic_value::fairness::FairnessConstraint {
-        use filament_semantic_value::fairness::{
-            FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
-        };
-        FairnessConstraint::new(
-            match self.kind {
-                FairnessKindRead::Weak => FairnessKind::Weak,
-                FairnessKindRead::Strong => FairnessKind::Strong,
-            },
-            FairnessOperation::new(
-                self.operation.declaring_type.typed(),
-                self.operation.name.clone(),
-            ),
-            match self.granularity {
-                FairnessGranularityRead::Whole => FairnessGranularity::Whole,
-                FairnessGranularityRead::Each => FairnessGranularity::Each,
-            },
-        )
-    }
-}
-
-impl EffectiveIdRead {
-    /// The typed identity, built from its root owner down without recursion.
-    fn typed(&self) -> filament_exact::EffectiveId {
-        let key = |original: &DeclarationKeyWire| {
-            filament_exact::OriginalDeclarationKey::new(
-                original.package.clone(),
-                original.node.clone(),
-            )
-        };
-        let mut members = Vec::new();
-        let mut root = self;
-        while let Some(owner) = root.owner_effective_type.as_deref() {
-            members.push(&root.original);
-            root = owner;
-        }
-        members.iter().rev().fold(
-            filament_exact::EffectiveId::new(None, key(&root.original)),
-            |owner, original| filament_exact::EffectiveId::new(Some(owner), key(original)),
-        )
-    }
-}
-
-/// A fairness kind as read.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum FairnessKindRead {
-    /// Weak fairness.
-    Weak,
-    /// Strong fairness.
-    Strong,
-}
-
-/// A fairness granularity as read.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum FairnessGranularityRead {
-    /// Whole-operation fairness.
-    Whole,
-    /// Per-invocation fairness.
-    Each,
-}
-
-/// A fairness operation as read.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "the closed read shape validates every field during deserialization"
-)]
-pub struct FairnessOperationRead {
-    /// The declaring type's FR-201 effective identity.
-    pub declaring_type: EffectiveIdRead,
-    /// The resolved operation name.
-    pub name: String,
-}
-
-/// FR-201's recursive effective identity as read.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "the closed read shape validates every field during deserialization"
-)]
-pub struct EffectiveIdRead {
-    /// The owner's effective type, `null` at the root.
-    #[serde(deserialize_with = "nullable")]
-    owner_effective_type: Option<Box<EffectiveIdRead>>,
-    /// The original declaration key.
-    original: DeclarationKeyWire,
-}
-
 /// FSpec FR-364's counterexample as read, with its trace arm checked before use.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1787,15 +1675,6 @@ impl StepRead {
 struct IntervalRead {
     lower: String,
     upper: String,
-}
-
-/// A member that must be present and may be `null`.
-fn nullable<'de, D, T>(decoder: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::<T>::deserialize(decoder)
 }
 
 /// A limit value is a canonical unsigned decimal string, not a JSON number.

@@ -13,6 +13,7 @@ pub(crate) mod bound;
 mod dbm;
 pub(crate) mod diagnostic;
 mod diagnostic_measure;
+mod fairness_read;
 pub mod graph_evidence;
 pub(crate) mod key_scope;
 mod located_reason;
@@ -39,6 +40,10 @@ pub use diagnostic::{
 };
 pub(crate) use diagnostic_measure::{
     measure_node as measure_diagnostic_node, Admission as DiagnosticNodeAdmission,
+};
+pub(crate) use fairness_read::{nullable, DeclarationKeyWire};
+pub use fairness_read::{
+    EffectiveIdRead, FairnessGranularityRead, FairnessKindRead, FairnessOperationRead, FairnessRead,
 };
 pub use located_reason::LocatedReason;
 pub use rational::RationalObject;

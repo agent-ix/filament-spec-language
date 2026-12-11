@@ -8,7 +8,7 @@ use ix_trace_rs::implements;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::EffectiveIdRead;
+use crate::shared_wire::EffectiveIdRead;
 use crate::shared_wire::{StateLocus, TransitionIdentity};
 
 /// The existing canonical typed reference bound to a model clause's `over`.

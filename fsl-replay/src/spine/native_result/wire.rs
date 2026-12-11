@@ -29,6 +29,7 @@ use super::NativeRunReadError;
 use crate::limits::AccountingLimits;
 use crate::proof_result::SettlementBasis;
 use crate::shared_wire::witness_record::RecordWire;
+use crate::shared_wire::DeclarationKeyWire;
 
 mod extraction;
 mod locus;
@@ -738,32 +739,6 @@ impl From<&DocumentRef> for DocumentRefWire {
         Self {
             authority: value.authority.clone(),
             identity: value.identity.clone(),
-        }
-    }
-}
-
-/// A declaration key, its package and node.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct DeclarationKeyWire {
-    pub package: String,
-    pub node: String,
-}
-
-impl DeclarationKeyWire {
-    pub(super) fn typed(&self) -> DeclarationKey {
-        DeclarationKey {
-            package: self.package.clone(),
-            node: self.node.clone(),
-        }
-    }
-}
-
-impl From<&DeclarationKey> for DeclarationKeyWire {
-    fn from(value: &DeclarationKey) -> Self {
-        Self {
-            package: value.package.clone(),
-            node: value.node.clone(),
         }
     }
 }
