@@ -288,7 +288,7 @@ pub use trace_input::{
     TraceBinding, TraceInput,
 };
 #[path = "spine/clause/mod.rs"]
-mod clause_impl;
+pub(crate) mod clause_impl;
 /// Clause-owned request decoding and selection readers.
 pub mod clause {
     pub use super::clause_impl::{
@@ -296,11 +296,13 @@ pub mod clause {
     };
 
     pub(crate) use super::clause_impl::{
-        frame_replay, run_clause_with_function_modes, run_correction, ClauseRunReport,
-        FiniteWindowAssessment, FiniteWindowReportView,
+        frame_replay, run_correction, ClauseRunReport, FiniteWindowReportView,
     };
+    pub(crate) use super::FiniteWindowAssessment;
     pub(crate) use super::{NativeConstructionFailure, ProgressRefusal};
 
+    #[cfg(test)]
+    pub(crate) use super::clause_impl::run_clause_with_function_modes;
     #[cfg(test)]
     pub(crate) use super::clause_impl::tests;
 }
@@ -329,6 +331,10 @@ pub use clause_impl::{
     SharedFiniteWindowReport, TemporalAuthentication, TemporalBounds, TemporalValuation,
     TraceRefusal, TraceSubjectClauseRequest, ValueInvariantsBatchFailure,
     ValueInvariantsBatchOutcome, ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT,
+};
+pub use clause_impl::{
+    derive_state_clause_witness, replay_frame, replay_state_clause, ClauseRunReport,
+    DerivationRefusal, FrameReplayResult, StateClauseReplayResult,
 };
 mod refinement;
 pub use refinement::{
@@ -389,7 +395,9 @@ pub use request::{
     SuppliedObservation, TemporalTraceParts, TimestampedParts,
 };
 // FR-116: FR-115's frame run, shared with the frame replay (`crate::execute`).
-pub(crate) use clause::{check_clause_admitted, check_frame, ClauseCheck, CompiledRun, FrameCheck};
+pub(crate) use clause_impl::{
+    check_clause_admitted, check_frame, ClauseCheck, CompiledRun, FrameCheck,
+};
 // FR-268: the separation check settles a stopped evaluation through
 // FR-100's outcome mapping.
 pub(crate) use crate::outcome::label::kernel_undefined_reason;

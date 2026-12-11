@@ -812,10 +812,10 @@ pub use fsl_foundation::SourceIdentity;
 pub use filament_exact::{Cancel, CancelCause};
 pub use fsl_semantics::library::LibraryName;
 pub use fsl_semantics::model::object_environment::ObjectEnvironment;
-pub use spine::ClauseRunReport;
 pub use spine::{
     Call, CallArgument, CallIncomplete, CallLocus, CallOutcome, CallRefusal, CallValue,
-    ClauseRunStage, CompileRefusal, NestedRefusal, RunRefusal, RunRequest, SpineLimits,
+    ClauseRunReport, ClauseRunStage, CompileRefusal, NestedRefusal, RunRefusal, RunRequest,
+    SpineLimits,
 };
 // FR-535: the bounded `native-run-result/2` consumer boundary, so CG reads and
 // writes the exact result bytes without naming `spine` (ADR-011 FB-05).
