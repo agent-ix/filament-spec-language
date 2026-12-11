@@ -61,7 +61,7 @@ const fn admission(item: &'static str, sites: usize) -> Allowance {
 }
 
 /// The package-admission items shipped `fsl-eval` reaches (FR-060 T12-H).
-const ALLOWED: [Allowance; 16] = [
+const ALLOWED: [Allowance; 14] = [
     admission("check::assemble::refusal::AssemblyRefusal", 1),
     admission("check::hyper_clause::package_hyper_clause", 2),
     admission(
@@ -75,11 +75,6 @@ const ALLOWED: [Allowance; 16] = [
     admission(
         "check::probabilistic::model::package::package_probabilistic_model",
         1,
-    ),
-    admission("check::source_facts::hyper::HyperClauseFacts", 1),
-    admission(
-        "check::source_facts::probabilistic::ProbabilisticModelFacts",
-        3,
     ),
     admission("check::state_graph_claim::PackageStateGraphForm", 2),
     admission("check::state_graph_claim::package_state_graph_claim", 1),

@@ -3,7 +3,7 @@
 //! EN-1 returns for the instances of an HP-5 item, a single-existential
 //! claim decided through the possible family.
 //!
-//! The shapes are FR-168's [`StateGraphOutcome`](crate::StateGraphOutcome)
+//! The shapes are FR-168's [`StateGraphOutcome`](crate::model_check::state_graph::StateGraphOutcome)
 //! with a lasso for a witness: [`ModelLasso`] is FR-170's `WitnessPath::Lasso`.
 //! A `Witnessed` instance carries the positive product's closure certificate;
 //! settlement checks it and replays each witness before certifying a proof.

@@ -245,8 +245,7 @@ impl BarePackage<'_> {
             ))));
         }
         let table = self.clock_declaration_table()?;
-        let mut model = build(selected, &table)?;
-        fsl_semantics::check::retain_model_population_domains(&mut model);
+        let model = super::state_model::with_population_domains(build(selected, &table)?);
         Ok(PreparedProtocolModel {
             owner: self.owner(),
             model,

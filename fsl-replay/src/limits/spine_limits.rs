@@ -459,7 +459,7 @@ impl StageLimits {
     /// earlier entry of that name (FR-399). Refuses, returning no limits, a
     /// name that is no setting of FR-255's tables, and a setting a request
     /// does not carry: `replay.input_bytes`, which the reader takes as
-    /// [`ReplayLimits`](crate::ReplayLimits), and every setting replay does not consume (FR-255
+    /// [`ReplayLimits`](crate::bounds::ReplayLimits), and every setting replay does not consume (FR-255
     /// "Lifecycle caller-limit coverage"), such as `format.output_bytes`,
     /// the `monitor.*` settings and the analysis engines' settings.
     ///

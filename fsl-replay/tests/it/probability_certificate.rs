@@ -211,16 +211,12 @@ fn bound_claim_reconstructs_its_graph_and_reports_the_values_member() {
     assert_eq!(rejection.at, ProbabilityCertificateLocus::Member("values"));
 }
 
-/// A source-checked subject holds no package claim facts. Replay binds the
-/// claim by the occurrence the checked claim holds, so the absent package
-/// facts are not read as a package with no claims.
+/// Replay binds a source-checked claim by the occurrence the checked claim
+/// holds.
 #[trace("TC-636", "FR-400-AC-73")]
 #[test]
-fn source_route_binds_a_claim_without_package_claim_facts() {
+fn source_route_binds_a_claim_by_its_occurrence() {
     let world = world_with(LIKELY);
-    let system = ModelSystem::new(world.subject().simulation).expect("model admits");
-    assert!(system.input().package_probabilistic_facts().is_none());
-
     let (subject, root) = system_and_root(&world);
     let node = node_of(threshold(&world, at_least, 1, 2));
     assert!(matches!(

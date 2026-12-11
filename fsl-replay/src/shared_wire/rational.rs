@@ -16,8 +16,8 @@ pub struct RationalObject;
 impl RationalObject {
     pub(crate) fn value_with(
         rational: &Rational,
-        resources: &mut crate::ReferenceScope<'_, '_, '_, '_>,
-    ) -> Result<Value, crate::ReferenceCodecError> {
+        resources: &mut crate::reference_codec::ReferenceScope<'_, '_, '_, '_>,
+    ) -> Result<Value, crate::reference_codec::ReferenceCodecError> {
         let mut map = serde_json::Map::new();
         for (name, integer) in [
             ("denominator", rational.denominator()),
@@ -29,9 +29,9 @@ impl RationalObject {
         Ok(Value::Object(map))
     }
 
-    pub(crate) fn read_with<E: From<crate::ReferenceCodecError>>(
+    pub(crate) fn read_with<E: From<crate::reference_codec::ReferenceCodecError>>(
         value: &Value,
-        resources: &mut crate::ReferenceScope<'_, '_, '_, '_>,
+        resources: &mut crate::reference_codec::ReferenceScope<'_, '_, '_, '_>,
         shape: impl Fn(WireDefect) -> E,
     ) -> Result<Rational, E> {
         resources.resource_work(1)?;
