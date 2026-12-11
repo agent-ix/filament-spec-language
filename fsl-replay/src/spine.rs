@@ -652,6 +652,9 @@ impl crate::outcome::OutcomeDiagnostic {
 mod dependency_tests;
 
 #[cfg(test)]
+mod call_location_fixture;
+
+#[cfg(test)]
 mod forms_message_tests;
 
 #[cfg(test)]
