@@ -662,7 +662,11 @@ impl PackageAdmissionRefusal {
 }
 
 /// Serializer that extracts the spelling of an upstream unit variant.
+#[cfg(feature = "test-support")]
 pub struct CauseSpellingSerializer;
+/// The internal serializer when test-support is disabled.
+#[cfg(not(feature = "test-support"))]
+pub(crate) struct CauseSpellingSerializer;
 
 macro_rules! reject_non_unit_variant_methods {
     ($(fn $name:ident($($argument:ident: $kind:ty),*);)+) => {
@@ -798,7 +802,16 @@ impl serde::Serializer for CauseSpellingSerializer {
 }
 
 /// Returns the serde spelling of an upstream unit-variant cause.
+#[cfg(feature = "test-support")]
 pub fn cause_spelling(
+    cause: CheckedPackageRefusalCause,
+) -> Result<&'static str, serde_json::Error> {
+    serde::Serialize::serialize(&cause, CauseSpellingSerializer)
+}
+
+/// Internal implementation used by admission in production builds.
+#[cfg(not(feature = "test-support"))]
+pub(crate) fn cause_spelling(
     cause: CheckedPackageRefusalCause,
 ) -> Result<&'static str, serde_json::Error> {
     serde::Serialize::serialize(&cause, CauseSpellingSerializer)

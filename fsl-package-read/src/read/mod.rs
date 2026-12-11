@@ -41,7 +41,7 @@ mod state_graph_root;
 #[cfg(any(test, feature = "test-support"))]
 pub mod tests;
 
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod test_support {
     pub use super::tests::{admitted_fixture_graph, fspec_directory, read_fixture_graph};
@@ -545,7 +545,7 @@ pub fn read_checked_package_v2(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn fixture_artifact_identity() -> RawSourceRef {
+pub(crate) fn fixture_artifact_identity() -> RawSourceRef {
     RawSourceRef::new("fsl-package-test", "fixture").expect("static identity is valid")
 }
 

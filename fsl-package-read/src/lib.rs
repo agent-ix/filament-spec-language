@@ -53,7 +53,7 @@ pub(crate) use fsl_package_base::wire_id;
 #[doc(hidden)]
 pub mod internal {
     pub mod package_admission {
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         pub use crate::package_admission::{
             admit_checked_package, admit_checked_package_with_budget,
             admit_checked_package_with_dependencies,
@@ -77,9 +77,10 @@ pub mod internal {
             clause.is_declared_by(type_name, operation_name, declaration)
         }
     }
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub mod test_support {
+        #[cfg(feature = "test-support")]
         pub mod package_admission {
             pub use crate::package_admission::{cause_spelling, CauseSpellingSerializer};
         }
@@ -87,9 +88,9 @@ pub mod internal {
     pub use crate::plan_candidate::{locate_plan_candidate_refusal, plan_candidate_refusal};
     #[doc(hidden)]
     pub mod read {
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         pub use crate::read::test_support as tests;
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         pub use crate::read::{
             read_checked_package_v2, read_v2, reset_wire_graph_build_count, strict_read_count,
             wire_graph_build_count, Read, V2ReadOutcome,
