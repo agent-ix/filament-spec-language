@@ -905,6 +905,23 @@ pub(crate) fn refining_from(
         body,
         abstract_inflight,
         false,
+        false,
+    )
+}
+
+/// [`refining`] linked to the prepared source owner used by a source route.
+pub(crate) fn refining_with_source_owner(
+    abstract_document: &[u8],
+    concrete_document: &[u8],
+    body: &str,
+) -> Result<Refining, Vec<(String, String, String)>> {
+    refining_from_units(
+        abstract_document,
+        concrete_document,
+        body,
+        false,
+        false,
+        true,
     )
 }
 
@@ -915,7 +932,14 @@ pub(crate) fn refining_with_secondary_source(
     concrete_document: &[u8],
     body: &str,
 ) -> Result<Refining, Vec<(String, String, String)>> {
-    refining_from_units(abstract_document, concrete_document, body, false, true)
+    refining_from_units(
+        abstract_document,
+        concrete_document,
+        body,
+        false,
+        true,
+        false,
+    )
 }
 
 fn refining_from_units(
@@ -924,6 +948,7 @@ fn refining_from_units(
     body: &str,
     abstract_inflight: bool,
     secondary_source: bool,
+    source_owner: bool,
 ) -> Result<Refining, Vec<(String, String, String)>> {
     let packages = fsl_model_intake::package_input([abstract_document, concrete_document]).unwrap();
     let abstract_package = serde_json::from_slice::<Json>(abstract_document).expect("JSON")
@@ -1019,31 +1044,57 @@ fn refining_from_units(
     .with_unwritten_timed_members()
     .with_unwritten_refinements();
     let regions = declarations.regions();
-    let graph = declarations
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
-        .map_err(|refusals| {
-            refusals
-                .into_iter()
-                .map(|refusal| {
-                    let at = regions
-                        .refusal_region(&refusal)
-                        .map_or_else(String::new, |region| {
-                            let start = usize::try_from(region.start()).expect("a start");
-                            let end = usize::try_from(region.end()).expect("an end");
-                            unit[start..end].to_owned()
-                        });
-                    (
-                        refusal.cause.code().as_str().to_owned(),
-                        refusal.cause.cause().unwrap_or_default().to_owned(),
-                        at,
-                    )
-                })
-                .collect::<Vec<_>>()
-        })?;
+    let map_refusals = |refusals: Vec<fsl_semantics::check::SemanticCheckRefusal>| {
+        refusals
+            .into_iter()
+            .map(|refusal| {
+                let at = regions
+                    .refusal_region(&refusal)
+                    .map_or_else(String::new, |region| {
+                        let start = usize::try_from(region.start()).expect("a start");
+                        let end = usize::try_from(region.end()).expect("an end");
+                        unit[start..end].to_owned()
+                    });
+                (
+                    refusal.cause.code().as_str().to_owned(),
+                    refusal.cause.cause().unwrap_or_default().to_owned(),
+                    at,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let package = if source_owner {
+        let source_cancel = filament_exact::Cancel::new();
+        let mut owner =
+            fsl_package::UseEmissionBudget::new(fsl_package::EmitLimits::fixture(), &source_cancel);
+        let graph = owner
+            .check_source(
+                declarations,
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+                false,
+            )
+            .map_err(|refusal| match refusal {
+                fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals) => {
+                    map_refusals(refusals)
+                }
+                fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal) => {
+                    panic!("the refinement fixture source owner admits: {refusal:?}")
+                }
+            })?;
+        fsl_package::link_prepared(graph, owner)
+            .expect("the refinement fixture links its source owner")
+    } else {
+        let graph = declarations
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+            )
+            .map_err(map_refusals)?;
+        CheckedPackage::link(graph)
+    };
     let mut snapshots = BTreeMap::new();
     let abstract_has_hidden = serde_json::from_slice::<Json>(abstract_document)
         .ok()
@@ -1070,7 +1121,7 @@ fn refining_from_units(
         None,
     );
     Ok(Refining {
-        package: CheckedPackage::link(graph),
+        package,
         packages,
         snapshots,
         concrete_initials: vec![concrete_initial],

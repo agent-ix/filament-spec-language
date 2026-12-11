@@ -65,24 +65,34 @@ pub(crate) fn safety_request(world: &Refining) -> TimedRefinementRequest<'_, &'s
 /// A timed abstract `A` and an untimed concrete `M`, with the abstract
 /// clock guard supplied by the caller.
 pub(crate) fn free_delay_world(abstract_guard: &str) -> Refining {
+    free_delay_world_with_owner(abstract_guard, false)
+}
+
+/// [`free_delay_world`] linked to the prepared source owner.
+pub(crate) fn free_delay_world_source_owned(abstract_guard: &str) -> Refining {
+    free_delay_world_with_owner(abstract_guard, true)
+}
+
+fn free_delay_world_with_owner(abstract_guard: &str, source_owner: bool) -> Refining {
     let abstract_model = renamed_package(
         &document(&["y"], &[("send", &["inflight"])]),
         "test/abstract",
     );
     let concrete = document(&[], &[("send", &["inflight"])]);
     let time_source = DENSE.replace("time M dense unit ms;", "time A dense unit ms;");
-    refining(
-        &abstract_model,
-        &concrete,
-        &format!(
-            "{time_source}post ASend using v on A::Call::send {{ self.inflight }}\n\
-             pre ASendable using v on A::Call::send {{ {abstract_guard} }}\n\
-             pre MSend using v on M::Call::send {{ true }}\n\
-             post MSent using v on M::Call::send {{ self.inflight }}\n{}",
-            refinement("self.inflight")
-        ),
-    )
-    .unwrap_or_else(|refusals| panic!("{refusals:?}"))
+    let body = format!(
+        "{time_source}post ASend using v on A::Call::send {{ self.inflight }}\n\
+         pre ASendable using v on A::Call::send {{ {abstract_guard} }}\n\
+         pre MSend using v on M::Call::send {{ true }}\n\
+         post MSent using v on M::Call::send {{ self.inflight }}\n{}",
+        refinement("self.inflight")
+    );
+    let world = if source_owner {
+        crate::timed_world::refining_with_source_owner(&abstract_model, &concrete, &body)
+    } else {
+        refining(&abstract_model, &concrete, &body)
+    };
+    world.unwrap_or_else(|refusals| panic!("{refusals:?}"))
 }
 
 /// FR-245's request for checking a certificate of `world`'s one refinement.
@@ -90,16 +100,17 @@ pub(crate) fn certificate_request(world: &Refining) -> ZoneCertificateRequest<'_
     let concrete = world.concrete_request();
     let selections =
         fsl_replay::spine::RequestClocks::model_selections(&world.package).unwrap_or_default();
+    let package_provision = fsl_package::provide_package(
+        &world.package,
+        &selections,
+        concrete.emit,
+        &filament_exact::Cancel::new(),
+    )
+    .map(Some);
     ZoneCertificateRequest {
         subject: fsl_replay::checked_subject(&concrete, Vec::new())
             .expect("the zone subject names its package"),
-        package_provision: fsl_package::provide_package(
-            &world.package,
-            &selections,
-            concrete.emit,
-            &filament_exact::Cancel::new(),
-        )
-        .map(Some),
+        package_provision,
         model: "M",
         max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         item: CertifiedItem::Refinement {
