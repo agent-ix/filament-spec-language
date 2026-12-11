@@ -33,6 +33,7 @@ thiserror = "2.0.20"
 [dev-dependencies]
 filament-contract-model = { workspace = true }
 filament-specification = { workspace = true }
+fsl-command = { path = "../fsl-command" }
 fsl-cst = { path = "../fsl-cst" }
 fsl-forms = { path = "../fsl-forms" }
 fsl-model-intake = { path = "../fsl-model-intake" }

@@ -1846,6 +1846,7 @@ dependencies = [
  "filament-semantic-value",
  "filament-specification-qualification",
  "filament-walk",
+ "fsl-command",
  "fsl-cst",
  "fsl-engine-kernel",
  "fsl-eval",

@@ -127,7 +127,10 @@ fn check_applies_request_extension_definitions() {
             ..fsl_command::command::CheckInputs::default()
         },
     );
-    let document: Value = serde_json::from_slice(&outcome.document().to_bytes().unwrap()).unwrap();
+    let document: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(outcome.document()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(document["category"], "success", "{document}");
     assert_eq!(document["last_stage"], "S4", "{document}");
 }
@@ -704,8 +707,11 @@ fn the_parse_outcome_reports_the_parsed_unit() {
         SyntaxLimits::default(),
         &Cancel::new(),
     );
-    let document: Value =
-        serde_json::from_slice(&OutcomeDocument::from_parse(&result).to_bytes().unwrap()).unwrap();
+    let document: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&OutcomeDocument::from_parse(&result))
+            .unwrap(),
+    )
+    .unwrap();
     let report = &document["result"];
     assert_eq!(report["kind"], "parsed", "{document}");
     assert_eq!(
@@ -740,9 +746,13 @@ fn the_parse_outcome_reports_the_parsed_unit() {
         SyntaxLimits::default(),
         &Cancel::new(),
     );
-    let document: Value =
-        serde_json::from_slice(&OutcomeDocument::from_parse(&malformed).to_bytes().unwrap())
-            .unwrap();
+    let document: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&OutcomeDocument::from_parse(
+            &malformed,
+        ))
+        .unwrap(),
+    )
+    .unwrap();
     assert_eq!(document["result"]["kind"], "parsed", "{document}");
     assert!(
         document["diagnostics"]
@@ -763,8 +773,13 @@ fn the_parse_outcome_reports_the_parsed_unit() {
         SyntaxLimits::default(),
         &Cancel::new(),
     );
-    let document: Value =
-        serde_json::from_slice(&OutcomeDocument::from_parse(&refused).to_bytes().unwrap()).unwrap();
+    let document: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&OutcomeDocument::from_parse(
+            &refused,
+        ))
+        .unwrap(),
+    )
+    .unwrap();
     assert!(document["result"].is_null(), "{document}");
 }
 
@@ -1520,9 +1535,13 @@ fn the_parsed_report_is_stable_and_reports_a_reached_bound() {
             limits,
             &Cancel::new(),
         );
-        let document: Value =
-            serde_json::from_slice(&OutcomeDocument::from_parse(&result).to_bytes().unwrap())
-                .unwrap();
+        let document: Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&OutcomeDocument::from_parse(
+                &result,
+            ))
+            .unwrap(),
+        )
+        .unwrap();
         document["result"].clone()
     };
     let first = report(SyntaxLimits::default());
@@ -1632,10 +1651,10 @@ fn snapshot_refusals_carry_a_document_locus() {
     ))
     .expect_err("an absent request refuses");
     let document: Value = serde_json::from_slice(
-        &absent
-            .outcome_document(fsl_replay::Operation::Execute)
-            .to_bytes()
-            .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &absent.outcome_document(fsl_replay::Operation::Execute),
+        )
+        .unwrap(),
     )
     .unwrap();
     let diagnostic = &document["diagnostics"][0];
@@ -1812,7 +1831,10 @@ fn inspect_handoff_verifies_and_refuses_an_altered_copy() {
         .map(|outcome| outcome.package_bytes().to_vec())
         .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
     let verified = fsl_command::command::inspect_handoff(&directory.path().join("handoff"));
-    let document: Value = serde_json::from_slice(&verified.to_bytes().unwrap()).unwrap();
+    let document: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&verified).unwrap(),
+    )
+    .unwrap();
     assert_eq!(document["operation"], "inspect");
     assert_eq!(document["category"], "success");
 
@@ -1828,8 +1850,10 @@ fn inspect_handoff_verifies_and_refuses_an_altered_copy() {
     std::fs::write(&selection_path, serde_json::to_vec(&selection).unwrap()).unwrap();
     let mismatch_document =
         fsl_command::command::inspect_handoff(&directory.path().join("handoff"));
-    let mismatch_wire: Value =
-        serde_json::from_slice(&mismatch_document.to_bytes().unwrap()).unwrap();
+    let mismatch_wire: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&mismatch_document).unwrap(),
+    )
+    .unwrap();
     assert_eq!(mismatch_wire["format"], "filament-outcome/1");
     assert_eq!(mismatch_wire["category"], "refusal");
     let mismatch = fsl_command::checked_handoff::verify(&directory.path().join("handoff"))
@@ -1857,8 +1881,10 @@ fn inspect_handoff_verifies_and_refuses_an_altered_copy() {
     bytes[last] ^= 1;
     std::fs::write(&package, bytes).unwrap();
     let refusal_document = fsl_command::command::inspect_handoff(&directory.path().join("handoff"));
-    let refusal_wire: Value =
-        serde_json::from_slice(&refusal_document.to_bytes().unwrap()).unwrap();
+    let refusal_wire: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&refusal_document).unwrap(),
+    )
+    .unwrap();
     assert_eq!(refusal_wire["format"], "filament-outcome/1");
     assert_eq!(refusal_wire["category"], "refusal");
     assert!(

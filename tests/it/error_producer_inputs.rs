@@ -328,9 +328,11 @@ fn a_cancelled_real_parse_stops_at_its_public_entry() {
         "{result:?}"
     );
     let document = fsl_replay::OutcomeDocument::from_parse(&result);
-    let outcome: serde_json::Value =
-        serde_json::from_slice(&document.to_bytes().expect("public cancellation outcome"))
-            .expect("JSON");
+    let outcome: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document)
+            .expect("public cancellation outcome"),
+    )
+    .expect("JSON");
     assert_eq!(outcome["category"], "incomplete");
     assert!(outcome["diagnostics"]
         .as_array()

@@ -80,7 +80,10 @@ fn an_empty_align_skip_reaches_s3_and_refuses_at_the_list() {
     };
     let document = error.outcome_document(Operation::Package);
     assert_eq!(document.category().exit_code(), 21, "{document:?}");
-    let outcome: Value = serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
+    let outcome: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
+    )
+    .unwrap();
     assert_eq!(outcome["last_stage"], "S3", "{outcome}");
     assert_eq!(outcome["category"], "unsupported", "{outcome}");
     let diagnostics = outcome["diagnostics"].as_array().expect("diagnostics");
