@@ -7,7 +7,7 @@
 //! disagrees `inconclusive` before returning it.
 
 use super::{AnalysisOutcome, ProtocolAnalysisKey, ProtocolAnalysisResult};
-use crate::model_check::settle::{Execution, ResultLabel, Truth};
+use crate::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
     UnavailabilityCause,

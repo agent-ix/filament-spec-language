@@ -63,6 +63,14 @@ extension trait in the higher crate. Decision tables (settlement, soundness,
 coverage) stay in the crate that owns the decision. Only wire codecs and
 invariant-guarding constructors move down with a data type.
 
+The verdict vocabulary (`Execution`, `ResultLabel`, and `Truth`) is base-owned
+data in `proof_result::verdict_label`; `model_check::settle` retains its facade
+re-exports. The state-graph terminal payload (`StateGraphRecord`, `RunEnd`, and
+`GraphUndefined`) is also base-owned in `proof_result::state_graph_record`,
+while its `InstanceRecord` implementation remains in the engine. The
+`model_check::graph_settle` and `model_check::state_graph` paths remain as
+compatibility re-exports. FR-1051's class-by-file assignment is unchanged.
+
 The outcome vocabulary that lower crates use (locus, diagnostic, item label,
 counterexample wire) belongs to the base crate. The rest of `outcome` is the
 rank-5 document crate, except `outcome::engine` and `outcome::accounting`,
