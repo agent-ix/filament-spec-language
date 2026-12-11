@@ -167,6 +167,8 @@ paths = [
     # rank.
     "refinement::failure::vocabulary", "refinement::step::vocabulary",
     "refinement::history::vocabulary", "certificate::simulation::vocabulary",
+    # Plain replay refusal causes; the refusal behavior stays at certificate rank.
+    "execute::refusal::causes::vocabulary",
     # A task-product key is plain data; its checker stays at certificate rank.
     "certificate::task_product::key",
     # The probability document's ceilings, timed route and form, and workload
