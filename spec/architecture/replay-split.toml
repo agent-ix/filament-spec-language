@@ -76,6 +76,9 @@ paths = [
     # Plain subject records shared with engines; checker builders remain at
     # certificate rank.
     "certificate::subject::vocabulary",
+    # Data-only region clock vocabulary shared with the exact-probability
+    # engine; the RegionKey encoder and validation remain at certificate rank.
+    "probability_certificate::region_key::types",
     # Plain closed-form task-set vocabulary is shared with the zone engine.
     "certificate::closed_form::task_set::vocabulary",
     # Plan certificate request/result/failure records shared with the plan
@@ -167,6 +170,8 @@ rank = 2
 paths = [
     "certificate", "hybrid", "hybrid_replay", "probability_certificate",
     "probability_certificate_wire", "probability_certificate_tests", "smt",
+    "probability_certificate::region_key::claim_clock_cap",
+    "probability_certificate::region_key::claim_clock_place",
     "certificate::timed_explore", "proof_result::plugin_read",
     "refinement", "contract_check", "not_digitisable",
     "execute::recompile", "execute::refusal",
