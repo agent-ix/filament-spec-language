@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 
 use super::*;
-pub(super) use crate::shared_wire::key_scope::encode_admitted;
+pub(super) use crate::product_action::key_scope::encode_admitted;
 use filament_canonical::{Encode, Error, Reservation, ReservationDenied, Sink, Writer};
 use ix_trace_rs::implements;
 
