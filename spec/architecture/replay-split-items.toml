@@ -412,18 +412,6 @@ held_by = ["#4555", "#4556", "#4939"]
 note = "envelopes -> spine"
 
 [[item]]
-item = "result::wire::decode_state_value"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "clause -> settle, envelopes -> settle; function or constant, body not checked"
-
-[[item]]
-item = "result::wire::encode_state_value"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "clause -> settle, envelopes -> settle; function or constant, body not checked"
-
-[[item]]
 item = "result::wire::expression_location_json"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -1324,43 +1312,43 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
 
 [[item]]
-item = "witness::derivation::decisive_package_stop"
+item = "model_check::derivation::decisive_package_stop"
 class = "move-down"
 held_by = ["#4555"]
-note = "clause -> settle, envelopes -> settle; function or constant, body not checked"
+note = "clause -> engine, envelopes -> engine; function or constant, body not checked"
 
 [[item]]
-item = "witness::derivation::decisive_stop"
+item = "model_check::derivation::decisive_stop"
 class = "move-down"
 held_by = ["#4555"]
-note = "clause -> settle, envelopes -> settle; function or constant, body not checked"
+note = "clause -> engine, envelopes -> engine; function or constant, body not checked"
 
 [[item]]
-item = "witness::derivation::DerivationRefusal"
+item = "model_check::derivation::DerivationRefusal"
 class = "invert"
 held_by = ["#4555"]
-note = "envelopes -> settle"
+note = "envelopes -> engine"
 
 [[item]]
-item = "witness::derivation::derive_package_separating_witness"
+item = "model_check::derivation::derive_package_separating_witness"
 class = "move-down"
 held_by = ["#4555"]
-note = "clause -> settle, envelopes -> settle; function or constant, body not checked"
+note = "clause -> engine, envelopes -> engine; function or constant, body not checked"
 
 [[item]]
-item = "witness::derivation::derive_separating_witness"
+item = "model_check::derivation::derive_separating_witness"
 class = "move-down"
 held_by = ["#4555"]
-note = "clause -> settle, engine -> settle, envelopes -> settle; function or constant, body not checked"
+note = "clause -> engine, envelopes -> engine; function or constant, body not checked"
 
 [[item]]
-item = "witness::derivation::derive_state_clause_witness"
+item = "model_check::derivation::derive_state_clause_witness"
 class = "move-down"
 held_by = ["#4555"]
-note = "envelopes -> settle; function or constant, body not checked"
+note = "envelopes -> engine; function or constant, body not checked"
 
 [[item]]
-item = "witness::derivation::Derived"
+item = "model_check::derivation::Derived"
 class = "move-down"
 held_by = ["#4555"]
-note = "clause -> settle, envelopes -> settle"
+note = "clause -> engine, envelopes -> engine"
