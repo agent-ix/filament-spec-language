@@ -459,7 +459,7 @@ pub(super) fn item<'a>(
                         })).collect::<Vec<_>>(),
                     });
                     EngineReport::FiniteHyper(Box::new(FiniteHyperReport {
-                        terminal: fsl_replay::TerminalRecord::refuted_by_finite_hyper(
+                        terminal: <fsl_replay::TerminalRecord as TerminalRecordSettlement>::refuted_by_finite_hyper(
                             request_index,
                             backend,
                             &reproduced,

@@ -6060,7 +6060,7 @@ fn with_settlement<'a, R>(
                             }
                             .into());
                         }
-                        fsl_replay::TerminalRecord::from_smt_settlement(
+                        <fsl_replay::TerminalRecord as TerminalRecordCrossCheck>::from_smt_settlement(
                             index,
                             backend.clone(),
                             settlement,
@@ -6141,7 +6141,7 @@ fn with_settlement<'a, R>(
                         .unwrap_or_else(|| CrossCheckRun::Absent {
                             tool: SmtCrossCheckTool::Z3.name().to_owned(),
                         });
-                    record = record.with_cross_check(run).map_err(|refused| {
+                    record = TerminalRecordCrossCheck::with_cross_check(record, run).map_err(|refused| {
                         if let Some(status) = non_proof_status {
                             TemporalSmtOutcomeRefusal::NonProofCrossCheckRefused {
                                 request_index: index,

@@ -3041,7 +3041,7 @@ fn with_cross_check(
 
 #[implements("FR-1065-AC-6", "FR-1065-AC-8")]
 fn apply_cross_check(record: TerminalRecord, run: fsl_replay::CrossCheckRun) -> TerminalRecord {
-    match record.with_cross_check(run) {
+    match TerminalRecordCrossCheck::with_cross_check(record, run) {
         Ok(record) => record,
         Err(refused) => refused.record,
     }

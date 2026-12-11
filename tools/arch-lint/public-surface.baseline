@@ -42931,6 +42931,7 @@ baseline	fsl-replay	method	proof_result::TerminalRecord::protocol_analysis_key
 origin	fsl-replay	method	proof_result::TerminalRecord::protocol_analysis_root
 baseline	fsl-replay	method	proof_result::TerminalRecord::protocol_analysis_root
 origin	fsl-replay	method	proof_result::TerminalRecord::proved_by_smt_proof
+baseline	fsl-replay	trait-item	proof_result::cross_check::TerminalRecordCrossCheck::proved_by_smt_proof	replaces	fsl-replay	method	proof_result::TerminalRecord::proved_by_smt_proof
 origin	fsl-replay	method	proof_result::TerminalRecord::recording_acquisition_disposition
 baseline	fsl-replay	method	proof_result::TerminalRecord::recording_acquisition_disposition
 origin	fsl-replay	method	proof_result::TerminalRecord::recording_diagnostic
@@ -49655,6 +49656,7 @@ baseline	fsl-replay	reexport	TerminalRecord::protocol_analysis_key
 origin	fsl-replay	reexport	TerminalRecord::protocol_analysis_root
 baseline	fsl-replay	reexport	TerminalRecord::protocol_analysis_root
 origin	fsl-replay	reexport	TerminalRecord::proved_by_smt_proof
+baseline	fsl-replay	reexport	settle::TerminalRecordCrossCheck::proved_by_smt_proof	replaces	fsl-replay	reexport	TerminalRecord::proved_by_smt_proof
 origin	fsl-replay	reexport	TerminalRecord::recording_acquisition_disposition
 baseline	fsl-replay	reexport	TerminalRecord::recording_acquisition_disposition
 origin	fsl-replay	reexport	TerminalRecord::recording_diagnostic
@@ -73204,4 +73206,4 @@ baseline	fsl-package-base	reexport	NativeJoinLimits::budget	replaces	fsl-package
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_probabilistic_facts	replaces	fsl-eval	method	simulation::model::input::ModelCheckInput::probabilistic_facts
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x6add38f3d400ba72
+# active fingerprint: 0x451c39936a4e7ba7

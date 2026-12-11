@@ -1644,12 +1644,14 @@ mod tp4 {
             };
             assert_eq!(basis, &expected_basis);
             assert_eq!(*certification, expected_certification);
-            assert!(fsl_replay::TerminalRecord::proved_by_smt_proof(
-                RequestIndex::new(0),
-                BackendId::new("cvc5"),
-                settlement(),
-            )
-            .is_none());
+            assert!(
+                <fsl_replay::TerminalRecord as TerminalRecordCrossCheck>::proved_by_smt_proof(
+                    RequestIndex::new(0),
+                    BackendId::new("cvc5"),
+                    settlement(),
+                )
+                .is_none()
+            );
         }
 
         // Nothing handed: the settlement stands as it was.

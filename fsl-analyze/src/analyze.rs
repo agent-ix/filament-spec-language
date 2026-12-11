@@ -6067,9 +6067,13 @@ fn settle(
             unreachable!("consuming-use reports are unwrapped before settlement")
         }
         EngineReport::Hyper(hyper, wire) => fallible_arm(|| {
-            let (terminal_record, hyper) =
-                TerminalRecord::of_hyper(index, backend, hyper, output_admission)
-                    .map_err(AnalyzeRefusal::HyperTerminalRetention)?;
+            let (terminal_record, hyper) = <TerminalRecord as TerminalRecordSettlement>::of_hyper(
+                index,
+                backend,
+                hyper,
+                output_admission,
+            )
+            .map_err(AnalyzeRefusal::HyperTerminalRetention)?;
             Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
                 hyper_check: Some(hyper),
                 backend_counterexample: wire,
@@ -6325,8 +6329,13 @@ fn settle(
             // A refuted value without its replayed counterexample is an
             // engine fault, never a verdict.
             let settlement = terminal(
-                TerminalRecord::of_hybrid(index, backend.clone(), value, counterexample.as_deref())
-                    .unwrap_or_else(|_| TerminalRecord::failed(index, backend)),
+                <TerminalRecord as TerminalRecordSettlement>::of_hybrid(
+                    index,
+                    backend.clone(),
+                    value,
+                    counterexample.as_deref(),
+                )
+                .unwrap_or_else(|_| TerminalRecord::failed(index, backend)),
             );
             AnalyzeRecord {
                 hybrid_counterexample: counterexample.map(|found| Spelled { found, wire }),
