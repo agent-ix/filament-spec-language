@@ -751,6 +751,11 @@ impl CheckedPackage {
         self.graph.source_packages()
     }
 
+    /// FR-383: protocol names in declaration order, including refused ones.
+    pub fn protocol_order(&self) -> &[String] {
+        self.graph.protocol_order()
+    }
+
     /// The clock declaration table validated before S3 publication.
     pub fn clock_declaration_table(
         &self,

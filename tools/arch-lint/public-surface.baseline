@@ -74213,12 +74213,7 @@ origin	fsl-string-edge	variant	error::Error::RulesMalformed
 baseline	fsl-string-edge	variant	error::Error::RulesMalformed
 origin	fsl-string-edge	variant	error::Error::RulesRead
 baseline	fsl-string-edge	variant	error::Error::RulesRead
-baseline	fsl-semantics	field	model::reward::RewardEvaluationFailure::catalog	replaces	fsl-semantics	field	check::reward_evaluator::RewardEvaluationFailure::catalog
-baseline	fsl-semantics	field	model::reward::RewardEvaluationFailure::diagnostic_code	replaces	fsl-semantics	field	check::reward_evaluator::RewardEvaluationFailure::diagnostic_code
-baseline	fsl-semantics	field	model::reward::RewardEvaluationFailure::fields	replaces	fsl-semantics	field	check::reward_evaluator::RewardEvaluationFailure::fields
-baseline	fsl-semantics	field	model::reward::RewardEvaluationFailure::meter_incomplete	replaces	fsl-semantics	field	check::reward_evaluator::RewardEvaluationFailure::meter_incomplete
-baseline	fsl-semantics	field	model::reward::RewardEvaluationFailure::semantic_incomplete	replaces	fsl-semantics	field	check::reward_evaluator::RewardEvaluationFailure::semantic_incomplete
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_probabilistic_facts	replaces	fsl-eval	method	simulation::model::input::ModelCheckInput::probabilistic_facts
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x80b0843e6b0f095e
+# active fingerprint: 0x63a5fc3694ad8eec
