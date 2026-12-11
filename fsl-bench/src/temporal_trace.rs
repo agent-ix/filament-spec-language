@@ -6,11 +6,12 @@
 use std::collections::BTreeMap;
 
 use filament_exact::ScalarLimits;
+use fsl_eval::temporal::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
 use fsl_package::ClockConfiguration;
 use fsl_replay::spine::{
     self, ClauseDisposition, ClauseRunReport, ClauseRunRequest, ClauseRunSelection,
-    ClauseRunSource, ProgressAssertion, ProgressClosure, ProgressCompleteness, RequestClocks,
-    TimestampedObservation, TimestampedWindow, TraceBinding, TraceInput,
+    ClauseRunSource, RequestClocks, TimestampedObservation, TimestampedWindow, TraceBinding,
+    TraceInput,
 };
 use fsl_replay::{DocumentRef, SourceIdentity};
 use fsl_semantics::model::observation::AdmissionFailure;
