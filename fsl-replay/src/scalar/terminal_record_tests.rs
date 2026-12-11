@@ -19,7 +19,7 @@ use std::collections::BTreeSet;
 
 fn function_claim(assignments: Vec<CanonicalAssignment>) -> ScalarClaim {
     ScalarClaim::Function(Box::new(crate::ValueIdentity {
-        obligation: crate::ObligationIdentity::new(crate::fixture_node(1), None, 0),
+        obligation: crate::ObligationIdentity::new(crate::test_support::fixture_node(1), None, 0),
         package: crate::request::raw_package_descriptor("fixture", &[]),
         function: Some(
             crate::QualifiedName::new(vec![filament_exact::Identifier::new("f").unwrap()]).unwrap(),
@@ -288,7 +288,7 @@ fn tc_178_refuses_an_oversized_scalar_agreement_cause() {
     let oversized = ScalarAgreement::new(
         function_claim(vec![
             CanonicalAssignment {
-                parameter: crate::fixture_node(0),
+                parameter: crate::test_support::fixture_node(0),
                 value: WitnessValue::Integer(0),
             };
             DEFAULT_INPUT_BYTES / 40 + 1

@@ -383,7 +383,7 @@ fn fairness(
     use filament_semantic_value::fairness::FairnessOperation;
     FairnessConstraint::new(
         kind,
-        FairnessOperation::new(crate::fixture_effective(7), name.to_owned()),
+        FairnessOperation::new(crate::test_support::fixture_effective(7), name.to_owned()),
         granularity,
     )
 }

@@ -17,7 +17,7 @@ use ix_trace_rs::trace;
 fn a_replay_refusal_settles_inconclusive_with_its_code_and_a_fault_failed() {
     use filament_semantic_value::catalog::InternalFault;
 
-    let refusal = ReplayRefusal::UnboundParameter(crate::fixture_node(1));
+    let refusal = ReplayRefusal::UnboundParameter(crate::test_support::fixture_node(1));
     assert!(matches!(
         TerminalValue::from(&refusal),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(code))

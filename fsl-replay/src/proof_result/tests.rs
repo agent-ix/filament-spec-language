@@ -769,7 +769,7 @@ fn retained_witness_path_cannot_bypass_envelope_bound() {
     use filament_semantic_value::value_path::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
 
     let occurrence = OccurrenceKey::new(
-        crate::fixture_node(7),
+        crate::test_support::fixture_node(7),
         Origin::new(Role::new("expression"), 0),
     );
     let record = crate::SeparatingWitnessRecord {
@@ -909,7 +909,10 @@ fn retained_field_growth_increases_measured_size() {
     }
 
     fn base_witness() -> crate::SeparatingWitnessRecord {
-        let quantifier = OccurrenceKey::new(crate::fixture_node(7), Origin::new(Role::new("q"), 0));
+        let quantifier = OccurrenceKey::new(
+            crate::test_support::fixture_node(7),
+            Origin::new(Role::new("q"), 0),
+        );
         crate::SeparatingWitnessRecord {
             quantifier: Some(quantifier.clone()),
             deciding_comparison: None,
@@ -1029,7 +1032,7 @@ fn retained_field_growth_increases_measured_size() {
     let witness_edits: &[WitnessEdit] = &[
         ("quantifier role String", |record| {
             record.quantifier = Some(OccurrenceKey::new(
-                crate::fixture_node(7),
+                crate::test_support::fixture_node(7),
                 Origin::new(Role::new("qq"), 0),
             ));
         }),
@@ -1045,7 +1048,7 @@ fn retained_field_growth_increases_measured_size() {
         }),
         ("subject role String", |record| {
             record.value_path.subject = ValuePathSubject::Built(OccurrenceKey::new(
-                crate::fixture_node(7),
+                crate::test_support::fixture_node(7),
                 Origin::new(Role::new("qq"), 0),
             ));
         }),
@@ -1304,8 +1307,8 @@ fn partial_value_bounds_serialize_positive_infinity_and_exploration() {
 fn exact_entry_bindings_use_the_actual_typed_reference_wire_form() {
     let reference = |identity| {
         ObjectReference::new(
-            crate::fixture_universe(1),
-            crate::fixture_effective(2),
+            crate::test_support::fixture_universe(1),
+            crate::test_support::fixture_effective(2),
             filament_exact::ObjectId::new(identity).unwrap(),
         )
     };

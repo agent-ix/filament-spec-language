@@ -44,19 +44,23 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::node_wire::WireNodeId;
-use fsl_foundation::serde_object::required_nullable;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{AbstractionKey, CheckedAbstractionRelation};
 use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
-use serde::{Deserialize, Serialize};
 
 mod entry;
 pub mod state_read;
+mod vocabulary;
 pub use entry::{
-    read_contract_counterexample_document, replay_contract_counterexample, ContractRefusal,
-    ContractReplayRequest,
+    read_contract_counterexample_document, replay_contract_counterexample, ContractReplayRequest,
+};
+pub use vocabulary::{
+    CaseVerdict, ContractCase, ContractClaim, ContractCounterexample,
+    ContractCounterexampleDocument, ContractCounterexampleTag, ContractExecution,
+    ContractExecutionDocument, ContractObligation, ContractOperationIdentity, ContractRefusal,
+    ContractSelection, ContractSubject, DocumentArgument, DocumentLocus, DocumentOccurrence,
 };
 
 use fsl_eval::simulation::model::{ContractExecutionSource, ContractStateError};
@@ -66,24 +70,6 @@ use crate::refinement::{
     MappingFailure, RefinementPosition, RefinementRead, RefinementWorld, StepVerdict, Undetermined,
 };
 
-/// Why a claim selects no checkable target.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ContractSelection {
-    /// The claim's node and occurrence select none of the forms, or a node
-    /// the package does not hold: `declined` `invalid-input` (FSpec FR-483
-    /// "The check input").
-    NoForm,
-    /// The package lacks a node the form requires: `declined`
-    /// `incomplete-input`.
-    MissingNode,
-    /// A bound item reads an element the FR-353 abstraction relation does
-    /// not bind: `declined` `incomplete-input`, `missing_declaration`/
-    /// `missing-name` naming the element (FSpec FR-485 "The oracle").
-    Unbound(AbstractionKey),
-    /// A broken invariant of the checked package; the item settles `failed`.
-    Fault(InternalFault),
-}
-
 /// The step-dependent parts of a [`ContractExecution`]; absent for an initial
 /// state.
 #[derive(Default)]
@@ -92,17 +78,6 @@ struct ExecutionStep {
     arguments: Vec<Value>,
     result: Option<Value>,
     post: Option<ModelState>,
-}
-
-/// The authenticated identity of a concrete operation used by a simulation row.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ContractOperationIdentity {
-    /// The operation's declaring type.
-    pub declaring: EffectiveId,
-    /// The operation's declared name.
-    pub name: String,
-    /// The operation anchor in its owning checked package.
-    pub anchor: NodeKey,
 }
 
 /// Route-owned refinement facts needed by the shared simulation checker.
@@ -121,86 +96,9 @@ pub trait ContractSimulationInput {
     fn typed_value_json(&self, value: &Value) -> Option<serde_json::Value>;
 }
 
-/// The subject selected for one operation-contract claim (FSpec FR-485).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ContractSubject {
-    /// An invariant clause.
-    Invariant {
-        /// The selected invariant clause node.
-        clause: NodeKey,
-        /// The object type whose state the clause observes.
-        context: EffectiveId,
-    },
-    /// A precondition: its definedness under premises 1 to 3.
-    Precondition {
-        /// The selected precondition clause node.
-        clause: NodeKey,
-        /// The object type whose operation the clause constrains.
-        context: EffectiveId,
-    },
-    /// A postcondition: its definedness under the pre-state and frame
-    /// premises.
-    Postcondition {
-        /// The selected postcondition clause node.
-        clause: NodeKey,
-        /// The object type whose operation the clause constrains.
-        context: EffectiveId,
-        /// The operation's declaring type and name.
-        operation: (EffectiveId, String),
-    },
-    /// An operation's frame.
-    Frame,
-    /// A rule of a refinement that declares a hidden field, a history field
-    /// or an `any` row: it has no per-step reading (FSpec FR-485
-    /// "Simulation", FR-485-AC-14).
-    NotStepSimulable,
-    /// A bound step relation; it is always bound, so never evaluated.
-    StepRelation,
-    /// A refinement's initial-state rule (ordinal 0) or step row `source`.
-    Simulation {
-        /// The selected step row, or `None` for the initial-state rule.
-        row: Option<usize>,
-    },
-}
-
 type Target = ContractSubject;
 
-/// A claim's form and target over one checked package (FSpec FR-485
-/// "Forms").
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ContractClaim {
-    /// The generated claim occurrence.
-    pub claim: OccurrenceKey,
-    /// The claim's form.
-    pub form: ContractForm,
-    /// The subject the form selects.
-    pub target: Target,
-    /// Whether the item's operation has an implementation binding.
-    pub bound: bool,
-}
-
 impl ContractClaim {
-    /// The claim's `{node, occurrence}`, the locus of every `where`.
-    pub fn claim(&self) -> &OccurrenceKey {
-        &self.claim
-    }
-
-    /// The claim's form.
-    pub fn form(&self) -> ContractForm {
-        self.form
-    }
-
-    /// The subject selected for this claim's form: its clause and context,
-    /// operation, frame, step relation, or simulation row.
-    pub fn subject(&self) -> &ContractSubject {
-        &self.target
-    }
-
-    /// Whether the item's operation has an FR-353 implementation binding.
-    pub fn bound(&self) -> bool {
-        self.bound
-    }
-
     /// Why the arm does not decide the claim, when its form alone says so:
     /// a bound item (no implementation engine); an unbound frame, or a rule
     /// of a refinement that declares a hidden field, a history field or an
@@ -508,23 +406,6 @@ fn not_step_simulable(
     }
 }
 
-/// One case the arm evaluates (FSpec FR-485 "Common premises").
-#[derive(Clone, Debug)]
-pub enum ContractCase {
-    /// An initial state of the subject, at its index in the subject's list.
-    Initial(usize, ModelSimState),
-    /// A pre-state of the declared types.
-    Declared(ModelSimState),
-}
-
-impl ContractCase {
-    fn state(&self) -> &ModelSimState {
-        match self {
-            Self::Initial(_, state) | Self::Declared(state) => state,
-        }
-    }
-}
-
 /// An invariant's reading at a state: the object it fails for, with why it
 /// has no value when it has none.
 type GoalReading = Result<Option<Failing>, ()>;
@@ -532,175 +413,6 @@ type GoalReading = Result<Option<Failing>, ()>;
 /// An object an invariant fails at, with why it has no value when it has
 /// none.
 type Failing = (Option<UndefinedCause>, ObjectReference);
-
-/// The obligation a violation names (FSpec FR-485 "Counterexample").
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ContractObligation {
-    /// An invariant false or undefined in an initial state.
-    InitialState,
-    /// An invariant false or undefined after an operation of its context.
-    Preservation,
-    /// A clause undefined under its premises.
-    Definedness,
-    /// A refinement's initial-state rule.
-    SimulationInitial,
-    /// A refinement's step-row rule.
-    SimulationStep,
-}
-
-impl ContractObligation {
-    /// The obligation's wire spelling.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::InitialState => "initial-state",
-            Self::Preservation => "preservation",
-            Self::Definedness => "definedness",
-            Self::SimulationInitial => "simulation-initial",
-            Self::SimulationStep => "simulation-step",
-        }
-    }
-}
-
-/// The `type` of a `contract-counterexample` document.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub enum ContractCounterexampleTag {
-    /// The one value.
-    #[serde(rename = "contract-counterexample")]
-    ContractCounterexample,
-}
-
-/// A `{node, occurrence}` locus as a document writes it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DocumentLocus {
-    /// The node.
-    pub node: WireNodeId,
-    /// The node's occurrence.
-    pub occurrence: DocumentOccurrence,
-}
-
-/// An occurrence as a document writes it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DocumentOccurrence {
-    /// The occurrence role.
-    pub role: String,
-    /// The ordinal among the node's occurrences of that role.
-    pub ordinal: u64,
-}
-
-impl DocumentLocus {
-    /// The locus of the occurrence of `node` at `origin`.
-    pub fn new(node: &NodeKey, origin: &filament_exact::Origin) -> Self {
-        Self {
-            node: WireNodeId(node.clone()),
-            occurrence: DocumentOccurrence {
-                role: origin.role().to_string(),
-                ordinal: origin.ordinal(),
-            },
-        }
-    }
-}
-
-/// One `{parameter, value}` of an execution.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DocumentArgument {
-    /// The parameter's declaration identity text.
-    pub parameter: String,
-    /// The argument as an FR-181 typed value.
-    pub value: serde_json::Value,
-}
-
-/// One execution of a `contract-counterexample` document.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ContractExecutionDocument {
-    /// The operation's anchor node; `null` for an initial-state violation.
-    #[serde(deserialize_with = "required_nullable")]
-    pub operation: Option<WireNodeId>,
-    /// The FR-181 `reference` of the context object in the maps of
-    /// `pre_state`, or `null` (FSpec FR-485 "The context object").
-    #[serde(deserialize_with = "required_nullable")]
-    pub context_object: Option<serde_json::Value>,
-    /// The pre-state as an FR-181 typed `record`.
-    pub pre_state: serde_json::Value,
-    /// The arguments, in parameter order.
-    pub arguments: Vec<DocumentArgument>,
-    /// The typed result, or `null`.
-    #[serde(deserialize_with = "required_nullable")]
-    pub result: Option<serde_json::Value>,
-    /// The post-state's typed `record`; `null` when the obligation reads none.
-    #[serde(deserialize_with = "required_nullable")]
-    pub post_state: Option<serde_json::Value>,
-    /// A `simulation-step` execution's abstract operation arguments, in
-    /// declaration order; absent for every other obligation.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub abstract_arguments: Option<Vec<DocumentArgument>>,
-}
-
-/// The FSpec FR-485 `contract-counterexample` document: the one declared type
-/// every writer builds and every strict reader decodes (ADR-037).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ContractCounterexampleDocument {
-    /// Always `contract-counterexample`.
-    #[serde(rename = "type")]
-    pub kind: ContractCounterexampleTag,
-    /// The violated obligation.
-    pub obligation: ContractObligation,
-    /// The clause or rule that is false or undefined.
-    pub violated: DocumentLocus,
-    /// Whether the item's oracle is a bound implementation.
-    pub bound: bool,
-    /// One entry per execution.
-    pub executions: Vec<ContractExecutionDocument>,
-}
-
-/// One execution of a `contract-counterexample` (FSpec FR-485
-/// "Counterexample").
-#[derive(Clone, Debug)]
-pub struct ContractExecution {
-    /// The operation's `state`/`operation_anchor` node; `None` for an
-    /// initial-state violation, or an operation no clause names.
-    pub operation: Option<NodeKey>,
-    /// The application's transition identity; `None` for an initial-state
-    /// violation.
-    pub transition: Option<ModelTransition>,
-    /// The context object whose record the states are written as; `None`
-    /// when only the state's one object can be it.
-    pub subject: Option<ObjectReference>,
-    /// The execution's context type (FSpec FR-485 "The context").
-    pub context: DeclarationKey,
-    /// The abstract operation's arguments of a `simulation-step` execution.
-    pub abstract_arguments: Option<(DeclarationKey, Vec<Value>)>,
-    /// The pre-state.
-    pub pre_state: ModelState,
-    /// The arguments, in parameter order.
-    pub arguments: Vec<Value>,
-    /// The result, when the operation has one.
-    pub result: Option<Value>,
-    /// The post-state; `None` when the violated obligation reads none.
-    pub post_state: Option<ModelState>,
-}
-
-/// A `contract-counterexample` (FSpec FR-485 "Counterexample").
-#[derive(Clone, Debug)]
-pub struct ContractCounterexample {
-    /// The violated obligation.
-    pub obligation: ContractObligation,
-    /// The `{node, occurrence}` of the clause or rule that is false or
-    /// undefined: the item's claim.
-    pub violated: OccurrenceKey,
-    /// Whether the item's oracle is a bound implementation. The arm's own
-    /// counterexamples are always `false`; a received one may not be.
-    pub bound: bool,
-    /// One entry per execution.
-    pub executions: Vec<ContractExecution>,
-    /// The cause, when the goal was undefined rather than false.
-    pub undefined: Option<UndefinedCause>,
-}
 
 /// A violation the native replay reproduced: the only evidence of a
 /// `refuted` arm outcome.
@@ -714,21 +426,6 @@ impl ReproducedContractViolation {
     pub fn counterexample(&self) -> &ContractCounterexample {
         &self.counterexample
     }
-}
-
-/// What evaluating one case showed.
-#[derive(Clone, Debug)]
-pub enum CaseVerdict {
-    /// The premises held and the goal held at every check of the case.
-    Holds,
-    /// The premises held at no check of the case: it makes zero checks.
-    Inapplicable,
-    /// The goal is false or undefined at a check of the case.
-    Violated(Box<ContractCounterexample>),
-    /// A premise or the goal decided no Boolean, and no violation was found.
-    Undecided,
-    /// A budget or the meter stopped the evaluation.
-    Stopped(ExpansionStop),
 }
 
 /// What reading a received `contract-counterexample` document gave (FSpec
