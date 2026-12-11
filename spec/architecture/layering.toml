@@ -60,6 +60,7 @@ normal = [
     "fsl-analyze",
     "fsl-command",
     "fsl-cst",
+    "fsl-engine-kernel",
     "fsl-forms",
     "fsl-foundation",
     "fsl-hybrid-reference",
