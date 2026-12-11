@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Explicit facade for ADR-011 §6.2 semantic-value paths.
 
-// Keep the former crate-internal paths available to check/model/library code.
-pub(crate) use fsl_semantics_value::value::{definition, limits, member, semantic_node, unit};
-
 pub use fsl_semantics_value::value::{
     admit_ieee_profile, admit_selection, admit_unit_graph, always_roles, divide,
     native_diagnostics_catalog, qualification_roles, AdmittedIeeeProfile,
