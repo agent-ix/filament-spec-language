@@ -19,7 +19,7 @@ use std::sync::Mutex;
 use filament_exact::{Cancel, CancelCause, ObjectReference};
 use fsl_analyze::model_check::{
     check_and_settle_state_graph, check_state_graph, inject_spill_failure_once, FingerprintBits,
-    FingerprintOptions, FingerprintSeed, GraphEdge, ModelCheckRefusal, NodeIndex,
+    FingerprintOptions, FingerprintSeed, GraphEdge, ModelCheckRefusal, StateGraphNodeIndex,
     SettledStateGraphRun, StateGraphItem, StateGraphRequest, StateGraphRun,
 };
 use fsl_eval::model_subject::ModelInstance;
@@ -1516,7 +1516,7 @@ fn names(steps: &[ModelStep]) -> Vec<String> {
 
 /// The operation names of the retained edges out of `node`, in canonical
 /// order.
-fn edge_names(run: &StateGraphRun, node: NodeIndex) -> Vec<String> {
+fn edge_names(run: &StateGraphRun, node: StateGraphNodeIndex) -> Vec<String> {
     run.graph
         .outgoing(node)
         .map(|edge: &GraphEdge| {
@@ -1573,7 +1573,7 @@ fn state_key_where(
     found[0].clone()
 }
 
-fn node_of(run: &StateGraphRun, state_key: StateKey) -> NodeIndex {
+fn node_of(run: &StateGraphRun, state_key: StateKey) -> StateGraphNodeIndex {
     let index = run
         .graph
         .nodes
@@ -1588,8 +1588,8 @@ fn node_of(run: &StateGraphRun, state_key: StateKey) -> NodeIndex {
 
 /// Every node handle the graph names: its initial states, its edges'
 /// endpoints and its open nodes.
-fn nodes(run: &StateGraphRun) -> Vec<NodeIndex> {
-    let mut all: BTreeSet<NodeIndex> = run.graph.initial().iter().cloned().collect();
+fn nodes(run: &StateGraphRun) -> Vec<StateGraphNodeIndex> {
+    let mut all: BTreeSet<StateGraphNodeIndex> = run.graph.initial().iter().cloned().collect();
     for edge in &run.graph.edges {
         all.insert(edge.source);
         all.insert(edge.target);
@@ -4234,7 +4234,7 @@ fn an_explored_witness_descends_toward_the_target_not_an_open_node() {
         edge_names(&result, result.graph.initial()[0]),
         ["toA", "toB"]
     );
-    let targets = |node: NodeIndex| -> Vec<NodeIndex> {
+    let targets = |node: StateGraphNodeIndex| -> Vec<StateGraphNodeIndex> {
         result
             .graph
             .outgoing(node)
