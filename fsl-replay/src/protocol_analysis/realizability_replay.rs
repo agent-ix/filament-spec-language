@@ -219,6 +219,7 @@ fn walk(
 /// environment step is always forced (no table filters it), a role step only
 /// where every move is that same step (PA-18: no role can delay it or
 /// reorder around it).
+#[implements("FR-573-AC-2", "FR-573-AC-3")]
 fn walk_from(
     arena: &Arena<'_, '_>,
     mut state: ProtocolState<Sc>,
