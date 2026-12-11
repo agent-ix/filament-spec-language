@@ -62,7 +62,15 @@ paths = [
     "outcome::schema", "outcome::spine_stage", "outcome::statistical_wire",
     "outcome::unspelled", "outcome::wire_values",
     "outcome::accounting", "outcome::attempt_outcome", "outcome::engine",
-    "outcome::recording_vocabulary",
+    "outcome::recording_vocabulary", "outcome::recording",
+    # The recording shape reader and the conformance rows the protocol engine
+    # holds and reads.
+    "outcome::read_recording_result_entry", "outcome::NoPrefix",
+    "outcome::ProtocolConformanceFrame", "outcome::PublishedPrefix",
+    "outcome::PublishedRecording", "outcome::RecordingConformanceOutput",
+    "outcome::PublishedGlobal", "outcome::ConformanceGlobalOutput",
+    "outcome::ConformanceMessageBoundOutput", "outcome::ConformanceProjectionOutput",
+    "outcome::ConformanceReplayOutput",
     # Plain subject records shared with engines; checker builders remain at
     # certificate rank.
     "certificate::subject::vocabulary",

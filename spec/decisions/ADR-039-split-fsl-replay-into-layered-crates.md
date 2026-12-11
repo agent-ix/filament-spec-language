@@ -216,8 +216,9 @@ reading settlement.
 
 **The outcome split inside `fsl-replay`.** The base vocabulary is in
 `outcome::{call_record, call_site_refusal, counterexample, diagnostic,
-front_end_refusal, front_end_values, hint, label, locus, recording_header,
-schema, spine_stage, statistical_wire, unspelled, wire_values}`.
+front_end_refusal, front_end_values, hint, label, locus, recording,
+recording_header, recording_vocabulary, schema, spine_stage, statistical_wire,
+unspelled, wire_values}`.
 `outcome::engine` and `outcome::accounting` are mapped to the base crate,
 `outcome::engine::zone` to the engine rank and the rest of `outcome` to the
 outcome document crate. `expression_location_json` is in
@@ -228,17 +229,17 @@ free function beside the outcome document; its test in
 diagnostics that `spine::filament_fences` and `spine::native_fences` report
 come from `spine::front_end_report`, which `OutcomeDocument` also calls.
 
-**Engine crates that use the outcome document crate.** The guard scans only
-`fsl-replay/src`. Two uses in extracted engine crates, made today through the
-`fsl-replay` facade, are work that must be done before those crates depend on
-`fsl-replay-base` only (ADR-040): `fsl-engine-kernel`
-(`engine_kernel/refusal_document.rs`) builds an `OutcomeDocument`, and
-`fsl-engine-protocol` uses the recording output types
-(`ProtocolConformanceOutput`, `SharedRecordingOutput`, the `Conformance*`
-outputs, `RecordingResultCause`, `OutcomeReadError` and
-`read_recording_result_entry`). A third use, `fsl-engine-statistical` calling
-`statistical_verdict_wire`, is removed: the function is base vocabulary in
-`outcome::statistical_wire`.
+**Engine crates and the outcome document crate.** The guard scans only
+`fsl-replay/src`. `fsl-engine-kernel` returns an admission refusal as its
+category and diagnostic (`engine_kernel::admission_refusal`) and the analyze
+adapter and the monitor build the document. `fsl-engine-protocol` holds a
+recording's raw rows as `RecordingConformanceOutput`, the base
+`ProtocolConformanceFrame` with no ordinary prefixes, and reads a publication
+as the base `PublishedRecording` that `SharedRecordingOutput::published` gives
+its caller; the recording shape reader `outcome::recording` is base. The
+outcome document instantiates the frame as `ProtocolConformanceOutput` and
+keeps the proof-withholding policy. `fsl-monitor`, which
+`fsl-engine-protocol` depends on, still builds `OutcomeDocument`s.
 
 **A reference the count does not show.** The guard counts the path a reference
 names, not the definition, so every function that moves is checked by reading
