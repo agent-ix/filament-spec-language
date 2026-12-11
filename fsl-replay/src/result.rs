@@ -1952,7 +1952,7 @@ mod tests {
         use filament_semantic_value::value_path::ObservationIdentity;
         SeparatingWitnessRecord {
             quantifier: Some(OccurrenceKey::new(
-                crate::fixture_node(7),
+                crate::test_support::fixture_node(7),
                 Origin::new(Role::new("expression"), 0),
             )),
             deciding_comparison: None,
@@ -1968,7 +1968,7 @@ mod tests {
                     identity: "high".to_owned(),
                 },
                 subject: ValuePathSubject::Built(OccurrenceKey::new(
-                    crate::fixture_node(8),
+                    crate::test_support::fixture_node(8),
                     Origin::new(Role::new("expression"), 0),
                 )),
                 steps: value_path
@@ -2423,15 +2423,15 @@ mod tests {
                     Witness::parse(format!("<<<assertion|harness|check|{values}>>>")).unwrap();
                 let packet = WitnessPacket::<NoPayload> {
                     obligation_identity: Some(crate::ObligationIdentity::new(
-                        crate::fixture_node(2),
+                        crate::test_support::fixture_node(2),
                         None,
                         0,
                     )),
                     occurrence_key: Some(OccurrenceKey::new(
-                        crate::fixture_node(3),
+                        crate::test_support::fixture_node(3),
                         origin("reference", 0),
                     )),
-                    clause_node: Some(crate::fixture_node(4)),
+                    clause_node: Some(crate::test_support::fixture_node(4)),
                     replay_target: crate::ReplayTargetMembers::function(
                         QualifiedName::new(vec![
                             Identifier::new("module").unwrap(),

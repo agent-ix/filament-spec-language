@@ -638,7 +638,7 @@ impl TryFrom<ReplayTarget> for RequestTargetWire {
 #[cfg(test)]
 pub(crate) fn test_key() -> OccurrenceKey {
     OccurrenceKey::new(
-        crate::fixture_node(7),
+        crate::test_support::fixture_node(7),
         filament_exact::Origin::new(filament_exact::Role::new("declaration"), 0),
     )
 }

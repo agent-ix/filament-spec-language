@@ -5,6 +5,7 @@ use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use super::cross_check_vocabulary::tool_name;
+use super::{CrossCheckRun, TerminalRecord};
 use crate::shared_wire::TransitionIdentity;
 
 /// A warning a terminal record keeps, in FSpec FR-331's `Warning` spelling.
@@ -13,7 +14,7 @@ use crate::shared_wire::TransitionIdentity;
 pub enum RecordedWarningView<T> {
     /// An actual replay hint about a stronger, unauthored fairness premise.
     #[serde(rename = "fairness.strong-would-exclude")]
-    StrongFairnessWouldExclude(crate::StrongFairnessHint),
+    StrongFairnessWouldExclude(crate::shared_wire::fairness::StrongFairnessHint),
     /// A relaxed load followed by a store to another shared location under RA.
     #[serde(rename = "memory.load-buffering-shape")]
     LoadBufferingShape {
@@ -156,6 +157,19 @@ impl<'a> RecordedWarningView<TransitionIdentity<'a>> {
             Self::CrossCheckAbsent { tool } => {
                 fixed.saturating_add(u128::try_from(tool.len()).unwrap_or(u128::MAX))
             }
+        }
+    }
+}
+
+impl TerminalRecord {
+    /// The warning of a record settled with no cross-check.
+    #[implements("FR-290-AC-16")]
+    pub fn cross_check_warning(&self) -> Option<RecordedWarning> {
+        match &self.cross_check {
+            Some(CrossCheckRun::Absent { tool }) => {
+                Some(RecordedWarning::CrossCheckAbsent { tool: tool.clone() })
+            }
+            Some(CrossCheckRun::Ran(_)) | None => None,
         }
     }
 }

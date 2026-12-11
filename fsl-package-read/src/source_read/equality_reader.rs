@@ -1,5 +1,3 @@
-#![cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
-
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Rejoin producer equality evidence with the admitted IR equality decision.
 
@@ -14,14 +12,37 @@ use ix_trace_rs::implements;
 
 use fsl_package_base::{Emission, EqualityFactWitness, EqualityOperandTypeRole, EqualityUnitRole};
 
+macro_rules! test_support_api {
+    ($(#[$meta:meta])* struct $name:ident $($item:tt)*) => {
+        #[cfg(feature = "test-support")]
+        $(#[$meta])*
+        pub struct $name $($item)*
+        #[cfg(not(feature = "test-support"))]
+        $(#[$meta])*
+        pub(crate) struct $name $($item)*
+    };
+
+    ($(#[$meta:meta])* fn $name:ident $($item:tt)*) => {
+        #[cfg(feature = "test-support")]
+        $(#[$meta])*
+        pub fn $name $($item)*
+        #[cfg(not(feature = "test-support"))]
+        $(#[$meta])*
+        pub(crate) fn $name $($item)*
+    };
+}
+
+test_support_api! {
 /// The producer's equality rows of one emission rejoined to IR's row types,
 /// built once and shared by every equality application read from it.
-pub struct EqualityRows {
+struct EqualityRows {
     application_rows: Vec<SelectedEqualityApplicationRow>,
     fact_rows: Vec<SelectedEqualityFactRow>,
 }
+}
 
-pub fn admitted_equality(
+test_support_api! {
+fn admitted_equality(
     emission: &Emission,
     package: &CheckedPackageV2,
     application: &filament_contract_model::CheckedNodeId,
@@ -35,10 +56,11 @@ pub fn admitted_equality(
     admitted_equality_from(emission, &rows, package, application, occurrence, budget)
         .map_err(|error| fsl_package_base::NativeJoinFailure::Equality(Box::new(error)))
 }
+}
 
 /// [`Self::admitted_equality`] over rows already built by
 /// [`Self::equality_rows`].
-pub fn admitted_equality_from(
+pub(crate) fn admitted_equality_from(
     emission: &Emission,
     rows: &EqualityRows,
     package: &CheckedPackageV2,
@@ -89,8 +111,9 @@ pub fn equality_witness(
     ))
 }
 
+test_support_api! {
 /// Every producer equality row of this emission, in IR's row types.
-pub fn equality_rows(
+fn equality_rows(
     emission: &Emission,
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<EqualityRows, NativeRowError> {
@@ -351,4 +374,5 @@ pub fn equality_rows(
         application_rows,
         fact_rows,
     })
+}
 }

@@ -608,7 +608,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
         "C-1",
     ),
     ("fsl_replay::target::ModelSubjectTarget::model_root", "C-3"),
-    ("fsl_replay::contract_check::DocumentLocus::new", "C-2"),
+    ("fsl_replay::contract_check::vocabulary::DocumentLocus::new", "C-2"),
     ("fsl_replay::certificate::zone::Zone::from_stored_bounds", "C-2"),
     ("fsl_eval_kernel::fairness::graph::Vertex::new", "C-2"),
     ("fsl_eval::simulation::protocol::fairness::ProtocolFairness::new", "C-2"),
@@ -762,7 +762,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::refinement::failure::ProtocolPathRef::endpoint_key", "C-3"),
     ("fsl_replay::refinement::step::RefinementPosition::candidate_clock_block", "C-3"),
     ("fsl_replay::refinement::history::HistoryValues::key", "C-1"),
-    ("fsl_replay::refinement::subject::AbstractInitial::from", "C-2"),
+    ("fsl_replay::refinement::vocabulary::AbstractInitial::from", "C-2"),
     ("fsl_replay::model_check::state_graph::GraphEvidenceEnvelope::with_zone_certificate", "C-2"),
     ("fsl_replay::reference_codec::ReferenceScope::retain_zone_certificate", "C-1"),
 ];

@@ -798,8 +798,8 @@ mod recording_protocol_trace_tests {
                 identity: "selected-origin-claim".to_owned(),
             },
             subject: ValuePathSubject::Object(filament_exact::ObjectReference::new(
-                crate::fixture_universe(1),
-                crate::fixture_effective(2),
+                crate::test_support::fixture_universe(1),
+                crate::test_support::fixture_effective(2),
                 filament_exact::ObjectId::new("core").unwrap(),
             )),
             steps: Vec::new(),
@@ -824,7 +824,7 @@ mod recording_protocol_trace_tests {
             operands: None,
             decision_path: None,
             deciding_element: DecidingElement::Protocol(
-                crate::id_text::node_text(&crate::fixture_node(7)).unwrap(),
+                crate::id_text::node_text(&crate::test_support::fixture_node(7)).unwrap(),
             ),
             index: None,
             value_path: RuntimeValuePath {
@@ -833,8 +833,8 @@ mod recording_protocol_trace_tests {
                     identity: "syntax-only".to_owned(),
                 },
                 subject: ValuePathSubject::Object(filament_exact::ObjectReference::new(
-                    crate::fixture_universe(1),
-                    crate::fixture_effective(2),
+                    crate::test_support::fixture_universe(1),
+                    crate::test_support::fixture_effective(2),
                     filament_exact::ObjectId::new("object").unwrap(),
                 )),
                 steps: Vec::new(),
