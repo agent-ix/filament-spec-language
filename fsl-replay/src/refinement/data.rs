@@ -2,7 +2,6 @@
 //! Shared native storage used by independent refinement implementations.
 
 pub use super::history::HistoryValues;
-pub use super::liveness::AbstractClass as AbstractClassData;
 pub use super::map::Lifting;
 pub use super::package::{
     Expression as PackageExpression, Field as PackageField, Object as PackageObject,
@@ -16,4 +15,5 @@ pub use super::protocol_system::{
 pub use super::read::{
     MappingExpressionView, ObjectMappingView, RefinementMemberView, StepMappingView,
 };
+pub use super::vocabulary::AbstractClassData;
 pub use super::vocabulary::RefinementSystemsData;

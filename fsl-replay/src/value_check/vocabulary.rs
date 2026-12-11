@@ -68,7 +68,8 @@ pub struct Violation {
 pub struct ReproducedViolation {
     pub(super) assignment: Assignment,
     pub(super) violation: Violation,
-    pub(super) package_wire: Option<Result<serde_json::Value, crate::CounterexampleWireError>>,
+    pub(super) package_wire:
+        Option<Result<serde_json::Value, crate::outcome::counterexample::CounterexampleWireError>>,
 }
 
 /// What evaluating one assignment showed.

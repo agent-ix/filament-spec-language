@@ -56181,11 +56181,9 @@ baseline	fsl-replay	variant	outcome::engine::zone::TimedLivenessHalf::Refused
 origin	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::CarriedClocks
 baseline	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::CarriedClocks
 origin	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::CertificateRetention
-baseline	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::CertificateRetention
 origin	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::HiddenCandidateClockBlocks
 baseline	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::HiddenCandidateClockBlocks
 origin	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::ReplayMaterialization
-baseline	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::ReplayMaterialization
 origin	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::SourceKey
 baseline	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::SourceKey
 origin	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::TimedAbstractLivenessTickSource
@@ -73206,4 +73204,4 @@ baseline	fsl-package-base	reexport	NativeJoinLimits::budget	replaces	fsl-package
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_probabilistic_facts	replaces	fsl-eval	method	simulation::model::input::ModelCheckInput::probabilistic_facts
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0xf24c498a1ee83452
+# active fingerprint: 0x27545d52a3937cf5

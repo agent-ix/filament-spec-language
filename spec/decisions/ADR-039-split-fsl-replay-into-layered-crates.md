@@ -137,9 +137,8 @@ certificate checkers stay at the certificate rank. These files stay under
 
 The outcome vocabulary that lower crates use (locus, diagnostic, item label,
 counterexample wire) belongs to the base crate, and so do `outcome::accounting`
-and `outcome::engine` (the rank ADR-040 gives an engine outcome type), except
-`outcome::engine::zone`, which is the engine rank. The rest of `outcome` is the
-rank-5 document crate.
+and `outcome::engine` (the rank ADR-040 gives an engine outcome type), the zone
+engine's outcomes included. The rest of `outcome` is the rank-5 document crate.
 
 ### Settled cuts (QSL-4407)
 
@@ -250,9 +249,11 @@ reading settlement.
 front_end_refusal, front_end_values, hint, label, locus, recording,
 recording_header, recording_vocabulary, schema, spine_stage, statistical_wire,
 unspelled, wire_values}`.
-`outcome::engine` and `outcome::accounting` are mapped to the base crate,
-`outcome::engine::zone` to the engine rank and the rest of `outcome` to the
-outcome document crate. `expression_location_json` is in
+`outcome::engine` and `outcome::accounting` are mapped to the base crate and the
+rest of `outcome` to the outcome document crate. `ZoneCheckRefusal` names only
+engine refusals; settlement's two own refusals, replay materialization and
+certificate retention, are `ZoneSettleRefusal` in `settle::zone_check`, which
+carries the engine's refusal as `Check`. `expression_location_json` is in
 the base module `result`, and `RecordingHeaderStorage::FIELDS` is written in
 `outcome::recording_header`. `move_load_buffering_diagnostics_to_outcome` is a
 free function beside the outcome document; its test in
@@ -407,8 +408,10 @@ are now out of scope rather than producer code.
 analysis's premise refusal, run limit and result, why its global structure was
 not built, and a refinement's safety and liveness results are base data.
 `SafetyUndecided::cause` stays at certificate rank and becomes a free function
-at extraction. `AbstractClass` does not move: the kernel producer calls its
-deciding methods. The new `protocol_analysis` file falls under
+at extraction. `AbstractClass`'s stored data moves to rank 0; the checker keeps
+independent free-function decisions, and the kernel keeps its independent
+producer methods. The engine/checker separation remains intact. The new
+`protocol_analysis` file falls under
 `protocol_analysis/**`, so its types are out of scope rather than producer
 code. The new `refinement::outcome` file stays FR-1051 checker code
 (`refinement/**`), and `spine/protocol_structure/vocabulary.rs` is listed beside

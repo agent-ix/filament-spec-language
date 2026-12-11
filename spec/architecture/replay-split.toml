@@ -23,7 +23,7 @@
 # there). The result-side module
 # `refinement_query`, which only lib.rs re-exports, is owned by the engine.
 # `outcome::accounting` and `outcome::engine` are owned by the envelopes
-# (ADR-040), except `outcome::engine::zone`, which the engine owns.
+# (ADR-040).
 
 version = 1
 source = "fsl-replay/src"
@@ -35,7 +35,7 @@ items = "spec/architecture/replay-split-items.toml"
 [ratchet]
 upward = 4
 sideways = 0
-scc_modules = 21
+scc_modules = 19
 items_upward = 101
 items_sideways = 0
 
@@ -108,9 +108,10 @@ paths = [
     # numbers it holds. The rest of `hybrid_replay` is the certificate rank.
     "hybrid_replay::counterexample", "hybrid_replay::locus", "hybrid_replay::poly",
     "hybrid_replay::real", "hybrid_replay::stack", "hybrid_replay::trace",
-    # The protocol, subject and candidate data of a refinement. The rest of
-    # `refinement` is the certificate rank, except `refinement::step_view` and
-    # `refinement::protocol_witness`.
+    # The protocol, subject, candidate and abstract fairness class data of a
+    # refinement. Fairness decisions remain independently implemented by the
+    # checker and engines. The rest of `refinement` is the certificate rank,
+    # except `refinement::step_view` and `refinement::protocol_witness`.
     "refinement::vocabulary",
     # The stored data of the operation-contract arm. The rest of
     # `contract_check` is the certificate rank.
@@ -190,7 +191,7 @@ package = "fsl-replay-engine"
 rank = 3
 paths = [
     "refinement_query", "refinement::protocol_witness", "refinement::step_view",
-    "compile_entry", "composite", "execute", "instance_records", "outcome::engine::zone",
+    "compile_entry", "composite", "execute", "instance_records",
     "model_check", "monitor_plan", "protocol_analysis",
     "scalar", "scalar_smt", "statistical", "value_check",
     "spine::protocol_premises", "spine::protocol_structure",

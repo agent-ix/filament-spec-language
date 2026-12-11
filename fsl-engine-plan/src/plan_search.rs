@@ -285,6 +285,7 @@ pub trait PlanCertificateChecker {
     /// Check a moved, neutral transport produced by the certificate writer.
     fn check(
         &mut self,
+        system: &ModelSystem<'_>,
         transport: fsl_replay::plan_certificate_transport::PlanCertificateTransport,
         budget: Budget,
         cancel: &Cancel,
@@ -1766,6 +1767,7 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
         let goal_value = best.and_then(|index| self.nodes[index].goal.clone());
         let transport = certificate::transport(written, self.request.lengths, self.request.limits);
         let outcome = match self.checker.check(
+            self.system,
             transport,
             self.budget.clone(),
             self.request.cancel,

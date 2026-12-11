@@ -62,7 +62,10 @@ mod source_journeys {
         ))
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let outcome = output.outcome.as_ref().expect("a lifecycle outcome");
-        let document = serde_json::from_slice(&outcome.to_bytes().unwrap()).unwrap();
+        let document = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(outcome).unwrap(),
+        )
+        .unwrap();
         (output.exit_code, document, output.value.as_value().clone())
     }
 

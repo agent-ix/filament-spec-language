@@ -5,7 +5,6 @@ use filament_checked::key::DeclarationKey;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelKeyError, TimedStop, TimedVacuity};
 use fsl_eval::simulation::{ExpansionStop, RequiresBound};
-use fsl_foundation::budget::OutputAdmissionFailure;
 use fsl_foundation::{Code, ReductionKind};
 use fsl_semantics::family::ClassifyFailure;
 
@@ -14,8 +13,8 @@ pub use super::zone_data::{
 };
 use crate::certificate::zone_certificate::vocabulary::StoredZoneCertificate;
 use crate::{
-    AppliedReduction, CertificateRejection, NonZeno, SymmetryBrokenCause, SymmetryRefusal,
-    TemporalCounterexample, Undetermined,
+    AppliedReduction, NonZeno, SymmetryBrokenCause, SymmetryRefusal, TemporalCounterexample,
+    Undetermined,
 };
 use fsl_eval::automaton::AutomatonError;
 use fsl_route::deadlock::ItemObligation;
@@ -74,9 +73,6 @@ pub enum ZoneCheckOutcome<S> {
 /// Why EN-6 does not take the request.
 #[derive(Debug, thiserror::Error)]
 pub enum ZoneCheckRefusal {
-    /// Replay materialization stopped with its original native output or reservation refusal.
-    #[error(transparent)]
-    ReplayMaterialization(Box<crate::ReplayRefusal>),
     /// The original native constructor stopped before a value existed.
     #[error("native construction stopped: {0:?}")]
     NativeConstruction(ExpansionStop),
@@ -87,14 +83,6 @@ pub enum ZoneCheckRefusal {
         original: ModelKeyError,
         /// The canonical checker code obtained before moving the source.
         code: Code,
-    },
-    /// The request owner refused retaining the original rejected certificate locus.
-    #[error("zone certificate rejection retention refused: {failure:?}")]
-    CertificateRetention {
-        /// The original rule and typed locus, returned unchanged on admission denial.
-        rejection: CertificateRejection,
-        /// The cumulative request owner's original denial.
-        failure: OutputAdmissionFailure,
     },
     /// A state-graph-only exploration stopped before its graph was complete.
     #[error("the zone graph exploration stopped: {0:?}")]

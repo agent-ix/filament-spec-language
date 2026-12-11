@@ -79,20 +79,23 @@ struct ExecutionStep {
     post: Option<ModelState>,
 }
 
-/// Route-owned refinement facts needed by the shared simulation checker.
-pub trait ContractSimulationInput {
-    /// The exact checked or admitted refinement form.
-    fn refinement(&self) -> &dyn RefinementRead;
-    /// Whether FR-146's simulation proof obligations are eligible.
-    fn proof_eligible(&self) -> bool;
-    /// The authenticated concrete operation identity for step row `row`.
-    fn operation(&self, row: usize) -> Option<ContractOperationIdentity>;
+/// Route facts used by the shared operation-contract checker for a simulation.
+///
+/// The route supplies authenticated rows and the already admitted model inputs;
+/// the checker owns the decisions and value encoding that consume them.
+#[derive(Clone, Copy)]
+pub struct ContractSimulationData<'s> {
+    /// The checked or admitted refinement rows.
+    pub refinement: &'s dyn RefinementRead,
+    /// Whether the route's admitted refinement facts permit a contract reading.
+    pub proof_eligible: bool,
     /// The abstract package world selected by the refinement.
-    fn world(&self) -> &dyn RefinementWorld;
+    pub world: &'s dyn RefinementWorld,
+    /// Concrete operation identities in step-row order; `None` marks a row
+    /// that has no concrete operation.
+    pub operations: &'s [Option<ContractOperationIdentity>],
     /// The admitted initial snapshots for the abstract subject.
-    fn abstract_initial(&self) -> &[DocumentRef];
-    /// Encode a typed value under the route's admitted model type environment.
-    fn typed_value_json(&self, value: &Value) -> Option<serde_json::Value>;
+    pub abstract_initial: &'s [DocumentRef],
 }
 
 type Target = ContractSubject;
@@ -499,7 +502,7 @@ pub struct ContractTargetData<'s, 'a> {
     /// The source package, for a source-route item.
     pub package: Option<&'s CheckedPackage>,
     /// The route-owned simulation input, for a simulation item.
-    pub simulation: Option<&'s dyn ContractSimulationInput>,
+    pub simulation: Option<&'s ContractSimulationData<'s>>,
     /// The concrete model system.
     pub concrete: &'s ModelSystem<'a>,
     /// The abstract model system of a simulation item.
@@ -593,7 +596,15 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                         scope.enums(),
                     )
                 }
-                (None, Some(simulation)) => simulation.typed_value_json(value),
+                (None, Some(simulation)) => {
+                    let input = simulation.world.refinement_input();
+                    fsl_eval::simulation::model::typed_value_json(
+                        value,
+                        input.types,
+                        input.variant_types,
+                        input.enums,
+                    )
+                }
                 (None, None) => None,
             };
             encoded.ok_or(Unspelled("contract value"))
@@ -931,7 +942,9 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             (Target::Simulation { row: Some(source) }, ContractObligation::SimulationStep) => {
                 let operation = self
                     .simulation
-                    .and_then(|simulation| simulation.operation(*source))
+                    .and_then(|simulation| {
+                        simulation.operations.get(*source).cloned().flatten()
+                    })
                     .ok_or_else(|| fault("a-simulation-row-is-an-operation-row"))?;
                 Some(self.context_key(&operation.declaring).map_err(stop)?)
             }
@@ -1047,7 +1060,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                 let refinement = self
                     .simulation
                     .ok_or_else(|| ContractCheckError::Fault(fault("simulation-input-exists")))?
-                    .refinement();
+                    .refinement;
                 match (row, case) {
                     (None, ContractCase::Initial(index, state)) => {
                         self.simulation_initial(refinement, *index, state)
@@ -1566,7 +1579,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         let mut evaluated = Evaluated::default();
         let operation = self
             .simulation
-            .and_then(|simulation| simulation.operation(source))
+            .and_then(|simulation| simulation.operations.get(source).cloned().flatten())
             .ok_or_else(|| {
                 ContractCheckError::Fault(fault("a-simulation-row-is-an-operation-row"))
             })?;
