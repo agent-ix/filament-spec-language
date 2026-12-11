@@ -190,8 +190,10 @@ fn parts_saga_observations_distinguish_tracked_untracked_and_third_rework() {
         fsl_replay::spine::read_native_run_result(&serde_json::to_vec(native).unwrap())
             .unwrap_or_else(|error| panic!("{name}: strict native result: {error}"));
         assert_eq!(output.exit_code, exit, "{name}: {native}");
-        let lifecycle: Value =
-            serde_json::from_slice(&output.outcome.unwrap().to_bytes().unwrap()).unwrap();
+        let lifecycle: Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&output.outcome.unwrap()).unwrap(),
+        )
+        .unwrap();
         assert_eq!(
             lifecycle["items"][0]["result"], result,
             "{name}: {lifecycle}"

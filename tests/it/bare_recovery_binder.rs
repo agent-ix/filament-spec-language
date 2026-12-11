@@ -768,7 +768,7 @@ fn assert_case_arm_union(unrelated: &str) -> Vec<Vec<filament_exact::AdmittedCha
         member: "recovery.predicate".to_owned(),
         index: None,
     };
-    let view = source.evaluation_view();
+    let view = fsl_package::evaluation_view::evaluation_view(source);
     let source_selected = view
         .select_protocol_slot(&ProtocolSlotDescriptor::new(
             source_slot.node.clone(),
