@@ -7,6 +7,7 @@ use filament_exact::ScalarLimits;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::diagnostic::Code;
+use fsl_replay::settle::replay_result_function_json;
 use fsl_replay::spine::SpineStage;
 use fsl_replay::{
     call_site, CallSiteUnit, CanonicalAssignment, DependencyInput, DisagreementCause, Identifier,
@@ -185,8 +186,7 @@ fn accounting_work_limit_stops_execution_and_s3_limit_stays_a_stage_refusal() {
         work_units: 1_000,
         output_bytes: 16_384,
     });
-    let json = result
-        .to_function_json(Some(&mut output_owner))
+    let json = replay_result_function_json(&result, Some(&mut output_owner))
         .expect("the incomplete result serializes under its output owner");
     assert!(output_owner.output_bytes() > 0);
     let written: serde_json::Value = serde_json::from_str(&json).expect("the result is JSON");

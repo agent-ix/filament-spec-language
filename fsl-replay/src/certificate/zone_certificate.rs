@@ -83,7 +83,7 @@
 
 mod divergence;
 mod identity;
-mod retention;
+pub(crate) mod retention;
 pub(crate) mod vocabulary;
 mod wire;
 pub(crate) use crate::limits::CertificateCheckLimits;

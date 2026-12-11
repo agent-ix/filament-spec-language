@@ -33,7 +33,8 @@ use fsl_replay::statistical::{
     StatisticalOutcome, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
     StatisticalVerdict, WitnessReplay, WitnessValue,
 };
-use fsl_replay::statistical::{settle_statistical, settle_statistical_refusal, SubjectLimits};
+use fsl_replay::settle::{settle_statistical, settle_statistical_refusal};
+use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::SymmetryRefusal;
 use fsl_replay::{
     settle_exact_prob_build_issue, ExactProbBuildIssue, IncompleteCause, ModelCheckLimit,

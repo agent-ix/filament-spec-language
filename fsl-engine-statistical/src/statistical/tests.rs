@@ -2408,7 +2408,7 @@ fn settle(outcome: StatisticalOutcome) -> fsl_replay::statistical::StatisticalRe
         result_units: 64,
         projection_bytes: 64,
     };
-    fsl_replay::statistical::settle_statistical(
+    fsl_replay::settle::settle_statistical(
         outcome,
         fsl_replay::statistical::SubjectLimits {
             expansion: fsl_eval::simulation::model::ExpansionLimits {

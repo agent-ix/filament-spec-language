@@ -3038,8 +3038,9 @@ fn an_item_notes_each_witness_its_verdict_omits() {
     use filament_semantic_value::catalog::Category;
     use filament_semantic_value::selection::DefinitionRef;
     use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
+    use fsl_replay::settle::settle_statistical;
     use fsl_replay::statistical::{
-        settle_statistical, StatisticalLimits, StatisticalMethod, StatisticalOutcome, SubjectLimits,
+        StatisticalLimits, StatisticalMethod, StatisticalOutcome, SubjectLimits,
     };
 
     let world = World::new(&prob_world::link(CENSORED_LATE_CLAIM));

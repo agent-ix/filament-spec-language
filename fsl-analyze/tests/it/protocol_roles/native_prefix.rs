@@ -13,7 +13,9 @@ use fsl_replay::protocol_analysis::{
     admit_recording_read_charge, native_protocol_recording_root_matches,
     with_producer_native_protocol_prefix,
 };
-use fsl_replay::{NativeProtocolPrefixMember, NativeProtocolPrefixRefusal};
+use fsl_replay::{
+    NativeProtocolPrefixMember, NativeProtocolPrefixRefusal, SeparatingWitnessRecordWire,
+};
 use std::sync::{Arc, Mutex};
 
 const WORK: u64 = 1_000_000_000;
