@@ -152,7 +152,7 @@ pub(crate) fn evaluation_meter_counter(outcome: EvaluationOutcome) -> Option<Lim
 }
 
 /// The step of `cause`.
-pub fn undetermined_step(cause: Undetermined) -> UndeterminedStep {
+pub(crate) fn undetermined_step(cause: Undetermined) -> UndeterminedStep {
     let evaluation = evaluation_of_undetermined(&cause);
     UndeterminedStep::from_parts(cause, evaluation)
 }

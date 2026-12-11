@@ -324,7 +324,7 @@ pub use certificate::settlement::ModelCheckSettlementError;
 pub use certificate::simulation::{
     check_simulation_certificate, CertifiedEdge, CertifiedPosition, EvaluationOutcome, FailedStep,
     IncompleteLimit, SimulationCertificate, SimulationCertificateRequest, SimulationRefusal,
-    undetermined_step, UndeterminedStep,
+    UndeterminedStep,
 };
 pub use certificate::smt::{
     check_refinement_smt_proof, check_smt_proof, ProofFormat, RefinementSmtCertificate,
