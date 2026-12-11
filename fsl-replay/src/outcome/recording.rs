@@ -1276,7 +1276,7 @@ mod tests {
     #[trace("FR-990-AC-16", "FR-990-AC-18", "FR-990-AC-19")]
     #[test]
     fn published_schema_owns_closed_recording_children_and_omission_rules() {
-        let schema = crate::outcome::outcome_schema().expect("published schema compiles");
+        let schema = crate::outcome::schema::outcome_schema().expect("published schema compiles");
         let mut item = entry();
         item["request_index"] = json!(0);
         item["result"] = json!("refuted");
