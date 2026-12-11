@@ -285,11 +285,14 @@ facade. Every site in the Context table is cut before the writer is extracted:
    their node references and application inventory, rejects duplicate,
    contradictory, incomplete or inconsistent rows, and uses them only as
    joins; it does not trust a producer-computed verdict or derived model.
-   A structurally valid alternate row that joins to an existing item can
-   still be accepted because the bytes cannot authenticate row provenance;
-   that is the residual acceptance risk. Deriving these rows from a future
-   wire format that carries the required identities is the follow-up, not a
-   writer call from the checker.
+   A structurally valid alternate declaration row can still join: changing
+   its `original_identity` while retaining the held structural node and exact
+   identity changes the name the bare model gives that record. Since the
+   bytes do not authenticate the row's source-operation provenance, a
+   producer can therefore change a name used by model intake and potentially
+   change which model a claim reaches. This is the residual acceptance risk.
+   Deriving these rows from a future wire format that carries the required
+   identities is the follow-up, not a writer call from the checker.
 
 To agree on QSL-4425 before the rank-2 extraction:
 

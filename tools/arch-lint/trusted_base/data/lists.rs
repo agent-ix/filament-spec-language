@@ -86,6 +86,7 @@ pub(super) const B12_TYPE_ITEMS: &[&str] = &[
     "fsl_eval_kernel::automaton::capture_vector::CaptureBound",
     "fsl_eval_kernel::automaton::capture_vector::CaptureVector",
     "fsl_eval_kernel::automaton::capture_vector::CapturedLane",
+    "fsl_replay::certificate::zone_certificate::AbstractModelJoinSupply",
     "fsl_replay::target::ModelSubjectTarget",
     "fsl_replay::target::ReplayTarget",
     "fsl_replay::hybrid_replay::certificate::wire::HybridCertificate",

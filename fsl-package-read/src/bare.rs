@@ -534,6 +534,201 @@ impl<'p> BarePackage<'p> {
         Ok(self)
     }
 
+    /// Whether this package has a complete, successfully joined identity and
+    /// equality supply for model intake.
+    ///
+    /// Unlike [`Self::with_supply`], this is a strict boundary check: that
+    /// method retains missing or unknown witnesses for callers that defer
+    /// reading them. A caller that is about to construct a model must reject
+    /// such a deferred witness before intake.
+    #[must_use]
+    #[implements("FR-531-AC-22", "FR-531-AC-16")]
+    pub fn has_complete_model_supply(&self) -> bool {
+        if self.identities().is_none() {
+            eprintln!("complete supply failed: joined identities missing");
+            return false;
+        }
+        let Some(supply) = &self.supply else {
+            eprintln!("complete supply failed: supply missing");
+            return false;
+        };
+
+        let mut declaration_nodes = BTreeSet::new();
+        if supply
+            .identities
+            .declarations()
+            .iter()
+            .any(|row| !declaration_nodes.insert(&row.structural_node))
+        {
+            eprintln!("complete supply failed: duplicate declaration node");
+            return false;
+        }
+        let mut required_exact_declarations = BTreeSet::new();
+        let mut required_model_records = BTreeSet::new();
+        let mut required_source_records = BTreeSet::new();
+        let mut required_source_unions = BTreeSet::new();
+        for node in &self.package.resolved_graph().nodes {
+            let Some(CheckedNodeKind::CompositeType(form)) = self.package.node_kind(&node.node_id)
+            else {
+                continue;
+            };
+            if node.declaration.is_none() {
+                continue;
+            }
+            match (&node.owner, form) {
+                (
+                    Some(filament_contract_model::CheckedNodeOwner::Model { .. }),
+                    filament_contract_model::CompositeTypeForm::Record,
+                ) => {
+                    required_exact_declarations.insert(node.node_id.clone());
+                    required_model_records.insert(node.node_id.clone());
+                }
+                (
+                    Some(filament_contract_model::CheckedNodeOwner::Model { .. }),
+                    filament_contract_model::CompositeTypeForm::Union,
+                ) => {
+                    required_exact_declarations.insert(node.node_id.clone());
+                }
+                (
+                    Some(filament_contract_model::CheckedNodeOwner::Source { .. }),
+                    filament_contract_model::CompositeTypeForm::Record,
+                ) => {
+                    required_source_records.insert(node.node_id.clone());
+                }
+                (
+                    Some(filament_contract_model::CheckedNodeOwner::Source { .. }),
+                    filament_contract_model::CompositeTypeForm::Union,
+                ) => {
+                    required_source_unions.insert(node.node_id.clone());
+                }
+                _ => {}
+            }
+        }
+        let supplied_exact_declarations: BTreeSet<_> = supply
+            .identities
+            .declarations()
+            .iter()
+            .map(|row| row.structural_node.clone())
+            .collect();
+        if !exact_node_inventory_matches(
+            &required_exact_declarations,
+            &supplied_exact_declarations,
+            supply.identities.declarations().len(),
+        ) {
+            eprintln!("complete supply failed: exact declaration inventory required={:?}, supplied={:?}, count={}", required_exact_declarations, supplied_exact_declarations, supply.identities.declarations().len());
+            return false;
+        }
+        let mut required_model_fields = BTreeSet::new();
+        for node in &required_model_records {
+            let Some(Ok(projection)) = self.projections.get(node) else {
+                eprintln!("complete supply failed: missing model record projection {node:?}");
+                return false;
+            };
+            let Some(record) = projection.record_view() else {
+                eprintln!("complete supply failed: no model record view {node:?}");
+                return false;
+            };
+            for field in record.fields() {
+                let Ok(member) = MemberId::new(
+                    MemberOwner::Node(record.record_key().clone()),
+                    field.ir_identity(),
+                ) else {
+                    return false;
+                };
+                required_model_fields.insert((node.clone(), member));
+            }
+        }
+        let supplied_model_fields: BTreeSet<_> = supply
+            .identities
+            .fields()
+            .iter()
+            .map(|row| (row.record_node.clone(), row.member_id.clone()))
+            .collect();
+        if supplied_model_fields.len() != supply.identities.fields().len()
+            || supplied_model_fields != required_model_fields
+        {
+            eprintln!(
+                "complete supply failed: model fields required={:?}, supplied={:?}, count={}",
+                required_model_fields,
+                supplied_model_fields,
+                supply.identities.fields().len()
+            );
+            return false;
+        }
+        let supplied_source_records: BTreeSet<_> = supply
+            .identities
+            .source_records()
+            .iter()
+            .map(|row| row.structural_node.clone())
+            .collect();
+        if !exact_node_inventory_matches(
+            &required_source_records,
+            &supplied_source_records,
+            supply.identities.source_records().len(),
+        ) {
+            eprintln!(
+                "complete supply failed: source records required={:?}, supplied={:?}, count={}",
+                required_source_records,
+                supplied_source_records,
+                supply.identities.source_records().len()
+            );
+            return false;
+        }
+        let supplied_source_unions: BTreeSet<_> = supply
+            .identities
+            .source_unions()
+            .iter()
+            .map(|row| row.structural_node.clone())
+            .collect();
+        if !exact_node_inventory_matches(
+            &required_source_unions,
+            &supplied_source_unions,
+            supply.identities.source_unions().len(),
+        ) {
+            eprintln!(
+                "complete supply failed: source unions required={:?}, supplied={:?}, count={}",
+                required_source_unions,
+                supplied_source_unions,
+                supply.identities.source_unions().len()
+            );
+            return false;
+        }
+        // Selecting succeeds only after the native join has rejected duplicate
+        // or contradictory exact rows and checked all row references.
+
+        let expected = self
+            .package
+            .checked_term_data()
+            .map_or(&[][..], |data| data.equality_decisions.as_slice());
+        let Some(equality) = supply.equality else {
+            eprintln!(
+                "complete supply failed: equality absent but expected {} and self {}",
+                expected.len(),
+                self.equality.len()
+            );
+            return expected.is_empty() && self.equality.is_empty();
+        };
+
+        let applications = equality.applications();
+        let expected_rows: Vec<_> = expected
+            .iter()
+            .map(|row| (&row.application, &row.occurrence))
+            .collect();
+        let supplied_rows: Vec<_> = applications
+            .iter()
+            .map(|row| (&row.application, &row.occurrence))
+            .collect();
+        let complete = equality_application_inventory_matches(&expected_rows, &supplied_rows)
+            && self.equality.len() == expected.len()
+            && expected
+                .iter()
+                .all(|row| matches!(self.equality.get(&row.application), Some(Ok(_))));
+        if !complete {
+            eprintln!("complete supply failed: equality expected={expected_rows:?}, supplied={supplied_rows:?}, self={}", self.equality.len());
+        }
+        complete
+    }
+
     /// The selected objects, projected once under `budget` (FR-533
     /// "Observation admission"). A budget denial is the caller's; any other
     /// refusal is retained for admission.
@@ -729,9 +924,7 @@ impl<'p> BarePackage<'p> {
 
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
-    pub fn equality_decisions(
-        &self,
-    ) -> &crate::reader_protocol_projection::EqualityDecisions {
+    pub fn equality_decisions(&self) -> &crate::reader_protocol_projection::EqualityDecisions {
         &self.equality
     }
 
@@ -918,6 +1111,85 @@ impl<'p> BarePackage<'p> {
     /// not listed.
     pub fn dependencies(&self) -> Vec<&'p CheckedPackageV2> {
         crate::analysis_view::closure(self.package)
+    }
+}
+
+fn exact_node_inventory_matches(
+    expected: &BTreeSet<CheckedNodeId>,
+    supplied: &BTreeSet<CheckedNodeId>,
+    supplied_count: usize,
+) -> bool {
+    supplied.len() == supplied_count && supplied == expected
+}
+
+fn equality_application_inventory_matches(
+    expected: &[(&CheckedNodeId, &filament_contract_model::CheckedOccurrence)],
+    supplied: &[(&CheckedNodeId, &filament_contract_model::CheckedOccurrence)],
+) -> bool {
+    if expected.len() != supplied.len() {
+        return false;
+    }
+    let mut expected_by_id = BTreeMap::new();
+    for (application, occurrence) in expected {
+        if expected_by_id.insert(*application, *occurrence).is_some() {
+            return false;
+        }
+    }
+    let mut supplied_by_id = BTreeMap::new();
+    for (application, occurrence) in supplied {
+        if supplied_by_id.insert(*application, *occurrence).is_some() {
+            return false;
+        }
+    }
+    expected_by_id == supplied_by_id
+}
+
+#[cfg(test)]
+mod model_supply_tests {
+    use super::equality_application_inventory_matches;
+    use filament_contract_model::{CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole};
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    fn id(name: &str) -> CheckedNodeId {
+        serde_json::from_value(json!({ "package": "p", "path": [name], "ordinal": 0 }))
+            .expect("fixture node id")
+    }
+
+    fn occurrence(ordinal: u64) -> CheckedOccurrence {
+        CheckedOccurrence {
+            role: CheckedOccurrenceRole::Expression,
+            ordinal,
+        }
+    }
+
+    #[trace("FR-531-AC-16")]
+    #[test]
+    fn equality_application_inventory_rejects_missing_extra_duplicate_and_conflicting_rows() {
+        let a = id("a");
+        let b = id("b");
+        let c = id("c");
+        let occurrence_a = occurrence(0);
+        let occurrence_b = occurrence(1);
+        let expected = [(&a, &occurrence_a), (&b, &occurrence_b)];
+
+        assert!(equality_application_inventory_matches(&expected, &expected));
+        assert!(!equality_application_inventory_matches(
+            &expected,
+            &[(&a, &occurrence_a)],
+        ));
+        assert!(!equality_application_inventory_matches(
+            &expected,
+            &[(&a, &occurrence_a), (&c, &occurrence_b)],
+        ));
+        assert!(!equality_application_inventory_matches(
+            &expected,
+            &[(&a, &occurrence_a), (&a, &occurrence_a)],
+        ));
+        assert!(!equality_application_inventory_matches(
+            &expected,
+            &[(&a, &occurrence(2)), (&b, &occurrence_b)],
+        ));
     }
 }
 

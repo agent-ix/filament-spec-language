@@ -128,7 +128,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_package::{BarePackage, CheckedPackage};
+use fsl_package::{BarePackage, BareSupply, CheckedPackage, ReadEqualityRows, ReadIdentityRows};
 use fsl_package_base::{AnalysisEmission, EmitRefusal, EmittedPackage, PackageProvision};
 use fsl_package_read::{read_import_view, resolve_state_graph_root, AdmittedPackages};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
@@ -152,6 +152,8 @@ use crate::timed::{clock_constraints, follow_carries};
 
 #[cfg(test)]
 mod byte_pin_tests;
+#[cfg(test)]
+mod join_supply_tests;
 #[cfg(test)]
 mod obligation_tests;
 #[cfg(test)]
@@ -188,6 +190,22 @@ pub struct AbstractPackageProvision {
     pub package: EmittedPackage,
     /// The source identity used only for reader diagnostic loci.
     pub artifact_identity: RawSourceRef,
+    /// The plain identity and equality rows used to join the admitted package
+    /// into the checker's model intake.
+    pub join_supply: AbstractModelJoinSupply,
+}
+
+/// The identity and equality rows admitted beside an abstract package.
+///
+/// These rows are data for the reader's joins. The zone checker validates
+/// them against the admitted package before model intake; they do not decide
+/// the certificate verdict or its identity.
+#[derive(Clone)]
+pub struct AbstractModelJoinSupply {
+    /// The exact identity rows supplied for the abstract package.
+    pub identities: ReadIdentityRows,
+    /// The exact equality rows supplied for the abstract package.
+    pub equality: ReadEqualityRows,
 }
 
 /// One certificate node as the checker reads it.
@@ -970,6 +988,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     // FR-245 "Refinement form": both packages recompiled, the part's
     // identity compared before any system is opened.
     let opened;
+    let abstract_provision;
     let mut abstract_admitted;
     let abstract_bare;
     let abstract_model;
@@ -1021,7 +1040,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 &source_provision.closure,
             )
             .map_err(|refusal| ZoneCertificateRefusal::Provision(Box::new(refusal)))?;
-            let abstract_provision = match abstract_package {
+            abstract_provision = match abstract_package {
                 Ok(provision) => provision,
                 Err(refusal) => return Err(ZoneCertificateRefusal::Package(Box::new(refusal))),
             };
@@ -1060,7 +1079,12 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 &abstract_provision.artifact_identity,
             )
             .map_err(ZoneCertificateRefusal::ProvisionBinding)?;
-            abstract_bare = BarePackage::new(abstract_checked);
+            let mut join_budget = simulation.emit.read_limits().native_join_budget();
+            abstract_bare = bare_from_abstract_model_join_supply(
+                abstract_checked,
+                &abstract_provision.join_supply,
+                &mut join_budget,
+            )?;
             abstract_model = fsl_eval::simulation::model::PackageModelInput::of(
                 &abstract_bare,
                 simulation.packages,
@@ -1296,6 +1320,27 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         Err(Halt::Verdict(verdict)) => Ok(verdict),
         Err(Halt::Refusal(refusal)) => Err(refusal),
     }
+}
+
+#[implements("FR-531-AC-12", "FR-531-AC-15")]
+fn bare_from_abstract_model_join_supply<'p, O>(
+    package: &'p filament_contract_model::CheckedPackageV2,
+    supply: &'p AbstractModelJoinSupply,
+    join_budget: &mut filament_contract_model::NativeJoinBudget,
+) -> Result<BarePackage<'p>, ZoneCertificateRefusal<O>> {
+    let bare = BarePackage::new(package)
+        .with_supply(
+            BareSupply {
+                identities: &supply.identities,
+                equality: Some(&supply.equality),
+            },
+            join_budget,
+        )
+        .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
+    if !bare.has_complete_model_supply() {
+        return Err(ZoneCertificateRefusal::UnsupportedItem);
+    }
+    Ok(bare)
 }
 
 /// A clause: its TT-1 atom, or `None` for a TT-2 clause its automaton
