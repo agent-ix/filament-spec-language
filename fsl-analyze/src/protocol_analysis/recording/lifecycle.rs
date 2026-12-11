@@ -111,8 +111,7 @@ impl RecordingNativeFacts {
         }
     }
 
-    /// The native refusal that stopped prefix construction, when it was neither
-    /// an evidence refusal nor an owner refusal.
+    /// The original refusal classified as stopped.
     pub fn stopped(&self) -> Option<&fsl_replay::NativeProtocolPrefixRefusal> {
         match &self.authority {
             NativeAuthority::OriginalStopped(error) => Some(error),
