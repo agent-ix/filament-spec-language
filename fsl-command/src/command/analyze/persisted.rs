@@ -1430,7 +1430,10 @@ impl<'a> AnalyzeReadContext<'a> {
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units: self.inputs.limits.accounting.work_units,
-                output_bytes: self.inputs.limits.emit.output_bytes,
+                output_bytes: fsl_package_base::internal::emit_limit_values(
+                    &self.inputs.limits.emit,
+                )
+                .0,
             },
         );
         let native = fsl_analyze::analyze::analyze_document_routed(

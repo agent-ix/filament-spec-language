@@ -2,6 +2,7 @@
 //! Cross-crate construction access for the package writer and reader.
 
 use alloc::vec::Vec;
+use filament_checked::model::temporal::TemporalProfile;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -214,6 +215,61 @@ pub fn temporal_clock_selection_fields(
     )
 }
 
+/// Read the clock and cause used to locate a refused dependency selection.
+pub fn clock_selection_refusal_fields(
+    refusal: &crate::ClockSelectionRefusal,
+) -> (&crate::ClockSelectionCause, &str) {
+    (&refusal.cause, &refusal.clock)
+}
+
+/// Read the declaration attached to a clock-selection refusal.
+pub fn clock_selection_refusal_declaration(
+    refusal: &crate::ClockSelectionRefusal,
+) -> Option<&crate::ClockSelectionDeclaration> {
+    refusal.declaration.as_ref()
+}
+
+/// Read the declaration name and profile attached to a clock-selection refusal.
+pub fn clock_selection_declaration_fields(
+    declaration: &crate::ClockSelectionDeclaration,
+) -> (&str, filament_checked::model::temporal::TemporalProfile) {
+    (&declaration.name, declaration.profile)
+}
+
+/// Construct a clock-selection declaration payload at the package boundary.
+pub fn clock_selection_declaration(
+    name: String,
+    profile: TemporalProfile,
+) -> crate::ClockSelectionDeclaration {
+    crate::ClockSelectionDeclaration { name, profile }
+}
+
+/// Construct a clock-selection refusal payload at the package boundary.
+pub fn clock_selection_refusal(
+    cause: crate::ClockSelectionCause,
+    clock: String,
+    declaration: Option<crate::ClockSelectionDeclaration>,
+    supplied: Option<&'static str>,
+    unit: Option<String>,
+) -> crate::ClockSelectionRefusal {
+    crate::ClockSelectionRefusal {
+        cause,
+        clock,
+        declaration,
+        supplied,
+        unit,
+    }
+}
+
+/// Attach the parsed hyper-trace identity to a selected clock configuration.
+pub fn temporal_clock_selection_with_trace(
+    mut selection: crate::TemporalClockSelection,
+    trace: Option<Box<str>>,
+) -> crate::TemporalClockSelection {
+    selection.trace = trace;
+    selection
+}
+
 /// Read the emitted declaration and occurrence identity of one temporal clause.
 pub fn temporal_clause_ref_fields(
     clause: &crate::TemporalClauseRef,
@@ -259,6 +315,23 @@ pub fn emit_limit_values(limits: &crate::EmitLimits) -> (u64, u64, u64) {
 /// Read limits needed by the reader's structural preflight.
 pub fn read_limit_values(limits: &crate::V2ReadLimits) -> (usize, u64) {
     (limits.artifact_bytes, limits.storage)
+}
+
+/// Read the native-join work ceiling from the reader's limits.
+pub fn read_limit_work(limits: &crate::V2ReadLimits) -> u64 {
+    limits.work
+}
+
+/// Read the strict-read allocation ceiling from the reader's limits.
+pub fn read_limit_storage_bytes(limits: &crate::V2ReadLimits) -> u64 {
+    limits.read_storage_bytes
+}
+
+/// Read the stage limit retained by a native-join refusal.
+pub fn native_join_limit_error_limit(
+    error: &crate::NativeJoinLimitError,
+) -> &fsl_foundation::diagnostic::LimitExceeded {
+    &error.limit
 }
 
 /// Set the reader's native-join storage ceiling without exposing limit fields.

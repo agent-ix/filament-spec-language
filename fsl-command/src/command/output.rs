@@ -738,17 +738,26 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         RunCause::Spine(failure) => (
             types::Stage::Spine(failure.refusal.stage()),
             match clock_selection_refusal(&failure.refusal) {
-                Some(refusal) => types::Details::ClockSelection {
-                    cause: fsl_package_base::internal::clock_selection_cause_as_str(
-                        refusal.cause,
-                    ),
-                    clock: &refusal.clock,
-                    declaration: refusal.declaration.as_ref().map(|at| at.name.as_str()),
-                    profile: refusal.declaration.as_ref().map(|at| at.profile.identity()),
-                    source: &failure.source,
-                    path: &failure.path,
-                    span: failure.span,
-                },
+                Some(refusal) => {
+                    let (cause, clock) =
+                        fsl_package_base::internal::clock_selection_refusal_fields(refusal);
+                    let declaration =
+                        fsl_package_base::internal::clock_selection_refusal_declaration(refusal);
+                    let (declaration_name, profile) = declaration.map_or((None, None), |at| {
+                        let (name, profile) =
+                            fsl_package_base::internal::clock_selection_declaration_fields(at);
+                        (Some(name), Some(profile))
+                    });
+                    types::Details::ClockSelection {
+                        cause: fsl_package_base::internal::clock_selection_cause_as_str(*cause),
+                        clock,
+                        declaration: declaration_name,
+                        profile: profile.map(|profile| profile.identity()),
+                        source: &failure.source,
+                        path: &failure.path,
+                        span: failure.span,
+                    }
+                }
                 None => match failure.refusal.imported_check_origin() {
                     Some(Some((path, source_identity, span))) => types::Details::ImportedSpine {
                         path,

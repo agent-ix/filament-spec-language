@@ -31,12 +31,12 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{EmitLimits, EmittedPackage};
+use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::planner::{interface_mismatch, InterfaceMismatch};
 use fsl_replay::value_check::{ValueCheckSelection, ValueTarget};
 use fsl_replay::{Certification, InconclusiveCause, Value};
 use fsl_route::request::{ExtentClassification, ItemKind, RequirementItem};
 use fsl_route::{BackendDescriptor, CandidateOutcome, ProviderOrigin, Registry};
-use fsl_package_base::wire_id::WireGraph;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
@@ -188,7 +188,10 @@ pub fn run(
                     fsl_foundation::budget::OutputAdmission::new(
                         fsl_foundation::budget::OutputAdmissionLimits {
                             work_units: limits.accounting.work_units,
-                            output_bytes: limits.emit.output_bytes,
+                            output_bytes: fsl_package_base::internal::emit_limit_values(
+                                &limits.emit,
+                            )
+                            .0,
                         },
                     ),
                 ),
@@ -256,7 +259,10 @@ pub fn run(
                     fsl_foundation::budget::OutputAdmission::new(
                         fsl_foundation::budget::OutputAdmissionLimits {
                             work_units: limits.accounting.work_units,
-                            output_bytes: limits.emit.output_bytes,
+                            output_bytes: fsl_package_base::internal::emit_limit_values(
+                                &limits.emit,
+                            )
+                            .0,
                         },
                     ),
                 ),

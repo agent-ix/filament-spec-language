@@ -3392,7 +3392,10 @@ fn run_extracted_clause_bytes(
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: request.accounting.work_units,
-            output_bytes: overrides::item_limits(overrides).emit.output_bytes,
+            output_bytes: fsl_package_base::internal::emit_limit_values(
+                &overrides::item_limits(overrides).emit,
+            )
+            .0,
         },
     );
     let report =
@@ -5339,11 +5342,17 @@ fn handoff_clock_selections(
         fsl_replay::spine::RequestClocks::model_selections(checked.package()).unwrap_or_default();
     let mut named: Vec<crate::package_inputs::ClockSelection> = Vec::new();
     for selection in selections {
-        if selection.trace.is_some()
+        let (_, _, _, selection_span, selection_trace) =
+            fsl_package_base::internal::temporal_clock_selection_fields(selection);
+        let (selection_clock, _, _, _, _) =
+            fsl_package_base::internal::temporal_clock_selection_fields(selection);
+        if selection_trace.is_some()
             && derived.iter().any(|held| {
-                held.declaration_span == selection.declaration_span
-                    && held.trace == selection.trace
-                    && held.clock == selection.clock
+                let (held_clock, _, _, held_span, held_trace) =
+                    fsl_package_base::internal::temporal_clock_selection_fields(held);
+                held_span == selection_span
+                    && held_trace == selection_trace
+                    && held_clock == selection_clock
             })
         {
             continue;
@@ -5355,7 +5364,7 @@ fn handoff_clock_selections(
             .find(|node| {
                 graph
                     .temporal_clause_facts_of(node)
-                    .is_some_and(|facts| facts.span() == selection.declaration_span)
+                    .is_some_and(|facts| facts.span() == selection_span)
             })
             .map(|node| node.clause().name().to_owned())
             .or_else(|| {
@@ -5375,7 +5384,7 @@ fn handoff_clock_selections(
                     .find(|(_, facts, index)| {
                         facts
                             .and_then(|facts| facts.compensation_span(*index))
-                            .is_some_and(|span| span == selection.declaration_span)
+                            .is_some_and(|span| span == selection_span)
                     })
                     .map(|(template, _, _)| template.name().to_owned())
             })
@@ -5387,7 +5396,7 @@ fn handoff_clock_selections(
                     .find(|hyper| {
                         graph
                             .hyper_clause_facts_of(hyper)
-                            .is_some_and(|facts| facts.span() == selection.declaration_span)
+                            .is_some_and(|facts| facts.span() == selection_span)
                     })
                     .map(|hyper| hyper.name().to_owned())
             });
@@ -5407,12 +5416,12 @@ fn handoff_clock_selections(
                 .find(|(_, _, facts, index)| {
                     facts
                         .and_then(|facts| facts.await_span(*index))
-                        .is_some_and(|span| span == selection.declaration_span)
+                        .is_some_and(|span| span == selection_span)
                 });
             if let Some((protocol, awaited, _, _)) = awaited {
                 let found = crate::package_inputs::ClockSelection {
                     clause: format!("await {}::{}", protocol.name(), awaited.name()),
-                    clock: selection.clock.clone(),
+                    clock: selection_clock.clone(),
                 };
                 if !named.contains(&found) {
                     named.push(found);
@@ -5422,7 +5431,7 @@ fn handoff_clock_selections(
         };
         let found = crate::package_inputs::ClockSelection {
             clause: name,
-            clock: selection.clock.clone(),
+            clock: selection_clock.clone(),
         };
         if !named.contains(&found) {
             named.push(found);
@@ -6550,7 +6559,10 @@ fn prepare_lowering(
         behaviours,
         source: text,
         sources,
-        emit_output_bytes: overrides::item_limits(overrides).emit.output_bytes,
+        emit_output_bytes: fsl_package_base::internal::emit_limit_values(
+            &overrides::item_limits(overrides).emit,
+        )
+        .0,
     })))
 }
 
@@ -6674,7 +6686,10 @@ fn prepare_complete_run(
         let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
         return Ok(PreparedRun::Clause(Box::new(PreparedClauseRun {
             work_units: request.accounting.work_units,
-            emit_output_bytes: overrides::item_limits(overrides).emit.output_bytes,
+            emit_output_bytes: fsl_package_base::internal::emit_limit_values(
+                &overrides::item_limits(overrides).emit,
+            )
+            .0,
             request: Box::new(request),
             sources,
         })));

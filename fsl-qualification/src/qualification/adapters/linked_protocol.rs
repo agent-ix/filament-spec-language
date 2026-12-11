@@ -4,7 +4,7 @@
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
-use fsl_command::command::{self, RunLimits, RequestOverrides, RunCause};
+use fsl_command::command::{self, RequestOverrides, RunCause, RunLimits};
 use fsl_foundation::unique_json::Deep;
 use fsl_foundation::wire_format::WireFormat;
 use fsl_semantics::check::{CheckCause, ProtocolAnchorCause};
@@ -147,7 +147,9 @@ fn execute_inner(
     let mut budget = limits
         .native_join_limits()
         .budget()
-        .with_read_storage_limit(limits.read_storage_bytes);
+        .with_read_storage_limit(fsl_package_base::internal::read_limit_storage_bytes(
+            &limits,
+        ));
     let package = fsl_package::admit_checked_package_with_evidence(
         outcome.package_bytes(),
         &evidence,
@@ -163,9 +165,8 @@ fn execute_inner(
         .iter()
         .map(|node| node.node_id.clone())
         .collect();
-    let graph =
-        fsl_package::wire_id::WireGraph::with_operand_rows(&ids, &checked.operand_rows)
-            .map_err(|error| Failure::decode("/package", error.to_string()))?;
+    let graph = fsl_package::wire_id::WireGraph::with_operand_rows(&ids, &checked.operand_rows)
+        .map_err(|error| Failure::decode("/package", error.to_string()))?;
     let mut roles = Vec::new();
     for occurrence in occurrences {
         let declaration = graph

@@ -212,7 +212,8 @@ pub fn settle_step_simulations(
     let rows = entries.len() - 1;
     let output_owner = OutputAdmission::new(OutputAdmissionLimits {
         work_units: request.concrete_limits.meter.work_units,
-        output_bytes: request.concrete_limits.emit.output_bytes,
+        output_bytes: fsl_package_base::internal::emit_limit_values(&request.concrete_limits.emit)
+            .0,
     });
     let verdicts = records
         .iter_mut()
