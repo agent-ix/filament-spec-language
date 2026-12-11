@@ -933,10 +933,12 @@ fn context(fixture: &Fixture, limits: CallerLimits) -> PluginReplayContext {
         &fixture.emitted,
         &fixture.models,
         limits,
-        source_invocation,
-        invocation,
-        observation,
-        source_documents,
+        PluginReplayInvocation::new(
+            source_invocation,
+            invocation,
+            observation,
+            source_documents,
+        ),
     )
 }
 
