@@ -42,8 +42,11 @@ fn parse_with(
 }
 
 fn document_value(document: &OutcomeDocument) -> Value {
-    serde_json::from_slice(&document.to_bytes().expect("the document encodes"))
-        .expect("the document is JSON")
+    serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(document)
+            .expect("the document encodes"),
+    )
+    .expect("the document is JSON")
 }
 
 /// FR-002-AC-1, FR-010-AC-1 (TC-012, TC-015): the fixture parses to an
