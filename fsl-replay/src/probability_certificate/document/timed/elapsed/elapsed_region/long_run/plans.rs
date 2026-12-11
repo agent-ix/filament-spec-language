@@ -489,11 +489,12 @@ pub(super) fn laws_at_fire(
         for cell in given::ordered_trees_with(
             cell,
             ready,
-            Some(&fire),
-            None,
+            given::OrderedTreeObservation::Actual {
+                point: &fire,
+                choices: &actual,
+            },
             &ages,
             due,
-            Some(&actual),
             source,
             budget,
         )? {
