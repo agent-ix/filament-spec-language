@@ -6,7 +6,7 @@
 
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use filament_semantic_value::catalog::Category;
-use fsl_analyze::schedulability::{analyze, ScheduleLimits};
+use fsl_engine_zone::schedulability::{analyze, ScheduleLimits};
 use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
 use fsl_replay::{
     recompute, settle, AmcEvidence, Certification, ClosedFormAnalysis, ClosedFormCheck,

@@ -85,8 +85,10 @@ use super::concretise::{concretise, Concrete, Target};
 use super::divergence::Escape;
 use super::liveness::Liveness;
 use super::{scale_constants, Bound, Dbm, DbmError};
-use crate::model_check::instance_end::End;
-use crate::model_check::reduce::{admit, closure_under_limit, instance_groups, ClosureRefusal};
+use fsl_engine_kernel::model_check::instance_end::End;
+use fsl_engine_kernel::model_check::reduce::{
+    admit, closure_under_limit, instance_groups, ClosureRefusal,
+};
 use fsl_eval::automaton::{
     position_automaton, AutomatonError, PositionAutomaton, Read, Stamp, WindowAtomStop,
     WindowClaim, WindowFault, WindowRefusal,
@@ -2065,7 +2067,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         }
         let steps = self.timed(self.timed.guarded_expansion(state))?;
         #[cfg(test)]
-        let steps = crate::model_check::scripted::apply_guarded_for_test(state, steps);
+        let steps = fsl_engine_kernel::model_check::scripted::apply_guarded_for_test(state, steps);
         let mut steps = steps;
         if matches!(self.judged, Judged::StateGraph) {
             // The state-graph route retains the undefined guard and

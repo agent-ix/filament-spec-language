@@ -73,7 +73,7 @@ impl Proof {
 
 /// Build FR-418's reachable-zone certificate for an FR-712 state-graph
 /// proof. A state-graph certificate has no time-divergence admission witness.
-pub(crate) fn state_graph_certificate<S>(
+pub fn state_graph_certificate<S>(
     subject: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     graph: &TimedStateGraph,
     obligation: ItemObligation<S>,
