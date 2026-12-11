@@ -543,10 +543,9 @@ pub fn run_engine_probe(
     objects: usize,
     values: usize,
     parser: &ParserContext,
-) -> Result<fsl_analyze::model_check::ModelCheckProbeSnapshot, AxisError> {
-    use fsl_analyze::model_check::{
-        check_model_with_probe_counters, ModelCheckProbe, ModelCheckRequest,
-    };
+) -> Result<fsl_engine_explicit::model_check::ModelCheckProbeSnapshot, AxisError> {
+    use fsl_analyze::model_check::ModelCheckRequest;
+    use fsl_engine_explicit::model_check::{check_model_with_probe_counters, ModelCheckProbe};
 
     let top = values.saturating_sub(1);
     let declarations = match axis {
@@ -1003,8 +1002,14 @@ pub fn run_identity_probe(
     objects: usize,
     values: usize,
     parser: &ParserContext,
-) -> Result<(Work, fsl_analyze::model_check::ModelCheckProbeSnapshot), AxisError> {
-    use fsl_analyze::model_check::{check_model_with_probe_counters, ModelCheckProbe};
+) -> Result<
+    (
+        Work,
+        fsl_engine_explicit::model_check::ModelCheckProbeSnapshot,
+    ),
+    AxisError,
+> {
+    use fsl_engine_explicit::model_check::{check_model_with_probe_counters, ModelCheckProbe};
     let world = match axis {
         "state_graph" | "state_graph_symmetric" => {
             ring_state_graph(objects, values, axis == "state_graph_symmetric", parser)?
