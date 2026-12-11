@@ -14,13 +14,13 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::object_environment::{
-    object_reference_witness, read_object_environment, write_object_environment, EnvironmentLabels,
-    EnvironmentModel, EnvironmentObject, EnvironmentPopulation, ObjectEnvironmentRef,
-    ObjectEnvironmentRefusal, ObjectReferenceError,
+    read_object_environment, write_object_environment, EnvironmentLabels, EnvironmentModel,
+    EnvironmentObject, EnvironmentPopulation, ObjectEnvironmentRef, ObjectEnvironmentRefusal,
 };
 use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::witness::{DecodeRefusal, WitnessBinding, WitnessField, WitnessSlot, WitnessValueType};
 use crate::SnapshotValue;
+use crate::{object_reference_witness, ObjectReferenceError};
 use filament_checked::key::DeclarationKey;
 
 pub(crate) const PACKAGE: &str = "test/graph";
