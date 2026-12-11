@@ -35,89 +35,87 @@ struct ReplayWire {
     supplied: Option<SuppliedWire>,
 }
 
-impl ReplayResult {
-    /// Serialize a replay's complete typed result as its FSpec FR-323 `results`
-    /// row. This reads the settled owner value and runs no evaluation or
-    /// admission.
-    ///
-    /// # Errors
-    ///
-    /// [`CauseCodecError`] for a value the strict witness codec cannot encode.
-    pub fn to_function_json(
-        &self,
-        mut owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
-    ) -> Result<String, CauseCodecError> {
-        let row_category = self.category().as_str();
-        let (arm, settlement, value, regions, record) = match self {
-            Self::Input(result) => (
-                "input",
-                match result.settlement() {
-                    InputSettlement::ReproducedWithoutWitness => "reproduced-without-witness",
-                    InputSettlement::Inconclusive => "inconclusive",
-                },
-                result.value(),
-                result.resolved_regions(),
-                None,
-            ),
-            Self::Witness(result) => (
-                "witness",
-                match result.settlement() {
-                    WitnessSettlement::ReproducedWithEvaluatedWitness => {
-                        "reproduced-with-evaluated-witness"
-                    }
-                    WitnessSettlement::Inconclusive => "inconclusive",
-                },
-                result.value(),
-                result.resolved_regions(),
-                result.record(),
-            ),
-            Self::ObservedTemporal(result) => {
-                let encoded = arms::observed(row_category, result, owner.as_deref_mut())?;
-                admit_replay_output(owner.as_deref_mut(), encoded.len())?;
-                return Ok(encoded);
-            }
-            Self::ModelGraph(result) => {
-                let encoded = arms::model_graph(row_category, result)?;
-                admit_replay_output(owner.as_deref_mut(), encoded.len())?;
-                return Ok(encoded);
-            }
-            Self::ProtocolAnalysis(result) => {
-                let encoded = arms::protocol_analysis(row_category, result)?;
-                admit_replay_output(owner.as_deref_mut(), encoded.len())?;
-                return Ok(encoded);
-            }
-            Self::Hybrid(result) => {
-                let encoded = arms::hybrid(result)?;
-                admit_replay_output(owner.as_deref_mut(), encoded.len())?;
-                return Ok(encoded);
-            }
-        };
-        let wire = ReplayWire {
-            arm,
-            settlement,
-            category: self.category().as_str(),
-            value: value.map(|crate::EvaluatedValue::Boolean(value)| value),
-            charges: Charges::from(self.charges()),
-            disagreement: self
-                .disagreement()
-                .map(|cause| CauseWire::of(cause, None))
-                .transpose()?,
-            resolved_regions: regions
-                .iter()
-                .map(|region| {
-                    crate::OutcomeLocus::from(&fsl_foundation::diagnostic::Locus::Region(
-                        region.clone(),
-                    ))
-                })
-                .collect(),
-            record: record.map(RecordWire::of).transpose()?,
-            limit: self.limit().map(limit_wire),
-            supplied: self.pre_call_limit().map(SuppliedWire::from),
-        };
-        let encoded = serde_json::to_string(&wire)?;
-        admit_replay_output(owner.as_deref_mut(), encoded.len())?;
-        Ok(encoded)
-    }
+/// Serialize a replay's complete typed result as its FSpec FR-323 `results`
+/// row. This reads the settled owner value and runs no evaluation or
+/// admission.
+///
+/// # Errors
+///
+/// [`CauseCodecError`] for a value the strict witness codec cannot encode.
+pub fn replay_result_function_json(
+    result: &ReplayResult,
+    mut owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+) -> Result<String, CauseCodecError> {
+    let row_category = result.category().as_str();
+    let (arm, settlement, value, regions, record) = match result {
+        ReplayResult::Input(result) => (
+            "input",
+            match result.settlement() {
+                InputSettlement::ReproducedWithoutWitness => "reproduced-without-witness",
+                InputSettlement::Inconclusive => "inconclusive",
+            },
+            result.value(),
+            result.resolved_regions(),
+            None,
+        ),
+        ReplayResult::Witness(result) => (
+            "witness",
+            match result.settlement() {
+                WitnessSettlement::ReproducedWithEvaluatedWitness => {
+                    "reproduced-with-evaluated-witness"
+                }
+                WitnessSettlement::Inconclusive => "inconclusive",
+            },
+            result.value(),
+            result.resolved_regions(),
+            result.record(),
+        ),
+        ReplayResult::ObservedTemporal(result) => {
+            let encoded = arms::observed(row_category, result, owner.as_deref_mut())?;
+            admit_replay_output(owner.as_deref_mut(), encoded.len())?;
+            return Ok(encoded);
+        }
+        ReplayResult::ModelGraph(result) => {
+            let encoded = arms::model_graph(row_category, result)?;
+            admit_replay_output(owner.as_deref_mut(), encoded.len())?;
+            return Ok(encoded);
+        }
+        ReplayResult::ProtocolAnalysis(result) => {
+            let encoded = arms::protocol_analysis(row_category, result)?;
+            admit_replay_output(owner.as_deref_mut(), encoded.len())?;
+            return Ok(encoded);
+        }
+        ReplayResult::Hybrid(result) => {
+            let encoded = arms::hybrid(result)?;
+            admit_replay_output(owner.as_deref_mut(), encoded.len())?;
+            return Ok(encoded);
+        }
+    };
+    let wire = ReplayWire {
+        arm,
+        settlement,
+        category: result.category().as_str(),
+        value: value.map(|crate::EvaluatedValue::Boolean(value)| value),
+        charges: Charges::from(result.charges()),
+        disagreement: result
+            .disagreement()
+            .map(|cause| CauseWire::of(cause, None))
+            .transpose()?,
+        resolved_regions: regions
+            .iter()
+            .map(|region| {
+                crate::OutcomeLocus::from(&fsl_foundation::diagnostic::Locus::Region(
+                    region.clone(),
+                ))
+            })
+            .collect(),
+        record: record.map(RecordWire::of).transpose()?,
+        limit: result.limit().map(limit_wire),
+        supplied: result.pre_call_limit().map(SuppliedWire::from),
+    };
+    let encoded = serde_json::to_string(&wire)?;
+    admit_replay_output(owner.as_deref_mut(), encoded.len())?;
+    Ok(encoded)
 }
 
 fn admit_replay_output(
@@ -566,8 +564,8 @@ mod tests {
                 },
             ))
             .with_pre_call(Box::new(stop));
-            let encoded = result.to_function_json(None).unwrap();
-            assert_eq!(encoded, result.to_function_json(None).unwrap());
+            let encoded = replay_result_function_json(&result, None).unwrap();
+            assert_eq!(encoded, replay_result_function_json(&result, None).unwrap());
             let wire: Value = serde_json::from_str(&encoded).unwrap();
             assert_eq!(wire["value"], Value::Null);
             assert_eq!(wire["settlement"], "inconclusive");
