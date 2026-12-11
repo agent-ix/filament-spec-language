@@ -85,8 +85,8 @@ pub use timed_chain::{
 };
 
 pub use crate::exact_probabilistic::{
-    ProbabilityCertificateLocus, ProbabilityCertificatePart, ProbabilityCertificateRejection,
-    ProbabilityCertificateRule,
+    ExactProbabilityCertificate, ExactProbabilityValue, ProbabilityCertificateLocus,
+    ProbabilityCertificatePart, ProbabilityCertificateRejection, ProbabilityCertificateRule,
 };
 pub use crate::product_action::ProbabilityProductKey;
 
@@ -782,26 +782,6 @@ impl DigitalProductKeyInput {
 fn canonical_json(value: &Value) -> Result<Vec<u8>, ExactProbabilityGraphError> {
     filament_canonical::to_vec(value, filament_canonical::Limits::new(u64::MAX))
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)
-}
-
-/// The exact rational value certified for one probabilistic product state.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ExactProbabilityValue {
-    /// The complete canonical product-state key.
-    pub state: ProbabilityProductKey,
-    /// The exact value at that state.
-    pub value: Rational,
-}
-
-/// An exact-value certificate's state values (FR-201).
-///
-/// This certificate form does not itself establish graph completeness. The
-/// replay facade must re-enumerate the subject and pass that checker-owned
-/// graph to the independent checker before accepting the certificate.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ExactProbabilityCertificate {
-    /// One value for every state in the checker-owned graph, in key order.
-    pub values: Vec<ExactProbabilityValue>,
 }
 
 /// The scheduler objective for an exact event or expected-reward certificate.

@@ -29,10 +29,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 12
+upward = 8
 sideways = 0
 scc_modules = 28
-items_upward = 127
+items_upward = 121
 items_sideways = 0
 
 [[crates]]
