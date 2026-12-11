@@ -40,7 +40,7 @@ mod heavy_test;
 #[doc(hidden)]
 pub mod test_support;
 #[cfg(all(test, not(feature = "test-support")))]
-mod test_support;
+pub mod test_support;
 #[cfg(test)]
 pub(crate) use fsl_package_base::internal::term_scan::step_identity_field;
 #[cfg(test)]
