@@ -115,16 +115,15 @@ pub(crate) fn certificate_request(world: &Refining) -> ZoneCertificateRequest<'_
         max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         item: CertifiedItem::Refinement {
             refinement: the_refinement(world),
-            abstract_package: Ok(abstract_package_provision(&world.package)),
+            abstract_package: Ok(abstract_package_provision(world)),
             abstract_initial: std::slice::from_ref(&world.abstract_initial),
         },
     }
 }
 
 /// Build the producer's byte-only evidence for a refinement's abstract side.
-pub(crate) fn abstract_package_provision(
-    package: &fsl_package::CheckedPackage,
-) -> fsl_replay::AbstractPackageProvision {
+pub(crate) fn abstract_package_provision(world: &Refining) -> fsl_replay::AbstractPackageProvision {
+    let package = &world.package;
     let limits = fsl_package::EmitLimits::fixture();
     let selections =
         fsl_replay::spine::RequestClocks::model_selections(package).unwrap_or_default();
@@ -134,9 +133,29 @@ pub(crate) fn abstract_package_provision(
     let fsl_package_base::AnalysisEmission::Complete(emission) = provision.emission else {
         panic!("the abstract package provision emits the package")
     };
+    let read = fsl_package::read_evaluation_emission(
+        package,
+        &emission,
+        fsl_semantics::library::LibraryName::new(emission.package().name())
+            .expect("the abstract package has a library identity"),
+        world.packages(),
+        limits.read_limits(),
+        limits,
+        fsl_package::SourceWitnessSupplier::new(&emission),
+    )
+    .expect("the abstract package reads back");
+    let mut join_budget = limits.read_limits().native_join_budget();
+    let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut join_budget)
+        .expect("the abstract package identity rows read");
+    let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut join_budget)
+        .expect("the abstract package equality rows read");
     fsl_replay::AbstractPackageProvision {
         package: emission.package().clone(),
         artifact_identity: emission.artifact_identity().clone(),
+        join_supply: fsl_replay::AbstractModelJoinSupply {
+            identities,
+            equality,
+        },
     }
 }
 

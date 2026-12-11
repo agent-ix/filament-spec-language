@@ -128,9 +128,11 @@ use fsl_eval::simulation::model::{
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_package::{BarePackage, CheckedPackage};
+use fsl_package::{BarePackage, BareSupply, CheckedPackage, ReadIdentityRows};
 use fsl_package_base::{AnalysisEmission, EmitRefusal, EmittedPackage, PackageProvision};
-use fsl_package_read::{read_import_view, resolve_state_graph_root, AdmittedPackages};
+use fsl_package_read::{
+    read_import_view, resolve_state_graph_root, AdmittedPackages, ReadEqualityRows,
+};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
@@ -188,6 +190,22 @@ pub struct AbstractPackageProvision {
     pub package: EmittedPackage,
     /// The source identity used only for reader diagnostic loci.
     pub artifact_identity: RawSourceRef,
+    /// The plain identity and equality rows used to join the admitted package
+    /// into the checker's model intake.
+    pub join_supply: AbstractModelJoinSupply,
+}
+
+/// The identity and equality rows admitted beside an abstract package.
+///
+/// These rows are data for the reader's joins. The zone checker validates
+/// them against the admitted package before model intake; they do not decide
+/// the certificate verdict or its identity.
+#[derive(Clone)]
+pub struct AbstractModelJoinSupply {
+    /// The exact identity rows supplied for the abstract package.
+    pub identities: ReadIdentityRows,
+    /// The exact equality rows supplied for the abstract package.
+    pub equality: ReadEqualityRows,
 }
 
 /// One certificate node as the checker reads it.
@@ -1060,7 +1078,37 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 &abstract_provision.artifact_identity,
             )
             .map_err(ZoneCertificateRefusal::ProvisionBinding)?;
-            abstract_bare = BarePackage::new(abstract_checked);
+            let mut join_budget = simulation.emit.read_limits().native_join_budget();
+            let identity_bytes = abstract_provision
+                .join_supply
+                .identities
+                .to_bytes(abstract_checked)
+                .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
+            let identities = ReadIdentityRows::read(
+                &identity_bytes,
+                abstract_checked,
+                &mut join_budget,
+            )
+            .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
+            let equality_bytes = abstract_provision
+                .join_supply
+                .equality
+                .to_bytes(abstract_checked)
+                .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
+            let equality = ReadEqualityRows::read(&equality_bytes, abstract_checked)
+                .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
+            abstract_bare = BarePackage::new(abstract_checked)
+                .with_supply(
+                    BareSupply {
+                        identities: &identities,
+                        equality: Some(&equality),
+                    },
+                    &mut join_budget,
+                )
+                .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
+            if !abstract_bare.has_complete_model_supply() {
+                return Err(ZoneCertificateRefusal::UnsupportedItem);
+            }
             abstract_model = fsl_eval::simulation::model::PackageModelInput::of(
                 &abstract_bare,
                 simulation.packages,

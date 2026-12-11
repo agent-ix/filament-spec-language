@@ -285,6 +285,73 @@ fn changing_refinement_diagnostic_source_preserves_verdict_and_certificate_bytes
     }
 }
 
+/// The row bundle is only structurally tied to the admitted package; the
+/// package bytes cannot prove which source operation produced a valid row.
+#[trace("FR-1051-AC-4")]
+#[test]
+fn a_well_formed_alternate_abstract_identity_row_remains_admitted() {
+    let world = timed_abstract_world();
+    let mut request = certificate_request(&world);
+    let fsl_replay::CertifiedItem::Refinement {
+        abstract_package: Ok(abstract_package),
+        ..
+    } = &mut request.item
+    else {
+        panic!("the request carries abstract package evidence");
+    };
+
+    let limits = fsl_package::EmitLimits::fixture();
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(limits),
+    )
+    .expect("the abstract package emits");
+    let read = fsl_package::read_evaluation_emission(
+        &world.package,
+        &emission,
+        fsl_semantics::library::LibraryName::new(emission.package().name())
+            .expect("library identity"),
+        world.packages(),
+        limits.read_limits(),
+        limits,
+        fsl_package::SourceWitnessSupplier::new(&emission),
+    )
+    .expect("the abstract package reads");
+    let package = read.admitted();
+
+    let mut identity_bytes = abstract_package
+        .join_supply
+        .identities
+        .to_bytes(package)
+        .expect("the original identity rows serialize");
+    let mut identity_file: serde_json::Value =
+        serde_json::from_slice(&identity_bytes).expect("identity JSON");
+    let declaration = identity_file["declarations"]
+        .as_array_mut()
+        .and_then(|rows| rows.first_mut())
+        .expect("the fixture has a selected declaration row");
+    declaration["original_identity"] = serde_json::json!("well-formed-alternate");
+    identity_bytes = serde_json::to_vec(&identity_file).expect("the altered JSON serializes");
+    let mut join_budget = limits.read_limits().native_join_budget();
+    abstract_package.join_supply.identities = fsl_package::ReadIdentityRows::read(
+        &identity_bytes,
+        package,
+        &mut join_budget,
+    )
+    .expect("the alternate identity row still joins the package");
+
+    let bare = fsl_package::BarePackage::new(package)
+        .with_supply(
+            fsl_package::BareSupply {
+                identities: &abstract_package.join_supply.identities,
+                equality: Some(&abstract_package.join_supply.equality),
+            },
+            &mut join_budget,
+        )
+        .expect("the package joins the alternate row");
+    assert!(bare.has_complete_model_supply());
+}
+
 /// FR-900-AC-1: the abstract clock is present in the zone certificate and
 /// FR-245 recomputes and accepts its guards and resets.
 #[trace("TC-2538", "FR-900-AC-1")]
@@ -728,7 +795,7 @@ fn a_meter_stop_is_no_rejection_and_another_package_is_stale() {
     };
     request.item = fsl_replay::CertifiedItem::Refinement {
         refinement,
-        abstract_package: Ok(abstract_package_provision(&other.package)),
+        abstract_package: Ok(abstract_package_provision(other)),
         abstract_initial,
     };
     let refusal = check_with(&world, request, &certificate).expect_err("a stale certificate");

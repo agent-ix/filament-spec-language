@@ -345,8 +345,6 @@ pub use certificate::task_product::{
     TaskTimeProgress, TaskTransitionTemplateWire,
 };
 pub use certificate::zone::{LuBounds, Zone, ZoneError};
-#[cfg(feature = "test-support")]
-pub use certificate::zone_certificate::AbstractPackageProvision;
 pub use certificate::zone_certificate::{
     check_free_delay_zone_certificate, check_state_graph_certificate, check_zone_certificate,
     check_zone_certificate_accounted, read_stored_certificate, AcceptanceSet, CertEdge, CertNode,
@@ -358,6 +356,8 @@ pub use certificate::zone_certificate::{
     TaskReplayResources, ZoneCertificate, ZoneCertificateRefusal, ZoneCertificateRequest,
     ZoneCertificateVerdict, ZoneCertificateWire, ZoneObligation, UNDEFINED_POSITION_STATE,
 };
+#[cfg(feature = "test-support")]
+pub use certificate::zone_certificate::{AbstractModelJoinSupply, AbstractPackageProvision};
 pub use certificate::{CertificateMember, CertificateRule};
 pub use fsl_foundation::ident::{PopulationName, PopulationRef};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
