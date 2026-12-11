@@ -13528,12 +13528,10 @@ pub fn provide_closure(
     root: &CheckedPackage,
     limits: EmitLimits,
 ) -> Result<fsl_package_base::ClosureProvision, ImportViewRefusal> {
-    let root_emission = emit(root, &EmitRequest::new(limits)).map_err(|refusal| {
-        ImportViewRefusal::Emission {
-            package: root.identity().clone(),
-            refusal: Some(Box::new(refusal)),
-        }
-    })?;
+    let root_emission = emit(root, &EmitRequest::new(limits))
+        .map_err(|refusal| ImportViewRefusal::RootEmission {
+            refusal: Box::new(refusal),
+        })?;
     let emissions = provide_closure_emissions(root, limits, None)?;
     Ok(fsl_package_base::ClosureProvision::new(
         emissions,

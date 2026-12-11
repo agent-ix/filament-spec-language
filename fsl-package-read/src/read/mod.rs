@@ -771,6 +771,13 @@ pub(crate) fn fixture_artifact_identity() -> RawSourceRef {
 /// Why [`read_import_view`] built no import view (ADR-015 D-1 step 6).
 #[derive(Debug, thiserror::Error)]
 pub enum ImportViewRefusal {
+    /// The checked root could not be emitted to recover its admission
+    /// evidence for a byte-only reader call.
+    #[error("the root package could not be emitted: {refusal}")]
+    RootEmission {
+        /// The emitter's refusal.
+        refusal: Box<EmitRefusal>,
+    },
     /// The package, or a package of its dependency closure, did not emit
     /// complete v2 bytes: the emitter refused (`Some`), or would omit nodes
     /// (`None`).
@@ -836,6 +843,7 @@ impl ImportViewRefusal {
     /// The catalog code.
     pub fn code(&self) -> Code {
         match self {
+            Self::RootEmission { refusal } => refusal.code(),
             Self::Emission {
                 refusal: Some(refusal),
                 ..
