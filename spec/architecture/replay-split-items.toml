@@ -58,12 +58,6 @@ held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "contract_check::ReproducedContractViolation"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
-
-[[item]]
 item = "execute::ReplayRefusal"
 class = "invert"
 held_by = ["#4555", "#4939"]
@@ -76,34 +70,16 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> certificate"
 
 [[item]]
-item = "hybrid_replay::trace::HybridTrace"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
 item = "hybrid_replay::trace::HybridWireRefusal"
 class = "move-down"
 held_by = ["#4555"]
 note = "envelopes -> certificate"
 
 [[item]]
-item = "model_check::finite_hyper_replay::ReproducedFiniteHyperRefutation"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
-
-[[item]]
 item = "proof_result::state_graph_record::StateGraphRecord"
 class = "invert"
 held_by = ["#4555", "#4939"]
 note = "Base-owned terminal payload; InstanceRecord implementation stays in engine. Compatibility re-export remains at model_check::graph_settle."
-
-[[item]]
-item = "model_check::hyper_settle::HyperRecord"
-class = "invert"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle"
 
 [[item]]
 item = "model_check::hyper_smt_query::HyperProductIdentity"
@@ -196,12 +172,6 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> certificate"
 
 [[item]]
-item = "probability_certificate::ExactProbabilityCertificateCheck"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
 item = "probability_certificate::ProbabilisticCounterexample"
 class = "move-down"
 held_by = []
@@ -212,24 +182,6 @@ item = "probability_certificate::ProbabilityUndefinedWitness"
 class = "move-down"
 held_by = []
 note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::ReproducedProbabilityWitness"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::timed_chain::ReproducedTimedChain"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "proof_result::cross_check::CrossCheckRefused"
-class = "invert"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle"
 
 [[item]]
 item = "proof_result::cross_check::RecordedWarning"
@@ -284,12 +236,6 @@ item = "protocol_analysis::ProtocolReplayResult"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
-
-[[item]]
-item = "refinement::failure::ProtocolAssumptionWitness"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
 
 [[item]]
 item = "refinement::protocol_witness::RefinementWitness"
@@ -1202,50 +1148,3 @@ class = "move-down"
 held_by = ["#4555"]
 note = "envelopes -> engine"
 
-[[item]]
-item = "value_check::ReproducedViolation"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
-
-[[item]]
-item = "model_check::derivation::decisive_package_stop"
-class = "move-down"
-held_by = ["#4555"]
-note = "clause -> engine, envelopes -> engine; function or constant, body not checked"
-
-[[item]]
-item = "model_check::derivation::decisive_stop"
-class = "move-down"
-held_by = ["#4555"]
-note = "clause -> engine, envelopes -> engine; function or constant, body not checked"
-
-[[item]]
-item = "model_check::derivation::DerivationRefusal"
-class = "invert"
-held_by = ["#4555"]
-note = "envelopes -> engine"
-
-[[item]]
-item = "model_check::derivation::derive_package_separating_witness"
-class = "move-down"
-held_by = ["#4555"]
-note = "clause -> engine, envelopes -> engine; function or constant, body not checked"
-
-[[item]]
-item = "model_check::derivation::derive_separating_witness"
-class = "move-down"
-held_by = ["#4555"]
-note = "clause -> engine, envelopes -> engine; function or constant, body not checked"
-
-[[item]]
-item = "model_check::derivation::derive_state_clause_witness"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> engine; function or constant, body not checked"
-
-[[item]]
-item = "model_check::derivation::Derived"
-class = "move-down"
-held_by = ["#4555"]
-note = "clause -> engine, envelopes -> engine"

@@ -26,15 +26,18 @@ pub(crate) use clock_enabled::ClockReadError;
 pub use clock_enabled::{loop_segments, Segment};
 pub use clock_rows::{row_clock_step, InvariantReading, RowClockStep};
 // The values the base crate owns keep their `refinement` paths through the root.
+pub use crate::proof_result::assumption_witness::{
+    AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
+    AssumptionTarget, PairedAssumptionPath, PairedAssumptionStep, ProtocolAssumptionReason,
+    ProtocolAssumptionWitness, ProtocolClassKey,
+};
 pub use crate::{
     MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure, StepArgument,
     StepRejection, TerminalSuccessDirection,
 };
 pub use failure::{
-    AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
-    AssumptionTarget, CandidateStep, PairedAssumptionPath, PairedAssumptionStep,
-    ProtocolAssumptionReason, ProtocolAssumptionWitness, ProtocolClassKey, ProtocolPathNode,
-    ProtocolPathRef, ProtocolTrace, StepResult, StepVerdict, Taken, Undetermined,
+    CandidateStep, ProtocolPathNode, ProtocolPathRef, ProtocolTrace, StepResult, StepVerdict,
+    Taken, Undetermined,
 };
 pub use history::{initial_history, step_history, HistoryValues};
 pub use liveness::{

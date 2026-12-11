@@ -175,8 +175,10 @@ pub fn run_package_state_clause(
                 Ok(evaluation) => {
                     consequent_source_events =
                         derive_consequent_source_events(request.package, projection, &evaluation);
-                    match crate::witness::derive_package_separating_witness(projection, &evaluation)
-                    {
+                    match crate::model_check::derive_package_separating_witness(
+                        projection,
+                        &evaluation,
+                    ) {
                         Err(fault) => ClauseDisposition::EvaluateFault(fault),
                         Ok(witness) => {
                             derived = witness;
