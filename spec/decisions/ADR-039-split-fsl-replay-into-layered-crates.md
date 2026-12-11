@@ -376,9 +376,8 @@ stays FR-1051 checker code (`probability_certificate/**`), and the three limit
 projections keep their codec records at the new path. The `pub(crate)`
 `accounting_meter` and the module-private `accounting_meter_in_scope` are
 called by the checker, so at extraction they are widened to it (criterion 3).
-`TimedProbabilityObjective` and `ProbabilityDocumentError` do not move yet:
-they hold `TimedChain` and `ChainRefusal` of
-`probability_certificate::timed_chain`, which is at the certificate rank.
+`TimedProbabilityObjective` and `ProbabilityDocumentError` move with QSL-4419
+(below), once `TimedChain` and `ChainRefusal` are base data.
 
 **Probability and statistical data below the engines (QSL-4419).** The
 probability document's timed objective metadata and refusals, the refuting
