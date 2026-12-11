@@ -305,6 +305,13 @@ pub(crate) enum ExactReport {
     Settled(ExactProbBuildRecord),
 }
 
+/// The terminal record, its probability evidence and its spelled witness.
+type SettledExactReport = (
+    TerminalRecord,
+    Option<Box<ExactProbabilityEvidence>>,
+    Option<SpelledWitness>,
+);
+
 impl ExactReport {
     /// The terminal record and the evidence it carries.
     ///
@@ -316,14 +323,7 @@ impl ExactReport {
         index: RequestIndex,
         backend: BackendId,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<
-        (
-            TerminalRecord,
-            Option<Box<ExactProbabilityEvidence>>,
-            Option<SpelledWitness>,
-        ),
-        super::AnalyzeRefusal,
-    > {
+    ) -> Result<SettledExactReport, super::AnalyzeRefusal> {
         let mut backend_basis = None;
         let (record, evidence) = match self {
             Self::Refuted(reproduced, wire, output) => {
@@ -4121,8 +4121,10 @@ fn solve_fair(
         None,
         target,
         objective,
-        accounting::solver(accounting, &solve_limits),
-        cancel,
+        crate::exact_probabilistic::SolveControl {
+            limits: accounting::solver(accounting, &solve_limits),
+            cancel,
+        },
         &mut refinement_meter,
         &cx.policy_budget,
     ) {

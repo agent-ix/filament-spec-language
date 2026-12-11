@@ -53,6 +53,31 @@ pub struct StateGraphMethod {
     pub state_constraint: bool,
 }
 
+/// Request context used to settle one state-graph item instance.
+pub struct StateGraphSettlementContext<'context, 'subject> {
+    method: &'context StateGraphMethod,
+    subject: &'context ModelSubject<'subject>,
+    claim: &'context CheckedStateGraphClaim,
+    temporal_clock_selections: &'context [TemporalClockSelection],
+}
+
+impl<'context, 'subject> StateGraphSettlementContext<'context, 'subject> {
+    /// Build the settlement context from the run's checked claim and subject.
+    pub fn new(
+        method: &'context StateGraphMethod,
+        subject: &'context ModelSubject<'subject>,
+        claim: &'context CheckedStateGraphClaim,
+        temporal_clock_selections: &'context [TemporalClockSelection],
+    ) -> Self {
+        Self {
+            method,
+            subject,
+            claim,
+            temporal_clock_selections,
+        }
+    }
+}
+
 /// One state-graph item instance's terminal record (FR-169 Outputs).
 #[derive(Debug)]
 pub struct StateGraphRecord {
@@ -116,10 +141,7 @@ pub struct StateGraphRecord {
 )]
 pub fn settle_state_graph(
     instance: StateGraphInstanceOutcome,
-    method: &StateGraphMethod,
-    subject: &ModelSubject<'_>,
-    claim: &CheckedStateGraphClaim,
-    temporal_clock_selections: &[TemporalClockSelection],
+    context: StateGraphSettlementContext<'_, '_>,
     output: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(
@@ -140,10 +162,7 @@ pub fn settle_state_graph(
         })?;
     let result = settle_shared_state_graph(
         &instance,
-        method,
-        subject,
-        claim,
-        temporal_clock_selections,
+        context,
         output,
         cancel,
         replay,
@@ -159,10 +178,7 @@ pub fn settle_state_graph(
 #[implements("FR-169-AC-15", "FSpec-FR-331-AC-87")]
 fn settle_shared_state_graph(
     instance: &StateGraphInstanceOutcome,
-    method: &StateGraphMethod,
-    subject: &ModelSubject<'_>,
-    claim: &CheckedStateGraphClaim,
-    temporal_clock_selections: &[TemporalClockSelection],
+    context: StateGraphSettlementContext<'_, '_>,
     output: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(
@@ -170,6 +186,12 @@ fn settle_shared_state_graph(
         &mut OutputAdmission,
     ) -> Result<GraphReplayResult, ReplayRefusal>,
 ) -> Result<StateGraphRecord, ModelCheckSettlementError> {
+    let StateGraphSettlementContext {
+        method,
+        subject,
+        claim,
+        temporal_clock_selections,
+    } = context;
     let walks_stopped = instance.walks_stopped;
     let initial = subject.simulation.initial.len();
     // FR-410 "Behavior": a claim the request's recompiled package gives no

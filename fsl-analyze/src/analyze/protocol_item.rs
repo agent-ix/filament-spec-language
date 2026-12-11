@@ -418,8 +418,7 @@ pub(super) fn protocol_clause_item<'a>(
                         &trace,
                         &protocol.protocol,
                         node,
-                        &claim,
-                        model_subject_occurrence.as_ref(),
+                        (&claim, model_subject_occurrence.as_ref()),
                         payload,
                         output_owner,
                     )
@@ -492,8 +491,7 @@ fn replay_protocol(
     trace: &ProtocolTraceSubject,
     protocol_name: &str,
     node: Option<&CheckedTemporalClauseNode>,
-    claim: &OccurrenceKey,
-    model_subject_occurrence: Option<&OccurrenceKey>,
+    (claim, model_subject_occurrence): (&OccurrenceKey, Option<&OccurrenceKey>),
     payload: &TemporalCounterexample<ProtocolTransition>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {

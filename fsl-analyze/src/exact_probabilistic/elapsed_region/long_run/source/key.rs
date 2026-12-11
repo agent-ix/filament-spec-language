@@ -26,8 +26,7 @@ impl<'a> NativeKeys<'a> {
     #[implements("FR-196-AC-28", "FR-204-AC-45")]
     pub(super) fn new(
         timed: &TimedSystem<'_, '_>,
-        caps: &'a [u64],
-        scale: u64,
+        (caps, scale): (&'a [u64], u64),
         binding: Option<&'a ObjectReference>,
         activation: Option<&'a ObjectReference>,
         identity_limits: IdentityLimits,

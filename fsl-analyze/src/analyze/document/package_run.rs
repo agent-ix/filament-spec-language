@@ -1555,18 +1555,20 @@ fn with_package_settlement<R>(
         )?)
     });
     Ok(visit(super::AdmittedAnalyze::new(
-        &registry,
-        None,
-        selected,
-        requests,
-        claim_names,
-        admitted_routes,
-        required,
-        Some((reference_budget, reference_identity)),
-        Some(cancel.clone()),
-        None,
-        Some(package),
-        certification,
+        super::AnalyzeSelection {
+            registry: &registry,
+            emission: None,
+            selected,
+            requests,
+            claim_names,
+            routes: admitted_routes,
+            required,
+            reference_budget: Some((reference_budget, reference_identity)),
+            cancel: Some(cancel.clone()),
+            source_owner: None,
+            admitted_owner: Some(package),
+            certification,
+        },
         execute,
     )))
 }

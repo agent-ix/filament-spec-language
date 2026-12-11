@@ -42,6 +42,13 @@ enum FractionWeight<'a> {
     Elapsed,
 }
 
+/// The item's limits and cancellation, which every solver stage runs under.
+#[derive(Clone, Copy)]
+pub(crate) struct SolveControl<'a> {
+    pub(crate) limits: &'a ExactProbLimits,
+    pub(crate) cancel: &'a Cancel,
+}
+
 /// The weighting and extremum of one recurrent fraction optimization.
 pub(crate) struct FractionObjective<'a> {
     weight: FractionWeight<'a>,
@@ -1334,7 +1341,13 @@ pub(crate) fn decide_long_run_mdp_with_meter(
     meter: &mut Meter,
 ) -> Result<LongRunResult, UnboundedError> {
     decide_long_run_mdp_internal(
-        product, predicate, weight, objective, limits, cancel, meter, None,
+        product,
+        predicate,
+        weight,
+        objective,
+        SolveControl { limits, cancel },
+        meter,
+        None,
     )
 }
 
@@ -1343,8 +1356,7 @@ pub(crate) fn decide_long_run_mdp_with_budget_and_meter(
     predicate: &[bool],
     weight: Option<&str>,
     objective: UnboundedObjective,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
+    control: SolveControl<'_>,
     meter: &mut Meter,
     budget: &Budget,
 ) -> Result<LongRunResult, UnboundedError> {
@@ -1353,8 +1365,7 @@ pub(crate) fn decide_long_run_mdp_with_budget_and_meter(
         predicate,
         weight,
         objective,
-        limits,
-        cancel,
+        control,
         meter,
         Some(budget),
     )
@@ -1365,8 +1376,7 @@ fn decide_long_run_mdp_internal(
     predicate: &[bool],
     weight: Option<&str>,
     objective: UnboundedObjective,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
+    control: SolveControl<'_>,
     meter: &mut Meter,
     shared_budget: Option<&Budget>,
 ) -> Result<LongRunResult, UnboundedError> {
@@ -1375,8 +1385,7 @@ fn decide_long_run_mdp_internal(
         predicate,
         FractionWeight::of_reward(weight),
         objective,
-        limits,
-        cancel,
+        control,
         meter,
         shared_budget,
     )
@@ -1397,8 +1406,7 @@ pub(crate) fn decide_delay_long_run_mdp(
         predicate,
         FractionWeight::Elapsed,
         objective,
-        limits,
-        cancel,
+        SolveControl { limits, cancel },
         meter,
         None,
     )
@@ -1411,11 +1419,11 @@ fn long_run_mdp(
     predicate: &[bool],
     weight: FractionWeight<'_>,
     objective: UnboundedObjective,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
+    control: SolveControl<'_>,
     meter: &mut Meter,
     shared_budget: Option<&Budget>,
 ) -> Result<LongRunResult, UnboundedError> {
+    let SolveControl { limits, cancel } = control;
     if predicate.len() != product.states.len() || product.kind != ProductKind::Mdp {
         return Err(UnboundedError::InvalidState);
     }
@@ -1438,8 +1446,7 @@ fn long_run_mdp(
             &component,
             predicate,
             FractionObjective { weight, objective },
-            limits,
-            cancel,
+            control,
             meter,
             shared_budget,
         );
@@ -3101,11 +3108,11 @@ pub(crate) fn optimize_mec_fraction_with_budget(
     component: &[usize],
     predicate: &[bool],
     fraction: FractionObjective<'_>,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
+    control: SolveControl<'_>,
     meter: &mut Meter,
     shared_budget: Option<&Budget>,
 ) -> Result<MecOptimization, UnboundedError> {
+    let SolveControl { limits, cancel } = control;
     let FractionObjective { weight, objective } = fraction;
     let limit = limits.max_policy_iterations;
     let max_rational_bits = limits.max_rational_bits;

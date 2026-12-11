@@ -295,6 +295,7 @@ pub(crate) use unbounded::{
     decide_expected_reward_with_budget, decide_general_delay_long_run_mdp,
     decide_long_run_mdp_with_budget_and_meter,
     decide_proper_terminal, decide_reachability_with_budget, decide_until_with_budget, Graph,
+    SolveControl,
 };
 pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,
