@@ -357,6 +357,8 @@ check-test-support-off:
 	cargo check --locked -p fsl-qualification --lib --bins
 	cargo check --locked -p fsl-replay --lib --bins
 	cargo check --locked -p fsl-semantics --lib --bins
+	cargo check --locked -p fsl-semantics-library --lib --bins
+	cargo check --locked -p fsl-semantics-model --lib --bins
 	cargo check --locked -p xtask --lib --bins
 
 # Each root feature in the build `ci-all-features` cannot show alone. Its

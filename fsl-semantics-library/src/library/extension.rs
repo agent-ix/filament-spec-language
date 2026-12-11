@@ -117,7 +117,7 @@ pub struct SelectedDefinitions(Vec<CheckedExtensionDefinition>);
 
 impl SelectedDefinitions {
     /// The definitions of `held`, in its order.
-    pub(crate) fn of<'a>(held: impl IntoIterator<Item = &'a HeldExtension>) -> Self {
+    pub fn of<'a>(held: impl IntoIterator<Item = &'a HeldExtension>) -> Self {
         Self(held.into_iter().map(|held| held.checked.clone()).collect())
     }
 

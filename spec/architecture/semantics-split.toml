@@ -28,6 +28,8 @@ paths = ["model"]
 [[crates]]
 name = "library"
 rank = 2
+# The implementation is in fsl-semantics-library; this source-root module is
+# the named library facade.
 paths = ["library"]
 
 [[crates]]
