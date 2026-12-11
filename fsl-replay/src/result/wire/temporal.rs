@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::result::CauseCodecError;
 use crate::shared_wire::StateLocus;
 use crate::shared_wire::fairness::fairness_wire;
+use crate::spine::TemporalUndefinedCause;
 use fsl_semantics::model::observation::DocumentRef;
 use fsl_eval::temporal::{ObservedLocus, TemporalOutcome};
 use ix_trace_rs::implements;
