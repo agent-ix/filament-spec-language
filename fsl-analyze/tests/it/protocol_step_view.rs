@@ -7,7 +7,8 @@ use filament_semantic_value::memory::MemoryModelName;
 use fsl_analyze::protocol_analysis::protocol_step_view;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::{StepKind, Unsupported};
-use fsl_replay::protocol_analysis::{node_text, AssessedRoot, RealizabilityCounterexample};
+use fsl_replay::protocol_analysis::{AssessedRoot, RealizabilityCounterexample};
+use fsl_replay::shared_wire::node_id_text::node_text;
 use fsl_replay::{
     AbstractProtocolSystem, ProtocolStepView, ProtocolSteps, RefinementWitness,
     RefinementWitnessError, StateIndex, StepViewRefusal, UnsteppedConstruct,

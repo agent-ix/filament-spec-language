@@ -95,7 +95,7 @@ fn export_checked(
 
 fn canonical_node(id: &Value) -> String {
     let id: fsl_package::CheckedNodeId = serde_json::from_value(id.clone()).unwrap();
-    fsl_replay::protocol_analysis::node_text(&id).unwrap()
+    fsl_replay::shared_wire::node_id_text::node_text(&id).unwrap()
 }
 
 fn hybrid_closure(checked: &Value) -> Vec<&Value> {
@@ -961,7 +961,7 @@ fn a_cause_names_its_node_by_canonical_text() {
     assert!(!causes.is_empty(), "{value}");
     for cause in causes {
         let node = cause["node"].as_str().expect("a string node");
-        fsl_replay::protocol_analysis::read_node_text(node).expect("canonical node text");
+        fsl_replay::shared_wire::node_id_text::read_node_text(node).expect("canonical node text");
         let locus = &cause["locus"];
         assert!(
             locus.is_null()
@@ -970,8 +970,8 @@ fn a_cause_names_its_node_by_canonical_text() {
         );
         for entry in value["export"]["name_map"].as_array().into_iter().flatten() {
             if let Some(text) = entry["node"].as_str() {
-                if fsl_replay::protocol_analysis::read_node_text(text).ok()
-                    == fsl_replay::protocol_analysis::read_node_text(node).ok()
+                if fsl_replay::shared_wire::node_id_text::read_node_text(text).ok()
+                    == fsl_replay::shared_wire::node_id_text::read_node_text(node).ok()
                 {
                     assert_eq!(text, node, "{entry}");
                 }

@@ -644,6 +644,7 @@ fn the_reference_crate_sits_in_layer_h() {
         "fsl-source",
         "fsl-forms",
         "fsl-semantics",
+        "fsl-semantics-library",
         "fsl-package",
         "fsl-eval",
         "fsl-route",

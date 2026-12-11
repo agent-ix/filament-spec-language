@@ -16,6 +16,8 @@ use crate::error::{Code, Error, Result};
 
 const SOURCE: &str = "fsl-semantics/src";
 const CHECKER: &str = "fsl-semantics/src/check";
+/// Member crates whose `pub use` and alias items the facade re-exports.
+const MEMBERS: [&str; 1] = ["fsl-semantics-library/src"];
 const WIRE_CRATE: &str = "filament_contract_model";
 
 /// The items the checker may name, each ratified in ADR-011 §6.1.1.
@@ -270,12 +272,16 @@ fn scan_checker(file: &str, source: TokenStream, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Scan `fsl-semantics/src` under `root`.
+/// Scan `fsl-semantics/src` and the member crates it re-exports under `root`.
 #[implements("FR-060-AC-13")]
 pub fn scan(root: &Path) -> Result<Vec<Finding>> {
     let checker = root.join(CHECKER);
     let mut findings = Vec::new();
-    for path in rust_files(&root.join(SOURCE))? {
+    let mut paths = rust_files(&root.join(SOURCE))?;
+    for member in MEMBERS {
+        paths.extend(rust_files(&root.join(member))?);
+    }
+    for path in paths {
         let text = std::fs::read_to_string(&path).map_err(|source| Error::io(&path, source))?;
         let file = path
             .strip_prefix(root)

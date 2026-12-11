@@ -104,25 +104,25 @@ pub(super) enum Ordering<'a> {
     },
 }
 
-pub(super) struct Channel<'a> {
+pub struct Channel<'a> {
     pub name: String,
-    pub ordering: Ordering<'a>,
+    pub(super) ordering: Ordering<'a>,
     pub delivery: filament_semantic_value::protocol::ChannelDelivery,
     pub capacity: filament_semantic_value::protocol::ChannelCapacity,
     pub overflow: filament_semantic_value::protocol::ChannelOverflow,
 }
 
-pub(super) struct Role {
+pub struct Role {
     pub name: String,
     pub replicated: bool,
 }
 
-pub(super) struct Obligations<'a> {
+pub struct Obligations<'a> {
     pub compensations: Vec<Compensation<'a>>,
     pub package: Option<Box<PackageProtocolProgram<'a>>>,
 }
 
-pub(super) enum Compensation<'a> {
+pub enum Compensation<'a> {
     Source(&'a filament_checked::model::protocol::CheckedCompensation),
     Package {
         index: usize,
@@ -134,7 +134,7 @@ pub(super) enum Compensation<'a> {
 }
 
 impl Compensation<'_> {
-    pub(super) fn name<'view>(
+    pub fn name<'view>(
         &'view self,
         obligations: &'view Obligations<'_>,
     ) -> Result<&'view str, RecordingRefusal> {
@@ -148,7 +148,7 @@ impl Compensation<'_> {
         }
     }
 
-    pub(super) fn effect(&self) -> ProtocolNodeId {
+    pub fn effect(&self) -> ProtocolNodeId {
         match self {
             Self::Source(value) => value.effect(),
             Self::Package { effect, .. } => *effect,
@@ -183,7 +183,7 @@ impl Compensation<'_> {
     }
 }
 
-pub(super) enum Await<'a> {
+pub enum Await<'a> {
     Source(&'a filament_checked::model::protocol::CheckedAwait),
     Package {
         node: ProtocolNodeId,
@@ -193,13 +193,13 @@ pub(super) enum Await<'a> {
 }
 
 impl Await<'_> {
-    pub(super) fn node(&self) -> ProtocolNodeId {
+    pub fn node(&self) -> ProtocolNodeId {
         match self {
             Self::Source(value) => value.node(),
             Self::Package { node, .. } => *node,
         }
     }
-    pub(super) fn clock(&self) -> &str {
+    pub fn clock(&self) -> &str {
         match self {
             Self::Source(value) => value.clock(),
             Self::Package { clock, .. } => clock,
@@ -215,7 +215,7 @@ impl Await<'_> {
 
 /// Checked identities retained before local facade handles are assigned.
 #[derive(Default)]
-pub(super) struct ProtocolOrderKeys {
+pub struct ProtocolOrderKeys {
     controls: BTreeMap<ProtocolNodeId, NodeSubject>,
     channels: BTreeMap<usize, NodeKey>,
     roles: BTreeMap<usize, NodeKey>,
@@ -245,26 +245,26 @@ impl ProtocolOrderKeys {
         &self.controls
     }
 
-    pub(super) fn subject(&self, node: ProtocolNodeId) -> Result<NodeSubject, RecordingRefusal> {
+    pub fn subject(&self, node: ProtocolNodeId) -> Result<NodeSubject, RecordingRefusal> {
         self.controls.get(&node).cloned().ok_or_else(missing_key)
     }
 
-    pub(super) fn channel(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
+    pub fn channel(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
         self.channels.get(&index).cloned().ok_or_else(missing_key)
     }
 
-    pub(super) fn role(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
+    pub fn role(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
         self.roles.get(&index).cloned().ok_or_else(missing_key)
     }
 
-    pub(super) fn compensation(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
+    pub fn compensation(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
         self.compensations
             .get(&index)
             .cloned()
             .ok_or_else(missing_key)
     }
 
-    pub(super) fn requirement(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
+    pub fn requirement(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
         self.requirements
             .get(&index)
             .cloned()
@@ -417,7 +417,7 @@ impl ProtocolOrderKeys {
 }
 
 /// The assessment's metadata; this is never a rebuilt source protocol.
-pub(super) struct Protocol<'a> {
+pub struct Protocol<'a> {
     pub order_keys: ProtocolOrderKeys,
     pub name: String,
     pub on_each: bool,
@@ -429,7 +429,7 @@ pub(super) struct Protocol<'a> {
     pub vias: Vec<filament_checked::model::protocol::CheckedVia>,
     pub edges: Vec<filament_checked::model::protocol::CausalEdge>,
     pub finish: Option<(ProtocolNodeId, String)>,
-    pub slots: Slots<'a>,
+    pub(super) slots: Slots<'a>,
     pub channels: Vec<Channel<'a>>,
     pub requirements: Vec<&'a filament_checked::model::protocol::CheckedRequirement>,
     pub awaits: Vec<Await<'a>>,
@@ -437,7 +437,7 @@ pub(super) struct Protocol<'a> {
 }
 
 impl<'a> Protocol<'a> {
-    pub(super) fn source(
+    pub fn source(
         source: &'a filament_checked::model::protocol::CheckedProtocol,
         owner: &fsl_package::CheckedPackage,
     ) -> Result<Self, RecordingRefusal> {
@@ -537,7 +537,7 @@ impl<'a> Protocol<'a> {
     /// The finite recording slice over original admitted package controls,
     /// expression slots, compensation templates and causal edges.
     #[implements("FR-990-AC-12", "FR-990-AC-14")]
-    pub(super) fn package(
+    pub fn package(
         input: &ModelCheckInput<'a>,
         name: &str,
     ) -> Result<Option<Self>, RecordingRefusal> {
@@ -1189,7 +1189,7 @@ fn member<'a>(
     })
 }
 
-pub(super) enum Input<'a, 'input> {
+pub enum Input<'a, 'input> {
     Source(&'a fsl_package::CheckedPackage),
     Package(Box<ModelCheckInput<'a>>),
     PackageBorrowed(&'input ModelCheckInput<'a>),

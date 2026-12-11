@@ -268,12 +268,6 @@ held_by = ["#4555"]
 note = "envelopes -> engine; function or constant, body not checked"
 
 [[item]]
-item = "protocol_analysis::node_text"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine; function or constant, body not checked"
-
-[[item]]
 item = "protocol_analysis::ProtocolAnalysisEvidence"
 class = "move-down"
 held_by = ["#4555"]
@@ -1090,51 +1084,8 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
 
 [[item]]
-item = "spine::native_result::protocol::ProtocolAnalysisKind"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine"
-
-[[item]]
 item = "spine::native_result::protocol::ProtocolAnalysisRecord"
 class = "invert"
-held_by = ["#4555"]
-note = "spine -> engine"
-
-[[item]]
-item = "spine::native_result::protocol::ProtocolIncompleteCause"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine"
-
-[[item]]
-item = "spine::native_result::protocol::ProtocolInconclusiveCause"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine"
-
-[[item]]
-item = "spine::native_result::protocol::ProtocolProofBasis"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine"
-
-[[item]]
-item = "spine::native_result::protocol::ProtocolRecordError"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine"
-
-[[item]]
-item = "spine::native_result::protocol::ProtocolSettlementEntry"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine"
-
-[[item]]
-item = "spine::native_result::protocol::UnsupportedDiagnostic"
-class = "move-down"
-held_by = ["#4555"]
 note = "spine -> engine"
 
 [[item]]

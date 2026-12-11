@@ -11,21 +11,21 @@ use ix_trace_rs::implements;
 use super::recording::RecordingRoleInstance;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) enum NodeMember {
+pub enum NodeMember {
     Label(String),
     Then,
     Timeout,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) struct NodeSubject {
+pub struct NodeSubject {
     pub anchor: NodeKey,
     pub member: Option<NodeMember>,
 }
 
 // Variant order is the subject-class order, not the rendered kind vocabulary.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) enum Subject {
+pub enum Subject {
     Communication {
         source: NodeSubject,
         target: NodeSubject,
@@ -72,7 +72,7 @@ impl Subject {
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) enum Occurrence {
+pub enum Occurrence {
     Static,
     NoObservation,
     Observed(usize),
@@ -81,13 +81,13 @@ pub(super) enum Occurrence {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct PublicationKey {
+pub struct PublicationKey {
     pub subject: Subject,
     pub occurrence: Occurrence,
 }
 
 impl PublicationKey {
-    pub(super) fn new(subject: Subject, occurrence: Occurrence) -> Self {
+    pub fn new(subject: Subject, occurrence: Occurrence) -> Self {
         Self {
             subject,
             occurrence,
@@ -95,7 +95,7 @@ impl PublicationKey {
     }
 
     #[implements("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
-    pub(super) fn compare(
+    pub fn compare(
         &self,
         instance: Option<&fsl_foundation::WorkflowInstanceKey>,
         role_instance: Option<&RecordingRoleInstance>,

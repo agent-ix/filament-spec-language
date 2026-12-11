@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "fsl-semantics-library"
+version = "0.1.0"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+description = "ADR-041 rank-2 reusable semantic libraries for FSL"
+
+[features]
+default = []
+test-heavy = []
+test-support = []
+
+[dependencies]
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+fsl-foundation = { path = "../fsl-foundation" }
+fsl-semantics-value = { path = "../fsl-semantics-value" }
+fsl-semantics-model = { path = "../fsl-semantics-model" }
+filament-exact = { workspace = true }
+filament-semantic-value = { workspace = true }
+filament-contract-model = { workspace = true }
+# `library::extension` reads a definition's FR-467 members strictly, naming the refused path.
+serde_path_to_error = "0.1.20"
+serde_json = { version = "1.0.151", features = ["unbounded_depth", "raw_value", "arbitrary_precision"] }
+thiserror = "2.0.20"
+
+[dev-dependencies]
+# `library::bundle_tests` compares refusal codes with the parser's `CompleteCause`.
+fsl-cst = { path = "../fsl-cst" }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)", "cfg(seam_probe_downstream)", "cfg(kani)"] }
+
+[lints.clippy]
+all = "deny"
