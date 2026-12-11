@@ -676,8 +676,6 @@ pub use outcome::{
     ParityReason, ProbabilisticValueSchema, RecordingResultCause,
     TemporalCounterexampleReadRefusal, TraceAlphabet, UnspelledMember, WitnessDeclarations,
 };
-#[cfg(feature = "test-support")]
-pub use outcome::OutcomeWriteError;
 pub use planner::{
     read_premise_item, read_result_entry, read_settlement_request, Budget, PlannerDeclaration,
     PlannerResult, PremiseItem, PremiseResult, ResultEntry, SettlementRequest,
@@ -766,14 +764,15 @@ pub use proof_result::{
     BoundsMethod, Certification, CertificationPolicy, CrossCheckRefused, DeclineCode,
     EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum,
     FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
-    MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused, PluginResultRefusal,
-    PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal,
-    Proviso, RecordWarnings, RecordedWarning, RecordedWarningView, ReportedInconclusiveCause,
-    RetainedUncertifiedProof, RetainedWarningSource, SettlementBasis, SharedCertificateLocus,
-    SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
-    StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord,
-    TerminalRecordParts, TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason,
-    UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure,
+    MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused, PluginReplayContext,
+    PluginReplayInvocation, PluginReplayRefusal, PluginResultRefusal, PremiseOutcome, ProofBasis,
+    ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal, Proviso, RecordWarnings,
+    RecordedWarning, RecordedWarningView, ReportedInconclusiveCause, RetainedUncertifiedProof,
+    RetainedWarningSource, SettlementBasis, SharedCertificateLocus, SpillStorageFailure,
+    StaleIdentity, StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal,
+    SymmetryBrokenCause, SymmetryRefusal, TerminalRecord, TerminalRecordParts,
+    TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason, UnavailabilityCause,
+    ValueCheckUnsupported, ValueFault, WeakAccessFailure,
 };
 // The inputs `call_site` takes and the typed operation name it and FR-115
 // select by. They are defined in `spine` because the spine compile reads

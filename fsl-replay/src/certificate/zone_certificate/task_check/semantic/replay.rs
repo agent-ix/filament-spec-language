@@ -16,10 +16,10 @@ use fsl_eval::simulation::model::{
     AllowancePhase, ModelSimState, TaskProductJob, TaskProductPlan, TaskProductReplayRefusal,
     TaskProductStateKeyRefusal, TaskProductTrace, TimedState, TimedSystem,
 };
+use fsl_eval::simulation::StateKey;
 use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
-use fsl_eval::simulation::StateKey;
 
 use super::funding::{self, Funding, Stop};
 use super::kernel::zero;

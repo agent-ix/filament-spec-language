@@ -717,7 +717,20 @@ fn outcome_contextual_reader_keeps_empty_incomplete_and_checks_the_actual_grant(
         None,
         vec![crate::OutcomeItem::from_terminal(&mut record)],
     );
-    let bytes = document.with_empty_lifecycle_members().to_bytes().unwrap();
+    let document = document.with_empty_lifecycle_members();
+    let bytes = fsl_foundation::canonical_json::encode(&serde_json::json!({
+        "format": crate::OUTCOME_FORMAT,
+        "operation": "prove",
+        "last_stage": null,
+        "category": document.category().as_str(),
+        "items": serde_json::to_value(document.items()).unwrap(),
+        "diagnostics": [],
+        "artifacts": [],
+        "result": null,
+        "registry": [],
+        "aggregate": {"status": "incomplete", "gaps": []}
+    }))
+    .unwrap();
     let grant = grant();
     let facts = [crate::DiagnosticItemContext {
         request_index: RequestIndex::new(0),

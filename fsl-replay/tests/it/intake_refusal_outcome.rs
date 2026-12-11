@@ -110,15 +110,16 @@ fn package(operations: usize, duplicate_identity: bool) -> ModelPackageInput {
 fn outcome(failure: spine::FrontEndFailure) -> (Box<CompileRefusal>, Value) {
     let result = Err(failure);
     let document = OutcomeDocument::from_check(&result);
-    let bytes = document.to_bytes().unwrap();
-    assert_eq!(bytes, document.to_bytes().unwrap());
-    let value: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(value["category"], "refusal");
+    assert_eq!(
+        document.category(),
+        filament_semantic_value::catalog::Category::Refusal
+    );
+    let value = serde_json::to_value(document.diagnostics()).unwrap();
     let Err(failure) = result else {
         panic!("the front end refused")
     };
     let refusal = spine::refusal_or_fault(failure).unwrap();
-    let messages: Vec<_> = value["diagnostics"]
+    let messages: Vec<_> = value
         .as_array()
         .unwrap()
         .iter()
@@ -172,7 +173,7 @@ fn a_refused_model_lists_every_violation() {
             &fsl_foundation::diagnostic::Locus::Region(region.clone()),
         ))
         .unwrap();
-        let entries = value["diagnostics"].as_array().unwrap();
+        let entries = value.as_array().unwrap();
         assert_eq!(entries.len(), count);
         assert_eq!(refusal.to_string().lines().count(), count);
         for (index, entry) in entries.iter().enumerate() {
@@ -194,7 +195,7 @@ fn a_refused_model_lists_every_violation() {
 #[trace("TC-3044", "FR-056-AC-19", "FR-056-AC-73")]
 fn reader_detail_stays_in_its_conflicting_binding_entry() {
     let (refusal, value) = outcome(check(UNIT, &package(2, true)));
-    let entries = value["diagnostics"].as_array().unwrap();
+    let entries = value.as_array().unwrap();
     assert_eq!(entries.len(), 2);
     assert_eq!(refusal.to_string().lines().count(), 4);
     for (index, entry) in entries.iter().enumerate() {
@@ -228,7 +229,7 @@ fn assembly_errors_each_have_an_entry_and_message_line() {
     else {
         panic!("expected assembly errors: {refusal:?}");
     };
-    let entries = value["diagnostics"].as_array().unwrap();
+    let entries = value.as_array().unwrap();
     assert_eq!(entries.len(), 2);
     assert_eq!(refusal.to_string().lines().count(), 2);
     for (entry, name) in entries.iter().zip(["MissingFirst", "MissingSecond"]) {

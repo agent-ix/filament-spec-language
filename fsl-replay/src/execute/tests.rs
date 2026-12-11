@@ -294,24 +294,20 @@ fn value_materialization_preserves_funding_failure_kind() {
         })
     ));
     assert_eq!(policy.native_allocation_requested(), None);
-    let policy_document =
-        serde_json::to_value(crate::OutcomeDocument::from_replay_refusal(&policy))
-            .expect("policy refusal document");
-    assert_eq!(policy_document["last_stage"], "S8");
-    assert_eq!(policy_document["category"], "incomplete");
+    let policy_document = crate::OutcomeDocument::from_replay_refusal(&policy);
+    assert_eq!(policy_document.last_stage(), Some(crate::OutcomeStage::S8));
+    assert_eq!(policy_document.category(), Category::Incomplete);
+    let [policy_diagnostic] = policy_document.diagnostics() else {
+        panic!("one policy diagnostic");
+    };
+    assert_eq!(policy_diagnostic.code(), "resource_exhausted");
+    assert_eq!(policy_diagnostic.cause(), Some("insufficient-next-charge"));
     assert_eq!(
-        policy_document["diagnostics"][0]["code"],
-        "resource_exhausted"
-    );
-    assert_eq!(
-        policy_document["diagnostics"][0]["cause"],
-        "insufficient-next-charge"
-    );
-    assert_eq!(
-        policy_document["diagnostics"][0]["details"],
+        policy_diagnostic.details(),
         serde_json::json!({
             "limit_kind": "work", "limit": 17, "consumed": 16,
         })
+        .as_object()
     );
 
     let allocation =
@@ -320,20 +316,22 @@ fn value_materialization_preserves_funding_failure_kind() {
     assert_eq!(allocation.cause(), Some("allocation-failed"));
     assert_eq!(allocation.output_admission_failure(), None);
     assert_eq!(allocation.native_allocation_requested(), Some(47));
-    let allocation_document =
-        serde_json::to_value(crate::OutcomeDocument::from_replay_refusal(&allocation))
-            .expect("allocation refusal document");
-    assert_eq!(allocation_document["last_stage"], "S8");
-    assert_eq!(allocation_document["category"], "incomplete");
+    let allocation_document = crate::OutcomeDocument::from_replay_refusal(&allocation);
     assert_eq!(
-        allocation_document["diagnostics"][0]["cause"],
-        "allocation-failed"
+        allocation_document.last_stage(),
+        Some(crate::OutcomeStage::S8)
     );
+    assert_eq!(allocation_document.category(), Category::Incomplete);
+    let [allocation_diagnostic] = allocation_document.diagnostics() else {
+        panic!("one allocation diagnostic");
+    };
+    assert_eq!(allocation_diagnostic.cause(), Some("allocation-failed"));
     assert_eq!(
-        allocation_document["diagnostics"][0]["details"],
+        allocation_diagnostic.details(),
         serde_json::json!({
             "requested": "47",
         })
+        .as_object()
     );
 
     let capacity =
@@ -342,19 +340,20 @@ fn value_materialization_preserves_funding_failure_kind() {
     assert_eq!(capacity.cause(), Some("reservation-size-overflow"));
     assert_eq!(capacity.output_admission_failure(), None);
     assert_eq!(capacity.native_allocation_requested(), None);
-    let capacity_document =
-        serde_json::to_value(crate::OutcomeDocument::from_replay_refusal(&capacity))
-            .expect("capacity refusal document");
-    assert_eq!(capacity_document["last_stage"], "S8");
-    assert_eq!(capacity_document["category"], "incomplete");
+    let capacity_document = crate::OutcomeDocument::from_replay_refusal(&capacity);
     assert_eq!(
-        capacity_document["diagnostics"][0]["cause"],
-        "reservation-size-overflow"
+        capacity_document.last_stage(),
+        Some(crate::OutcomeStage::S8)
     );
+    assert_eq!(capacity_document.category(), Category::Incomplete);
+    let [capacity_diagnostic] = capacity_document.diagnostics() else {
+        panic!("one capacity diagnostic");
+    };
     assert_eq!(
-        capacity_document["diagnostics"][0]["details"],
-        serde_json::Value::Null
+        capacity_diagnostic.cause(),
+        Some("reservation-size-overflow")
     );
+    assert_eq!(capacity_diagnostic.details(), None);
 }
 
 /// Replay materialization keeps the allocator and reservation-size leaves

@@ -58,10 +58,10 @@ fn refused(unit: &str, function: &str, arguments: Value) -> (Value, Value) {
     })
     .err()
     .unwrap_or_else(|| panic!("{function} refuses"));
-    let document = error
-        .outcome_document(Operation::Execute)
-        .to_bytes()
-        .expect("the document encodes");
+    let document = fsl_command::outcome_format::outcome_document_bytes(
+        &error.outcome_document(Operation::Execute),
+    )
+    .expect("the document encodes");
     let envelope = error.value().expect("the envelope encodes");
     (serde_json::from_slice(&document).unwrap(), envelope)
 }
@@ -172,8 +172,7 @@ fn source_and_compile_diagnostics_carry_null_details() {
         &Cancel::new(),
     );
     let document: Value = serde_json::from_slice(
-        &OutcomeDocument::from_parse(&result)
-            .to_bytes()
+        &fsl_command::outcome_format::outcome_document_bytes(&OutcomeDocument::from_parse(&result))
             .expect("the document encodes"),
     )
     .unwrap();

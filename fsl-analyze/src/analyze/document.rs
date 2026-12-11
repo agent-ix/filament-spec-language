@@ -8159,15 +8159,18 @@ pub fn test_support_prove_item(
     )?;
     let mut items = [entry];
     project_prove_results(&mut items)?;
-    let mut document = serde_json::to_value(
-        fsl_replay::OutcomeDocument::new(
-            fsl_replay::Operation::Prove,
-            Some(fsl_replay::OutcomeStage::S6c),
-            record.value().category(),
-        )
-        .with_empty_lifecycle_members(),
-    )
-    .map_err(|_| AnalyzeDocumentError::Fault)?;
+    let mut document = json!({
+        "format": fsl_replay::OUTCOME_FORMAT,
+        "operation": "prove",
+        "last_stage": "S6c",
+        "category": record.value().category().as_str(),
+        "items": [],
+        "diagnostics": [],
+        "artifacts": [],
+        "aggregate": {"status": "incomplete", "gaps": []},
+        "registry": [],
+        "result": null,
+    });
     let gaps = if is_nonvacuous_proof(record.value())
         || matches!(record.value(), TerminalValue::Measured(_))
     {

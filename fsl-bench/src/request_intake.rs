@@ -12,6 +12,7 @@ use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic, Payload};
 use fsl_command::command::{
     self, CommandLimits, ExportSelection, RequestOverrides, RunError, RunLimits, RunResult,
 };
+use fsl_command::outcome_format::outcome_document_bytes;
 use fsl_foundation::wire_format::WireFormat;
 use fsl_replay::Operation;
 use fsl_route::routing::RouteDisposition;
@@ -191,9 +192,7 @@ impl RequestIntake {
                     ..fsl_command::command::CompileRequest::new(&path)
                 }) {
                     Ok(outcome) => {
-                        outcome
-                            .document()
-                            .to_bytes()
+                        outcome_document_bytes(outcome.document())
                             .expect("the compile outcome encodes");
                         outcome.document().category().exit_code()
                     }
@@ -243,7 +242,7 @@ impl RequestIntake {
 
 fn error_exit(error: Box<RunError>, operation: Operation) -> u8 {
     let document = error.outcome_document(operation);
-    document.to_bytes().expect("a typed refusal encodes");
+    outcome_document_bytes(&document).expect("a typed refusal encodes");
     let exit = error.category().exit_code();
     assert_eq!(exit, document.category().exit_code());
     assert_ne!(exit, 30, "{error:?}");

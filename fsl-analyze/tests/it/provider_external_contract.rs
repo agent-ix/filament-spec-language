@@ -960,8 +960,13 @@ fn an_external_provider_decline_preserves_native_code_and_diagnostic() {
         ));
         assert_eq!(result.backend().map(BackendId::as_str), Some(EXTERNAL));
     }
-    let document = serde_json::to_value(outcome.document().expect("analyze document"))
-        .expect("document serializes");
+    let document: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &outcome.document().expect("analyze document"),
+        )
+        .expect("document writes"),
+    )
+    .expect("document serializes");
     assert_eq!(document["diagnostics"][0]["code"], "invalid_runtime_input");
     assert_eq!(document["diagnostics"][0]["cause"], "invalid-value");
     assert_eq!(document["diagnostics"][0]["message"], diagnostic.message());
@@ -993,8 +998,13 @@ fn an_external_provider_cause_only_failure_settles_without_diagnostic() {
         assert!(matches!(result.value(), TerminalValue::Failed));
         assert_eq!(result.backend().map(BackendId::as_str), Some(EXTERNAL));
     }
-    let document = serde_json::to_value(outcome.document().expect("analyze document"))
-        .expect("document serializes");
+    let document: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &outcome.document().expect("analyze document"),
+        )
+        .expect("document writes"),
+    )
+    .expect("document serializes");
     assert_eq!(document["diagnostics"], serde_json::json!([]));
 }
 
@@ -1086,8 +1096,13 @@ fn external_request_body_refusal_keeps_each_items_diagnostic() {
     assert_eq!(outcome.diagnostics[0].1.message(), first.message());
     assert_eq!(outcome.diagnostics[1].0, RequestIndex::new(8));
     assert_eq!(outcome.diagnostics[1].1.message(), second.message());
-    let document = serde_json::to_value(outcome.document().expect("analyze document"))
-        .expect("document serializes");
+    let document: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &outcome.document().expect("analyze document"),
+        )
+        .expect("document writes"),
+    )
+    .expect("document serializes");
     assert_eq!(document["diagnostics"].as_array().map(Vec::len), Some(2));
     assert_eq!(document["diagnostics"][0]["message"], first.message());
     assert_eq!(document["diagnostics"][1]["message"], second.message());
@@ -1131,8 +1146,13 @@ fn plugin_result_refusals_keep_the_owner_readers_typed_diagnostic() {
             outcome.records[0].backend().map(BackendId::as_str),
             Some(EXTERNAL)
         );
-        let document = serde_json::to_value(outcome.document().expect("analyze document"))
-            .expect("document serializes");
+        let document: serde_json::Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(
+                &outcome.document().expect("analyze document"),
+            )
+            .expect("document writes"),
+        )
+        .expect("document serializes");
         assert_eq!(document["diagnostics"][0]["code"], "invalid_result");
         assert_eq!(document["diagnostics"][0]["cause"], "unknown-cause");
         assert!(document["diagnostics"][0]["message"]
@@ -1173,10 +1193,20 @@ fn changing_only_external_diagnostic_text_keeps_terminal_selection() {
     let mut first = run("request parse failed: package member");
     let mut second = run("request parse failed with different free text");
     assert_same_terminal_records(&first.records, &second.records);
-    let first = serde_json::to_value(first.document().expect("first document"))
-        .expect("first document serializes");
-    let second = serde_json::to_value(second.document().expect("second document"))
-        .expect("second document serializes");
+    let first: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &first.document().expect("first document"),
+        )
+        .expect("first document writes"),
+    )
+    .expect("first document serializes");
+    let second: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &second.document().expect("second document"),
+        )
+        .expect("second document writes"),
+    )
+    .expect("second document serializes");
     assert_eq!(first["items"], second["items"]);
     assert_ne!(first["diagnostics"], second["diagnostics"]);
 }
@@ -1208,8 +1238,13 @@ fn unsupported_owner_result_forms_remain_typed_failed_refusals() {
         false,
     );
     assert!(matches!(outcome.records[0].value(), TerminalValue::Failed));
-    let document = serde_json::to_value(outcome.document().expect("analyze document"))
-        .expect("document serializes");
+    let document: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &outcome.document().expect("analyze document"),
+        )
+        .expect("document writes"),
+    )
+    .expect("document serializes");
     assert_eq!(
         document["diagnostics"][0]["code"],
         "unknown_required_feature"
@@ -1317,8 +1352,10 @@ fn assert_process_failure(verdict: ProviderVerdict, cause: ToolFailure) {
         .document()
         .expect("failed provider result has an outcome document");
     assert_eq!(document.category().exit_code(), 30);
-    let written: serde_json::Value =
-        serde_json::from_slice(&document.to_bytes().expect("encodes")).expect("JSON outcome");
+    let written: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document).expect("encodes"),
+    )
+    .expect("JSON outcome");
     assert_eq!(written["items"][0]["result"], "failed");
     let mut expected = serde_json::json!({
         "kind": "tool-failure", "defect": cause.defect(),
@@ -1525,12 +1562,20 @@ fn a_required_certification_withholds_provider_proofs_at_both_entries() {
             CertificationPolicy::RequireCertified,
             vec![fixture.item(&engines, ExtentClassification::Bounded)],
         );
-        let analyzed_document =
-            serde_json::to_value(analyzed.document().expect("the analyze outcome projects"))
-                .expect("the analyze document is JSON");
-        let served_document =
-            serde_json::to_value(served.document().expect("the provider outcome projects"))
-                .expect("the provider document is JSON");
+        let analyzed_document: serde_json::Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(
+                &analyzed.document().expect("the analyze outcome projects"),
+            )
+            .expect("the analyze outcome writes"),
+        )
+        .expect("the analyze document is JSON");
+        let served_document: serde_json::Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(
+                &served.document().expect("the provider outcome projects"),
+            )
+            .expect("the provider outcome writes"),
+        )
+        .expect("the provider document is JSON");
         assert_eq!(analyzed_document["items"], served_document["items"]);
         for item in [&analyzed_document["items"][0], &served_document["items"][0]] {
             assert_eq!(item["result"], "inconclusive", "{item}");

@@ -14,7 +14,10 @@ fn source(text: &str) -> (tempfile::TempDir, PathBuf) {
 }
 
 fn document(outcome: &command::CheckOutcome) -> Value {
-    serde_json::from_slice(&outcome.document().to_bytes().unwrap()).unwrap()
+    serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(outcome.document()).unwrap(),
+    )
+    .unwrap()
 }
 
 #[test]

@@ -59,7 +59,8 @@ fn run_request(directory: &Path, work_units: u64) -> std::path::PathBuf {
 }
 
 fn document(document: &OutcomeDocument) -> Value {
-    serde_json::from_slice(&document.to_bytes().unwrap()).unwrap()
+    serde_json::from_slice(&fsl_command::outcome_format::outcome_document_bytes(document).unwrap())
+        .unwrap()
 }
 
 #[test]
@@ -105,8 +106,8 @@ fn compilation_retains_the_actual_core_document_and_the_existing_artifact() {
         None,
     );
     assert_eq!(
-        actual.document().to_bytes().unwrap(),
-        expected.to_bytes().unwrap()
+        fsl_command::outcome_format::outcome_document_bytes(actual.document()).unwrap(),
+        fsl_command::outcome_format::outcome_document_bytes(&expected).unwrap()
     );
     assert_eq!(
         actual.package_bytes(),

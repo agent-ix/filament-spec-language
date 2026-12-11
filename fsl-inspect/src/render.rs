@@ -1886,6 +1886,18 @@ mod tests {
         .to_owned()
     }
 
+    fn json_of(document: &OutcomeDocument) -> serde_json::Value {
+        let rendered = render_outcome(
+            document,
+            RenderForm::Json,
+            &RenderSources::from_sources([]),
+            RenderLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("outcome JSON renders");
+        serde_json::from_slice(rendered.value().bytes()).expect("outcome JSON parses")
+    }
+
     #[cfg(feature = "filament-extraction")]
     fn native_fence(
         document: &fsl_foundation::source::SourceIdentity,
@@ -2229,7 +2241,7 @@ mod tests {
         .expect("outcome JSON renders");
         assert_eq!(
             rendered.value().bytes(),
-            document.to_bytes().expect("document serializes")
+            br#"{"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/1","items":[],"last_stage":null,"operation":"analyze","result":null}"#
         );
     }
 
@@ -2260,10 +2272,12 @@ mod tests {
             .to_vec()
         };
         assert_eq!(json(&with_a), json(&with_b));
-        assert_eq!(
-            json(&with_a),
-            document.to_bytes().expect("document serializes")
-        );
+        let wire: serde_json::Value =
+            serde_json::from_slice(&json(&with_a)).expect("outcome projection is JSON");
+        assert_eq!(wire["format"], "filament-outcome/1");
+        assert_eq!(wire["operation"], "analyze");
+        assert_eq!(wire["category"], "refusal");
+        assert_eq!(wire["diagnostics"][0]["message"], "m");
     }
 
     /// The JSON of every AC-1 to AC-3 outcome and view is pinned to exact
@@ -2588,7 +2602,10 @@ mod tests {
 
     fn two_node_model_check_graph() -> (
         Vec<fsl_analyze::model_check::GraphNode>,
-        std::collections::BTreeMap<fsl_analyze::model_check::StateGraphNodeIndex, fsl_replay::OpenCause>,
+        std::collections::BTreeMap<
+            fsl_analyze::model_check::StateGraphNodeIndex,
+            fsl_replay::OpenCause,
+        >,
         fsl_replay::RunEnd,
     ) {
         let node = |key: &[u8], depth| fsl_analyze::model_check::GraphNode {

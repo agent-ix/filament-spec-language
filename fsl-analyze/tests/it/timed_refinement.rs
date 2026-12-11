@@ -1357,7 +1357,10 @@ fn a_timed_refinement_settles_on_en6_through_analyze() {
         &mut output_admission,
     )
     .expect("the refuted item carries its counterexample");
-    let written = serde_json::to_value(&document).expect("serializes");
+    let written: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document).expect("serializes"),
+    )
+    .expect("outcome document is JSON");
     assert_eq!(written["items"][0]["counterexample"], *wire);
 
     let holds = unit("self.inflight").unwrap_or_else(|refusals| panic!("{refusals:?}"));

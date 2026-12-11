@@ -43,7 +43,10 @@ pub fn document(outcome: &CaseOutcome) -> &OutcomeDocument {
 /// The written form of an outcome.
 pub fn written(outcome: &CaseOutcome) -> serde_json::Value {
     match outcome.report() {
-        Report::Document(document) => serde_json::to_value(document),
+        Report::Document(document) => serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(document.as_ref())
+                .expect("outcome document writes"),
+        ),
         Report::Item(item) => serde_json::to_value(item),
     }
     .expect("an outcome is JSON")
@@ -96,7 +99,11 @@ pub fn assert_one_formula_counterexample(outcome: &CaseOutcome) {
     // The item written carries the counterexample in FR-364's wire form.
     let item = match outcome.report() {
         Report::Item(item) => serde_json::to_value(item),
-        Report::Document(document) => serde_json::to_value(document).map(|d| d["items"][0].clone()),
+        Report::Document(document) => serde_json::from_slice::<serde_json::Value>(
+            &fsl_command::outcome_format::outcome_document_bytes(document.as_ref())
+                .expect("outcome document writes"),
+        )
+        .map(|d| d["items"][0].clone()),
     }
     .expect("an outcome is JSON");
     let wire = &item["counterexample"];

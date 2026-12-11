@@ -95,6 +95,10 @@ impl Serialize for OutcomeDocumentWriter<'_> {
 #[cfg(test)]
 mod tests {
     use filament_semantic_value::catalog::Category;
+    use fsl_replay::outcome::{
+        GenerateArtifact, GenerateItemRecord, GenerateItemResult, GenerateOutcomeItem,
+        GenerateSourceMapEntry, GenerateTarget,
+    };
     use fsl_replay::{Operation, OutcomeDocument, OutcomeStage};
     use ix_trace_rs::trace;
 
@@ -115,6 +119,120 @@ mod tests {
         assert_eq!(
             bytes,
             outcome_document_bytes(&document).expect("same document encodes identically")
+        );
+    }
+
+    /// FR-286-AC-44: generated items, artifact bytes, registry and aggregate
+    /// remain part of the canonical edge document.
+    #[trace("FR-286-AC-44")]
+    #[test]
+    fn generated_outcome_bytes_are_pinned() {
+        let item = GenerateOutcomeItem::new(
+            0,
+            GenerateTarget::ProofHarness,
+            true,
+            GenerateItemResult::Generated,
+            GenerateItemRecord::Backend {
+                backend: "kani".to_owned(),
+            },
+            Vec::new(),
+            vec![GenerateArtifact::new(
+                0,
+                "proof-harness".to_owned(),
+                "Counter::step".to_owned(),
+                b"fn harness() {}".to_vec(),
+                vec![GenerateSourceMapEntry::new(
+                    "test/input/Counter/step".to_owned(),
+                    "declaration:0".to_owned(),
+                    0,
+                    15,
+                )],
+            )],
+        );
+        let document = OutcomeDocument::from_generate(vec![item], Vec::new());
+
+        assert_eq!(
+            outcome_document_bytes(&document).expect("generated outcome encodes"),
+            br#"{"aggregate":{"gaps":[],"status":"complete"},"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/1","items":[{"artifacts":[{"bytes":"Zm4gaGFybmVzcygpIHt9","identity":"Counter::step","kind":"proof-harness","request_index":0,"source_map":[{"end":15,"node":"test/input/Counter/step","occurrence":"declaration:0","start":0}]}],"category":"success","diagnostics":[],"record":{"backend":"kani","settled_by":"backend"},"request_index":0,"required":true,"result":"generated","target":"proof-harness"}],"last_stage":"S5","operation":"generate","registry":[],"result":null}"#
+        );
+    }
+
+    /// FR-963: requirement entries and their selected registry keep the
+    /// existing canonical wire shape.
+    #[trace("FR-963-AC-1")]
+    #[test]
+    fn requirements_outcome_bytes_are_pinned() {
+        let document = OutcomeDocument::new(Operation::Execute, None, Category::Success)
+            .with_requirement_items(
+                Category::Success,
+                vec![serde_json::json!({"request_index": 0})],
+                serde_json::json!({"backend": "native"}),
+            );
+
+        assert_eq!(
+            outcome_document_bytes(&document).expect("requirements outcome encodes"),
+            br#"{"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/1","items":[{"request_index":0}],"last_stage":null,"operation":"execute","registry":{"backend":"native"},"result":null}"#
+        );
+    }
+
+    /// FSpec FR-833: empty lifecycle aggregate and registry are written even
+    /// when the document has no items.
+    #[trace("FSpec-FR-833-AC-20")]
+    #[test]
+    fn empty_lifecycle_members_bytes_are_pinned() {
+        let document = OutcomeDocument::new(Operation::Prove, None, Category::Success)
+            .with_empty_lifecycle_members();
+
+        assert_eq!(
+            outcome_document_bytes(&document).expect("empty lifecycle outcome encodes"),
+            br#"{"aggregate":{"gaps":[],"status":"incomplete"},"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/1","items":[],"last_stage":null,"operation":"prove","registry":[],"result":null}"#
+        );
+    }
+
+    /// FR-355: Filament fence items remain under the outcome's `items` member.
+    #[cfg(feature = "filament-extraction")]
+    #[trace("FR-355-AC-1")]
+    #[test]
+    fn filament_fence_items_bytes_are_pinned() {
+        let document = OutcomeDocument::from_filament_fences(&fsl_replay::spine::FenceReport {
+            fences: vec![fsl_replay::spine::FenceResult {
+                request_index: 0,
+                result: "checked",
+                path: "src/example.fsl".to_owned(),
+                clause: "Invariant".to_owned(),
+                first_line: 3,
+                category: Category::Success,
+                diagnostics: Vec::new(),
+            }],
+        });
+
+        assert_eq!(
+            outcome_document_bytes(&document).expect("fence outcome encodes"),
+            br#"{"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/1","items":[{"category":"success","clause":"Invariant","diagnostics":[],"first_line":3,"path":"src/example.fsl","request_index":0,"result":"checked"}],"last_stage":"S3","operation":"check_fences","result":null}"#
+        );
+    }
+
+    /// FR-662: native fence reports use their dedicated serialized item shape.
+    #[trace("FR-662-AC-1")]
+    #[test]
+    fn native_fence_items_bytes_are_pinned() {
+        let source = fsl_foundation::SourceIdentity::new("test", "doc");
+        let document = OutcomeDocument::from_native_fences(&fsl_replay::spine::NativeFenceReport {
+            fences: vec![fsl_replay::spine::NativeFenceResult {
+                document: source.clone(),
+                path: "src/example.md".to_owned(),
+                clause: Some("Invariant".to_owned()),
+                body: fsl_foundation::SourceIdentity::new("test", "body"),
+                first_line: 3,
+                category: Category::Success,
+                diagnostics: Vec::new(),
+                actual: None,
+            }],
+        });
+
+        assert_eq!(
+            outcome_document_bytes(&document).expect("native fence outcome encodes"),
+            br#"{"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/1","items":[{"category":"success","diagnostics":[],"first_line":3,"unit":{"body":{"authority":"test","identity":"body"},"clause":"Invariant","document":{"authority":"test","identity":"doc"},"path":"src/example.md"}}],"last_stage":"S4","operation":"check","result":null}"#
         );
     }
 }

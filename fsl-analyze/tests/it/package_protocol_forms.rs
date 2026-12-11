@@ -760,7 +760,11 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
             let document =
                 fsl_analyze::analyze::analyze_document(&mut records, &[], &mut output_admission)
                     .expect("both items remain in the document");
-            let wire = serde_json::to_value(document).expect("document JSON");
+            let wire: serde_json::Value = serde_json::from_slice(
+                &fsl_command::outcome_format::outcome_document_bytes(&document)
+                    .expect("edge writer emits document JSON"),
+            )
+            .expect("document JSON");
             assert_eq!(wire["items"][0]["result"], "failed", "{wire}");
             assert_eq!(wire["items"][1]["result"], "proved", "{wire}");
             if let Some(expected) = &expected {

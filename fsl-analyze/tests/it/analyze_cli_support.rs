@@ -300,10 +300,10 @@ pub(crate) fn analyze_with_providers_under(
         },
         Err(error) => Run {
             exit: i32::from(error.category().exit_code()),
-            stdout: error
-                .outcome_document(fsl_replay::Operation::Analyze)
-                .to_bytes()
-                .expect("the outcome document serializes"),
+            stdout: fsl_command::outcome_format::outcome_document_bytes(
+                &error.outcome_document(fsl_replay::Operation::Analyze),
+            )
+            .expect("the edge writer serializes the outcome document"),
         },
     }
 }
@@ -629,10 +629,10 @@ pub(crate) fn analyze_under(request: &Path, settings: &[(fsl_foundation::Setting
         },
         Err(error) => Run {
             exit: i32::from(error.category().exit_code()),
-            stdout: error
-                .outcome_document(fsl_replay::Operation::Analyze)
-                .to_bytes()
-                .expect("the outcome document serializes"),
+            stdout: fsl_command::outcome_format::outcome_document_bytes(
+                &error.outcome_document(fsl_replay::Operation::Analyze),
+            )
+            .expect("the edge writer serializes the outcome document"),
         },
     }
 }

@@ -1779,12 +1779,7 @@ fn the_empty_engine_set_settles_an_infinite_trace_item_unsupported() {
         SOURCE.as_bytes(),
         &request(json!([{"claim": "WithinCapacity"}])),
     );
-    let outcome = analyze_under(
-        &path,
-        RunLimits::default(),
-        &empty_set(),
-        &Cancel::new(),
-    );
+    let outcome = analyze_under(&path, RunLimits::default(), &empty_set(), &Cancel::new());
     assert_eq!(outcome.exit, 21, "{}", outcome.document);
     assert_eq!(results(&outcome.document), ["unsupported"]);
     assert_eq!(
