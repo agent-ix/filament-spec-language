@@ -20,6 +20,19 @@ fn both_case(
     recording: &Value,
     check: impl Fn(&RecordingAssessment),
 ) {
+    both_case_with_probe(case, name, recording, check, |_, _| {});
+}
+
+fn both_case_with_probe(
+    case: &crate::protocol_system::Case,
+    name: &str,
+    recording: &Value,
+    check: impl Fn(&RecordingAssessment),
+    probe: impl FnOnce(
+        &fsl_eval::simulation::model::ModelCheckInput<'_>,
+        &Arc<Mutex<filament_contract_model::NativeJoinBudget>>,
+    ),
+) {
     let mut source_subject = case.subject(name);
     source_subject.roles = case
         .checked
@@ -109,6 +122,7 @@ fn both_case(
     );
     assert!(input.package_owner().is_some());
     let bytes = recording.to_string();
+    probe(&input, &original);
     let source =
         assess_recording(&case.checked, bytes.as_bytes(), Some(&workflow_key()), None).unwrap();
     let before = original.lock().unwrap().consumed();
@@ -131,6 +145,103 @@ fn both_case(
         serde_json::to_value(&source.obligations).unwrap()
     );
     assert_eq!(package.facts, source.facts);
+}
+
+#[test]
+#[trace("FR-990-AC-12", "FR-991-AC-4", "FR-531-AC-30")]
+fn package_metadata_baseline_charges_exact_work_and_storage_before_storage_denial() {
+    use filament_contract_model::{NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocusSource};
+    use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
+    use std::error::Error;
+
+    let body = flow();
+    let case = crate::protocol_system::Case::new(&body, &[0]);
+    both_case_with_probe(
+        &case,
+        "Flow",
+        &duplicate_delivery_recording(),
+        |_| {},
+        |input, _| {
+            let form = input.evaluator.package_protocol("Flow").unwrap();
+            let controls = form.controls.len() as u128;
+            let templates = form.protocol.compensations().len() as u128;
+            let roles = form.roles.len() as u128;
+            let channels = form.channels.len() as u128;
+            let work_before_rows = controls + 1;
+            let rows = controls * 15 + templates * 3 + roles * 3 + channels * 4 + 4;
+            let text = form
+                .controls
+                .iter()
+                .map(|control| {
+                    control
+                        .path
+                        .iter()
+                        .map(|part| part.len() as u128)
+                        .sum::<u128>()
+                        * 3
+                })
+                .sum::<u128>()
+                + form.name.len() as u128;
+            let storage = rows + text;
+            drop(form);
+
+            let budget = Arc::new(Mutex::new(NativeJoinBudget::new(
+                u64::try_from(work_before_rows + rows).unwrap(),
+                u64::try_from(storage - 1).unwrap(),
+            )));
+            let input = input.clone().with_reference_budget(
+                Arc::clone(&budget),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            );
+            let bytes = duplicate_delivery_recording().to_string();
+            let refusal = recording_assessment_package(
+                &input,
+                "Flow",
+                bytes.as_bytes(),
+                Some(&workflow_key()),
+                None,
+                &Default::default(),
+            )
+            .unwrap_err();
+
+            let ledger = budget.lock().unwrap();
+            let consumed = ledger.consumed();
+            assert_eq!(consumed.work as u128, work_before_rows + rows);
+            assert_eq!(consumed.storage, 0);
+            assert_eq!(ledger.work_limit() - consumed.work, 0);
+            assert_eq!(
+                ledger.storage_limit() - consumed.storage,
+                (storage - 1) as u64
+            );
+            let denied = ledger.first_unpaid().unwrap();
+            assert_eq!(denied.kind, NativeJoinChargeKind::Storage);
+            assert_eq!(denied.amount, storage);
+            let locus = ledger.first_unpaid_locus().unwrap();
+            assert_eq!(locus.source, NativeJoinLocusSource::PreparationOutput(0));
+            assert_eq!(locus.form, "recording-package-metadata");
+
+            assert_eq!(
+                refusal.code(),
+                CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded")
+            );
+            assert_eq!(
+                refusal.to_string(),
+                "stage_limit_exceeded/work-budget-exceeded: "
+            );
+            let failure = refusal.native_join().unwrap();
+            let fsl_package_base::NativeJoinFailure::Rows(row) = failure.native() else {
+                panic!("metadata storage denial must retain the selected row refusal");
+            };
+            assert_eq!(row.denied(), Some(denied));
+            assert_eq!(row.locus(), Some(locus));
+            assert_eq!(row.configured_bound(), Some((storage - 1) as u64));
+            let fields = failure.limit().unwrap().catalog_fields().unwrap();
+            assert_eq!(fields["setting"], "i2.native_join_storage");
+            assert_eq!(fields["bound"], (storage - 1).to_string());
+            assert_eq!(fields["actual"], storage.to_string());
+            assert!(refusal.source().unwrap().source().is_some());
+        },
+    );
 }
 
 fn flow() -> String {

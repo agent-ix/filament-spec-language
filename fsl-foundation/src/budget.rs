@@ -81,6 +81,27 @@ impl Budget {
         accounting: ScalarLimits,
         cancel: &Cancel,
     ) -> Self {
+        Self::from_settings_with_i2_consumed(limits, accounting, cancel, 0, 0)
+            .expect("a zero I2 consumption fits every bound")
+    }
+
+    /// A budget continuing an existing I2 work and native-join storage
+    /// allowance. The supplied totals are already consumed in this same
+    /// allowance; clones share them with every subsequent charge. Each seed
+    /// must be at most its configured setting bound.
+    ///
+    /// # Errors
+    ///
+    /// [`BudgetStop::Limit`] naming a seed that exceeds its configured bound.
+    #[must_use]
+    #[implements("FR-255-AC-28")]
+    pub fn from_settings_with_i2_consumed(
+        limits: &dyn SettingLimits,
+        accounting: ScalarLimits,
+        cancel: &Cancel,
+        work_units_consumed: u64,
+        native_join_storage_consumed: u64,
+    ) -> Result<Self, BudgetStop> {
         let mut bounds = [0; Setting::COUNT];
         for setting in Setting::ALL {
             bounds[setting.index()] = setting.default_bound().unwrap_or(0);
@@ -88,14 +109,27 @@ impl Budget {
         for (setting, bound) in limits.bounds() {
             bounds[setting.index()] = bound;
         }
-        Self {
+        for (setting, consumed) in [
+            (Setting::I2WorkUnits, work_units_consumed),
+            (Setting::I2NativeJoinStorage, native_join_storage_consumed),
+        ] {
+            let bound = bounds[setting.index()];
+            if consumed > bound {
+                return Err(LimitExceeded::new(setting, bound, u128::from(consumed)).into());
+            }
+        }
+        let consumed = core::array::from_fn(|index| {
+            AtomicU64::new(match Setting::ALL[index] {
+                Setting::I2WorkUnits => work_units_consumed,
+                Setting::I2NativeJoinStorage => native_join_storage_consumed,
+                _ => 0,
+            })
+        });
+        Ok(Self {
             work: WorkScope::new(accounting),
             cancel: cancel.clone(),
-            counters: Arc::new(Counters {
-                bounds,
-                consumed: core::array::from_fn(|_| AtomicU64::new(0)),
-            }),
-        }
+            counters: Arc::new(Counters { bounds, consumed }),
+        })
     }
 
     /// The bound in force for `setting`.
@@ -122,15 +156,37 @@ impl Budget {
     /// charge adds nothing.
     #[implements("FR-255-AC-28")]
     pub fn charge(&self, setting: Setting, amount: u64) -> Result<(), BudgetStop> {
+        self.charge_wide(setting, u128::from(amount))
+    }
+
+    /// Add an exact `u128` amount to a cumulative setting allowance.
+    ///
+    /// The stored total remains `u64`, as published setting bounds do. A
+    /// charge is admitted only when the exact cumulative amount fits that
+    /// bound; a refusal keeps the exact attempted cumulative amount in its
+    /// [`LimitExceeded`] diagnostic and leaves the total unchanged.
+    ///
+    /// # Errors
+    ///
+    /// [`BudgetStop::Cancelled`] for a cancelled handle, and
+    /// [`BudgetStop::Limit`] naming the setting, its bound and the cumulative
+    /// amount the charge would reach. A refused charge adds nothing.
+    #[implements("FR-255-AC-28")]
+    pub fn charge_wide(&self, setting: Setting, amount: u128) -> Result<(), BudgetStop> {
         self.poll()?;
         let bound = self.bound(setting);
         self.counters.consumed[setting.index()]
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
-                used.checked_add(amount).filter(|total| *total <= bound)
+                let total = u128::from(used).checked_add(amount)?;
+                if total <= u128::from(bound) {
+                    u64::try_from(total).ok()
+                } else {
+                    None
+                }
             })
             .map(drop)
             .map_err(|used| {
-                let actual = u128::from(used) + u128::from(amount);
+                let actual = u128::from(used).saturating_add(amount);
                 LimitExceeded::new(setting, bound, actual).into()
             })
     }
@@ -254,6 +310,53 @@ mod tests {
         assert_eq!(step(&checker), Err(reached(candidates, 3, 4)));
         assert_eq!(steps, 3);
         assert_eq!(producer.consumed(candidates), 3);
+    }
+
+    #[trace("FR-255-AC-28")]
+    #[test]
+    fn wide_charges_continue_seeded_i2_totals_and_preserve_exact_denials() {
+        let work = Setting::I2WorkUnits;
+        let storage = Setting::I2NativeJoinStorage;
+        let budget = Budget::from_settings_with_i2_consumed(
+            &Caller(vec![(work, 11), (storage, 17)]),
+            accounting(5),
+            &Cancel::new(),
+            4,
+            6,
+        )
+        .expect("the current allowance includes its seeded totals");
+        let shared = budget.clone();
+
+        assert_eq!(budget.consumed(work), 4);
+        assert_eq!(budget.consumed(storage), 6);
+        assert_eq!(shared.charge_wide(work, 3), Ok(()));
+        assert_eq!(shared.charge_wide(storage, 11), Ok(()));
+        assert_eq!(budget.consumed(work), 7);
+        assert_eq!(budget.consumed(storage), 17);
+        assert_eq!(budget.bound(work) - budget.consumed(work), 4);
+        assert_eq!(budget.bound(storage) - budget.consumed(storage), 0);
+
+        let attempted = u128::from(u64::MAX) + 23;
+        assert_eq!(
+            shared.charge_wide(work, attempted),
+            Err(reached(work, 11, u128::from(7_u64) + attempted))
+        );
+        assert_eq!(budget.consumed(work), 7);
+        assert_eq!(budget.bound(work) - budget.consumed(work), 4);
+    }
+
+    #[trace("FR-255-AC-28")]
+    #[test]
+    fn seeded_i2_consumption_must_fit_its_configured_bound() {
+        let work = Setting::I2WorkUnits;
+        let result = Budget::from_settings_with_i2_consumed(
+            &Caller(vec![(work, 3)]),
+            accounting(5),
+            &Cancel::new(),
+            4,
+            0,
+        );
+        assert_eq!(result.unwrap_err(), reached(work, 3, 4));
     }
 
     #[trace("FR-255-AC-6")]

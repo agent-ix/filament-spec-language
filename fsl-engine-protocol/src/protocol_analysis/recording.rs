@@ -8011,6 +8011,78 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-991-AC-4", "FR-531-AC-30")]
+    fn recording_raw_charge_preserves_large_attempt_and_first_denial() {
+        use filament_contract_model::{
+            NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+        };
+        use filament_semantic_value::catalog::CatalogCoded;
+        use std::error::Error;
+
+        let mut budget = NativeJoinBudget::new(11, 17);
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::Package,
+            form: "recording-package-clock",
+        };
+        super::recording_input::raw_budget_charge(
+            &mut budget,
+            NativeJoinChargeKind::Work,
+            4,
+            locus,
+        )
+        .unwrap();
+        assert_eq!(budget.consumed().work, 4);
+        assert_eq!(budget.work_limit() - budget.consumed().work, 7);
+
+        let attempted = u128::from(u64::MAX) + 23;
+        let refusal = super::recording_input::raw_budget_charge(
+            &mut budget,
+            NativeJoinChargeKind::Work,
+            attempted,
+            locus,
+        )
+        .unwrap_err();
+        let first = budget.first_unpaid().unwrap();
+        assert_eq!(first.kind, NativeJoinChargeKind::Work);
+        assert_eq!(first.amount, attempted);
+        assert_eq!(budget.first_unpaid_locus(), Some(locus));
+        assert_eq!(budget.consumed().work, 4);
+        assert_eq!(budget.work_limit() - budget.consumed().work, 7);
+
+        let later = super::recording_input::raw_budget_charge(
+            &mut budget,
+            NativeJoinChargeKind::Storage,
+            2,
+            NativeJoinLocus {
+                source: NativeJoinLocusSource::Package,
+                form: "later-recording-charge",
+            },
+        )
+        .unwrap_err();
+        assert_eq!(later, refusal);
+        assert_eq!(
+            refusal.to_string(),
+            "stage_limit_exceeded/work-budget-exceeded: "
+        );
+
+        let failure = refusal.native_join().unwrap();
+        let fsl_package_base::NativeJoinFailure::Rows(row) = failure.native() else {
+            panic!("large recording charge must retain its original row refusal");
+        };
+        assert_eq!(row.denied(), Some(first));
+        assert_eq!(row.locus(), Some(locus));
+        assert_eq!(row.configured_bound(), Some(11));
+        let fields = failure.limit().unwrap().catalog_fields().unwrap();
+        assert_eq!(fields["setting"], "i2.work_units");
+        assert_eq!(fields["bound"], "11");
+        assert_eq!(
+            fields["actual"],
+            (u128::from(4_u64) + attempted).to_string()
+        );
+        assert!(refusal.source().unwrap().source().is_some());
+    }
+
+    #[test]
     #[trace("FSpec-FR-520-AC-22", "FSpec-FR-287-AC-1", "FSpec-FR-287-AC-6")]
     fn workflow_key_members_are_closed_nonnull_and_duplicate_rejecting() {
         let key = serde_json::json!({
