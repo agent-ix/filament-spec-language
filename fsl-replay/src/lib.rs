@@ -670,8 +670,11 @@ pub use instance_records::{
     InstanceVerdict, UnfinishedFold,
 };
 pub use not_digitisable::{digital_closed_constraint, NotDigitisable, NotDigitisableRule};
-pub use outcome::undefined_reason;
-pub use outcome::StateGraphInstance;
+pub use outcome::diagnostic::OutcomeDiagnostic;
+pub use outcome::label::{undefined_reason, ItemLabel, Operation, OUTCOME_FORMAT};
+pub use outcome::locus::OutcomeLocus;
+pub use outcome::move_load_buffering_diagnostics_to_outcome;
+pub use outcome::wire_values::StateGraphInstance;
 pub use outcome::{
     assignments_wire, assignments_wire_with_enum_members, certificate_identity_wire,
     claim_locus_wire, graph_evidence_wire, graph_evidence_wire_for_parameters,
@@ -688,11 +691,10 @@ pub use outcome::{
     ConformanceInstanceRecoveryOutput, ConformanceMessageBoundOutput, ConformanceObligationOutput,
     ConformancePrefixOutput, ConformanceProjectionOutput, ConformanceRecordingIdentity,
     ConformanceRecoveryOutcome, ConformanceReplayOutput, CounterexampleWireError, ExecuteResult,
-    ItemCause, ItemLabel, ModelCounterexampleWire, OmittedWitness, Operation, OutcomeDiagnostic,
-    OutcomeDiagnosticRead, OutcomeDocument, OutcomeDocumentRead, OutcomeItem, OutcomeItemError,
-    OutcomeLocus, OutcomeReadError, OutcomeStage, OutcomeWriteError, ParityReason,
-    ProbabilisticValueSchema, RecordingResultCause, TemporalCounterexampleReadRefusal,
-    TraceAlphabet, UnspelledMember, WitnessDeclarations, OUTCOME_FORMAT,
+    ItemCause, ModelCounterexampleWire, OmittedWitness, OutcomeDiagnosticRead, OutcomeDocument,
+    OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeReadError, OutcomeStage,
+    OutcomeWriteError, ParityReason, ProbabilisticValueSchema, RecordingResultCause,
+    TemporalCounterexampleReadRefusal, TraceAlphabet, UnspelledMember, WitnessDeclarations,
 };
 pub use planner::{
     read_premise_item, read_result_entry, read_settlement_request, Budget, PlannerDeclaration,

@@ -25,19 +25,25 @@
 
 pub use crate::proof_result::RecordingObservationStorage;
 pub mod accounting;
+pub(crate) mod diagnostic;
 pub mod engine;
 pub(crate) mod front_end_values;
+pub use self::diagnostic::{
+    native_allocation_details, ItemDiagnostic, OutcomeDiagnostic, RecordingDiagnostic,
+    RecordingDocumentDiagnostics,
+};
+use diagnostic::ItemDiagnosticDetail;
+pub(crate) mod label;
+pub use self::label::{
+    undefined_reason, ItemLabel, Operation, ResultLimit, Stop, OUTCOME_FORMAT, OUTCOME_SCHEMA_1,
+};
+pub(crate) mod locus;
+pub use self::locus::{DocumentObjectLocus, OutcomeLocus, WireLocus, WireNode};
+use locus::hex_bytes;
+pub(crate) use locus::snapshot_admission_locus;
+pub(crate) mod wire_values;
+pub use self::wire_values::{StateGraphInstance, TaskTransitionWire};
 
-/// Why a value-validity evaluation stopped.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Stop {
-    /// A setting's configured bound was exceeded.
-    Limit(fsl_foundation::diagnostic::LimitExceeded),
-    /// A scalar accounting counter was denied.
-    Meter(filament_exact::Incomplete),
-    /// The caller cancelled, or its deadline ended the run.
-    Cancelled(filament_exact::CancelCause),
-}
 use filament_semantic_value::catalog::CatalogCoded;
 mod attempt_outcome;
 pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
@@ -83,21 +89,20 @@ pub use counterexample::{
 
 use crate::proof_result::solver_basis::{BoundDimension, SolverHorizon};
 pub use crate::spine::{read_outcome_diagnostics, OutcomeDiagnosticRead};
-use filament_exact::{CancelCause, Integer, NodeKey};
+use filament_exact::{CancelCause, Integer};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_cst::format::FormatRefusal;
-use fsl_foundation::diagnostic::{Code, Locus, RequestKind, StageFailure, Staged, Stopped};
+use fsl_foundation::diagnostic::{Code, StageFailure, Staged, Stopped};
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_foundation::source::{SourceLabel, SourceReadCause};
-use fsl_foundation::{LocatedSpan, RequestIndex};
+use fsl_foundation::RequestIndex;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
-use serde::ser::{SerializeMap, SerializeStruct};
+use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::certificate::{CertificateLocus, CertificateRule};
+use crate::certificate::CertificateRule;
 use crate::model_check::state_graph::WitnessSource;
 use crate::outcome::spine_stage::SpineStage;
 use crate::proof_result::verdict_label::ResultLabel;
@@ -110,17 +115,16 @@ use crate::proof_result::{
 use crate::result::{DisagreementCause, ReplayResult};
 use crate::shared_wire::bound::verdict::Decision;
 use crate::shared_wire::{LocatedReason, StateLocus, TransitionIdentity};
-use crate::spine::kernel_undefined_reason;
 use crate::spine::{
-    classify_clause_run, item_record, CallIncomplete, CallOutcome, CallRefusal, CheckedUnit,
-    ClauseDisposition, ClauseRunReport, CompileRefusal, EmittedUnit, FrontEndFailure,
-    ParsedUnitSource, ReasonWire, RunRefusal, TemporalUndefinedCause, TemporalVerdict,
+    cancelled_diagnostic, classify_clause_run, fault_diagnostic, front_end_failure_report,
+    item_record, CallOutcome, CallRefusal, CheckedUnit, ClauseDisposition, ClauseRunReport,
+    CompileRefusal, EmittedUnit, FrontEndFailure, ParsedUnitSource, ReasonWire, RunRefusal,
+    TemporalUndefinedCause, TemporalVerdict,
 };
 use crate::statistical::verdict::StatisticalVerdict;
 use crate::statistical::{self};
 use crate::ReplayRefusal;
 use filament_semantic_value::fairness::PropertyForm;
-use fsl_eval::temporal::UndefinedCause;
 
 /// The format refusal projection consumed by the replay outcome facade.
 ///
@@ -140,49 +144,6 @@ impl From<&FormatRefusal> for FormatOutcomeRefusal {
             diagnostic: OutcomeDiagnostic::project_source_diagnostic(diagnostic),
         }
     }
-}
-
-/// The document's `format` member.
-pub const OUTCOME_FORMAT: &str = fsl_foundation::wire_format::WireFormat::Outcome.as_str();
-/// FR-286's published draft 2020-12 schema for `filament-outcome/1`.
-pub const OUTCOME_SCHEMA_1: &str = include_str!("../schemas/filament-outcome-1.schema.json");
-
-/// The library operation that produced the document (ADR-029 LC-1).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Operation {
-    /// `parse`.
-    Parse,
-    /// `format`.
-    Format,
-    /// `select`.
-    Select,
-    /// `check`.
-    Check,
-    /// `check_fences`.
-    CheckFences,
-    /// `package`.
-    Package,
-    /// `execute`.
-    Execute,
-    /// `monitor`.
-    Monitor,
-    /// `analyze`.
-    Analyze,
-    /// `lower`.
-    Lower,
-    /// `generate`.
-    Generate,
-    /// `prove`.
-    Prove,
-    /// `replay`.
-    Replay,
-    /// `inspect`.
-    Inspect,
-    /// `render`.
-    Render,
-    /// `export`.
-    Export,
 }
 
 /// An ADR-011 stage, the last one an operation reached.
@@ -222,76 +183,6 @@ impl From<SpineStage> for OutcomeStage {
             SpineStage::Intake | SpineStage::Compile => Self::I1,
             SpineStage::Assembly | SpineStage::Check => Self::S3,
             SpineStage::Emit => Self::S4,
-        }
-    }
-}
-
-/// An item's result label. The FR-331 terminal labels come from a terminal
-/// record ([`ItemLabel::of`]) and never include `undefined`: an undefined
-/// claim evaluation is `refuted` with the `undefined-evaluation` cause
-/// ([`ItemCause::undefined_evaluation`]). `pending`, `indeterminate` and
-/// `undefined` are the catalog's category labels (FR-286 "Monitor documents
-/// from clause runs"), written only on an item whose category is that
-/// category, which only a clause run gives
-/// ([`OutcomeItem::from_clause_run`]).
-#[derive(
-    Clone, Copy, Debug, Eq, PartialEq, Serialize, serde::Deserialize, filament_canonical::FixedShape,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum ItemLabel {
-    /// The claim was proved.
-    Proved,
-    /// The claim was tested, never promoted to proved.
-    Tested,
-    /// The claim does not hold.
-    Refuted,
-    /// The request was declined.
-    Declined,
-    /// No engine or backend supplies the claim.
-    Unsupported,
-    /// The run did not complete.
-    Incomplete,
-    /// Neither proved nor refuted, a vacuous proof included.
-    Inconclusive,
-    /// The tool failed.
-    Failed,
-    /// A completed statistical run's measurement (FR-192), never proof
-    /// evidence.
-    Measured,
-    /// A clause still pending when its supplied trace ends (category
-    /// pending).
-    Pending,
-    /// A clause whose finite-window evidence cannot decide it (category
-    /// indeterminate).
-    Indeterminate,
-    /// A clause with insufficient data (category undefined, FR-283).
-    Undefined,
-}
-
-impl ItemLabel {
-    /// The result label `value` settles. A vacuous proof is `inconclusive`,
-    /// never `proved`.
-    #[implements("FR-069-AC-1")]
-    #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
-    pub fn of(value: &TerminalValue) -> Self {
-        match value {
-            TerminalValue::Shared(original) => Self::of(original.native_value()),
-            TerminalValue::ProofView(view) => Self::of(view.original_value()),
-            TerminalValue::Proved {
-                basis: ProofBasis::Checks { success_checks: 0 },
-                ..
-            }
-            | TerminalValue::Inconclusive(_) => Self::Inconclusive,
-            TerminalValue::Proved { .. } => Self::Proved,
-            TerminalValue::Tested => Self::Tested,
-            TerminalValue::Refuted => Self::Refuted,
-            TerminalValue::Declined { .. } => Self::Declined,
-            TerminalValue::Unsupported(_) => Self::Unsupported,
-            TerminalValue::Incomplete(_) | TerminalValue::IncompleteShared(_) => Self::Incomplete,
-            TerminalValue::Failed
-            | TerminalValue::SpillStorageFailed(_)
-            | TerminalValue::ToolFailed(_) => Self::Failed,
-            TerminalValue::Measured(_) => Self::Measured,
         }
     }
 }
@@ -378,119 +269,6 @@ impl ParityReason {
     }
 }
 
-/// A checked-package node id on the wire: the structural
-/// `{"package", "path", "ordinal"}` object (FSpec FR-322), a path segment
-/// being a string or a nested node id.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct WireNode(NodeKey);
-
-impl WireNode {
-    pub(crate) fn of(key: &NodeKey) -> Self {
-        Self(key.clone())
-    }
-}
-
-impl WireNode {
-    #[cfg(test)]
-    pub(crate) fn into_key(self) -> NodeKey {
-        self.0
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for WireNode {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        // `discard_node_json` drops the value iteratively, so a deep key
-        // meets no recursion limit on the way out.
-        let value = <serde_json::Value as serde::Deserialize>::deserialize(deserializer)?;
-        let key = fsl_foundation::node_wire::node_key_from_json(&value);
-        fsl_foundation::node_wire::discard_node_json(value);
-        key.map(Self).map_err(serde::de::Error::custom)
-    }
-}
-
-impl Serialize for WireNode {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let value = fsl_foundation::node_wire::node_key_to_json(&self.0)
-            .map_err(serde::ser::Error::custom)?;
-        let written = Serialize::serialize(&value, serializer);
-        fsl_foundation::node_wire::discard_node_json(value);
-        written
-    }
-}
-
-/// A claim's checked-package `{node, occurrence}` locus on the wire (FSpec
-/// FR-331's Locus); `node` is the claim's declaration `NodeRef`.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WireLocus {
-    node: WireNode,
-    #[serde(deserialize_with = "fsl_foundation::serde_object::from_object")]
-    occurrence: WireOccurrence,
-}
-
-/// A node occurrence's `{role, ordinal}`.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WireOccurrence {
-    #[serde(deserialize_with = "read_occurrence_role")]
-    role: String,
-    ordinal: u64,
-}
-
-#[implements("FSpec-FR-331-AC-80")]
-fn read_occurrence_role<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<String, D::Error> {
-    let role = String::deserialize(decoder)?;
-    if filament_contract_model::CheckedOccurrenceRole::from_wire(&role).is_none() {
-        return Err(serde::de::Error::custom("unknown FR-322 occurrence role"));
-    }
-    Ok(role)
-}
-
-impl WireLocus {
-    #[implements("FR-069-AC-4")]
-    pub(crate) fn diagnostic_payload_bytes<E>(
-        &self,
-        node_bytes: &mut impl FnMut(&NodeKey) -> Result<u128, E>,
-    ) -> Result<u128, E> {
-        Ok(node_bytes(&self.node.0)?
-            .saturating_add(u128::try_from(self.occurrence.role.len()).unwrap_or(u128::MAX))
-            .saturating_add(u128::try_from(std::mem::size_of::<Self>()).unwrap_or(u128::MAX)))
-    }
-
-    /// The occurrence this claim locus names, or `None` when its role is not
-    /// `claim`. The one place the wire role spelling selects a claim.
-    #[ix_trace_rs::string_edge]
-    #[implements("FR-267-AC-40")]
-    pub(crate) fn claim_key(&self) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
-        let role =
-            filament_contract_model::CheckedOccurrenceRole::from_wire(&self.occurrence.role)?;
-        (role == filament_contract_model::CheckedOccurrenceRole::Claim).then(|| {
-            filament_semantic_value::provenance::OccurrenceKey::new(
-                self.node.0.clone(),
-                filament_exact::Origin::new(
-                    filament_exact::Role::new(role.as_wire()),
-                    self.occurrence.ordinal,
-                ),
-            )
-        })
-    }
-
-    pub(crate) fn of(claim: &filament_semantic_value::provenance::OccurrenceKey) -> Self {
-        Self::of_parts(claim.node(), claim.origin())
-    }
-
-    #[implements("FSpec-FR-331-AC-80")]
-    pub(crate) fn of_parts(node: &NodeKey, origin: &filament_exact::Origin) -> Self {
-        Self {
-            node: WireNode::of(node),
-            occurrence: WireOccurrence {
-                role: origin.role().as_str().to_owned(),
-                ordinal: origin.ordinal(),
-            },
-        }
-    }
-}
-
 /// The FSpec FR-331 `{node, occurrence}` locus of `claim`, the spelling a
 /// request item's `claim` member takes.
 ///
@@ -570,51 +348,6 @@ enum CauseLimit {
 enum ItemWhere {
     Text(String),
     Expression(serde_json::Value),
-}
-
-/// The diagnostic a disposition-settled item carries: its catalog code and
-/// cause, and its `detail` keyed by FR-272 payload names (FSpec FR-331).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct ItemDiagnostic {
-    code: &'static str,
-    /// The catalog cause; empty for a code FSpec FR-272 gives no cause
-    /// (`malformed_wire`), which writes no `cause` member.
-    #[serde(skip_serializing_if = "str::is_empty")]
-    cause: &'static str,
-    detail: ItemDiagnosticDetail,
-}
-
-// Existing ItemDiagnostic's wire stays one detail map. This private arm retains
-// pre-funded recording metadata without creating a JSON Number after denial.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(untagged)]
-enum ItemDiagnosticDetail {
-    Ordinary(serde_json::Map<String, serde_json::Value>),
-    Recording(RecordingHeaderDetail),
-    #[serde(serialize_with = "shared_recording_detail")]
-    Shared(RecordingDiagnostic),
-}
-
-impl ItemDiagnostic {
-    /// The original disposition code.
-    pub fn code(&self) -> &str {
-        self.code
-    }
-    /// The original disposition cause.
-    pub fn cause(&self) -> &str {
-        self.cause
-    }
-    /// The actual stored disposition detail members.
-    pub fn detail(&self) -> &serde_json::Map<String, serde_json::Value> {
-        static EMPTY: std::sync::OnceLock<serde_json::Map<String, serde_json::Value>> =
-            std::sync::OnceLock::new();
-        match &self.detail {
-            ItemDiagnosticDetail::Ordinary(fields) => fields,
-            ItemDiagnosticDetail::Recording(_) | ItemDiagnosticDetail::Shared(_) => {
-                EMPTY.get_or_init(serde_json::Map::new)
-            }
-        }
-    }
 }
 
 /// The typed cause an item's terminal record carries: its FR-331 spelling in
@@ -916,92 +649,6 @@ fn serialize_shared_proof_basis<S: serde::Serializer>(
 enum ItemCauseStates {
     Count(u64),
     Cycle(Vec<String>),
-}
-
-/// FSpec FR-181's task-transition identity.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TaskTransitionWire {
-    #[serde(rename = "type")]
-    kind: TaskTransitionTag,
-    action: TaskActionWire,
-    taskset: String,
-    task: String,
-    job: u64,
-    slot: u64,
-    generation: u64,
-    release: TransitionIdentity<'static>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    source_transition: Option<TransitionIdentity<'static>>,
-    demand: serde_json::Value,
-    jitter: serde_json::Value,
-    deadline: serde_json::Value,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    priority: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    budget_delta: Option<serde_json::Value>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-enum TaskTransitionTag {
-    TaskTransition,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-enum TaskActionWire {
-    Activate,
-    Release,
-    Dispatch,
-    Preempt,
-    Resume,
-    Complete,
-    BudgetChange,
-    DeadlineMiss,
-}
-
-fn task_rational(value: &filament_exact::Rational) -> serde_json::Value {
-    serde_json::json!({
-        "numerator": value.numerator().to_string(),
-        "denominator": value.denominator().to_string(),
-    })
-}
-
-impl From<&crate::TaskTransitionIdentity> for TaskTransitionWire {
-    fn from(identity: &crate::TaskTransitionIdentity) -> Self {
-        use crate::TaskTransitionAction as Action;
-        let action = match identity.action {
-            Action::Activate => TaskActionWire::Activate,
-            Action::Release => TaskActionWire::Release,
-            Action::Dispatch => TaskActionWire::Dispatch,
-            Action::Preempt => TaskActionWire::Preempt,
-            Action::Resume => TaskActionWire::Resume,
-            Action::Complete => TaskActionWire::Complete,
-            Action::BudgetChange => TaskActionWire::BudgetChange,
-            Action::DeadlineMiss => TaskActionWire::DeadlineMiss,
-        };
-        Self {
-            kind: TaskTransitionTag::TaskTransition,
-            action,
-            taskset: identity.task_set.clone(),
-            task: identity.task.clone(),
-            job: identity.job,
-            slot: identity.slot,
-            generation: identity.generation,
-            release: TransitionIdentity::owned(identity.release.clone()),
-            source_transition: identity
-                .source_transition
-                .as_ref()
-                .cloned()
-                .map(TransitionIdentity::owned),
-            demand: task_rational(&identity.demand),
-            jitter: task_rational(&identity.jitter),
-            deadline: task_rational(&identity.deadline),
-            priority: identity.priority,
-            budget_delta: identity.budget_delta.as_ref().map(task_rational),
-        }
-    }
 }
 
 /// A stale identity on the terminal wire. The explicit discriminator keeps
@@ -1538,86 +1185,6 @@ enum ItemCauseMember {
     Present { cause: Option<Box<ItemCause>> },
     Omitted {},
 }
-
-/// The `{type: "instance", parameter, key}` binding that names the claim
-/// instance a state-graph item rests on (FR-621-AC-24, FR-628-AC-4), and
-/// that each FSpec FR-393 evidence arm carries. The one writer of that wire
-/// shape: `key` is the bound object's reference in typed canonical form, and
-/// both members are null for a clause with no object parameter.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StateGraphInstance {
-    #[serde(rename = "type")]
-    kind: InstanceTag,
-    // Both members are written, and read as present, when `null`.
-    #[serde(deserialize_with = "Option::deserialize")]
-    parameter: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    key: Option<serde_json::Value>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-enum InstanceTag {
-    Instance,
-}
-
-impl StateGraphInstance {
-    /// The binding of the claim parameter `parameter` to the object `over`.
-    ///
-    /// # Errors
-    ///
-    /// [`CounterexampleWireError`] for a reference with no spelling.
-    #[implements("FR-628-AC-4")]
-    pub fn new(
-        parameter: Option<&str>,
-        over: Option<&filament_exact::ObjectReference>,
-    ) -> Result<Self, CounterexampleWireError> {
-        Ok(Self {
-            kind: InstanceTag::Instance,
-            parameter: parameter.map(str::to_owned),
-            key: over.map(counterexample::typed_reference).transpose()?,
-        })
-    }
-
-    /// The bound object parameter, `None` for a clause with none.
-    pub fn parameter(&self) -> Option<&str> {
-        self.parameter.as_deref()
-    }
-
-    /// The bound object in typed canonical form.
-    pub fn key(&self) -> Option<&serde_json::Value> {
-        self.key.as_ref()
-    }
-}
-
-/// One prepared native Document diagnostic, shared by the original terminal
-/// and every existing item/failure writer. This handle carries no evidence.
-#[derive(Clone, Debug)]
-pub struct RecordingDocumentDiagnostics(
-    std::sync::Arc<std::sync::OnceLock<Vec<OutcomeDiagnostic>>>,
-);
-impl RecordingDocumentDiagnostics {
-    fn values(&self) -> &[OutcomeDiagnostic] {
-        self.0
-            .get()
-            .expect("only finalized document diagnostics are published")
-    }
-    pub(crate) fn catalog(&self) -> filament_semantic_value::catalog::CatalogCode {
-        let original = self.values().first().expect("one original diagnostic");
-        original
-            .recording
-            .as_ref()
-            .expect("original recording diagnostic")
-            .catalog()
-    }
-}
-impl PartialEq for RecordingDocumentDiagnostics {
-    fn eq(&self, other: &Self) -> bool {
-        self.values() == other.values()
-    }
-}
-impl Eq for RecordingDocumentDiagnostics {}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ItemDiagnostics {
@@ -2327,30 +1894,7 @@ pub struct RecordingHeaderStorage {
 }
 
 impl RecordingHeaderStorage {
-    const FIELDS: &'static [&'static str] = &[
-        "pointer",
-        "locus",
-        "resource",
-        "bound",
-        "actual",
-        "value",
-        "setting",
-        "source",
-        "stage",
-        "invariant",
-        "kind",
-        "detail",
-        "member",
-        "path",
-        "prefix",
-        "line",
-        "column",
-        "offset",
-        "requested",
-        "item_index",
-        "consumed",
-        "native_form",
-    ];
+    const FIELDS: &'static [&'static str] = recording_header::FIELDS;
 
     /// Attribute an already-owned selection-relative pointer to its original
     /// invocation entry without formatting into a new allocation.
@@ -3086,57 +2630,6 @@ impl RecordingFailureStorage {
     }
 }
 
-/// A funded original diagnostic shared by the terminal and item writers.
-/// This is representation storage, not native evidence or a lifecycle marker.
-#[derive(Clone, Debug)]
-pub struct RecordingDiagnostic(std::sync::Arc<std::sync::OnceLock<ItemDiagnostic>>);
-impl PartialEq for RecordingDiagnostic {
-    fn eq(&self, other: &Self) -> bool {
-        self.item() == other.item()
-    }
-}
-impl Eq for RecordingDiagnostic {}
-impl RecordingDiagnostic {
-    fn item(&self) -> &ItemDiagnostic {
-        self.0
-            .get()
-            .expect("only finalized private diagnostic storage is published")
-    }
-    /// Return the catalog code and cause stored in this diagnostic.
-    pub fn catalog(&self) -> filament_semantic_value::catalog::CatalogCode {
-        filament_semantic_value::catalog::CatalogCode::new(self.item().code, self.item().cause)
-    }
-    fn text(&self, field: &str) -> Option<&str> {
-        let ItemDiagnosticDetail::Recording(detail) = &self.item().detail else {
-            return None;
-        };
-        let at = RecordingHeaderStorage::FIELDS
-            .iter()
-            .position(|name| *name == field)?;
-        if detail.used & (1 << at) == 0 {
-            return None;
-        }
-        match detail.values[at].scalar {
-            RecordingHeaderScalar::Text => Some(detail.values[at].text.as_str()),
-            RecordingHeaderScalar::Static(value) => Some(value),
-            _ => None,
-        }
-    }
-
-    fn shared_item(&self) -> ItemDiagnostic {
-        ItemDiagnostic {
-            code: self.item().code,
-            cause: self.item().cause,
-            detail: ItemDiagnosticDetail::Shared(self.clone()),
-        }
-    }
-}
-impl Serialize for RecordingDiagnostic {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.item().serialize(serializer)
-    }
-}
-
 /// Private-to-operation mutable preparation; callers can fill only the bounded
 /// existing header. No terminal, error or authority is guessed during preparation.
 #[derive(Debug)]
@@ -3239,14 +2732,6 @@ impl RecordingDiagnosticStorage {
             summaries,
         )
     }
-}
-
-// Serialize only the original detail when sharing an existing diagnostic.
-fn shared_recording_detail<S: serde::Serializer>(
-    value: &RecordingDiagnostic,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    value.item().detail.serialize(serializer)
 }
 
 /// A handle over the original funded recording rows and optional native-owned
@@ -4325,16 +3810,6 @@ struct ReachedLimitWire {
     limit: &'static str,
     value: u64,
     setting: &'static str,
-}
-
-/// The catalogued reason of an undefined value: the kernel's own spelling,
-/// a family record's reason, or `insufficient-data` for a window.
-pub fn undefined_reason(cause: &UndefinedCause) -> &'static str {
-    match cause {
-        UndefinedCause::Kernel(reason) => kernel_undefined_reason(reason.clone()),
-        UndefinedCause::Family(record) => record.reason.as_str(),
-        UndefinedCause::InsufficientData(_) => "insufficient-data",
-    }
 }
 
 /// FSpec FR-409's `measured` label and FR-331 cause of a statistical
@@ -5918,625 +5393,12 @@ fn accounting_limit_cause(
     }
 }
 
-fn hex_bytes(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(bytes.len().saturating_mul(2));
-    for byte in bytes {
-        encoded.push(char::from(HEX[usize::from(*byte >> 4)]));
-        encoded.push(char::from(HEX[usize::from(*byte & 0x0f)]));
-    }
-    encoded
-}
-
-/// A diagnostic's position (ADR-013 T-5), as the document writes it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum OutcomeLocus {
-    /// An O-07 source region.
-    Region {
-        /// The source the offsets index.
-        source: RawSourceRef,
-        /// The region's start offset.
-        start: u64,
-        /// The region's end offset.
-        end: u64,
-    },
-    /// A region rendered over its source, as an evaluation records it.
-    Located {
-        /// The authored path of the source.
-        file: String,
-        /// The region's span.
-        span: LocatedSpan,
-    },
-    /// Imported source coordinates, whose origin supplies no byte offsets.
-    #[serde(rename = "located")]
-    ImportedLocated {
-        /// Exact authored path.
-        file: String,
-        /// Exact admitted FCD source identity, without native labels.
-        #[serde(rename = "sourceIdentity")]
-        source_identity: String,
-        /// Authored coordinates with no asserted byte offsets.
-        span: fsl_foundation::SourceCoordinates,
-    },
-    /// A kernel occurrence key, as its display form.
-    Occurrence {
-        /// The occurrence key's display form.
-        occurrence: String,
-    },
-    /// An artifact and a JSON pointer into it.
-    Artifact {
-        /// The FR-001 identity of the artifact.
-        identity: RawSourceRef,
-        /// The RFC 6901 pointer into the artifact.
-        pointer: String,
-    },
-    /// A position in an input named by the caller, not an FR-001 artifact.
-    Input {
-        /// The operand exactly as the caller wrote it.
-        operand: String,
-        /// The member file relative to a directory operand, when present.
-        member: Option<String>,
-        /// The RFC 6901 pointer into the input, when present.
-        pointer: Option<String>,
-    },
-    /// A refusal located in a snapshot or invocation document.
-    Document {
-        /// The document's FR-001 labels.
-        document: Option<RawSourceRef>,
-        /// The caller's path for the document, when retained.
-        path: Option<String>,
-        /// The RFC 6901 pointer to the failing member or containing object.
-        pointer: String,
-        /// The population and key of the object, when the refusal names one.
-        object: Option<DocumentObjectLocus>,
-        /// The failing member, when the refusal names one.
-        member: Option<String>,
-    },
-}
-
-/// The population and snapshot object key named by a document locus.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct DocumentObjectLocus {
-    /// The model population.
-    pub population: fsl_semantics::model::key::PopulationKey,
-    /// The snapshot object key.
-    pub key: String,
-}
-
-#[implements("FR-663-AC-3", "FR-663-AC-5")]
-pub(crate) fn snapshot_admission_locus(
-    record: &fsl_semantics::model::observation::AdmissionRecord,
-    document: &fsl_semantics::model::observation::DocumentRef,
-    path: Option<&str>,
-) -> Option<OutcomeLocus> {
-    use filament_semantic_value::admission::PathStep;
-    // The snapshot refusal's `path` member is the RFC 6901 pointer to the
-    // failing member in the document's own spelling (FR-663); a refusal that
-    // names none is located by its typed steps.
-    let folded = || {
-        record.path.iter().fold(String::new(), |mut pointer, step| {
-            match step {
-                PathStep::Field(member) => {
-                    pointer.push('/');
-                    pointer.push_str(&member.replace('~', "~0").replace('/', "~1"));
-                }
-                PathStep::Index(index) => {
-                    pointer.push('/');
-                    pointer.push_str(&index.to_string());
-                }
-                PathStep::OptionValue => {}
-            }
-            pointer
-        })
-    };
-    let pointer = match record.fields.get("path") {
-        Some(path) if path.starts_with('/') => path.clone(),
-        _ => folded(),
-    };
-    let identity = fsl_foundation::source::provenance::RawSourceRef::new(
-        document.authority.clone(),
-        document.identity.clone(),
-    )
-    .ok();
-    let object = record
-        .fields
-        .get("object")
-        .zip(record.fields.get("population"))
-        .map(|(key, population)| DocumentObjectLocus {
-            population: fsl_semantics::model::key::PopulationKey::decode(population.clone()),
-            key: key.clone(),
-        });
-    Some(OutcomeLocus::Document {
-        document: identity,
-        path: path.map(str::to_owned),
-        pointer,
-        object,
-        member: failing_member(record).cloned(),
-    })
-}
-
-/// The document member that failed (FR-663). A refusal whose `path` is a
-/// document pointer names it in `field`: the field, parameter or `result`
-/// whose value was refused. A `member` the refusal names is nearer the
-/// defect, a member inside that value, and is the one reported, except for
-/// `ill_typed`, whose `member` names the model declaration that has no
-/// checked type (FR-056-AC-43).
-#[implements("FR-663-AC-5")]
-fn failing_member(record: &fsl_semantics::model::observation::AdmissionRecord) -> Option<&String> {
-    let member = record.fields.get("member");
-    let field = record
-        .fields
-        .get("path")
-        .filter(|path| path.starts_with('/'))
-        .and_then(|_| record.fields.get("field"));
-    if record.catalog.code() == Code::IllTyped.as_str() {
-        field.or(member)
-    } else {
-        member.or(field)
-    }
-}
-
 fn pointer_member(pointer: &str) -> Option<String> {
     let token = pointer.rsplit('/').next()?;
     if token.is_empty() && pointer.is_empty() {
         return None;
     }
     Some(token.replace("~1", "/").replace("~0", "~"))
-}
-
-impl From<&Locus> for OutcomeLocus {
-    fn from(locus: &Locus) -> Self {
-        match locus {
-            Locus::Region(region) => Self::Region {
-                source: region.source().clone(),
-                start: region.start(),
-                end: region.end(),
-            },
-            Locus::Occurrence(location) => Self::Occurrence {
-                occurrence: fsl_foundation::source::provenance::occurrence_key(location)
-                    .to_string(),
-            },
-            Locus::Artifact { identity, pointer } => Self::Artifact {
-                identity: identity.clone(),
-                pointer: pointer.to_string(),
-            },
-            Locus::Input {
-                operand,
-                member,
-                pointer,
-            } => Self::Input {
-                operand: operand.clone(),
-                member: member.clone(),
-                pointer: pointer.as_ref().map(ToString::to_string),
-            },
-        }
-    }
-}
-
-/// One diagnostic: its typed cause, catalog code, locus and message.
-/// A source blank-label refusal also retains the owner's typed label.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OutcomeDiagnostic {
-    recording: Option<RecordingDiagnostic>,
-    use_shared_recording_details: bool,
-    cause: Option<Box<str>>,
-    code: String,
-    construct: Option<String>,
-    declaration: Option<String>,
-    /// FR-286 "Diagnostic details": `null`, or the closed object that locates
-    /// the refusal inside the request and the call.
-    details: Option<serde_json::Map<String, serde_json::Value>>,
-    /// FR-286's catalog hint for the diagnostic's code and cause.
-    hint: Option<&'static str>,
-    label: Option<SourceLabel>,
-    locus: Option<OutcomeLocus>,
-    message: String,
-    profile: Option<String>,
-    /// FR-286 "Missing selections": the kind of thing a
-    /// `missing_import`/`missing-selection` diagnostic says is missing.
-    selection: Option<hint::MissingSelection>,
-    text: Option<String>,
-}
-
-impl Serialize for OutcomeDiagnostic {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
-        let mut output = serializer.serialize_map(None)?;
-        output.serialize_entry("cause", &self.cause())?;
-        output.serialize_entry("code", self.code())?;
-        if let Some(value) = &self.construct {
-            output.serialize_entry("construct", value)?;
-        }
-        if let Some(value) = &self.declaration {
-            output.serialize_entry("declaration", value)?;
-        }
-        if self.use_shared_recording_details {
-            let actual = self
-                .recording
-                .as_ref()
-                .expect("shared details have their original diagnostic");
-            output.serialize_entry("details", &actual.item().detail)?;
-        } else {
-            output.serialize_entry("details", &self.details)?;
-        }
-        if let Some(value) = &self.hint {
-            output.serialize_entry("hint", value)?;
-        }
-        if let Some(value) = self.label {
-            output.serialize_entry("label", value.as_str())?;
-        }
-        output.serialize_entry("locus", &self.locus)?;
-        output.serialize_entry("message", &self.message)?;
-        if let Some(value) = &self.profile {
-            output.serialize_entry("profile", value)?;
-        }
-        if let Some(value) = &self.selection {
-            output.serialize_entry("selection", value)?;
-        }
-        if let Some(value) = &self.text {
-            output.serialize_entry("text", value)?;
-        }
-        output.end()
-    }
-}
-
-impl OutcomeDiagnostic {
-    /// The actual stored diagnostic detail members.
-    pub fn details(&self) -> Option<&serde_json::Map<String, serde_json::Value>> {
-        self.details.as_ref()
-    }
-    /// The original construct name.
-    pub fn construct(&self) -> Option<&str> {
-        self.construct.as_deref()
-    }
-    /// The original declaration name.
-    pub fn declaration(&self) -> Option<&str> {
-        self.declaration.as_deref()
-    }
-    /// The original profile name.
-    pub fn profile(&self) -> Option<&str> {
-        self.profile.as_deref()
-    }
-    /// The original diagnostic text.
-    pub fn text(&self) -> Option<&str> {
-        self.text.as_deref()
-    }
-    /// The original action hint.
-    pub fn hint(&self) -> Option<&str> {
-        self.hint
-    }
-    /// The original authored source label.
-    pub fn source_label(&self) -> Option<SourceLabel> {
-        self.label
-    }
-    /// The original missing-selection kind.
-    pub fn selection(&self) -> Option<hint::MissingSelection> {
-        self.selection
-    }
-    /// Project the original codec failure through its catalog pair and native
-    /// detail helpers, borrowing its request-owner refusal without replacement.
-    /// QSL-3899 requires this transport; no broader funding claim is made.
-    #[implements("FR-286-AC-43")]
-    pub fn from_cause_codec_error(error: &crate::CauseCodecError) -> Self {
-        let (code, cause) = error.catalog();
-        let diagnostic = Self::new(Some(cause), code.as_str(), None, error.to_string());
-        if let Some(failure) = error.output_admission_failure() {
-            return diagnostic.with_output_admission_details(failure);
-        }
-        if let Some(requested) = error.native_allocation_requested() {
-            return diagnostic.with_details(Some(native_allocation_details(requested, None)));
-        }
-        diagnostic
-    }
-
-    /// Attach the original request output owner's counters without changing
-    /// its catalog classification. Shared by replay and analyze retention.
-    /// QSL-3899's owner-forwarding ruling requires these native counters;
-    /// no separate acceptance-criterion mapping is claimed here.
-    pub fn with_output_admission_details(
-        self,
-        failure: &fsl_foundation::budget::OutputAdmissionFailure,
-    ) -> Self {
-        use fsl_foundation::budget::OutputAdmissionFailure;
-
-        let (kind, limit, consumed) = match failure {
-            OutputAdmissionFailure::Work {
-                limit, consumed, ..
-            } => ("work", limit, consumed),
-            OutputAdmissionFailure::OutputBytes {
-                limit, consumed, ..
-            } => ("output_bytes", limit, consumed),
-        };
-        self.with_details(Some(serde_json::Map::from_iter([
-            ("limit_kind".to_owned(), kind.into()),
-            ("limit".to_owned(), (*limit).into()),
-            ("consumed".to_owned(), (*consumed).into()),
-        ])))
-    }
-
-    /// A diagnostic with the catalog `code` and its typed `cause` (the
-    /// catalog's cause tag, where the code has one), raised at `locus`.
-    pub fn new(
-        cause: Option<&str>,
-        code: impl Into<String>,
-        locus: Option<OutcomeLocus>,
-        message: impl Into<String>,
-    ) -> Self {
-        let code = code.into();
-        let hint = Code::from_code(&code).and_then(|code| hint::hint_for(code, cause, None));
-        Self {
-            recording: None,
-            use_shared_recording_details: false,
-            cause: cause.map(Into::into),
-            code,
-            construct: None,
-            declaration: None,
-            hint,
-            label: None,
-            locus,
-            message: message.into(),
-            profile: None,
-            selection: None,
-            text: None,
-            details: None,
-        }
-    }
-
-    /// The original diagnostic of a refused selected snapshot admission,
-    /// located in its population-relative document spelling.
-    #[implements("FR-663-AC-3", "FR-663-AC-5")]
-    pub fn from_snapshot_admission(
-        record: &fsl_semantics::model::observation::AdmissionRecord,
-        document: &fsl_semantics::model::observation::DocumentRef,
-        path: Option<&str>,
-        message: impl Into<String>,
-    ) -> Self {
-        Self::new(
-            Some(record.catalog.cause()),
-            record.catalog.code(),
-            snapshot_admission_locus(record, document, path),
-            message,
-        )
-    }
-
-    /// Existing typed Document diagnostic with pre-funded shared native detail.
-    /// `locus` and message are moved from the original producer's preparation;
-    /// this constructor neither infers provenance nor allocates a detail map.
-    #[implements("FR-990-AC-20")]
-    pub fn from_recording_diagnostic(
-        recording: RecordingDiagnostic,
-        locus: OutcomeLocus,
-        message: String,
-    ) -> Self {
-        let catalog = recording.catalog();
-        let mut diagnostic = Self::new(None, String::new(), Some(locus), message);
-        diagnostic.hint = Code::from_code(catalog.code())
-            .and_then(|code| hint::hint_for(code, Some(catalog.cause()), None));
-        diagnostic.recording = Some(recording);
-        diagnostic.use_shared_recording_details = true;
-        diagnostic
-    }
-
-    /// This diagnostic located at a caller-input position.
-    #[must_use]
-    pub fn with_locus(mut self, locus: Option<OutcomeLocus>) -> Self {
-        self.locus = locus;
-        self
-    }
-
-    /// This diagnostic with the source label a blank-label refusal names.
-    #[must_use]
-    pub fn with_source_label(mut self, label: Option<SourceLabel>) -> Self {
-        self.label = label;
-        self
-    }
-
-    /// This diagnostic with the kind of the missing thing (FR-286 "Missing
-    /// selections") and the hint of that kind's catalog row. A `None` kind
-    /// leaves the diagnostic as built, and so does a diagnostic that is not
-    /// the `missing_import`/`missing-selection` pair, which alone carries a
-    /// `selection`.
-    #[must_use]
-    pub fn with_selection(mut self, selection: Option<hint::MissingSelection>) -> Self {
-        let pair = self.code == Code::MissingImport.as_str()
-            && self.cause.as_deref() == Some("missing-selection");
-        if let Some(kind) = selection.filter(|_| pair) {
-            self.hint = hint::hint_for(
-                Code::MissingImport,
-                self.cause.as_deref(),
-                Some(kind.as_str()),
-            );
-            self.selection = Some(kind);
-        }
-        self
-    }
-
-    /// This diagnostic with `details` (FR-286 "Diagnostic details"): the closed
-    /// object that locates the refusal, never empty.
-    #[must_use]
-    pub fn with_details(
-        mut self,
-        details: Option<serde_json::Map<String, serde_json::Value>>,
-    ) -> Self {
-        self.use_shared_recording_details = false;
-        self.details = details.filter(|members| !members.is_empty());
-        self
-    }
-
-    /// Project a source diagnostic without bytes or an admitted source.
-    ///
-    /// Retains the typed cause, optional region and human message. A blank
-    /// label retains the source owner's exact label; other causes omit it.
-    pub(crate) fn project_source_diagnostic(
-        diagnostic: &fsl_cst::diagnostic::CompleteDiagnostic,
-    ) -> Self {
-        let mut projected = Self::new(
-            Some(diagnostic.cause.as_str()),
-            diagnostic.code.as_str(),
-            diagnostic
-                .region
-                .as_ref()
-                .map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
-            diagnostic.message.clone(),
-        );
-        projected.label = match diagnostic.cause.identity_cause() {
-            Some(SourceReadCause::BlankLabel { label }) => Some(label),
-            _ => None,
-        };
-        projected
-    }
-
-    /// The diagnostic of a spine compile refusal: its catalog code, cause,
-    /// region and message.
-    pub fn from_compile_refusal(refusal: &CompileRefusal) -> Self {
-        if let CompileRefusal::Source(diagnostic) = refusal {
-            return Self::project_source_diagnostic(diagnostic);
-        }
-        let mut diagnostic = Self::new(
-            refusal.cause(),
-            refusal.code().as_str(),
-            refusal
-                .region()
-                .map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
-            refusal.to_string(),
-        );
-        if let Some(origin) = refusal.unbounded_parameter_origin() {
-            diagnostic.locus = origin.map(|origin| OutcomeLocus::ImportedLocated {
-                file: origin.path.clone(),
-                source_identity: origin.artifact.clone(),
-                span: origin.span,
-            });
-        }
-        if let CompileRefusal::Forms { failure, .. } = refusal {
-            match &failure.cause {
-                fsl_forms::FormsCause::NoDispatchEntry {
-                    construct,
-                    text,
-                    declaration,
-                    profile,
-                    ..
-                }
-                | fsl_forms::FormsCause::UnrepresentedConstruct {
-                    construct,
-                    text,
-                    declaration,
-                    profile,
-                    ..
-                } => {
-                    diagnostic.construct = Some(construct.as_str().to_owned());
-                    diagnostic.text = Some(text.to_string());
-                    diagnostic.declaration = declaration.as_deref().map(str::to_owned);
-                    diagnostic.profile = profile.as_deref().map(str::to_owned);
-                }
-                _ => {}
-            }
-        }
-        diagnostic.with_selection(refusal.selection())
-    }
-
-    /// Project a compile refusal with the limit advice of the request the
-    /// named operation takes: replay also names its `stage_limits` entry,
-    /// every other operation only the CLI `--limit` option.
-    fn from_compile_refusal_for_operation(operation: Operation, refusal: &CompileRefusal) -> Self {
-        let diagnostic = Self::from_compile_refusal(refusal);
-        Self::for_operation(operation, refusal, diagnostic)
-    }
-
-    /// Project every retained compile diagnostic with the limit advice of
-    /// the request the named operation takes.
-    fn from_compile_refusal_diagnostics_for_operation(
-        operation: Operation,
-        refusal: &CompileRefusal,
-    ) -> Vec<Self> {
-        refusal
-            .outcome_diagnostics()
-            .into_iter()
-            .map(|diagnostic| Self::for_operation(operation, refusal, diagnostic))
-            .collect()
-    }
-
-    fn for_operation(operation: Operation, refusal: &CompileRefusal, mut diagnostic: Self) -> Self {
-        if operation == Operation::Replay && refusal.limit().is_some() {
-            diagnostic.message = refusal.render_for(RequestKind::Replay);
-        }
-        diagnostic
-    }
-
-    /// The diagnostic of a refused call: its catalog code and cause, and
-    /// the resolved region its record carries as locus.
-    pub fn from_call_refusal(refusal: &CallRefusal) -> Self {
-        let (CallRefusal::Record { code, .. } | CallRefusal::Family { code, .. }) = refusal;
-        let locus = match refusal {
-            CallRefusal::Record {
-                locus: Some(locus), ..
-            } => Some(OutcomeLocus::Located {
-                file: locus.file.clone(),
-                span: locus.span,
-            }),
-            CallRefusal::Record { locus: None, .. } | CallRefusal::Family { .. } => None,
-        };
-        let diagnostic = Self::new(Some(code.cause()), code.code(), locus, code.to_string());
-        match refusal {
-            CallRefusal::Record {
-                code,
-                fields,
-                location,
-                ..
-            } if *code == fsl_foundation::diagnostic::ALLOCATION_FAILED => {
-                let mut details: serde_json::Map<String, serde_json::Value> = fields
-                    .iter()
-                    .map(|(name, value)| {
-                        ((*name).to_owned(), serde_json::Value::String(value.clone()))
-                    })
-                    .collect();
-                if let Some(location) = location {
-                    details.insert(
-                        "location".to_owned(),
-                        crate::result::expression_location_json(location),
-                    );
-                }
-                diagnostic.with_details(Some(details))
-            }
-            _ => diagnostic,
-        }
-    }
-
-    /// The diagnostic of a refused call site: its catalog code and cause, the
-    /// kind of a missing selection and the refusal's message.
-    pub fn from_call_site_refusal(refusal: &crate::CallSiteRefusal) -> Self {
-        Self::new(
-            refusal.cause(),
-            refusal.code().as_str(),
-            None,
-            refusal.to_string(),
-        )
-        .with_selection(refusal.selection())
-    }
-
-    /// The catalog code.
-    pub fn code(&self) -> &str {
-        self.recording
-            .as_ref()
-            .map_or(self.code.as_str(), |actual| actual.item().code)
-    }
-
-    /// The typed cause tag.
-    pub fn cause(&self) -> Option<&str> {
-        self.recording
-            .as_ref()
-            .map_or(self.cause.as_deref(), |actual| Some(actual.item().cause))
-    }
-
-    /// The diagnostic's typed position, when present.
-    pub fn locus(&self) -> Option<&OutcomeLocus> {
-        self.locus.as_ref()
-    }
-
-    /// The message.
-    pub fn message(&self) -> &str {
-        &self.message
-    }
 }
 
 /// A completed call's value, in FR-650's run value form.
@@ -6697,30 +5559,6 @@ impl From<&crate::outcome::front_end_values::ParseReport> for ParsedOutcome {
                     used: report.work_units.to_string(),
                 },
             ],
-        }
-    }
-}
-
-/// The exhausted limit of an incomplete `execute` result (FR-277): bound and
-/// counter (FR-277's counter at the failed charge) are
-/// ASCII decimal strings.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct ResultLimit {
-    kind: &'static str,
-    bound: String,
-    counter: String,
-    field: &'static str,
-    setting: &'static str,
-}
-
-impl From<&CallIncomplete> for ResultLimit {
-    fn from(incomplete: &CallIncomplete) -> Self {
-        Self {
-            kind: incomplete.record.limit_kind.as_str(),
-            bound: incomplete.record.limit.to_string(),
-            counter: incomplete.counter().to_string(),
-            field: incomplete.limits_field(),
-            setting: incomplete.setting_name(),
         }
     }
 }
@@ -8088,52 +6926,9 @@ impl OutcomeDocument {
 
     /// The document of a front-end operation's failure.
     fn from_failure(operation: Operation, failure: &FrontEndFailure) -> Self {
-        match failure {
-            StageFailure::Refused(refusal) => Self::new(
-                operation,
-                Some(refusal.stage().into()),
-                refusal.code().category(),
-            )
-            .with_diagnostics(
-                OutcomeDiagnostic::from_compile_refusal_diagnostics_for_operation(
-                    operation, refusal,
-                ),
-            ),
-            StageFailure::RefusedWithPayload(refusal, _) => Self::new(
-                operation,
-                Some(refusal.stage().into()),
-                refusal.code().category(),
-            )
-            .with_diagnostics(
-                OutcomeDiagnostic::from_compile_refusal_diagnostics_for_operation(
-                    operation, refusal,
-                ),
-            ),
-            StageFailure::Limit(limit) => {
-                let refusal = CompileRefusal::Limit(limit.clone());
-                Self::new(
-                    operation,
-                    Some(refusal.stage().into()),
-                    Category::Incomplete,
-                )
-                .with_diagnostics(vec![
-                    OutcomeDiagnostic::from_compile_refusal_for_operation(operation, &refusal),
-                ])
-            }
-            StageFailure::LimitWithPayload(limit, _) => {
-                let refusal = CompileRefusal::Limit(limit.clone());
-                Self::new(
-                    operation,
-                    Some(refusal.stage().into()),
-                    Category::Incomplete,
-                )
-                .with_diagnostics(vec![
-                    OutcomeDiagnostic::from_compile_refusal_for_operation(operation, &refusal),
-                ])
-            }
-            StageFailure::Cancelled(cause) => Self::cancelled(operation, *cause),
-            StageFailure::Fault(fault) => Self::faulted(operation, fault),
-        }
+        let report = front_end_failure_report(operation, failure);
+        Self::new(operation, report.stage.map(Into::into), report.category)
+            .with_diagnostics(report.diagnostics)
     }
 
     /// The document of an `operation` whose stage stopped without a result:
@@ -8161,17 +6956,8 @@ impl OutcomeDocument {
     /// The document of a cancelled `operation`: incomplete, at no stage, with
     /// the cancel's cause as the diagnostic's.
     fn cancelled(operation: Operation, cause: CancelCause) -> Self {
-        Self::new(operation, None, Category::Incomplete).with_diagnostics(vec![
-            OutcomeDiagnostic::new(
-                Some(match cause {
-                    CancelCause::Requested => "requested",
-                    CancelCause::Deadline => "deadline",
-                }),
-                Code::Cancelled.as_str(),
-                None,
-                "the operation was cancelled",
-            ),
-        ])
+        Self::new(operation, None, Category::Incomplete)
+            .with_diagnostics(vec![cancelled_diagnostic(cause)])
     }
 
     /// The document of an `operation` that hit a broken internal invariant:
@@ -8180,16 +6966,7 @@ impl OutcomeDocument {
         operation: Operation,
         fault: &filament_semantic_value::catalog::InternalFault,
     ) -> Self {
-        Self::new(operation, None, fault.category()).with_diagnostics(vec![OutcomeDiagnostic::new(
-            Some(fault.catalog_code().cause()),
-            fault.catalog_code().code(),
-            None,
-            format!(
-                "internal invariant {} broken in {}",
-                fault.invariant(),
-                fault.stage()
-            ),
-        )])
+        Self::new(operation, None, fault.category()).with_diagnostics(vec![fault_diagnostic(fault)])
     }
 
     /// The document of a `replay` outcome: a settled arm's category at S8,
@@ -8780,6 +7557,38 @@ fn category_str<S: Serializer>(category: &Category, serializer: S) -> Result<S::
     serializer.serialize_str(category.as_str())
 }
 
+/// Move a terminal record's diagnostic field into an already prepared outcome item.
+/// Return the terminal record with the field absent, the target owning the
+/// original field, and the target's previous field. All verdict and evidence
+/// fields stay in their original holders. This move allocates nothing and
+/// does not establish that the two supplied records describe the same run.
+/// The caller prepares the outcome item through the ordinary terminal route
+/// before diagnostic production can stop.
+#[implements("FR-226-AC-6", "FR-226-AC-16")]
+#[must_use]
+pub fn move_load_buffering_diagnostics_to_outcome<D, E>(
+    terminal: TerminalRecord<D>,
+    item: OutcomeItem<E>,
+) -> (TerminalRecord, OutcomeItem<D>, Option<E>) {
+    let mut diagnostic = None;
+    let terminal = match terminal.try_map_load_buffering_diagnostics(|original| {
+        diagnostic = original;
+        Ok::<_, (Option<D>, core::convert::Infallible)>(None::<crate::RecordedDiagnosticStream>)
+    }) {
+        Ok(terminal) => terminal,
+        Err((_, never)) => match never {},
+    };
+    let mut previous = None;
+    let item = match item.try_map_load_buffering_diagnostics(|original| {
+        previous = original;
+        Ok::<_, Box<(Option<E>, core::convert::Infallible)>>(diagnostic)
+    }) {
+        Ok(item) => item,
+        Err((_, never)) => match never {},
+    };
+    (terminal, item, previous)
+}
+
 /// FR-286-AC-40 (tests): the document holding `diagnostic` validates against
 /// `OUTCOME_SCHEMA_1`; returns the diagnostic's wire value.
 #[cfg(test)]
@@ -8816,7 +7625,10 @@ mod tests {
     use serde_json::{json, Value};
 
     use super::*;
+    use crate::certificate::CertificateLocus;
     use crate::SpillStorageFailure;
+    use filament_exact::NodeKey;
+    use fsl_foundation::diagnostic::Locus;
     use fsl_foundation::QualifiedName;
 
     /// FR-621-AC-38: an item that names a dependency package resolves its
@@ -12825,26 +11637,6 @@ mod tests {
     }
 
     include!("outcome_selection_pair_test.rs");
-}
-
-/// FR-286's physical native allocation payload, using the original expression
-/// location codec without inventing source regions or configured limits.
-#[implements("FR-286-AC-43")]
-pub fn native_allocation_details(
-    requested: usize,
-    location: Option<&ExpressionLocation>,
-) -> serde_json::Map<String, serde_json::Value> {
-    let mut details = serde_json::Map::from_iter([(
-        "requested".to_owned(),
-        serde_json::Value::String(requested.to_string()),
-    )]);
-    if let Some(location) = location {
-        details.insert(
-            "location".to_owned(),
-            crate::result::expression_location_json(location),
-        );
-    }
-    details
 }
 
 #[cfg(test)]

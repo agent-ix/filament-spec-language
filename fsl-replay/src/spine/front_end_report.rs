@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-286: the category and diagnostics a stopped front-end operation
+//! reports, read by the outcome document and the fence checkers.
+
+use filament_exact::CancelCause;
+use filament_semantic_value::catalog::{Category, InternalFault};
+use fsl_foundation::diagnostic::{Code, StageFailure, Staged};
+
+use super::{CheckedUnit, CompileRefusal, FrontEndFailure};
+use crate::outcome::diagnostic::OutcomeDiagnostic;
+use crate::outcome::label::Operation;
+use crate::outcome::spine_stage::SpineStage;
+
+/// What a failed front-end operation reports.
+pub(crate) struct FrontEndReport {
+    /// The stage that refused; absent for a cancel or a fault.
+    pub(crate) stage: Option<SpineStage>,
+    pub(crate) category: Category,
+    pub(crate) diagnostics: Vec<OutcomeDiagnostic>,
+}
+
+/// The report of a `check` result: success carries no diagnostic.
+pub(crate) fn check_category_and_diagnostics(
+    result: &Result<Staged<CheckedUnit>, FrontEndFailure>,
+) -> (Category, Vec<OutcomeDiagnostic>) {
+    match result {
+        Ok(_) => (Category::Success, Vec::new()),
+        Err(failure) => {
+            let report = front_end_failure_report(Operation::Check, failure);
+            (report.category, report.diagnostics)
+        }
+    }
+}
+
+/// The report of a front-end `operation`'s failure.
+pub(crate) fn front_end_failure_report(
+    operation: Operation,
+    failure: &FrontEndFailure,
+) -> FrontEndReport {
+    match failure {
+        StageFailure::Refused(refusal) => FrontEndReport {
+            stage: Some(refusal.stage()),
+            category: refusal.code().category(),
+            diagnostics: OutcomeDiagnostic::from_compile_refusal_diagnostics_for_operation(
+                operation, refusal,
+            ),
+        },
+        StageFailure::RefusedWithPayload(refusal, _) => FrontEndReport {
+            stage: Some(refusal.stage()),
+            category: refusal.code().category(),
+            diagnostics: OutcomeDiagnostic::from_compile_refusal_diagnostics_for_operation(
+                operation, refusal,
+            ),
+        },
+        StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
+            let refusal = CompileRefusal::Limit(limit.clone());
+            FrontEndReport {
+                stage: Some(refusal.stage()),
+                category: Category::Incomplete,
+                diagnostics: vec![OutcomeDiagnostic::from_compile_refusal_for_operation(
+                    operation, &refusal,
+                )],
+            }
+        }
+        StageFailure::Cancelled(cause) => FrontEndReport {
+            stage: None,
+            category: Category::Incomplete,
+            diagnostics: vec![cancelled_diagnostic(*cause)],
+        },
+        StageFailure::Fault(fault) => FrontEndReport {
+            stage: None,
+            category: fault.category(),
+            diagnostics: vec![fault_diagnostic(fault)],
+        },
+    }
+}
+
+/// The diagnostic of a cancelled operation: the cancel's cause.
+pub(crate) fn cancelled_diagnostic(cause: CancelCause) -> OutcomeDiagnostic {
+    OutcomeDiagnostic::new(
+        Some(match cause {
+            CancelCause::Requested => "requested",
+            CancelCause::Deadline => "deadline",
+        }),
+        Code::Cancelled.as_str(),
+        None,
+        "the operation was cancelled",
+    )
+}
+
+/// The diagnostic of a broken internal invariant: the fault's catalog code.
+pub(crate) fn fault_diagnostic(fault: &InternalFault) -> OutcomeDiagnostic {
+    OutcomeDiagnostic::new(
+        Some(fault.catalog_code().cause()),
+        fault.catalog_code().code(),
+        None,
+        format!(
+            "internal invariant {} broken in {}",
+            fault.invariant(),
+            fault.stage()
+        ),
+    )
+}

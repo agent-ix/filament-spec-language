@@ -4,7 +4,31 @@
 use ix_trace_rs::implements;
 use serde::Serialize;
 
-use super::RecordingHeaderStorage;
+/// The header field names, in the order a header holds their values.
+pub(super) const FIELDS: &[&str] = &[
+    "pointer",
+    "locus",
+    "resource",
+    "bound",
+    "actual",
+    "value",
+    "setting",
+    "source",
+    "stage",
+    "invariant",
+    "kind",
+    "detail",
+    "member",
+    "path",
+    "prefix",
+    "line",
+    "column",
+    "offset",
+    "requested",
+    "item_index",
+    "consumed",
+    "native_form",
+];
 
 /// The members are held on the heap: an item diagnostic is moved by value
 /// through the public analyze entry, which has a 512 KiB stack.
@@ -46,7 +70,7 @@ impl Serialize for RecordingHeaderDetail {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(Some(self.used.count_ones() as usize))?;
-        for (at, field) in RecordingHeaderStorage::FIELDS.iter().enumerate() {
+        for (at, field) in FIELDS.iter().enumerate() {
             let bit = u32::try_from(at).unwrap_or(u32::MAX);
             if self.used.checked_shr(bit).unwrap_or(0) & 1 == 0 {
                 continue;
