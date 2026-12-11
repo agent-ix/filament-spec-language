@@ -20,9 +20,9 @@ use crate::proof_result::native_prefix_refusal::{
     admit_recording_read_charge, NativeProtocolPrefixRefusal,
 };
 use crate::proof_result::refinement_values::RetainedRefinementReplayParity;
+use crate::proof_result::scalar_agreement::ScalarAgreement;
 use crate::proof_result::solver_basis::{BoundDimension, SolverHorizon};
 use crate::result::{DisagreementCause, ReplayResult, WitnessSettlement};
-use crate::scalar::ScalarAgreement;
 use crate::shared_wire::bound::verdict::Decision;
 use crate::statistical::verdict::StatisticalVerdict;
 use filament_checked::key::DeclarationKey;
@@ -68,6 +68,7 @@ pub(crate) mod native_prefix_refusal;
 pub(crate) mod proof_certificate;
 pub(crate) mod protocol_causes;
 pub(crate) mod refinement_values;
+pub(crate) mod scalar_agreement;
 pub(crate) mod solver_basis;
 pub(crate) mod state_graph_certificate;
 pub(crate) mod verdict_label;

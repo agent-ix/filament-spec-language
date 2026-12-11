@@ -107,9 +107,13 @@ fn unit() -> Unit {
     )
     .expect("the selected Text law checks")
     .into_value();
-    let emitted = package(&checked, crate::spine::PackageEmissionLimits::default(), &cancel)
-        .expect("the unit emits")
-        .into_value();
+    let emitted = package(
+        &checked,
+        crate::spine::PackageEmissionLimits::default(),
+        &cancel,
+    )
+    .expect("the unit emits")
+    .into_value();
     let compiled = Recompiled {
         checked,
         emitted,
@@ -434,11 +438,11 @@ fn tc_907_a_falsified_item_settles_diverged_or_agrees() {
         };
         assert!(matches!(
             agreement.claim(),
-            ScalarClaim::CompositeEquality(_)
+            Some(ScalarClaim::CompositeEquality(_))
         ));
         assert_eq!(
-            *agreement.outcome(),
-            ScalarOutcome::Equality(outcome(false, 4))
+            agreement.outcome(),
+            Some(&ScalarOutcome::Equality(outcome(false, 4)))
         );
         let terminal = report.terminal_value();
         assert_eq!(terminal.category(), Category::Inconclusive);

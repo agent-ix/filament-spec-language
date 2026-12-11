@@ -49751,9 +49751,7 @@ baseline	fsl-replay	reexport	STEP_INDUCTION_DEPTH
 origin	fsl-replay	reexport	ScalarAgreement
 baseline	fsl-replay	reexport	ScalarAgreement
 origin	fsl-replay	reexport	ScalarAgreement::claim
-baseline	fsl-replay	reexport	ScalarAgreement::claim
 origin	fsl-replay	reexport	ScalarAgreement::outcome
-baseline	fsl-replay	reexport	ScalarAgreement::outcome
 origin	fsl-replay	reexport	ScalarClaim
 baseline	fsl-replay	reexport	ScalarClaim
 origin	fsl-replay	reexport	ScalarClaim::CompositeEquality
@@ -54707,7 +54705,7 @@ baseline	fsl-replay	struct	scalar::OperatorIdentity
 origin	fsl-replay	struct	scalar::OperatorParityReport
 baseline	fsl-replay	struct	scalar::OperatorParityReport
 origin	fsl-replay	struct	scalar::ScalarAgreement
-baseline	fsl-replay	struct	scalar::ScalarAgreement
+baseline	fsl-replay	struct	proof_result::scalar_agreement::ScalarAgreement	replaces	fsl-replay	struct	scalar::ScalarAgreement
 origin	fsl-replay	struct	scalar::ScalarOperand
 baseline	fsl-replay	struct	scalar::ScalarOperand
 origin	fsl-replay	struct	scalar::ValueClaim

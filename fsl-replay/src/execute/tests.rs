@@ -3126,7 +3126,7 @@ fn tc_904_an_integer_function_agrees_with_the_generated_outcome() {
     let ValueParityResult::Agrees { agreement, .. } = report.result() else {
         panic!("inc(3) is 4");
     };
-    let outcome = agreement.outcome();
+    let outcome = agreement.outcome().expect("a retained outcome");
     assert!(outcome.same_as(&integer(4)), "{outcome:?}");
 }
 
@@ -3138,7 +3138,7 @@ fn tc_904_a_rational_function_agrees_with_the_generated_outcome() {
     let ValueParityResult::Agrees { agreement, .. } = report.result() else {
         panic!("inv(2) is 1/2");
     };
-    let outcome = agreement.outcome();
+    let outcome = agreement.outcome().expect("a retained outcome");
     assert!(outcome.same_as(&one_over(2)), "{outcome:?}");
 }
 
@@ -3332,7 +3332,7 @@ fn tc_904_a_value_report_carries_the_sent_claim_on_every_outcome() {
         panic!("inc(3) is 4");
     };
     assert!(
-        matches!(agreement.claim(), crate::ScalarClaim::Function(identity) if value_identity_matches(identity, agrees.claim()))
+        matches!(agreement.claim(), Some(crate::ScalarClaim::Function(identity)) if value_identity_matches(identity, agrees.claim()))
     );
 }
 
@@ -3583,7 +3583,9 @@ mod operator_arm {
 
     fn agreed(report: &crate::OperatorParityReport) -> &ScalarOutcome {
         match report.result() {
-            OperatorParityResult::Agrees { agreement, .. } => agreement.outcome(),
+            OperatorParityResult::Agrees { agreement, .. } => {
+                agreement.outcome().expect("a retained outcome")
+            }
             other => panic!("expected an agreement, got {other:?}"),
         }
     }
@@ -3609,7 +3611,7 @@ mod operator_arm {
                 unreachable!()
             };
             assert!(charges.work_units > 0);
-            let ScalarClaim::Operator(found) = agreement.claim() else {
+            let Some(ScalarClaim::Operator(found)) = agreement.claim() else {
                 panic!("an operator claim");
             };
             let OperatorIdentity {
@@ -3799,7 +3801,9 @@ mod operator_arm {
         else {
             panic!("an agreement is inconclusive with ScalarAgrees");
         };
-        assert!(agreement.outcome().same_as(&exact_value(42)));
+        assert!(matches!(agreement.claim(), Some(ScalarClaim::Operator(_))));
+        let outcome = agreement.outcome().expect("a retained outcome");
+        assert!(outcome.same_as(&exact_value(42)));
         let diverged = replayed(claim(add(41, 1), completed(43)));
         assert!(matches!(diverged.terminal_value(), TerminalValue::Failed));
         assert!(!matches!(agrees.terminal_value(), TerminalValue::Refuted));

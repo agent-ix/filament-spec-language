@@ -767,6 +767,7 @@ pub use proof_result::plugin_read::{
     read_plugin_hybrid_counterexample_over, read_plugin_inconclusive_cause,
     read_plugin_inconclusive_cause_over,
 };
+pub use proof_result::scalar_agreement::ScalarAgreement;
 pub use proof_result::warning_retention::RecordWarning;
 pub use proof_result::{
     read_backend_provider_envelope, read_backend_provider_envelope_with_diagnostics,
@@ -894,8 +895,8 @@ pub use fsl_foundation::node_wire::NodeWireError;
 pub use fsl_foundation::witness::SeparationStep;
 pub use scalar::{
     GeneratedFault, NativeOutcome, OperandIdentity, OperandRefusal, OperatorClaim,
-    OperatorIdentity, OperatorParityReport, OperatorParityResult, ScalarAgreement, ScalarClaim,
-    ScalarOperand, ScalarOperation, ScalarOperator, ScalarOutcome, ValueClaim, ValueIdentity,
+    OperatorIdentity, OperatorParityReport, OperatorParityResult, ScalarClaim, ScalarOperand,
+    ScalarOperation, ScalarOperator, ScalarOutcome, ValueClaim, ValueIdentity,
 };
 pub use witness::{derive_state_clause_witness, DerivationRefusal};
 pub use witness::{

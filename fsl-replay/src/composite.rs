@@ -17,10 +17,11 @@ use fsl_foundation::bound::ProofBound;
 use fsl_foundation::diagnostic::Code;
 
 use crate::execute::ReplayRefusal;
+use crate::proof_result::scalar_agreement::ScalarAgreement;
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, TerminalValue,
 };
-use crate::scalar::{OperandRefusal, ScalarAgreement};
+use crate::scalar::OperandRefusal;
 use crate::witness::WitnessValue;
 use fsl_package::ObligationIdentity;
 

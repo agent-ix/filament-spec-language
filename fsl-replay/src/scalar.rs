@@ -23,6 +23,7 @@ use filament_semantic_value::supplied_stop::SuppliedLimits;
 
 use crate::composite::{CompositeIdentity, EqualityOutcome};
 use crate::execute::ReplayRefusal;
+use crate::proof_result::scalar_agreement::{AgreedScalar, ScalarAgreement};
 use crate::proof_result::{IncompleteCause, InconclusiveCause, TerminalValue};
 use crate::request::ReplayRequestWire;
 use crate::result::{same_element, value_bytes};
@@ -411,38 +412,26 @@ pub enum ScalarClaim {
     CompositeEquality(Box<CompositeIdentity>),
 }
 
-/// The cause data of `InconclusiveCause::ScalarAgrees`: the claim, and the
-/// outcome both the exact evaluation and the generated code reached, so the
-/// falsified harness item does not reproduce. It holds no predicate
-/// verdict.
-#[derive(Clone, Debug)]
-pub struct ScalarAgreement {
-    claim: Box<ScalarClaim>,
+/// The claim and the agreed outcome that a [`ScalarAgreement`] retains.
+#[derive(Clone)]
+struct Agreed {
+    claim: ScalarClaim,
     outcome: ScalarOutcome,
 }
 
-impl ScalarAgreement {
-    pub(crate) fn new(claim: ScalarClaim, outcome: ScalarOutcome) -> Self {
-        Self {
-            claim: Box::new(claim),
-            outcome,
-        }
+impl std::fmt::Debug for Agreed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ScalarAgreement")
+            .field("claim", &self.claim)
+            .field("outcome", &self.outcome)
+            .finish()
     }
+}
 
-    /// The claim that did not reproduce.
-    pub fn claim(&self) -> &ScalarClaim {
-        &self.claim
-    }
-
-    /// The outcome both sides reached.
-    pub fn outcome(&self) -> &ScalarOutcome {
-        &self.outcome
-    }
-
-    /// Bytes this agreement adds to an encoded record beyond its fixed
-    /// size: its operands and ranges, or its bindings, and its outcome.
-    pub(crate) fn measured_bytes(&self) -> usize {
-        let claim = match &*self.claim {
+impl AgreedScalar for Agreed {
+    fn measured_bytes(&self) -> usize {
+        let claim = match &self.claim {
             ScalarClaim::Operator(identity) => {
                 2 * 32
                     + identity.operation.measured_bytes()
@@ -456,6 +445,31 @@ impl ScalarAgreement {
             ScalarClaim::CompositeEquality(identity) => identity.measured_bytes(),
         };
         claim + self.outcome.measured_bytes()
+    }
+
+    fn clone_boxed(&self) -> Box<dyn AgreedScalar> {
+        Box::new(self.clone())
+    }
+}
+
+impl ScalarAgreement {
+    pub(crate) fn new(claim: ScalarClaim, outcome: ScalarOutcome) -> Self {
+        Self::retaining(Agreed { claim, outcome })
+    }
+
+    /// The claim that did not reproduce. A scalar replay retains one in every
+    /// agreement it builds.
+    pub fn claim(&self) -> Option<&ScalarClaim> {
+        self.agreed()
+            .downcast_ref::<Agreed>()
+            .map(|agreed| &agreed.claim)
+    }
+
+    /// The outcome both sides reached.
+    pub fn outcome(&self) -> Option<&ScalarOutcome> {
+        self.agreed()
+            .downcast_ref::<Agreed>()
+            .map(|agreed| &agreed.outcome)
     }
 }
 
