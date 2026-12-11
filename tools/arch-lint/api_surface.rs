@@ -999,7 +999,7 @@ fn scan_shipped_file(
 }
 
 /// Every line that references an item of the rule's module
-/// (`call_patterns[0]`, `krate::module`) outside `rule.permitted_items`, or
+/// (each of `call_patterns`, `krate::module`) outside `rule.permitted_items`, or
 /// the module itself or a glob of the crate (T12-H). References are found as
 /// in [`constructor_violation_lines`]: a `use` leaf or a path through the crate
 /// or an alias of it, and a token run for a macro argument `syn` does not parse.
@@ -1009,39 +1009,41 @@ fn module_item_violation_lines(
     tokens: &[LocatedToken],
     rule: &Rule,
 ) -> BTreeSet<usize> {
-    let Some((krate, module)) = rule.call_patterns[0].split_once("::") else {
-        return BTreeSet::new();
-    };
-    let mut aliases = CrateAliases {
-        krate,
-        names: BTreeSet::from([krate.to_owned()]),
-    };
-    aliases.visit_file(parsed);
-    let mut references = ConstructorReferences {
-        aliases: &aliases.names,
-        module,
-        found: Vec::new(),
-    };
-    references.visit_file(parsed);
     let mut lines = BTreeSet::new();
-    let mut parsed_lines = BTreeSet::new();
-    for (line, item) in references.found {
-        parsed_lines.insert(line);
-        if !item
-            .as_deref()
-            .is_some_and(|item| rule.permitted_items.contains(&item))
-        {
-            lines.insert(line);
+    for call_pattern in rule.call_patterns {
+        let Some((krate, module)) = call_pattern.split_once("::") else {
+            continue;
+        };
+        let mut aliases = CrateAliases {
+            krate,
+            names: BTreeSet::from([krate.to_owned()]),
+        };
+        aliases.visit_file(parsed);
+        let mut references = ConstructorReferences {
+            aliases: &aliases.names,
+            module,
+            found: Vec::new(),
+        };
+        references.visit_file(parsed);
+        let mut parsed_lines = BTreeSet::new();
+        for (line, item) in references.found {
+            parsed_lines.insert(line);
+            if !item
+                .as_deref()
+                .is_some_and(|item| rule.permitted_items.contains(&item))
+            {
+                lines.insert(line);
+            }
         }
-    }
-    let mut permitted_lines = BTreeSet::new();
-    for item in rule.permitted_items {
-        let pattern = CallPattern::compile(&format!("{}::{item}", rule.call_patterns[0]));
-        permitted_lines.extend(pattern_match_lines(tokens, &[pattern]));
-    }
-    for line in pattern_match_lines(tokens, &[CallPattern::compile(rule.call_patterns[0])]) {
-        if !parsed_lines.contains(&line) && !permitted_lines.contains(&line) {
-            lines.insert(line);
+        let mut permitted_lines = BTreeSet::new();
+        for item in rule.permitted_items {
+            let pattern = CallPattern::compile(&format!("{}::{item}", call_pattern));
+            permitted_lines.extend(pattern_match_lines(tokens, &[pattern]));
+        }
+        for line in pattern_match_lines(tokens, &[CallPattern::compile(call_pattern)]) {
+            if !parsed_lines.contains(&line) && !permitted_lines.contains(&line) {
+                lines.insert(line);
+            }
         }
     }
     lines
