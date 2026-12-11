@@ -255,9 +255,8 @@ mod references;
 mod refinement;
 mod refusal;
 mod region;
-#[macro_use]
 mod retaining;
-use retaining::{CheckRun, Cx, ProtocolRefusals, StateClauseRefusals};
+use retaining::{CheckRun, ProtocolRefusals, StateClauseRefusals};
 mod reward_validation;
 pub(crate) mod step_read;
 #[cfg(any(test, feature = "test-support"))]
@@ -1225,9 +1224,8 @@ pub struct SourceCheckedGraph {
     /// FR-230/FR-251: exact checked time-unit scales used for timed clauses.
     time_units: time_units::TimeUnits,
     /// The FSL facts of each state clause, by its identity and claim.
-    state_clause_facts: std::sync::Arc<
-        BTreeMap<(filament_exact::NodeKey, filament_exact::Origin), source_facts::StateClauseFacts>,
-    >,
+    state_clause_facts:
+        std::sync::Arc<BTreeMap<source_facts::StateClauseKey, source_facts::StateClauseFacts>>,
     /// The FSL facts of each kept operation clause.
     operation_clause_facts: std::sync::Arc<
         BTreeMap<source_facts::OperationClauseKey, source_facts::OperationClauseFacts>,
@@ -2356,14 +2354,22 @@ impl PackageDeclarations {
             },
             &run,
         )?;
-        let mut cx = Cx::new(remaining, run, protocol_check_refusals);
-        cx.take_environment(claimed.environment, spans);
-        cx.take_functions(functions, budget);
-        cx.take_protocols(recorded.protocols, recorded.clauses, checked.unit_refusals);
-        cx.take_claims(recorded.claims, claimed.task_sets);
-        cx.take_lowered(lowered.lowered, lowered.time_sources);
-        cx.take_records(recorded.records);
-        retaining::stage_assemble_graph(&mut cx)
+        retaining::assembly::assemble(
+            retaining::assembly::Input {
+                remaining,
+                environment: claimed.environment,
+                spans,
+                functions,
+                budget,
+                task_sets: claimed.task_sets,
+                lowered: lowered.lowered,
+                time_sources: lowered.time_sources,
+                recorded,
+                unit_refusals: checked.unit_refusals,
+            },
+            &run,
+            protocol_check_refusals,
+        )
     }
 }
 
