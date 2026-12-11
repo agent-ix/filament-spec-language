@@ -496,7 +496,7 @@ impl World {
         {
             // FR-640: a hyper clause is configured per quantified trace.
             for quantifier in hyper.quantifiers() {
-                let mut selection = fsl_package::TemporalClockSelection::new(
+                let mut selection = fsl_package::temporal_clock_selection(
                     self.package.checker_record().source().clone(),
                     facts.span(),
                     fsl_package::ClockConfiguration::EventPosition {

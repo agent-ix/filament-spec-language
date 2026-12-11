@@ -189,26 +189,26 @@ pub(super) fn checked_body_locations(
                     let rank = visits.entry(&node.node_id).or_default();
                     let candidates = by_application
                         .get(&node.node_id)
-                        .ok_or(EmitRefusal::SourceMapInvariant)?;
+                        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
                     // Sharing through distinct value parents can reach a captured
                     // application again. Retain that application's genuine last
                     // capture; the new visit gets its own term coordinate.
                     let (occurrence, location) = candidates
                         .get(*rank)
                         .or_else(|| candidates.last())
-                        .ok_or(EmitRefusal::SourceMapInvariant)?;
+                        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
                     *rank += 1;
                     let current = paths.intern(location);
                     let (up, down) = paths
                         .delta(previous, current)
-                        .ok_or(EmitRefusal::SourceMapInvariant)?;
+                        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
                     previous = current;
                     let location = CheckedBodyLocation {
                         origin: CheckedBodyLocationOrigin::FunctionBody {
                             function: (*id).clone(),
                             name: super::emitted_function_name(name, source_keys).into(),
                             index: u64::try_from(*index)
-                                .map_err(|_| EmitRefusal::SourceMapInvariant)?,
+                                .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?,
                         },
                         up,
                         down,
@@ -297,7 +297,7 @@ mod tests {
         .unwrap();
         let package = match read_checked_package(
             emission.package().bytes(),
-            crate::V2ReadLimits::fixture().for_ir(),
+            fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -351,7 +351,7 @@ mod tests {
         .unwrap();
         let package = match read_checked_package(
             emission.package().bytes(),
-            crate::V2ReadLimits::fixture().for_ir(),
+            fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -407,7 +407,7 @@ mod tests {
         .unwrap();
         let package = match read_checked_package(
             emission.package().bytes(),
-            crate::V2ReadLimits::fixture().for_ir(),
+            fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -477,7 +477,7 @@ mod tests {
         .unwrap();
         let package = match read_checked_package(
             emission.package().bytes(),
-            crate::V2ReadLimits::fixture().for_ir(),
+            fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -570,7 +570,7 @@ mod tests {
         .unwrap();
         let package = match read_checked_package(
             emission.package().bytes(),
-            crate::V2ReadLimits::fixture().for_ir(),
+            fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -635,7 +635,7 @@ mod tests {
             .unwrap_or_else(|refusal| panic!("{case} emits: {refusal:?}"));
             let package = match read_checked_package(
                 emission.package().bytes(),
-                crate::V2ReadLimits::fixture().for_ir(),
+                fsl_package_base::V2ReadLimits::fixture().for_ir(),
                 emission.evidence(),
             ) {
                 CheckedPackageDispatchResult::AdmittedV2(package) => package,

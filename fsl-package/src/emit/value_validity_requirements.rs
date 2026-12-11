@@ -114,11 +114,13 @@ fn record_names_of(
     }
     let mut owner = None;
     if source.requirements().kind() == Capability::ValueValidity {
-        let name = source.owner().ok_or(EmitRefusal::SourceMapInvariant)?;
+        let name = source
+            .owner()
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         owner = Some(
             graph
                 .function_identity(name)
-                .ok_or(EmitRefusal::SourceMapInvariant)?,
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?,
         );
         names.push(source.result_bound().node());
         names.extend(source.conversion_context().map(|key| key.node().clone()));
@@ -139,15 +141,15 @@ fn record_names_of(
         names.extend(
             graph
                 .item_object_nodes(claim)
-                .ok_or(EmitRefusal::SourceMapInvariant)?
-                .map_err(|_| EmitRefusal::SourceMapInvariant)?,
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?
+                .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?,
         );
     } else if source.requirements().kind() == Capability::OperationContract {
         names.push(source.result_bound().node());
         let references = graph
             .item_operation_contract_references(claim)
-            .ok_or(EmitRefusal::SourceMapInvariant)?
-            .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?
+            .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         names.extend(references.operation);
         names.extend(references.model_objects);
         names.extend(
@@ -365,15 +367,16 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
         integer,
         boolean,
     } = input;
-    let checked_occurrence =
-        checked_occurrence(claim.origin()).ok_or(EmitRefusal::RequirementNotEmitted {
+    let checked_occurrence = checked_occurrence(claim.origin()).ok_or(
+        fsl_package_base::EmitRefusal::RequirementNotEmitted {
             kind: fsl_semantics::check::capability_wire(source.requirements().kind()),
             shape: "claim-occurrence",
-        })?;
+        },
+    )?;
     let references = graph
         .item_operation_contract_references(claim)
-        .ok_or(EmitRefusal::SourceMapInvariant)?
-        .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?
+        .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?;
     let operation_key = references.operation;
     let model_object_keys = references.model_objects;
     let population_facts = references.populations;
@@ -397,33 +400,35 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
     // is all-or-nothing") leaves no node for the record to name, so the record
     // goes with it, as with an omitted claim.
     if omitted.contains_key(claim_key) {
-        omissions.push(OmittedNode {
-            node: id,
-            cause: OmissionCause::NamesOmittedNode(claim_id),
-        });
+        omissions.push(fsl_package_base::internal::omitted_node(
+            id,
+            OmissionCause::NamesOmittedNode(claim_id),
+        ));
         return Ok(());
     }
     if !written.contains(&claim_id) {
         // The emitter decides to write no node for this claim, so the claim is
         // itself an omitted node (once, however many records name it) and the
         // record goes with it: an omission names a node that is omitted.
-        if !omissions.iter().any(|omission| omission.node == claim_id) {
-            omissions.push(OmittedNode {
-                node: claim_id.clone(),
-                cause: OmissionCause::NoClauseNode,
-            });
+        if !omissions.iter().any(|omission| {
+            fsl_package_base::internal::omitted_node_fields(omission).0 == &claim_id
+        }) {
+            omissions.push(fsl_package_base::internal::omitted_node(
+                claim_id.clone(),
+                OmissionCause::NoClauseNode,
+            ));
         }
-        omissions.push(OmittedNode {
-            node: id,
-            cause: OmissionCause::NamesOmittedNode(claim_id),
-        });
+        omissions.push(fsl_package_base::internal::omitted_node(
+            id,
+            OmissionCause::NamesOmittedNode(claim_id),
+        ));
         return Ok(());
     }
     if names_an_omitted_node(graph, claim, source, omitted)? {
-        return Err(EmitRefusal::SourceMapInvariant);
+        return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
     }
 
-    let region = region(claim).ok_or(EmitRefusal::SourceMapInvariant)?;
+    let region = region(claim).ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
     let region = CheckedSourceRegion {
         source: source_artifact(region.source()),
         start: region.start(),
@@ -453,7 +458,7 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
             Ok(OperationPopulation {
                 member_type: node_id(ids, super::current_key(renamed, &population.member_type)),
                 ordinal: u64::try_from(population.ordinal)
-                    .map_err(|_| EmitRefusal::SourceMapInvariant)?,
+                    .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?,
                 maximum: population.maximum,
             })
         })
@@ -552,11 +557,11 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
         )
         .is_some()
     {
-        return Err(EmitRefusal::SourceMapInvariant);
+        return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
     }
     *ordinal = ordinal
         .checked_add(1)
-        .ok_or(EmitRefusal::SourceMapInvariant)?;
+        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
     Ok(())
 }
 
@@ -685,16 +690,18 @@ pub(super) fn append(
         if source.requirements().kind() != Capability::ValueValidity {
             continue;
         }
-        let owner_name = source.owner().ok_or(EmitRefusal::SourceMapInvariant)?;
+        let owner_name = source
+            .owner()
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let (owner_key, owner) = match owners.entry(owner_name.to_owned()) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
                 let key = graph
                     .function_identity(owner_name)
-                    .ok_or(EmitRefusal::SourceMapInvariant)?;
+                    .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
                 let id = node_id(ids, &key);
                 if !omitted.contains_key(&key) && !nodes.iter().any(|node| node.node_id == id) {
-                    return Err(EmitRefusal::SourceMapInvariant);
+                    return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
                 }
                 entry.insert((key, id))
             }
@@ -709,11 +716,11 @@ pub(super) fn append(
             match new {
                 Some(new) => Ok(new),
                 None if owner_omitted => Ok(old),
-                None => Err(EmitRefusal::SourceMapInvariant),
+                None => Err(fsl_package_base::EmitRefusal::SourceMapInvariant),
             }
         };
         if !owner_omitted && names_an_omitted_node(graph, claim, source, omitted)? {
-            return Err(EmitRefusal::SourceMapInvariant);
+            return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
         }
         let application = node_id(ids, claim.node());
         let result_bound = node_id(ids, source.result_bound().node());
@@ -745,8 +752,8 @@ pub(super) fn append(
             .collect::<Vec<_>>();
         let mut object_keys = graph
             .item_object_nodes(claim)
-            .ok_or(EmitRefusal::SourceMapInvariant)?
-            .map_err(|_| EmitRefusal::SourceMapInvariant)?
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?
+            .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?
             .into_iter()
             .map(|key| (node_id(ids, &key), key))
             .collect::<Vec<_>>();
@@ -764,7 +771,7 @@ pub(super) fn append(
             operands.push(PathSegment::Text(
                 renumbering
                     .ordinal(context.node(), context.origin().ordinal())
-                    .ok_or(EmitRefusal::SourceMapInvariant)?
+                    .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?
                     .to_string(),
             ));
         }
@@ -790,13 +797,13 @@ pub(super) fn append(
         .map_err(encoding)?;
         let id = node_id(ids, key);
         if owner_omitted {
-            omissions.push(OmittedNode {
-                node: id,
-                cause: OmissionCause::NamesOmittedNode(owner.clone()),
-            });
+            omissions.push(fsl_package_base::internal::omitted_node(
+                id,
+                OmissionCause::NamesOmittedNode(owner.clone()),
+            ));
             continue;
         }
-        let region = regions(claim).ok_or(EmitRefusal::SourceMapInvariant)?;
+        let region = regions(claim).ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let region = CheckedSourceRegion {
             source: source_artifact(region.source()),
             start: region.start(),
@@ -814,7 +821,7 @@ pub(super) fn append(
         };
         *ordinal = ordinal
             .checked_add(1)
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let conversion_term = match &conversion {
             Some((narrow, ordinal)) => claim_aggregate(vec![
                 claim_binding("narrow", reference(narrow)),
@@ -883,7 +890,7 @@ pub(super) fn append(
             )
             .is_some()
         {
-            return Err(EmitRefusal::SourceMapInvariant);
+            return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
         }
     }
     Ok(Appended {
@@ -917,9 +924,13 @@ pub(super) fn rows(
     let mut keys = ids.key_reader();
     let mut remap = |id: &CheckedNodeId| -> Result<CheckedNodeId, EmitRefusal> {
         emitted
-            .get(&keys.key(id).map_err(|_| EmitRefusal::SourceMapInvariant)?)
+            .get(
+                &keys
+                    .key(id)
+                    .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?,
+            )
             .cloned()
-            .ok_or(EmitRefusal::SourceMapInvariant)
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)
     };
     let existing: BTreeMap<_, _> = existing
         .iter()
@@ -947,7 +958,7 @@ pub(super) fn rows(
                 continue;
             }
             if names_an_omitted_node(graph, claim, source, omitted)? {
-                return Err(EmitRefusal::SourceMapInvariant);
+                return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
             }
         }
         // An operation-contract record dropped because the emitter writes no node
@@ -957,8 +968,10 @@ pub(super) fn rows(
             && !operation_records.contains_key(claim)
         {
             let claim_id = node_id(ids, super::current_key(renamed, claim.node()));
-            if !unwritten.iter().any(|omission| omission.node == claim_id) {
-                return Err(EmitRefusal::SourceMapInvariant);
+            if !unwritten.iter().any(|omission| {
+                fsl_package_base::internal::omitted_node_fields(omission).0 == &claim_id
+            }) {
+                return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
             }
             continue;
         }
@@ -980,23 +993,22 @@ pub(super) fn rows(
             #[cfg(seam_probe)]
             Capability::__SeamProbe => unreachable!("never constructed outside the probe build"),
         };
-        let claim_id =
-            emitted
-                .get(claim.node())
-                .cloned()
-                .ok_or(EmitRefusal::RequirementNotEmitted {
-                    kind: fsl_semantics::check::capability_wire(source.requirements().kind()),
-                    shape: "claim-node",
-                })?;
-        let mut occurrence =
-            checked_occurrence(claim.origin()).ok_or(EmitRefusal::RequirementNotEmitted {
+        let claim_id = emitted.get(claim.node()).cloned().ok_or(
+            fsl_package_base::EmitRefusal::RequirementNotEmitted {
+                kind: fsl_semantics::check::capability_wire(source.requirements().kind()),
+                shape: "claim-node",
+            },
+        )?;
+        let mut occurrence = checked_occurrence(claim.origin()).ok_or(
+            fsl_package_base::EmitRefusal::RequirementNotEmitted {
                 kind: fsl_semantics::check::capability_wire(source.requirements().kind()),
                 shape: "claim-occurrence",
-            })?;
+            },
+        )?;
         if occurrence.role == CheckedOccurrenceRole::Expression {
             occurrence.ordinal = renumbering
                 .ordinal(claim.node(), occurrence.ordinal)
-                .ok_or(EmitRefusal::SourceMapInvariant)?;
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         }
         if let Some(row) = existing
             .get(&(claim_id.clone(), occurrence.clone()))
@@ -1017,7 +1029,7 @@ pub(super) fn rows(
                                     node: emitted
                                         .get(node)
                                         .cloned()
-                                        .ok_or(EmitRefusal::SourceMapInvariant)?,
+                                        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?,
                                     path: path.clone(),
                                 }
                             }
@@ -1028,7 +1040,7 @@ pub(super) fn rows(
                                 member_type: emitted
                                     .get(member_type)
                                     .cloned()
-                                    .ok_or(EmitRefusal::SourceMapInvariant)?,
+                                    .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?,
                                 ordinal: *ordinal,
                             },
                         };
@@ -1049,7 +1061,9 @@ pub(super) fn rows(
             ),
         };
         let record = if kind == CapabilityKind::ValueValidity {
-            let record = records.get(claim).ok_or(EmitRefusal::SourceMapInvariant)?;
+            let record = records
+                .get(claim)
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             Some(WireRecord::ValueValidity(ValueValidityRecord {
                 node: remap(&record.node)?,
                 owner: remap(&record.owner)?,
@@ -1078,7 +1092,7 @@ pub(super) fn rows(
         } else if kind == CapabilityKind::OperationContract {
             let record = operation_records
                 .get(claim)
-                .ok_or(EmitRefusal::SourceMapInvariant)?;
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             Some(WireRecord::OperationContract(OperationContractRecord {
                 node: remap(&record.node)?,
                 result_bound: remap(&record.result_bound)?,
@@ -1132,10 +1146,10 @@ pub(super) fn frame_rows(
                 .get(
                     &keys
                         .key(&frame.guard)
-                        .map_err(|_| EmitRefusal::SourceMapInvariant)?,
+                        .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?,
                 )
                 .cloned()
-                .ok_or(EmitRefusal::SourceMapInvariant)?;
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             Ok(PathConditionFrame {
                 guard,
                 ..frame.clone()
@@ -1228,8 +1242,11 @@ fn record_id_with(
     conversion: Option<u64>,
 ) -> Result<CheckedNodeId, EmitRefusal> {
     use filament_contract_model::CheckedNodePathSegment as Segment;
-    let shape =
-        || EmitRefusal::RequirementRowCarry("a record's identity path has an unknown shape");
+    let shape = || {
+        fsl_package_base::EmitRefusal::RequirementRowCarry(
+            "a record's identity path has an unknown shape",
+        )
+    };
     let is_name = |segment: &Segment, text: &str| matches!(segment, Segment::Name(name) if name.as_ref() == text);
     let mut id = id.clone();
     let bound = id
@@ -1261,7 +1278,7 @@ fn rename_moved_records(
 ) -> Result<(), EmitRefusal> {
     let by_old: BTreeMap<&CheckedNodeId, &MovedRecord> =
         moved.iter().map(|record| (&record.old, record)).collect();
-    let refuse = |reason| EmitRefusal::RequirementRowCarry(reason);
+    let refuse = |reason| fsl_package_base::EmitRefusal::RequirementRowCarry(reason);
     for node in nodes.iter_mut() {
         let Some(record) = by_old.get(&node.node_id) else {
             continue;
@@ -1314,17 +1331,18 @@ pub(super) fn carry_rows(
         ));
     }
     let base_nodes = &base.resolved_graph().nodes;
-    let finals = nodes
-        .get(..base_nodes.len())
-        .ok_or(EmitRefusal::RequirementRowCarry(
-            "the writer's graph holds fewer nodes than the base package",
-        ))?;
+    let finals =
+        nodes
+            .get(..base_nodes.len())
+            .ok_or(fsl_package_base::EmitRefusal::RequirementRowCarry(
+                "the writer's graph holds fewer nodes than the base package",
+            ))?;
     if base_nodes
         .iter()
         .zip(finals)
         .any(|(old, new)| old.node_tag != new.node_tag || old.semantic_form != new.semantic_form)
     {
-        return Err(EmitRefusal::RequirementRowCarry(
+        return Err(fsl_package_base::EmitRefusal::RequirementRowCarry(
             "a node of the writer's graph is not the base node at its position",
         ));
     }
@@ -1393,13 +1411,19 @@ pub(super) fn carry_rows(
     // A rename changes the structural key of every node holding the renamed
     // node as an operand (a call of a rekeyed entry), so the rows are put in
     // package order again by their final claim keys.
-    let graph = crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
-        .map_err(|_| EmitRefusal::RequirementRowCarry("the writer's graph ids do not resolve"))?;
+    let graph =
+        crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id)).map_err(|_| {
+            fsl_package_base::EmitRefusal::RequirementRowCarry(
+                "the writer's graph ids do not resolve",
+            )
+        })?;
     let keyed = rows
         .into_iter()
         .map(|row| {
             let key = graph.key(&row.claim).map_err(|_| {
-                EmitRefusal::RequirementRowCarry("a carried row's claim is not a node of the graph")
+                fsl_package_base::EmitRefusal::RequirementRowCarry(
+                    "a carried row's claim is not a node of the graph",
+                )
             })?;
             Ok((key, row))
         })
@@ -1441,7 +1465,7 @@ fn rederived_frames(
         })
         .collect();
     let (table, terminals) = frames::rederive(nodes, source_map, &carried)?;
-    let refuse = |reason| EmitRefusal::RequirementRowCarry(reason);
+    let refuse = |reason| fsl_package_base::EmitRefusal::RequirementRowCarry(reason);
     let mut new_ids = vec![usize::MAX; frames.len()];
     for (record, terminal) in guarded.iter().zip(&terminals) {
         let mut old = record.path_condition_frame;
@@ -1490,7 +1514,7 @@ fn reorder_frames(
             Some(parent) => {
                 let parent = new_ids[parent.0];
                 if parent >= new_ids[old] {
-                    return Err(EmitRefusal::RequirementRowCarry(
+                    return Err(fsl_package_base::EmitRefusal::RequirementRowCarry(
                         "a renamed owner order places a frame before its parent",
                     ));
                 }
@@ -1519,7 +1543,7 @@ fn reorder_frames(
                 matches!(segment, filament_contract_model::CheckedNodePathSegment::Name(name) if name.as_ref() == "path_condition")
             })
             .and_then(|_| segments.next())
-            .ok_or(EmitRefusal::RequirementRowCarry(
+            .ok_or(fsl_package_base::EmitRefusal::RequirementRowCarry(
                 "a guarded record's identity path does not cite its terminal frame",
             ))?;
         *cited = filament_contract_model::CheckedNodePathSegment::Name(new.to_string().into());
@@ -1534,22 +1558,22 @@ fn reorder_frames(
         };
         node.node_id = id.clone();
         let CheckedTerm::Aggregate { members, .. } = &mut node.body else {
-            return Err(EmitRefusal::RequirementRowCarry(
+            return Err(fsl_package_base::EmitRefusal::RequirementRowCarry(
                 "a carried record body is no aggregate",
             ));
         };
         let Some(CheckedTerm::Binding { value, .. }) = members.get_mut(5) else {
-            return Err(EmitRefusal::RequirementRowCarry(
+            return Err(fsl_package_base::EmitRefusal::RequirementRowCarry(
                 "a carried record has no path condition",
             ));
         };
         let CheckedTerm::Aggregate { members, .. } = value.as_mut() else {
-            return Err(EmitRefusal::RequirementRowCarry(
+            return Err(fsl_package_base::EmitRefusal::RequirementRowCarry(
                 "a carried path condition is no aggregate",
             ));
         };
         let Some(CheckedTerm::Literal { value, .. }) = members.first_mut() else {
-            return Err(EmitRefusal::RequirementRowCarry(
+            return Err(fsl_package_base::EmitRefusal::RequirementRowCarry(
                 "a carried path condition holds no frame",
             ));
         };
@@ -1586,7 +1610,7 @@ pub(super) fn renumber_records(
     for node in nodes.iter_mut() {
         if let Some(&ordinal) = ordinals.get(&node.node_id) {
             let [occurrence] = node.occurrences.as_mut_slice() else {
-                return Err(EmitRefusal::RequirementRowCarry(
+                return Err(fsl_package_base::EmitRefusal::RequirementRowCarry(
                     "a carried record node does not have exactly one occurrence",
                 ));
             };

@@ -15,7 +15,7 @@
 //! reads no clock.
 //!
 //! [`CheckedUnit`] and [`EmittedUnit`] hold the stage outputs
-//! `fsl_package::CheckedPackage` and `fsl_package::EmittedPackage` with the
+//! `fsl_package::CheckedPackage` and `fsl_package_base::EmittedPackage` with the
 //! sources the unit was compiled from, which the package's replay needs and
 //! the stage types do not carry.
 //!
@@ -1714,7 +1714,7 @@ fn parse_operation(
                 })
                 .ok_or_else(|| {
                     Box::new(CompileRefusal::Emit(
-                        fsl_package::EmitRefusal::ProtocolResultInvariant,
+                        fsl_package_base::EmitRefusal::ProtocolResultInvariant,
                         None,
                     ))
                 })?;
@@ -1824,7 +1824,7 @@ pub struct UnitCheckOptions<'a> {
     /// The clock selections S3 reads
     /// ([`super::RequestClocks::check_selections`]). Selections are
     /// partitioned by exact source reference before package emission.
-    pub temporal_selections: &'a [fsl_package::TemporalClockSelection],
+    pub temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
     /// The request's `clocks` member (FR-640), which serves the library
     /// units the check compiles; `None` when the caller selects by locus.
     pub clocks: Option<&'a super::RequestClocks>,
@@ -2388,7 +2388,7 @@ pub fn package(
 /// declaration, keyed by its checked source and exact locus.
 pub fn package_with_temporal_selections(
     checked: &CheckedUnit,
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
     limits: PackageEmissionLimits,
     cancel: &Cancel,
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
@@ -2407,7 +2407,7 @@ pub fn package_with_temporal_selections(
 #[doc(hidden)]
 pub fn package_with_temporal_selections_and_probe(
     checked: &CheckedUnit,
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
     limits: PackageEmissionLimits,
     cancel: &Cancel,
     probe: &mut dyn fsl_package::test_support::EmitProbe,
@@ -2417,7 +2417,7 @@ pub fn package_with_temporal_selections_and_probe(
 
 fn package_with_temporal_selections_impl(
     checked: &CheckedUnit,
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
     limits: PackageEmissionLimits,
     cancel: &Cancel,
     #[cfg(feature = "test-support")] probe: Option<&mut dyn fsl_package::test_support::EmitProbe>,
@@ -2437,7 +2437,7 @@ fn package_with_temporal_selections_impl(
                         .any(|source| selection.source == *source.reference());
                 if !source_is_compiled {
                     return Err(Box::new(CompileRefusal::Emit(
-                        fsl_package::EmitRefusal::SurplusTemporalClockSelection {
+                        fsl_package_base::EmitRefusal::SurplusTemporalClockSelection {
                             source_ref: selection.source.clone(),
                             span: selection.declaration_span,
                         },
@@ -2489,7 +2489,7 @@ fn package_with_temporal_selections_impl(
                         let refusal = checked.protocol_failure.as_ref().map_or_else(
                             || {
                                 Box::new(CompileRefusal::Emit(
-                                    fsl_package::EmitRefusal::ProtocolResultInvariant,
+                                    fsl_package_base::EmitRefusal::ProtocolResultInvariant,
                                     None,
                                 ))
                             },
@@ -2499,7 +2499,7 @@ fn package_with_temporal_selections_impl(
                     }
                     protocol_emission.emission().ok_or_else(|| {
                         Box::new(CompileRefusal::Emit(
-                            fsl_package::EmitRefusal::NothingToEmit {
+                            fsl_package_base::EmitRefusal::NothingToEmit {
                                 omitted: Vec::new(),
                             },
                             None,
@@ -3222,7 +3222,7 @@ fn check_failure<R: Into<fsl_semantics::check::RetainedCheckRefusal>>(
     located: impl IntoIterator<Item = (R, Option<SourceRegion>)>,
 ) -> CompileRefusal {
     CheckRefusals::new(located).map_or(
-        CompileRefusal::Emit(fsl_package::EmitRefusal::ProtocolResultInvariant, None),
+        CompileRefusal::Emit(fsl_package_base::EmitRefusal::ProtocolResultInvariant, None),
         |refusals| CompileRefusal::Check { refusals },
     )
 }
@@ -3351,17 +3351,17 @@ fn parse_operation_clauses(
 
 /// The compile refusal for an emit refusal; a reached `emit.output_bytes`
 /// ceiling is the stage limit outcome (FR-264 Behavior 5).
-fn emit_refusal(refusal: fsl_package::EmitRefusal) -> Box<CompileRefusal> {
+fn emit_refusal(refusal: fsl_package_base::EmitRefusal) -> Box<CompileRefusal> {
     Box::new(match refusal {
-        fsl_package::EmitRefusal::OutputLimit(limit) => CompileRefusal::Limit(limit),
-        fsl_package::EmitRefusal::MissingTemporalClockSelection {
+        fsl_package_base::EmitRefusal::OutputLimit(limit) => CompileRefusal::Limit(limit),
+        fsl_package_base::EmitRefusal::MissingTemporalClockSelection {
             source_ref,
             span,
             declaration,
         } => {
             let locus = region(&source_ref, span);
             CompileRefusal::Emit(
-                fsl_package::EmitRefusal::MissingTemporalClockSelection {
+                fsl_package_base::EmitRefusal::MissingTemporalClockSelection {
                     source_ref,
                     span,
                     declaration,
@@ -3369,13 +3369,13 @@ fn emit_refusal(refusal: fsl_package::EmitRefusal) -> Box<CompileRefusal> {
                 locus,
             )
         }
-        fsl_package::EmitRefusal::ProbabilisticModelNotEmitted {
+        fsl_package_base::EmitRefusal::ProbabilisticModelNotEmitted {
             declaration,
             feature,
             profile,
             region,
         } => CompileRefusal::Emit(
-            fsl_package::EmitRefusal::ProbabilisticModelNotEmitted {
+            fsl_package_base::EmitRefusal::ProbabilisticModelNotEmitted {
                 declaration,
                 feature,
                 profile,
@@ -3392,7 +3392,7 @@ fn emit_refusal(refusal: fsl_package::EmitRefusal) -> Box<CompileRefusal> {
 /// never writes (ADR-011 §2.3).
 fn emit_unit(
     package: &pkg::CheckedPackage,
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
     cancel: &Cancel,
     limits: PackageEmissionLimits,
 ) -> Result<Emission, Box<CompileRefusal>> {
@@ -3416,9 +3416,9 @@ fn emit_unit(
 }
 
 fn temporal_selections_for_source(
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
     source: &RawSourceRef,
-) -> Vec<fsl_package::TemporalClockSelection> {
+) -> Vec<fsl_package_base::TemporalClockSelection> {
     selections
         .iter()
         .filter(|selection| selection.source == *source)
@@ -3430,7 +3430,7 @@ fn temporal_selections_for_source(
 /// conversion (FR-337 "Aggregate formula emission") and a role-clock timed
 /// clause's binding unit (FR-933).
 fn clock_units(
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
 ) -> Vec<fsl_semantics::check::ClockUnitSelection> {
     selections
         .iter()
@@ -3692,7 +3692,7 @@ struct Resolution<'a> {
     function_modes: Option<&'a BTreeMap<String, CheckMode>>,
     limits: SpineLimits,
     cancel: &'a Cancel,
-    temporal_selections: &'a [fsl_package::TemporalClockSelection],
+    temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
     /// The request's `clocks` member (FR-640), which serves a library unit
     /// no explicit selection names.
     clocks: Option<&'a super::RequestClocks>,
@@ -4410,14 +4410,14 @@ impl<'a> Resolution<'a> {
     fn temporal_selections_for(
         &self,
         source: &RawSourceRef,
-    ) -> Vec<fsl_package::TemporalClockSelection> {
+    ) -> Vec<fsl_package_base::TemporalClockSelection> {
         temporal_selections_for_source(self.temporal_selections, source)
     }
 
     /// The selections S3 reads for `frame`: the explicit ones of its source,
     /// or, when there are none, those the request's `clocks` names
     /// ([`super::RequestClocks::check_selections`]).
-    fn check_selections_for(&self, frame: &Frame) -> Vec<fsl_package::TemporalClockSelection> {
+    fn check_selections_for(&self, frame: &Frame) -> Vec<fsl_package_base::TemporalClockSelection> {
         let explicit = self.temporal_selections_for(&frame.raw);
         match self.clocks {
             Some(clocks) if explicit.is_empty() => frame

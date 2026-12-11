@@ -137,7 +137,7 @@ impl TimedModelError {
     }
 }
 
-impl From<TimedModelError> for crate::emit::EmitRefusal {
+impl From<TimedModelError> for crate::base::EmitRefusal {
     fn from(error: TimedModelError) -> Self {
         Self::TimedModelWriterInvariant(error.invariant())
     }

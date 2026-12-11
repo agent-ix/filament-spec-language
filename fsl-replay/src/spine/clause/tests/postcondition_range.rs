@@ -1053,7 +1053,7 @@ fn an_attempt_outside_the_precondition_records_one_finding_per_candidate_post_st
         bytes,
     )]);
     let simulation = ModelSimulationRequest {
-        emit: fsl_package::EmitLimits::fixture(),
+        emit: fsl_package_base::EmitLimits::fixture(),
         input: fsl_eval::simulation::model::ModelCheckInput::source(&package),
         packages: &packages,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),

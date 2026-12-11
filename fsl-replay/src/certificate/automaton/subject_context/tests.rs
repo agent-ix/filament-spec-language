@@ -65,7 +65,7 @@ fn fixture(profile: &str, activation: &str, body: &str) -> crate::spine::Compose
         let [node] = checked.package().checked().temporal_clauses() else {
             panic!("the fixture contains exactly one temporal declaration");
         };
-        vec![fsl_package::TemporalClockSelection::new(
+        vec![fsl_package::temporal_clock_selection(
             checked.source().reference().clone(),
             checked.package().checker_record().temporal_clause_facts()[0].span(),
             fsl_package::ClockConfiguration::EventPosition {

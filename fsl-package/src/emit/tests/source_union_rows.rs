@@ -22,9 +22,12 @@ pub(super) const SHAPE: &str = "union Shape { Empty, Circle(Integer), Rect(Integ
 fn authentic_source_union_rows_round_trip_and_join_original_identities() {
     let (_, emission, wire) = emitted(SHAPE);
     let package = admit_bytes(&emission, &wire);
-    let rows = emission
-        .identity_rows(&package, &mut NativeJoinBudget::new(1 << 30, 1 << 30))
-        .unwrap();
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &package,
+        &mut NativeJoinBudget::new(1 << 30, 1 << 30),
+    )
+    .unwrap();
     assert_eq!(rows.source_unions(), emission.selected_source_union_rows());
     let bytes = rows.to_bytes(&package).unwrap();
     let read = crate::ReadIdentityRows::read(
@@ -53,9 +56,12 @@ fn authentic_source_union_rows_round_trip_and_join_original_identities() {
 fn source_union_carrier_rejects_missing_stale_foreign_and_conflicting_rows() {
     let (_, emission, wire) = emitted(SHAPE);
     let package = admit_bytes(&emission, &wire);
-    let rows = emission
-        .identity_rows(&package, &mut NativeJoinBudget::new(1 << 30, 1 << 30))
-        .unwrap();
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &package,
+        &mut NativeJoinBudget::new(1 << 30, 1 << 30),
+    )
+    .unwrap();
     let file: Value = serde_json::from_slice(&rows.to_bytes(&package).unwrap()).unwrap();
     let read = |value: &Value| {
         crate::ReadIdentityRows::read(
@@ -114,7 +120,7 @@ fn source_union_carrier_rejects_missing_stale_foreign_and_conflicting_rows() {
 fn emitted(declarations: &str) -> (CheckedPackage, Emission, Value) {
     let (_, package) = package_from_text(declarations);
     let emission = emit_checked(&package).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     (package, emission, wire)
 }
@@ -137,7 +143,7 @@ pub(super) fn admit_bytes(emission: &Emission, wire: &Value) -> CheckedPackageV2
         evidence.support_feature(feature.as_str().unwrap());
     }
     match CheckedPackageV2::read(
-        emission.package.bytes(),
+        emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {

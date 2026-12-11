@@ -146,15 +146,13 @@ fn selected_model_enum_values_match_source_and_bare_evaluation() {
             fsl_package::SourceWitnessSupplier::new(&emission),
         )
         .expect("source route admits the same package");
-        let identities = emission
-            .identity_rows(read.admitted(), &mut budget())
-            .unwrap();
+        let identities =
+            fsl_package::identity_rows(&emission, read.admitted(), &mut budget()).unwrap();
         let identity_bytes = identities.to_bytes(read.admitted()).unwrap();
         let identities =
             ReadIdentityRows::read(&identity_bytes, read.admitted(), &mut budget()).unwrap();
-        let equality = emission
-            .equality_witness(read.admitted(), &mut budget())
-            .unwrap();
+        let equality =
+            fsl_package::equality_witness(&emission, read.admitted(), &mut budget()).unwrap();
         let equality_bytes = equality.to_bytes(read.admitted()).unwrap();
         let equality =
             fsl_package::ReadEqualityRows::read(&equality_bytes, read.admitted()).unwrap();
@@ -939,9 +937,7 @@ fn selected_model_union_values_match_source_and_bare_evaluation() {
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .expect("source route admits the same package");
-    let identities = emission
-        .identity_rows(read.admitted(), &mut budget())
-        .unwrap();
+    let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut budget()).unwrap();
     let identity_bytes = identities.to_bytes(read.admitted()).unwrap();
     let identities =
         ReadIdentityRows::read(&identity_bytes, read.admitted(), &mut budget()).unwrap();
@@ -975,9 +971,8 @@ fn selected_model_union_values_match_source_and_bare_evaluation() {
         assert_eq!((idle.name.as_ref(), idle.rank), ("Idle", 1));
         assert!(matches!(idle.payload, Payload::None));
     }
-    let equality = emission
-        .equality_witness(read.admitted(), &mut budget())
-        .unwrap();
+    let equality =
+        fsl_package::equality_witness(&emission, read.admitted(), &mut budget()).unwrap();
     let equality_bytes = equality.to_bytes(read.admitted()).unwrap();
     let equality = fsl_package::ReadEqualityRows::read(&equality_bytes, read.admitted()).unwrap();
     let bare = BarePackage::new(read.admitted())

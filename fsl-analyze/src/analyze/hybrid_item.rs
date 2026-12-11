@@ -13,8 +13,8 @@ use filament_exact::LimitKind;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
-use fsl_package::wire_id::WireGraph;
 use fsl_package::{CheckedPackage, EmitLimits};
+use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::{
     hybrid_locus_wire, Certification, ExactGap, HybridCounterexample, HybridCounterexampleKind,
     HybridReplayMeter, HybridReplayRefusal, HybridSettlement, HybridSolveRequest, HybridVerdict,
@@ -47,7 +47,7 @@ pub(crate) struct HybridReport {
 pub(super) struct Spelling<'a> {
     pub(super) packages: &'a ModelPackageInput,
     pub(super) emit: EmitLimits,
-    pub(super) read: fsl_package::V2ReadLimits,
+    pub(super) read: fsl_package_base::V2ReadLimits,
     /// The run's one strict read of its package, when it holds it.
     pub(super) shared: Option<crate::provider::Shared<'a>>,
 }

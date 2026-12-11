@@ -155,7 +155,7 @@ use filament_semantic_value::catalog::Category;
 use fsl_foundation::QualifiedName;
 
 use fsl_foundation::Setting;
-use fsl_package::ObligationIdentity;
+use fsl_package_base::ObligationIdentity;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, population_universe_for, AdmissionFailure, DocumentRef,
 };
@@ -234,12 +234,12 @@ fn producer_handoff_identities_refusal(
 ) -> ReplayRefusal {
     match refusal {
         fsl_package::IdentityFileRefusal::Native(error) => producer_native_join_refusal(
-            fsl_package::NativeJoinFailure::from(error),
+            fsl_package_base::NativeJoinFailure::from(error),
             budget,
             "handoff-identities-admit",
         ),
         fsl_package::IdentityFileRefusal::Rows(error) => producer_native_join_refusal(
-            fsl_package::NativeJoinFailure::Rows(error),
+            fsl_package_base::NativeJoinFailure::Rows(error),
             budget,
             "handoff-identities-admit",
         ),
@@ -250,21 +250,21 @@ fn producer_handoff_identities_refusal(
 /// FR-531 producer-side handoff mapping for dependency joins.
 #[implements("FR-531-AC-61")]
 fn producer_handoff_join_refusal(
-    refusal: fsl_package::DependencyJoinRefusal,
+    refusal: fsl_package_base::DependencyJoinRefusal,
     budget: &filament_contract_model::NativeJoinBudget,
 ) -> ReplayRefusal {
     match refusal {
-        fsl_package::DependencyJoinRefusal::Name { .. } => {
+        fsl_package_base::DependencyJoinRefusal::Name { .. } => {
             ReplayRefusal::PackageRead(PackageReadRefusal::Malformed)
         }
-        fsl_package::DependencyJoinRefusal::Native(failure) => {
+        fsl_package_base::DependencyJoinRefusal::Native(failure) => {
             producer_native_join_refusal(failure, budget, "handoff-supply-joins")
         }
     }
 }
 
 fn producer_native_join_refusal(
-    failure: fsl_package::NativeJoinFailure,
+    failure: fsl_package_base::NativeJoinFailure,
     budget: &filament_contract_model::NativeJoinBudget,
     invariant: &'static str,
 ) -> ReplayRefusal {
@@ -904,7 +904,7 @@ pub enum DependencySelectionsCause {
 /// #       parameter: site.site.parameters[0].1.clone(),
 /// #       value: WitnessValue::Integer(7),
 /// #   }]),
-/// #   obligation_identity: fsl_package::ObligationIdentity::new(NodeKey::new("fixture", vec![filament_exact::PathSegment::Text("0".to_owned())], 0).unwrap(), None, 0),
+/// #   obligation_identity: fsl_package_base::ObligationIdentity::new(NodeKey::new("fixture", vec![filament_exact::PathSegment::Text("0".to_owned())], 0).unwrap(), None, 0),
 /// #   backend: "kani-backend-1".to_owned(),
 /// #   state_environment: StateEnvironment::new(vec![]),
 /// #   accounting_limits: unlimited,
@@ -995,7 +995,7 @@ pub enum DependencySelectionsCause {
 /// #       parameter: site.site.parameters[0].1.clone(),
 /// #       value: WitnessValue::Integer(7),
 /// #   }]),
-/// #   obligation_identity: fsl_package::ObligationIdentity::new(NodeKey::new("fixture", vec![filament_exact::PathSegment::Text("0".to_owned())], 0).unwrap(), None, 0),
+/// #   obligation_identity: fsl_package_base::ObligationIdentity::new(NodeKey::new("fixture", vec![filament_exact::PathSegment::Text("0".to_owned())], 0).unwrap(), None, 0),
 /// #   backend: "kani-backend-1".to_owned(),
 /// #   state_environment: StateEnvironment::new(vec![]),
 /// #   accounting_limits: unlimited,
@@ -1259,7 +1259,7 @@ pub enum ReplayRoute<'a> {
     /// Decode the request and recompile its source (FR-098).
     Source {
         /// Explicit clock configurations for checked temporal clauses.
-        temporal_selections: &'a [fsl_package::TemporalClockSelection],
+        temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
     },
     /// Replay a function directly from an admitted checked-v2 package.
     /// Handoff evidence and dependencies are typed inputs outside the request
@@ -1569,7 +1569,7 @@ fn replay_from_checked_package(
         )
         .map_err(|failure| {
             producer_handoff_join_refusal(
-                fsl_package::DependencyJoinRefusal::from(failure),
+                fsl_package_base::DependencyJoinRefusal::from(failure),
                 &budget,
             )
         })?;
@@ -1763,9 +1763,10 @@ fn strict_projection_refusal(
     package: &str,
 ) -> ReplayRefusal {
     match failure {
-        fsl_package::BareSelectionFailure::NativeJoin(failure) => {
-            producer_handoff_join_refusal(fsl_package::DependencyJoinRefusal::from(failure), budget)
-        }
+        fsl_package::BareSelectionFailure::NativeJoin(failure) => producer_handoff_join_refusal(
+            fsl_package_base::DependencyJoinRefusal::from(failure),
+            budget,
+        ),
         fsl_package::BareSelectionFailure::Identity(_)
         | fsl_package::BareSelectionFailure::Equality(_)
         | fsl_package::BareSelectionFailure::Unsupported(_) => {
@@ -1808,7 +1809,7 @@ fn strict_projection_refusal(
 fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     wire: ReplayRequestWire,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
     cancel: &Cancel,
     parse_calls: &mut C,
@@ -2470,7 +2471,7 @@ fn hybrid_counterexample_wire(
     let locus = match &counterexample.kind {
         HybridCounterexampleKind::Formula => None,
         HybridCounterexampleKind::UndefinedEvaluation { at, .. } => {
-            let wire = fsl_package::wire_id::WireGraph::read_package_bytes(
+            let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes(
                 compiled.emitted.package().bytes(),
             )
             .map_err(|_| {
@@ -2765,7 +2766,7 @@ pub(crate) fn run_spine_with_temporal_selections_and_execution_points(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     execution_points: &spine::StateClauseExecutionPoints,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
     integer_division: Option<filament_checked::integer_division::AdmittedIntegerDivision>,
     function_modes: Option<
         &std::collections::BTreeMap<String, filament_semantic_value::checking::CheckMode>,
@@ -2886,7 +2887,7 @@ pub(crate) fn recompile_with_temporal_selections(
     request: &ReplayRequest,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: &CallerLimits,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
 ) -> Result<Recompiled, ReplayRefusal> {
     recompile_with_temporal_selections_and_counter(
         request,
@@ -2903,7 +2904,7 @@ fn recompile_with_temporal_selections_and_counter<C: ParseCallCounter>(
     request: &ReplayRequest,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: &CallerLimits,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
     parse_calls: &mut C,
 ) -> Result<Recompiled, ReplayRefusal> {
     // Rule 1: strictly ascending identities, before anything is built.
@@ -3121,7 +3122,10 @@ fn locate_dependency_clock_refusal(
                 nested_dependency = true;
                 current = refusal;
             }
-            CompileRefusal::Emit(fsl_package::EmitRefusal::ClockSelection(selection), region) => {
+            CompileRefusal::Emit(
+                fsl_package_base::EmitRefusal::ClockSelection(selection),
+                region,
+            ) => {
                 clock_refusal = Some((selection, region));
                 break;
             }
@@ -3134,7 +3138,7 @@ fn locate_dependency_clock_refusal(
                 .as_ref()
                 .is_some_and(|region| !package.is_program_source(region.source()));
         let unused_dependency_row =
-            selection.cause == fsl_package::ClockSelectionCause::UnusedClockSelection;
+            selection.cause == fsl_package_base::ClockSelectionCause::UnusedClockSelection;
         (dependency_locus || unused_dependency_row)
             .then(|| package.dependency_clock_pointer(&selection.clock, selection.cause))
             .flatten()
@@ -3295,7 +3299,7 @@ fn package_sources<'a>(
 /// name read from the proving package (FR-640-AC-8).
 #[derive(Clone, Copy)]
 enum RecompileClocks<'a> {
-    Explicit(&'a [fsl_package::TemporalClockSelection]),
+    Explicit(&'a [fsl_package_base::TemporalClockSelection]),
     ByName(&'a spine::RequestClocks),
 }
 
@@ -4069,7 +4073,7 @@ fn charges(consumed: impl IntoIterator<Item = (LimitKind, u64)>) -> ScalarLimits
 #[implements("FR-098-AC-34")]
 fn check_recorded_modes(
     recorded: &[crate::request::FunctionRecord],
-    recompiled: &fsl_package::Emission,
+    recompiled: &fsl_package_base::Emission,
 ) -> Result<(), ReplayRefusal> {
     let recompiled_modes = recompiled
         .function_check_modes()

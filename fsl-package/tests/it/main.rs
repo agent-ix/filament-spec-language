@@ -6,6 +6,7 @@ mod checked_views_surface;
 mod deep_package_document;
 mod mapping_support_surface;
 mod native_slot_accounted;
+#[cfg(feature = "test-support")]
 mod protocol_number;
 mod protocol_view_surface;
 mod semantic_reference;

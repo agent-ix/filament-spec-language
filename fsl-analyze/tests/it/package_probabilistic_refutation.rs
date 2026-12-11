@@ -787,11 +787,9 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
         fsl_package::admit_checked_package(emission.package().bytes(), simulation.packages, limits)
             .expect("the real bytes admit");
     let mut budget = limits.native_join_limits().budget();
-    let identities = emission
-        .identity_rows(&admitted, &mut budget)
+    let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
         .expect("the actual identity rows join");
-    let equality = emission
-        .equality_witness(&admitted, &mut budget)
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
         .expect("the actual equality rows join");
     let bare = BarePackage::new(&admitted)
         .with_supply(

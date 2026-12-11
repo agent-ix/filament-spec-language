@@ -28,8 +28,9 @@ use fsl_package::checked_views::{
 use fsl_package::{
     AdmittedPackageRead, BarePackage, CheckedNodeId, CheckedNodeKind, CheckedOccurrence,
     CheckedPackageV2, CheckedSelection, Emission, ExactTypeProjection, ExactTypeProjectionError,
-    NativeJoinBudget, SelectedExactIdentities, TemporalBinding, TemporalClauseRef,
+    NativeJoinBudget, SelectedExactIdentities, TemporalBinding,
 };
+use fsl_package_base::TemporalClauseRef;
 
 use super::call::{
     evaluate_temporal_evidence, fault, refusal, select_occurrence, EvaluatedEvidence,
@@ -267,13 +268,15 @@ impl<'p> EvidencePackage<'p> {
         let held = emission.temporal_rows();
         let graph = read.source().checked();
         if !held.clauses().iter().all(|found| {
+            let (declaration, occurrence) =
+                fsl_package_base::internal::temporal_clause_ref_fields(found);
             let source_name = graph
                 .temporal_clauses()
-                .get(found.clause)
+                .get(fsl_package_base::internal::temporal_clause_ref_position(found))
                 .map(|node| node.clause().name());
             rows.names.iter().any(|row| {
-                row.declaration == found.declaration
-                    && row.occurrence == found.occurrence
+                row.declaration == *declaration
+                    && row.occurrence == occurrence
                     && source_name == Some(row.name.as_ref())
             })
         }) {
@@ -323,14 +326,18 @@ impl<'p> EvidencePackage<'p> {
             let Some((clause, _)) = named.next() else {
                 continue;
             };
-            if named.next().is_some() || clauses.iter().any(|found| found.clause == clause) {
+            if named.next().is_some()
+                || clauses.iter().any(|found| {
+                    fsl_package_base::internal::temporal_clause_ref_position(found) == clause
+                })
+            {
                 return Err(PackageMismatch::AmbiguousName);
             }
-            clauses.push(TemporalClauseRef {
-                declaration: row.declaration.clone(),
-                occurrence: row.occurrence,
+            clauses.push(fsl_package_base::internal::temporal_clause_ref(
+                row.declaration.clone(),
+                row.occurrence,
                 clause,
-            });
+            ));
         }
         Self::with_rows(
             read.admitted(),
@@ -642,14 +649,18 @@ impl<'p> EvidencePackage<'p> {
             let found = source
                 .clauses
                 .iter()
-                .find(|found| found.declaration == *clause && found.occurrence == ordinal)
+                .find(|found| {
+                    let (declaration, occurrence) =
+                        fsl_package_base::internal::temporal_clause_ref_fields(found);
+                    declaration == clause && occurrence == ordinal
+                })
                 .ok_or_else(unresolved)?;
             let node = source
                 .read
                 .source()
                 .checked()
                 .temporal_clauses()
-                .get(found.clause)
+                .get(fsl_package_base::internal::temporal_clause_ref_position(found))
                 .ok_or_else(unresolved)?;
             let evaluator_clause = node.clause();
             if !same_formula(graph, evaluator_clause.formula()) {

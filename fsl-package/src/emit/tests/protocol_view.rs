@@ -163,7 +163,7 @@ fn fixture_over(text: &str) -> Fixture {
         .insert_domain_package_document(package_identity(&document()[..]), &document()[..])
         .expect("a fresh evidence key");
     let admitted = match filament_contract_model::read_checked_package(
-        emission.package.bytes(),
+        emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
@@ -176,12 +176,12 @@ fn fixture_over(text: &str) -> Fixture {
     else {
         panic!("FSL's I2 reader admits the package");
     };
-    let identity_rows = emission
-        .identity_rows(
-            &fsl_read,
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
-        )
-        .expect("final identity rows");
+    let identity_rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &fsl_read,
+        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+    )
+    .expect("final identity rows");
     Fixture {
         wire: wire(&emission),
         admitted,

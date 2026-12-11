@@ -3540,7 +3540,7 @@ impl<'a> ModelSystem<'a> {
             identity: identity_limits(),
             output_admission: std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
                 work_units: worker_request.meter.work_units,
-                output_bytes: worker_request.emit.output_bytes,
+                output_bytes: fsl_package_base::internal::emit_limit_values(&worker_request.emit).0,
             })),
             worker_request,
             worker_selections,

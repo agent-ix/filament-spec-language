@@ -12,11 +12,11 @@ use filament_semantic_value::fairness::{
 };
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::SourceRegion;
-use fsl_package::wire_id::{StructuralKeyMaterializationError, StructuralKeys, WireIdError};
 use fsl_package::{
     AnalysisView, BareClauseFormRefusal, BarePackage, CompositionMemberValue,
     CompositionModelContextRefusal, CompositionView, CompositionViewRefusal, OwnedNodeRef,
 };
+use fsl_package_base::wire_id::{StructuralKeyMaterializationError, StructuralKeys, WireIdError};
 use fsl_semantics::check::{
     CompositionGraphRefusal, CompositionRule, PackageClauseForm, PackagePropertyRefusal,
 };

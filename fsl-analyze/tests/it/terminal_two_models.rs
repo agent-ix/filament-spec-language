@@ -283,11 +283,9 @@ pub(crate) fn handoff_package(
     let admitted = fsl_package::admit_checked_package(&bytes, packages, V2ReadLimits::fixture())
         .expect("the strict reader admits the bytes");
     let mut budget = V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(&admitted, &mut budget)
-        .expect("the identity rows");
-    let equality = emission
-        .equality_witness(&admitted, &mut budget)
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("the identity rows");
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
         .expect("the equality rows");
     Handoff {
         identity_bytes: identities.to_bytes(&admitted).expect("identities.json"),
@@ -951,11 +949,9 @@ fn bare_terminal_keys(
     )
     .expect("the strict reader admits the package");
     let mut budget = V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(&admitted, &mut budget)
-        .expect("the identity rows");
-    let equality = emission
-        .equality_witness(&admitted, &mut budget)
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("the identity rows");
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
         .expect("the equality rows");
     let mut budget = V2ReadLimits::fixture().native_join_budget();
     let bare = BarePackage::new(&admitted)

@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(feature = "std"), no_std)]
+#![cfg_attr(not(test), deny(unreachable_pub))]
+//! ADR-043 rank 0: shared checked-package values and records exchanged by the
+//! package reader and writer.
+
+extern crate alloc;
+
+#[cfg(feature = "std")]
+mod analysis_emission;
+#[cfg(feature = "std")]
+pub use analysis_emission::{AnalysisEmission, EmissionGraph};
+
+#[cfg(feature = "std")]
+mod base;
+#[cfg(feature = "std")]
+pub use base::{
+    ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, Emission,
+    EmissionIdentity, EmissionIdentityKind, EmitRefusal, NativeJoinLimitError, OmissionCause,
+    OmittedNode, OrderFault, OrderFault as TimedOrderFault, SelectedModelEnumShapeCaseRow,
+    SelectedModelEnumShapeRow, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
+    SelectedSourceRecordRow, SourceMapDefect, SourceObjectMemberFacts, SourceObjectOperationFacts,
+    TemporalBindingRows, TemporalClauseRef, TemporalClockSelection, TemporalRows, UnsupportedWire,
+    V2ReadRefusal,
+};
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub use base::{
+    EqualityFactWitness, EqualityFactWitnessRow, EqualityOperandTypeRole,
+    EqualityProducerEmissionRow, EqualityUnitRole,
+};
+
+#[cfg(feature = "std")]
+mod checked;
+#[cfg(feature = "std")]
+pub use checked::{EmitLimits, EmittedPackage};
+
+#[cfg(feature = "std")]
+mod native_join_failure;
+#[cfg(feature = "std")]
+pub use native_join_failure::{DependencyJoinRefusal, NativeJoinFailure};
+
+#[cfg(feature = "std")]
+mod native_row;
+
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod obligation_identity;
+#[cfg(feature = "std")]
+pub use obligation_identity::{
+    ObligationIdentity, ObligationIdentityCodecError, ObligationIdentityError,
+};
+
+#[cfg(feature = "std")]
+mod read_limits;
+#[cfg(feature = "std")]
+pub use read_limits::{NativeJoinLimits, V2ReadLimits};
+
+#[cfg(feature = "std")]
+mod source_enum_error;
+#[cfg(feature = "std")]
+pub use source_enum_error::{
+    SourceEnumCatalogData, SourceEnumCatalogError, SourceEnumRowKind, SourceEnumUnsupportedScope,
+};
+
+#[cfg(feature = "std")]
+mod term_scan;
+
+#[cfg(all(feature = "std", feature = "test-support"))]
+#[doc(hidden)]
+pub mod number;
+#[cfg(all(feature = "std", feature = "test-support"))]
+pub use number::*;
+
+#[cfg(feature = "std")]
+pub mod wire_id;
+
+/// Construction and field access needed by the writer and reader crates.
+///
+/// These helpers are visible only because Rust crate privacy does not grant a
+/// dependent crate access to private fields or methods. They exist for the
+/// package implementation crates and are not re-exported by the facade.
+#[doc(hidden)]
+#[cfg(feature = "std")]
+pub mod internal;

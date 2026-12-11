@@ -25,21 +25,21 @@ pub(super) fn rows(
     for relation in graph.checked().step_relations() {
         let occurrence = relation
             .occurrence()
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let claim = emitted
             .get(occurrence.node())
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         push_row(graph, occurrence, claim, &mut rows)?;
     }
     for facts in graph.refinement_facts() {
         let occurrence = facts
             .requirement_occurrence()
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         // Refinements use their FR-375 identity, while their requirement
         // occurrence remains the source key for the requirement record.
         let claim = emitted_refinements
             .get(occurrence)
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         push_row(graph, occurrence, claim, &mut rows)?;
     }
     // These declaration IDs contain no operands; their structural order
@@ -68,11 +68,11 @@ fn push_row(
     let record = graph
         .requirements()
         .get_kind(occurrence, Capability::TemporalSatisfaction)
-        .ok_or(EmitRefusal::SourceMapInvariant)?;
+        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
     // The model obligation is precisely the declaration's infinite-trace
     // domain. Check the source record rather than inventing an extent.
     let ClaimExtent::Unbounded(domains) = record.requirements().extent() else {
-        return Err(EmitRefusal::SourceMapInvariant);
+        return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
     };
     if domains.len() != 1
         || !domains.iter().any(|(domain, kind)| {
@@ -81,12 +81,12 @@ fn push_row(
                 && kind == fsl_foundation::bound::DomainKind::InfiniteTrace
         })
     {
-        return Err(EmitRefusal::SourceMapInvariant);
+        return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
     }
     rows.push(RequirementItemRow {
         claim: claim.clone(),
         occurrence: checked_occurrence(occurrence.origin())
-            .ok_or(EmitRefusal::SourceMapInvariant)?,
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?,
         kind: CapabilityKind::TemporalSatisfaction,
         extent: RequirementExtent::Unbounded(vec![(
             DomainKey::Node {

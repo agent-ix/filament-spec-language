@@ -85,7 +85,7 @@ fn protocol_emission(model: &[u8]) -> fsl_package::Emission {
                 compensations.chain(awaits).collect::<Vec<_>>()
             })
             .map(|span| {
-                fsl_package::TemporalClockSelection::new(source.clone(), span, clock.clone())
+                fsl_package::temporal_clock_selection(source.clone(), span, clock.clone())
             })
             .collect::<Vec<_>>();
     let package = fsl_package::CheckedPackage::link(graph);

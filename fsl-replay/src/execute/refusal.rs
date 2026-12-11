@@ -10,7 +10,7 @@ use filament_semantic_value::supplied_stop::{SuppliedStop, UnsupportedHelperStop
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_eval::temporal::TemporalRefusal;
 use fsl_eval::value::input_refusal_code;
-use fsl_package::ObligationIdentity;
+use fsl_package_base::ObligationIdentity;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::{AdmissionFailure, ObservationForm};
 use ix_trace_rs::implements;

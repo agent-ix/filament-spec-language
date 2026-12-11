@@ -1008,7 +1008,7 @@ mod tests {
                 accounting: fsl_replay::spine::default_accounting(1_000_000),
                 normalization: Default::default(),
                 observation: Default::default(),
-                emit: fsl_package::EmitLimits::fixture(),
+                emit: fsl_package_base::EmitLimits::fixture(),
                 exploration: Default::default(),
                 position_limit: 10_000,
             },

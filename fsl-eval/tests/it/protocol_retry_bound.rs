@@ -419,11 +419,9 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
     )
     .expect("the authentic package admits");
     let budget = || V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(read.admitted(), &mut budget())
+    let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut budget())
         .expect("identity witness");
-    let equality = emission
-        .equality_witness(read.admitted(), &mut budget())
+    let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut budget())
         .expect("equality witness");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
@@ -549,11 +547,9 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
     )
     .expect("the authentic package admits");
     let budget = || V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(read.admitted(), &mut budget())
+    let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut budget())
         .expect("identity witness");
-    let equality = emission
-        .equality_witness(read.admitted(), &mut budget())
+    let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut budget())
         .expect("equality witness");
     let bare = BarePackage::new(read.admitted())
         .with_supply(

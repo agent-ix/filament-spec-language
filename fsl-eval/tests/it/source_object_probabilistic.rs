@@ -120,9 +120,7 @@ fn through_doctored_rows<T>(
     .expect("the package emits and its bytes are admitted");
     let admitted = read.admitted();
     let mut rows_budget = V2ReadLimits::fixture().native_join_budget();
-    let rows = read
-        .emission()
-        .identity_rows(admitted, &mut rows_budget)
+    let rows = fsl_package::identity_rows(&read.emission(), admitted, &mut rows_budget)
         .expect("the identity rows join the package");
     let text = String::from_utf8(rows.to_bytes(admitted).expect("the rows write"))
         .expect("the rows are text");

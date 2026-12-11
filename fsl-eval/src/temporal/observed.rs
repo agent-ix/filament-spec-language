@@ -2033,22 +2033,6 @@ pub struct PackagePositionsInput<'a> {
     pub meter: &'a mut Meter,
 }
 
-/// Inputs for evaluating an observed package clause over supplied values.
-pub struct PackageValuationInput<'a> {
-    /// The evaluator for the admitted package.
-    pub evaluator: &'a dyn crate::simulation::model::ModelEvaluator,
-    /// The checked temporal clause.
-    pub clause: &'a filament_checked::model::temporal::CheckedTemporalClause,
-    /// The clause's admitted package key.
-    pub key: &'a filament_exact::NodeKey,
-    /// The values supplied at each sample.
-    pub samples: &'a [Value],
-    /// The observed trace's temporal positions.
-    pub trace: TemporalTrace,
-    /// The caller's original meter.
-    pub meter: &'a mut Meter,
-}
-
 fn package_reading(
     stopped: &mut Option<HoldsStop>,
     position: TemporalPosition,
@@ -2898,32 +2882,6 @@ pub fn package_observed_valuation(
     meter: &mut Meter,
 ) -> Result<ObservedValuation, ValuationStop> {
     package_observed_valuation_with_context(evaluator, clause, key, samples, trace, meter, None)
-}
-
-/// Evaluate the actual consuming claim using the invocation's original ledger.
-///
-#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
-pub fn package_observed_valuation_for_use(
-    input: PackageValuationInput<'_>,
-    context: PackageUseContext<'_>,
-) -> Result<ObservedValuation, ValuationStop> {
-    let PackageValuationInput {
-        evaluator,
-        clause,
-        key,
-        samples,
-        trace,
-        meter,
-    } = input;
-    package_observed_valuation_with_context(
-        evaluator,
-        clause,
-        key,
-        samples,
-        trace,
-        meter,
-        Some(context),
-    )
 }
 
 fn package_observed_valuation_with_context(

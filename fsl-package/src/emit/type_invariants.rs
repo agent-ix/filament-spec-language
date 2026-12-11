@@ -39,7 +39,7 @@ pub(super) fn rows(
         };
         let clause = graph
             .type_invariant_clause_id(invariant)
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let id = |key: &NodeKey| ids.get(key).cloned();
         let (Some(owner), Some(body), Some(self_parameter)) = (
             id(lowered.owner()),

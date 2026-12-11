@@ -108,9 +108,12 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
             V2ReadLimits::fixture(),
         )
         .expect("admit producer bytes");
-        let identities = emission
-            .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-            .expect("identity rows include the model-union join");
+        let identities = fsl_package::identity_rows(
+            &emission,
+            &admitted,
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("identity rows include the model-union join");
         let clock_union = emission
             .selected_model_union_rows()
             .iter()
@@ -125,9 +128,12 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
                 })
             })
             .expect("the emitted identity table retains the union's Clock case");
-        let equality = emission
-            .equality_witness(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-            .expect("equality witness");
+        let equality = fsl_package::equality_witness(
+            &emission,
+            &admitted,
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("equality witness");
         let handoff = Handoff {
             admitted,
             identities,
@@ -287,12 +293,18 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
         V2ReadLimits::fixture(),
     )
     .expect("admit bytes");
-    let identities = emission
-        .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-        .expect("identities");
-    let equality = emission
-        .equality_witness(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-        .expect("equality");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("identities");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality");
     let handoff = Handoff {
         admitted,
         identities,
@@ -438,12 +450,18 @@ fn package_direct_dense_reader_refuses_derived_units_and_reads_timed_guards() {
             V2ReadLimits::fixture(),
         )
         .expect("admit bytes");
-        let identities = emission
-            .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-            .expect("identities");
-        let equality = emission
-            .equality_witness(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-            .expect("equality");
+        let identities = fsl_package::identity_rows(
+            &emission,
+            &admitted,
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("identities");
+        let equality = fsl_package::equality_witness(
+            &emission,
+            &admitted,
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("equality");
         let handoff = Handoff {
             admitted,
             identities,
@@ -570,12 +588,18 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         V2ReadLimits::fixture(),
     )
     .expect("admit bytes");
-    let identities = emission
-        .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-        .expect("identities");
-    let equality = emission
-        .equality_witness(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-        .expect("equality");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("identities");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality");
     let handoff = Handoff {
         admitted,
         identities,
@@ -916,12 +940,18 @@ fn handoff(package: &CheckedPackage, documents: &ModelDocuments) -> Handoff {
         V2ReadLimits::fixture(),
     )
     .expect("the strict reader admits the written bytes");
-    let identities = emission
-        .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-        .expect("the identity rows");
-    let equality = emission
-        .equality_witness(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-        .expect("the equality rows");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("the identity rows");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("the equality rows");
     Handoff {
         admitted,
         identities,

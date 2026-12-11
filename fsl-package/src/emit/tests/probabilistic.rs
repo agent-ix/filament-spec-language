@@ -743,8 +743,7 @@ fn try_read_back(
         .expect("a fresh evidence key");
     let (admitted, _) = admitted_of(read_with(&emission, &evidence));
     let mut rows_budget = V2ReadLimits::fixture().native_join_budget();
-    let rows = emission
-        .identity_rows(&admitted, &mut rows_budget)
+    let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut rows_budget)
         .expect("the identity rows join the package");
     let mut join_budget = V2ReadLimits::fixture().native_join_budget();
     let bare = crate::BarePackage::new(&admitted)

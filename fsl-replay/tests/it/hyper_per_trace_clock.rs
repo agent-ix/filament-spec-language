@@ -23,7 +23,7 @@ fn a_two_model_event_position_hyper_clause_emits_rows_per_trace() {
         .quantifiers()
         .iter()
         .map(|quantifier| {
-            let mut selection = TemporalClockSelection::new(
+            let mut selection = fsl_package::temporal_clock_selection(
                 source.clone(),
                 graph.hyper_clause_facts()[0].span(),
                 ClockConfiguration::EventPosition {

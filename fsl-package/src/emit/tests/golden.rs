@@ -452,7 +452,7 @@ fn conformance_emitted_application_nodes_match_fspec_positive_fixtures() {
     for case in &cases {
         let emission = emit(&case.package);
         assert_eq!(
-            emission.omitted,
+            emission.omitted(),
             [],
             "{}: nothing is omitted",
             case.identity
@@ -574,7 +574,7 @@ fn float_sum() -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
 fn a_float_sum_is_emitted_and_read_back_by_the_ir_reader() {
     let package = float_sum().expect("the fixture functions check");
     let emission = emit(&package);
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let sum = nodes(&wire)
         .iter()

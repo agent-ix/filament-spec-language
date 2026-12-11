@@ -561,18 +561,18 @@ fn with_source_and_genuine_package_native(
     )
     .expect("authentic admitted-package bytes; no source runtime fallback");
     let package_budget = budget(WORK, STORAGE);
-    let identities = emission
-        .identity_rows(
-            admitted.admitted(),
-            &mut package_budget.0.lock().expect("original package ledger"),
-        )
-        .expect("authentic identity rows");
-    let equality = emission
-        .equality_witness(
-            admitted.admitted(),
-            &mut package_budget.0.lock().expect("original package ledger"),
-        )
-        .expect("authentic equality witness");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        admitted.admitted(),
+        &mut package_budget.0.lock().expect("original package ledger"),
+    )
+    .expect("authentic identity rows");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        admitted.admitted(),
+        &mut package_budget.0.lock().expect("original package ledger"),
+    )
+    .expect("authentic equality witness");
     let bare = BarePackage::new(admitted.admitted())
         .with_supply(
             BareSupply {

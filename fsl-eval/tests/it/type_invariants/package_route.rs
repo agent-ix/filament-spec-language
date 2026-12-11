@@ -59,13 +59,12 @@ fn with_bare<R>(documents: &Documents, check: impl FnOnce(&BarePackage<'_>) -> R
         EmitLimits::fixture(),
     )
     .expect("the package emits and reads back");
-    let rows = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("identity rows");
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("identity rows");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {

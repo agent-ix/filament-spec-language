@@ -513,7 +513,7 @@ pub struct UndefinedPackage<'a> {
     /// The hybrid claim's position.
     pub claim: usize,
     /// The emitted package's node ids.
-    pub wire: &'a fsl_package::wire_id::WireGraph,
+    pub wire: &'a fsl_package_base::wire_id::WireGraph,
 }
 
 /// FSpec FR-193's largest wire count, 2^53 - 1.

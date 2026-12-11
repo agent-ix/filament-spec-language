@@ -65,7 +65,7 @@ fn admit(emission: &Emission, document: &[u8]) -> Emitted {
         .insert_domain_package_document(package_identity(document), document)
         .expect("the selected document is retained as evidence");
     let admitted = match filament_contract_model::read_checked_package(
-        emission.package.bytes(),
+        emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
@@ -82,7 +82,7 @@ fn admit(emission: &Emission, document: &[u8]) -> Emitted {
 fn emit(document: &Value, clauses: &str) -> Emitted {
     let (checked, bytes) = compile(document, clauses);
     let emission = emit_checked(&checked).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     admit(&emission, &bytes)
 }
 
@@ -538,7 +538,7 @@ fn an_unavailable_effect_omits_the_whole_member() {
     )
     .expect("the remaining nodes emit");
     assert!(
-        !emission.omitted.is_empty(),
+        !emission.omitted().is_empty(),
         "the relationship and the nodes naming it are omitted"
     );
     let emitted = admit(&emission, &bytes);
@@ -593,7 +593,7 @@ fn each_node_an_effect_names_omits_the_whole_member_when_the_package_lacks_it() 
         let (checked, _) = compile(&document, &clauses);
 
         let carried = emit_checked(&checked).expect("the package emits");
-        assert_eq!(carried.omitted, [], "{arm}");
+        assert_eq!(carried.omitted(), [], "{arm}");
         let with = admit(&carried, &bytes);
         assert!(
             with.rows().is_some(),
@@ -609,7 +609,7 @@ fn each_node_an_effect_names_omits_the_whole_member_when_the_package_lacks_it() 
         )
         .expect("the remaining nodes emit");
         assert!(
-            !emission.omitted.is_empty(),
+            !emission.omitted().is_empty(),
             "{arm}: the process is omitted"
         );
         let without = admit(&emission, &bytes);
@@ -702,7 +702,7 @@ fn wire_without_member(package: &CheckedPackageV2) -> Value {
         type_invariant_forms.as_deref(),
         package.capability_report(),
         package.diagnostics(),
-        ceiling().canonical(),
+        fsl_package_base::internal::canonical_limits(ceiling()),
     )
     .expect("the typed writer encodes an admitted package");
     let mut wire = serde_json::from_slice(&bytes).expect("the wire is JSON");
@@ -797,7 +797,7 @@ fn omitted_root_metadata_uses_one_exact_original_allowance_and_cancellation() {
     };
     let mut spend = Spend::default();
     let (expected, _) = run(EmitLimits::fixture(), &Cancel::new(), &mut spend).unwrap();
-    assert!(!expected.omitted.is_empty());
+    assert!(!expected.omitted().is_empty());
     let exact = EmitLimits::fixture().with_use_location_limits(spend.work, spend.storage);
     let (actual, _) = run(exact, &Cancel::new(), &mut Spend::default()).unwrap();
     assert_eq!(actual.package().bytes(), expected.package().bytes());

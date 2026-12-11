@@ -127,7 +127,7 @@ fn compile_checked(declarations: &str) -> (Emission, Value, Checked) {
                 == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         })
         .map(|temporal| {
-            crate::emit::TemporalClockSelection::new(
+            crate::emit::temporal_clock_selection(
                 graph.source().clone(),
                 crate::emit::tests::temporal_span(&graph, temporal),
                 filament_contract_model::ClockConfiguration::EventPosition {
@@ -147,7 +147,7 @@ fn compile_checked(declarations: &str) -> (Emission, Value, Checked) {
         crate::EmitLimits::fixture(),
     )
     .expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     (emission, wire, checked)
 }
@@ -156,7 +156,7 @@ fn compile_checked(declarations: &str) -> (Emission, Value, Checked) {
 fn admitted(emission: &Emission) {
     let read = || {
         read_v2(
-            emission.package.bytes(),
+            emission.package().bytes(),
             library(),
             V2ReadLimits::fixture(),
             &read_evidence(emission),
@@ -858,7 +858,7 @@ fn read_back_hybrids(emission: &Emission, wire: &Value) -> HybridRead {
         evidence.support_feature(feature.as_str().unwrap());
     }
     let read = read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -1331,7 +1331,7 @@ fn hybrid_consuming_uses_keep_repeated_formula_guard_and_capture_records() {
 fn admitted_package(
     emission: &Emission,
 ) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
-    admitted_bytes(emission, emission.package.bytes())
+    admitted_bytes(emission, emission.package().bytes())
 }
 
 /// The I2-admitted package `bytes`, read against `emission`'s lock.
@@ -1346,7 +1346,7 @@ fn admitted_bytes(
     }
     read_checked_package_v2(
         bytes,
-        LibraryName::new(emission.package.name()).expect("the package name"),
+        LibraryName::new(emission.package().name()).expect("the package name"),
         V2ReadLimits::fixture(),
         &evidence,
     )
@@ -1435,7 +1435,7 @@ fn a_forged_range_node_is_the_hybrid_shape_fault() {
     let rational = node_of_form(&honest, "rational_range");
     assert!(hybrid_value_type_of(&honest, &rational).is_ok());
 
-    let bytes = String::from_utf8(emission.package.bytes().to_vec())
+    let bytes = String::from_utf8(emission.package().bytes().to_vec())
         .unwrap()
         .replace("numerator_min", "numerator_least");
     let package = admitted_bytes(&emission, bytes.as_bytes());

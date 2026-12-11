@@ -8,6 +8,8 @@
 pub(super) use crate::engine_kernel::on_each_instancing::poll;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, ObjectReference, Rational};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PredicateReading, Unsteppable};
@@ -16,8 +18,6 @@ use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityGraphError, ProbabilityDocumentError,
     ProbabilityDocumentLimit, ProbabilityKeyAdmission,
 };
-use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::task::Workload;
 use ix_trace_rs::implements;
 
 /// One positive-probability successor.

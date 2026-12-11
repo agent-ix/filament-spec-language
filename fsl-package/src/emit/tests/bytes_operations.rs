@@ -15,7 +15,7 @@ fn bytes_operations_emit_and_pass_strict_checked_package_v2_admission() {
          function cat using v(a: Bytes, b: Bytes): Bytes pure { concat(a, b) }",
     );
     let package: Value =
-        serde_json::from_slice(emission.package.bytes()).expect("the package is JSON");
+        serde_json::from_slice(emission.package().bytes()).expect("the package is JSON");
     let graph = WireGraph::of_package_value(&package).expect("the emitted operand graph");
     let bodies: Vec<Value> = package["semantic_graph"]["nodes"]
         .as_array()
@@ -40,7 +40,7 @@ fn bytes_operations_emit_and_pass_strict_checked_package_v2_admission() {
     }
 
     read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &read_evidence(&emission),
@@ -62,7 +62,7 @@ fn bytes_and_json_object_literals_emit_canonical_payloads_and_read_back() {
          function n using v(): JsonObject pure { JsonObject(\"null\") }",
     );
     let package: Value =
-        serde_json::from_slice(emission.package.bytes()).expect("the package is JSON");
+        serde_json::from_slice(emission.package().bytes()).expect("the package is JSON");
     let graph = WireGraph::of_package_value(&package).expect("the emitted operand graph");
     let bodies: Vec<Value> = package["semantic_graph"]["nodes"]
         .as_array()
@@ -90,7 +90,7 @@ fn bytes_and_json_object_literals_emit_canonical_payloads_and_read_back() {
     assert_eq!(literal("json_object", "null"), 1, "{bodies:?}");
 
     read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &read_evidence(&emission),

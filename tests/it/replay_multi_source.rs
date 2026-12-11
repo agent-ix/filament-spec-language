@@ -875,7 +875,7 @@ fn temporal_selection_on_a_library_source_reaches_its_emission() {
     )
     .expect("the library unit parses")
     .into_value();
-    let selection = fsl_package::TemporalClockSelection::new(
+    let selection = fsl_package::temporal_clock_selection(
         library.source().reference().clone(),
         fsl_foundation::source::Span { start: 0, end: 1 },
         fsl_package::ClockConfiguration::EventPosition {

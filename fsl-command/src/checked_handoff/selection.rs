@@ -408,7 +408,7 @@ impl CheckedHandoffSelection {
         // The native command keeps its already produced emission. Validate the
         // named reconstruction selectors without emitting that package again.
         crate::package_inputs::clock_selections(&compiled.checked, &request.temporal_selections)?;
-        let wire = fsl_package::wire_id::WireGraph::read_package_bytes(bytes)
+        let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes(bytes)
             .map_err(Error::unreadable_graph)?;
         let id = |key: &filament_exact::NodeKey, what: &str| {
             wire.wire_id(key).map_err(|_| Error::Unnameable {

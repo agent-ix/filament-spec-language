@@ -320,11 +320,9 @@ fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() 
                 fsl_package::admit_checked_package(emission.package().bytes(), &packages, limits)
                     .expect("the strict reader admits the Linked bytes");
             let mut budget = limits.native_join_budget();
-            let identities = emission
-                .identity_rows(&admitted, &mut budget)
+            let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
                 .expect("identity rows");
-            let equality = emission
-                .equality_witness(&admitted, &mut budget)
+            let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
                 .expect("equality rows");
             let bare = BarePackage::new(&admitted)
                 .with_supply(

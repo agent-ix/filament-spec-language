@@ -28,7 +28,7 @@ use crate::scalar::{
 };
 use crate::target::ReplayEntry;
 use fsl_foundation::QualifiedName;
-use fsl_package::ObligationIdentity;
+use fsl_package_base::ObligationIdentity;
 
 /// FR-357's `stale_dependency`/`content-mismatch`: a claim identity that is
 /// not the recompiled package's.

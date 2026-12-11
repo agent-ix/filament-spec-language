@@ -32,8 +32,8 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::RequestIndex;
-use fsl_package::wire_id::WireGraph;
 use fsl_package::{BarePackage, CheckedPackage, CompositionMemberValue, CompositionView};
+use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::planner::{
     composition_premises, DerivedSlot, ItemKey, PackageComposition, PackageCompositionRefusal,
     SlotKey, SlotRole,
@@ -1040,7 +1040,7 @@ fn restate<F: CompositionFront>(
     index: RequestIndex,
     caller: &Value,
 ) -> Result<Value, Box<ResolvedItem>> {
-    use fsl_package::wire_id::{
+    use fsl_package_base::wire_id::{
         check_component_key_package, component_key_structural, key_holds_index_segment,
         ComponentKeyRefusal,
     };

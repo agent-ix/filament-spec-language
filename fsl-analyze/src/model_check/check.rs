@@ -130,7 +130,7 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
-use fsl_package::TemporalClockSelection;
+use fsl_package_base::TemporalClockSelection;
 use fsl_replay::{
     AppliedReduction, ClauseRootRefusal, ClosureCertificate, Combined, CounterexampleKind,
     IncompleteCause, Instance, InstanceBound, InstanceFold, InstanceRecordStep as FoldStep,

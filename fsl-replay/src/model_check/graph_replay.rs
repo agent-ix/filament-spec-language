@@ -67,7 +67,7 @@ pub fn replay_model_graph_with_temporal_selections(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
     subject: &ModelTraceSubject,
-    temporal_clock_selections: &[fsl_package::TemporalClockSelection],
+    temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
 ) -> Result<crate::result::ReplayResult, ReplayRefusal> {
     replay_model_graph_with_cancel_and_temporal_selections(
@@ -89,7 +89,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
     subject: &ModelTraceSubject,
-    temporal_clock_selections: &[fsl_package::TemporalClockSelection],
+    temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<crate::result::ReplayResult, ReplayRefusal> {
@@ -389,7 +389,7 @@ pub fn replay_model_graph_from_package(
                     },
                     &mut budget,
                 )
-                .map_err(fsl_package::DependencyJoinRefusal::from)
+                .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })
         .map_err(|refusal| handoff_join_refusal(refusal, &budget))?;
     let input =

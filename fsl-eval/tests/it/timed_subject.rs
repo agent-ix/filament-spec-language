@@ -1452,18 +1452,18 @@ fn clock_reference_enumeration_on_the_source_route() {
             &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
         )
         .expect("emits");
-        let rows = emission
-            .identity_rows(
-                read.admitted(),
-                &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
-            )
-            .expect("actual identity rows");
-        let equality = emission
-            .equality_witness(
-                read.admitted(),
-                &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
-            )
-            .expect("actual equality witness");
+        let rows = fsl_package::identity_rows(
+            &emission,
+            read.admitted(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("actual identity rows");
+        let equality = fsl_package::equality_witness(
+            &emission,
+            read.admitted(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("actual equality witness");
         let bare = fsl_package::BarePackage::new(read.admitted())
             .with_supply(
                 fsl_package::BareSupply {
@@ -1562,18 +1562,18 @@ fn with_bare_system<R>(
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
     )
     .expect("emits");
-    let rows = emission
-        .identity_rows(
-            read.admitted(),
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("actual identity rows");
-    let equality = emission
-        .equality_witness(
-            read.admitted(),
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("actual equality witness");
+    let rows = fsl_package::identity_rows(
+        &emission,
+        read.admitted(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("actual identity rows");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        read.admitted(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("actual equality witness");
     let mut bare = fsl_package::BarePackage::new(read.admitted())
         .with_supply(
             fsl_package::BareSupply {

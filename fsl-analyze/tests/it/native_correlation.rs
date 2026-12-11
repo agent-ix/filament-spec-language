@@ -203,12 +203,18 @@ impl Fixture {
             CheckedPackageDispatchResult::AdmittedV2(package) => package,
             other => panic!("strict package read: {other:?}"),
         };
-        let identities = emission
-            .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-            .expect("identities");
-        let equality = emission
-            .equality_witness(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-            .expect("equality");
+        let identities = fsl_package::identity_rows(
+            &emission,
+            &admitted,
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("identities");
+        let equality = fsl_package::equality_witness(
+            &emission,
+            &admitted,
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("equality");
         let bare = BarePackage::new(&admitted)
             .with_supply(
                 BareSupply {
@@ -1145,16 +1151,22 @@ fn replay_both(
     )
     .expect("emission");
     let admitted = crate::protocol_projection::admitted(&fixture.checked, PACKAGE, &fixture.model);
-    let identities = emission
-        .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-        .expect("identity rows")
-        .to_bytes(&admitted)
-        .expect("identity bytes");
-    let equality = emission
-        .equality_witness(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
-        .expect("equality rows")
-        .to_bytes(&admitted)
-        .expect("equality bytes");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("identity rows")
+    .to_bytes(&admitted)
+    .expect("identity bytes");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality rows")
+    .to_bytes(&admitted)
+    .expect("equality bytes");
     let mut native = wire;
     native.byte_provision.clear();
     let packages = crate::model_intake_support::packages_for_wire(&native);

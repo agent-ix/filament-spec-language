@@ -425,11 +425,9 @@ fn both_routes(functions: &str, entry: &str, arguments: &[Value]) -> (String, St
     .expect("strict checked-package/v2 admission accepts the native literals");
     let admitted = read.admitted();
     let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(admitted, &mut budget())
-        .expect("identity rows");
-    let equality = emission
-        .equality_witness(admitted, &mut budget())
+    let identities =
+        fsl_package::identity_rows(&emission, admitted, &mut budget()).expect("identity rows");
+    let equality = fsl_package::equality_witness(&emission, admitted, &mut budget())
         .expect("equality witness");
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(

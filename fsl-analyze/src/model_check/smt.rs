@@ -30,7 +30,7 @@ pub struct BoundSmtProofRequest<'a> {
     backend: BackendId,
     claim: OccurrenceKey,
     subject: SubjectIdentity,
-    temporal_clock_selections: Vec<fsl_package::TemporalClockSelection>,
+    temporal_clock_selections: Vec<fsl_package_base::TemporalClockSelection>,
     smt_encoding: fsl_replay::SmtEncodingLimits,
     certificate_request: CertificateRequest<'a>,
 }
@@ -138,7 +138,7 @@ pub struct TemporalSmtOutcomeEvidence {
     claim: OccurrenceKey,
     subject: SubjectIdentity,
     item_kind: ItemKind,
-    temporal_clock_selections: Vec<fsl_package::TemporalClockSelection>,
+    temporal_clock_selections: Vec<fsl_package_base::TemporalClockSelection>,
     smt_encoding: fsl_replay::SmtEncodingLimits,
     value: TemporalSmtEvidenceValue,
     cross_check_runs: Vec<CrossCheckRun>,
@@ -165,7 +165,7 @@ impl TemporalSmtOutcomeEvidence {
         self.item_kind
     }
 
-    pub(crate) fn temporal_clock_selections(&self) -> &[fsl_package::TemporalClockSelection] {
+    pub(crate) fn temporal_clock_selections(&self) -> &[fsl_package_base::TemporalClockSelection] {
         &self.temporal_clock_selections
     }
 

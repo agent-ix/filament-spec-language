@@ -175,7 +175,7 @@ fn selecting_a_clock_keeps_the_temporal_declaration_emittable() {
         .find('\n')
         .map_or(text.len(), |offset| start + offset);
     let source = SourceIdentity::new("agent-ix", "test:diagnostic-golden-compile");
-    let selection = fsl_package::TemporalClockSelection::new(
+    let selection = fsl_package::temporal_clock_selection(
         fsl_foundation::source::provenance::RawSourceRef::new(
             source.authority.clone(),
             source.identity.clone(),

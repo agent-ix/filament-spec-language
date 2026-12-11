@@ -16,7 +16,7 @@ const BASELINE: &str = include_str!("public-surface.baseline");
 // The origin inventory was re-frozen once, under QSL-4462. It is not re-frozen
 // again: from that inventory the baseline only shrinks.
 const ORIGIN_FINGERPRINT: u64 = 0x91aa513ae3d4eec5;
-const ACTIVE_FINGERPRINT: u64 = 0x63a5fc3694ad8eec;
+const ACTIVE_FINGERPRINT: u64 = 0x5d02cc76d4d3b6af;
 
 /// Generated baseline contents and the fingerprints the caller must pin.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -86,11 +86,21 @@ fn check_with_baseline_indexed(
     for key in baseline.active.difference(&baseline.origin) {
         match baseline.replacements.get(key) {
             Some(origin) if baseline.origin.contains(origin) => {
-                if key.package != origin.package {
+                let same_crate = key.package == origin.package;
+                let planned_extraction = extracted_source_package(workspace_root, &key.package)
+                    .is_some_and(|source| source == origin.package);
+                if !same_crate && !planned_extraction {
                     passed = false;
                     let _ = writeln!(
                         report,
-                        "{key}: replacement origin row {origin} belongs to a different crate"
+                        "{key}: replacement origin row {origin} is not an allowed same-crate or planned extraction replacement"
+                    );
+                }
+                if !same_crate && !same_replacement_item(key, origin) {
+                    passed = false;
+                    let _ = writeln!(
+                        report,
+                        "{key}: cross-crate replacement origin row {origin} must preserve kind and item path"
                     );
                 }
                 if !replacements.insert(origin.clone()) {
@@ -114,12 +124,38 @@ fn check_with_baseline_indexed(
             }
         }
     }
-    for package in baseline
+    let active_packages = baseline
         .active
         .iter()
-        .map(|key| &key.package)
-        .collect::<BTreeSet<_>>()
-    {
+        .map(|key| key.package.clone())
+        .collect::<BTreeSet<_>>();
+    let mut checked_extractions = BTreeSet::new();
+    for package in &active_packages {
+        if let Some(source) = extracted_source_package(workspace_root, package) {
+            if !checked_extractions.insert(source.clone()) {
+                continue;
+            }
+            let active_count = baseline
+                .active
+                .iter()
+                .filter(|key| key.package == source.as_str() || key.package == package.as_str())
+                .count();
+            let origin_count = baseline
+                .origin
+                .iter()
+                .filter(|key| key.package == source.as_str() || key.package == package.as_str())
+                .count();
+            if active_count > origin_count {
+                passed = false;
+                let _ = writeln!(report, "{source} + {package}: active public-surface count {active_count} exceeds frozen origin count {origin_count}");
+            }
+            continue;
+        }
+        if active_packages.iter().any(|candidate| {
+            extracted_source_package(workspace_root, candidate).as_deref() == Some(package.as_str())
+        }) {
+            continue;
+        }
         let active_count = baseline
             .active
             .iter()
@@ -185,6 +221,39 @@ fn check_with_baseline_indexed(
         }
     }
     Ok((report, passed))
+}
+
+/// Return the source package for a crate listed in the package-split plan.
+/// The plan's source path is a crate directory; the package name is its last
+/// component. This scopes cross-crate replacement rows to declared cuts.
+fn extracted_source_package(workspace_root: &Path, package: &str) -> Option<String> {
+    let plan = fs::read_to_string(workspace_root.join("spec/architecture/package-split.toml"))
+        .ok()?
+        .parse::<toml::Value>()
+        .ok()?;
+    let source = plan.get("source")?.as_str()?;
+    let declared = plan
+        .get("crates")?
+        .as_array()?
+        .iter()
+        .any(|entry| entry.get("name").and_then(toml::Value::as_str) == Some(package));
+    if !declared {
+        return None;
+    }
+    source.strip_suffix("/src").map(str::to_owned)
+}
+
+fn same_replacement_item(key: &ApiKey, origin: &ApiKey) -> bool {
+    if key.kind != origin.kind {
+        return false;
+    }
+    key.path == origin.path
+        // This method moved from the checked_v2 module into read_limits with
+        // NativeJoinLimits. Keep the one known path move explicit so a matching
+        // owner/member suffix in an unrelated module or type cannot be accepted.
+        || (key.kind == "method"
+            && key.path == "read_limits::NativeJoinLimits::budget"
+            && origin.path == "checked_v2::NativeJoinLimits::budget")
 }
 
 /// Create the initial baseline for the current unused public items.
@@ -2204,7 +2273,10 @@ fn fingerprint(text: &str, section: &str) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_fingerprints, check_with_baseline, fingerprint, scan_public_surface};
+    use super::{
+        check_fingerprints, check_with_baseline, fingerprint, same_replacement_item,
+        scan_public_surface, ApiKey,
+    };
     use ix_trace_rs::trace;
     use std::fs;
     use std::io::Write;
@@ -2247,6 +2319,84 @@ mod tests {
             report.contains("a\treexport\told::Item: new unused public item"),
             "{report}"
         );
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn a_planned_extraction_can_replace_only_the_same_item_without_growth() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let write = |relative: &str, contents: &str| {
+            let path = root.path().join(relative);
+            fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+            fs::write(path, contents).expect("fixture file");
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"fsl-package\", \"fsl-package-base\"]\nresolver = \"2\"\n",
+        );
+        write(
+            "fsl-package/Cargo.toml",
+            "[package]\nname = \"fsl-package\"\n",
+        );
+        write("fsl-package/src/lib.rs", "");
+        write(
+            "fsl-package-base/Cargo.toml",
+            "[package]\nname = \"fsl-package-base\"\n",
+        );
+        write("fsl-package-base/src/lib.rs", "pub struct Moved;\n");
+        write(
+            "spec/architecture/package-split.toml",
+            "version = 1\nsource = \"fsl-package/src\"\n[[crates]]\nname = \"fsl-package-base\"\nrank = 0\npaths = [\"base\"]\n",
+        );
+
+        let check = |rows: &str| {
+            check_with_baseline(
+                root.path(),
+                rows,
+                fingerprint(rows, "origin"),
+                fingerprint(rows, "baseline"),
+            )
+            .expect("check runs")
+        };
+        let moved = "origin\tfsl-package\tstruct\tMoved\nbaseline\tfsl-package-base\tstruct\tMoved\treplaces\tfsl-package\tstruct\tMoved\n";
+        let (report, passed) = check(moved);
+        assert!(passed, "{report}");
+
+        let wrong_item = "origin\tfsl-package\tstruct\tMoved\nbaseline\tfsl-package-base\tstruct\tOther\treplaces\tfsl-package\tstruct\tMoved\n";
+        let (report, passed) = check(wrong_item);
+        assert!(!passed, "{report}");
+        assert!(
+            report.contains("must preserve kind and item path"),
+            "{report}"
+        );
+
+        fs::remove_file(root.path().join("spec/architecture/package-split.toml"))
+            .expect("remove extraction plan");
+        let (report, passed) = check(moved);
+        assert!(!passed, "{report}");
+        assert!(
+            report.contains("not an allowed same-crate or planned extraction replacement"),
+            "{report}"
+        );
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn cross_crate_method_replacement_requires_the_exact_module_move() {
+        let api = |package: &str, path: &str| ApiKey {
+            package: package.to_owned(),
+            kind: "method".to_owned(),
+            path: path.to_owned(),
+        };
+        let target = api("fsl-package-base", "read_limits::NativeJoinLimits::budget");
+        let origin = api("fsl-package", "checked_v2::NativeJoinLimits::budget");
+        assert!(same_replacement_item(&target, &origin));
+
+        let wrong_module = api("fsl-package", "other::NativeJoinLimits::budget");
+        assert!(!same_replacement_item(&target, &wrong_module));
+
+        let wrong_type = api("fsl-package", "checked_v2::DifferentLimits::budget");
+        assert!(!same_replacement_item(&target, &wrong_type));
     }
 
     fn fixture() -> tempfile::TempDir {

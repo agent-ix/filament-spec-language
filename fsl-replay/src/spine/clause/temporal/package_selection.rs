@@ -107,7 +107,7 @@ pub struct PackageSnapshotRequest<'a, 'p> {
     pub ledger: Option<&'a super::ProgressLedger>,
     /// The ceiling on the bytes of each package emission the run makes
     /// (`emit.output_bytes`).
-    pub emit: fsl_package::EmitLimits,
+    pub emit: fsl_package_base::EmitLimits,
 }
 
 fn report(disposition: ClauseDisposition, usage: ClauseRunUsage) -> ClauseRunReport {

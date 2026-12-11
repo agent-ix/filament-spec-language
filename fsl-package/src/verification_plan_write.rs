@@ -11,7 +11,8 @@ use crate::verification_plan::{
     VerificationPlanEdge, VerificationPlanIdentity, VerificationPlanMethod, VerificationPlanNode,
     VerificationPlanSource, VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
 };
-use crate::{CheckedPackage, EmitRefusal};
+use crate::CheckedPackage;
+use fsl_package_base::EmitRefusal;
 
 /// Write the native plan wire shape without traversing recursive identities
 /// through their generic Serde implementations.
@@ -141,7 +142,7 @@ pub fn emit_verification_plans(
 /// node of that key.
 #[implements("FR-254-AC-17")]
 pub fn clock_claim_unnamed() -> EmitRefusal {
-    EmitRefusal::RequirementNotEmitted {
+    fsl_package_base::EmitRefusal::RequirementNotEmitted {
         kind: "probabilistic-satisfaction",
         shape: "clock-reading claim named outside its package",
     }

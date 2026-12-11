@@ -507,8 +507,7 @@ fn model_tuple_and_union_rows_round_trip_and_project_their_exact_identities() {
     .expect("the emitted package admits");
     let admitted = read_package.into_value().admitted;
     let budget = || NativeJoinBudget::new(10_000_000, 10_000_000);
-    let rows = emission
-        .identity_rows(&admitted, &mut budget())
+    let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget())
         .expect("the writer includes complete selected-model witnesses");
     let bytes = rows.to_bytes(&admitted).expect("identities/7 writes");
     let value: Value = serde_json::from_slice(&bytes).expect("the identity file is JSON");

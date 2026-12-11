@@ -45,7 +45,7 @@ pub(super) fn checked_graph(declarations: &str) -> fsl_semantics::check::SourceC
 pub(super) fn emitted(declarations: &str) -> Emission {
     let graph = checked_graph(declarations);
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     emission
 }
 
@@ -330,7 +330,7 @@ fn structurally_reused_equality_keys_retain_each_occurrence() {
         "a stage witness from the other structurally shared occurrence cannot satisfy this join"
     );
 
-    let serialized = emission.package.bytes();
+    let serialized = emission.package().bytes();
     let round_trip: Value =
         serde_json::from_slice(serialized).expect("the canonical package bytes read back as JSON");
     assert_eq!(

@@ -654,6 +654,7 @@ use PlannerDeclaration
 use PlannerResult
 use PluginInconclusiveRefused
 use PluginReplayContext
+use PluginReplayInvocation
 use PluginReplayRefusal
 use PluginResultRefusal
 use PopulationDocument
@@ -939,6 +940,7 @@ use StateGraphOutcome
 use StateGraphPart
 use StateGraphPropertyForm
 use StateGraphRecord
+use StateGraphSettlementContext
 use StateIndex
 use StatedInstanceBound
 use StatedMemoryBound

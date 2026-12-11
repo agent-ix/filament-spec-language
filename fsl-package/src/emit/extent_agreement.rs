@@ -162,7 +162,7 @@ fn emit_and_read(types: TypeEnvironment) -> (Value, Box<CheckedPackageV2>, Vec<O
     )
     .expect("the package emits");
     let (wire, admitted) = read_emission(&emission);
-    (wire, admitted, emission.omitted)
+    (wire, admitted, emission.omitted().to_vec())
 }
 
 /// The checked, linked package declaring `types`.
@@ -192,7 +192,7 @@ fn read_emission(emission: &Emission) -> (Value, Box<CheckedPackageV2>) {
         evidence.support_feature(feature.as_str().unwrap());
     }
     let result = read_checked_package(
-        emission.package.bytes(),
+        emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     );

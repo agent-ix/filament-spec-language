@@ -807,7 +807,9 @@ impl<'a> ReplaySubject<'a, '_> {
                     .ok_or(ReplayFault::Broken)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        required.sort_by_cached_key(|node| fsl_package::wire_id::structural_id(node.identity()));
+        required.sort_by_cached_key(|node| {
+            fsl_package_base::wire_id::structural_id(&node.identity())
+        });
         Ok(required)
     }
 

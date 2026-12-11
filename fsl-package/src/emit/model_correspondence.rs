@@ -57,7 +57,7 @@ pub(super) fn append<'a>(
             .model_roots()
             .any(|(selection, _)| selection == view.model_selection())
     }) {
-        return Err(EmitRefusal::SourceMapInvariant);
+        return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
     }
     let mut selected = Vec::new();
     for ((selection, _), location) in graph.model_roots().zip(graph.model_root_locations().iter()) {
@@ -67,7 +67,7 @@ pub(super) fn append<'a>(
         else {
             continue;
         };
-        let region = regions(location).ok_or(EmitRefusal::SourceMapInvariant)?;
+        let region = regions(location).ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         selected.push((selection.identity.as_str(), *view, source_region(&region)));
     }
     let Some((_, _, first_region)) = selected.first() else {
@@ -103,7 +103,7 @@ pub(super) fn append<'a>(
                 let type_ref = match kind {
                     LiteralKind::Integer => 0,
                     LiteralKind::Text => 1,
-                    _ => return Err(EmitRefusal::SourceMapInvariant),
+                    _ => return Err(fsl_package_base::EmitRefusal::SourceMapInvariant),
                 };
                 section.push(&CheckedCompactModelCorrespondenceMember { type_ref, value })
             })
@@ -259,13 +259,13 @@ pub(super) fn streaming_body<'a>(
 ) -> Result<StreamingBody<'a>, EmitRefusal> {
     let Some(view) = view else {
         return if matches!(term, CheckedTerm::ModelCorrespondence { .. }) {
-            Err(EmitRefusal::SourceMapInvariant)
+            Err(fsl_package_base::EmitRefusal::SourceMapInvariant)
         } else {
             canonical_term(term).map(StreamingBody::Encoded)
         };
     };
     let CheckedTerm::ModelCorrespondence { literal_types, .. } = term else {
-        return Err(EmitRefusal::SourceMapInvariant);
+        return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
     };
     let mut types = literal_types
         .into_iter()
@@ -273,7 +273,7 @@ pub(super) fn streaming_body<'a>(
             let kind = type_kinds
                 .get(&id)
                 .copied()
-                .ok_or(EmitRefusal::SourceMapInvariant)?;
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             let encoded =
                 filament_canonical::to_vec(&id, filament_canonical::Limits::new(u64::MAX))?;
             Ok((encoded, id, kind))
@@ -283,7 +283,8 @@ pub(super) fn streaming_body<'a>(
     let mut ordered_ids = Vec::with_capacity(types.len());
     let mut type_refs = Vec::with_capacity(types.len());
     for (index, (_, id, kind)) in types.into_iter().enumerate() {
-        let type_ref = u32::try_from(index).map_err(|_| EmitRefusal::SourceMapInvariant)?;
+        let type_ref =
+            u32::try_from(index).map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         ordered_ids.push(id);
         type_refs.push((kind, type_ref));
     }
@@ -345,7 +346,7 @@ impl Encode for StreamingBody<'_> {
 }
 
 fn encoding(error: impl std::fmt::Display) -> EmitRefusal {
-    EmitRefusal::Encoding {
+    fsl_package_base::EmitRefusal::Encoding {
         reason: error.to_string(),
     }
 }

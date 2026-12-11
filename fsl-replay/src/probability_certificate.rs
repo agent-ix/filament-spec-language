@@ -22,7 +22,7 @@ use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use serde_json::{json, Value};
 
-use fsl_package::ObligationIdentity;
+use fsl_package_base::ObligationIdentity;
 use ix_trace_rs::implements;
 
 use crate::certificate::scc::{ComponentPass, ComponentVisit};
@@ -1799,7 +1799,7 @@ pub(crate) fn probabilistic_claim_identity(
     let ordinal = occurrence.origin().ordinal();
     let ordinal = u32::try_from(ordinal).map_err(|_| {
         ExactProbabilityGraphError::ClaimIdentity(
-            fsl_package::ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal },
+            fsl_package_base::ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal },
         )
     })?;
     Ok(ObligationIdentity::new(

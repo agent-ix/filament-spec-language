@@ -21,7 +21,7 @@ pub type ClaimTriple = OccurrenceKey;
 #[derive(Debug)]
 pub struct ClosedFormResult {
     /// The obligation whose schedulability claim was analyzed.
-    pub originating_obligation: fsl_package::ObligationIdentity,
+    pub originating_obligation: fsl_package_base::ObligationIdentity,
     /// The analysis outcome and its evidence.
     pub outcome: ClosedFormOutcome,
 }
@@ -40,16 +40,16 @@ pub enum CertificateRefusal {
     /// A checked identifier cannot be represented by the replay API.
     InvalidIdentifier(String),
     /// The claim occurrence ordinal cannot be represented in O-09.
-    ObligationIdentity(fsl_package::ObligationIdentityError),
+    ObligationIdentity(fsl_package_base::ObligationIdentityError),
     /// The selected item, reported outcome, and claim occurrence do not
     /// identify the same schedulability obligation.
     ObligationIdentityMismatch {
         /// The identity selected by the caller.
-        item: fsl_package::ObligationIdentity,
+        item: fsl_package_base::ObligationIdentity,
         /// The identity carried by the closed-form result.
-        result: fsl_package::ObligationIdentity,
+        result: fsl_package_base::ObligationIdentity,
         /// The identity derived from the selected claim occurrence.
-        claim: fsl_package::ObligationIdentity,
+        claim: fsl_package_base::ObligationIdentity,
     },
 }
 
@@ -59,12 +59,12 @@ pub enum CertificateRefusal {
 pub fn check_closed_form(
     request: ReplayRequest,
     packages: &ModelPackageInput,
-    item: &fsl_package::ObligationIdentity,
+    item: &fsl_package_base::ObligationIdentity,
     claim: &ClaimTriple,
     result: &ClosedFormResult,
     cancel: &Cancel,
 ) -> Result<ClosedFormCheck, CertificateRefusal> {
-    let claim_identity = fsl_package::ObligationIdentity::from_claim_occurrence(claim)
+    let claim_identity = fsl_package_base::ObligationIdentity::from_claim_occurrence(claim)
         .map_err(CertificateRefusal::ObligationIdentity)?;
     if item != &result.originating_obligation || result.originating_obligation != claim_identity {
         return Err(CertificateRefusal::ObligationIdentityMismatch {

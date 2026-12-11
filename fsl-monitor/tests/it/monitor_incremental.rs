@@ -103,7 +103,7 @@ fn selections(parsed: &fsl_cst::ParsedSource) -> Vec<TemporalClockSelection> {
                 "filament.temporal.timed/v1" => ClockConfiguration::Timed { unit: "ms".into() },
                 _ => return None,
             };
-            Some(TemporalClockSelection::new(
+            Some(fsl_package::temporal_clock_selection(
                 parsed.source().reference().clone(),
                 form.span(),
                 clock,

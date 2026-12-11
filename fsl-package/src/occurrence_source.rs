@@ -612,7 +612,7 @@ mod tests {
         .unwrap();
         let package = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::V2ReadLimits::fixture().for_ir(),
+            fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,

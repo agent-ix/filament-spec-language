@@ -4956,12 +4956,12 @@ fn bare_rows(
     package: &CheckedPackage,
     v2: &fsl_package::CheckedPackageV2,
 ) -> fsl_package::ReadIdentityRows {
-    fsl_package::emit(
-        package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-    )
-    .expect("emits")
-    .identity_rows(
+    fsl_package::identity_rows(
+        &(fsl_package::emit(
+            package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("emits")),
         v2,
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
@@ -4979,12 +4979,12 @@ fn the_bare_selection_equals_the_source_selection_for_every_tc1070_slot() {
     let read = read_checked_package(&package);
     let v2 = read.admitted();
     let rows = bare_rows(&package, v2);
-    let equality = fsl_package::emit(
-        &package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-    )
-    .expect("emits")
-    .equality_witness(
+    let equality = fsl_package::equality_witness(
+        &(fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("emits")),
         v2,
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
@@ -5253,12 +5253,12 @@ fn a_related_call_is_located_alike_on_both_routes() {
     let read = read_checked_package(&package);
     let v2 = read.admitted();
     let rows = bare_rows(&package, v2);
-    let equality = fsl_package::emit(
-        &package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-    )
-    .expect("emits")
-    .equality_witness(
+    let equality = fsl_package::equality_witness(
+        &(fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("emits")),
         v2,
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
@@ -5322,12 +5322,12 @@ fn the_two_record_related_variant_is_located_alike_in_each_clause_order() {
         let read = read_checked_package(&package);
         let v2 = read.admitted();
         let rows = bare_rows(&package, v2);
-        let equality = fsl_package::emit(
-            &package,
-            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-        )
-        .expect("emits")
-        .equality_witness(
+        let equality = fsl_package::equality_witness(
+            &(fsl_package::emit(
+                &package,
+                &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+            )
+            .expect("emits")),
             v2,
             &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
@@ -5397,12 +5397,12 @@ fn the_bare_route_names_fixture_l_decision_slots_by_node_member_and_index() {
     let read = read_checked_package(&package);
     let v2 = read.admitted();
     let rows = bare_rows(&package, v2);
-    let equality = fsl_package::emit(
-        &package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-    )
-    .expect("emits")
-    .equality_witness(
+    let equality = fsl_package::equality_witness(
+        &(fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("emits")),
         v2,
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )

@@ -959,7 +959,7 @@ pub(super) fn run_bytes(
         .ok_or_else(|| missing_name("the declaration is not a checked synthesis"))?;
     if checked.plan().is_some() {
         let wire =
-            fsl_package::wire_id::WireGraph::read_package_bytes(compiled.emitted.package().bytes())
+            fsl_package_base::wire_id::WireGraph::read_package_bytes(compiled.emitted.package().bytes())
                 .map_err(|_| {
                     refused(
                         "/request/synthesis",
@@ -1038,11 +1038,9 @@ pub(super) fn run_bytes(
         }),
     };
     let emission = compiled.emitted.emission();
-    let identities = emission
-        .identity_rows(&admitted, &mut budget)
+    let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
         .map_err(|failure| refused("/request/synthesis", format!("identity rows: {failure:?}")))?;
-    let equality = emission
-        .equality_witness(&admitted, &mut budget)
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
         .map_err(|failure| refused("/request/synthesis", format!("equality rows: {failure:?}")))?;
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_canonical_bytes(emission.package().bytes())
@@ -1188,7 +1186,7 @@ fn run_package_synthesis(
                     },
                     &mut budget,
                 )
-                .map_err(fsl_package::DependencyJoinRefusal::from)
+                .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })
         .map_err(super::analyze::dependency_join_cause)?;
     let claim = select_claim(&admitted.package, requested.declaration.as_deref())?;

@@ -6,7 +6,7 @@ use filament_contract_model::{CheckedPackageEvidence, CheckedPackageV2};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::diagnostic::Locus;
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_package::V2ReadLimits;
+use fsl_package_base::V2ReadLimits;
 use ix_trace_rs::implements;
 
 #[implements("FR-255-AC-16")]

@@ -30,7 +30,7 @@ use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::bound::FiniteBound;
 use fsl_foundation::BackendId;
-use fsl_package::ObligationIdentity;
+use fsl_package_base::ObligationIdentity;
 use ix_trace_rs::implements;
 
 mod value;

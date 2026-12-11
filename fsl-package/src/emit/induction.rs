@@ -22,12 +22,12 @@ pub(super) fn append(
             declaration.order(),
         ];
         if targets.iter().any(|target| !emitted.contains(*target)) {
-            return Err(EmitRefusal::UnresolvedNodeReference);
+            return Err(fsl_package_base::EmitRefusal::UnresolvedNodeReference);
         }
         let region = graph
             .induction_declaration_region(declaration)
             .filter(|region| region.start() < region.end())
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let mut path = vec![
             PathSegment::Text("relation".into()),
             PathSegment::Text("induction".into()),

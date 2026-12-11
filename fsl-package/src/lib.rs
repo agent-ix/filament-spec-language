@@ -25,11 +25,22 @@ pub use filament_contract_model as contract_model;
 
 #[cfg(feature = "std")]
 mod source_enum_catalog;
+/// Construct a selected temporal clock for an exact checked declaration.
 #[cfg(feature = "std")]
-pub use source_enum_catalog::{
-    EnumScope, SourceEnumCatalog, SourceEnumCatalogError, SourceEnumRowKind,
-    SourceEnumUnsupportedScope,
-};
+#[doc(hidden)]
+pub use emit::temporal_clock_selection;
+#[cfg(feature = "std")]
+pub use fsl_package_base::{SourceEnumCatalogError, SourceEnumRowKind, SourceEnumUnsupportedScope};
+/// Derive the reader's equality witness from one checked package emission.
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub use read::equality_reader::equality_witness;
+/// Derive the reader's identity rows from one checked package emission.
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub use read::identity_rows::identity_rows;
+#[cfg(feature = "std")]
+pub use source_enum_catalog::{EnumScope, SourceEnumCatalog};
 
 #[cfg(feature = "std")]
 mod reference_catalog;
@@ -57,17 +68,15 @@ mod analysis_emission;
 #[cfg(feature = "std")]
 mod analysis_view;
 #[cfg(feature = "std")]
-mod base;
+pub use fsl_package_base::{AnalysisEmission, EmissionGraph};
 #[cfg(feature = "std")]
-pub use analysis_emission::{AnalysisEmission, EmissionGraph};
-#[cfg(feature = "std")]
-pub use base::{
+pub use fsl_package_base::{
     ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, Emission,
     EmissionIdentity, EmissionIdentityKind, EmitRefusal, OmissionCause, OmittedNode,
     OrderFault as TimedOrderFault, SelectedModelEnumShapeCaseRow, SelectedModelEnumShapeRow,
     SelectedSourceCollectionRow, SelectedSourceRecordMemberRow, SelectedSourceRecordRow,
     SourceObjectMemberFacts, SourceObjectOperationFacts, TemporalBindingRows, TemporalClauseRef,
-    TemporalClockSelection, TemporalRows, UseEmissionBudget,
+    TemporalClockSelection, TemporalRows,
 };
 #[cfg(feature = "std")]
 mod composition_context;
@@ -139,6 +148,8 @@ mod bare_units;
 mod bare_world;
 #[cfg(feature = "std")]
 pub use bare_synthesis::{is_plan_synthesis, BareSynthesis, BareSynthesisObjective};
+#[cfg(feature = "std")]
+mod base;
 mod checked;
 #[cfg(feature = "std")]
 #[cfg(feature = "std")]
@@ -158,23 +169,22 @@ mod introduced_binders;
 mod model_input_form;
 #[cfg(feature = "std")]
 mod native_row;
-mod obligation_identity;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_base::obligation_identity;
 #[cfg(feature = "std")]
 mod probabilistic_read;
 #[cfg(feature = "std")]
 mod read;
 #[cfg(feature = "std")]
-mod read_limits;
-#[cfg(feature = "std")]
 mod source_model_read;
 #[cfg(feature = "std")]
 mod term_scan;
+#[cfg(all(feature = "std", feature = "test-support"))]
+pub use fsl_package_base::number;
 #[cfg(feature = "std")]
 pub use probabilistic_read::ProbabilisticReadFault;
 #[cfg(feature = "std")]
 pub use source_model_read::{SourceModel, SourceModelFault, UnreadSourceParameter};
-#[cfg(feature = "std")]
-pub mod number;
 #[cfg(feature = "std")]
 mod protocol_activation;
 #[cfg(feature = "std")]
@@ -219,15 +229,15 @@ pub use bare_terminal::{BareTerminal, BareTerminalDeclaration, BareTerminalPredi
 pub use bare_type_invariant::{BareFundingFailure, BareTypeInvariant, BareTypeInvariantFailure};
 #[cfg(feature = "std")]
 pub use bare_world::{BareStateObjectFailure, BareWorld};
-#[cfg(feature = "std")]
-pub use base::NativeJoinLimitError;
 pub use checked::{CheckedPackage, ResolvedDependency};
 #[cfg(feature = "std")]
-pub use checked::{EmitLimits, EmittedPackage, Import, LinkRefusal};
+pub use checked::{Import, LinkRefusal};
 #[cfg(feature = "std")]
 pub use checked_views::BareHyperTerm;
 #[cfg(feature = "std")]
 pub use emit::write_operand_slots;
+#[cfg(feature = "std")]
+pub use emit::UseEmissionBudget;
 #[cfg(feature = "std")]
 pub use emit::{
     checked_occurrence, clock_configuration_invalid_field, clock_kind,
@@ -248,6 +258,10 @@ pub use evaluation_view::{
 };
 pub use export::{export_bindings, BoundItem, ExportRefusal, UnboundElement};
 #[cfg(feature = "std")]
+pub use fsl_package_base::NativeJoinLimitError;
+#[cfg(feature = "std")]
+pub use fsl_package_base::{EmitLimits, EmittedPackage, NativeJoinLimits, V2ReadLimits};
+#[cfg(feature = "std")]
 pub use read::{
     checked_package_refusal_code, clause_roots, hyper_roots, read_hybrids, read_terminal,
     read_terminals, resolve_clause_root, resolve_hyper_root, resolve_schedulability_root,
@@ -263,8 +277,6 @@ pub use read::{
     TimeInvariantNode, TimedLiteralTypes, TimedModelError, TimedModelNodes, TimedNodeMetadata,
     UnsupportedWire, UrgencyNode, V2ReadRefusal, WitnessSupplyFailure,
 };
-#[cfg(feature = "std")]
-pub use read_limits::{NativeJoinLimits, V2ReadLimits};
 
 #[cfg(feature = "std")]
 pub use filament_contract_model::{
@@ -272,10 +284,9 @@ pub use filament_contract_model::{
     CheckedUseLocationSlot, ValueForm,
 };
 #[cfg(feature = "std")]
-pub use native_row::{NativeRowError, NativeRowErrorCode};
+pub use fsl_package_base::internal::native_row::{NativeRowError, NativeRowErrorCode};
 pub use obligation_identity::{
-    ModelIdentity, ObligationIdentity, ObligationIdentityCodecError,
-    ObligationIdentityCodecErrorCode, ObligationIdentityError,
+    ModelIdentity, ObligationIdentity, ObligationIdentityCodecError, ObligationIdentityError,
 };
 #[cfg(feature = "std")]
 pub use protocol_occurrence::{
@@ -333,6 +344,34 @@ pub use emit::checked_node_id_of;
 #[doc(hidden)]
 pub mod test_support {
     use filament_contract_model::{CheckedSemanticNodeV2, CheckedSourceMapEntry};
+
+    /// Materialize the selected source-enum rows for an integration-test
+    /// assertion without exposing the writer's producer helper in normal builds.
+    pub fn selected_source_enum_rows(
+        emission: &fsl_package_base::Emission,
+        budget: &mut filament_contract_model::NativeJoinBudget,
+    ) -> Result<Vec<filament_contract_model::SelectedSourceEnumRow>, crate::NativeRowError> {
+        crate::read::selected_rows::selected_source_enum_rows(emission, budget)
+    }
+
+    /// Materialize selected model-enum shapes for an integration-test
+    /// assertion without exposing the writer's producer helper in normal builds.
+    pub fn selected_ir_model_enum_shape_rows(
+        emission: &fsl_package_base::Emission,
+        budget: &mut filament_contract_model::NativeJoinBudget,
+    ) -> Result<Vec<filament_contract_model::SelectedModelEnumShapeRow>, crate::NativeRowError>
+    {
+        crate::read::selected_rows::selected_ir_model_enum_shape_rows(emission, budget)
+    }
+
+    /// Convert one selected collection row for an integration-test assertion.
+    pub fn selected_source_collection_row_to_ir(
+        row: &fsl_package_base::SelectedSourceCollectionRow,
+        budget: &mut filament_contract_model::NativeJoinBudget,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<filament_contract_model::SelectedSourceCollectionRow, crate::NativeRowError> {
+        crate::read::selected_rows::selected_source_collection_row_to_ir(row, budget, locus)
+    }
 
     /// One explicit observer supplied for one emission. Production entrypoints
     /// use a no-op observer; test-support callers own accumulated state.
@@ -748,12 +787,10 @@ mod package_admission_test_api {
         )
     }
 }
+#[cfg(feature = "std")]
+pub use fsl_package_base::{DependencyJoinRefusal, NativeJoinFailure};
 #[cfg(all(feature = "std", any(test, feature = "test-support")))]
 pub use package_admission_test_api::{
     admit_checked_package, admit_checked_package_with_budget,
     admit_checked_package_with_dependencies, PackageDocumentSource,
 };
-#[cfg(feature = "std")]
-mod native_join_failure;
-#[cfg(feature = "std")]
-pub use native_join_failure::{DependencyJoinRefusal, NativeJoinFailure};

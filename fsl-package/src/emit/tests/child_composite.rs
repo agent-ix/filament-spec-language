@@ -40,7 +40,7 @@ pub(super) fn emit_document(document: &Value, unit_body: &str) -> (Emission, Val
         )
         .expect("the package checks");
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
@@ -50,7 +50,7 @@ pub(super) fn emit_document(document: &Value, unit_body: &str) -> (Emission, Val
         .insert_domain_package_document(package_identity(&document), document.as_slice())
         .expect("a fresh evidence key");
     let read = read_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -139,14 +139,14 @@ fn selected_record_and_inherited_field_rows_join_ir_projection() {
     let checked = CheckedPackage::link(graph);
     let declaration_rows = checked.selected_rows().declarations().to_vec();
     let emission = emit_checked(&checked).expect("the record package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
 
     let mut evidence = super::read_evidence(&emission);
     evidence
         .insert_domain_package_document(fixture::PACKAGE, document.as_slice())
         .expect("the selected document is retained as evidence");
     let admitted = match filament_contract_model::read_checked_package(
-        emission.package.bytes(),
+        emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
@@ -327,7 +327,7 @@ fn resealing_a_package_carries_its_invariant_rows() {
         .insert_domain_package_document(package_identity(&bytes), bytes.as_slice())
         .expect("a fresh evidence key");
     let admitted = match filament_contract_model::read_checked_package(
-        emission.package.bytes(),
+        emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {

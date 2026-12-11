@@ -2739,7 +2739,7 @@ mod tests {
             .expect("dependency package");
         let independent = fsl_package::emit(
             dependency,
-            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+            &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::fixture()),
         )
         .expect("independent emission");
         assert_eq!(bytes, independent.package().bytes());

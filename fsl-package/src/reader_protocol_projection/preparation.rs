@@ -294,9 +294,12 @@ mod location_tests {
             };
             let mut input_budget =
                 filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-            let identities = emission
-                .identity_rows(&admitted, &mut input_budget)
-                .unwrap();
+            let identities = crate::read::identity_rows::identity_rows(
+                &emission,
+                &admitted,
+                &mut input_budget,
+            )
+            .unwrap();
             let package = crate::BarePackage::new(&admitted)
                 .with_supply(
                     crate::BareSupply {
@@ -348,7 +351,7 @@ mod location_tests {
         .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::V2ReadLimits::fixture().for_ir(),
+            fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -359,9 +362,9 @@ mod location_tests {
         // this is not a claim that whole package preparation is diagnostic-paid.
         let mut input_budget =
             filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-        let identities = emission
-            .identity_rows(&admitted, &mut input_budget)
-            .unwrap();
+        let identities =
+            crate::read::identity_rows::identity_rows(&emission, &admitted, &mut input_budget)
+                .unwrap();
         let package = crate::BarePackage::new(&admitted)
             .with_supply(
                 crate::BareSupply {

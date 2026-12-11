@@ -120,7 +120,7 @@ pub struct MonitorOpen<'a> {
     /// The sources the package was checked from.
     pub sources: &'a [fsl_foundation::source::Source],
     /// The FR-050 clock configurations a clock-bearing kind needs.
-    pub temporal_selections: &'a [fsl_package::TemporalClockSelection],
+    pub temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
 }
 
 /// One observation's position.

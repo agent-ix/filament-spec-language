@@ -114,7 +114,7 @@ fn coll_cart_shared_application_emits_with_nine_function_owners_and_source_rows(
     );
 
     let read = read_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         LibraryName::new("example:shop/values/collections/coll-cart")
             .expect("the source identity is a library name"),
         V2ReadLimits::fixture(),
@@ -260,7 +260,7 @@ function example using v(): Boolean pure { let q: Sequence<Int[0, 9]> = sequence
         );
     }
     let read = read_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         LibraryName::new("recursive-drop-first")
             .expect("the test-owned identity is a library name"),
         V2ReadLimits::fixture(),

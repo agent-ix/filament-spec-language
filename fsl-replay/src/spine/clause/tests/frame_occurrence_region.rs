@@ -182,7 +182,7 @@ fn frame_occurrence_region_is_the_first_naming_clauses_operation_reference() {
         .expect("the fixture retains its original source operation");
     operation
         .emit(
-            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::fixture())
                 .regions(&|location| graph.region(location)),
         )
         .expect("every occurrence placed emits");
@@ -193,7 +193,7 @@ fn frame_occurrence_region_is_the_first_naming_clauses_operation_reference() {
         .expect("the fixture retains its original source operation");
     let refusal = operation
         .emit(
-            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()).regions(
+            &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::fixture()).regions(
                 &|location| {
                     (location != frame_location)
                         .then(|| graph.region(location))
@@ -205,7 +205,7 @@ fn frame_occurrence_region_is_the_first_naming_clauses_operation_reference() {
     assert!(
         matches!(
             &refusal,
-            fsl_package::EmitRefusal::UnlocatedOccurrence {
+            fsl_package_base::EmitRefusal::UnlocatedOccurrence {
                 node,
                 role: filament_contract_model::CheckedOccurrenceRole::Generated,
                 ordinal: 0,

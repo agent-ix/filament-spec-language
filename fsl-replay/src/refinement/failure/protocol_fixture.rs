@@ -146,7 +146,7 @@ fn simulation(fixture: &Fixture) -> (ModelSimulationRequest<'_>, ModelInstance) 
         node: tc1070::model::id("nodes"),
     };
     let request = ModelSimulationRequest {
-        emit: fsl_package::EmitLimits::fixture(),
+        emit: fsl_package_base::EmitLimits::fixture(),
         input: fsl_eval::simulation::model::ModelCheckInput::source(&fixture.package),
         packages: &fixture.packages,
         normalization: ModelNormalizationLimits::default(),

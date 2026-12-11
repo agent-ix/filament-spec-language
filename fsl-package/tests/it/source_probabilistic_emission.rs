@@ -93,9 +93,12 @@ fn emitted_and_joined(package: &CheckedPackage) -> (Value, Value) {
     let CheckedPackageV2ReadResult::Admitted(checked) = read else {
         panic!("the strict read admits the package: {read:?}");
     };
-    let rows = emission
-        .identity_rows(&checked, &mut NativeJoinBudget::new(10_000_000, 10_000_000))
-        .expect("the identity-row join admits the package");
+    let rows = fsl_package::identity_rows(
+        &emission,
+        &checked,
+        &mut NativeJoinBudget::new(10_000_000, 10_000_000),
+    )
+    .expect("the identity-row join admits the package");
     let constructed = ReadIdentityRows::of_rows_with_source_rows(
         &checked,
         rows.declarations().to_vec(),

@@ -52,20 +52,18 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
         EmitLimits::fixture(),
     )
     .expect("the package reads");
-    let identities = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("identity rows");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("equality witness");
+    let identities = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("identity rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality witness");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {

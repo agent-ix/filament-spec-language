@@ -158,14 +158,8 @@ fn value_record_views_and_native_charges_equal_the_source() {
     )
     .unwrap();
     let mut budget = V2ReadLimits::fixture().native_join_budget();
-    let identities = read
-        .emission()
-        .identity_rows(&admitted, &mut budget)
-        .unwrap();
-    let equality = read
-        .emission()
-        .equality_witness(&admitted, &mut budget)
-        .unwrap();
+    let identities = fsl_package::identity_rows(&read.emission(), &admitted, &mut budget).unwrap();
+    let equality = fsl_package::equality_witness(&read.emission(), &admitted, &mut budget).unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {

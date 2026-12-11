@@ -172,7 +172,7 @@ fn checked_dispatch(
                         | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
                 )
             ) {
-                selections.push(fsl_package::TemporalClockSelection::new(
+                selections.push(fsl_package::temporal_clock_selection(
                     graph.source().clone(),
                     facts
                         .compensation_span(index)
@@ -190,7 +190,7 @@ fn checked_dispatch(
                         | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
                 )
             ) {
-                selections.push(fsl_package::TemporalClockSelection::new(
+                selections.push(fsl_package::temporal_clock_selection(
                     graph.source().clone(),
                     facts
                         .await_span(index)
@@ -212,7 +212,7 @@ fn checked_dispatch(
                 | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
                 | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
         ) {
-            selections.push(fsl_package::TemporalClockSelection::new(
+            selections.push(fsl_package::temporal_clock_selection(
                 graph.source().clone(),
                 temporal_facts.span(),
                 clock.clone(),
@@ -231,7 +231,7 @@ fn checked_dispatch(
                 | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
                 | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
         ) {
-            selections.push(fsl_package::TemporalClockSelection::new(
+            selections.push(fsl_package::temporal_clock_selection(
                 graph.source().clone(),
                 hyper_facts.span(),
                 clock.clone(),

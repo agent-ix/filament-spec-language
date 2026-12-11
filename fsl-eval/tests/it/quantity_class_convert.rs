@@ -986,11 +986,9 @@ fn with_bare<T>(
     )
     .expect("the bytes are admitted");
     let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(read.admitted(), &mut budget())
+    let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut budget())
         .expect("identity rows");
-    let equality = emission
-        .equality_witness(read.admitted(), &mut budget())
+    let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut budget())
         .expect("equality rows");
     let bare = fsl_package::BarePackage::new(read.admitted())
         .with_supply(

@@ -539,11 +539,9 @@ fn witness_replay_spends_the_remainder_after_production() {
     )
     .expect("the emitted package admits");
     let mut join_budget = package_limits.native_join_limits().budget();
-    let identities = emission
-        .identity_rows(&admitted, &mut join_budget)
+    let identities = fsl_package::identity_rows(&emission, &admitted, &mut join_budget)
         .expect("the emitted identities join");
-    let equality = emission
-        .equality_witness(&admitted, &mut join_budget)
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut join_budget)
         .expect("the emitted equality witness joins");
     let bare = BarePackage::new(&admitted)
         .with_supply(

@@ -7,7 +7,7 @@
 //! model's expression homes, so a defect in the producer's resolution cannot
 //! make a forged document agree with itself.
 
-use fsl_package::wire_id::WireGraph;
+use fsl_package_base::wire_id::WireGraph;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{HybridFormula, HybridTerm, HybridTermHome};
 use ix_trace_rs::implements;

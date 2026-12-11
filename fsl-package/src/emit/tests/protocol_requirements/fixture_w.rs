@@ -1286,9 +1286,7 @@ pub(in crate::emit::tests) fn tc134_selections(
     selections.sort_by(|left, right| left.0.cmp(&right.0));
     selections
         .into_iter()
-        .map(|(_, span)| {
-            crate::emit::TemporalClockSelection::new(source.clone(), span, tc134_clock())
-        })
+        .map(|(_, span)| crate::emit::temporal_clock_selection(source.clone(), span, tc134_clock()))
         .collect()
 }
 
@@ -1495,7 +1493,7 @@ fn tc134_strict_reader_admits_compensation_rows() {
         .expect("a fresh evidence key");
     let filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(admitted) =
         filament_contract_model::read_checked_package(
-            emission.package.bytes(),
+            emission.package().bytes(),
             filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,
         )

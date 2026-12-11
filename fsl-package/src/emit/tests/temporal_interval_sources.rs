@@ -210,15 +210,15 @@ fn authored_interval_native_pairs_preserve_source_order_and_exact_brackets() {
                 crate::V2ReadLimits::fixture())
                 .unwrap();
             let mut budget = crate::V2ReadLimits::fixture().native_join_budget();
-            let identities = emission.identity_rows(&admitted, &mut budget).unwrap();
-            let equality = emission.equality_witness(&admitted, &mut budget).unwrap();
+            let identities = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget).unwrap();
+            let equality = crate::emit::equality_reader::equality_witness(&emission, &admitted, &mut budget).unwrap();
             let bare = crate::BarePackage::new(&admitted).with_supply(crate::BareSupply {
                 identities: &identities, equality: Some(&equality),
             }, &mut budget).unwrap();
             let names = admitted.temporal_clause_names().unwrap();
             assert_eq!(names.len(), copies);
             for name in names {
-                let clause_index = emission.temporal_rows().clauses.iter()
+                let clause_index = emission.temporal_rows().clauses().iter()
                     .find(|captured| captured.declaration == name.declaration && captured.occurrence == name.occurrence)
                     .expect("the exact emitted claim retains its original clause index").clause;
                 let claim = filament_semantic_value::provenance::OccurrenceKey::new(
@@ -371,8 +371,10 @@ fn prepared_source_boundary_refuses_graph_only_and_poisoned_owners() {
     )
     .unwrap();
     let mut budget = crate::V2ReadLimits::fixture().native_join_budget();
-    let identities = plain.identity_rows(&admitted, &mut budget).unwrap();
-    let equality = plain.equality_witness(&admitted, &mut budget).unwrap();
+    let identities =
+        crate::emit::identity_rows::identity_rows(&plain, &admitted, &mut budget).unwrap();
+    let equality =
+        crate::emit::equality_reader::equality_witness(&plain, &admitted, &mut budget).unwrap();
     let bare = crate::BarePackage::new(&admitted)
         .with_supply(
             crate::BareSupply {

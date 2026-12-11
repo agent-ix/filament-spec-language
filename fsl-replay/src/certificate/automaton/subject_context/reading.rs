@@ -9,6 +9,7 @@ use fsl_package::{
     read_import_view, resolve_clause_root, AdmittedPackages, AnalysisEmission,
     EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection, V2ReadLimits,
 };
+use fsl_package_base::EmissionGraph;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
@@ -71,8 +72,7 @@ pub(crate) fn over_for_run(
     let emission = match emit_owned_for_analysis(package, selections, cancel, simulation.emit) {
         AnalysisEmission::Complete(emission) => emission,
         AnalysisEmission::GraphOnly { graph, .. } => {
-            let identity = graph
-                .identity(EmissionIdentityKind::Temporal, claim)
+            let identity = EmissionGraph::identity(&graph, EmissionIdentityKind::Temporal, claim)
                 .map_err(|error| ClauseRootRefusal::Package(error.to_string()))?
                 .ok_or_else(|| fsl_package::ClauseRootUnresolved {
                     root: claim.clone(),

@@ -366,7 +366,7 @@ pub(crate) fn tcb_01_event_position_selection(
                 return None;
             }
             assert_eq!(clause.clock(), "model-steps");
-            Some(TemporalClockSelection::new(
+            Some(fsl_package::temporal_clock_selection(
                 graph.source().clone(),
                 facts.span(),
                 ClockConfiguration::EventPosition {
@@ -381,7 +381,7 @@ pub(crate) fn tcb_01_event_position_selection(
                 continue;
             }
             assert_eq!(awaited.clock(), "model-steps");
-            selections.push(TemporalClockSelection::new(
+            selections.push(fsl_package::temporal_clock_selection(
                 graph.source().clone(),
                 crate::claims::protocol_facts(graph, protocol)
                     .await_span(at)

@@ -95,7 +95,7 @@ mod dependency_join_cause_tests {
     #[test]
     #[trace("TC-1331", "FR-531-AC-61")]
     fn a_refused_artifact_name_is_never_a_stage_limit() {
-        let name = fsl_package::DependencyJoinRefusal::Name {
+        let name = fsl_package_base::DependencyJoinRefusal::Name {
             package: "dep".to_owned(),
         };
         let RunCause::AnalyzePackage {
@@ -112,7 +112,7 @@ mod dependency_join_cause_tests {
         assert!(message.contains("`dep`"), "{message}");
         assert!(!message.contains("stage_limit_exceeded"), "{message}");
 
-        let denial = fsl_package::NativeJoinFailure::UnitDefinitions {
+        let denial = fsl_package_base::NativeJoinFailure::UnitDefinitions {
             setting: Setting::I2WorkUnits,
         };
         let control = dependency_join_cause(denial.into());
@@ -462,7 +462,7 @@ struct PackageSelection {
 
 /// FR-531 "Denial is its own typed refusal": a denied identity join names the
 /// `i2.*` setting, never a witness defect.
-fn native_join_cause(failure: fsl_package::NativeJoinFailure) -> RunCause {
+fn native_join_cause(failure: fsl_package_base::NativeJoinFailure) -> RunCause {
     let setting = failure
         .setting()
         .map_or_else(|| "i2.work_units".to_owned(), |setting| setting.to_string());
@@ -480,10 +480,10 @@ fn native_join_cause(failure: fsl_package::NativeJoinFailure) -> RunCause {
 /// `invalid_package` with no cause, never a stage limit. A native join
 /// refusal is [`native_join_cause`]'s.
 #[implements("FR-531-AC-61")]
-pub(super) fn dependency_join_cause(refusal: fsl_package::DependencyJoinRefusal) -> RunCause {
+pub(super) fn dependency_join_cause(refusal: fsl_package_base::DependencyJoinRefusal) -> RunCause {
     match refusal {
-        fsl_package::DependencyJoinRefusal::Native(failure) => native_join_cause(failure),
-        name @ fsl_package::DependencyJoinRefusal::Name { .. } => RunCause::AnalyzePackage {
+        fsl_package_base::DependencyJoinRefusal::Native(failure) => native_join_cause(failure),
+        name @ fsl_package_base::DependencyJoinRefusal::Name { .. } => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::InvalidPackage,
             cause: None,
             pointer: None,
@@ -569,7 +569,7 @@ fn run_package_with<R>(
                     },
                     &mut budget,
                 )
-                .map_err(fsl_package::DependencyJoinRefusal::from)
+                .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })
         .map_err(dependency_join_cause)?;
     let RunMembers {
@@ -829,8 +829,8 @@ mod package_intake_tests {
     #[test]
     fn a_denied_world_charge_keeps_its_native_join_setting() {
         let failure =
-            fsl_package::NativeJoinFailure::Limit(Box::new(fsl_package::NativeJoinLimitError {
-                native: fsl_package::NativeJoinFailure::UnitDefinitions {
+            fsl_package_base::NativeJoinFailure::Limit(Box::new(fsl_package_base::NativeJoinLimitError {
+                native: fsl_package_base::NativeJoinFailure::UnitDefinitions {
                     setting: Setting::I2WorkUnits,
                 },
                 limit: LimitExceeded::new(Setting::I2WorkUnits, 0, 1),
@@ -1003,7 +1003,7 @@ mod package_intake_tests {
         };
         assert_eq!(limit.configured_bound(), 0);
         assert_eq!(limit.actual(), 1);
-        let node = fsl_package::wire_id::structural_id(
+        let node = fsl_package_base::wire_id::structural_id(
             &filament_exact::NodeKey::new(
                 "test",
                 vec![filament_exact::PathSegment::Text("C".to_owned())],
@@ -1052,7 +1052,7 @@ mod package_intake_tests {
     fn a_denied_composition_charge_names_its_native_join_setting() {
         use filament_contract_model::{NativeJoinChargeKind, NativeJoinDeniedCharge};
         use fsl_replay::planner::PackageCompositionRefusal;
-        let node = fsl_package::wire_id::structural_id(
+        let node = fsl_package_base::wire_id::structural_id(
             &filament_exact::NodeKey::new(
                 "test",
                 vec![filament_exact::PathSegment::Text("Sys".to_owned())],
@@ -2197,7 +2197,8 @@ pub(super) fn settle_items<'u>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     units: impl IntoIterator<Item = &'u FormalSource>,
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
+    catalog: Option<&fsl_semantics::library::bundle::DefinitionCatalog>,
     routed: &RoutedItems,
     settle: &Settle<'_>,
 ) -> Result<SettledRun> {
@@ -2618,7 +2619,7 @@ enum AdmittedAttempt<R> {
 fn settle_over_admitted_package<R>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
     catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
     routed: &RoutedItems,
     settle: &Settle<'_>,
@@ -2712,7 +2713,7 @@ fn with_settled_items<'u, R>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     units: impl IntoIterator<Item = &'u FormalSource>,
-    selections: &[fsl_package::TemporalClockSelection],
+    selections: &[fsl_package_base::TemporalClockSelection],
     catalog: Option<&fsl_semantics::library::bundle::DefinitionCatalog>,
     routed: &RoutedItems,
     settle: &Settle<'_>,

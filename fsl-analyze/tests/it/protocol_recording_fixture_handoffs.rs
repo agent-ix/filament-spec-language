@@ -336,18 +336,18 @@ pub(super) fn with_fixture_routes_and_unbound_subject_for(
         .through_original_operation(),
     )
     .expect("actual checked source emission");
-    let identities = emission
-        .identity_rows(
-            compiled.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("owner-produced identity rows");
-    let equality = emission
-        .equality_witness(
-            compiled.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("owner-produced equality witness");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        compiled.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("owner-produced identity rows");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        compiled.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("owner-produced equality witness");
     let bare = BarePackage::new(compiled.admitted())
         .with_supply(
             BareSupply {

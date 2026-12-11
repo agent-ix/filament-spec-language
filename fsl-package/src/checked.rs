@@ -1,44 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! ADR-013 T-1 (FR-087): the S4 in-process checked-package
-//! typestate ([`CheckedPackage`]) and its packaged wire counterpart
-//! ([`EmittedPackage`]). `CheckedPackage` is distinct from
-//! `checking::CheckedPackage<'a>`
-//! (lane-private, ADR-013 §6: O-15's canonical owner is this module's
-//! `CheckedPackage`, not that one).
-//!
-//! `CheckedPackage`'s constructors ([`CheckedPackage::link`] and
-//! [`CheckedPackage::link_with`]) and its fields are private to this module:
-//! the only conversion into it is the S4 link step, over an already-checked
-//! [`SourceCheckedGraph`] (S3's own stage output, `fsl_semantics::check`) and
-//! other already-checked `CheckedPackage`s (E4's dependency closure), never
-//! over an unchecked or wire-admitted value
-//! (R-10, O-15) -- there is no `From`/`Into` impl from `VerifiedPackage`,
-//! `ImportView` or any wire-read value, and no struct-literal
-//! construction reachable from outside this module (TC-244 rows 2-6).
-//!
-//! Every check-owned-type accessor (`Node`, `Signature`, and the rest of
-//! `SourceCheckedGraph`'s own accessor surface) is reached only by delegating
-//! through [`CheckedPackage::checker_record`]: this module imports exactly one
-//! layer-3 `check`-core item, `SourceCheckedGraph` itself (FR-087-AC-9/TC-256).
-//! `value::expression`'s own `CheckedPackageEvaluation` trait impl for this
-//! type (`call`, `evaluate`) reaches `check`-owned state through that same
-//! `graph()` accessor, under its own separate, permitted
-//! layer-5-depends-on-layer-3 edge -- not routed through this module, and
-//! outside this module's own one-item `check`-core import count. A trait,
-//! not an inherent impl: `CheckedPackage` is this crate's type, and an
-//! inherent `impl CheckedPackage` outside its defining crate is E0116.
-//!
-//! `EmittedPackage`'s constructor ([`EmittedPackage::new`]) is the v2
-//! emitter (`CheckedPackage` -> these bytes, C-03), ADR-011 T-8 (M-4,
-//! #242): [`super::emit`], a sibling module of this one, so
-//! it stays within this crate's `pub(super)` reach without being
-//! reachable from outside `fsl-package` (ADR-013 O-02: the package name
-//! comes from the checked manifest, never from a caller).
+//! The in-process checked package and dependency closure.
 
 use alloc::collections::BTreeMap;
 #[cfg(feature = "std")]
 use alloc::collections::BTreeSet;
-#[cfg(feature = "std")]
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -53,119 +18,10 @@ use fsl_semantics::check::{AbstractionRefusal, AuthoredBinding, CheckedAbstracti
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
-/// The caller-owned ceiling of one `filament.checked-package/v2` emission
-/// (FR-255 `emit.output_bytes`, FR-264 Behavior 5). It has no `Default`: the
-/// outer configuration (`PackageEmissionLimits`) states the published default.
 #[cfg(feature = "std")]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct EmitLimits {
-    /// Inclusive canonical byte count of one package (`emit.output_bytes`),
-    /// used as given, including zero.
-    pub output_bytes: u64,
-    /// Work for one consuming-use metadata construction, across all roots.
-    pub use_location_work_units: u64,
-    /// Logical ownership for that producer's rows, copies and scratch data.
-    pub use_location_storage: u64,
-    /// The caller's I2 read limits for a read-back of this emission
-    /// (`i2.*`), when the caller states them; `None` reads back under the
-    /// bounded defaults.
-    read: Option<crate::V2ReadLimits>,
-}
+use fsl_package_base::{Emission, EmitRefusal};
 
-#[cfg(feature = "std")]
-impl EmitLimits {
-    /// Limits of `output_bytes` canonical bytes.
-    #[must_use]
-    pub const fn new(output_bytes: u64) -> Self {
-        Self {
-            output_bytes,
-            use_location_work_units: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS,
-            use_location_storage: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE,
-            read: None,
-        }
-    }
-
-    /// These limits carrying the caller's I2 read limits for any read-back
-    /// of this emission (`i2.*`, FR-255): the clause-root lookup of a model
-    /// check reads its own emission back under them, not under a fixed
-    /// 16 MiB input bound.
-    #[must_use]
-    pub const fn with_read(mut self, read: crate::V2ReadLimits) -> Self {
-        self.read = Some(read);
-        self
-    }
-
-    /// The I2 read limits a read-back of this emission takes: the caller's,
-    /// else the bounded defaults with no native-join storage.
-    #[must_use]
-    pub fn read_limits(self) -> crate::V2ReadLimits {
-        self.read.unwrap_or_else(|| crate::V2ReadLimits::bounded(0))
-    }
-
-    /// These limits with `emit.output_bytes` set to `bound`.
-    #[must_use]
-    pub const fn with_output_bytes(mut self, bound: u64) -> Self {
-        self.output_bytes = bound;
-        self
-    }
-
-    /// State the original caller's independent producer allowances.
-    #[must_use]
-    #[implements("FR-255-AC-50")]
-    pub const fn with_use_location_limits(mut self, work_units: u64, storage: u64) -> Self {
-        self.use_location_work_units = work_units;
-        self.use_location_storage = storage;
-        self
-    }
-
-    /// An explicit finite ceiling of 2^32 bytes for a fixture. Public only
-    /// under `test-support` (and in this crate's tests); a production entry
-    /// states its own ceiling.
-    #[cfg(any(test, feature = "test-support"))]
-    #[must_use]
-    pub const fn fixture() -> Self {
-        Self::new(1 << 32)
-    }
-
-    /// The canonical encoder's byte ceiling for this emission.
-    pub(crate) const fn canonical(self) -> filament_canonical::Limits {
-        filament_canonical::Limits::new(self.output_bytes)
-    }
-}
-
-/// FR-255: the `emit.output_bytes` setting.
-#[cfg(feature = "std")]
-impl fsl_foundation::SettingLimits for EmitLimits {
-    fn bounds(&self) -> Vec<(fsl_foundation::Setting, u64)> {
-        vec![
-            (fsl_foundation::Setting::EmitOutputBytes, self.output_bytes),
-            (
-                fsl_foundation::Setting::EmitUseLocationWorkUnits,
-                self.use_location_work_units,
-            ),
-            (
-                fsl_foundation::Setting::EmitUseLocationStorage,
-                self.use_location_storage,
-            ),
-        ]
-    }
-
-    fn set_bound(&mut self, setting: fsl_foundation::Setting, bound: u64) -> bool {
-        match setting {
-            fsl_foundation::Setting::EmitOutputBytes => self.output_bytes = bound,
-            fsl_foundation::Setting::EmitUseLocationWorkUnits => {
-                self.use_location_work_units = bound
-            }
-            fsl_foundation::Setting::EmitUseLocationStorage => self.use_location_storage = bound,
-            _ => return false,
-        }
-        true
-    }
-}
-
-#[cfg(feature = "std")]
-use crate::emit::Emission;
-use crate::EmitRefusal;
+pub(crate) use fsl_package_base::{EmitLimits, EmittedPackage};
 
 /// S4 in-process checked package (ADR-013 T-1): this package's own checked
 /// declarations (a [`SourceCheckedGraph`], S3's stage output) plus the checked
@@ -817,68 +673,6 @@ fn display_path(path: &[LibraryName]) -> String {
         .join(" -> ")
 }
 
-/// S4 wire output (ADR-013 T-1): canonical checked-package/v2 bytes and
-/// the manifest package name (FR-087-AC-8/TC-247: the only `EmittedPackage`).
-///
-/// A caller cannot supply a forged name or bytes: both fields are private,
-/// and this type's own (`pub(super)`) constructor is crate-local --
-/// naming this struct's private fields directly from outside `fsl-package`
-/// (ADR-013 O-02) does not compile:
-/// ```compile_fail,E0451
-/// use fsl_package::EmittedPackage;
-/// let forged = EmittedPackage {
-///     bytes: Vec::new(),
-///     name: todo!(),
-/// };
-/// ```
-///
-/// filament:canonical
-#[cfg(feature = "std")]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EmittedPackage {
-    bytes: Arc<Vec<u8>>,
-    identity: filament_contract_model::ContractSourceV1,
-}
-
-#[cfg(feature = "std")]
-impl EmittedPackage {
-    /// The v2 emitter's crate-local constructor (ADR-011 T-8, M-4).
-    /// The encoder writes canonical bytes under `name`, locked by `lock`; an
-    /// encoding refusal is returned as `E`. External callers cannot construct this type.
-    pub(super) fn new<E>(
-        name: &str,
-        lock: &filament_contract_model::CheckedPackageLockV2,
-        encode: impl FnOnce(&str) -> Result<Vec<u8>, E>,
-    ) -> Result<Self, E> {
-        let mut bytes = encode(name)?;
-        // The encoder grows its buffer; the package keeps only the bytes.
-        bytes.shrink_to_fit();
-        Ok(Self {
-            bytes: Arc::new(bytes),
-            identity: filament_contract_model::ContractSourceV1 {
-                name: name.into(),
-                lock: lock.clone(),
-            },
-        })
-    }
-
-    /// The emitted `filament.checked-package/v2` bytes.
-    pub fn bytes(&self) -> &[u8] {
-        self.bytes.as_slice()
-    }
-
-    /// The package name these bytes declare.
-    pub fn name(&self) -> &str {
-        &self.identity.name
-    }
-
-    /// The `{name, lock}` identity these bytes declare.
-    #[ix_trace_rs::implements("FR-267-AC-38")]
-    pub fn identity(&self) -> &filament_contract_model::ContractSourceV1 {
-        &self.identity
-    }
-}
-
 /// A chain of `length` packages over one empty checked graph, each
 /// depending on the next under a distinct library name: the shape a
 /// `length`-long library import chain links to, for the stack-depth tests.
@@ -1155,14 +949,14 @@ mod tests {
         };
         let lock = crate::emit::emit(
             &CheckedPackage::link(graph),
-            &crate::EmitRequest::new(crate::EmitLimits::fixture()).regions(&whole_unit),
+            &crate::EmitRequest::new(fsl_package_base::EmitLimits::fixture()).regions(&whole_unit),
         )
         .expect("the package emits")
         .package()
         .identity()
         .lock
         .clone();
-        let emitted = EmittedPackage::new("test/package", &lock, |_| {
+        let emitted = fsl_package_base::internal::emitted_package("test/package", &lock, |_| {
             Ok::<_, core::convert::Infallible>(vec![1, 2, 3])
         })
         .expect("the encoder is infallible");

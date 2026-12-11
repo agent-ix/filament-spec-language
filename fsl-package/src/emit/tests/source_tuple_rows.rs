@@ -21,7 +21,7 @@ const TUPLES: &str = "tuple Pair(Integer, Boolean);\n\
 fn emitted(declarations: &str) -> (CheckedPackage, Emission, Value) {
     let (_, package) = package_from_text(declarations);
     let emission = emit_checked(&package).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     (package, emission, wire)
 }
@@ -43,8 +43,7 @@ fn source_tuple_identity_carrier_round_trips_and_requires_every_position_member(
     let (_, emission, wire) = emitted(TUPLES);
     let admitted = admit_bytes(&emission, &wire);
     let budget = || NativeJoinBudget::new(10_000_000, 10_000_000);
-    let rows = emission
-        .identity_rows(&admitted, &mut budget())
+    let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget())
         .expect("original tuples");
     assert_eq!(rows.source_tuples(), emission.selected_source_tuple_rows());
     let bytes = rows.to_bytes(&admitted).unwrap();
@@ -359,11 +358,11 @@ const ENUMS: &str = "enum Status { READY, DONE }\n\
 fn a_source_enum_carries_its_checked_shape_and_ir_joins_it() {
     let (package, emission, wire) = emitted(ENUMS);
     let admitted = admit_bytes(&emission, &wire);
-    let rows = emission
-        .selected_source_enum_rows(&mut filament_contract_model::NativeJoinBudget::new(
-            10_000_000, 10_000_000,
-        ))
-        .expect("budgeted source enum rows");
+    let rows = crate::emit::selected_rows::selected_source_enum_rows(
+        &emission,
+        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+    )
+    .expect("budgeted source enum rows");
     assert_eq!(rows.len(), 2);
     for (name, ordered, cases) in [
         ("Status", false, ["DONE", "READY"].as_slice()),
@@ -417,14 +416,14 @@ fn a_source_enum_carries_its_checked_shape_and_ir_joins_it() {
 fn ir_refuses_an_enum_row_with_a_reordered_or_missing_variant_or_flipped_flag() {
     let (_, emission, wire) = emitted(ENUMS);
     let admitted = admit_bytes(&emission, &wire);
-    let level = emission
-        .selected_source_enum_rows(&mut filament_contract_model::NativeJoinBudget::new(
-            10_000_000, 10_000_000,
-        ))
-        .expect("budgeted source enum rows")
-        .into_iter()
-        .find(|row| row.members.len() == 3)
-        .expect("Level");
+    let level = crate::emit::selected_rows::selected_source_enum_rows(
+        &emission,
+        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+    )
+    .expect("budgeted source enum rows")
+    .into_iter()
+    .find(|row| row.members.len() == 3)
+    .expect("Level");
     let mut reordered = level.clone();
     reordered.members.swap(0, 1);
     let mut missing = level.clone();
@@ -496,11 +495,11 @@ const NESTED: &str = "enum Color { RED, BLUE }\n\
 #[test]
 fn nested_enum_tuple_and_collection_elements_are_paired_with_their_final_nodes() {
     let (package, emission, wire) = emitted(NESTED);
-    let enum_row = &emission
-        .selected_source_enum_rows(&mut filament_contract_model::NativeJoinBudget::new(
-            10_000_000, 10_000_000,
-        ))
-        .expect("budgeted source enum rows")[0];
+    let enum_row = &crate::emit::selected_rows::selected_source_enum_rows(
+        &emission,
+        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+    )
+    .expect("budgeted source enum rows")[0];
     let color = enum_row.declaration.structural_node.clone();
     let inner = row_of(&package, &emission, "Inner");
     assert_eq!(inner.positions[0].type_node, Some(color.clone()));
@@ -907,7 +906,7 @@ fn a_record_with_map_fields_emits_map_rows_and_carries_their_key_nodes() {
         &crate::EmitRequest::new(crate::EmitLimits::fixture()).regions(&whole_unit),
     )
     .expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let rows = emission.selected_source_collection_rows();
     assert_eq!(rows.len(), 2);

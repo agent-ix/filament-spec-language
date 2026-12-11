@@ -100,7 +100,7 @@ fn compile_as(unit: &str, source_identity: &str) -> Compiled {
     let package =
         CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let emission = emit_checked(&package).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     Compiled {
         graph_clauses,
@@ -130,7 +130,7 @@ fn compile_as_with_event_clock(unit: &str, source_identity: &str) -> Compiled {
         })
         .flat_map(|(clause, facts)| {
             clause.quantifiers().iter().map(|quantifier| {
-                let mut selection = crate::emit::TemporalClockSelection::new(
+                let mut selection = crate::emit::temporal_clock_selection(
                     graph.source().clone(),
                     facts.span(),
                     filament_contract_model::ClockConfiguration::EventPosition {
@@ -148,7 +148,7 @@ fn compile_as_with_event_clock(unit: &str, source_identity: &str) -> Compiled {
         crate::EmitLimits::fixture(),
     )
     .expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     Compiled {
         graph_clauses,
@@ -176,7 +176,7 @@ fn a_finite_trace_set_hyperproperty_emits_its_finite_domain() {
         evidence.support_feature(feature.as_str().unwrap());
     }
     crate::read::read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -242,7 +242,7 @@ fn emit_finite_with_clock<'a>(
         .finite_hyper_clauses()
         .iter()
         .map(|clause| {
-            crate::emit::TemporalClockSelection::new(
+            crate::emit::temporal_clock_selection(
                 graph.source().clone(),
                 clause.span(),
                 clock.clone(),
@@ -254,7 +254,7 @@ fn emit_finite_with_clock<'a>(
     let emission =
         super::temporal_clause::emit_selected(&package, &selections, crate::EmitLimits::fixture())
             .expect("the finite clause emits");
-    assert!(emission.omitted.is_empty());
+    assert!(emission.omitted().is_empty());
     emission
 }
 
@@ -277,7 +277,7 @@ fn a_finite_hyperproperty_names_its_own_profile_not_the_first_lock_selection() {
     let emission = emit_finite(&source, [document()]);
     let wire = wire(&emission);
     crate::read::read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence(&wire),
@@ -327,7 +327,7 @@ fn evidence(wire: &Value) -> CheckedPackageEvidence {
 /// stage and every later stage of IR's reader.
 fn admit(compiled: &Compiled) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
     crate::read::read_checked_package_v2(
-        compiled.emission.package.bytes(),
+        compiled.emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence(&compiled.wire),
@@ -926,7 +926,7 @@ fn build(profile: &str, aliases: &[&str], declarations: &str) -> Built {
                 == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         })
         .map(|temporal| {
-            crate::emit::TemporalClockSelection::new(
+            crate::emit::temporal_clock_selection(
                 graph.source().clone(),
                 crate::emit::tests::temporal_span(&graph, temporal),
                 filament_contract_model::ClockConfiguration::EventPosition {
@@ -946,7 +946,7 @@ fn build(profile: &str, aliases: &[&str], declarations: &str) -> Built {
             })
             .flat_map(|(hyper, facts)| {
                 hyper.quantifiers().iter().map(|quantifier| {
-                    let mut selection = crate::emit::TemporalClockSelection::new(
+                    let mut selection = crate::emit::temporal_clock_selection(
                         graph.source().clone(),
                         facts.span(),
                         filament_contract_model::ClockConfiguration::EventPosition {
@@ -966,7 +966,7 @@ fn build(profile: &str, aliases: &[&str], declarations: &str) -> Built {
         crate::EmitLimits::fixture(),
     )
     .expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     Built {
         clauses,
@@ -987,14 +987,12 @@ fn supplied_hyper(
     run: impl FnOnce(crate::BarePackage<'_>),
 ) {
     let mut budget = filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000);
-    let identities = built
-        .emission
-        .identity_rows(admitted, &mut budget)
-        .expect("the producer identity rows admit");
-    let equality = built
-        .emission
-        .equality_witness(admitted, &mut budget)
-        .expect("the producer equality rows admit");
+    let identities =
+        crate::emit::identity_rows::identity_rows(&built.emission, admitted, &mut budget)
+            .expect("the producer identity rows admit");
+    let equality =
+        crate::emit::equality_reader::equality_witness(&built.emission, admitted, &mut budget)
+            .expect("the producer equality rows admit");
     let bare = crate::BarePackage::new(admitted)
         .with_supply(
             crate::BareSupply {
@@ -1719,7 +1717,7 @@ fn admitted(built: &Built) -> std::sync::Arc<filament_contract_model::CheckedPac
             .expect("a fresh evidence key");
     }
     crate::read::read_checked_package_v2(
-        built.emission.package.bytes(),
+        built.emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -2139,7 +2137,7 @@ fn a_substituted_hyper_clause_definition_identity_refuses_at_the_definition_fiel
         .quantifiers()
         .iter()
         .map(|quantifier| {
-            let mut selection = TemporalClockSelection::new(
+            let mut selection = crate::emit::temporal_clock_selection(
                 graph.source().clone(),
                 span,
                 filament_contract_model::ClockConfiguration::EventPosition {
@@ -2555,7 +2553,7 @@ fn a_finite_hyper_clause_resolves_its_timestamp_unit_in_its_source_unit() {
         );
     }
     crate::read::read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence(&wire),

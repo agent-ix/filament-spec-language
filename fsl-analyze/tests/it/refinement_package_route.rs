@@ -94,11 +94,9 @@ fn over_package<T>(
     .expect("the emitted package reads back");
     let admitted = read.admitted();
     let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let identities = emitted
-        .identity_rows(admitted, &mut budget)
+    let identities = fsl_package::identity_rows(&emitted, admitted, &mut budget)
         .expect("the package identity rows read");
-    let equality = emitted
-        .equality_witness(admitted, &mut budget)
+    let equality = fsl_package::equality_witness(&emitted, admitted, &mut budget)
         .expect("the package equality rows read");
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(

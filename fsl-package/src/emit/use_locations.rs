@@ -91,7 +91,7 @@ pub(super) fn checked_use_locations(
     // The existing key-order owner charges the direct shapes, text comparisons
     // and shared-child ranks. Every later writer comparison uses integer classes.
     if nodes.len() != canonical_keys.len() || source_map.len() != source_keys.len() {
-        return Err(EmitRefusal::SourceMapInvariant);
+        return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
     }
     let mut canonical = Vec::new();
     let mut order = SourceUseKeyOrder::new();
@@ -104,7 +104,7 @@ pub(super) fn checked_use_locations(
         reserve_slot(&mut canonical_classes, budget, locus)?;
         canonical_classes.push(class);
         if insert_canonical(&mut canonical, class, index, budget, locus)?.is_some() {
-            return Err(EmitRefusal::UseLocationInvariant { locus: Some(locus) });
+            return Err(fsl_package_base::EmitRefusal::UseLocationInvariant { locus: Some(locus) });
         }
     }
     for (old, new) in substitutions.iter().rev() {
@@ -162,7 +162,7 @@ pub(super) fn checked_use_locations(
         let a = &source_map[pair[0].original];
         let b = &source_map[pair[1].original];
         if pair[0].key == pair[1].key && a.role == b.role && a.ordinal == b.ordinal {
-            return Err(EmitRefusal::SourceMapInvariant);
+            return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
         }
     }
     while let Some(root) = next_root {
@@ -177,7 +177,8 @@ pub(super) fn checked_use_locations(
         };
         let declaration = &nodes[root_position].node_id;
         let root_key = canonical_classes[root_position];
-        let claim = checked_occurrence(root.occurrence).ok_or(EmitRefusal::SourceMapInvariant)?;
+        let claim = checked_occurrence(root.occurrence)
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let mut locations = root.locations(budget).map_err(super::source_use_refusal)?;
         let mut paths = Paths::default();
         let mut previous = 0;
@@ -189,8 +190,8 @@ pub(super) fn checked_use_locations(
         {
             let locus = selected.locus;
             budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-            let selected_region =
-                regions(selected.location).ok_or(EmitRefusal::SourceMapInvariant)?;
+            let selected_region = regions(selected.location)
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             budget.text_copy(selected_region.source().authority(), locus)?;
             budget.text_copy(selected_region.source().identity(), locus)?;
             let region = CheckedSourceRegion {
@@ -206,10 +207,10 @@ pub(super) fn checked_use_locations(
                 .map_err(super::source_use_refusal)?;
             let application_key = canonical_position(&canonical, class, budget, locus)?;
             let application = &nodes[application_key].node_id;
-            let occurrence =
-                checked_occurrence(selected.occurrence).ok_or(EmitRefusal::SourceMapInvariant)?;
+            let occurrence = checked_occurrence(selected.occurrence)
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             if occurrence.role != CheckedOccurrenceRole::Expression {
-                return Err(EmitRefusal::SourceMapInvariant);
+                return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
             }
             let mut low = 0;
             let mut high = source_entries.len();
@@ -237,7 +238,8 @@ pub(super) fn checked_use_locations(
                     }
                 }
             }
-            let source_entry = source_entry.ok_or(EmitRefusal::SourceMapInvariant)?;
+            let source_entry =
+                source_entry.ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             // This callback is the original source provenance selector. Its
             // result is checked against the occurrence's complete region set;
             // array position and declaration containment select nothing.
@@ -283,12 +285,12 @@ pub(super) fn checked_use_locations(
                     same_source && candidate.start == region.start && candidate.end == region.end;
             }
             if !member {
-                return Err(EmitRefusal::SourceMapInvariant);
+                return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
             }
             let current = paths.intern_using(selected.location, budget, locus)?;
             let (up, down) = paths
                 .delta_using(previous, current, budget, locus)?
-                .ok_or(EmitRefusal::SourceMapInvariant)?;
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             previous = current;
             let term_ordinal =
                 ordinals.next(source_entry.key, occurrence.ordinal, budget, locus)?;
@@ -420,7 +422,7 @@ fn published_position(
     match index.get(key).copied().flatten() {
         Some(Publication::Written(position)) => Ok(Some(position)),
         Some(Publication::ExplicitlyOmitted) => Ok(None),
-        None => Err(EmitRefusal::UseLocationInvariant { locus: Some(locus) }),
+        None => Err(fsl_package_base::EmitRefusal::UseLocationInvariant { locus: Some(locus) }),
     }
 }
 
@@ -432,7 +434,7 @@ fn canonical_position(
     locus: SourceUseLocus,
 ) -> Result<usize, EmitRefusal> {
     published_position(index, key, budget, locus)?
-        .ok_or(EmitRefusal::UseLocationInvariant { locus: Some(locus) })
+        .ok_or(fsl_package_base::EmitRefusal::UseLocationInvariant { locus: Some(locus) })
 }
 
 fn reserve_to<T>(
@@ -567,7 +569,7 @@ impl GroupCounts {
         let mask = slots
             .len()
             .checked_sub(1)
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let mask64 = u64::try_from(mask).map_err(|_| {
             super::source_use_refusal(fsl_semantics::check::SourceUseRefusal::SizeOverflow(locus))
         })?;
@@ -582,7 +584,7 @@ impl GroupCounts {
                 Some(_) => at = (at + 1) & mask,
             }
         }
-        Err(EmitRefusal::SourceMapInvariant)
+        Err(fsl_package_base::EmitRefusal::SourceMapInvariant)
     }
 
     #[implements("FR-531-AC-68")]
@@ -638,7 +640,7 @@ impl GroupCounts {
             self.used += 1;
         }
         let Some((_, _, next)) = &mut self.slots[at] else {
-            return Err(EmitRefusal::SourceMapInvariant);
+            return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
         };
         let ordinal = *next;
         *next = next.checked_add(1).ok_or_else(|| {
@@ -723,7 +725,8 @@ mod tests {
     #[trace("FR-531-AC-65", "FR-531-AC-68")]
     fn only_explicit_omissions_exclude_original_roots_and_written_aliases_win() {
         let cancel = Cancel::new();
-        let mut budget = crate::UseEmissionBudget::new(crate::EmitLimits::fixture(), &cancel);
+        let mut budget =
+            crate::UseEmissionBudget::new(fsl_package_base::EmitLimits::fixture(), &cancel);
         let keys = [
             ("pkg", "kept"),
             ("pkg", "gone"),
@@ -758,7 +761,7 @@ mod tests {
         assert!(
             matches!(
                 canonical_position(&index, classes[1], &mut budget, locus),
-                Err(EmitRefusal::UseLocationInvariant { .. })
+                Err(fsl_package_base::EmitRefusal::UseLocationInvariant { .. })
             ),
             "applications require Written"
         );
@@ -766,7 +769,7 @@ mod tests {
             assert!(
                 matches!(
                     published_position(&index, *class, &mut budget, locus),
-                    Err(EmitRefusal::UseLocationInvariant { .. })
+                    Err(fsl_package_base::EmitRefusal::UseLocationInvariant { .. })
                 ),
                 "package and alias identities remain exact"
             );

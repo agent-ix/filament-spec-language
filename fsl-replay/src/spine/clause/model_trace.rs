@@ -514,7 +514,7 @@ pub struct PackageBehaviours<'a> {
     pub max_steps: usize,
     /// The ceiling on the bytes of each package emission the run makes
     /// (`emit.output_bytes`).
-    pub emit: fsl_package::EmitLimits,
+    pub emit: fsl_package_base::EmitLimits,
 }
 
 /// `run_behaviours` over a checked package: the valuation of the clause

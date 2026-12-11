@@ -11,7 +11,7 @@ use fsl_replay::{
 #[implements("FR-204-AC-45")]
 fn denominator(
     part: &mut ConditionalPart,
-    identity: fsl_package::ObligationIdentity,
+    identity: fsl_package_base::ObligationIdentity,
     timed: &TimedSystem<'_, '_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,

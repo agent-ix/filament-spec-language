@@ -692,7 +692,7 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
     // FR-640: a hyper clause is configured per quantified trace, so its
     // selection names the trace it serves.
     for quantifier in hyper.quantifiers() {
-        let mut selection = fsl_package::TemporalClockSelection::new(
+        let mut selection = fsl_package::temporal_clock_selection(
             world.package.checker_record().source().clone(),
             world.package.checker_record().hyper_clause_facts()[0].span(),
             fsl_package::ClockConfiguration::EventPosition {
@@ -795,7 +795,7 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     let hyper = &package.checked().hyper_clauses()[0];
     let mut selections = crate::fill::tcb_01_event_position_selection(package);
     for quantifier in hyper.quantifiers() {
-        let mut selection = fsl_package::TemporalClockSelection::new(
+        let mut selection = fsl_package::temporal_clock_selection(
             package.checker_record().source().clone(),
             world.package.checker_record().hyper_clause_facts()[0].span(),
             fsl_package::ClockConfiguration::EventPosition {

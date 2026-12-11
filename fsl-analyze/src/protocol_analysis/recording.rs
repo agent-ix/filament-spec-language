@@ -421,7 +421,7 @@ impl Eq for RecordingRefusal {}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum RecordingNativeFailure {
-    Join(fsl_package::NativeJoinFailure),
+    Join(fsl_package_base::NativeJoinFailure),
     Prefix(fsl_replay::NativeProtocolPrefixRefusal),
 }
 
@@ -601,7 +601,7 @@ impl RecordingRefusal {
     }
 
     /// The original native owner refusal, including denied charge and locus.
-    pub fn native_join(&self) -> Option<&fsl_package::NativeJoinFailure> {
+    pub fn native_join(&self) -> Option<&fsl_package_base::NativeJoinFailure> {
         match self.native.as_ref() {
             Some(RecordingNativeFailure::Join(error)) => Some(error),
             _ => None,
@@ -853,7 +853,7 @@ impl RecordingRefusal {
         refusal
     }
 
-    pub(super) fn native_denial(failure: fsl_package::NativeJoinFailure) -> Self {
+    pub(super) fn native_denial(failure: fsl_package_base::NativeJoinFailure) -> Self {
         let mut refusal = Self::limit("native-join-budget", String::new());
         refusal.native = Some(RecordingNativeFailure::Join(failure));
         refusal
@@ -8079,7 +8079,7 @@ mod tests {
         assert_eq!(denied, later);
         let row = fsl_package::NativeRowError::from_budget(&original).unwrap();
         let refusal = RecordingRefusal::native_denial(
-            fsl_package::NativeJoinFailure::Rows(row).with_budget(&original),
+            fsl_package_base::NativeJoinFailure::Rows(row).with_budget(&original),
         );
         assert!(refusal.is_limit());
         assert!(!refusal.is_fault());
@@ -8088,7 +8088,7 @@ mod tests {
             CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded")
         );
         let failure = refusal.native_join().unwrap();
-        let fsl_package::NativeJoinFailure::Rows(row) = failure.native() else {
+        let fsl_package_base::NativeJoinFailure::Rows(row) = failure.native() else {
             panic!("original row refusal must survive");
         };
         assert_eq!(row.denied(), Some(denied));
@@ -8100,7 +8100,7 @@ mod tests {
         assert_eq!(fields["actual"], actual.to_string());
         let source = refusal.source().expect("existing typed owner source");
         assert!(source
-            .downcast_ref::<fsl_package::NativeJoinFailure>()
+            .downcast_ref::<fsl_package_base::NativeJoinFailure>()
             .is_some());
         assert!(
             source.source().is_some(),

@@ -56,12 +56,10 @@ fn package_model_clause_retains_timed_binding_and_classification() {
         )
         .expect("admit producer bytes");
         let mut budget = V2ReadLimits::fixture().native_join_budget();
-        let identities = emission
-            .identity_rows(&admitted, &mut budget)
-            .expect("identities");
-        let equality = emission
-            .equality_witness(&admitted, &mut budget)
-            .expect("equality");
+        let identities =
+            fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("identities");
+        let equality =
+            fsl_package::equality_witness(&emission, &admitted, &mut budget).expect("equality");
         let bare = BarePackage::new(&admitted)
             .with_supply(
                 BareSupply {
@@ -617,12 +615,10 @@ fn dense_timed_clause_atoms_preserve_complete_ordered_charges() {
     )
     .expect("admit real producer bytes");
     let mut budget = V2ReadLimits::fixture().native_join_budget();
-    let identities = emission
-        .identity_rows(&admitted, &mut budget)
-        .expect("identities");
-    let equality = emission
-        .equality_witness(&admitted, &mut budget)
-        .expect("equality");
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("identities");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, &mut budget).expect("equality");
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {

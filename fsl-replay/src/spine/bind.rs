@@ -21,7 +21,7 @@ use filament_exact::{Cancel, Integer, Value, ValueType};
 use filament_semantic_value::location::ExpressionOwner as BodyOrigin;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::Code;
-use fsl_package::wire_id::WireGraph;
+use fsl_package_base::wire_id::WireGraph;
 use fsl_package::{checked_occurrence, CheckedPackage};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::state::CompositeBounds;
@@ -64,8 +64,8 @@ pub fn admission_evidence(
     models: &AdmittedModels,
     checked: &CheckedUnit,
     emitted: &EmittedUnit,
-    imports: fsl_package::V2ReadLimits,
-    emit: fsl_package::EmitLimits,
+    imports: fsl_package_base::V2ReadLimits,
+    emit: fsl_package_base::EmitLimits,
 ) -> Result<CheckedPackageEvidence, Box<RunRefusal>> {
     let mut evidence = emitted.evidence().clone();
     for (identity, document) in models.packages().iter() {

@@ -845,7 +845,7 @@ fn observed_source_and_admitted_package_share_native_recording() {
             observation_limits(),
         )
         .expect("source evaluation");
-    let limits = fsl_package::V2ReadLimits::fixture();
+    let limits = fsl_package_base::V2ReadLimits::fixture();
     let read = fsl_package::read_evaluation_package(
         package,
         LibraryName::new(package.checked().package_name()).unwrap(),
@@ -854,14 +854,18 @@ fn observed_source_and_admitted_package_share_native_recording() {
         EmitLimits::fixture(),
     )
     .expect("read package");
-    let rows = read
-        .emission()
-        .identity_rows(read.admitted(), &mut limits.native_join_budget())
-        .expect("admitted identity rows");
-    let equality = read
-        .emission()
-        .equality_witness(read.admitted(), &mut limits.native_join_budget())
-        .expect("admitted equality witness");
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut limits.native_join_budget(),
+    )
+    .expect("admitted identity rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut limits.native_join_budget(),
+    )
+    .expect("admitted equality witness");
     let bare = fsl_package::BarePackage::new(read.admitted())
         .with_supply(
             fsl_package::BareSupply {

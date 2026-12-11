@@ -611,7 +611,7 @@ fn reset_certificate(
 fn on_each_window_document(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
-    item: &fsl_package::ObligationIdentity,
+    item: &fsl_package_base::ObligationIdentity,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,

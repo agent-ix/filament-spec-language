@@ -347,11 +347,9 @@ fn package_clause_fairness(
         V2ReadLimits::fixture(),
     )
     .expect("the emitted package strictly admits");
-    let identities = emission
-        .identity_rows(&admitted, &mut budget)
-        .expect("identity rows join");
-    let equality = emission
-        .equality_witness(&admitted, &mut budget)
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("identity rows join");
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
         .expect("equality rows join");
     let bare = BarePackage::new(&admitted)
         .with_supply(
@@ -994,7 +992,7 @@ fn a_compensation_uses_its_finite_temporal_profile() {
                             == Some(filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension)
                     })
                     .map(move |(index, _)| {
-                        TemporalClockSelection::new(
+                        fsl_package::temporal_clock_selection(
                             source.clone(),
                             facts
                                 .compensation_span(index)
@@ -1122,11 +1120,9 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
             V2ReadLimits::fixture(),
         )
         .expect("the emitted package admits");
-        let identities = emission
-            .identity_rows(&admitted, &mut budget)
+        let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
             .expect("identity rows join");
-        let equality = emission
-            .equality_witness(&admitted, &mut budget)
+        let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
             .expect("equality rows join");
         let bare = BarePackage::new(&admitted)
             .with_supply(
@@ -1500,11 +1496,9 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
     )
     .expect("the emitted package admits");
     let mut join_budget = V2ReadLimits::fixture().native_join_budget();
-    let identities = emitted
-        .identity_rows(&admitted, &mut join_budget)
+    let identities = fsl_package::identity_rows(&emitted, &admitted, &mut join_budget)
         .expect("the package identity rows join");
-    let equality = emitted
-        .equality_witness(&admitted, &mut join_budget)
+    let equality = fsl_package::equality_witness(&emitted, &admitted, &mut join_budget)
         .expect("the package equality witness joins");
     let bare = BarePackage::new(&admitted)
         .with_supply(

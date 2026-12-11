@@ -126,20 +126,18 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
         fsl_package::EmitLimits::fixture(),
     )
     .expect("actual checked emission strictly reads");
-    let identities = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("actual joined native identities");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("actual equality witness");
+    let identities = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("actual joined native identities");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("actual equality witness");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -626,20 +624,18 @@ fn reference_operation_fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>
         fsl_package::EmitLimits::fixture(),
     )
     .expect("original checked emission/read");
-    let identities = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("actual identities");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("actual equality witness");
+    let identities = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("actual identities");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("actual equality witness");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {

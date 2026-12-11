@@ -14,7 +14,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::FairnessKind;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_package::wire_id::WireGraph;
+use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::planner::{read_result_entry, EntryOrigin};
 use fsl_replay::{
     read_plugin_certification, HybridAnswer, HybridEntryRefusal, HybridProcessDependency,

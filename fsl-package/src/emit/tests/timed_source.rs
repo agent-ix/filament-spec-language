@@ -80,7 +80,7 @@ fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {
     let unit_node = checked_source.unit_node.clone();
     let checked = CheckedPackage::link(graph);
     let emission = emit_checked(&checked).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let [unit_row] = emission.selected_source_unit_rows() else {
         panic!("one emitted source-owned unit identity row");
     };
@@ -171,7 +171,7 @@ fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {
         .insert_domain_package_document(package_identity(&document), document.to_vec())
         .expect("a fresh evidence key");
     let read = read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -306,7 +306,7 @@ fn a_package_dimension_a_function_names_is_written_model_owned() {
         )
         .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let wire_nodes = nodes(&wire);
     let of_form = |form: &str| -> Vec<&Value> {
@@ -360,7 +360,7 @@ fn a_package_dimension_a_function_names_is_written_model_owned() {
         .insert_domain_package_document(package_identity(&document), document)
         .expect("a fresh evidence key");
     read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -416,7 +416,7 @@ fn a_package_owned_time_unit_emits_its_model_owned_nominal_nodes() {
         .insert_domain_package_document(package_identity(&document), document)
         .expect("a fresh evidence key");
     read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -456,12 +456,12 @@ fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
     else {
         panic!("the genuine unit package admits");
     };
-    let rows = emission
-        .identity_rows(
-            &package,
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
-        )
-        .unwrap();
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &package,
+        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+    )
+    .unwrap();
     let unit_index = rows
         .declarations()
         .iter()
@@ -552,7 +552,7 @@ fn a_tick_time_source_emits_its_exact_period_and_operation_anchor() {
         .insert_domain_package_document(package_identity(document), document.to_vec())
         .expect("a fresh evidence key");
     let read = read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -712,7 +712,7 @@ fn the_timed_model_writer_carries_value_validity_rows_through_a_rename() {
     let limits = V2ReadLimits::fixture().for_ir();
     let read =
         |bytes: &[u8]| filament_contract_model::read_checked_package(bytes, limits, &evidence);
-    let base = match read(emission.package.bytes()) {
+    let base = match read(emission.package().bytes()) {
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(base) => base,
         other => panic!("the base reads: {other:?}"),
     };
@@ -845,7 +845,7 @@ fn a_declared_unit_reads_alike_on_the_reader_and_literal_routes() {
         panic!("the genuine unit package admits");
     };
     let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-    let rows = emission.identity_rows(&package, &mut budget).unwrap();
+    let rows = crate::emit::identity_rows::identity_rows(&emission, &package, &mut budget).unwrap();
     let (declaration, declared) = rows
         .declarations()
         .iter()

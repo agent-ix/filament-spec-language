@@ -246,7 +246,7 @@ fn transition_denial(
     budget: &crate::NativeJoinBudget,
 ) -> crate::BareSelectionFailure {
     crate::BareSelectionFailure::NativeJoin(
-        crate::NativeJoinFailure::Rows(error).with_budget(budget),
+        fsl_package_base::NativeJoinFailure::Rows(error).with_budget(budget),
     )
 }
 

@@ -41,13 +41,13 @@ impl Recording {
     }
 
     fn emission(&mut self, name: &str, emission: &Emission) {
-        let bytes = emission.package.bytes();
+        let bytes = emission.package().bytes();
         self.section(
             &format!("{name}|bytes={}", bytes.len()),
             &[String::from_utf8_lossy(bytes).into_owned()],
         );
         let omitted = emission
-            .omitted
+            .omitted()
             .iter()
             .map(|node| format!("{node:?}"))
             .collect::<Vec<_>>();

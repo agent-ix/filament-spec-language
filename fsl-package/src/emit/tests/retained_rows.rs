@@ -33,11 +33,12 @@ fn renamed(id: &CheckedNodeId) -> CheckedNodeId {
 /// the kinds those fixtures do not produce.
 /// Also returns the ids of every node of the graphs merged into it.
 fn composite() -> (Emission, Vec<CheckedNodeId>) {
-    let mut base = emitted_quantities(
+    let base = emitted_quantities(
         "dimension Time; unit s : Time = rational(1, 1); unit ms : Time = rational(1, 1000) * s;\n\
          function same using v(a: Quantity<ms>, b: Quantity<ms>): Boolean pure { a = b and convert<Quantity<ms>>(a) = b }",
     );
     let mut node_ids = typed_node_ids(&base);
+    let mut base = fsl_package_base::internal::into_emission_parts(base);
     let compound = emitted_quantities(
         "dimension Length; dimension Area = Length;\n\
          unit m : Length = rational(1, 1); unit cm : Length = rational(1, 100) * m;\n\
@@ -48,27 +49,28 @@ fn composite() -> (Emission, Vec<CheckedNodeId>) {
          function compound using v(a: Quantity<m>, b: Quantity<m>): Boolean pure { a * b = a * b }",
     );
     base.equality_producer_identity_rows
-        .extend(compound.equality_producer_identity_rows.iter().cloned());
+        .extend(compound.equality_producer_identity_rows().iter().cloned());
     base.equality_fact_witness_rows
-        .extend(compound.equality_fact_witness_rows.iter().cloned());
+        .extend(compound.equality_fact_witness_rows().iter().cloned());
     node_ids.extend(typed_node_ids(&compound));
     let enums = emitted_enums(UNIT);
-    base.selected_model_enum_declaration_rows = enums.selected_model_enum_declaration_rows.clone();
-    base.selected_model_enum_member_rows = enums.selected_model_enum_member_rows.clone();
+    base.selected_model_enum_declaration_rows =
+        enums.selected_model_enum_declaration_rows().to_vec();
+    base.selected_model_enum_member_rows = enums.selected_model_enum_member_rows().to_vec();
     let (_, source_enums) = emit_from_text(super::source_enum_rows::STATUS);
-    base.selected_enum_declaration_rows = source_enums.selected_enum_declaration_rows.clone();
-    base.selected_enum_member_rows = source_enums.selected_enum_member_rows.clone();
+    base.selected_enum_declaration_rows = source_enums.selected_enum_declaration_rows().to_vec();
+    base.selected_enum_member_rows = source_enums.selected_enum_member_rows().to_vec();
     node_ids.extend(typed_node_ids(&source_enums));
     let (_, source_unions) = emit_from_text(super::source_union_rows::SHAPE);
-    base.selected_source_union_rows = source_unions.selected_source_union_rows.clone();
+    base.selected_source_union_rows = source_unions.selected_source_union_rows().to_vec();
     let (_, source_records) = emit_from_text(super::source_record_rows::RECORDS);
-    base.selected_source_record_rows = source_records.selected_source_record_rows.clone();
+    base.selected_source_record_rows = source_records.selected_source_record_rows().to_vec();
     node_ids.extend(typed_node_ids(&source_records));
     node_ids.extend(typed_node_ids(&source_unions));
     base.equality_producer_identity_rows
-        .extend(enums.equality_producer_identity_rows.iter().cloned());
+        .extend(enums.equality_producer_identity_rows().iter().cloned());
     base.equality_fact_witness_rows
-        .extend(enums.equality_fact_witness_rows.iter().cloned());
+        .extend(enums.equality_fact_witness_rows().iter().cloned());
     node_ids.extend(typed_node_ids(&enums));
     let id = |name: &str| CheckedNodeId {
         package: "p".into(),
@@ -135,8 +137,8 @@ fn composite() -> (Emission, Vec<CheckedNodeId>) {
             cause: OmissionCause::NamesOmittedNode(id("omitted")),
         },
     ];
-    base.temporal_binding_rows = crate::emit::TemporalBindingRows {
-        rows: vec![(
+    base.temporal_binding_rows = fsl_package_base::internal::temporal_binding_rows(
+        vec![(
             base.equality_producer_identity_rows[0]
                 .application()
                 .clone(),
@@ -151,16 +153,16 @@ fn composite() -> (Emission, Vec<CheckedNodeId>) {
                 trace: None,
             },
         )],
-        declarations: Vec::new(),
-    };
-    base.temporal_rows = crate::emit::TemporalRows {
-        clauses: vec![crate::emit::TemporalClauseRef {
+        Vec::new(),
+    );
+    base.temporal_rows = fsl_package_base::internal::temporal_rows(
+        vec![crate::emit::TemporalClauseRef {
             declaration: id("clause"),
             occurrence: 0,
             clause: 0,
         }],
-        profile_selections: Vec::new(),
-        bindings: vec![TemporalBinding {
+        Vec::new(),
+        vec![TemporalBinding {
             declaration: id("clause"),
             occurrence: 0,
             clock_name: "model-time".into(),
@@ -170,8 +172,8 @@ fn composite() -> (Emission, Vec<CheckedNodeId>) {
             source_unit: None,
             trace: None,
         }],
-    };
-    (base, node_ids)
+    );
+    (fsl_package_base::internal::emission(base), node_ids)
 }
 
 /// The renames of every node id in `node_ids` (the nodes of the graphs merged
@@ -182,48 +184,48 @@ fn renames_of(
 ) -> Vec<(CheckedNodeId, CheckedNodeId)> {
     let mut ids: Vec<CheckedNodeId> = node_ids.to_vec();
     let mut push = |id: &CheckedNodeId| ids.push(id.clone());
-    for row in &emission.selected_operation_member_rows {
+    for row in emission.selected_operation_member_rows() {
         push(&row.anchor);
     }
-    for row in &emission.selected_tuple_declaration_rows {
+    for row in emission.selected_tuple_declaration_rows() {
         push(&row.structural_node);
     }
-    for row in &emission.selected_source_unit_rows {
+    for row in emission.selected_source_unit_rows() {
         push(&row.structural_node);
     }
-    for row in &emission.selected_source_record_rows {
+    for row in emission.selected_source_record_rows() {
         push(&row.structural_node);
         row.members
             .iter()
             .filter_map(|m| m.type_node.as_ref())
             .for_each(&mut push);
     }
-    for row in &emission.selected_source_union_rows {
+    for row in emission.selected_source_union_rows() {
         push(&row.structural_node);
         for member in &row.members {
             member.payload_nodes.iter().for_each(&mut push);
         }
     }
-    for row in &emission.selected_exact_declaration_rows {
+    for row in emission.selected_exact_declaration_rows() {
         push(&row.structural_node);
     }
-    for row in &emission.selected_exact_field_rows {
+    for row in emission.selected_exact_field_rows() {
         push(&row.record_node);
     }
-    for row in &emission.omitted {
+    for row in emission.omitted() {
         push(&row.node);
         if let OmissionCause::NamesAbsentNode(id) | OmissionCause::NamesOmittedNode(id) = &row.cause
         {
             push(id);
         }
     }
-    for (_, row) in &emission.temporal_binding_rows.rows {
+    for (_, row) in emission.temporal_binding_rows().rows() {
         push(&row.declaration);
     }
-    for row in &emission.temporal_rows.clauses {
+    for row in emission.temporal_rows().clauses() {
         push(&row.declaration);
     }
-    for row in &emission.temporal_rows.bindings {
+    for row in emission.temporal_rows().bindings() {
         push(&row.declaration);
     }
     ids.sort();
@@ -268,15 +270,15 @@ fn every_retained_row_kind_is_carried_with_its_node_ids_rekeyed() {
     let changes = renames_of(&emission, &node_ids);
     let rows = carry_rows(&emission, &changes);
 
-    assert!(!emission.selected_operation_member_rows.is_empty());
+    assert!(!emission.selected_operation_member_rows().is_empty());
     assert_eq!(
         rows.selected_operation_member_rows.len(),
-        emission.selected_operation_member_rows.len()
+        emission.selected_operation_member_rows().len()
     );
     for (got, was) in rows
         .selected_operation_member_rows
         .iter()
-        .zip(&emission.selected_operation_member_rows)
+        .zip(emission.selected_operation_member_rows())
     {
         assert_eq!(got.anchor, renamed(&was.anchor), "operation-member anchor");
     }
@@ -284,38 +286,38 @@ fn every_retained_row_kind_is_carried_with_its_node_ids_rekeyed() {
     assert_eq!(rows.selected_tuple_declaration_rows.len(), 1);
     assert_eq!(
         rows.selected_tuple_declaration_rows[0].structural_node,
-        renamed(&emission.selected_tuple_declaration_rows[0].structural_node),
+        renamed(&emission.selected_tuple_declaration_rows()[0].structural_node),
         "tuple declaration"
     );
 
     assert_eq!(rows.selected_source_unit_rows.len(), 1);
     assert_eq!(
         rows.selected_source_unit_rows[0].structural_node,
-        renamed(&emission.selected_source_unit_rows[0].structural_node),
+        renamed(&emission.selected_source_unit_rows()[0].structural_node),
         "source unit"
     );
 
-    assert!(!emission.selected_model_enum_declaration_rows.is_empty());
+    assert!(!emission.selected_model_enum_declaration_rows().is_empty());
     assert_eq!(
         rows.selected_model_enum_declaration_rows.len(),
-        emission.selected_model_enum_declaration_rows.len()
+        emission.selected_model_enum_declaration_rows().len()
     );
     for (got, was) in rows
         .selected_model_enum_declaration_rows
         .iter()
-        .zip(&emission.selected_model_enum_declaration_rows)
+        .zip(emission.selected_model_enum_declaration_rows())
     {
         assert_eq!(got.structural_node, renamed(&was.structural_node), "enum");
     }
-    assert!(!emission.selected_model_enum_member_rows.is_empty());
+    assert!(!emission.selected_model_enum_member_rows().is_empty());
     assert_eq!(
         rows.selected_model_enum_member_rows.len(),
-        emission.selected_model_enum_member_rows.len()
+        emission.selected_model_enum_member_rows().len()
     );
     for (got, was) in rows
         .selected_model_enum_member_rows
         .iter()
-        .zip(&emission.selected_model_enum_member_rows)
+        .zip(emission.selected_model_enum_member_rows())
     {
         assert_eq!(got.structural_node, renamed(&was.structural_node), "member");
         assert_eq!(
@@ -325,29 +327,29 @@ fn every_retained_row_kind_is_carried_with_its_node_ids_rekeyed() {
         );
     }
 
-    assert!(!emission.selected_enum_declaration_rows.is_empty());
+    assert!(!emission.selected_enum_declaration_rows().is_empty());
     assert_eq!(
         rows.selected_enum_declaration_rows.len(),
-        emission.selected_enum_declaration_rows.len()
+        emission.selected_enum_declaration_rows().len()
     );
     for (got, was) in rows
         .selected_enum_declaration_rows
         .iter()
-        .zip(&emission.selected_enum_declaration_rows)
+        .zip(emission.selected_enum_declaration_rows())
     {
         let mut want = was.clone();
         want.structural_node = renamed(&was.structural_node);
         assert_eq!(got, &want, "source enum");
     }
-    assert!(!emission.selected_enum_member_rows.is_empty());
+    assert!(!emission.selected_enum_member_rows().is_empty());
     assert_eq!(
         rows.selected_enum_member_rows.len(),
-        emission.selected_enum_member_rows.len()
+        emission.selected_enum_member_rows().len()
     );
     for (got, was) in rows
         .selected_enum_member_rows
         .iter()
-        .zip(&emission.selected_enum_member_rows)
+        .zip(emission.selected_enum_member_rows())
     {
         let mut want = was.clone();
         want.structural_node = renamed(&was.structural_node);
@@ -359,7 +361,7 @@ fn every_retained_row_kind_is_carried_with_its_node_ids_rekeyed() {
     for (got, was) in rows
         .selected_source_union_rows
         .iter()
-        .zip(&emission.selected_source_union_rows)
+        .zip(emission.selected_source_union_rows())
     {
         let mut want = was.clone();
         want.structural_node = renamed(&was.structural_node);
@@ -372,13 +374,13 @@ fn every_retained_row_kind_is_carried_with_its_node_ids_rekeyed() {
 
     assert_eq!(
         rows.selected_source_record_rows.len(),
-        emission.selected_source_record_rows.len()
+        emission.selected_source_record_rows().len()
     );
     assert!(!rows.selected_source_record_rows.is_empty());
     for (got, was) in rows
         .selected_source_record_rows
         .iter()
-        .zip(&emission.selected_source_record_rows)
+        .zip(emission.selected_source_record_rows())
     {
         let mut want = was.clone();
         want.structural_node = renamed(&was.structural_node);
@@ -391,25 +393,25 @@ fn every_retained_row_kind_is_carried_with_its_node_ids_rekeyed() {
     assert_eq!(rows.selected_exact_declaration_rows.len(), 1);
     assert_eq!(
         rows.selected_exact_declaration_rows[0].structural_node,
-        renamed(&emission.selected_exact_declaration_rows[0].structural_node),
+        renamed(&emission.selected_exact_declaration_rows()[0].structural_node),
         "exact declaration"
     );
     assert_eq!(rows.selected_exact_field_rows.len(), 1);
     assert_eq!(
         rows.selected_exact_field_rows[0].record_node,
-        renamed(&emission.selected_exact_field_rows[0].record_node),
+        renamed(&emission.selected_exact_field_rows()[0].record_node),
         "exact field's record"
     );
 
-    assert!(!emission.equality_producer_identity_rows.is_empty());
+    assert!(!emission.equality_producer_identity_rows().is_empty());
     assert_eq!(
         rows.equality_producer_identity_rows.len(),
-        emission.equality_producer_identity_rows.len()
+        emission.equality_producer_identity_rows().len()
     );
     for (got, was) in rows
         .equality_producer_identity_rows
         .iter()
-        .zip(&emission.equality_producer_identity_rows)
+        .zip(emission.equality_producer_identity_rows())
     {
         assert_eq!(*got.checked_node(), renamed(was.checked_node()));
         assert_eq!(
@@ -418,16 +420,16 @@ fn every_retained_row_kind_is_carried_with_its_node_ids_rekeyed() {
         );
     }
 
-    assert!(!emission.equality_fact_witness_rows.is_empty());
+    assert!(!emission.equality_fact_witness_rows().is_empty());
     assert_eq!(
         rows.equality_fact_witness_rows.len(),
-        emission.equality_fact_witness_rows.len()
+        emission.equality_fact_witness_rows().len()
     );
     let mut seen: Vec<&'static str> = Vec::new();
     for (got, was) in rows
         .equality_fact_witness_rows
         .iter()
-        .zip(&emission.equality_fact_witness_rows)
+        .zip(emission.equality_fact_witness_rows())
     {
         assert_eq!(
             *got.checked_application(),
@@ -457,33 +459,33 @@ fn every_retained_row_kind_is_carried_with_its_node_ids_rekeyed() {
     }
 
     assert_eq!(rows.omitted.len(), 2);
-    assert_eq!(rows.omitted[0].node, renamed(&emission.omitted[0].node));
+    assert_eq!(rows.omitted[0].node, renamed(&emission.omitted()[0].node));
     assert_eq!(
         rows.omitted[0].cause,
-        OmissionCause::NamesAbsentNode(renamed(&emission_id(&emission.omitted[0].cause)))
+        OmissionCause::NamesAbsentNode(renamed(&emission_id(&emission.omitted()[0].cause)))
     );
     assert_eq!(
         rows.omitted[1].cause,
-        OmissionCause::NamesOmittedNode(renamed(&emission_id(&emission.omitted[1].cause)))
+        OmissionCause::NamesOmittedNode(renamed(&emission_id(&emission.omitted()[1].cause)))
     );
 
     assert_eq!(rows.temporal_binding_rows.len(), 1);
     assert_eq!(
-        rows.temporal_binding_rows.rows[0].1.declaration,
-        renamed(&emission.temporal_binding_rows.rows[0].1.declaration),
+        rows.temporal_binding_rows.rows()[0].1.declaration,
+        renamed(&emission.temporal_binding_rows().rows()[0].1.declaration),
         "temporal binding declaration"
     );
-    assert_eq!(rows.temporal_rows.clauses.len(), 1);
+    assert_eq!(rows.temporal_rows.clauses().len(), 1);
     assert_eq!(
-        rows.temporal_rows.clauses[0].declaration,
-        renamed(&emission.temporal_rows.clauses[0].declaration),
+        rows.temporal_rows.clauses()[0].declaration,
+        renamed(&emission.temporal_rows().clauses()[0].declaration),
         "temporal clause reference"
     );
-    assert_eq!(rows.temporal_rows.clauses[0].occurrence, 0);
-    assert_eq!(rows.temporal_rows.bindings.len(), 1);
+    assert_eq!(rows.temporal_rows.clauses()[0].occurrence, 0);
+    assert_eq!(rows.temporal_rows.bindings().len(), 1);
     assert_eq!(
-        rows.temporal_rows.bindings[0].declaration,
-        renamed(&emission.temporal_rows.bindings[0].declaration),
+        rows.temporal_rows.bindings()[0].declaration,
+        renamed(&emission.temporal_rows().bindings()[0].declaration),
         "temporal row declaration"
     );
 }
@@ -502,29 +504,32 @@ fn emission_id(cause: &OmissionCause) -> CheckedNodeId {
 fn a_row_naming_a_node_no_rename_touches_is_carried_unchanged() {
     let (emission, _) = composite();
     let rows = carry_rows(&emission, &[]);
-    assert_eq!(rows.omitted, emission.omitted);
+    assert_eq!(rows.omitted, emission.omitted());
     assert_eq!(
         rows.selected_operation_member_rows,
-        emission.selected_operation_member_rows
+        emission.selected_operation_member_rows()
     );
     assert_eq!(
         rows.selected_tuple_declaration_rows,
-        emission.selected_tuple_declaration_rows
+        emission.selected_tuple_declaration_rows()
     );
     assert_eq!(
         rows.equality_producer_identity_rows,
-        emission.equality_producer_identity_rows
+        emission.equality_producer_identity_rows()
     );
     assert_eq!(
         rows.equality_fact_witness_rows,
-        emission.equality_fact_witness_rows
+        emission.equality_fact_witness_rows()
     );
-    assert_eq!(rows.temporal_binding_rows, emission.temporal_binding_rows);
-    assert_eq!(rows.temporal_rows, emission.temporal_rows);
-    let one = emission.omitted[0].node.clone();
+    assert_eq!(
+        &rows.temporal_binding_rows,
+        emission.temporal_binding_rows()
+    );
+    assert_eq!(&rows.temporal_rows, emission.temporal_rows());
+    let one = emission.omitted()[0].node.clone();
     let rows = carry_rows(&emission, &[(one.clone(), renamed(&one))]);
     assert_eq!(rows.omitted[0].node, renamed(&one));
-    assert_eq!(rows.omitted[1].node, emission.omitted[1].node);
+    assert_eq!(rows.omitted[1].node, emission.omitted()[1].node);
     assert_eq!(
         rows.omitted[1].cause,
         OmissionCause::NamesOmittedNode(renamed(&one)),
@@ -610,7 +615,8 @@ fn the_writers_renames_reach_the_rows_it_carries() {
             .find(projected)
             .expect("the renamed record's field projection"),
     );
-    emission.omitted = entries_before
+    let mut parts = fsl_package_base::internal::into_emission_parts(emission);
+    parts.omitted = entries_before
         .iter()
         .chain([&value_before, &projection_before])
         .map(|node| OmittedNode {
@@ -618,6 +624,7 @@ fn the_writers_renames_reach_the_rows_it_carries() {
             cause: OmissionCause::DeclarationOccurrenceMismatch,
         })
         .collect();
+    let emission = fsl_package_base::internal::emission(parts);
 
     let mut evidence = emission.evidence().clone();
     evidence
