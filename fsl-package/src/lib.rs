@@ -15,11 +15,11 @@ pub use fsl_package_read::source_enum_catalog::{EnumScope, SourceEnumCatalog};
 /// Derive the reader's equality witness from one checked package emission.
 #[cfg(feature = "std")]
 #[doc(hidden)]
-pub use fsl_package_read::source_read::equality_reader::equality_witness;
+pub use fsl_package_read::source_read::equality_witness;
 /// Derive the reader's identity rows from one checked package emission.
 #[cfg(feature = "std")]
 #[doc(hidden)]
-pub use fsl_package_read::source_read::identity_rows::identity_rows;
+pub use fsl_package_read::source_read::identity_rows;
 /// Construct a selected temporal clock for an exact checked declaration.
 #[cfg(feature = "std")]
 #[doc(hidden)]
@@ -35,12 +35,8 @@ pub use fsl_package_read::{
     SemanticReferenceSupport,
 };
 
-/// FR-286: the typed refusal pairs produced by package admission and emission.
-pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
-    fsl_foundation::diagnostic::CatalogCode::new("unknown_wire", "unsupported-wire"),
-    fsl_foundation::diagnostic::CatalogCode::new("unknown_required_feature", "unsupported-feature"),
-    fsl_foundation::diagnostic::CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
-];
+/// FR-286: the package reader's typed refusal catalog pairs.
+pub use fsl_package_read::CATALOG_PAIRS;
 
 #[cfg(feature = "std")]
 pub use fsl_package_base::number;

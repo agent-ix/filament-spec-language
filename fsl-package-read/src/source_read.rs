@@ -45,8 +45,13 @@ use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 
 mod clause_root;
+#[cfg(not(feature = "test-support"))]
+mod equality_reader;
+#[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod equality_reader;
+pub use equality_reader::equality_witness;
+pub(crate) use equality_reader::{admitted_equality_from, equality_rows};
 #[cfg(not(feature = "test-support"))]
 pub(crate) mod selected_rows;
 #[cfg(feature = "test-support")]
@@ -71,9 +76,13 @@ pub use terminal::{
 };
 #[cfg(test)]
 mod extraction_tests;
+#[cfg(not(feature = "test-support"))]
+mod identity_rows;
+#[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod identity_rows;
 use fsl_package_base::CheckedPackage;
+pub use identity_rows::identity_rows;
 
 #[doc(hidden)]
 pub type ClockPlaces = std::collections::BTreeMap<
