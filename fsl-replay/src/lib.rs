@@ -366,7 +366,6 @@ pub use limits::spine_limits::{StageLimitNameRefusal, StageLimits};
 pub use limits::CertificateCheckLimits;
 pub use model_check::limits::ProbabilityDocumentIoLimits;
 pub use proof_result::certificate_locus::{CertificateLocus, QueryPart};
-pub use proof_result::plugin_replay::ReplayRunToken;
 // FR-491: the state-clause evaluation entry and its typed result, at the root
 // so CG names them without naming `spine` (ADR-011 FB-05, T-12 rule (a)).
 pub use clause_evaluation::{
