@@ -261,8 +261,9 @@ pub(crate) fn replay_with_fixture_packages(
             output_bytes: u64::MAX,
         },
     );
+    let request = ReplayRequest::decode(wire, limits);
     replay(crate::ReplayJob::new(
-        wire,
+        request,
         &packages,
         limits,
         &mut output_owner,
