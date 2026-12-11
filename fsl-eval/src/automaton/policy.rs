@@ -138,6 +138,8 @@ impl PolicyStateError {
     }
 }
 
+type PolicyLedger<'a> = Budget<'a, PolicyStateError>;
+
 struct Identity<'a, 'w, 's, 'm, S: Sink + ?Sized> {
     writer: &'w mut Writer<'s, S>,
     budget: &'a Budget<'m, PolicyStateError>,
@@ -419,7 +421,7 @@ impl StepPolicy {
         if states.len() != instance_count {
             return Err(PolicyStateError::Invalid);
         }
-        let budget = Budget::new(meter);
+        let budget = PolicyLedger::new(meter);
         budget.work(1)?;
         let mut output = Vec::new();
         budget.copy(&mut output, version)?;
@@ -472,7 +474,7 @@ impl StepPolicy {
             Kind::Bounded { upper, .. } if upper <= BOUNDED_COMPACT_UPPER => BOUNDED_MONITOR_V1,
             Kind::Bounded { .. } => return Err(PolicyStateError::Invalid),
         };
-        let budget = Budget::new(meter);
+        let budget = PolicyLedger::new(meter);
         let expected_len = version
             .len()
             .checked_add(8)
@@ -573,7 +575,7 @@ impl StepPolicy {
         if before.is_some_and(|state| !self.owns(state)) {
             return Err(PolicyStateError::Invalid);
         }
-        Budget::new(meter).pay(Charge::new(ChargePoint::TemporalVisit))?;
+        PolicyLedger::new(meter).pay(Charge::new(ChargePoint::TemporalVisit))?;
         Ok(match (self.kind, before) {
             (Kind::Safety, None) => PolicyState::Safety(SafetyState::read(None, holds)),
             (Kind::Safety, Some(PolicyState::Safety(before))) => {
@@ -623,7 +625,7 @@ impl StepPolicy {
         if !self.owns(value) {
             return Err(PolicyStateError::Invalid);
         }
-        Budget::new(meter).pay(Charge::new(ChargePoint::TemporalVisit))?;
+        PolicyLedger::new(meter).pay(Charge::new(ChargePoint::TemporalVisit))?;
         Ok(match value {
             PolicyState::Safety(SafetyState::Carried)
             | PolicyState::Eventually(true)
@@ -651,7 +653,7 @@ impl StepPolicy {
         right: &[Vec<u8>],
         meter: &mut Meter,
     ) -> Result<std::cmp::Ordering, PolicyStateError> {
-        let budget = Budget::new(meter);
+        let budget = PolicyLedger::new(meter);
         for (left, right) in left.iter().zip(right) {
             budget.work(1)?;
             for (left, right) in left.iter().zip(right) {
@@ -679,7 +681,7 @@ impl StepPolicy {
         monitors: &[Vec<u8>],
         meter: &mut Meter,
     ) -> Result<Vec<Vec<u8>>, PolicyStateError> {
-        let budget = Budget::new(meter);
+        let budget = PolicyLedger::new(meter);
         let mut output = Vec::new();
         budget.growth(&mut output, monitors.len())?;
         for monitor in monitors {
@@ -702,7 +704,7 @@ impl StepPolicy {
         states: &[PolicyState],
         meter: &mut Meter,
     ) -> Result<Vec<u8>, PolicyStateError> {
-        let budget = Budget::new(meter);
+        let budget = PolicyLedger::new(meter);
         budget.work(1)?;
         if contexts.len() != states.len() {
             return Err(PolicyStateError::Invalid);
@@ -744,7 +746,7 @@ impl StepPolicy {
         bytes: &[u8],
         meter: &mut Meter,
     ) -> Result<Vec<PolicyState>, PolicyStateError> {
-        let budget = Budget::new(meter);
+        let budget = PolicyLedger::new(meter);
         let mut input = bytes;
         if take_count(&mut input, &budget)? != contexts.len() {
             return Err(PolicyStateError::Invalid);
