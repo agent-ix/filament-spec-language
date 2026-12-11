@@ -3,8 +3,9 @@
 //! neutral transport conversion handed to replay's independent checker.
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode as TemporalClauseNode;
-use filament_exact::{Cancel, Rational, ScalarLimits};
+use filament_exact::{Cancel, Rational};
 use fsl_eval::simulation::model::ModelSimState;
+use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
 use fsl_package::CheckedPackage;
@@ -23,9 +24,7 @@ use super::{
 pub struct CheckedPackagePlanCertificateChecker<'a> {
     package: &'a CheckedPackage,
     synthesis: &'a CheckedSynthesis,
-    binding: fsl_replay::PlanCertificateBinding<'a>,
     policies: Vec<&'a TemporalClauseNode>,
-    scalar_limits: ScalarLimits,
 }
 
 impl<'a> CheckedPackagePlanCertificateChecker<'a> {
@@ -33,16 +32,12 @@ impl<'a> CheckedPackagePlanCertificateChecker<'a> {
     pub fn new(
         package: &'a CheckedPackage,
         synthesis: &'a CheckedSynthesis,
-        binding: fsl_replay::PlanCertificateBinding<'a>,
         policies: Vec<&'a TemporalClauseNode>,
-        scalar_limits: ScalarLimits,
     ) -> Self {
         Self {
             package,
             synthesis,
-            binding,
             policies,
-            scalar_limits,
         }
     }
 }
@@ -50,6 +45,7 @@ impl<'a> CheckedPackagePlanCertificateChecker<'a> {
 impl super::PlanCertificateChecker for CheckedPackagePlanCertificateChecker<'_> {
     fn check(
         &mut self,
+        system: &ModelSystem<'_>,
         transport: fsl_replay::plan_certificate_transport::PlanCertificateTransport,
         budget: Budget,
         cancel: &Cancel,
@@ -58,9 +54,8 @@ impl super::PlanCertificateChecker for CheckedPackagePlanCertificateChecker<'_> 
         fsl_replay::check_plan_certificate(fsl_replay::PlanCertificateCheckRequest {
             package: self.package,
             synthesis: self.synthesis,
-            binding: &self.binding,
+            system,
             policies: self.policies.clone(),
-            scalar_limits: self.scalar_limits,
             transport,
             budget,
             cancel,

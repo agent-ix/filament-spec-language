@@ -25,8 +25,8 @@ use fsl_route::deadlock::ObligationKind;
 use crate::bounds::ReplayLimits;
 use crate::certificate::subject::{ModelTraceSubject, TimedReplay};
 use crate::certificate::zone_certificate::{
-    check_state_graph_certificate, CertifiedItem, StateGraphCertificateDecision,
-    ZoneCertificateRequest, ZoneCertificateVerdict,
+    check_state_graph_certificate, read_stored_certificate, CertifiedItem,
+    StateGraphCertificateDecision, ZoneCertificateRequest, ZoneCertificateVerdict,
 };
 use crate::execute::recompile::{recompile_with_temporal_selections, request_limits};
 use crate::execute::refusal::ReplayRefusal;
@@ -523,7 +523,11 @@ fn state_graph_truth<S>(
     stage_limits: &crate::StageLimits,
     cancel: &Cancel,
 ) -> Result<Option<Result<bool, ReachedLimit>>, ReplayRefusal> {
-    Ok(if let Some(certificate) = envelope.zone_certificate() {
+    Ok(if let Some(stored) = envelope.zone_certificate() {
+        let certificate =
+            read_stored_certificate(&stored).map_err(|_| ReplayRefusal::ModelGraphMismatch {
+                member: "zone_certificate",
+            })?;
         let reading =
             timing
                 .map(|(reading, _)| reading)
@@ -546,7 +550,7 @@ fn state_graph_truth<S>(
                 },
             },
             &certificate.obligation,
-            certificate,
+            &certificate,
             certificate_check_limits(stage_limits),
             cancel,
         )

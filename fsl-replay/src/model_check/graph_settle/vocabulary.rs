@@ -5,7 +5,7 @@ use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_package_base::TemporalClockSelection;
 
-use crate::model_check::limits::ModelCheckLimits;
+use crate::limits::model_check_limits::ModelCheckLimits;
 
 /// The method parameters of the run that decided the outcome: what every
 /// FR-169 record states beside its value.

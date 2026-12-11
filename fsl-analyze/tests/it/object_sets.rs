@@ -77,6 +77,7 @@ struct AcceptCertificate;
 impl PlanCertificateChecker for AcceptCertificate {
     fn check(
         &mut self,
+        _system: &ModelSystem<'_>,
         _transport: fsl_replay::plan_certificate_transport::PlanCertificateTransport,
         _budget: fsl_foundation::budget::Budget,
         _cancel: &Cancel,

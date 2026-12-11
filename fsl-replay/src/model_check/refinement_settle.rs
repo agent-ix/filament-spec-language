@@ -39,7 +39,7 @@ use crate::certificate::simulation::{
 };
 use crate::execute::ReplayRefusal;
 use crate::model_check::counterexample::TemporalCounterexample;
-use crate::model_check::limits::ModelCheckLimits;
+use crate::limits::model_check_limits::ModelCheckLimits;
 use crate::model_check::outcome::{ModelCheckOutcome, UndecidedCause};
 use crate::model_check::refinement_replay::ProtocolAssumptionReplaySettlement;
 use crate::model_check::settle::{ModelCheckRecord, Row, EXPLICIT_STATE};

@@ -179,6 +179,7 @@ impl AbstractClass {
     }
 
     /// Whether `transition` is of the class.
+    #[implements("FR-143-AC-3")]
     pub fn covers(&self, transition: &ModelTransition) -> bool {
         transition.operation() == self.0.operation
             && self
@@ -190,12 +191,14 @@ impl AbstractClass {
 
     /// Whether the abstract subject enables the class at a mapped state whose
     /// enabled transition identities are `enabled`.
+    #[implements("FR-143-AC-3")]
     pub fn is_enabled_in(&self, enabled: &[ModelTransition]) -> bool {
         enabled.iter().any(|transition| self.covers(transition))
     }
 
     /// Whether a step that took `taken` takes the class. A `stutter` step
     /// takes none.
+    #[implements("FR-143-AC-3")]
     pub fn is_taken_by(&self, taken: &Taken) -> bool {
         match taken {
             Taken::Stutter | Taken::Failing => false,
@@ -229,6 +232,7 @@ impl AbstractClass {
 
     /// Whether a protocol path takes the class: whether one of its steps
     /// applies a transition of it.
+    #[implements("FR-143-AC-3")]
     pub fn is_taken_along(&self, path: &[ProtocolTransition]) -> bool {
         path.iter()
             .filter_map(ProtocolTransition::applied_application)
@@ -284,4 +288,61 @@ pub fn abstract_classes(
         }
     }
     Ok(classes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AbstractClass;
+    use filament_semantic_value::model_transition::ModelTransition;
+    use fsl_replay::Taken;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-143-AC-3")]
+    #[test]
+    fn checker_and_kernel_abstract_class_decisions_match_for_the_same_input() {
+        let transition = ModelTransition::new(
+            "\"operation\"".to_owned(),
+            None,
+            Vec::new(),
+            filament_canonical::Limits::new(1024),
+        )
+        .expect("the transition identity is canonical");
+        let class = AbstractClass(fsl_replay::refinement_data::AbstractClassData {
+            constraint: 0,
+            operation: "\"operation\"".to_owned(),
+            identity: Some(transition.clone()),
+        });
+        let enabled = [transition.clone()];
+        let taken_inputs = [
+            Taken::Stutter,
+            Taken::Abstract(vec![transition.clone()]),
+            Taken::CandidateSteps(vec![fsl_replay::CandidateStep {
+                pre_candidate: 0,
+                pre_state: Vec::new(),
+                transition: Some(transition.clone()),
+                post_state: Vec::new(),
+                post_candidate: 0,
+            }]),
+            Taken::Failing,
+        ];
+        let path = [];
+
+        for (taken, expected_taken) in taken_inputs.iter().zip([false, true, true, false]) {
+            let checker = fsl_replay::refinement::abstract_class_decisions(
+                &class.0,
+                &transition,
+                &enabled,
+                taken,
+                &path,
+            );
+            let kernel = (
+                class.covers(&transition),
+                class.is_enabled_in(&enabled),
+                class.is_taken_by(taken),
+                class.is_taken_along(&path),
+            );
+            assert_eq!(checker, kernel);
+            assert_eq!(checker, (true, true, expected_taken, false));
+        }
+    }
 }

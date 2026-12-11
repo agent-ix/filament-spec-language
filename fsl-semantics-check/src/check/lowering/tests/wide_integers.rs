@@ -4,6 +4,7 @@
 //! as decimal strings, and the folded `i128::MIN` literal is one literal node.
 
 use super::*;
+use crate::check::test_support::debug_text;
 use crate::check::{CheckCause, I128Limit, IntegerOutsideI128, IntegerSite};
 
 fn wide(lower: i128, upper: i128) -> ValueType {
@@ -142,12 +143,12 @@ fn a_literal_outside_i128_refuses_naming_the_limit_it_crosses() {
         let refusals = compared_with(literal.clone()).expect_err("the literal is outside i128");
         assert_eq!(refusals.len(), 1, "{literal}");
         assert_eq!(
-            *refusals[0].cause,
-            CheckCause::IntegerOutsideI128(IntegerOutsideI128 {
+            debug_text(&*refusals[0].cause),
+            debug_text(&CheckCause::IntegerOutsideI128(IntegerOutsideI128 {
                 site: IntegerSite::Literal,
                 value: literal.to_string(),
                 limit,
-            })
+            }))
         );
         assert_eq!(refusals[0].cause.code().as_str(), "ill_typed");
         assert_eq!(refusals[0].cause.cause(), Some("type-mismatch"));

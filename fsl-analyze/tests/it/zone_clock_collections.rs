@@ -324,7 +324,10 @@ fn the_zone_search_frees_an_absent_option_clock() {
         certificate
             .nodes
             .iter()
-            .filter(|node| (1..node.zone.dim()).any(|clock| free(&node.zone, clock)))
+            .filter(|node| {
+                let zone = crate::timed_world::zone_of(&node.zone);
+                (1..zone.dim()).any(|clock| free(&zone, clock))
+            })
             .count(),
         1
     );

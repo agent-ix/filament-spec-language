@@ -188,7 +188,7 @@ fn settle(claim_name: &str) -> Settled {
                 },
             },
             &obligation,
-            &certificate,
+            &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
             CertificateCheckLimits::default(),
             &Cancel::new(),
         )

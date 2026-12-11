@@ -64,6 +64,48 @@ fn run_with_snapshots(
     (run, items)
 }
 
+/// The settled documents of the two MITL items, byte for byte: a proved item
+/// and a refuted one with its exact-delay counterexample.
+#[trace("TC-1592", "FR-632-AC-1")]
+#[test]
+fn the_timed_outcome_document_bytes_are_pinned() {
+    use sha2::{Digest, Sha256};
+    let (_, items) = run(
+        "timed-mitl-pin",
+        &rpc_unit(
+            4,
+            &format!(
+                "{}{}",
+                settles("[0 ms, 3 ms]").replace("Settles", "Within"),
+                settles("[0 ms, 3 ms)").replace("Settles", "Short")
+            ),
+        ),
+        json!([{"claim": "Within"}, {"claim": "Short"}]),
+    );
+    let digest = |item: &Value| -> (usize, String) {
+        let bytes = serde_json::to_vec(item).expect("an item serializes");
+        (
+            bytes.len(),
+            Sha256::digest(&bytes)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
+        )
+    };
+    let pinned = [
+        (
+            1992_usize,
+            "6d7450f83e6ffdbf53050e72f827cf634a5b4e120874449c568d5c62f9978d8c".to_owned(),
+        ),
+        (
+            36295_usize,
+            "7d6478940cbdc63f3f0ca9bc850133dc5352c8e6f65f19c3eb736e512b6532e8".to_owned(),
+        ),
+    ];
+    let actual = [digest(&items[0]), digest(&items[1])];
+    assert_eq!(actual, pinned);
+}
+
 /// FR-632-AC-1: the MITL claim proves with basis `zone-certified` and
 /// certification `certified` when the reply fits its interval, and refutes
 /// with a counterexample whose delays are exact rationals when the interval

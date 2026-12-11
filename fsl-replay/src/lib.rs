@@ -128,7 +128,6 @@ mod call_replay_context;
 pub mod canonical_atom;
 mod certificate;
 mod clause_evaluation;
-mod compile;
 mod compile_entry;
 mod composite;
 pub mod contract_check;
@@ -168,7 +167,7 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] =
 pub mod plan_certificate;
 pub mod plan_certificate_transport;
 pub use certificate::plan::{
-    check_plan_certificate, PlanCertificateBinding, PlanCertificateCheckFailure,
+    check_plan_certificate, PlanCertificateCheckFailure,
     PlanCertificateCheckRequest, PlanCertificateCheckStop, PlanCertificateOutcome,
     PlanCertificateRule,
 };
@@ -350,13 +349,14 @@ pub use certificate::zone::{LuBounds, Zone, ZoneError};
 pub use certificate::zone_certificate::AbstractPackageProvision;
 pub use certificate::zone_certificate::{
     check_free_delay_zone_certificate, check_state_graph_certificate, check_zone_certificate,
-    check_zone_certificate_accounted, AcceptanceSet, CertEdge, CertNode, CertifiedItem,
-    CheckerFault, ComponentReason, Components, DivergenceWitness, DivergentTarget, EdgeEffect,
-    FairnessMember, ItemIdentity, NonZeno, ProductMark, QuotientEdge, QuotientIdentity,
+    check_zone_certificate_accounted, read_stored_certificate, AcceptanceSet, CertEdge, CertNode,
+    CertifiedItem, CheckerFault, ComponentReason, Components, DivergenceWitness, DivergentTarget,
+    EdgeEffect, FairnessMember, ItemIdentity, NonZeno, ProductMark, QuotientEdge, QuotientIdentity,
     QuotientInitial, QuotientStop, QuotientVertex, RefinementIdentity, RefinementPart, SilentMove,
-    StateGraphCertificateDecision, StateGraphCertificateForm, StateGraphPart, TaskProductQuotient,
-    TaskReplayResourceRefusal, TaskReplayResources, ZoneCertificate, ZoneCertificateRefusal,
-    ZoneCertificateRequest, ZoneCertificateVerdict, ZoneObligation, UNDEFINED_POSITION_STATE,
+    StateGraphCertificateDecision, StateGraphCertificateForm, StateGraphPart, StoredCertNode,
+    StoredZone, StoredZoneCertificate, TaskProductQuotient, TaskReplayResourceRefusal,
+    TaskReplayResources, ZoneCertificate, ZoneCertificateRefusal, ZoneCertificateRequest,
+    ZoneCertificateVerdict, ZoneCertificateWire, ZoneObligation, UNDEFINED_POSITION_STATE,
 };
 pub use certificate::{CertificateMember, CertificateRule};
 pub use fsl_foundation::ident::{PopulationName, PopulationRef};
@@ -364,7 +364,7 @@ pub use fsl_foundation::ident::{PopulationName, PopulationRef};
 pub use fsl_package_base::wire_id::{structural_key, WireGraph, WireIdError};
 pub use limits::spine_limits::{StageLimitNameRefusal, StageLimits};
 pub use limits::CertificateCheckLimits;
-pub use model_check::limits::ProbabilityDocumentIoLimits;
+pub use limits::model_check_limits::ProbabilityDocumentIoLimits;
 pub use proof_result::certificate_locus::{CertificateLocus, QueryPart};
 // FR-491: the state-clause evaluation entry and its typed result, at the root
 // so CG names them without naming `spine` (ADR-011 FB-05, T-12 rule (a)).
@@ -392,7 +392,7 @@ pub use crate::proof_result::solver_basis::SolverStop;
 pub use request::call_site::value_identity::{
     value_parity_obligation, IdentityEncodeError, ValueParityArgument, ValueParityPreimage,
 };
-pub use compile::{CompileRequest, CompileUnit};
+pub use spine::compile::{CompileRequest, CompileUnit};
 pub use compile_entry::{
     acquire_checked_closure, acquire_checked_closure_with_integer_division, compile_admitted,
     compile_package,
@@ -513,15 +513,16 @@ pub use model_check::item::{
     CheckItem, CheckItemData, Instance, InvariantClause, ItemRefusal, LivenessTranslation,
     ModelCheckItem, OwnedCheckItem, Translation,
 };
-pub use model_check::limits::{
-    meter_bound, ExactProbLimit, ExactProbLimits, ModelCheckLimit, ModelCheckLimits, ReachedLimit,
+pub use limits::model_check_limits::{
+    ExactProbLimit, ExactProbLimits, ModelCheckLimits,
     DEFAULT_EXACT_PROB_MAX_CLOCKS, DEFAULT_EXACT_PROB_MAX_CLOCK_CAP,
     DEFAULT_EXACT_PROB_MAX_CLOCK_SCALE, DEFAULT_EXACT_PROB_MAX_ITERATIONS,
     DEFAULT_EXACT_PROB_MAX_POLICY_ITERATIONS, DEFAULT_EXACT_PROB_MAX_PRECISION_BITS,
     DEFAULT_EXACT_PROB_MAX_RATIONAL_BITS, DEFAULT_EXACT_PROB_MAX_WITNESS_PATHS,
     DEFAULT_EXACT_PROB_PRECISION_BITS, DEFAULT_MAX_AUTOMATON_STATES, DEFAULT_MAX_RELATION_TUPLES,
-    DEFAULT_MAX_WALK_STEPS, DEFAULT_MAX_WITNESS_SET, DEFAULT_WITNESS_SAMPLES, DEFAULT_WITNESS_SEED,
+    DEFAULT_MAX_WALK_STEPS, DEFAULT_MAX_WITNESS_SET, DEFAULT_WITNESS_SAMPLES,
 };
+pub use model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit, DEFAULT_WITNESS_SEED};
 pub use model_check::outcome::{
     MemoryCause, ModelCheckOutcome, ReductionCause, RunStats, UndecidedCause,
 };
@@ -817,11 +818,11 @@ pub use fsl_foundation::SourceIdentity;
 pub use filament_exact::{Cancel, CancelCause};
 pub use fsl_semantics::library::LibraryName;
 pub use fsl_semantics::model::object_environment::ObjectEnvironment;
+pub use spine::clause::ClauseRunReport;
 pub use spine::{
     Call, CallArgument, CallIncomplete, CallLocus, CallOutcome, CallRefusal, CallValue,
     ClauseRunStage, CompileRefusal, NestedRefusal, RunRefusal, RunRequest, SpineLimits,
 };
-pub use spine::clause::ClauseRunReport;
 // FR-535: the bounded `native-run-result/2` consumer boundary, so CG reads and
 // writes the exact result bytes without naming `spine` (ADR-011 FB-05).
 pub use spine::{

@@ -1,8 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! EN-4's caller-set statistical budgets (FR-191), owned by the limits layer;
-//! `statistical` re-exports them at their public path.
+//! Caller-owned statistical budgets (FR-191) and timed sampling settings
+//! (FR-254), re-exported by `statistical` at their public paths.
 
 use fsl_foundation::setting::{Setting, SettingLimits};
+
+/// Caller-set settings for timed sampling (FR-254 Inputs).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TimedSampling {
+    /// The exponent `q` of the `2^-q` uniform delay grid.
+    pub q: u32,
+    /// Maximum transitions allowed in one sample before its horizon.
+    pub max_sample_steps: u64,
+}
+
+impl Default for TimedSampling {
+    fn default() -> Self {
+        Self {
+            q: 64,
+            max_sample_steps: 16_777_216,
+        }
+    }
+}
 
 /// EN-4's caller-set budgets (FR-191; ADR-024 ST-8), each an ADR-014 B-5
 /// budget with a published default. None enters the obligation identity.
@@ -80,7 +98,7 @@ pub enum StatisticalLimit {
 
 impl StatisticalLimit {
     /// The budget's FR-331 `limit` spelling: the snake_case member name, as
-    /// every [`ModelCheckLimit`](crate::model_check::limits::ModelCheckLimit) spells its limit and
+    /// every [`ModelCheckLimit`](crate::ModelCheckLimit) spells its limit and
     /// as its setting's suffix ([`Self::setting`]).
     pub const fn as_str(self) -> &'static str {
         match self {

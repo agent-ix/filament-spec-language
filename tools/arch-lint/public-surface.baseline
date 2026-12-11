@@ -35737,29 +35737,29 @@ baseline	fsl-replay	field	clause_evaluation::ClauseEvaluationRequest::path
 origin	fsl-replay	field	clause_evaluation::ClauseEvaluationRequest::source
 baseline	fsl-replay	field	clause_evaluation::ClauseEvaluationRequest::source
 origin	fsl-replay	field	compile::CompileRequest::dependencies
-baseline	fsl-replay	field	compile::CompileRequest::dependencies
+baseline	fsl-replay	field	spine::compile::CompileRequest::dependencies	replaces	fsl-replay	field	compile::CompileRequest::dependencies
 origin	fsl-replay	field	compile::CompileRequest::execution_points
-baseline	fsl-replay	field	compile::CompileRequest::execution_points
+baseline	fsl-replay	field	spine::compile::CompileRequest::execution_points	replaces	fsl-replay	field	compile::CompileRequest::execution_points
 origin	fsl-replay	field	compile::CompileRequest::integer_division
-baseline	fsl-replay	field	compile::CompileRequest::integer_division
+baseline	fsl-replay	field	spine::compile::CompileRequest::integer_division	replaces	fsl-replay	field	compile::CompileRequest::integer_division
 origin	fsl-replay	field	compile::CompileRequest::limits
-baseline	fsl-replay	field	compile::CompileRequest::limits
+baseline	fsl-replay	field	spine::compile::CompileRequest::limits	replaces	fsl-replay	field	compile::CompileRequest::limits
 origin	fsl-replay	field	compile::CompileRequest::packages
-baseline	fsl-replay	field	compile::CompileRequest::packages
+baseline	fsl-replay	field	spine::compile::CompileRequest::packages	replaces	fsl-replay	field	compile::CompileRequest::packages
 origin	fsl-replay	field	compile::CompileRequest::replay_limits
-baseline	fsl-replay	field	compile::CompileRequest::replay_limits
+baseline	fsl-replay	field	spine::compile::CompileRequest::replay_limits	replaces	fsl-replay	field	compile::CompileRequest::replay_limits
 origin	fsl-replay	field	compile::CompileRequest::temporal_selections
-baseline	fsl-replay	field	compile::CompileRequest::temporal_selections
+baseline	fsl-replay	field	spine::compile::CompileRequest::temporal_selections	replaces	fsl-replay	field	compile::CompileRequest::temporal_selections
 origin	fsl-replay	field	compile::CompileRequest::unit
-baseline	fsl-replay	field	compile::CompileRequest::unit
+baseline	fsl-replay	field	spine::compile::CompileRequest::unit	replaces	fsl-replay	field	compile::CompileRequest::unit
 origin	fsl-replay	field	compile::CompileUnit::bytes
-baseline	fsl-replay	field	compile::CompileUnit::bytes
+baseline	fsl-replay	field	spine::compile::CompileUnit::bytes	replaces	fsl-replay	field	compile::CompileUnit::bytes
 origin	fsl-replay	field	compile::CompileUnit::package_name
-baseline	fsl-replay	field	compile::CompileUnit::package_name
+baseline	fsl-replay	field	spine::compile::CompileUnit::package_name	replaces	fsl-replay	field	compile::CompileUnit::package_name
 origin	fsl-replay	field	compile::CompileUnit::path
-baseline	fsl-replay	field	compile::CompileUnit::path
+baseline	fsl-replay	field	spine::compile::CompileUnit::path	replaces	fsl-replay	field	compile::CompileUnit::path
 origin	fsl-replay	field	compile::CompileUnit::source
-baseline	fsl-replay	field	compile::CompileUnit::source
+baseline	fsl-replay	field	spine::compile::CompileUnit::source	replaces	fsl-replay	field	compile::CompileUnit::source
 origin	fsl-replay	field	composite::CompositeIdentity::evidence
 baseline	fsl-replay	field	composite::CompositeIdentity::evidence
 origin	fsl-replay	field	composite::CompositeIdentity::harness_bounds
@@ -56174,11 +56174,9 @@ baseline	fsl-replay	variant	outcome::engine::zone::TimedLivenessHalf::Refused
 origin	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::CarriedClocks
 baseline	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::CarriedClocks
 origin	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::CertificateRetention
-baseline	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::CertificateRetention
 origin	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::HiddenCandidateClockBlocks
 baseline	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::HiddenCandidateClockBlocks
 origin	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::ReplayMaterialization
-baseline	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::ReplayMaterialization
 origin	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::SourceKey
 baseline	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::SourceKey
 origin	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::TimedAbstractLivenessTickSource
@@ -73199,4 +73197,4 @@ baseline	fsl-package-base	reexport	NativeJoinLimits::budget	replaces	fsl-package
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_probabilistic_facts	replaces	fsl-eval	method	simulation::model::input::ModelCheckInput::probabilistic_facts
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x5b87af821cdf526e
+# active fingerprint: 0x5494efae1cf8e1d6

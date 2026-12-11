@@ -36,6 +36,7 @@ thiserror = { version = "2.0.20", default-features = false, optional = true }
 
 [dev-dependencies]
 allocation-counter = "0.8.1"
+filament-specification = { workspace = true }
 fsl-forms = { path = "../fsl-forms" }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 filament-checked = { workspace = true, features = ["test-support"] }

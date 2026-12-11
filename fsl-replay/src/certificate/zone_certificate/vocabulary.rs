@@ -10,6 +10,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::PlaceConstraint;
 
 use crate::certificate::simulation::vocabulary::CertifiedPosition;
+use crate::certificate::task_product::TaskProductCertificate;
 use crate::refinement::failure::vocabulary::Taken;
 use crate::task_transition::TaskTransitionTemplate;
 
@@ -359,3 +360,107 @@ pub struct RefinementPart {
     /// order; `None` for an edge into or inside the locked region.
     pub taken: Vec<Option<Taken>>,
 }
+
+/// A zone stored as its matrix: `dim * dim` bounds in row-major order, each
+/// `Some((c, strict))` for `x_i - x_j < c` or `<= c`, or `None` for infinity.
+/// The certificate checker reads it as its own closed zone; nothing here
+/// closes or compares bounds.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StoredZone {
+    dim: usize,
+    bounds: Vec<Option<(Integer, bool)>>,
+}
+
+impl StoredZone {
+    /// The matrix of dimension `dim` over `bounds`, or `None` when there are
+    /// not `dim * dim` of them.
+    pub fn new(dim: usize, bounds: Vec<Option<(Integer, bool)>>) -> Option<Self> {
+        (bounds.len() == dim.checked_mul(dim)?).then_some(Self { dim, bounds })
+    }
+
+    /// The dimension: the clock count plus the reference clock.
+    pub fn dim(&self) -> usize {
+        self.dim
+    }
+
+    /// The bounds, row by row.
+    pub fn bounds(&self) -> &[Option<(Integer, bool)>] {
+        &self.bounds
+    }
+
+    /// The bounds, row by row, by value.
+    pub fn into_bounds(self) -> Vec<Option<(Integer, bool)>> {
+        self.bounds
+    }
+}
+
+/// FR-244's certificate of a zone search's proof of the item `obligation`
+/// names (ADR-013 O-09).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ZoneCertificate<O, Z> {
+    /// The item it proves.
+    pub obligation: O,
+    /// The scale factor of every zone bound (FR-238): a bound `c` stands
+    /// for `c / scale` time units.
+    pub scale: Integer,
+    /// Each clock place's `L` and `U`, in scaled units: the search uses one
+    /// pair per place for every discrete state.
+    pub lu_bounds: LuBounds,
+    /// The nodes, in discovery order.
+    pub nodes: Vec<CertNode<Z>>,
+    /// The edges, by source node in discovery order and, from each node, in
+    /// canonical transition order: one per convex part of an enabled
+    /// step's guard (spec gap STD-493: FR-244 names one edge per transition
+    /// identity).
+    pub edges: Vec<CertEdge>,
+    /// FSpec FR-418 `initials`, nonempty: the node that covers each
+    /// initial state's symbolic state, one per initial state that admits a
+    /// valuation, in the subject's initial-state order. FR-418 names no
+    /// `initial` member; FR-244's single initial node is `initials[0]`.
+    pub initials: Vec<usize>,
+    /// FR-244's Büchi part (ADR-026 CF-2): for a claim decided on FR-240's
+    /// liveness product, each node's component and each component's
+    /// reason; `None` for a reachability proof.
+    pub components: Option<Components>,
+    /// FR-235's non-Zeno premise for a liveness-product proof, `None` for
+    /// every other item.
+    pub non_zeno: Option<NonZeno>,
+    /// FR-244's divergence part: for the time-lock-freedom item, each
+    /// node's path to a divergent target, by node; `None` otherwise.
+    pub divergence: Option<Vec<DivergenceWitness>>,
+    /// The witness that the subject admits a time-divergent behaviour
+    /// (ADR-026 TD-6).
+    pub admitted: Option<DivergenceWitness>,
+    /// FR-712's state-graph least-fixpoint part; absent for other items.
+    pub state_graph: Option<StateGraphPart>,
+    /// FR-244's refinement part, for the safety half of a timed
+    /// refinement (FSpec FR-430); `None` otherwise.
+    pub refinement: Option<RefinementPart>,
+    /// FSpec FR-418's independently checked source-plus-task product
+    /// closure, present only for a task-derived timed subject.
+    pub task_product: Option<TaskProductCertificate>,
+}
+
+/// One certificate node.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CertNode<Z> {
+    /// The state key of the model state's state key.
+    pub state_key: fsl_eval::simulation::StateKey,
+    /// The claim-automaton state; 0 for an item that needs no automaton.
+    pub automaton_state: usize,
+    /// The zone, in scaled units, over the reference clock, the clock
+    /// places and, for a TT-2 claim, the horizon clock.
+    pub zone: Z,
+    /// Whether the node violates the item only on time-locked valuations,
+    /// which FR-239 continues past.
+    pub locked: bool,
+    /// For a node of FR-240's liveness product, its instance and entry.
+    pub product: Option<ProductMark>,
+}
+
+/// A certificate node as an engine writes it.
+pub type StoredCertNode = CertNode<StoredZone>;
+
+/// A zone certificate as an engine writes it and the envelope retains it; the
+/// checker reads each node's matrix as its own zone.
+pub type StoredZoneCertificate<O> = ZoneCertificate<O, StoredZone>;
