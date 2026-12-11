@@ -115,7 +115,13 @@ normal = [
     "fsl-string-edge",
     "filament-canonical",
 ]
-dev = []
+dev = [
+    "filament-checked",
+    "filament-contract-model",
+    "filament-specification-qualification",
+    "fsl-package-base",
+    "fsl-semantics",
+]
 build = []
 
 [[packages]]
@@ -482,7 +488,13 @@ normal = [
     "fsl-package-base",
     "fsl-semantics",
 ]
-dev = []
+dev = [
+    "filament-checked",
+    "filament-contract-model",
+    "filament-specification-qualification",
+    "fsl-package-base",
+    "fsl-semantics",
+]
 build = []
 exact_normal = [
     "filament-canonical",

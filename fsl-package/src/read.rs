@@ -45,6 +45,8 @@ pub use terminal::{
     read_terminal, read_terminals, resolve_terminals, PackageTerminal, PackageTerminalDeclaration,
     ReadTerminal, ReadTerminalDeclaration, TerminalResolveRefusal,
 };
+#[cfg(test)]
+mod extraction_tests;
 pub(crate) mod identity_rows;
 use crate::checked::CheckedPackage;
 

@@ -699,7 +699,6 @@ fn a_caller_raised_ir_node_ceiling_admits_past_the_ir_default() {
 #[trace("TC-738", "FR-264-AC-1")]
 #[test]
 fn a_100000_node_v2_read_clones_compares_formats_and_drops_on_a_small_stack() {
-    let _heavy = crate::heavy_test::heavy_test();
     const NODES: usize = 100_000;
     let labels: Vec<(String, String)> = (0..NODES)
         .map(|index| (format!("pkg::N{index}"), format!("N{index}")))
@@ -1554,65 +1553,6 @@ fn conformance_hybrid_nodes_are_admitted_and_a_swapped_model_body_is_refused() {
     }
 }
 
-/// FR-447-AC-13: FSL's I2 read-back of `positive-all-families.json` returns
-/// `Tank`'s `CheckedHybridModel`: `x` and `y` classed `hybrid`, one mode
-/// `Filling` whose rates are the bare variable `y` and the literal `1`, and
-/// one transition resetting `x` to `y`. Read from the FSpec checkout.
-#[trace("TC-1187", "FR-447-AC-13")]
-#[test]
-fn conformance_tank_reads_back_with_a_bare_variable_rate_and_reset() {
-    use fsl_semantics::check::{
-        CheckedHybridModel, CheckedMode, CheckedTransition, CompareOp, ContinuousVariable,
-        HybridTerm, InitialEntry, ModeIndex, ResetConstraint, VariableClass, VariableIndex,
-    };
-    let (_fspec, directory, _) = fspec_v2_fixtures();
-    let base = read_fixture(&directory.join("positive-all-families.json"));
-    let package = admitted_fixture(ALL_FAMILIES, &base);
-    let read = super::read_hybrids(&package, 10_000).expect("the fixture reads back");
-    let name = |text: &str| filament_exact::Identifier::new(text).expect("an identifier");
-    let [tank] = read.models.as_slice() else {
-        panic!("one model: {:?}", read.models);
-    };
-    assert_eq!(
-        tank.model,
-        CheckedHybridModel {
-            name: name("Tank"),
-            variables: vec![
-                ContinuousVariable {
-                    name: name("x"),
-                    class: VariableClass::Hybrid
-                },
-                ContinuousVariable {
-                    name: name("y"),
-                    class: VariableClass::Hybrid
-                },
-            ],
-            initial: vec![InitialEntry {
-                mode: ModeIndex::new(0),
-                condition: HybridTerm::Boolean(true),
-            }],
-            modes: vec![CheckedMode {
-                name: name("Filling"),
-                invariant: HybridTerm::Boolean(true),
-                rates: vec![
-                    HybridTerm::Variable(VariableIndex::new(1)),
-                    HybridTerm::Constant(filament_exact::Rational::from_integer(1_i64.into())),
-                ],
-                transitions: vec![CheckedTransition {
-                    target: ModeIndex::new(0),
-                    guard: HybridTerm::Boolean(true),
-                    resets: vec![ResetConstraint {
-                        variable: VariableIndex::new(0),
-                        relation: CompareOp::Eq,
-                        value: HybridTerm::Variable(VariableIndex::new(1)),
-                    }],
-                }],
-            }],
-        }
-    );
-    assert!(read.claims.is_empty());
-}
-
 /// FR-447-AC-13 (FSpec FR-481 check 5): with `Tank`'s two variables both
 /// classed `clock`, the model is re-keyed and FSL's I2 read refuses it
 /// `invalid_package`/`invalid-value` at the first variable's class literal,
@@ -1781,8 +1721,8 @@ fn conformance_tick_timed_model_has_operation_anchor_and_no_clock_places() {
         .any(|node| serde_json::to_value(&node.node_id).unwrap() == *operation_id));
 }
 
-/// FR-322-AC-120: a dense timed model with no clock places reconstructs and
-/// re-emits even though its timed nodes contain no integer literals.
+/// FR-322-AC-120: a dense timed model with no clock places reconstructs
+/// even though its timed nodes contain no integer literals.
 #[trace("FSpec-TC-367", "FSpec-FR-322-AC-120")]
 #[test]
 fn a_no_clock_dense_timed_model_needs_no_integer_literal_type() {
@@ -1870,12 +1810,7 @@ fn a_no_clock_dense_timed_model_needs_no_integer_literal_type() {
     });
 
     let (_, outcome) = read_fixture_wire(TIMED_MODEL_NODES, &envelope);
-    let Read::Verified {
-        admitted,
-        timed_models,
-        ..
-    } = outcome
-    else {
+    let Read::Verified { timed_models, .. } = outcome else {
         panic!("the dense no-clock timed model is admitted: {outcome:?}");
     };
     let [timed] = timed_models.as_slice() else {
@@ -1884,265 +1819,6 @@ fn a_no_clock_dense_timed_model_needs_no_integer_literal_type() {
     assert_eq!(timed.source.kind, super::CheckedTimeSourceKind::Dense);
     assert!(timed.clock_places.is_empty());
     assert!(timed.literal_types.integer.is_none());
-
-    let emission =
-        crate::emit::emit_timed_models(&admitted, &timed_models, crate::EmitLimits::fixture())
-            .expect("a no-clock model writes without an integer literal type");
-    let emitted: Value = serde_json::from_slice(emission.package().bytes()).unwrap();
-    let (_, round_trip) = read_fixture_wire(TIMED_MODEL_NODES, &emitted);
-    let Read::Verified {
-        timed_models: reread,
-        ..
-    } = round_trip
-    else {
-        panic!("the emitted dense no-clock model is read back: {round_trip:?}");
-    };
-    assert_eq!(reread.len(), 1);
-    assert_eq!(reread[0].source.kind, super::CheckedTimeSourceKind::Dense);
-    assert!(reread[0].clock_places.is_empty());
-}
-
-/// FR-415-AC-17: changes to each typed time-source, clock-place and
-/// constraint input change the relevant node key and survive I2 read-back.
-/// Part of FR-230-AC-30 (TC-685 step 26) at the writer: changing only the
-/// source unit, a tick period, a clock place's path, a constraint's bound or
-/// comparator, or a reset's value changes the emitted typed nodes and
-/// survives read-back. Not covered: the S3-to-S4 emission of a checked
-/// model's clocks, guards, invariants and urgency, which S4 does not write
-/// yet (`TimedModelNotEmitted`), and occurrence reordering.
-#[trace("FSpec-TC-367", "FSpec-FR-415-AC-17")]
-#[trace("TC-685")]
-#[test]
-fn changed_timed_inputs_rekey_and_read_back_the_mutated_model() {
-    let (_fspec, directory, _) = fspec_v2_fixtures();
-    let mut base_wire = resolved_fixture(&read_fixture(
-        &directory.join("positive-timed-model-nodes.json"),
-    ));
-
-    // Add a second unit with the same time dimension so the unit mutation is
-    // a valid selected-time-unit change, not a deliberately ill-typed edge.
-    let alternate_unit = {
-        let nodes = base_wire["semantic_graph"]["nodes"].as_array_mut().unwrap();
-        let unit_index = nodes
-            .iter()
-            .position(|node| node["semantic_form"] == "unit")
-            .expect("time unit");
-        let original = nodes[unit_index].clone();
-        let mut alternate = original.clone();
-        let original_id = original["node_id"].clone();
-        alternate["declaration"]["qualified_name"][1] = json!("ms");
-        alternate["node_id"]["path"][1] = json!("ms");
-        alternate["body"]["target_unit_node_id"] = original_id.clone();
-        alternate["body"]["scale"] = json!({
-            "numerator": "1",
-            "denominator": "1000"
-        });
-        alternate["dependencies"] =
-            json!([original["dependencies"][0].clone(), original_id.clone()]);
-        alternate["dependencies"]
-            .as_array_mut()
-            .unwrap()
-            .sort_by_key(|value| node_key_from_json(value).expect("dependency identity"));
-        alternate["occurrences"][0]["ordinal"] = json!(1);
-        let alternate_id = alternate["node_id"].clone();
-        nodes.push(alternate);
-        let map = base_wire["source_map"].as_array_mut().unwrap();
-        let mut alternate_map = map
-            .iter()
-            .find(|entry| entry["node_id"] == original_id)
-            .expect("unit source-map entry")
-            .clone();
-        alternate_map["node_id"] = alternate_id.clone();
-        alternate_map["ordinal"] = json!(1);
-        map.push(alternate_map);
-        alternate_id
-    };
-    let (_, base_outcome) = read_fixture_wire(TIMED_MODEL_NODES, &base_wire);
-    let Read::Verified {
-        admitted,
-        timed_models,
-        ..
-    } = base_outcome
-    else {
-        panic!("fixture with another same-dimension time unit admits: {base_outcome:?}");
-    };
-    let [original] = timed_models.as_slice() else {
-        panic!("one timed model reconstructs");
-    };
-
-    let mut cases = Vec::new();
-    let mut changed_unit = original.clone();
-    changed_unit.source.unit = serde_json::from_value(alternate_unit.clone()).unwrap();
-    for reset in &mut changed_unit.resets {
-        reset.value_type = changed_unit.source.unit.clone();
-    }
-    for constraint in &mut changed_unit.constraints {
-        constraint.bound_type = changed_unit.source.unit.clone();
-    }
-    cases.push(("unit", changed_unit));
-
-    let mut changed_path = original.clone();
-    let audit_key = admitted
-        .resolved_graph()
-        .nodes
-        .iter()
-        .find(|node| {
-            node.node_tag.as_ref() == "value"
-                && node.semantic_form.as_ref() == "literal"
-                && serde_json::to_string(&node.body)
-                    .expect("the checked body serializes")
-                    .contains("audit")
-        })
-        .expect("fixture text key value")
-        .node_id
-        .clone();
-    let super::timed_model::ClockPathStep::Slot { selector, .. } =
-        &mut changed_path.clock_places[0].path[1]
-    else {
-        panic!("fixture clock path has a map key selector");
-    };
-    *selector = audit_key;
-    cases.push(("path", changed_path));
-
-    let mut changed_bound = original.clone();
-    changed_bound.constraints[0].bound = "7/2".to_owned();
-    cases.push(("bound", changed_bound));
-
-    let mut changed_comparison = original.clone();
-    changed_comparison.constraints[0].comparison = super::timed_model::ClockComparison::Lt;
-    cases.push(("comparison", changed_comparison));
-
-    let mut changed_reset = original.clone();
-    changed_reset.resets[0].value = "5/2".to_owned();
-    cases.push(("reset", changed_reset));
-
-    let id_for = |package: &filament_contract_model::CheckedPackageV2, form: &str| {
-        package
-            .resolved_graph()
-            .nodes
-            .iter()
-            .find(|node| {
-                node.node_tag.as_ref() == "timed_model" && node.semantic_form.as_ref() == form
-            })
-            .expect("timed node form")
-            .node_id
-            .clone()
-    };
-    for (case, mut expected) in cases {
-        let emission = crate::emit::emit_timed_models(
-            &admitted,
-            &[expected.clone()],
-            crate::EmitLimits::fixture(),
-        )
-        .unwrap_or_else(|error| panic!("{case} mutation emits: {error}"));
-        let wire: Value = serde_json::from_slice(emission.package().bytes()).unwrap();
-        assert_eq!(wire["name"], base_wire["name"], "{case} keeps package name");
-        let (_, outcome) = read_fixture_wire(TIMED_MODEL_NODES, &wire);
-        if case == "path" {
-            // FR-322-AC-148: a slot selector is the symbolic type node of its
-            // domain. The fixture's map admits only the one `Text` type node,
-            // so a literal-key path has no valid read-back: it rekeys the
-            // place and I2 refuses it as a malformed clock place.
-            assert!(
-                matches!(
-                    &outcome,
-                    Read::Refused(V2ReadRefusal::Envelope { refusal, .. })
-                        if refusal.cause == Some(CheckedPackageRefusalCause::MalformedClockPlace)
-                ),
-                "a literal slot selector is refused as a malformed clock place: {outcome:?}"
-            );
-            continue;
-        }
-        let Read::Verified {
-            timed_models: reread,
-            ..
-        } = outcome
-        else {
-            panic!("{case} mutation is read back by I2: {outcome:?}");
-        };
-        let [actual] = reread.as_slice() else {
-            panic!("{case} mutation leaves one timed model");
-        };
-        expected.metadata = actual.metadata.clone();
-        expected.source.metadata = actual.source.metadata.clone();
-        for (expected, actual) in expected.clock_places.iter_mut().zip(&actual.clock_places) {
-            expected.metadata = actual.metadata.clone();
-        }
-        // The referenced timed nodes are rekeyed; each reference is
-        // taken from the read-back model.
-        for (expected, actual) in expected.resets.iter_mut().zip(&actual.resets) {
-            expected.metadata = actual.metadata.clone();
-            expected.target = actual.target.clone();
-        }
-        for (expected, actual) in expected.guards.iter_mut().zip(&actual.guards) {
-            expected.metadata = actual.metadata.clone();
-            expected.parts = actual.parts.clone();
-        }
-        for (expected, actual) in expected.invariants.iter_mut().zip(&actual.invariants) {
-            expected.metadata = actual.metadata.clone();
-            expected.bounds = actual.bounds.clone();
-        }
-        for (expected, actual) in expected.urgencies.iter_mut().zip(&actual.urgencies) {
-            match (expected, actual) {
-                (
-                    super::timed_model::UrgencyNode::When { metadata, .. },
-                    super::timed_model::UrgencyNode::When {
-                        metadata: actual, ..
-                    },
-                )
-                | (
-                    super::timed_model::UrgencyNode::Operation { metadata, .. },
-                    super::timed_model::UrgencyNode::Operation {
-                        metadata: actual, ..
-                    },
-                ) => *metadata = actual.clone(),
-                _ => panic!("urgency form is unchanged"),
-            }
-        }
-        for (expected, actual) in expected.constraints.iter_mut().zip(&actual.constraints) {
-            expected.metadata = actual.metadata.clone();
-            expected.target = actual.target.clone();
-        }
-        assert_eq!(actual, &expected, "{case} typed content reads back exactly");
-    }
-
-    let tick_wire = read_fixture(&directory.join("positive-tick-timed-model-nodes.json"));
-    let (_, tick_outcome) = read_fixture_wire(TICK_TIMED_MODEL_NODES, &tick_wire);
-    let Read::Verified {
-        admitted: tick_admitted,
-        timed_models: tick_models,
-        ..
-    } = tick_outcome
-    else {
-        panic!("tick fixture admits before its period mutation: {tick_outcome:?}");
-    };
-    let mut tick_models = tick_models;
-    assert_eq!(tick_models.len(), 1, "tick fixture reconstructs one model");
-    let mut changed_tick = tick_models.remove(0);
-    let original_tick_source = id_for(&tick_admitted, "time_source");
-    changed_tick.source.period = Some("3/2".to_owned());
-    let tick_emission = crate::emit::emit_timed_models(
-        &tick_admitted,
-        std::slice::from_ref(&changed_tick),
-        crate::EmitLimits::fixture(),
-    )
-    .expect("changed tick period emits");
-    let changed_tick_wire: Value = serde_json::from_slice(tick_emission.package().bytes()).unwrap();
-    assert_eq!(changed_tick_wire["name"], tick_wire["name"]);
-    let (_, changed_tick_outcome) = read_fixture_wire(
-        "fixtures/positive-tick-timed-model-nodes.json",
-        &changed_tick_wire,
-    );
-    let Read::Verified {
-        admitted: reread_tick,
-        timed_models: reread_tick_models,
-        ..
-    } = changed_tick_outcome
-    else {
-        panic!("changed tick period reads back: {changed_tick_outcome:?}");
-    };
-    assert_ne!(id_for(&reread_tick, "time_source"), original_tick_source);
-    assert_eq!(reread_tick_models[0].source.period.as_deref(), Some("3/2"));
 }
 
 mod readback;
