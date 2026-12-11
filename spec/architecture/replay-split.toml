@@ -79,6 +79,9 @@ paths = [
     # The closure check's rejection/result records are shared with engines;
     # the checker and request handling remain at certificate rank.
     "certificate::closure::vocabulary",
+    # Data-only region clock vocabulary shared with the exact-probability
+    # engine; the RegionKey encoder and validation remain at certificate rank.
+    "probability_certificate::region_key::types",
     # Plain closed-form task-set vocabulary is shared with the zone engine.
     "certificate::closed_form::task_set::vocabulary",
     # Plan certificate request/result/failure records shared with the plan
@@ -115,12 +118,19 @@ paths = [
     # The refinement rows read from an admitted package; the reader stays at
     # the certificate rank.
     "refinement::package::vocabulary",
+    # Mapping results, borrowed row views and the protocol system's variant;
+    # the mapping rules and read interfaces stay at the certificate rank.
+    "refinement::map::vocabulary", "refinement::read::vocabulary",
+    "refinement::protocol_system::vocabulary",
     # The plan data that holds no rule; the plan step and the rule interface
     # stay at the planner rank.
     "plan_certificate::types::vocabulary",
     # FR-418's stored task-product values; certificate construction and
     # checking stay at the certificate rank.
     "certificate::task_product::vocabulary",
+    # Plain zone certificate data; the checker and its zones stay at
+    # certificate rank.
+    "certificate::zone_certificate::vocabulary",
     # Model-trace subject, settlement, value and result records consumed by
     # the protocol engine; replay behavior remains at certificate rank.
     "model_check::replay::vocabulary",
@@ -163,6 +173,8 @@ rank = 2
 paths = [
     "certificate", "hybrid", "hybrid_replay", "probability_certificate",
     "probability_certificate_wire", "probability_certificate_tests", "smt",
+    "probability_certificate::region_key::claim_clock_cap",
+    "probability_certificate::region_key::claim_clock_place",
     "certificate::timed_explore", "proof_result::plugin_read",
     "refinement", "contract_check", "not_digitisable",
     "execute::recompile", "execute::refusal",

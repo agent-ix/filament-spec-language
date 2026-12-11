@@ -26,6 +26,7 @@
 //! harnesses run that same code over a machine integer, where every
 //! addition is checked for overflow.
 
+pub use super::zone_certificate::vocabulary::LuBounds;
 use filament_exact::{Integer, NonZeroInteger};
 use ix_trace_rs::implements;
 
@@ -520,17 +521,6 @@ impl Zone<Integer> {
 pub struct Zone<W: Exact = Integer> {
     dim: usize,
     cells: Vec<Cell<W>>,
-}
-
-/// The per-clock lower and upper bounds of the aLU simulation (ADR-026
-/// EZ-4). Entry `k` is clock `k + 1`'s bound; `None` is `-∞`, a clock no
-/// constant is compared with. The reference clock's bounds are 0.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct LuBounds<W: Exact = Integer> {
-    /// `L`: the constants each clock is compared with from below.
-    pub lower: Vec<Option<W>>,
-    /// `U`: the constants each clock is compared with from above.
-    pub upper: Vec<Option<W>>,
 }
 
 /// A zone operation named an index or shape the zone does not have.
