@@ -19,7 +19,7 @@ use ix_trace_rs::implements;
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::compile::CompileUnit;
+use crate::spine::compile::CompileUnit;
 use crate::identity::PackageId;
 use crate::limits::CallerLimits;
 use crate::proof_result::plugin_replay::{

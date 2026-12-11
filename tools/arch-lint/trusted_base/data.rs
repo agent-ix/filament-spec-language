@@ -95,7 +95,7 @@ const CLASSES: Classes = Classes {
         "call_site/value_identity.rs",
         "canonical_atom.rs",
         "clause_evaluation.rs",
-        "compile.rs",
+        "spine/compile.rs",
         "compile_entry.rs",
         "composite.rs",
         "exact_probabilistic.rs",
