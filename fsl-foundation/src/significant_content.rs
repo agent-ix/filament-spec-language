@@ -18,9 +18,4 @@ impl SignificantContent {
     pub fn from_tokens<'a>(tokens: impl IntoIterator<Item = &'a [u8]>) -> Self {
         Self(tokens.into_iter().map(Box::from).collect())
     }
-
-    /// The significant token spellings, in source order.
-    pub fn tokens(&self) -> impl ExactSizeIterator<Item = &[u8]> {
-        self.0.iter().map(|spelling| &**spelling)
-    }
 }
