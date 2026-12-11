@@ -182,7 +182,13 @@ impl Bounded {
                 Some(&fixture.claims[0]),
             )
             .expect("the package lists the clause"),
-            package_provision: Ok(None),
+            package_provision: fsl_package::provide_package(
+                &fixture.package,
+                &fixture.temporal_clock_selections,
+                fsl_package::EmitLimits::fixture(),
+                &filament_exact::Cancel::new(),
+            )
+            .map(Some),
             smt_encoding: fsl_replay::SmtEncodingLimits::default(),
         }
     }
