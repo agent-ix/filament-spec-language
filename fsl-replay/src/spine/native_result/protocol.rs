@@ -17,12 +17,12 @@ use serde_json::value::RawValue;
 
 use super::wire::{present, RunResultFormat};
 use super::{
-    read_typed, NativeRunReadError, ProtocolAnalysisKind, ProtocolInconclusiveCause,
-    ProtocolRecordError, ProtocolSettlementEntry,
+    read_typed, NativeRunReadError, ProtocolAnalysisKind, ProtocolAnalysisSettlement,
+    ProtocolInconclusiveCause, ProtocolRecordError, ProtocolSettlementEntry,
 };
-use crate::model_check::settle::{Execution, ResultLabel, Truth};
+use crate::proof_result::protocol_key::ProtocolAnalysisKey;
+use crate::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use crate::proof_result::SettlementBasis;
-use crate::protocol_analysis::{ProtocolAnalysisKey, ProtocolAnalysisSettlement};
 use crate::result::{CauseCodecError, SeparatingWitnessRecord};
 use crate::shared_wire::witness_record::ProtocolWitnessWire;
 

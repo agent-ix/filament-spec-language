@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! ADR-036 PA-24, FSpec FR-352 "Protocol-analysis result": the closed shapes
-//! of a protocol-analysis record's `kind` and `settlement` members, and why a
-//! result was not written as a record. The record itself, with its writer and
-//! strict reader, is `protocol`.
+//! of a protocol-analysis record's `kind` and `settlement` members, the
+//! settlement a record is built from, and why a result was not written as a
+//! record. The record itself, with its writer and strict reader, is
+//! `protocol`.
 
 use filament_contract_model::CheckedNodeId;
 use ix_trace_rs::implements;
@@ -11,13 +12,29 @@ use serde::{Deserialize, Serialize};
 use super::wire::present;
 use super::NativeRunReadError;
 use crate::proof_result::protocol_causes::{self, UnsupportedSlug};
-use crate::proof_result::verdict_label::ResultLabel;
+use crate::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use crate::proof_result::{
-    Certification, IncompleteCause, InconclusiveCause, ProofBasis, TerminalValue,
+    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
     UnavailabilityCause,
 };
 use crate::result::CauseCodecError;
 use crate::shared_wire::node_id_text::{node_text, read_node_text, NodeTextError};
+
+/// One settled protocol analysis: the FR-331 terminal value and the FR-360
+/// label with its execution, truth and basis axes.
+#[derive(Debug)]
+pub struct ProtocolAnalysisSettlement {
+    /// The FR-331 terminal value; a `proved` one is `Uncertified`.
+    pub value: TerminalValue,
+    /// The FR-360 label.
+    pub label: ResultLabel,
+    /// The FR-243 basis.
+    pub basis: SettlementBasis,
+    /// The FR-241 execution.
+    pub execution: Execution,
+    /// The FR-242 truth.
+    pub truth: Truth,
+}
 
 /// The FSpec FR-290 kind a protocol-analysis record reports. It is the kind
 /// of the record's key, so the two cannot disagree in a written record.

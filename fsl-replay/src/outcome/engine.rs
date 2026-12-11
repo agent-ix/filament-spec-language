@@ -2,6 +2,7 @@
 //! Base-owned outcome frames read by replay-side settlement maps.
 
 pub mod zone;
+pub mod zone_data;
 
 /// The settlement frame for value-validity outcomes.
 ///

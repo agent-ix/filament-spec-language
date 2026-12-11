@@ -60,9 +60,9 @@ use fsl_replay::{
 
 use num_bigint::BigInt;
 
-pub use fsl_replay::outcome::engine::zone::{
-    ZoneCheckLimit, ZoneCheckOutcome, ZoneCheckRefusal, ZoneReduction, ZoneStats, ZoneStop,
-    ZoneUndecided,
+pub use fsl_replay::outcome::engine::zone::{ZoneCheckOutcome, ZoneCheckRefusal};
+pub use fsl_replay::outcome::engine::zone_data::{
+    ZoneCheckLimit, ZoneReduction, ZoneStats, ZoneStop, ZoneUndecided,
 };
 
 fn plus_stats(left: ZoneStats, right: ZoneStats) -> ZoneStats {

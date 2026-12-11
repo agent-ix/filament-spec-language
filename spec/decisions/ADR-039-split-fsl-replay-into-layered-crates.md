@@ -227,6 +227,7 @@ its body.
 | `TerminalRecord::proved_by_smt_proof`, `from_smt_settlement` | `SmtProofSettlement` | Settle, with the cross-check table |
 | `TerminalRecord::{with_cross_check, settle_beside, settled_beside_handed_cross_check}` | the FR-290 table | Settle, as an extension trait that the facade re-exports. The accessors and the data types stay in base |
 | `TerminalRecord::of_protocol_analysis` | `ProtocolAnalysisSettlement` | Stays in base and takes the settlement's `TerminalValue`; it reads no other member of the settlement |
+| `ProtocolAnalysisSettlement::of` | `ProtocolAnalysisResult` | Stays written in `protocol_analysis::settle`; at extraction a free function or extension trait in the engine crate. The tests in `spine::native_result::protocol::tests` that call it, and that use `crate::protocol_analysis::*`, move up or change |
 | `TerminalRecord::of_model_settlement` | `TemporalCounterexample` | Free function in the crate that owns the argument |
 | `TerminalRecord::from_plugin_counterexample` | `ReplayRefusal` | Free function in settle |
 | `TerminalRecord::from_hybrid_plugin_proof`, `SolverMethod::is_sound_for`, `SolverCoverage::covers` | hybrid decisions | Certificate crate; only the data moves down |

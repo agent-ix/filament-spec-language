@@ -1,81 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Closed recording result subtrees; byte admission establishes no lifecycle authority.
 
-use super::{Code, ConformanceAttemptOutcomeOutput, OutcomeReadError};
+use super::{
+    Code, ConformanceAttemptOutcomeOutput, ConformanceInstanceRecoveryOutput,
+    ConformanceRecoveryOutcome, OutcomeReadError, RecordingResultCause,
+};
 use fsl_foundation::{WorkflowInstanceKey, WorkflowKeyCode};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
-
-/// The native lifecycle owner's unchanged five summary spellings.
-#[derive(
-    Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, filament_canonical::FixedShape,
-)]
-#[serde(rename_all = "kebab-case")]
-pub enum ConformanceRecoveryOutcome {
-    /// No registration activated.
-    Untriggered,
-    /// An authentic activated registration still has its live thread.
-    Pending,
-    /// Every activated registration recovered.
-    Recovered,
-    /// Recovered and unsuccessful registrations coexist.
-    PartiallyRecovered,
-    /// Activated registrations exist and none recovered.
-    Unrecovered,
-}
-
-/// One original workflow instance's final authoritative native summary.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, filament_canonical::FixedShape)]
-#[serde(deny_unknown_fields)]
-pub struct ConformanceInstanceRecoveryOutput {
-    /// The original runtime's exact authority-qualified opaque key.
-    pub instance: WorkflowInstanceKey,
-    /// The native lifecycle result, independent of attempt labels.
-    pub outcome: ConformanceRecoveryOutcome,
-}
-
-/// Catalog causes for an invalid recording result.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RecordingResultCause {
-    /// A required member is absent.
-    MissingMember,
-    /// A closed subtree contains an undeclared member.
-    UnknownMember,
-    /// A present value violates its contract.
-    InvalidValue,
-}
-
-impl RecordingResultCause {
-    /// The catalog spelling, independent of display messages.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::MissingMember => "missing-member",
-            Self::UnknownMember => "unknown-member",
-            Self::InvalidValue => "invalid-value",
-        }
-    }
-
-    /// Every recording-result cause.
-    pub const fn all() -> &'static [Self] {
-        &[Self::MissingMember, Self::UnknownMember, Self::InvalidValue]
-    }
-
-    /// Resolve an exact catalog spelling.
-    pub fn from_code(code: &str) -> Option<Self> {
-        Self::all()
-            .iter()
-            .copied()
-            .find(|cause| cause.as_str() == code)
-    }
-}
-
-impl std::fmt::Display for RecordingResultCause {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
 
 fn failure(cause: RecordingResultCause, pointer: &str) -> OutcomeReadError {
     OutcomeReadError::Recording {
