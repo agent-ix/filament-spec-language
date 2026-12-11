@@ -33,7 +33,8 @@ pub use fsl_engine_kernel::exact_probabilistic::{digital_grid, model_constraints
 pub mod not_markov;
 
 /// Derive the timed context and scaled horizon for a finite timed measure.
-pub(crate) fn timed_measure_objective(
+#[doc(hidden)]
+pub fn timed_measure_objective(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<(fsl_replay::TimedProbabilityObjective, u64), ProductRefusal> {
@@ -64,9 +65,12 @@ use ix_trace_rs::implements;
 
 /// Activation roots already discovered by the exact on-each adapter: the timed
 /// states to start from and the instance binding of the inner window.
-pub(crate) struct TimedRoots {
-    pub(crate) states: Vec<fsl_eval::simulation::model::TimedState>,
-    pub(crate) binding: (
+#[doc(hidden)]
+pub struct TimedRoots {
+    #[doc(hidden)]
+    pub states: Vec<fsl_eval::simulation::model::TimedState>,
+    #[doc(hidden)]
+    pub binding: (
         fsl_eval::model_subject::ModelInstance,
         filament_exact::ObjectReference,
     ),
@@ -76,7 +80,8 @@ pub(crate) struct TimedRoots {
 /// the exact on-each adapter. This deliberately takes the admitted system and
 /// timed view so the activation-prefix traversal and each inner window product
 /// share the same package admission and model expansion.
-pub(crate) fn build_digital_from_timed_roots(
+#[doc(hidden)]
+pub fn build_digital_from_timed_roots(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
@@ -102,7 +107,8 @@ pub(crate) fn build_digital_from_timed_roots(
 
 /// Explore a workload product only until each on-each activation, retaining
 /// the exact timed state and product key of every first activation root.
-pub(crate) fn build_activation_frontier(
+#[doc(hidden)]
+pub fn build_activation_frontier(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
@@ -218,8 +224,10 @@ pub use build::build_product;
 #[cfg(feature = "test-support")]
 pub use build::probe_deep_window_keys;
 #[cfg(not(feature = "test-support"))]
-pub(crate) use build::BudgetedProductError;
-pub(crate) use build::{
+#[doc(hidden)]
+pub use build::BudgetedProductError;
+#[doc(hidden)]
+pub use build::{
     admit_in_scope, automaton_refusal, build_retaining_monitor_in_scope,
     build_retaining_monitor_routed, build_retaining_monitor_with_budget_in_scope,
 };
@@ -228,13 +236,18 @@ pub use build::{
     build_product_with_key_budget, build_product_with_region_route, build_product_with_work_scope,
     BudgetedProductError,
 };
-pub(crate) use digital::elapsed_region;
-pub(crate) use digital::symbolic_elapsed_claim;
+#[doc(hidden)]
+pub use digital::elapsed_region;
+#[doc(hidden)]
+pub use digital::symbolic_elapsed_claim;
 #[cfg(feature = "test-support")]
 pub use digital::WindowKeyProbe;
-pub(crate) use digital::ELAPSED_REWARD;
-pub(crate) use digital::{is_window_claim, is_window_mean, is_window_quantile};
-pub(crate) use fair::bottom_components;
+#[doc(hidden)]
+pub use digital::ELAPSED_REWARD;
+#[doc(hidden)]
+pub use digital::{is_window_claim, is_window_mean, is_window_quantile};
+#[doc(hidden)]
+pub use fair::bottom_components;
 pub use fair::{
     decide_fair_bounded_event, decide_fair_expected_reward, decide_fair_long_run_mdp,
     decide_fair_reachability, deterministic_policy_is_fair, induced_fair_randomized_chain,
@@ -242,16 +255,19 @@ pub use fair::{
     FairExpectedRewardResult, FairLongRunResult, FairProductError, FairRandomizedWitness,
     FairUnboundedResult, SchedulerChoice,
 };
-pub(crate) use fair::{
+#[doc(hidden)]
+pub use fair::{
     decide_fair_long_run_mdp_with_budget_and_meter, decide_fair_reachability_with_budget,
 };
 pub use fair_interval::decide_fair_reachability_threshold;
-pub(crate) use finite_horizon::round as round_probability;
+#[doc(hidden)]
+pub use finite_horizon::round as round_probability;
 pub use finite_horizon::ResetProcess;
 pub use finite_horizon::{
     backward_induction, decide_bounded_event, Dyadic, FhError, FhObjective, FhResult,
 };
-pub(crate) use finite_horizon::{
+#[doc(hidden)]
+pub use finite_horizon::{
     build_reset_process, decide_measure_exact, decide_reset_process, decide_terminal_values,
     QualifiedFhError,
 };
@@ -278,11 +294,13 @@ pub fn decide_reset_process_for_test(
 }
 pub use fsl_replay::{ClassDelta, FreeDelay, FreeDelayRow};
 pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcome};
-pub(crate) use route::{every_delay_free, every_delay_given};
+#[doc(hidden)]
+pub use route::{every_delay_free, every_delay_given};
 pub use rows::free_delays_choice;
 #[cfg(feature = "test-support")]
 pub use unbounded::polling_dense_elimination;
-pub(crate) use unbounded::same_action;
+#[doc(hidden)]
+pub use unbounded::same_action;
 pub use unbounded::{
     avoiding_policy, decide_always, decide_expected_reward, decide_long_run_mdp,
     decide_long_run_workload, decide_proper_terminal_expectation, decide_reachability,
@@ -290,7 +308,8 @@ pub use unbounded::{
     ExtRational, GainBias, LongRunResult, UnboundedError, UnboundedObjective, UnboundedOutcome,
     UnboundedResult,
 };
-pub(crate) use unbounded::{
+#[doc(hidden)]
+pub use unbounded::{
     charge_refinement_work, decide_always_with_budget, decide_delay_long_run_mdp,
     decide_expected_reward_with_budget, decide_general_delay_long_run_mdp,
     decide_long_run_mdp_with_budget_and_meter,
@@ -301,13 +320,17 @@ pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,
     EntryChoice, ProducedPath, ProducedStep, ProducedWitness, WitnessError, WitnessScope,
 };
-pub(crate) use witness::{choices_at, ProducedRandomizedWitness};
-pub(crate) use witness::{produce_partial_rejecting_witness, PartialRejectingWitnessInput};
-pub(crate) use witness::{
+#[doc(hidden)]
+pub use witness::{choices_at, ProducedRandomizedWitness};
+#[doc(hidden)]
+pub use witness::{produce_partial_rejecting_witness, PartialRejectingWitnessInput};
+#[doc(hidden)]
+pub use witness::{
     produce_quantile_witness, produce_randomized_witness, produce_witness_stopping, WitnessWork,
 };
 
-pub(crate) fn timed_region_route(
+#[doc(hidden)]
+pub fn timed_region_route(
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
 ) -> bool {
@@ -318,7 +341,8 @@ pub(crate) fn timed_region_route(
 /// numerator or denominator is longer than the budget (ADR-028 LM-1). The
 /// unbounded and fair routes keep `ExactValue` exactly when this is false.
 #[implements("FR-198-AC-7", "FR-1041-AC-1")]
-pub(crate) fn exceeds_rational_budget(values: &[ExtRational], max_rational_bits: u64) -> bool {
+#[doc(hidden)]
+pub fn exceeds_rational_budget(values: &[ExtRational], max_rational_bits: u64) -> bool {
     values.iter().any(|value| match value {
         ExtRational::Finite(value) => value.max_part_bits() > max_rational_bits,
         ExtRational::PlusInfinity => false,
@@ -326,7 +350,8 @@ pub(crate) fn exceeds_rational_budget(values: &[ExtRational], max_rational_bits:
 }
 
 #[implements("FR-877-AC-6")]
-pub(crate) fn timed_certificate_scale(
+#[doc(hidden)]
+pub fn timed_certificate_scale(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
@@ -337,16 +362,19 @@ pub(crate) fn timed_certificate_scale(
 
 /// Whether the claim is read by FR-196's window monitor, so that its timed
 /// document states the `bounded-window` form (FR-920).
-pub(crate) fn timed_window_form(claim: fsl_replay::ClaimRef<'_>) -> bool {
+#[doc(hidden)]
+pub fn timed_window_form(claim: fsl_replay::ClaimRef<'_>) -> bool {
     digital::bounded_window_form(claim)
 }
 
-pub(crate) use residual::ConcreteRun as WindowRun;
+#[doc(hidden)]
+pub use residual::ConcreteRun as WindowRun;
 
 /// The window monitor's run at the initial key `member` of a window-form
 /// claim (its model clocks of fraction classes `model_classes`); `None` for
 /// any other claim or a member out of normal form.
-pub(crate) fn window_run(
+#[doc(hidden)]
+pub fn window_run(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
@@ -1023,7 +1051,8 @@ pub enum ProductRefusal {
 }
 
 impl ProductRefusal {
-    pub(crate) fn predicate_refused(outcome: ClauseOutcome) -> Self {
+    #[doc(hidden)]
+    pub fn predicate_refused(outcome: ClauseOutcome) -> Self {
         Self::PredicateRefused(Box::new(outcome))
     }
 }
