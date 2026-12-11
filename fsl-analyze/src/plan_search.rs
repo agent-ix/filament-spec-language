@@ -5,10 +5,10 @@
 // helper feeds the analyzer item adapter's limit diagnostic.
 pub(crate) use fsl_engine_plan::plan_search::accounting_limit;
 pub use fsl_engine_plan::plan_search::{
-    certificate, replay, Certificate, CertificateKind, CertificateOutcome, CertificateReport,
+    certificate, replay, search, Certificate, CertificateOutcome, CertificateReport,
     CertificateRule, CheckedPackagePlanCertificateChecker, Direction, MonitorStep,
     ObjectiveEvaluation, ObjectiveKind, PlanBound, PlanCertificateChecker, PlanExplored, PlanFault,
     PlanLengths, PlanLimit, PlanOutcome, PlanResult, PlanRules, PlanScenario, PlanSearchError,
     PlanSearchLimits, PlanSearchRequest, PlanStatus, PlanStep, PlanStopCause, PlanView,
-    ReportedPlan, RetainedPlanSemanticIncomplete, RuleStop, StepTotal, search,
+    ReportedPlan, RetainedPlanSemanticIncomplete, RuleStop, StepTotal,
 };

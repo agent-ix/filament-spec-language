@@ -435,7 +435,7 @@ pub fn check_task_product_with_cancel(
             let mut trace = pending.trace;
             trace.steps.push(TaskProductTraceStep {
                 delay: pending.delay_since_step.add(&positive_delay),
-                transition: fsl_eval::simulation::model::TaskProductTransition::TerminalStutter,
+                transition: fsl_foundation::task_transition::TaskProductTransition::TerminalStutter,
             });
             trace.lasso_entry = Some(entry);
             if product.replay_trace_states(&trace).is_ok() {

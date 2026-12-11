@@ -18,36 +18,15 @@
 //! land; until then the envelope is built in process. [`ClaimedChange::of_witness`] is the native decode: a
 //! check-time [`FrameWitness`] (FR-115) as the change a payload claims.
 
-use filament_exact::Identifier;
 use filament_exact::NodeKey;
 
 use super::FamilyPayload;
+use crate::target::FrameOperation;
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::QualifiedName;
 use fsl_semantics::model::observation::{
     DocumentRef, FrameChange, FrameWitness, LinkDifference, SelectedObject,
 };
-
-/// The operation a frame counterexample refutes, FSpec FR-323's
-/// `frame_operation` replay target: its declaring object type's [`QualifiedName`] (`M::T`, the model alias then the type) and the
-/// operation's name.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FrameOperation {
-    /// The declaring object type, `M::T`.
-    pub object: QualifiedName,
-    /// The operation's name.
-    pub operation: Identifier,
-}
-
-impl std::fmt::Display for FrameOperation {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for segment in self.object.segments() {
-            write!(f, "{}::", segment.as_str())?;
-        }
-        f.write_str(self.operation.as_str())
-    }
-}
 
 /// The change a frame counterexample claims happened outside the frame:
 /// [`FrameChange`] (FR-115) without the frame permission it was checked
@@ -180,7 +159,9 @@ impl FamilyPayload for FrameCounterexample {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use filament_exact::Identifier;
     use fsl_foundation::diagnostic::Code;
+    use fsl_foundation::QualifiedName;
 
     fn document(name: &str) -> DocumentRef {
         DocumentRef {

@@ -11,11 +11,12 @@ use filament_semantic_value::checking::CheckMode;
 use fsl_eval::temporal::evidence::ClauseFacts;
 use fsl_eval::temporal::{
     evaluate, evaluate_finite_window, AggregateAtom, AggregateSample, AtomReading, ClockCover,
-    InsufficientData, LetterStop, LowerBoundary, ProgressClosure, ProgressCompleteness,
-    SampledWindow, TemporalLetters, TemporalOutcome, TemporalPosition, TemporalRefusal,
-    TemporalTrace, TimestampedObservation, TimestampedTrace, UndefinedCause, Valuation, Watermark,
-    WindowClock, WindowProgress, WindowTrace, DEFAULT_MAX_WINDOW_VALUES,
+    InsufficientData, LetterStop, LowerBoundary, SampledWindow, TemporalLetters, TemporalOutcome,
+    TemporalPosition, TemporalRefusal, TemporalTrace, TimestampedObservation, TimestampedTrace,
+    UndefinedCause, Valuation, Watermark, WindowClock, WindowProgress, WindowTrace,
+    DEFAULT_MAX_WINDOW_VALUES,
 };
+use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{fixture, EVENT};

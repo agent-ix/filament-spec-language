@@ -4867,6 +4867,7 @@ fn package_window_adapter_controls(
     labels: &[&str],
 ) {
     use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
     use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
     use fsl_foundation::{Source, SourceIdentity};
     use fsl_replay::spine::{self as replay, ClauseDisposition, TemporalVerdict};
@@ -5001,11 +5002,11 @@ fn package_window_adapter_controls(
     );
     let positions = [true, false, true]
         .map(|ok| replay::sample_position(&json!({"ok":{"boolean":ok}}).to_string()));
-    let progress = replay::ProgressAssertion {
+    let progress = ProgressAssertion {
         watermark: 5,
-        completeness: replay::ProgressCompleteness::Complete { through: 5 },
-        scope: replay::ProgressClosure::Closed,
-        execution: replay::ProgressClosure::Closed,
+        completeness: ProgressCompleteness::Complete { through: 5 },
+        scope: ProgressClosure::Closed,
+        execution: ProgressClosure::Closed,
     };
     let profile = view.profile().definition.identity.as_ref();
     let parameters = if profile == EVENT_POSITION {

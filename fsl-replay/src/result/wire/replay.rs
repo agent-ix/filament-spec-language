@@ -12,7 +12,8 @@ use filament_semantic_value::supplied_stop::{
 use serde::Serialize;
 use serde_json::value::RawValue;
 
-use super::{CauseCodecError, CauseWire, RecordWire};
+use super::{CauseCodecError, CauseWire};
+use crate::shared_wire::witness_record::RecordWire;
 use crate::{InputSettlement, ReplayResult, WitnessSettlement};
 
 mod arms;

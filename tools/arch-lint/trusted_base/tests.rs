@@ -87,17 +87,22 @@ impl Fixture {
         let fixture = Self(tempfile::tempdir().unwrap());
         fixture.write(
             "Cargo.toml",
-            "[workspace]\nmembers = [\"fsl-eval\", \"fsl-replay\", \"fsl-analyze\"]\nresolver = \"2\"\n",
+            "[workspace]\nmembers = [\"fsl-foundation\", \"fsl-eval\", \"fsl-replay\", \"fsl-analyze\"]\nresolver = \"2\"\n",
         );
-        fixture.package("fsl-eval", "");
+        fixture.package("fsl-foundation", "");
+        fixture.package(
+            "fsl-eval",
+            "fsl-foundation = { path = \"../fsl-foundation\" }\n",
+        );
         fixture.package(
             "fsl-replay",
-            "fsl-eval = { path = \"../fsl-eval\" }\nfilament-exact = \"1\"\n",
+            "fsl-eval = { path = \"../fsl-eval\" }\nfsl-foundation = { path = \"../fsl-foundation\" }\nfilament-exact = \"1\"\n",
         );
         fixture.package(
             "fsl-analyze",
-            "fsl-eval = { path = \"../fsl-eval\" }\nfsl-replay = { path = \"../fsl-replay\" }\n",
+            "fsl-eval = { path = \"../fsl-eval\" }\nfsl-replay = { path = \"../fsl-replay\" }\nfsl-foundation = { path = \"../fsl-foundation\" }\n",
         );
+        fixture.write("fsl-foundation/src/lib.rs", "pub mod task_transition { pub struct TaskTransitionIdentity; pub enum TaskTransitionAction { Activate } pub enum TaskProductTransition { TerminalStutter } }");
         fixture.write("fsl-eval/src/lib.rs", EVAL);
         fixture.write("fsl-replay/src/lib.rs", "");
         fixture.write("fsl-analyze/src/lib.rs", "");
@@ -604,9 +609,9 @@ pub fn probe() {
     });
     assert!(outcome.errors.is_empty(), "{}", outcome.report());
     assert_eq!(outcome.findings, [
-        "checker code names fsl_eval::probabilistic::MeasurePlan::start outside the trusted base: fsl-replay/src/certificate.rs:4",
+        "checker code names fsl_eval::probabilistic::MeasurePlan::start outside the trusted base: fsl-replay/src/certificate.rs:6",
         "checker code names fsl_eval::probabilistic::key::MeasureProductKey::encode_into outside the trusted base: fsl-replay/src/certificate.rs:6",
-        "checker code names fsl_eval::probabilistic::key::MeasureProductKey::validate outside the trusted base: fsl-replay/src/certificate.rs:5",
+        "checker code names fsl_eval::probabilistic::key::MeasureProductKey::validate outside the trusted base: fsl-replay/src/certificate.rs:6",
     ]);
 }
 
@@ -712,7 +717,7 @@ fn moved_probabilistic_types_are_admitted_without_admitting_kernel_logic() {
     assert!(outcome.errors.is_empty(), "{}", outcome.report());
     assert_eq!(
         outcome.findings,
-        ["checker code names fsl_eval_kernel::probabilistic::advance outside the trusted base: fsl-replay/src/certificate.rs:4"]
+        ["checker code names fsl_eval_kernel::probabilistic::advance outside the trusted base: fsl-replay/src/certificate.rs:5"]
     );
 }
 
@@ -914,11 +919,11 @@ fn native_task_records_do_not_admit_plan_or_rank_derivation() {
             "fsl_eval::simulation::model::task_automaton::TaskControl",
             "fsl_eval::simulation::model::task_product::TaskProductPlan",
             "fsl_eval::simulation::model::task_product::TaskProductJob",
-            "fsl_eval::simulation::model::task_product::TaskTransitionIdentity",
+            "fsl_foundation::task_transition::TaskTransitionIdentity",
             "fsl_eval::simulation::model::task_product::TaskProductReplayRefusal",
             "fsl_eval::simulation::model::task_product::TaskProductStateKeyRefusal",
             "fsl_eval::simulation::model::task_product::TaskProductTrace",
-            "fsl_eval::simulation::model::task_product::TaskProductTransition",
+            "fsl_foundation::task_transition::TaskProductTransition",
         ],
     }];
     let fixture = Fixture::new();
@@ -941,8 +946,9 @@ fn native_task_records_do_not_admit_plan_or_rank_derivation() {
     );
     fixture.checker(
         "use fsl_eval::simulation::model::task_automaton::TaskControl;
-use fsl_eval::simulation::model::task_product::{TaskProductPlan, TaskProductJob, TaskTransitionIdentity};
-use fsl_eval::simulation::model::task_product::{TaskProductReplayRefusal, TaskProductStateKeyRefusal, TaskProductTrace, TaskProductTransition};
+use fsl_eval::simulation::model::task_product::{TaskProductPlan, TaskProductJob};
+use fsl_foundation::task_transition::{TaskTransitionIdentity, TaskProductTransition};
+use fsl_eval::simulation::model::task_product::{TaskProductReplayRefusal, TaskProductStateKeyRefusal, TaskProductTrace};
 pub fn probe() { TaskControl::rank(); TaskProductPlan::new(); }
 pub fn replay() { fsl_eval::simulation::model::task_product::TaskProductSystem::replay_trace_observed(); }",
     );
@@ -952,10 +958,10 @@ pub fn replay() { fsl_eval::simulation::model::task_product::TaskProductSystem::
     });
     assert!(outcome.errors.is_empty(), "{}", outcome.report());
     assert_eq!(outcome.findings, [
-        "checker code names fsl_eval::simulation::model::task_automaton::TaskControl::rank outside the trusted base: fsl-replay/src/certificate.rs:4",
-        "checker code names fsl_eval::simulation::model::task_product::TaskProductPlan::new outside the trusted base: fsl-replay/src/certificate.rs:4",
-        "checker code names fsl_eval::simulation::model::task_product::TaskProductSystem outside the trusted base: fsl-replay/src/certificate.rs:5",
-        "checker code names fsl_eval::simulation::model::task_product::TaskProductSystem::replay_trace_observed outside the trusted base: fsl-replay/src/certificate.rs:5",
+        "checker code names fsl_eval::simulation::model::task_automaton::TaskControl::rank outside the trusted base: fsl-replay/src/certificate.rs:5",
+        "checker code names fsl_eval::simulation::model::task_product::TaskProductPlan::new outside the trusted base: fsl-replay/src/certificate.rs:5",
+        "checker code names fsl_eval::simulation::model::task_product::TaskProductSystem outside the trusted base: fsl-replay/src/certificate.rs:6",
+        "checker code names fsl_eval::simulation::model::task_product::TaskProductSystem::replay_trace_observed outside the trusted base: fsl-replay/src/certificate.rs:6",
     ]);
 }
 

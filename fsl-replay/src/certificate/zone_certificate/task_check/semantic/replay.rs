@@ -14,8 +14,10 @@ use filament_exact::Rational;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     AllowancePhase, ModelSimState, TaskProductJob, TaskProductPlan, TaskProductReplayRefusal,
-    TaskProductStateKeyRefusal, TaskProductTrace, TaskProductTransition, TaskTransitionAction,
-    TaskTransitionIdentity, TimedState, TimedSystem,
+    TaskProductStateKeyRefusal, TaskProductTrace, TimedState, TimedSystem,
+};
+use fsl_foundation::task_transition::{
+    TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
 use fsl_eval::simulation::StateKey;
 

@@ -4,9 +4,10 @@
 mod reader;
 mod types;
 
+pub use crate::limits::plan_search::{PlanLimit, PlanSearchLimits};
 pub use reader::{CheckedPlanReader, PlanReaderError};
 pub use types::{
-    Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanLengths, PlanLimit,
-    PlanOutcome, PlanRules, PlanScenario, PlanSearchLimits, PlanStep, PlanView,
-    RetainedPlanSemanticIncomplete, RuleStop, StepTotal,
+    Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanLengths, PlanOutcome,
+    PlanRules, PlanScenario, PlanStep, PlanView, RetainedPlanSemanticIncomplete, RuleStop,
+    StepTotal,
 };

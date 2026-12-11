@@ -25,8 +25,8 @@ pub(super) const CHECKED_OCCURRENCE_ROLE_READER_CALLS: &[(&str, &str, usize)] = 
     ("fsl-package/src/protocol_selection.rs", "root_node", 1),
     ("fsl-replay/src/contract_check.rs", "select_contract", 1),
     ("fsl-replay/src/contract_check/entry.rs", "with_package", 1),
-    ("fsl-replay/src/outcome.rs", "read_occurrence_role", 1),
-    ("fsl-replay/src/outcome.rs", "claim_key", 1),
+    ("fsl-replay/src/outcome/locus.rs", "read_occurrence_role", 1),
+    ("fsl-replay/src/outcome/locus.rs", "claim_key", 1),
     (
         "fsl-replay/src/shared_wire/diagnostic.rs",
         "encode_occurrence",

@@ -151,7 +151,7 @@ fn original_native_terminal_moves_inline_without_losing_analysis_or_projection_f
     let mut item = None;
     let record = match native.try_map_terminal(|terminal| {
         let (terminal, moved, previous) =
-            terminal.move_load_buffering_diagnostics_to_outcome(outcome);
+            fsl_replay::move_load_buffering_diagnostics_to_outcome(terminal, outcome);
         assert!(previous.is_none());
         item = Some(moved);
         Ok::<_, (TerminalRecord<OriginalStream>, core::convert::Infallible)>(terminal)

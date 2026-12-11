@@ -147,9 +147,9 @@ pub struct StateGraphRequest<'a> {
 
 /// A node handle of an [`ExploredStateGraph`], in discovery order.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct NodeIndex(usize);
+pub struct StateGraphNodeIndex(usize);
 
-impl NodeIndex {
+impl StateGraphNodeIndex {
     /// The zero-based discovery index.
     pub const fn index(self) -> usize {
         self.0
@@ -199,11 +199,11 @@ impl GraphNode {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GraphEdge {
     /// The source node.
-    pub source: NodeIndex,
+    pub source: StateGraphNodeIndex,
     /// The FR-120 transition identity.
     pub transition: usize,
     /// The post-state's node.
-    pub target: NodeIndex,
+    pub target: StateGraphNodeIndex,
     /// The permutation that maps the concrete successor to its canonical
     /// target; the identity when symmetry is not selected.
     pub permutation: Option<Permutation>,
@@ -217,7 +217,7 @@ pub(super) enum ParentLink {
     Edge(usize),
     /// A path-only run keeps just the canonical discovery-tree step.
     Path {
-        source: NodeIndex,
+        source: StateGraphNodeIndex,
         transition: usize,
     },
 }
@@ -249,7 +249,7 @@ pub struct ExploredStateGraph {
     /// path-only parent links.
     transitions: Vec<ModelTransition>,
     /// The nodes the run did not fully expand, with the reason.
-    pub open: BTreeMap<NodeIndex, OpenCause>,
+    pub open: BTreeMap<StateGraphNodeIndex, OpenCause>,
     /// How the run ended.
     pub end: RunEnd,
     /// The run's counts.
@@ -263,10 +263,10 @@ pub struct ExploredStateGraph {
     root: Vec<usize>,
     /// The node of each initial state of the subject, by its index in the
     /// subject's initial list.
-    initial: Vec<NodeIndex>,
+    initial: Vec<StateGraphNodeIndex>,
     /// The first node in discovery order where one of the subject's own
     /// expressions is undefined (FR-168), with where and why.
-    subject_undefined: Option<(NodeIndex, GraphUndefined)>,
+    subject_undefined: Option<(StateGraphNodeIndex, GraphUndefined)>,
     /// The identity mode used to explore this graph.
     pub fingerprint: Option<super::FingerprintOptions>,
 }
@@ -299,7 +299,7 @@ impl ExploredStateGraph {
     }
 
     /// The retained edges out of `node`, in canonical order.
-    pub fn outgoing(&self, node: NodeIndex) -> impl Iterator<Item = &GraphEdge> {
+    pub fn outgoing(&self, node: StateGraphNodeIndex) -> impl Iterator<Item = &GraphEdge> {
         self.outgoing
             .get(node.0)
             .into_iter()
@@ -308,7 +308,7 @@ impl ExploredStateGraph {
     }
 
     /// The node of each initial state of the subject, in the subject's order.
-    pub fn initial(&self) -> &[NodeIndex] {
+    pub fn initial(&self) -> &[StateGraphNodeIndex] {
         &self.initial
     }
 
@@ -316,7 +316,7 @@ impl ExploredStateGraph {
     /// node with no labels.
     pub fn reading(
         &self,
-        node: NodeIndex,
+        node: StateGraphNodeIndex,
         item: usize,
         instance: usize,
         role: PredicateRole,

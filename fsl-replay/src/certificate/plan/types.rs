@@ -1,162 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared FR-650 plan-certificate data and rule interface.
 
+pub(crate) use crate::limits::plan_search::{PlanLimit, PlanSearchLimits};
 use filament_exact::{CancelCause, LimitKind, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     Action, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
 use fsl_eval::simulation::ExpansionStop;
-use fsl_foundation::setting::{Setting, SettingLimits};
 use ix_trace_rs::implements;
 
 pub(crate) fn zero() -> Rational {
     Rational::from_integer(filament_exact::Integer::from(0_i64))
-}
-
-/// One FSpec FR-801 planner limit member.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub(crate) enum PlanLimit {
-    /// `max_states`: one per distinct search node admitted.
-    States,
-    /// `max_work`: steps applied, monitor updates, goal and objective
-    /// evaluations and frontier comparisons.
-    Work,
-    /// `max_certificate_entries`: one per certificate entry written.
-    CertificateEntries,
-    /// `max_check_work`: one per entry read and one per successor
-    /// re-derived by the certificate checker.
-    CheckWork,
-    /// `max_state_key_bytes`: the byte length of one canonical state key.
-    StateKeyBytes,
-}
-
-impl PlanLimit {
-    /// Every member, in FSpec FR-801's table order.
-    pub(crate) const ALL: [Self; 5] = [
-        Self::States,
-        Self::Work,
-        Self::CertificateEntries,
-        Self::CheckWork,
-        Self::StateKeyBytes,
-    ];
-
-    /// The bare member name a plan request's `limits` object uses.
-    pub(crate) const fn member(self) -> &'static str {
-        match self {
-            Self::States => "max_states",
-            Self::Work => "max_work",
-            Self::CertificateEntries => "max_certificate_entries",
-            Self::CheckWork => "max_check_work",
-            Self::StateKeyBytes => "max_state_key_bytes",
-        }
-    }
-
-    /// The `plan_search.<member>` setting name (FSpec FR-461 Behavior 5).
-    pub(crate) const fn setting(self) -> &'static str {
-        match self {
-            Self::States => "plan_search.max_states",
-            Self::Work => "plan_search.max_work",
-            Self::CertificateEntries => "plan_search.max_certificate_entries",
-            Self::CheckWork => "plan_search.max_check_work",
-            Self::StateKeyBytes => "plan_search.max_state_key_bytes",
-        }
-    }
-
-    /// FSpec FR-801's published default for this member.
-    pub(crate) const fn default_value(self) -> u64 {
-        match self {
-            Self::States => 10_000_000,
-            Self::Work | Self::CheckWork => 100_000_000,
-            Self::CertificateEntries => 16_777_216,
-            Self::StateKeyBytes => 1_048_576,
-        }
-    }
-}
-
-/// FSpec FR-801's planner limits, every member at least 1.
-///
-/// [`Default`] gives the published defaults; [`Self::set`] replaces one
-/// member for one request and leaves the others at their values.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct PlanSearchLimits {
-    max_states: u64,
-    max_work: u64,
-    max_certificate_entries: u64,
-    max_check_work: u64,
-    max_state_key_bytes: u64,
-}
-
-impl Default for PlanSearchLimits {
-    fn default() -> Self {
-        Self {
-            max_states: PlanLimit::States.default_value(),
-            max_work: PlanLimit::Work.default_value(),
-            max_certificate_entries: PlanLimit::CertificateEntries.default_value(),
-            max_check_work: PlanLimit::CheckWork.default_value(),
-            max_state_key_bytes: PlanLimit::StateKeyBytes.default_value(),
-        }
-    }
-}
-
-impl PlanSearchLimits {
-    /// Replace `limit` with `value`.
-    pub(crate) fn set(&mut self, limit: PlanLimit, value: std::num::NonZeroU64) {
-        *self.slot(limit) = value.get();
-    }
-
-    /// The value in force for `limit`.
-    pub(crate) const fn get(&self, limit: PlanLimit) -> u64 {
-        match limit {
-            PlanLimit::States => self.max_states,
-            PlanLimit::Work => self.max_work,
-            PlanLimit::CertificateEntries => self.max_certificate_entries,
-            PlanLimit::CheckWork => self.max_check_work,
-            PlanLimit::StateKeyBytes => self.max_state_key_bytes,
-        }
-    }
-
-    fn slot(&mut self, limit: PlanLimit) -> &mut u64 {
-        match limit {
-            PlanLimit::States => &mut self.max_states,
-            PlanLimit::Work => &mut self.max_work,
-            PlanLimit::CertificateEntries => &mut self.max_certificate_entries,
-            PlanLimit::CheckWork => &mut self.max_check_work,
-            PlanLimit::StateKeyBytes => &mut self.max_state_key_bytes,
-        }
-    }
-}
-
-impl SettingLimits for PlanSearchLimits {
-    fn bounds(&self) -> Vec<(Setting, u64)> {
-        PlanLimit::ALL
-            .into_iter()
-            .map(|limit| (setting_for(limit), self.get(limit)))
-            .collect()
-    }
-
-    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
-        let limit = match setting {
-            Setting::PlanSearchMaxStates => PlanLimit::States,
-            Setting::PlanSearchMaxWork => PlanLimit::Work,
-            Setting::PlanSearchMaxCertificateEntries => PlanLimit::CertificateEntries,
-            Setting::PlanSearchMaxCheckWork => PlanLimit::CheckWork,
-            Setting::PlanSearchMaxStateKeyBytes => PlanLimit::StateKeyBytes,
-            _ => return false,
-        };
-        *self.slot(limit) = bound;
-        true
-    }
-}
-
-fn setting_for(limit: PlanLimit) -> Setting {
-    match limit {
-        PlanLimit::States => Setting::PlanSearchMaxStates,
-        PlanLimit::Work => Setting::PlanSearchMaxWork,
-        PlanLimit::CertificateEntries => Setting::PlanSearchMaxCertificateEntries,
-        PlanLimit::CheckWork => Setting::PlanSearchMaxCheckWork,
-        PlanLimit::StateKeyBytes => Setting::PlanSearchMaxStateKeyBytes,
-    }
 }
 
 /// The plan lengths the declaration's `domain` admits: an integer range

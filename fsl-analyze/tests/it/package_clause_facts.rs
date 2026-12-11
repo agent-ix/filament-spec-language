@@ -508,7 +508,8 @@ fn run_pair_over(
 }
 
 fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
-    use fsl_eval::temporal::{ProgressClosure, ProgressCompleteness, WindowVerdict};
+    use fsl_eval::temporal::WindowVerdict;
+    use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 
     assert!(!ws.path("program.fsl").exists());
     assert!(!ws.path(&format!("{HANDOFF}/sources")).exists());

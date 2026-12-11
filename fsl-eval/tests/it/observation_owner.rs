@@ -269,7 +269,8 @@ fn observation_producers_are_caller_owned_without_global_storage() {
 fn evidence_calls_consume_optional_activation_views_for_scopes_and_instances() {
     use crate::temporal_activation as fixture;
     use fsl_eval::temporal::evidence::{ActivationState, NonValueKind, TriggerEvidence, Truth};
-    use fsl_eval::temporal::{ProgressClosure, Valuation};
+    use fsl_eval::temporal::Valuation;
+    use fsl_foundation::progress::ProgressClosure;
     let env = fixture::env(fixture::GUARDED, "eventually[0,2] holds(p)");
     let atom = env.atom("p");
     // This low-level checked-facts fixture supplies the same opaque package
@@ -655,7 +656,8 @@ fn agree(
 fn the_owner_activation_gives_the_dispositions_fr_524_states() {
     use crate::temporal_activation as fixture;
     use fsl_eval::temporal::evidence::TriggerEvidence;
-    use fsl_eval::temporal::{ProgressClosure, ProgressCompleteness, Valuation};
+    use fsl_eval::temporal::Valuation;
+    use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
     let (env, atom) = fixture::each_env();
     let mut subject = env.subject(&[]);
     subject.canonical_package_bytes = Some(b"{}");

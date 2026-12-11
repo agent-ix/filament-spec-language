@@ -90,11 +90,12 @@ use filament_checked::model::task::ClockOp;
 use filament_checked::model::task::{Arrival, SchedulingPolicy, Task, Wcet};
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_foundation::task_transition::TaskTransitionAction;
 
 use super::task_product::{fixed_work, source_clock_maxima};
 use super::{
     CriticalityMode, ModelSimState, PlaceConstraint, TaskProductClock, TaskProductClockKind,
-    TaskProductState, TaskProductSystem, TaskTransitionAction, TimedStop,
+    TaskProductState, TaskProductSystem, TimedStop,
 };
 use crate::simulation::StateKey;
 

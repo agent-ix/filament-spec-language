@@ -90,7 +90,8 @@ fsl-replay/src/reference_codec/json.rs	u64::MAX argument	1	baseline 1 at QSL-357
 fsl-replay/src/refinement/liveness.rs	u64::MAX argument	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-replay/src/refinement/protocol_witness.rs	u64::MAX argument	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-replay/src/request/package.rs	u64::MAX argument	4	baseline 4 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
-fsl-replay/src/result/wire.rs	u64::MAX argument	10	baseline 10 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
+fsl-replay/src/result/wire.rs	u64::MAX argument	4	baseline 10 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
+fsl-replay/src/shared_wire/witness_record.rs	u64::MAX argument	6	baseline 10 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-replay/src/result/wire/value.rs	u64::MAX argument	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-replay/src/result/wire/value.rs	u64::MAX field	10	baseline 10 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-replay/src/shared_wire/transition.rs	u64::MAX argument	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above

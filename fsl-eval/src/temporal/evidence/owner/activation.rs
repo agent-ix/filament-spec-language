@@ -160,8 +160,8 @@ impl OwnerObservation {
             history.request.scope.observation_sources.clone(),
             boundary,
             match scope.closure {
-                crate::temporal::ProgressClosure::Closed => OpenClosed::Closed,
-                crate::temporal::ProgressClosure::Open => OpenClosed::Open,
+                fsl_foundation::progress::ProgressClosure::Closed => OpenClosed::Closed,
+                fsl_foundation::progress::ProgressClosure::Open => OpenClosed::Open,
             },
         );
         let closure_document = closure::derive(context, &closure_selection, limits)

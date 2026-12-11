@@ -2505,7 +2505,7 @@ mod tests {
 
     fn two_node_model_check_graph() -> (
         Vec<fsl_analyze::model_check::GraphNode>,
-        std::collections::BTreeMap<fsl_analyze::model_check::NodeIndex, fsl_replay::OpenCause>,
+        std::collections::BTreeMap<fsl_analyze::model_check::StateGraphNodeIndex, fsl_replay::OpenCause>,
         fsl_replay::RunEnd,
     ) {
         let node = |key: &[u8], depth| fsl_analyze::model_check::GraphNode {
@@ -2529,7 +2529,7 @@ mod tests {
         )
     }
 
-    // A `NodeIndex` is only minted by the explorer, so these graphs carry
+    // A `StateGraphNodeIndex` is only minted by the explorer, so these graphs carry
     // nodes and a stopped end but no edges or open frontier.
     #[trace("TC-783", "FR-298-AC-3", "FR-298-AC-10")]
     #[test]
