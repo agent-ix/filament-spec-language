@@ -3478,7 +3478,7 @@ pub(crate) enum Refusal {
     /// The original product reconstruction failure with physical allocation evidence.
     NativeProduct(fsl_replay::ProductClosureRefusal),
     /// The original physical predicate-construction source returned by statistical settlement.
-    NativeStatistical(fsl_replay::statistical::UnsettledRefusal),
+    NativeStatistical(fsl_replay::settle::UnsettledRefusal),
     /// A physical graph construction refusal and its original failing native instance.
     NativeGraphConstruction {
         original: fsl_replay::StateGraphInstanceOutcome,
