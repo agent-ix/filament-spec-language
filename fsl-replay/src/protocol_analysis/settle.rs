@@ -12,22 +12,7 @@ use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
     UnavailabilityCause,
 };
-
-/// One settled protocol analysis: the FR-331 terminal value and the FR-360
-/// label with its execution, truth and basis axes.
-#[derive(Debug)]
-pub struct ProtocolAnalysisSettlement {
-    /// The FR-331 terminal value; a `proved` one is `Uncertified`.
-    pub value: TerminalValue,
-    /// The FR-360 label.
-    pub label: ResultLabel,
-    /// The FR-243 basis.
-    pub basis: SettlementBasis,
-    /// The FR-241 execution.
-    pub execution: Execution,
-    /// The FR-242 truth.
-    pub truth: Truth,
-}
+use crate::spine::ProtocolAnalysisSettlement;
 
 impl ProtocolAnalysisSettlement {
     /// The settlement of `result` (FR-573's map).

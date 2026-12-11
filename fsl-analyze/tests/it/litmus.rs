@@ -512,7 +512,7 @@ fn linked(declarations: PackageDeclarations, mode: CheckMode, body: &str) -> Che
             false,
         )
         .unwrap_or_else(|refusal| panic!("{body}: the unit checks: {refusal:?}"));
-    CheckedPackage::link_prepared(graph, owner).expect("the original source owner links")
+    fsl_package::link_prepared(graph, owner).expect("the original source owner links")
 }
 
 /// An attempt `node` by role `role` of `owner::operation` with `ordering`

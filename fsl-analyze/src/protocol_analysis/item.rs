@@ -11,10 +11,8 @@ use filament_contract_model::CheckedPackageV2;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::protocol::ProtocolRefusal;
 use fsl_foundation::{BackendId, Code, RequestIndex};
-use fsl_replay::protocol_analysis::{
-    AnalysisOutcome, ProtocolAnalysisCounterexample, ProtocolAnalysisSettlement,
-};
-use fsl_replay::spine::{ProtocolAnalysisRecord, ProtocolRecordError};
+use fsl_replay::protocol_analysis::{AnalysisOutcome, ProtocolAnalysisCounterexample};
+use fsl_replay::spine::{ProtocolAnalysisRecord, ProtocolAnalysisSettlement, ProtocolRecordError};
 use fsl_replay::{DeclineCode, IncompleteCause, ProofRefusalCause, TerminalRecord};
 use fsl_route::Mode;
 use ix_trace_rs::implements;
@@ -102,14 +100,12 @@ fn finite_replay_refutation_report(
 /// Keep package projection budgets and unavailable facts distinct from a
 /// broken replay invariant.
 #[implements("FR-941-AC-4", "FR-850-AC-2")]
-fn package_clause_failure(
-    error: fsl_eval::simulation::model::PendingClauseForm,
-) -> EngineReport {
+fn package_clause_failure(error: fsl_eval::simulation::model::PendingClauseForm) -> EngineReport {
+    use super::finite_replay::ReplayFault;
     use filament_semantic_value::catalog::CatalogCoded;
     use fsl_eval::simulation::model::PendingClauseForm;
     use fsl_semantics::check::PackageClauseRefusal;
     use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
-    use super::finite_replay::ReplayFault;
     match error {
         PendingClauseForm::Use(error) => EngineReport::Refused(Refusal::ReferenceOutput(Box::new(
             fsl_replay::ReferenceOutputError::UseForm(Box::new(error)),
@@ -172,8 +168,8 @@ pub(crate) fn finite_replay_item<'a>(
     let source_observation = analysis.source_observation.clone();
     let input = input.clone();
     let engine_limits = finite_replay_limits(limits);
-    let diagnostics = trace.is_ok()
-        && crate::analyze::diagnostics::requires_grant(&input, protocol.name(), &[]);
+    let diagnostics =
+        trace.is_ok() && crate::analyze::diagnostics::requires_grant(&input, protocol.name(), &[]);
     AnalyzeItem::new_with_output_admission(
         index,
         Capability::FiniteReplay,
@@ -198,8 +194,7 @@ pub(crate) fn finite_replay_item<'a>(
                         super::finite_replay::FiniteReplayReport::Declined {
                             cause: defect.cause(),
                             position: defect.position(),
-                            path: Some(defect.path().to_owned())
-                                .filter(|path| !path.is_empty()),
+                            path: Some(defect.path().to_owned()).filter(|path| !path.is_empty()),
                         },
                     )));
                 }
@@ -269,8 +264,7 @@ pub(crate) fn package_finite_replay_item<'a>(
                         super::finite_replay::FiniteReplayReport::Declined {
                             cause: defect.cause(),
                             position: defect.position(),
-                            path: Some(defect.path().to_owned())
-                                .filter(|path| !path.is_empty()),
+                            path: Some(defect.path().to_owned()).filter(|path| !path.is_empty()),
                         },
                     )));
                 }
@@ -304,10 +298,8 @@ pub(crate) struct FiniteReplayMaterializer<'a> {
     pub(crate) limits: &'a AnalyzeLimits,
     pub(crate) provision: &'a SourceProvision,
     pub(crate) backend: &'static str,
-    pub(crate) invocation:
-        Option<&'a filament_semantic_value::value_path::InvocationDocumentRef>,
-    pub(crate) source_observation:
-        Option<&'a fsl_semantics::model::observation::DocumentRef>,
+    pub(crate) invocation: Option<&'a filament_semantic_value::value_path::InvocationDocumentRef>,
+    pub(crate) source_observation: Option<&'a fsl_semantics::model::observation::DocumentRef>,
 }
 
 impl super::finite_replay::FiniteReplayMaterializer for FiniteReplayMaterializer<'_> {
@@ -315,7 +307,9 @@ impl super::finite_replay::FiniteReplayMaterializer for FiniteReplayMaterializer
     fn materialize(
         &mut self,
         request: super::finite_replay::FiniteReplayMaterialization,
-        payload: &fsl_replay::TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>,
+        payload: &fsl_replay::TemporalCounterexample<
+            fsl_eval::simulation::protocol::ProtocolTransition,
+        >,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> super::finite_replay::FiniteReplayMaterializationResult {
         let shape = request.shape;
@@ -359,10 +353,8 @@ pub(crate) struct PackageFiniteReplayMaterializer<'a> {
     pub(crate) binding: &'a SubjectBinding<'a>,
     pub(crate) limits: &'a AnalyzeLimits,
     pub(crate) supply: fsl_replay::HandoffSupply<'a>,
-    pub(crate) invocation:
-        Option<&'a filament_semantic_value::value_path::InvocationDocumentRef>,
-    pub(crate) source_observation:
-        Option<&'a fsl_semantics::model::observation::DocumentRef>,
+    pub(crate) invocation: Option<&'a filament_semantic_value::value_path::InvocationDocumentRef>,
+    pub(crate) source_observation: Option<&'a fsl_semantics::model::observation::DocumentRef>,
 }
 
 impl super::finite_replay::FiniteReplayMaterializer for PackageFiniteReplayMaterializer<'_> {
@@ -370,7 +362,9 @@ impl super::finite_replay::FiniteReplayMaterializer for PackageFiniteReplayMater
     fn materialize(
         &mut self,
         request: super::finite_replay::FiniteReplayMaterialization,
-        payload: &fsl_replay::TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>,
+        payload: &fsl_replay::TemporalCounterexample<
+            fsl_eval::simulation::protocol::ProtocolTransition,
+        >,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> super::finite_replay::FiniteReplayMaterializationResult {
         let shape = request.shape;
@@ -394,13 +388,12 @@ impl super::finite_replay::FiniteReplayMaterializer for PackageFiniteReplayMater
                 source_observation: self.source_observation,
             };
             if let Some(occurrence) = request.model_subject_occurrence.as_ref() {
-                let (wire, target, envelope) =
-                    crate::analyze::request_and_envelope_model_subject(
-                        parts,
-                        occurrence,
-                        payload,
-                        output_owner,
-                    )?;
+                let (wire, target, envelope) = crate::analyze::request_and_envelope_model_subject(
+                    parts,
+                    occurrence,
+                    payload,
+                    output_owner,
+                )?;
                 fsl_replay::replay_protocol_trace_from_model_subject_package(
                     wire,
                     self.binding.packages,

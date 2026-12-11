@@ -842,7 +842,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
             ));
         }
     };
-    let accounting = match fsl_replay::outcome::accounting::RecordingAccountingStorage::prepare(
+    let accounting = match fsl_replay::outcome::recording_accounting::RecordingAccountingStorage::prepare(
         system, original, cancel, locus,
     ) {
         Ok(accounting) => accounting,
@@ -1256,7 +1256,7 @@ fn recording_incremental_native_report<M: fsl_eval::simulation::protocol::Memory
     index: fsl_foundation::RequestIndex,
     assessment: std::sync::Arc<super::recording::RecordingAssessment>,
     mut publication: fsl_replay::outcome::SharedRecordingOutput,
-    accounting: fsl_replay::outcome::accounting::RecordingAccountingStorage,
+    accounting: fsl_replay::outcome::recording_accounting::RecordingAccountingStorage,
     terminal: TerminalRecord,
     native_prefixes: Option<Vec<std::sync::Arc<super::recording::RecordingAssessment>>>,
     partials: Vec<RecordingPartialPublication>,

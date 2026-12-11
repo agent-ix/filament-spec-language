@@ -159,7 +159,7 @@ fn composition(producer: &Dependency, consumer: &Dependency, members: &str) -> C
             &fsl_eval::value::S6aRewardEvaluator,
         )
         .expect("the composition checks");
-    CheckedPackage::link_with(
+    fsl_package::link_with(
         graph,
         [producer, consumer]
             .into_iter()

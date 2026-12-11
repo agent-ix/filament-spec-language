@@ -1068,7 +1068,7 @@ fn a_denied_root_call_is_located_at_the_declaring_graphs_body_root() {
             &fsl_eval::value::S6aRewardEvaluator,
         )
         .unwrap();
-    let root = CheckedPackage::link_with(
+    let root = fsl_package::link_with(
         graph,
         vec![Import {
             identity: LibraryName::new("lib.g").unwrap(),

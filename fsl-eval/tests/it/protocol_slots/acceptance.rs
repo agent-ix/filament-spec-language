@@ -349,7 +349,7 @@ fn ep_observation_state<'a>(
     relationship_target: Option<(&str, &str)>,
     extra_other_nodes: &[&str],
 ) -> ObservationAdmission<fsl_package::AdmittedProtocolObservation<'a>> {
-    let evaluation_view = package.evaluation_view();
+    let evaluation_view = fsl_package::evaluation_view::evaluation_view(&package);
     ep_observation_state_through_view(
         package,
         &evaluation_view,
@@ -1059,7 +1059,7 @@ fn observation_with_objects<'a>(
     ObservationAdmission<fsl_package::AdmittedProtocolObservation<'a>>,
     ObjectReference,
 ) {
-    let evaluation_view = package.evaluation_view();
+    let evaluation_view = fsl_package::evaluation_view::evaluation_view(&package);
     observation_through_view(package, &evaluation_view, view, keys, complete)
 }
 
@@ -3984,7 +3984,7 @@ fn reader_backed_projection_preserves_compound_quantity_identity() {
         );
     let (package, model_view) = fixture_from_source(&source);
     let selected = slot(&package, "Refunds", "Refunds", "captures", Some(1));
-    let view = package.evaluation_view();
+    let view = fsl_package::evaluation_view::evaluation_view(&package);
     let selected_term = view
         .select_protocol_slot(&fsl_package::ProtocolSlotDescriptor::new(
             selected.node.clone(),
@@ -4370,7 +4370,7 @@ fn foreign_reference_in_a_non_reference_binder_omits_the_required_universe() {
 #[trace("FR-390-AC-14")]
 fn protocol_source_location_is_the_binders_first_occurrence() {
     let package = fixture();
-    let view = package.evaluation_view();
+    let view = fsl_package::evaluation_view::evaluation_view(&package);
     let capture = slot(&package, "Refunds", "Refunds", "captures", Some(0));
     let selected = view
         .select_protocol_slot(&fsl_package::ProtocolSlotDescriptor::new(
@@ -4404,7 +4404,7 @@ fn protocol_source_location_is_the_binders_first_occurrence() {
 #[trace("FR-390-AC-14")]
 fn selected_protocol_term_is_bound_to_its_receiver_package_and_view() {
     let first_package = fixture();
-    let first_view = first_package.evaluation_view();
+    let first_view = fsl_package::evaluation_view::evaluation_view(&first_package);
     let capture = slot(&first_package, "Refunds", "Refunds", "captures", Some(0));
     let descriptor = fsl_package::ProtocolSlotDescriptor::new(
         capture.node.clone(),
@@ -4416,14 +4416,14 @@ fn selected_protocol_term_is_bound_to_its_receiver_package_and_view() {
         .expect("the first view selects the checked capture expression");
 
     let second_package = fixture();
-    let second_view = second_package.evaluation_view();
+    let second_view = fsl_package::evaluation_view::evaluation_view(&second_package);
     let supply = ProtocolSupply {
         binders: Vec::new(),
         observation: None,
     };
     let mut meter = Meter::new(UNLIMITED);
     let before = meter.clone();
-    let alternate_view = first_package.evaluation_view();
+    let alternate_view = fsl_package::evaluation_view::evaluation_view(&first_package);
     let same_package_other_view = first_package.evaluate_selected_protocol_slot(
         &alternate_view,
         &selected,
@@ -4567,7 +4567,7 @@ fn recursive_required_populations_follow_walk_order_before_dangling_checks() {
         authority: "test".to_owned(),
         identity: "fr106-ac64".to_owned(),
     };
-    let evaluation_view = package.evaluation_view();
+    let evaluation_view = fsl_package::evaluation_view::evaluation_view(&package);
     let observe = |incomplete: &[&str], dangling: bool| {
         let other_next = serde_json::json!({"present": {"reference": {
             "population": model::id("otherNodes"), "key": "child"
@@ -4689,7 +4689,7 @@ fn recursive_required_populations_follow_walk_order_before_dangling_checks() {
 #[trace("TC-1071", "FR-106-AC-65")]
 fn a_seed_population_without_a_row_is_a_missing_required_artifact() {
     let (package, view) = fixture_with_view();
-    let evaluation_view = package.evaluation_view();
+    let evaluation_view = fsl_package::evaluation_view::evaluation_view(&package);
     let capture = slot(&package, "Refunds", "Refunds", "captures", Some(0));
     for (row, incomplete, code) in [
         (
@@ -4875,7 +4875,7 @@ fn another_model_snapshot_returns_the_original_fsv_refusal() {
     let snapshots = [(selected.clone(), serde_json::to_vec(&snapshot).unwrap())]
         .into_iter()
         .collect();
-    let admission = package.evaluation_view().admit_protocol_observation(
+    let admission = fsl_package::evaluation_view::evaluation_view(&package).admit_protocol_observation(
         &package.checked().model_selections()[0],
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
@@ -4998,7 +4998,7 @@ fn the_bare_selection_equals_the_source_selection_for_every_tc1070_slot() {
             &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the fixture budget admits the supply");
-    let view = package.evaluation_view();
+    let view = fsl_package::evaluation_view::evaluation_view(&package);
     let row_origins: std::collections::BTreeSet<String> = v2
         .checked_term_data()
         .unwrap()
@@ -5190,7 +5190,7 @@ fn the_bare_selection_refuses_as_the_source_selection_does() {
             &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the fixture budget admits the supply");
-    let view = package.evaluation_view();
+    let view = fsl_package::evaluation_view::evaluation_view(&package);
     let clause = slot(&package, "Refunds", "Refunds", "activation.guard", None).node;
     let descriptor = |member: &str, index| {
         fsl_package::ProtocolSlotDescriptor::new(clause.clone(), member, index)
@@ -5272,7 +5272,7 @@ fn a_related_call_is_located_alike_on_both_routes() {
             &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the fixture budget admits the supply");
-    let view = package.evaluation_view();
+    let view = fsl_package::evaluation_view::evaluation_view(&package);
     for (member, side) in [("related.from", "from"), ("related.to", "to")] {
         let wanted = slot(&package, "Pipeline", "Got", member, Some(0));
         let descriptor =
@@ -5341,7 +5341,7 @@ fn the_two_record_related_variant_is_located_alike_in_each_clause_order() {
                 &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
             )
             .expect("the fixture budget admits the supply");
-        let view = package.evaluation_view();
+        let view = fsl_package::evaluation_view::evaluation_view(&package);
         let located = |member: &str, index: usize| {
             let wanted = slot(&package, "Pipeline", "Got", member, Some(index));
             let descriptor =

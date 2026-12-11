@@ -1234,8 +1234,7 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
     let cancel = Cancel::new();
     let mut owner =
         fsl_package::UseEmissionBudget::new(SpineLimits::default().package.emit(), &cancel);
-    let emission = package
-        .source_emission_operation(&mut owner)
+    let emission = fsl_package::source_emission_operation(&package, &mut owner)
         .expect("the prepared source owns its emission")
         .emit(&fsl_package::EmitRequest {
             temporal_selections: Some(&world.window.selections),

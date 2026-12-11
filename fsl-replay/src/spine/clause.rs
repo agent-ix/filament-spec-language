@@ -2390,8 +2390,7 @@ fn run_compiled_value_invariants(
     )
     .map_err(|refusal| ValueInvariantsBatchFailure::Read(Box::new(refusal)))?;
     let mut budget = compiled.read.native_join_budget();
-    let supply = read
-        .source_supply(&mut budget)
+    let supply = fsl_package::source_supply(&read, &mut budget)
         .map_err(ValueInvariantsBatchFailure::Supply)?;
     let bare = supply
         .bare(&read, &mut budget)

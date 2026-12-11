@@ -20,6 +20,12 @@ crate, settled cut 2, criterion 3 and the extraction plan. Amended 2026-12-10
 Amended 2026-12-10 (QSL-4421): the rows for the certificate data that base
 modules read.
 
+The timed forward-closure checker and its embedded tests live in
+`certificate::timed_explore` at rank 2. Its timed model inputs remain rank 0;
+`timed` retains only shared timed-model helpers. Existing callers import the
+checker from its certificate owner. FR-1051 continues to classify the checker
+file as checker code.
+
 ## Context
 
 `fsl-replay` holds 59 top-level modules and about 442,000 lines. One cycle of
@@ -221,6 +227,7 @@ its body.
 | `TerminalRecord::proved_by_smt_proof`, `from_smt_settlement` | `SmtProofSettlement` | Settle, with the cross-check table |
 | `TerminalRecord::{with_cross_check, settle_beside, settled_beside_handed_cross_check}` | the FR-290 table | Settle, as an extension trait that the facade re-exports. The accessors and the data types stay in base |
 | `TerminalRecord::of_protocol_analysis` | `ProtocolAnalysisSettlement` | Stays in base and takes the settlement's `TerminalValue`; it reads no other member of the settlement |
+| `ProtocolAnalysisSettlement::of` | `ProtocolAnalysisResult` | Stays written in `protocol_analysis::settle`; at extraction a free function or extension trait in the engine crate. The tests in `spine::native_result::protocol::tests` that call it, and that use `crate::protocol_analysis::*`, move up or change |
 | `TerminalRecord::of_model_settlement` | `TemporalCounterexample` | Free function in the crate that owns the argument |
 | `TerminalRecord::from_plugin_counterexample` | `ReplayRefusal` | Free function in settle |
 | `TerminalRecord::from_hybrid_plugin_proof`, `SolverMethod::is_sound_for`, `SolverCoverage::covers` | hybrid decisions | Certificate crate; only the data moves down |
@@ -230,7 +237,8 @@ its body.
 | `InconclusiveCause::ScalarAgrees` | `ScalarAgreement`, whose claim and outcome are scalar replay types | `ScalarAgreement` is base and holds the claim and outcome behind a base crate trait that the scalar replay implements, so the cause still names both (FR-357-AC-10). `claim` and `outcome` are written in the scalar module and return `Option`. At extraction they become an extension trait, `ScalarAgreement::new` becomes a free function, and the base trait, `ScalarAgreement::retaining` and `ScalarAgreement::agreed` are widened to the engine crate (criterion 3). The public-surface inventory drops the `ScalarAgreement::claim` and `ScalarAgreement::outcome` re-export rows because the scanner names an inherent method by the module of its impl block; the surface did not shrink, and the two method rows remain. Rejected: moving the claim types down (more than 20 field types, criterion 2); a digest or rendered summary (loses the claim identity FR-357 requires); a second payload type beside the engine's (adds public items); an encoded claim (a new encoding and new work charges) |
 | `MatchWitnessCheck` variant `Refused` | `ReplayRefusal` | No base item names `MatchWitnessCheck`, so it moves whole to `model_check::hyper_replay`, which returns it |
 | `TerminalRecord::{proved_by_exact_certificate, proved_by_value_bounds, proved_by_partial_value_bounds}`, `ProofBasis::{from_exact_probability, from_probability_bounds, from_partial_probability_bounds}` | `ExactProbabilityCertificateCheck` | Settle, written in `proof_result::settlement` |
-| `TerminalRecord::{refuted_by_assignment, refuted_by_contract, refuted_by_finite_hyper, refuted_by_probability_witness, refuted_by_timed_chain}` | a reproduced refutation token, which is not widened (criterion 3) | Settle, written in `proof_result::settlement` |
+| `TerminalRecord::{refuted_by_contract, refuted_by_finite_hyper, refuted_by_probability_witness, refuted_by_timed_chain}` | a reproduced refutation token, which is not widened (criterion 3) | Settle, written in `proof_result::settlement` |
+| `TerminalRecord::refuted_by_assignment` | a `ReproducedViolation` token, which is not widened (criterion 3) | Settle, written in `settle::value_check` |
 | `TerminalRecord::{of_hyper, of_hybrid}`, `HyperTerminalRetentionError` | `HyperRecord`, `HybridCounterexample` | Settle, written in `proof_result::settlement`. At extraction the methods of these three rows become extension traits that the facade re-exports, and the record constructor and members they use are widened to settle. The tests below that rank that call these methods (`of_hybrid` in the tests of `proof_result::retention`, `of_hyper` and `HyperTerminalRetentionError` in `proof_result::hyper_retention_tests`, `proved_by_exact_certificate` in `probability_certificate_tests`) move up with them or change |
 | `HybridTrace` and its state, jump and interval types; the FR-148 assumption evidence (`ProtocolAssumptionWitness` and its field types) | data of a solver outcome and of an `inconclusive` cause | Base (`proof_result::{hybrid_trace, assumption_witness}`). The trace reader, writer and admission stay written in `hybrid_replay::trace`; at extraction they become extension traits or free functions in the certificate crate |
 | `RecordedWarning`, `RecordedWarningView` | `StrongFairnessHint`, whose codec reads the spine's `FairnessRead` | Move down after `FairnessRead` does, which takes its read types with it, among them `DeclarationKeyWire` of the native result wire and the `Drop` and `Debug` of `EffectiveIdRead` |

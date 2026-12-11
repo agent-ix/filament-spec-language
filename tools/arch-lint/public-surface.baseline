@@ -34397,9 +34397,9 @@ origin	fsl-replay	enum	outcome::counterexample::TraceAlphabet
 baseline	fsl-replay	enum	outcome::counterexample::TraceAlphabet
 baseline	fsl-replay	enum	outcome::front_end_values::FenceCheckCause	replaces	fsl-replay	enum	spine::native_fences::FenceCheckCause
 origin	fsl-replay	enum	outcome::recording::ConformanceRecoveryOutcome
-baseline	fsl-replay	enum	outcome::recording::ConformanceRecoveryOutcome
+baseline	fsl-replay	enum	outcome::recording_vocabulary::ConformanceRecoveryOutcome	replaces	fsl-replay	enum	outcome::recording::ConformanceRecoveryOutcome
 origin	fsl-replay	enum	outcome::recording::RecordingResultCause
-baseline	fsl-replay	enum	outcome::recording::RecordingResultCause
+baseline	fsl-replay	enum	outcome::recording_vocabulary::RecordingResultCause	replaces	fsl-replay	enum	outcome::recording::RecordingResultCause
 origin	fsl-replay	enum	outcome::refinement_replay::RefinementReplayOutput
 baseline	fsl-replay	enum	outcome::refinement_replay::RefinementReplayOutput
 origin	fsl-replay	enum	plan_certificate::reader::ArgumentKey
@@ -34578,7 +34578,7 @@ origin	fsl-replay	enum	proof_result::cross_check::CrossCheckRefusal
 origin	fsl-replay	enum	proof_result::cross_check::CrossCheckRun
 origin	fsl-replay	enum	proof_result::cross_check::CrossCheckVerdict
 origin	fsl-replay	enum	proof_result::cross_check::RecordedWarningView
-baseline	fsl-replay	enum	proof_result::cross_check::RecordedWarningView
+baseline	fsl-replay	enum	proof_result::recorded_warning::RecordedWarningView	replaces	fsl-replay	enum	proof_result::cross_check::RecordedWarningView
 origin	fsl-replay	enum	proof_result::cross_check::SmtCrossCheckTool
 baseline	fsl-replay	enum	proof_result::hybrid_record::ExactRecord	replaces	fsl-replay	enum	hybrid_replay::ExactRecord
 baseline	fsl-replay	enum	proof_result::hybrid_record::StaticCheck	replaces	fsl-replay	enum	hybrid_replay::StaticCheck
@@ -34942,9 +34942,9 @@ baseline	fsl-replay	enum	spine::native_result::temporal::ClosureRead
 origin	fsl-replay	enum	spine::native_result::temporal::DimensionRead
 baseline	fsl-replay	enum	spine::native_result::temporal::DimensionRead
 origin	fsl-replay	enum	spine::native_result::temporal::FairnessGranularityRead
-baseline	fsl-replay	enum	spine::native_result::temporal::FairnessGranularityRead
+baseline	fsl-replay	enum	shared_wire::fairness::FairnessGranularityRead	replaces	fsl-replay	enum	spine::native_result::temporal::FairnessGranularityRead
 origin	fsl-replay	enum	spine::native_result::temporal::FairnessKindRead
-baseline	fsl-replay	enum	spine::native_result::temporal::FairnessKindRead
+baseline	fsl-replay	enum	shared_wire::fairness::FairnessKindRead	replaces	fsl-replay	enum	spine::native_result::temporal::FairnessKindRead
 origin	fsl-replay	enum	spine::native_result::temporal::GuardRead
 baseline	fsl-replay	enum	spine::native_result::temporal::GuardRead
 origin	fsl-replay	enum	spine::native_result::temporal::IndeterminateReasonRead
@@ -36658,11 +36658,11 @@ baseline	fsl-replay	field	model_check::replay::ProtocolTraceSubject::protocol
 origin	fsl-replay	field	model_check::replay::ProtocolTraceSubject::roles
 baseline	fsl-replay	field	model_check::replay::ProtocolTraceSubject::roles
 origin	fsl-replay	field	model_check::replay::StrongFairnessHint::first_enabled_position
-baseline	fsl-replay	field	model_check::replay::StrongFairnessHint::first_enabled_position
+baseline	fsl-replay	field	shared_wire::fairness::StrongFairnessHint::first_enabled_position	replaces	fsl-replay	field	model_check::replay::StrongFairnessHint::first_enabled_position
 origin	fsl-replay	field	model_check::replay::StrongFairnessHint::identity
-baseline	fsl-replay	field	model_check::replay::StrongFairnessHint::identity
+baseline	fsl-replay	field	shared_wire::fairness::StrongFairnessHint::identity	replaces	fsl-replay	field	model_check::replay::StrongFairnessHint::identity
 origin	fsl-replay	field	model_check::replay::StrongFairnessHint::suggested
-baseline	fsl-replay	field	model_check::replay::StrongFairnessHint::suggested
+baseline	fsl-replay	field	shared_wire::fairness::StrongFairnessHint::suggested	replaces	fsl-replay	field	model_check::replay::StrongFairnessHint::suggested
 origin	fsl-replay	field	model_check::replay::TimedReplay::digital
 baseline	fsl-replay	field	certificate::subject::TimedReplay::digital	replaces	fsl-replay	field	model_check::replay::TimedReplay::digital
 origin	fsl-replay	field	model_check::replay::TimedReplay::exploration
@@ -36790,11 +36790,11 @@ baseline	fsl-replay	field	not_digitisable::SpanStartAfterEnd::end
 origin	fsl-replay	field	not_digitisable::SpanStartAfterEnd::start
 baseline	fsl-replay	field	not_digitisable::SpanStartAfterEnd::start
 origin	fsl-replay	field	outcome::ConformanceClosureOutput::premises
-baseline	fsl-replay	field	outcome::ConformanceClosureOutput::premises
+baseline	fsl-replay	field	outcome::recording_vocabulary::ConformanceClosureOutput::premises	replaces	fsl-replay	field	outcome::ConformanceClosureOutput::premises
 origin	fsl-replay	field	outcome::ConformanceClosureOutput::producer
-baseline	fsl-replay	field	outcome::ConformanceClosureOutput::producer
+baseline	fsl-replay	field	outcome::recording_vocabulary::ConformanceClosureOutput::producer	replaces	fsl-replay	field	outcome::ConformanceClosureOutput::producer
 origin	fsl-replay	field	outcome::ConformanceClosureOutput::state
-baseline	fsl-replay	field	outcome::ConformanceClosureOutput::state
+baseline	fsl-replay	field	outcome::recording_vocabulary::ConformanceClosureOutput::state	replaces	fsl-replay	field	outcome::ConformanceClosureOutput::state
 origin	fsl-replay	field	outcome::ConformanceGlobalOutput::basis
 baseline	fsl-replay	field	outcome::ConformanceGlobalOutput::basis
 origin	fsl-replay	field	outcome::ConformanceGlobalOutput::cause
@@ -36808,21 +36808,21 @@ baseline	fsl-replay	field	outcome::ConformanceMessageBoundOutput::reached
 origin	fsl-replay	field	outcome::ConformanceMessageBoundOutput::value
 baseline	fsl-replay	field	outcome::ConformanceMessageBoundOutput::value
 origin	fsl-replay	field	outcome::ConformanceObligationOutput::attempt_outcomes
-baseline	fsl-replay	field	outcome::ConformanceObligationOutput::attempt_outcomes
+baseline	fsl-replay	field	outcome::recording_vocabulary::ConformanceObligationOutput::attempt_outcomes	replaces	fsl-replay	field	outcome::ConformanceObligationOutput::attempt_outcomes
 origin	fsl-replay	field	outcome::ConformanceObligationOutput::awaiting
-baseline	fsl-replay	field	outcome::ConformanceObligationOutput::awaiting
+baseline	fsl-replay	field	outcome::recording_vocabulary::ConformanceObligationOutput::awaiting	replaces	fsl-replay	field	outcome::ConformanceObligationOutput::awaiting
 origin	fsl-replay	field	outcome::ConformanceObligationOutput::basis
-baseline	fsl-replay	field	outcome::ConformanceObligationOutput::basis
+baseline	fsl-replay	field	outcome::recording_vocabulary::ConformanceObligationOutput::basis	replaces	fsl-replay	field	outcome::ConformanceObligationOutput::basis
 origin	fsl-replay	field	outcome::ConformanceObligationOutput::cause
-baseline	fsl-replay	field	outcome::ConformanceObligationOutput::cause
+baseline	fsl-replay	field	outcome::recording_vocabulary::ConformanceObligationOutput::cause	replaces	fsl-replay	field	outcome::ConformanceObligationOutput::cause
 origin	fsl-replay	field	outcome::ConformanceObligationOutput::obligation
-baseline	fsl-replay	field	outcome::ConformanceObligationOutput::obligation
+baseline	fsl-replay	field	outcome::recording_vocabulary::ConformanceObligationOutput::obligation	replaces	fsl-replay	field	outcome::ConformanceObligationOutput::obligation
 origin	fsl-replay	field	outcome::ConformanceObligationOutput::verdict
-baseline	fsl-replay	field	outcome::ConformanceObligationOutput::verdict
+baseline	fsl-replay	field	outcome::recording_vocabulary::ConformanceObligationOutput::verdict	replaces	fsl-replay	field	outcome::ConformanceObligationOutput::verdict
 origin	fsl-replay	field	outcome::ConformanceObligationOutput::violations
-baseline	fsl-replay	field	outcome::ConformanceObligationOutput::violations
+baseline	fsl-replay	field	outcome::recording_vocabulary::ConformanceObligationOutput::violations	replaces	fsl-replay	field	outcome::ConformanceObligationOutput::violations
 origin	fsl-replay	field	outcome::ConformanceObligationOutput::witness
-baseline	fsl-replay	field	outcome::ConformanceObligationOutput::witness
+baseline	fsl-replay	field	outcome::recording_vocabulary::ConformanceObligationOutput::witness	replaces	fsl-replay	field	outcome::ConformanceObligationOutput::witness
 origin	fsl-replay	field	outcome::ConformancePrefixOutput::cause
 baseline	fsl-replay	field	outcome::ConformancePrefixOutput::cause
 origin	fsl-replay	field	outcome::ConformancePrefixOutput::diagnostic
@@ -36842,9 +36842,9 @@ baseline	fsl-replay	field	outcome::ConformanceProjectionOutput::label
 origin	fsl-replay	field	outcome::ConformanceProjectionOutput::role
 baseline	fsl-replay	field	outcome::ConformanceProjectionOutput::role
 origin	fsl-replay	field	outcome::ConformanceRecordingIdentity::authority
-baseline	fsl-replay	field	outcome::ConformanceRecordingIdentity::authority
+baseline	fsl-replay	field	outcome::recording_vocabulary::ConformanceRecordingIdentity::authority	replaces	fsl-replay	field	outcome::ConformanceRecordingIdentity::authority
 origin	fsl-replay	field	outcome::ConformanceRecordingIdentity::identity
-baseline	fsl-replay	field	outcome::ConformanceRecordingIdentity::identity
+baseline	fsl-replay	field	outcome::recording_vocabulary::ConformanceRecordingIdentity::identity	replaces	fsl-replay	field	outcome::ConformanceRecordingIdentity::identity
 origin	fsl-replay	field	outcome::ConformanceReplayOutput::reproduced
 baseline	fsl-replay	field	outcome::ConformanceReplayOutput::reproduced
 origin	fsl-replay	field	outcome::DocumentObjectLocus::key
@@ -36939,9 +36939,9 @@ baseline	fsl-replay	field	outcome::hint::HintRow::selection
 origin	fsl-replay	field	outcome::hint::HintRow::text
 baseline	fsl-replay	field	outcome::hint::HintRow::text
 origin	fsl-replay	field	outcome::recording::ConformanceInstanceRecoveryOutput::instance
-baseline	fsl-replay	field	outcome::recording::ConformanceInstanceRecoveryOutput::instance
+baseline	fsl-replay	field	outcome::recording_vocabulary::ConformanceInstanceRecoveryOutput::instance	replaces	fsl-replay	field	outcome::recording::ConformanceInstanceRecoveryOutput::instance
 origin	fsl-replay	field	outcome::recording::ConformanceInstanceRecoveryOutput::outcome
-baseline	fsl-replay	field	outcome::recording::ConformanceInstanceRecoveryOutput::outcome
+baseline	fsl-replay	field	outcome::recording_vocabulary::ConformanceInstanceRecoveryOutput::outcome	replaces	fsl-replay	field	outcome::recording::ConformanceInstanceRecoveryOutput::outcome
 origin	fsl-replay	field	outcome::refinement_replay::RefinementReplayTarget::refinement
 baseline	fsl-replay	field	outcome::refinement_replay::RefinementReplayTarget::refinement
 origin	fsl-replay	field	outcome::unspelled::UnspelledMember::at
@@ -39562,15 +39562,15 @@ baseline	fsl-replay	field	spine::native_result::NativeRunLimits::max_input_bytes
 origin	fsl-replay	field	spine::native_result::NativeRunLimits::max_working_bytes
 baseline	fsl-replay	field	spine::native_result::NativeRunLimits::max_working_bytes
 origin	fsl-replay	field	spine::native_result::temporal::FairnessOperationRead::declaring_type
-baseline	fsl-replay	field	spine::native_result::temporal::FairnessOperationRead::declaring_type
+baseline	fsl-replay	field	shared_wire::fairness::FairnessOperationRead::declaring_type	replaces	fsl-replay	field	spine::native_result::temporal::FairnessOperationRead::declaring_type
 origin	fsl-replay	field	spine::native_result::temporal::FairnessOperationRead::name
-baseline	fsl-replay	field	spine::native_result::temporal::FairnessOperationRead::name
+baseline	fsl-replay	field	shared_wire::fairness::FairnessOperationRead::name	replaces	fsl-replay	field	spine::native_result::temporal::FairnessOperationRead::name
 origin	fsl-replay	field	spine::native_result::temporal::FairnessRead::granularity
-baseline	fsl-replay	field	spine::native_result::temporal::FairnessRead::granularity
+baseline	fsl-replay	field	shared_wire::fairness::FairnessRead::granularity	replaces	fsl-replay	field	spine::native_result::temporal::FairnessRead::granularity
 origin	fsl-replay	field	spine::native_result::temporal::FairnessRead::kind
-baseline	fsl-replay	field	spine::native_result::temporal::FairnessRead::kind
+baseline	fsl-replay	field	shared_wire::fairness::FairnessRead::kind	replaces	fsl-replay	field	spine::native_result::temporal::FairnessRead::kind
 origin	fsl-replay	field	spine::native_result::temporal::FairnessRead::operation
-baseline	fsl-replay	field	spine::native_result::temporal::FairnessRead::operation
+baseline	fsl-replay	field	shared_wire::fairness::FairnessRead::operation	replaces	fsl-replay	field	spine::native_result::temporal::FairnessRead::operation
 origin	fsl-replay	field	spine::native_result::temporal::model_read::ModelStepRead::delay
 origin	fsl-replay	field	spine::native_result::temporal::model_read::ModelStepRead::kind
 origin	fsl-replay	field	spine::native_result::temporal::model_read::ModelStepRead::post_state
@@ -42391,9 +42391,9 @@ baseline	fsl-replay	method	outcome::accounting::BackendTool::version
 origin	fsl-replay	method	outcome::accounting::ItemAccounting::push_warning_once
 baseline	fsl-replay	method	outcome::accounting::ItemAccounting::push_warning_once
 origin	fsl-replay	method	outcome::accounting::RecordedRecordingAccounting::original
-baseline	fsl-replay	method	outcome::accounting::RecordedRecordingAccounting::original
+baseline	fsl-replay	method	outcome::recording_accounting::RecordedRecordingAccounting::original	replaces	fsl-replay	method	outcome::accounting::RecordedRecordingAccounting::original
 origin	fsl-replay	method	outcome::accounting::RecordingAccountingStorage::record
-baseline	fsl-replay	method	outcome::accounting::RecordingAccountingStorage::record
+baseline	fsl-replay	method	outcome::recording_accounting::RecordingAccountingStorage::record	replaces	fsl-replay	method	outcome::accounting::RecordingAccountingStorage::record
 origin	fsl-replay	method	outcome::attempt_outcome::ConformanceAttemptOutcomeOutput::is_valid_outcome
 baseline	fsl-replay	method	outcome::attempt_outcome::ConformanceAttemptOutcomeOutput::is_valid_outcome
 origin	fsl-replay	method	outcome::counterexample::ModelCounterexampleWire::document
@@ -42426,11 +42426,11 @@ baseline	fsl-replay	method	outcome::hint::MissingSelection::of_assembly_cause
 origin	fsl-replay	method	outcome::hint::MissingSelection::of_model_refusal
 baseline	fsl-replay	method	outcome::hint::MissingSelection::of_model_refusal
 origin	fsl-replay	method	outcome::recording::RecordingResultCause::all
-baseline	fsl-replay	method	outcome::recording::RecordingResultCause::all
+baseline	fsl-replay	method	outcome::recording_vocabulary::RecordingResultCause::all	replaces	fsl-replay	method	outcome::recording::RecordingResultCause::all
 origin	fsl-replay	method	outcome::recording::RecordingResultCause::as_str
-baseline	fsl-replay	method	outcome::recording::RecordingResultCause::as_str
+baseline	fsl-replay	method	outcome::recording_vocabulary::RecordingResultCause::as_str	replaces	fsl-replay	method	outcome::recording::RecordingResultCause::as_str
 origin	fsl-replay	method	outcome::recording::RecordingResultCause::from_code
-baseline	fsl-replay	method	outcome::recording::RecordingResultCause::from_code
+baseline	fsl-replay	method	outcome::recording_vocabulary::RecordingResultCause::from_code	replaces	fsl-replay	method	outcome::recording::RecordingResultCause::from_code
 origin	fsl-replay	method	outcome::refinement_replay::RefinementReplayOutput::from_settlement
 baseline	fsl-replay	method	outcome::refinement_replay::RefinementReplayOutput::from_settlement
 origin	fsl-replay	method	outcome::refinement_replay::RefinementReplayOutput::validate_shape
@@ -43001,9 +43001,9 @@ baseline	fsl-replay	method	proof_result::closed_form_outcome::JobIterates::last	
 origin	fsl-replay	method	proof_result::cross_check::InconclusiveCause::read_cross_check_disagreement
 baseline	fsl-replay	method	proof_result::cross_check_vocabulary::InconclusiveCause::read_cross_check_disagreement	replaces	fsl-replay	method	proof_result::cross_check::InconclusiveCause::read_cross_check_disagreement
 origin	fsl-replay	method	proof_result::cross_check::RecordedWarningView::equal_using
-baseline	fsl-replay	method	proof_result::cross_check::RecordedWarningView::equal_using
+baseline	fsl-replay	method	proof_result::recorded_warning::RecordedWarningView::equal_using	replaces	fsl-replay	method	proof_result::cross_check::RecordedWarningView::equal_using
 origin	fsl-replay	method	proof_result::cross_check::RecordedWarningView::is_load_buffering
-baseline	fsl-replay	method	proof_result::cross_check::RecordedWarningView::is_load_buffering
+baseline	fsl-replay	method	proof_result::recorded_warning::RecordedWarningView::is_load_buffering	replaces	fsl-replay	method	proof_result::cross_check::RecordedWarningView::is_load_buffering
 origin	fsl-replay	method	proof_result::cross_check::SmtCrossCheckTool::from_name
 origin	fsl-replay	method	proof_result::cross_check::SmtCrossCheckTool::name
 origin	fsl-replay	method	proof_result::cross_check::TerminalRecord::cross_check
@@ -45677,11 +45677,8 @@ baseline	fsl-replay	reexport	CompositeParityResult::RefusedInput
 origin	fsl-replay	reexport	CompositeParityResult::terminal_value
 baseline	fsl-replay	reexport	CompositeParityResult::terminal_value
 origin	fsl-replay	reexport	ConformanceClosureOutput::premises
-baseline	fsl-replay	reexport	ConformanceClosureOutput::premises
 origin	fsl-replay	reexport	ConformanceClosureOutput::producer
-baseline	fsl-replay	reexport	ConformanceClosureOutput::producer
 origin	fsl-replay	reexport	ConformanceClosureOutput::state
-baseline	fsl-replay	reexport	ConformanceClosureOutput::state
 origin	fsl-replay	reexport	ConformanceGlobalOutput::basis
 baseline	fsl-replay	reexport	ConformanceGlobalOutput::basis
 origin	fsl-replay	reexport	ConformanceGlobalOutput::cause
@@ -45695,21 +45692,13 @@ baseline	fsl-replay	reexport	ConformanceMessageBoundOutput::reached
 origin	fsl-replay	reexport	ConformanceMessageBoundOutput::value
 baseline	fsl-replay	reexport	ConformanceMessageBoundOutput::value
 origin	fsl-replay	reexport	ConformanceObligationOutput::attempt_outcomes
-baseline	fsl-replay	reexport	ConformanceObligationOutput::attempt_outcomes
 origin	fsl-replay	reexport	ConformanceObligationOutput::awaiting
-baseline	fsl-replay	reexport	ConformanceObligationOutput::awaiting
 origin	fsl-replay	reexport	ConformanceObligationOutput::basis
-baseline	fsl-replay	reexport	ConformanceObligationOutput::basis
 origin	fsl-replay	reexport	ConformanceObligationOutput::cause
-baseline	fsl-replay	reexport	ConformanceObligationOutput::cause
 origin	fsl-replay	reexport	ConformanceObligationOutput::obligation
-baseline	fsl-replay	reexport	ConformanceObligationOutput::obligation
 origin	fsl-replay	reexport	ConformanceObligationOutput::verdict
-baseline	fsl-replay	reexport	ConformanceObligationOutput::verdict
 origin	fsl-replay	reexport	ConformanceObligationOutput::violations
-baseline	fsl-replay	reexport	ConformanceObligationOutput::violations
 origin	fsl-replay	reexport	ConformanceObligationOutput::witness
-baseline	fsl-replay	reexport	ConformanceObligationOutput::witness
 origin	fsl-replay	reexport	ConformancePrefixOutput::cause
 baseline	fsl-replay	reexport	ConformancePrefixOutput::cause
 origin	fsl-replay	reexport	ConformancePrefixOutput::diagnostic
@@ -45731,9 +45720,7 @@ baseline	fsl-replay	reexport	ConformanceProjectionOutput::label
 origin	fsl-replay	reexport	ConformanceProjectionOutput::role
 baseline	fsl-replay	reexport	ConformanceProjectionOutput::role
 origin	fsl-replay	reexport	ConformanceRecordingIdentity::authority
-baseline	fsl-replay	reexport	ConformanceRecordingIdentity::authority
 origin	fsl-replay	reexport	ConformanceRecordingIdentity::identity
-baseline	fsl-replay	reexport	ConformanceRecordingIdentity::identity
 origin	fsl-replay	reexport	ConformanceReplayOutput::reproduced
 baseline	fsl-replay	reexport	ConformanceReplayOutput::reproduced
 origin	fsl-replay	reexport	ConsequentSourceEvents
@@ -49440,11 +49427,11 @@ baseline	fsl-replay	reexport	StepSite::pointer
 origin	fsl-replay	reexport	StrongFairnessHint
 baseline	fsl-replay	reexport	StrongFairnessHint
 origin	fsl-replay	reexport	StrongFairnessHint::first_enabled_position
-baseline	fsl-replay	reexport	StrongFairnessHint::first_enabled_position
+baseline	fsl-replay	reexport	model_check::replay::StrongFairnessHint::first_enabled_position	replaces	fsl-replay	reexport	StrongFairnessHint::first_enabled_position
 origin	fsl-replay	reexport	StrongFairnessHint::identity
-baseline	fsl-replay	reexport	StrongFairnessHint::identity
+baseline	fsl-replay	reexport	model_check::replay::StrongFairnessHint::identity	replaces	fsl-replay	reexport	StrongFairnessHint::identity
 origin	fsl-replay	reexport	StrongFairnessHint::suggested
-baseline	fsl-replay	reexport	StrongFairnessHint::suggested
+baseline	fsl-replay	reexport	model_check::replay::StrongFairnessHint::suggested	replaces	fsl-replay	reexport	StrongFairnessHint::suggested
 origin	fsl-replay	reexport	SubformulaId::index
 baseline	fsl-replay	reexport	SubformulaId::index
 origin	fsl-replay	reexport	SubjectBinding::initial
@@ -53263,7 +53250,7 @@ baseline	fsl-replay	struct	model_check::replay::ModelTraceRun
 origin	fsl-replay	struct	model_check::replay::ProtocolTraceRun
 baseline	fsl-replay	struct	model_check::replay::ProtocolTraceRun
 origin	fsl-replay	struct	model_check::replay::StrongFairnessHint
-baseline	fsl-replay	struct	model_check::replay::StrongFairnessHint
+baseline	fsl-replay	struct	shared_wire::fairness::StrongFairnessHint	replaces	fsl-replay	struct	model_check::replay::StrongFairnessHint
 origin	fsl-replay	struct	model_check::replay::native_wire::CheckedItemSource
 baseline	fsl-replay	struct	model_check::replay::native_wire::CheckedItemSource
 origin	fsl-replay	struct	model_check::replay::native_wire::NativeProtocolPrefixView
@@ -53342,7 +53329,7 @@ origin	fsl-replay	struct	outcome::counterexample::TaskProductCounterexampleDocum
 baseline	fsl-replay	struct	outcome::counterexample::TaskProductCounterexampleDocument
 baseline	fsl-replay	struct	outcome::front_end_values::ParseReport	replaces	fsl-replay	struct	spine::lifecycle::ParseReport
 origin	fsl-replay	struct	outcome::recording::ConformanceInstanceRecoveryOutput
-baseline	fsl-replay	struct	outcome::recording::ConformanceInstanceRecoveryOutput
+baseline	fsl-replay	struct	outcome::recording_vocabulary::ConformanceInstanceRecoveryOutput	replaces	fsl-replay	struct	outcome::recording::ConformanceInstanceRecoveryOutput
 origin	fsl-replay	struct	outcome::refinement_replay::RefinementReplayTarget
 baseline	fsl-replay	struct	outcome::refinement_replay::RefinementReplayTarget
 origin	fsl-replay	struct	outcome::unspelled::UnspelledMember
@@ -54085,11 +54072,11 @@ baseline	fsl-replay	struct	spine::native_result::protocol_entry::UnsupportedDiag
 origin	fsl-replay	struct	spine::native_result::temporal::CounterexampleRead
 baseline	fsl-replay	struct	spine::native_result::temporal::CounterexampleRead
 origin	fsl-replay	struct	spine::native_result::temporal::EffectiveIdRead
-baseline	fsl-replay	struct	spine::native_result::temporal::EffectiveIdRead
+baseline	fsl-replay	struct	shared_wire::fairness::EffectiveIdRead	replaces	fsl-replay	struct	spine::native_result::temporal::EffectiveIdRead
 origin	fsl-replay	struct	spine::native_result::temporal::FairnessOperationRead
-baseline	fsl-replay	struct	spine::native_result::temporal::FairnessOperationRead
+baseline	fsl-replay	struct	shared_wire::fairness::FairnessOperationRead	replaces	fsl-replay	struct	spine::native_result::temporal::FairnessOperationRead
 origin	fsl-replay	struct	spine::native_result::temporal::FairnessRead
-baseline	fsl-replay	struct	spine::native_result::temporal::FairnessRead
+baseline	fsl-replay	struct	shared_wire::fairness::FairnessRead	replaces	fsl-replay	struct	spine::native_result::temporal::FairnessRead
 origin	fsl-replay	struct	spine::native_result::temporal::model_read::ModelBindingRead
 baseline	fsl-replay	struct	spine::native_result::temporal::model_read::ModelBindingRead
 origin	fsl-replay	struct	spine::native_result::temporal::model_read::ModelStepRead
@@ -54502,7 +54489,7 @@ baseline	fsl-replay	type	planner::request::DependencyGraphs
 origin	fsl-replay	type	probability_certificate_wire::CertificateCheck
 baseline	fsl-replay	type	probability_certificate_wire::CertificateCheck
 origin	fsl-replay	type	proof_result::cross_check::RecordedWarning
-baseline	fsl-replay	type	proof_result::cross_check::RecordedWarning
+baseline	fsl-replay	type	proof_result::recorded_warning::RecordedWarning	replaces	fsl-replay	type	proof_result::cross_check::RecordedWarning
 origin	fsl-replay	type	proof_result::warning_retention::RecordWarning
 baseline	fsl-replay	type	proof_result::warning_retention::RecordWarning
 origin	fsl-replay	type	protocol_analysis::strategy::ObservationClass
@@ -56313,11 +56300,11 @@ baseline	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::SourceKey
 origin	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::TimedAbstractLivenessTickSource
 baseline	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::TimedAbstractLivenessTickSource
 origin	fsl-replay	variant	outcome::engine::zone::ZoneUndecided::NoAdmittedBehaviour
-baseline	fsl-replay	variant	outcome::engine::zone::ZoneUndecided::NoAdmittedBehaviour
+baseline	fsl-replay	variant	outcome::engine::zone_data::ZoneUndecided::NoAdmittedBehaviour	replaces	fsl-replay	variant	outcome::engine::zone::ZoneUndecided::NoAdmittedBehaviour
 origin	fsl-replay	variant	outcome::engine::zone::ZoneUndecided::NoInitialState
-baseline	fsl-replay	variant	outcome::engine::zone::ZoneUndecided::NoInitialState
+baseline	fsl-replay	variant	outcome::engine::zone_data::ZoneUndecided::NoInitialState	replaces	fsl-replay	variant	outcome::engine::zone::ZoneUndecided::NoInitialState
 origin	fsl-replay	variant	outcome::engine::zone::ZoneUndecided::NoInstance
-baseline	fsl-replay	variant	outcome::engine::zone::ZoneUndecided::NoInstance
+baseline	fsl-replay	variant	outcome::engine::zone_data::ZoneUndecided::NoInstance	replaces	fsl-replay	variant	outcome::engine::zone::ZoneUndecided::NoInstance
 baseline	fsl-replay	variant	outcome::front_end_values::FenceCheckCause::Extraction	replaces	fsl-replay	variant	spine::native_fences::FenceCheckCause::Extraction
 origin	fsl-replay	variant	outcome::hint::HintCatalogError::DuplicatePair
 baseline	fsl-replay	variant	outcome::hint::HintCatalogError::DuplicatePair
@@ -56342,21 +56329,21 @@ baseline	fsl-replay	variant	outcome::hint::MissingSelection::Source
 origin	fsl-replay	variant	outcome::hint::MissingSelection::UnimportedLibrary
 baseline	fsl-replay	variant	outcome::hint::MissingSelection::UnimportedLibrary
 origin	fsl-replay	variant	outcome::recording::ConformanceRecoveryOutcome::PartiallyRecovered
-baseline	fsl-replay	variant	outcome::recording::ConformanceRecoveryOutcome::PartiallyRecovered
+baseline	fsl-replay	variant	outcome::recording_vocabulary::ConformanceRecoveryOutcome::PartiallyRecovered	replaces	fsl-replay	variant	outcome::recording::ConformanceRecoveryOutcome::PartiallyRecovered
 origin	fsl-replay	variant	outcome::recording::ConformanceRecoveryOutcome::Pending
-baseline	fsl-replay	variant	outcome::recording::ConformanceRecoveryOutcome::Pending
+baseline	fsl-replay	variant	outcome::recording_vocabulary::ConformanceRecoveryOutcome::Pending	replaces	fsl-replay	variant	outcome::recording::ConformanceRecoveryOutcome::Pending
 origin	fsl-replay	variant	outcome::recording::ConformanceRecoveryOutcome::Recovered
-baseline	fsl-replay	variant	outcome::recording::ConformanceRecoveryOutcome::Recovered
+baseline	fsl-replay	variant	outcome::recording_vocabulary::ConformanceRecoveryOutcome::Recovered	replaces	fsl-replay	variant	outcome::recording::ConformanceRecoveryOutcome::Recovered
 origin	fsl-replay	variant	outcome::recording::ConformanceRecoveryOutcome::Unrecovered
-baseline	fsl-replay	variant	outcome::recording::ConformanceRecoveryOutcome::Unrecovered
+baseline	fsl-replay	variant	outcome::recording_vocabulary::ConformanceRecoveryOutcome::Unrecovered	replaces	fsl-replay	variant	outcome::recording::ConformanceRecoveryOutcome::Unrecovered
 origin	fsl-replay	variant	outcome::recording::ConformanceRecoveryOutcome::Untriggered
-baseline	fsl-replay	variant	outcome::recording::ConformanceRecoveryOutcome::Untriggered
+baseline	fsl-replay	variant	outcome::recording_vocabulary::ConformanceRecoveryOutcome::Untriggered	replaces	fsl-replay	variant	outcome::recording::ConformanceRecoveryOutcome::Untriggered
 origin	fsl-replay	variant	outcome::recording::RecordingResultCause::InvalidValue
-baseline	fsl-replay	variant	outcome::recording::RecordingResultCause::InvalidValue
+baseline	fsl-replay	variant	outcome::recording_vocabulary::RecordingResultCause::InvalidValue	replaces	fsl-replay	variant	outcome::recording::RecordingResultCause::InvalidValue
 origin	fsl-replay	variant	outcome::recording::RecordingResultCause::MissingMember
-baseline	fsl-replay	variant	outcome::recording::RecordingResultCause::MissingMember
+baseline	fsl-replay	variant	outcome::recording_vocabulary::RecordingResultCause::MissingMember	replaces	fsl-replay	variant	outcome::recording::RecordingResultCause::MissingMember
 origin	fsl-replay	variant	outcome::recording::RecordingResultCause::UnknownMember
-baseline	fsl-replay	variant	outcome::recording::RecordingResultCause::UnknownMember
+baseline	fsl-replay	variant	outcome::recording_vocabulary::RecordingResultCause::UnknownMember	replaces	fsl-replay	variant	outcome::recording::RecordingResultCause::UnknownMember
 origin	fsl-replay	variant	outcome::refinement_replay::RefinementReplayOutput::Inconclusive
 baseline	fsl-replay	variant	outcome::refinement_replay::RefinementReplayOutput::Inconclusive
 origin	fsl-replay	variant	outcome::refinement_replay::RefinementReplayOutput::ReproducedWithEvaluatedWitness
@@ -57298,13 +57285,13 @@ origin	fsl-replay	variant	proof_result::cross_check::CrossCheckVerdict::Inconclu
 origin	fsl-replay	variant	proof_result::cross_check::CrossCheckVerdict::Proved
 origin	fsl-replay	variant	proof_result::cross_check::CrossCheckVerdict::Refuted
 origin	fsl-replay	variant	proof_result::cross_check::RecordedWarningView::CrossCheckAbsent
-baseline	fsl-replay	variant	proof_result::cross_check::RecordedWarningView::CrossCheckAbsent
+baseline	fsl-replay	variant	proof_result::recorded_warning::RecordedWarningView::CrossCheckAbsent	replaces	fsl-replay	variant	proof_result::cross_check::RecordedWarningView::CrossCheckAbsent
 origin	fsl-replay	variant	proof_result::cross_check::RecordedWarningView::LoadBufferingShape
-baseline	fsl-replay	variant	proof_result::cross_check::RecordedWarningView::LoadBufferingShape
+baseline	fsl-replay	variant	proof_result::recorded_warning::RecordedWarningView::LoadBufferingShape	replaces	fsl-replay	variant	proof_result::cross_check::RecordedWarningView::LoadBufferingShape
 origin	fsl-replay	variant	proof_result::cross_check::RecordedWarningView::RetainedLoadBuffering
-baseline	fsl-replay	variant	proof_result::cross_check::RecordedWarningView::RetainedLoadBuffering
+baseline	fsl-replay	variant	proof_result::recorded_warning::RecordedWarningView::RetainedLoadBuffering	replaces	fsl-replay	variant	proof_result::cross_check::RecordedWarningView::RetainedLoadBuffering
 origin	fsl-replay	variant	proof_result::cross_check::RecordedWarningView::StrongFairnessWouldExclude
-baseline	fsl-replay	variant	proof_result::cross_check::RecordedWarningView::StrongFairnessWouldExclude
+baseline	fsl-replay	variant	proof_result::recorded_warning::RecordedWarningView::StrongFairnessWouldExclude	replaces	fsl-replay	variant	proof_result::cross_check::RecordedWarningView::StrongFairnessWouldExclude
 origin	fsl-replay	variant	proof_result::cross_check::SmtCrossCheckTool::Z3
 baseline	fsl-replay	variant	proof_result::cross_check_vocabulary::CrossCheckRefusal::EmptyTool	replaces	fsl-replay	variant	proof_result::cross_check::CrossCheckRefusal::EmptyTool
 baseline	fsl-replay	variant	proof_result::cross_check_vocabulary::CrossCheckRefusal::NoTableRow	replaces	fsl-replay	variant	proof_result::cross_check::CrossCheckRefusal::NoTableRow
@@ -59064,13 +59051,13 @@ baseline	fsl-replay	variant	spine::native_result::temporal::DimensionRead::Compl
 origin	fsl-replay	variant	spine::native_result::temporal::DimensionRead::Watermark
 baseline	fsl-replay	variant	spine::native_result::temporal::DimensionRead::Watermark
 origin	fsl-replay	variant	spine::native_result::temporal::FairnessGranularityRead::Each
-baseline	fsl-replay	variant	spine::native_result::temporal::FairnessGranularityRead::Each
+baseline	fsl-replay	variant	shared_wire::fairness::FairnessGranularityRead::Each	replaces	fsl-replay	variant	spine::native_result::temporal::FairnessGranularityRead::Each
 origin	fsl-replay	variant	spine::native_result::temporal::FairnessGranularityRead::Whole
-baseline	fsl-replay	variant	spine::native_result::temporal::FairnessGranularityRead::Whole
+baseline	fsl-replay	variant	shared_wire::fairness::FairnessGranularityRead::Whole	replaces	fsl-replay	variant	spine::native_result::temporal::FairnessGranularityRead::Whole
 origin	fsl-replay	variant	spine::native_result::temporal::FairnessKindRead::Strong
-baseline	fsl-replay	variant	spine::native_result::temporal::FairnessKindRead::Strong
+baseline	fsl-replay	variant	shared_wire::fairness::FairnessKindRead::Strong	replaces	fsl-replay	variant	spine::native_result::temporal::FairnessKindRead::Strong
 origin	fsl-replay	variant	spine::native_result::temporal::FairnessKindRead::Weak
-baseline	fsl-replay	variant	spine::native_result::temporal::FairnessKindRead::Weak
+baseline	fsl-replay	variant	shared_wire::fairness::FairnessKindRead::Weak	replaces	fsl-replay	variant	spine::native_result::temporal::FairnessKindRead::Weak
 origin	fsl-replay	variant	spine::native_result::temporal::GuardRead::OnEach
 baseline	fsl-replay	variant	spine::native_result::temporal::GuardRead::OnEach
 origin	fsl-replay	variant	spine::native_result::temporal::IndeterminateReasonRead::ConflictingValuation

@@ -328,9 +328,9 @@ fn read_back<'a>(
     // A package that carries its original prepared source owner is emitted by
     // an explicit independent operation: this read supplies its own owner under
     // `emit` and borrows the retained captures, as `read_evaluation_package` does.
-    let analysis = if package.has_original_source_operation() {
+    let analysis = if fsl_package::has_original_source_operation(package) {
         let mut owner = UseEmissionBudget::new(emit, cancel);
-        let emitted = match package.source_emission_operation(&mut owner) {
+        let emitted = match fsl_package::source_emission_operation(package, &mut owner) {
             Ok(mut operation) => operation.emit(
                 &fsl_package::EmitRequest {
                     temporal_selections: Some(temporal_clock_selections),
