@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Plan-synthesis data that holds no rule (ADR-039 rank 0): the objective's
-//! direction and kind, evaluated values, monitor verdicts, and the weighted
-//! outcomes of a probabilistic prefix. The plan step, the plan view and the
-//! rule interface stay in the parent module.
+//! Plan-synthesis data that holds no rule (ADR-039 rank 0): the plan-length
+//! domain, objective direction and kind, evaluated values, monitor verdicts,
+//! and weighted outcomes of a probabilistic prefix. The plan step, the plan
+//! view and the rule interface stay in the parent module.
 
 use filament_exact::Rational;
 use fsl_eval::simulation::model::ModelSimState;
+
+/// The plan lengths the declaration's `domain` admits: an integer range
+/// with both bounds and no negative value (FSpec FR-650, FR-806).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PlanLengths {
+    pub(super) min: u64,
+    pub(super) max: u64,
+}
 
 /// The objective's direction (FSpec FR-802 "Comparison").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
