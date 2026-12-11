@@ -1563,8 +1563,13 @@ fn run_timed(
             });
             (values, policy)
         }
-        Ok(FhResult::PrecisionBudget { lower, upper, .. }) => {
-            return precision_budget(lower.rational(), upper.rational(), subject);
+        Ok(FhResult::PrecisionBudget { lower, upper }) => {
+            let starts = product
+                .initial
+                .iter()
+                .map(|(_, _, start)| *start)
+                .collect::<Vec<_>>();
+            return finite_horizon_budget(&bound, &starts, &lower, &upper, subject);
         }
         // A product with an instance that never activates leaves dead ends the
         // solver cannot value; the per-instance documents price such a claim.
@@ -4225,10 +4230,12 @@ fn solve_bounded(
             (values, policy)
         }
         Ok(FhResult::Bounds { .. }) => return stop(rational_bits_limit(&limits, subject)),
-        Ok(FhResult::PrecisionBudget { lower, upper, .. }) => {
-            return stop(precision_budget(
-                lower.rational(),
-                upper.rational(),
+        Ok(FhResult::PrecisionBudget { lower, upper }) => {
+            return stop(finite_horizon_budget(
+                bound,
+                &prep.starts,
+                &lower,
+                &upper,
                 subject,
             ));
         }
@@ -4563,6 +4570,22 @@ fn solve_cyclic_interval(
         Err(error) => return stop(unbounded_failure(error, &limits, subject)),
     };
     Ok(solved)
+}
+
+/// A finite-horizon budget stop, reported as the claim's interval over every
+/// initial product state.
+#[implements("FR-197-AC-4", "FR-203-AC-23")]
+fn finite_horizon_budget(
+    bound: &Bound,
+    starts: &[crate::exact_probabilistic::ProbStateId],
+    lower: &[crate::exact_probabilistic::Dyadic],
+    upper: &[crate::exact_probabilistic::Dyadic],
+    subject: SubjectLimits<'_>,
+) -> EngineReport {
+    match claim_ends(bound, starts, lower, upper) {
+        Some((lower, upper)) => precision_budget(lower, upper, subject),
+        None => broken(),
+    }
 }
 
 /// The claim's interval over every initial product state: the least ends under
