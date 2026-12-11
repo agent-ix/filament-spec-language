@@ -17,7 +17,6 @@ use crate::result::wire::temporal::{
 };
 pub(crate) use crate::result::wire::temporal::{
     MAX_WINDOW_VALUES, ReasonWire, TemporalWire, retained_family_wire, semantic_incomplete_fields,
-    undefined_reason,
 };
 pub use crate::result::wire::temporal::{GuardRead, UndefinedLocusRead};
 pub(crate) use crate::result::wire::temporal::{replay_locus_wire, replay_outcome_wire};
@@ -414,7 +413,7 @@ pub(super) fn item_counterexample(
             ..
         } => return Ok(None),
         TemporalVerdict::Undefined { .. } if counterexample.is_none() => return Ok(None),
-        TemporalVerdict::Undefined { at, cause } => (*at, Some(undefined_reason(cause))),
+        TemporalVerdict::Undefined { at, cause } => (*at, Some(cause.reason())),
         TemporalVerdict::SharedWindowUndefined(evaluation) => {
             let fsl_eval::temporal::WindowVerdict::Undefined(undefined) =
                 &evaluation.as_inner().verdict
@@ -483,7 +482,7 @@ pub(super) fn verdict_wire(
             Some(Outcome::undefined(INSUFFICIENT_DATA)),
         ),
         TemporalVerdict::Undefined { at, cause } => {
-            let reason = undefined_reason(cause);
+            let reason = cause.reason();
             (
                 TemporalWire::Undefined {
                     position: *at,
