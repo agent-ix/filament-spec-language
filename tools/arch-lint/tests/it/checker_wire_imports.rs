@@ -14,6 +14,7 @@ fn findings(files: &[(&str, &str)]) -> Vec<(String, usize)> {
         std::fs::write(path, text).expect("the source");
     }
     std::fs::create_dir_all(root.path().join("fsl-semantics/src/check")).expect("check");
+    std::fs::create_dir_all(root.path().join("fsl-semantics-library/src")).expect("library");
     scan(root.path())
         .expect("the tree scans")
         .into_iter()

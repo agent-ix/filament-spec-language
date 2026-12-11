@@ -10,13 +10,14 @@ use fsl_package::protocol_view::{
     clause_activation_trigger, protocol_view, role_replication_maximum, PortRef, ViewRefusal,
 };
 use fsl_replay::protocol_analysis::{
-    node_text, replay_projection_counterexample, Action, AnalysisOutcome, AssessedRoot,
-    AssessedRootDraft, BranchMerge, ChoiceBasis, Correspondence, DecisionKind, DecisionOwner,
-    GlobalEventKind, GlobalStructure, InconclusiveCause, LocalEvent, LocalEventId, LocalEventKind,
-    LocalGraph, MergeEvidence, MissingMember, PremiseRefusal, ProjectionBoundsDraft,
-    ProjectionCounterexample, ProjectionDecision, ProjectionKeyDraft, ProjectionWitness,
-    ProtocolAnalysisKey, ProtocolAnalysisResult, ProtocolPremises, RunBudget, RunLimit,
+    replay_projection_counterexample, Action, AnalysisOutcome, AssessedRoot, AssessedRootDraft,
+    BranchMerge, ChoiceBasis, Correspondence, DecisionKind, DecisionOwner, GlobalEventKind,
+    GlobalStructure, InconclusiveCause, LocalEvent, LocalEventId, LocalEventKind, LocalGraph,
+    MergeEvidence, MissingMember, PremiseRefusal, ProjectionBoundsDraft, ProjectionCounterexample,
+    ProjectionDecision, ProjectionKeyDraft, ProjectionWitness, ProtocolAnalysisKey,
+    ProtocolAnalysisResult, ProtocolPremises, RunBudget, RunLimit,
 };
+use fsl_replay::shared_wire::node_id_text::node_text;
 use fsl_replay::spine::StructureError;
 use fsl_replay::ModelCheckLimit;
 
@@ -101,7 +102,7 @@ pub fn project(
 
 #[implements("FR-621-AC-37")]
 #[implements("FR-276-AC-7")]
-pub(super) fn project_accounted(
+pub fn project_accounted(
     package: &CheckedPackageV2,
     request: ProjectionRequest,
     cancel: &Cancel,

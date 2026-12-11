@@ -161,7 +161,7 @@ fn workflow_key(
 }
 
 #[implements("FR-621-AC-34", "FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18")]
-pub(crate) fn read_original_entry(
+pub fn read_original_entry(
     assessment: &RecordingAssessment,
     publication: &SharedRecordingOutput,
     native_prefixes: Option<&[std::sync::Arc<RecordingAssessment>]>,

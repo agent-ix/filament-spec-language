@@ -1703,7 +1703,7 @@ type RetainedCounterexample = (Vec<u8>, serde_json::Value, Vec<usize>, Option<us
 /// Select one actual causal subset and prepare its byte and owned-value forms
 /// while the original admission is live. Move the same map to original scope last.
 #[implements("FR-895-AC-57", "FR-895-AC-58", "FR-895-AC-61")]
-pub(crate) fn recording_counterexample_retained_funded<
+pub fn recording_counterexample_retained_funded<
     M: fsl_eval::simulation::protocol::MemoryModel,
 >(
     assessment: &RecordingAssessment,

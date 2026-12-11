@@ -1,31 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! ADR-036 PA-1: the protocol analysis engine, layer A, beside `model_check`.
-//! It projects a global protocol onto one role (FR-570; PA-9 to PA-12),
-//! reading the checked protocol through `fsl_package::protocol_view` alone
-//! (PA-3), and decides realizability over the arena of the one `fsl-eval`
-//! protocol transition system (FR-571; PA-16 to PA-19). It builds no
-//! transition system of its own (PA-22). The engine is served through its
-//! provider manifest ([`manifest`]) and its `analyze` item adapters, which
-//! settle each result by the FR-573 map (PA-4, PA-20).
+//! Analyzer facade over the protocol engine plus analyzer-owned adapters.
 
 pub mod conformance;
-pub(crate) mod finite_replay;
 mod item;
-pub mod manifest;
-mod obligation_order;
-mod profile;
-mod project;
-mod realize;
 pub mod recording;
-mod recording_input;
-pub(crate) mod recording_request;
 pub mod recording_workflow_bindings;
-mod step_view;
-mod subject;
-
-pub(crate) use finite_replay::{
-    FiniteReplayReport, SuppliedTrace, TraceDefect,
+pub(crate) use fsl_engine_protocol::protocol_analysis::{
+    finite_replay, obligation_order, project, realize, recording_input, recording_request,
 };
+
 pub(crate) use item::settle;
 pub(crate) use item::finite_replay_limits;
 pub(crate) use item::finite_replay_item;
@@ -33,18 +16,22 @@ pub(crate) use item::package_finite_replay_item;
 pub use item::ProtocolAnalysisArtifact;
 pub use item::{projection_item, realizability_item};
 pub(crate) use item::{projection_item_owned, realizability_item_owned};
-pub use profile::{unsupported_construct, Profile};
-pub use project::{project, ProjectionOutcome, ProjectionRefusal, ProjectionRequest};
+
+pub use fsl_engine_protocol::protocol_analysis::finite_replay::{
+    ClaimReport, FiniteReplayReport, SuppliedTrace, TraceDefect,
+};
+pub use fsl_engine_protocol::protocol_analysis::manifest;
+pub use fsl_engine_protocol::protocol_analysis::profile::{unsupported_construct, Profile};
+pub use fsl_engine_protocol::protocol_analysis::project::{
+    project, ProjectionOutcome, ProjectionRefusal, ProjectionRequest,
+};
 #[cfg(feature = "test-support")]
-pub use realize::realize_tampered;
-pub use realize::{
+pub use fsl_engine_protocol::protocol_analysis::realize::realize_tampered;
+pub use fsl_engine_protocol::protocol_analysis::realize::{
     realize, replay_counterexample, replay_strategy, RealizabilityOutcome, RealizabilityRefusal,
     RealizabilityRequest, ANALYZER,
 };
-pub use step_view::protocol_step_view;
-pub use subject::{
+pub use fsl_engine_protocol::protocol_analysis::step_view::protocol_step_view;
+pub use fsl_engine_protocol::protocol_analysis::subject::{
     protocol_subject, protocol_subject_from_input, SubjectBindings, SubjectPackage, SubjectRefusal,
 };
-
-/// Original finite-replay claim data retained when request admission refuses sharing.
-pub use finite_replay::ClaimReport;

@@ -668,7 +668,7 @@ pub fn realize(
 
 #[implements("FR-621-AC-37")]
 #[implements("FR-276-AC-7")]
-pub(super) fn realize_accounted(
+pub fn realize_accounted(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
     cancel: &Cancel,

@@ -186,8 +186,8 @@ pub struct CrateDefinitions {
 }
 
 /// Scan the FSL crate's `src/` tree and its extracted layer-3, layer-4 and
-/// layer-5 crates' (`fsl-semantics/src/`, `fsl-package/src/`,
-/// `fsl-eval/src/`), once, as one set of definitions:
+/// layer-5 crates' (`fsl-semantics/src/`, `fsl-semantics-library/src/`,
+/// `fsl-package/src/`, `fsl-eval/src/`), once, as one set of definitions:
 /// `check`, `model`, `library`, the S4 `CheckedPackage` and the S6a
 /// `value::expression` moved there, and the checks below still ask where in
 /// the FSL crate family an item is defined.
@@ -197,6 +197,7 @@ pub fn scan_crate(workspace_root: &Path) -> Result<CrateDefinitions> {
         &[
             "src",
             "fsl-semantics/src",
+            "fsl-semantics-library/src",
             "fsl-package/src",
             "fsl-eval/src",
         ],

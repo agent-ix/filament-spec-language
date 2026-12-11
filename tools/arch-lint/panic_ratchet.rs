@@ -5,8 +5,9 @@ use std::{collections::BTreeMap, fmt::Write as _, fs, path::Path};
 
 use syn::{ext::IdentExt, visit::Visit};
 
-const CRATES: [&str; 7] = [
+const CRATES: [&str; 8] = [
     "fsl-semantics",
+    "fsl-semantics-library",
     "fsl-eval",
     "fsl-replay",
     "fsl-analyze",
@@ -27,7 +28,7 @@ const METRICS: [&str; 6] = [
 pub const BASELINE: &str = include_str!("panic-ratchet.baseline");
 
 /// Fingerprint of the ratchet data; new allowances require an explicit code review.
-pub const BASELINE_FINGERPRINT: u64 = 0xe350d535bae4b77f;
+pub const BASELINE_FINGERPRINT: u64 = 0x2cac82d7692183b6;
 
 /// One crate's counts for the six guarded source constructs.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -659,7 +660,7 @@ mod tests {
 
     #[test]
     fn adding_a_baseline_allowance_without_reviewed_code_change_fails() {
-        let changed = super::BASELINE.replace("expect_used = 91", "expect_used = 92");
+        let changed = super::BASELINE.replace("expect_used = 90", "expect_used = 91");
         assert_ne!(changed, super::BASELINE);
         let result = check_with_baseline(
             std::path::Path::new("."),
