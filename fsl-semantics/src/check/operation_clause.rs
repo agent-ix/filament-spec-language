@@ -139,16 +139,6 @@ pub fn operation_clause_origin(clause: &CheckedOperationClause) -> Origin {
     }
 }
 
-/// The authored operation member, such as `Operation.pre[0]`.
-pub fn operation_clause_member(clause: &CheckedOperationClause) -> MemberPath {
-    MemberPath::new(MemberRoot::Operation)
-        .name(match clause.kind() {
-            OperationClauseKind::Requires => "pre",
-            OperationClauseKind::Ensures => "post",
-        })
-        .index(clause.position())
-}
-
 impl SemanticCheckRefusal {
     /// The operation a refusal in a kept `requires`/`ensures` clause is
     /// about, by its declaration node identity; `None` for a refusal located

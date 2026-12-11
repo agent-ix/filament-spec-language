@@ -19,8 +19,8 @@ pub(crate) const SUBJECT: &str = "timed-refinement";
 
 /// `world`'s one refinement.
 pub(crate) fn the_refinement(world: &Refining) -> fsl_replay::SourceRefinement<'_> {
-    let graph = world.package.graph();
-    let [refinement] = graph.refinements() else {
+    let graph = world.package.checker_record();
+    let [refinement] = graph.checked().refinements() else {
         panic!("one refinement");
     };
     fsl_replay::SourceRefinement::new(refinement, &graph.refinement_facts()[0])

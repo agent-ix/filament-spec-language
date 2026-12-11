@@ -61,12 +61,17 @@ fn run(
     let mut producers = Producers::new(&owner);
     let function = world
         .package
-        .graph()
+        .checker_record()
         .function_identity("seeded")
         .expect("checked function");
     let result = (|| {
-        let points =
-            prepare_source_points(world.package.graph(), &[], &owner, &mut producers, SESSION)?;
+        let points = prepare_source_points(
+            world.package.checked(),
+            &[],
+            &owner,
+            &mut producers,
+            SESSION,
+        )?;
         producers
             .with_copy_inputs(|budget| {
                 world
@@ -113,13 +118,13 @@ fn original_join_seeds_nonempty_checked_units_under_actual_request_bounds() {
     let world = fixture();
     let function = world
         .package
-        .graph()
+        .checker_record()
         .function_identity("seeded")
         .expect("checked function");
     let state = world
         .package
-        .graph()
-        .evaluator_functions()
+        .checked()
+        .functions()
         .function_by_identity(&function)
         .expect("original function");
     assert!(
@@ -188,13 +193,13 @@ fn native_borrowed_seed_preserves_original_units_and_real_owner_prefix() {
     let world = fixture();
     let identity = world
         .package
-        .graph()
+        .checker_record()
         .function_identity("seeded")
         .expect("checked function identity");
     let function = world
         .package
-        .graph()
-        .evaluator_functions()
+        .checked()
+        .functions()
         .function_by_identity(&identity)
         .expect("checked function");
     let formed = function.formed_units();
@@ -205,8 +210,9 @@ fn native_borrowed_seed_preserves_original_units_and_real_owner_prefix() {
         let owner = DiagnosticBudget::new(retained, limits, &Cancel::new());
         let mut producers = Producers::new(&owner);
         let result = producers.with_copy_inputs(|budget| {
-            UnitScope::new(world.package.graph().evaluator_scope().types().units())
-                .seed_with_funding(formed.units(), &mut |request| {
+            UnitScope::new(world.package.checked().scope().types().units()).seed_with_funding(
+                formed.units(),
+                &mut |request| {
                     admit_value_funding_request(
                         request,
                         budget,
@@ -215,7 +221,8 @@ fn native_borrowed_seed_preserves_original_units_and_real_owner_prefix() {
                             panic!("native formed seed uses representable initialization counts")
                         },
                     )
-                })
+                },
+            )
         });
         match result {
             Ok(Ok(scope)) => {

@@ -132,7 +132,7 @@ fn the_bare_route_returns_the_source_value_and_charge_log_for_every_unobserved_s
             .map(|(name, value)| {
                 (
                     *name,
-                    in_bytes_environment(value, package.graph().scope().types(), world.types()),
+                    in_bytes_environment(value, package.checked().scope().types(), world.types()),
                 )
             })
             .collect();
@@ -519,7 +519,7 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
             .expect("receipt");
         (receipt, bag)
     };
-    let (source_receipt, source_bag) = bag_in(package.graph().scope().types());
+    let (source_receipt, source_bag) = bag_in(package.checked().scope().types());
     let (bytes_receipt, bytes_bag) = bag_in(world.types());
     assert_value_eq!(
         source_receipt,
@@ -617,7 +617,7 @@ fn original_model_field_keys_define_one_value_across_both_environments() {
         panic!("record value")
     };
     let key = composite.declaration();
-    for types in [package.graph().scope().types(), world.types()] {
+    for types in [package.checked().scope().types(), world.types()] {
         let filament_semantic_value::declaration::CompositeShape::Record(fields) = types
             .composite(key.clone())
             .expect("Receipt in both environments")
@@ -754,7 +754,7 @@ fn every_witness_refusal_of_the_call_is_at_the_package_locus() {
             .map(|(name, value)| {
                 (
                     *name,
-                    in_bytes_environment(value, package.graph().scope().types(), world.types()),
+                    in_bytes_environment(value, package.checked().scope().types(), world.types()),
                 )
             })
             .collect(),
@@ -1071,7 +1071,11 @@ fn a_repeat_guard_takes_the_decision_origin_of_the_source_route() {
                 .map(|(name, value)| {
                     (
                         *name,
-                        in_bytes_environment(value, package.graph().scope().types(), world.types()),
+                        in_bytes_environment(
+                            value,
+                            package.checked().scope().types(),
+                            world.types(),
+                        ),
                     )
                 })
                 .collect(),
@@ -1137,7 +1141,7 @@ fn retry_call<'p>(
             .map(|(name, value)| {
                 (
                     *name,
-                    in_bytes_environment(value, package.graph().scope().types(), world.types()),
+                    in_bytes_environment(value, package.checked().scope().types(), world.types()),
                 )
             })
             .collect(),
@@ -1464,7 +1468,11 @@ fn three_bare_calls_over_one_meter_sum_and_maximise_as_the_source_route_does() {
                 .map(|(name, value)| {
                     (
                         *name,
-                        in_bytes_environment(value, package.graph().scope().types(), world.types()),
+                        in_bytes_environment(
+                            value,
+                            package.checked().scope().types(),
+                            world.types(),
+                        ),
                     )
                 })
                 .collect(),
@@ -1709,7 +1717,7 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
     let routes = EpRoutes::new(&package, serde_json::to_vec(&document_ep()).unwrap());
     let bare = routes.bare();
     let source_view = package.evaluation_view();
-    let model = package.graph().model_selections()[0].clone();
+    let model = package.checked().model_selections()[0].clone();
     assert_eq!(bare.model_selections(), vec![model.clone()]);
     let (receipt, references) = ep_references(&package, &view);
     let wanted = registration_capture(&package);
@@ -1825,7 +1833,7 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
     for name in ["nodes", "otherNodes", "otherSpare", "elsewhereNodes"] {
         let node = population_node(name);
         let (source_declaration, source_members) = package
-            .graph()
+            .checked()
             .protocol_population_types(&node)
             .unwrap_or_else(|| panic!("{name} is a source population"));
         let (bare_declaration, bare_members) = bare
@@ -1867,14 +1875,14 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
     };
     for name in ["Node", "Other", "Elsewhere"] {
         assert_eq!(
-            attributes(package.graph().scope().types(), name),
+            attributes(package.checked().scope().types(), name),
             attributes(world.types(), name),
             "{name}"
         );
         for sup in ["Node", "Other", "Elsewhere"] {
             assert_eq!(
                 package
-                    .graph()
+                    .checked()
                     .scope()
                     .types()
                     .conforms(identity(name), identity(sup)),
@@ -1935,7 +1943,7 @@ fn an_observation_belongs_to_the_bare_package_value_that_admitted_it() {
     let limits = fsl_semantics::model::accounting::ModelNormalizationLimits::default();
     let (packages, selected, snapshots) =
         ep_snapshot(Some((true, &["ghost", "option-1"])), true, None, None, &[]);
-    let model = package.graph().model_selections()[0].clone();
+    let model = package.checked().model_selections()[0].clone();
     let admit = |bare: &BarePackage<'_>| {
         bare.admit_protocol_observation(
             &model,
@@ -1978,7 +1986,7 @@ fn an_observation_belongs_to_the_bare_package_value_that_admitted_it() {
     let (copy, copy_view) = fixture_from_document(&rename(SOURCE), copy_document.as_bytes());
     let copy_routes = EpRoutes::new(&copy, copy_document.into_bytes());
     let copy_bare = copy_routes.bare();
-    let copy_model = copy.graph().model_selections()[0].clone();
+    let copy_model = copy.checked().model_selections()[0].clone();
     assert_ne!(copy_model, model);
     // The copy's value, with the first package's population keys.
     let in_copy = |key: &str| {
@@ -2066,7 +2074,7 @@ fn a_relationship_end_of_the_wrong_object_type_refuses_as_on_the_source_route() 
     let (package, _) = fixture_ep();
     let routes = EpRoutes::new(&package, serde_json::to_vec(&document_ep()).unwrap());
     let bare = routes.bare();
-    let model = package.graph().model_selections()[0].clone();
+    let model = package.checked().model_selections()[0].clone();
     let (packages, selected, mut snapshots) =
         ep_snapshot(Some((true, &["ghost", "option-1"])), true, None, None, &[]);
     let mut snapshot: serde_json::Value = serde_json::from_slice(&snapshots[&selected]).unwrap();
@@ -2168,7 +2176,7 @@ fn an_unread_payload_free_variant_type_is_admitted_and_the_slots_that_ignore_it_
     let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     let (_, selected, snapshots) =
         ep_snapshot(Some((true, &["ghost", "option-1"])), true, None, None, &[]);
-    let model_ref = package.graph().model_selections()[0].clone();
+    let model_ref = package.checked().model_selections()[0].clone();
     let limits = fsl_semantics::model::accounting::ModelNormalizationLimits::default();
     let from_source = package.evaluation_view().admit_protocol_observation(
         &model_ref,
@@ -2196,7 +2204,7 @@ fn an_unread_payload_free_variant_type_is_admitted_and_the_slots_that_ignore_it_
     // world's), which the admitted population catalog holds. Their difference
     // is asserted exactly; the rest of the result is the source route's,
     // except the object type names (step 4, "Names of object types").
-    let source_types = package.graph().scope().types();
+    let source_types = package.checked().scope().types();
     let bare_world = bare.world().expect("the bare world projects");
     let bare_types = bare_world.types();
     assert_route_type_environments(source_types, bare_types);
@@ -2325,7 +2333,7 @@ fn a_snapshot_object_of_an_unselected_type_is_a_missing_type_representation() {
     let (package, _) = fixture_ep();
     let routes = EpRoutes::new(&package, serde_json::to_vec(&document_ep()).unwrap());
     let bare = routes.bare();
-    let model_ref = package.graph().model_selections()[0].clone();
+    let model_ref = package.checked().model_selections()[0].clone();
     let mut document = document_ep();
     document["types"]
         .as_array_mut()

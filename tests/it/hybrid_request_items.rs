@@ -17,7 +17,7 @@ use fsl_route::{
     SolverBounds,
 };
 use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::trace;
 
 /// FR-447's `Braking` and `SlowEnough`, and `Reaches`, a temporal claim over
@@ -37,7 +37,7 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
      temporal Reaches using p over (c: Config::ConfigVersion) clock \"model-steps\" \
      on origin { eventually holds(c.versionNumber = 2) }\n";
 
-fn graph() -> CheckedGraph {
+fn graph() -> SourceCheckedGraph {
     let document = crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes();
     let packages = fsl_model_intake::package_input([document]).unwrap();
     let text = SOURCE.to_owned();

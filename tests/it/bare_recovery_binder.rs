@@ -751,7 +751,7 @@ fn assert_case_arm_union(unrelated: &str) -> Vec<Vec<filament_exact::AdmittedCha
     .expect("the genuine case-arm unit checks")
     .into_value();
     let source = checked.package();
-    let source_protocol = source.graph().protocol("Flow").expect("Flow");
+    let source_protocol = source.checked().protocol("Flow").expect("Flow");
     let full = source_protocol
         .obligations()
         .compensations()
@@ -760,7 +760,7 @@ fn assert_case_arm_union(unrelated: &str) -> Vec<Vec<filament_exact::AdmittedCha
         .expect("Full");
     let source_slot = ProtocolSlot {
         node: source
-            .graph()
+            .checked()
             .protocol_node_keys("Flow")
             .expect("Flow's keys")
             .compensations()[&full]
@@ -783,7 +783,7 @@ fn assert_case_arm_union(unrelated: &str) -> Vec<Vec<filament_exact::AdmittedCha
         "the arm binder is no source"
     );
     let bare = recipe.bare();
-    for declaration in source.graph().scope().types().composites() {
+    for declaration in source.checked().scope().types().composites() {
         let filament_semantic_value::declaration::CompositeShape::Union(members) =
             declaration.shape()
         else {
@@ -799,7 +799,7 @@ fn assert_case_arm_union(unrelated: &str) -> Vec<Vec<filament_exact::AdmittedCha
         }
     }
     let world = bare.world().expect("the admitted source unions project");
-    for declaration in source.graph().scope().types().composites() {
+    for declaration in source.checked().scope().types().composites() {
         if matches!(
             declaration.shape(),
             filament_semantic_value::declaration::CompositeShape::Union(_)

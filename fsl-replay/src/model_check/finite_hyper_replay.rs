@@ -83,7 +83,7 @@ pub fn replay_finite_hyper_refutation(
     poll(request)?;
     let mut matching = request
         .source
-        .graph()
+        .checker_record()
         .finite_hyper_clauses()
         .iter()
         .filter(|clause| clause.occurrence() == Some(&request.claim));
@@ -102,7 +102,7 @@ pub fn replay_finite_hyper_refutation(
         .map_err(|_| invalid("malformed finite population document"))?;
     let record_name = request
         .source
-        .graph()
+        .checker_record()
         .semantic_graph()
         .node(clause.record().clone())
         .and_then(|node| node.declaration())
@@ -121,7 +121,7 @@ pub fn replay_finite_hyper_refutation(
     }
     let expression = request
         .source
-        .graph()
+        .checker_record()
         .finite_hyper_expression(clause.name())
         .ok_or_else(|| invalid("finite claim expression is absent"))?;
     let parameters = expression.term().parameters();
@@ -131,7 +131,7 @@ pub fn replay_finite_hyper_refutation(
         .checked_div(depth)
         .filter(|width| width.checked_mul(depth) == Some(parameters.len()))
         .ok_or_else(|| invalid("finite claim field parameters do not align"))?;
-    let types = request.source.graph().scope().types();
+    let types = request.source.checked().scope().types();
     let mut unique: Vec<usize> = Vec::new();
     let mut projected: Vec<Vec<Vec<Value>>> = Vec::new();
     for (index, trace) in population.traces.iter().enumerate() {

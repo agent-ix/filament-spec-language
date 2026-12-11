@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-189 collection kind algebra over the real `value` boundary (FR-144).
 
-use fsl_semantics::source::NodeWalk;
+use filament_checked::model::expression::ExpressionRecord;
 use filament_eval::FamilyOutcome;
 use filament_exact::EffectiveId;
 use filament_exact::FloatType;
@@ -23,7 +23,7 @@ use filament_semantic_value::declaration::{
     ObjectTypeDeclaration, TypeEnvironment,
 };
 use filament_semantic_value::enumeration::EnumMemberIndex;
-use fsl_semantics::ExpressionRecord;
+use fsl_semantics::source::NodeWalk;
 use ix_trace_rs::trace;
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
@@ -708,7 +708,7 @@ mod checked {
         parameters: &[(&str, ValueType)],
         expression: &Expression,
     ) -> Result<ExpressionRecord, SemanticCheckRefusal> {
-        package.graph().check_expression(
+        package.checker_record().check_expression(
             parameters
                 .iter()
                 .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))

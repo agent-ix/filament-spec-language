@@ -144,7 +144,7 @@ fn claim(
     let body = world.extra.body.clone() + &crate::counter::clause_text_on("C", activation, formula);
     let package =
         crate::counter::package_with_mode(&world.documents.document, &body, world.extra.check_mode);
-    let clause = package.graph().temporal_clauses()[0].clause().clone();
+    let clause = package.checked().temporal_clauses()[0].clause().clone();
     let letters = ValueLetters::of(&clause, reads, guard);
     world.declared_with(package, clause, Box::new(letters))
 }
@@ -579,7 +579,7 @@ fn an_on_each_clause_the_package_does_not_declare_settles_failed() {
         EACH,
         PRIOR_ZERO_AT_TWO,
     );
-    let foreign = fsl_replay::node_occurrence(&other_package.graph().temporal_clauses()[0]);
+    let foreign = fsl_replay::node_occurrence(&other_package.checked().temporal_clauses()[0]);
     let request = each.request_with(
         &world,
         fsl_replay::CheckItem::Clause { claim: &foreign },

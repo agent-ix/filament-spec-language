@@ -110,8 +110,10 @@ fn request_proved_over(
     };
     let claim = world
         .package
-        .graph()
-        .state_graph_claim(name)
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == name)
         .expect("the claim checks");
     let simulation = world.request();
     let payload = match evidence {
@@ -162,7 +164,7 @@ fn request_proved_over(
                     steps: Vec::new(),
                 },
                 undefined: fsl_replay::GraphUndefined {
-                    predicate: Some(fsl_semantics::check::PredicateRole::Target),
+                    predicate: Some(filament_checked::model::state_graph::PredicateRole::Target),
                     transition: None,
                     state_key,
                     locus: None,

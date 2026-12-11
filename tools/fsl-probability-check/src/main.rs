@@ -26,7 +26,6 @@ use fsl_replay::{
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
-use fsl_semantics::source::ClaimFacts;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -460,8 +459,8 @@ fn check_undefined(request: Request, cancel: &Cancel) -> Result<Value, String> {
         .map_err(|error| format!("probability checker subject refused: {error:?}"))?;
     let system = ModelSystem::new_with_cancel(simulation, cancel)
         .map_err(|error| format!("probability subject refused: {error:?}"))?;
-    let graph = checked.package().graph();
-    let claims = graph.probabilistic_model().claims();
+    let graph = checked.package().checker_record();
+    let claims = graph.checked().probabilistic_model().claims();
     let document_limits = ProbabilityDocumentLimits {
         bytes: request.limits.bytes,
         storage_bytes: request.limits.storage_bytes,
@@ -485,16 +484,13 @@ fn check_undefined(request: Request, cancel: &Cancel) -> Result<Value, String> {
     let expected = request.expected_counterexample.as_ref().ok_or_else(|| {
         "an undefined-witness request supplies expected_counterexample".to_owned()
     })?;
-    let (claim, facts) = claims
+    let claim = claims
         .iter()
-        .zip(graph.probabilistic_facts().claims())
-        .find(|(claim, facts)| {
-            checker_claim_identity(claim, facts).is_some_and(|identity| identity == item)
-        })
+        .find(|claim| checker_claim_identity(claim).is_some_and(|identity| identity == item))
         .ok_or_else(|| "claim identity refused".to_owned())?;
     let bound = checker_claim_bound(claim.form())
         .ok_or_else(|| "the checked claim has no probabilistic bound".to_owned())?;
-    let occurrence = facts
+    let occurrence = claim
         .occurrence()
         .ok_or_else(|| "the checked claim has no occurrence identity".to_owned())?;
     let input = system.input();
@@ -549,11 +545,8 @@ fn check_undefined(request: Request, cancel: &Cancel) -> Result<Value, String> {
 
 /// Derive the claim occurrence identity independently in the checker process.
 #[implements("FR-201-AC-87")]
-fn checker_claim_identity(
-    _claim: &CheckedProbabilisticClaim,
-    facts: &ClaimFacts,
-) -> Option<ObligationIdentity> {
-    let occurrence = facts.occurrence()?;
+fn checker_claim_identity(claim: &CheckedProbabilisticClaim) -> Option<ObligationIdentity> {
+    let occurrence = claim.occurrence()?;
     let ordinal = u32::try_from(occurrence.origin().ordinal()).ok()?;
     Some(ObligationIdentity::new(
         occurrence.node().clone(),

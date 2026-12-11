@@ -1096,7 +1096,7 @@ fn protocol_correlation_equality_context_follows_canonical_duplicate_ends() {
     let lowered = correlation_source(&format!(
         "event Done by Buyer as (done: Boolean) {end} {end} {{ true }};"
     ));
-    let graph = lowered.package.graph();
+    let graph = lowered.package.checker_record();
     let rows = graph
         .equality_producer_identities()
         .iter()
@@ -2407,7 +2407,7 @@ fn activation_capture_self_and_foreign_reads_are_refused_by_the_reader() {
 /// The `expression` occurrences the checked package records for the one node
 /// that has an `expression` occurrence at `at`, in ordinal order.
 pub(super) fn expression_occurrences_of_node_at(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     at: &Location,
 ) -> Vec<(u64, Location)> {
     let expression = |origin: &filament_exact::Origin| origin.role().as_str() == "expression";

@@ -84,10 +84,10 @@ fn replay_selecting(
     stutter_closure: bool,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let unit = crate::fill::unit_text(&case.body).into_bytes();
-    let node = &case.checked.graph().temporal_clauses()[0];
+    let node = &case.checked.checked().temporal_clauses()[0];
     let clause_node = node.identity().clone();
     let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
-    let protocol = if case.checked.graph().protocol("Echo").is_some() {
+    let protocol = if case.checked.checked().protocol("Echo").is_some() {
         "Echo"
     } else {
         "P"
@@ -132,7 +132,7 @@ fn refutation(
     case: &Case,
     letters: &dyn ModelLetters,
 ) -> TemporalCounterexample<ProtocolTransition> {
-    let protocol = if case.checked.graph().protocol("Echo").is_some() {
+    let protocol = if case.checked.checked().protocol("Echo").is_some() {
         "Echo"
     } else {
         "P"
@@ -1455,7 +1455,7 @@ fn echo_unordered_cycle_keys_renumber_nonconsecutive_copies() {
         "ordering unordered",
     ));
     assert!(matches!(
-        case.checked.graph().protocol("Echo").unwrap().channels()[0].ordering(),
+        case.checked.checked().protocol("Echo").unwrap().channels()[0].ordering(),
         filament_checked::model::protocol::CheckedOrdering::Unordered
     ));
     let system = crate::fill::concrete_sc_system(&case.subject("Echo"));

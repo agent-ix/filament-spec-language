@@ -39,7 +39,7 @@ use fsl_replay::{
     TemporalCounterexample,
 };
 use fsl_route::reductions::Reductions;
-use fsl_semantics::check::{PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
@@ -325,7 +325,11 @@ impl Fixture {
         )
         .expect("the model selection admits")
         .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::SyntaxLimits::default())
+            fsl_forms::parse_clause_text(
+                &qsl3309_parser_context,
+                text,
+                fsl_cst::SyntaxLimits::default(),
+            )
         })
         .expect("the operation clauses parse");
         let graph = PackageDeclarations::assemble(
@@ -343,6 +347,7 @@ impl Fixture {
         )
         .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
         let checked: Vec<CheckedTemporalClause> = graph
+            .checked()
             .temporal_clauses()
             .iter()
             .map(|node| node.clause().clone())
@@ -474,7 +479,7 @@ impl Fixture {
         .to_vec();
         assert_eq!(nodes.len(), atoms.len(), "one predicate per `holds` atom");
         let system = self.system();
-        let node = &self.package.graph().temporal_clauses()[index];
+        let node = &self.package.checked().temporal_clauses()[index];
         let reads = nodes
             .iter()
             .map(|atom| {

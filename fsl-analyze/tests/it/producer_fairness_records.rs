@@ -6,6 +6,7 @@
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
 use crate::timed_world;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_exact::{Cancel, CancelCause, LimitKind, Meter};
 use fsl_analyze::analyze::{
     admit_fair_profile, fairness_records, long_run_document, long_run_subject, measure_objective,
@@ -14,7 +15,6 @@ use fsl_analyze::analyze::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{FairnessRecord, MeasurePayoffKind, ProbabilityDocumentError};
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use ix_trace_rs::trace;
 
 /// FR-201's canonical record: `{fairness_kind, granularity, target:
@@ -156,7 +156,7 @@ fn timed_world(fair: bool) -> timed_world::World {
 }
 
 fn timed_claim(world: &timed_world::World) -> fsl_replay::ClaimRef<'_> {
-    crate::claims::claim_ref(world.package.graph(), "MeanLow")
+    crate::claims::claim_ref(world.package.checker_record(), "MeanLow")
 }
 
 /// Timed expected-elapsed fair (FR-198-AC-6's `MeanLow`).
@@ -192,7 +192,7 @@ fn elapsed_document(
         optimization: fsl_replay::ProbabilityObjective::Minimum,
         timed: Some(fsl_replay::TimedProbabilityObjective {
             route: fsl_replay::TimedProbabilityRoute::Region,
-            unit: timed.source().unit_node.clone(),
+            unit: timed.source().unit_node().clone(),
             scale: 1,
             form,
             chain: None,
@@ -543,7 +543,7 @@ fn long_run_document_members_match_hand_written_and_checker_readings() {
         let bytes =
             fsl_replay::write_long_run_probability_certificate(document, limits, &cancel).unwrap();
         world.checker().check_document(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &item,
             &bytes,
             limits,
@@ -613,7 +613,7 @@ fn weighted_long_run_document_carries_the_reward_objective() {
     assert_eq!(document.weight.unit, None);
     let root = weighted
         .package
-        .graph()
+        .checker_record()
         .model_roots()
         .find(|(selection, _)| **selection == claim.subject().package)
         .map(|(_, node)| node)

@@ -100,7 +100,7 @@ fn first_hit_candidate_does_not_evaluate_query_after_target_and_original_model_s
         assert!(matches!(
             subject
                 .check_document(
-                    world.package.graph().probabilistic_model().claims(),
+                    world.package.checked().probabilistic_model().claims(),
                     &item,
                     &bytes,
                     limits(),
@@ -118,7 +118,7 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
     let bytes = produce(&fixture, "Likely");
     let subject = fixture.checker();
     let item = claim_identity(fixture.claim("Likely")).unwrap();
-    let claims = fixture.package.graph().probabilistic_model().claims();
+    let claims = fixture.package.checked().probabilistic_model().claims();
     for phase in [
         P::OriginalAdmission,
         P::StoppedGraph,
@@ -164,7 +164,7 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
         let cancel = Cancel::new();
         let mut probe = PhaseProbe::stopping_at(P::ZeroSupport, cause);
         let result = empty_subject.check_cyclic_mdp_observing(
-            empty.package.graph().probabilistic_model().claims(),
+            empty.package.checked().probabilistic_model().claims(),
             &empty_item,
             &empty_bytes,
             limits(),

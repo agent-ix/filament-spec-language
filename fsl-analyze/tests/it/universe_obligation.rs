@@ -65,7 +65,7 @@ fn identity(subject: &ModelSubject<'_>) -> SubjectIdentity {
 #[test]
 fn two_universes_are_two_obligations_and_each_result_joins_its_own_index() {
     let fixture = reaches_two();
-    let [clause] = fixture.package.graph().temporal_clauses() else {
+    let [clause] = fixture.package.checked().temporal_clauses() else {
         panic!("one declared clause");
     };
     let (two, three) = (
@@ -177,7 +177,7 @@ fn a_proof_bound_or_an_initial_state_changes_the_identity_and_a_foreign_clause_i
         "fair weak each M::Counter::inc;",
         "always eventually holds(c.value = 3)",
     );
-    let [foreign] = other.package.graph().temporal_clauses() else {
+    let [foreign] = other.package.checked().temporal_clauses() else {
         panic!("one declared clause");
     };
     let mut request = ModelRequest::new();
@@ -220,7 +220,7 @@ fn bound(node: u8, maximum: u64) -> ProofBound {
 fn the_identity_keeps_universe_order_and_no_other_listing_order() {
     let mut fixture = reaches_two();
     let second = fixture.documents.start("s1", &[("c", 1)]);
-    let [clause] = fixture.package.graph().temporal_clauses() else {
+    let [clause] = fixture.package.checked().temporal_clauses() else {
         panic!("one declared clause");
     };
 

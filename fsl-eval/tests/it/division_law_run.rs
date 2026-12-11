@@ -10,9 +10,9 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckCause, Obligation, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
@@ -35,7 +35,7 @@ fn check(
     headers: &str,
     declarations: &str,
     mode: CheckMode,
-) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{headers}{declarations}\n"

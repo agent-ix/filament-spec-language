@@ -36,12 +36,12 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::diagnostic::{Code, Locus, RefusalRecord};
 use fsl_foundation::source::Source;
 use fsl_package::CheckedPackage;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::refusal::OfferedSelection;
 use fsl_semantics::model::state::CompositeBounds;
 use fsl_semantics::value::environment_stage::membership_failure_code;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use super::lifecycle as front_end;
@@ -1289,7 +1289,7 @@ fn run_compiled_with_emission(
                         Err(super::run_value::WriteStop::Refusal(refusal)) => return Err(refusal),
                     }
                 }
-                _ => convert_outcome(evaluation, package.graph(), &sources)?,
+                _ => convert_outcome(evaluation, package.checker_record(), &sources)?,
             };
             Ok(outcome)
         },
@@ -1333,7 +1333,7 @@ pub(crate) fn with_admitted_call<T>(
     };
     let universe_of = |declared: &filament_exact::EffectiveId| {
         fsl_semantics::model::observation::population_universe_for(
-            package.graph().model_inputs(),
+            package.checker_record().model_inputs(),
             packages,
             model_limits,
             declared.clone(),
@@ -1404,9 +1404,9 @@ pub(crate) fn with_admitted_call<T>(
         super::run_value::write_run_value(
             value,
             (
-                package.graph().scope().types(),
-                package.graph().scope().enums(),
-                package.graph().scope().variant_types(),
+                package.checked().scope().types(),
+                package.checked().scope().enums(),
+                package.checked().scope().variant_types(),
                 None,
             ),
             references.as_ref(),
@@ -1427,8 +1427,8 @@ pub(crate) fn with_admitted_call<T>(
         }),
     });
     let forms = Forms::new(
-        package.graph().scope().types(),
-        package.graph().scope().enums(),
+        package.checked().scope().types(),
+        package.checked().scope().enums(),
     )
     .with_canonical_writer(&encode_value)
     .in_world(own_package, world.as_ref());
@@ -1436,14 +1436,14 @@ pub(crate) fn with_admitted_call<T>(
     let arguments = bind_arguments(selected.parameters, &read.arguments)?;
     admit_model_arguments(
         models.models(),
-        package.graph().scope().types(),
+        package.checked().scope().types(),
         selected.parameters,
         &arguments,
         objects,
     )?;
     admit_unit_bounds(
         &CompositeBounds::of(models.models().iter().map(|model| &model.view)),
-        package.graph().scope().types(),
+        package.checked().scope().types(),
         selected.parameters,
         &arguments,
         Some(SuppliedForms {
@@ -1923,8 +1923,8 @@ fn admit_call_snapshot(
         snapshot.observation.bytes.clone(),
     )]);
     match fsl_semantics::model::observation::admit_current_snapshot(
-        package.graph().model_inputs(),
-        package.graph().scope().types(),
+        package.checker_record().model_inputs(),
+        package.checked().scope().types(),
         packages,
         model_limits,
         &provision,
@@ -1967,8 +1967,12 @@ pub(crate) fn select<'a>(
     if first.is_empty() || !is_identifier(first) {
         return Err(missing());
     }
-    let callable = package.graph().callable(first).ok_or_else(missing)?;
-    let graph_scope = package.graph().scope();
+    let callable = package
+        .checked()
+        .functions()
+        .callable(first)
+        .ok_or_else(missing)?;
+    let graph_scope = package.checked().scope();
     let result_has_form =
         Forms::new(graph_scope.types(), graph_scope.enums()).has_form(callable.result());
     if !result_has_form {
@@ -2621,7 +2625,7 @@ fn convert_refusal(
 #[deny(clippy::wildcard_enum_match_arm)]
 pub(crate) fn convert_outcome(
     evaluation: filament_eval::Evaluation,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     sources: &[Source],
 ) -> Result<CallOutcome, Box<RunRefusal>> {
     convert_outcome_resolving(evaluation, |location| graph.region(location), sources)

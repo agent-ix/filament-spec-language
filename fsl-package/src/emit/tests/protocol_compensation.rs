@@ -66,6 +66,7 @@ fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheck
         sequence_authority: "compensation-events".into(),
     };
     let mut selections = graph
+        .checked()
         .protocols()
         .iter()
         .zip(graph.protocol_facts())
@@ -87,6 +88,7 @@ fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheck
         .collect::<Vec<_>>();
     selections.extend(
         graph
+            .checked()
             .protocols()
             .iter()
             .zip(graph.protocol_facts())
@@ -108,7 +110,7 @@ fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheck
     );
     selections.extend(
         graph
-            .temporal_clauses()
+            .checked().temporal_clauses()
             .iter()
             .filter(|temporal| {
                 matches!(
@@ -150,13 +152,21 @@ fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheck
     Ok((emission, wire, read))
 }
 
-fn checked_graph(unit: &str) -> Result<fsl_semantics::CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn checked_graph(
+    unit: &str,
+) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     checked_prepared(unit).map(|(graph, _owner)| graph)
 }
 
 pub(super) fn checked_prepared(
     unit: &str,
-) -> Result<(fsl_semantics::CheckedGraph, crate::UseEmissionBudget), Vec<SemanticCheckRefusal>> {
+) -> Result<
+    (
+        fsl_semantics::check::SourceCheckedGraph,
+        crate::UseEmissionBudget,
+    ),
+    Vec<SemanticCheckRefusal>,
+> {
     let document =
         crate::emit::tests::wire_bytes(&fixture::document()).expect("fixture serializes");
     let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
@@ -310,6 +320,7 @@ fn a_missing_await_clock_names_the_await() {
         sequence_authority: "compensation-events".into(),
     };
     let mut selections = graph
+        .checked()
         .protocols()
         .iter()
         .zip(graph.protocol_facts())
@@ -331,7 +342,7 @@ fn a_missing_await_clock_names_the_await() {
         .collect::<Vec<_>>();
     selections.extend(
         graph
-            .temporal_clauses()
+            .checked().temporal_clauses()
             .iter()
             .filter(|temporal| {
                 matches!(
@@ -643,6 +654,7 @@ fn a_timed_protocol_clock_selection_is_checked_and_writes_no_row() {
     let graph = checked_graph(&unit).expect("the timed unit checks");
     let source = graph.source().clone();
     let spans: Vec<_> = graph
+        .checked()
         .protocols()
         .iter()
         .zip(graph.protocol_facts())

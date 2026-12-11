@@ -1086,7 +1086,7 @@ fn a_record_typed_capture_projects_with_the_source_identities() {
     let [clause] = clause_ids(&emitted).try_into().expect("one clause");
     let source = read
         .source()
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == "Due")
@@ -1207,8 +1207,9 @@ fn the_supplied_identity_rows_project_a_record_typed_capture_on_the_bare_route()
         .captures()
         .map(|(name, ty)| (name.to_owned(), ty.clone()))
         .collect();
-    let graph = read.source().graph();
+    let graph = read.source();
     let source = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == "Due")
@@ -1602,7 +1603,7 @@ fn the_replay_binding_names_the_package_the_source_emits() {
 fn record_rows(
     read: &fsl_package::AdmittedPackageRead<'_>,
 ) -> (ReadIdentityRows, filament_contract_model::NativeJoinCharge) {
-    let graph = read.source().graph();
+    let graph = read.source();
     let rows = ReadIdentityRows::of_rows(
         read.admitted(),
         graph.selected_rows().declarations().to_vec(),
@@ -1755,7 +1756,7 @@ fn witness_defects_stay_deferred_and_a_denial_is_not_an_unknown_witness() {
     use fsl_package::{BareSelectionFailure, IdentityWitnessRefusal};
     let built = record_capture();
     let read = built.read(&built.emission);
-    let graph = read.source().graph();
+    let graph = read.source();
 
     // Unknown: the declaration rows written twice, which IR refuses as
     // competing claims on one declaration.

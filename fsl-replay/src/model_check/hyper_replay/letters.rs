@@ -502,7 +502,7 @@ mod tests {
     #[trace("FR-487-AC-3", "FR-487-AC-9")]
     fn atom_reads_each_component_state_in_its_own_system() {
         let unit = unit(EQUAL);
-        let clause = &unit.package.graph().hyper_clauses()[0];
+        let clause = &unit.package.checked().hyper_clauses()[0];
         let (one, two) = (
             inputs(&[("a", 1)], &["a"], false),
             inputs(&[("a", 2)], &["a"], false),
@@ -543,7 +543,7 @@ mod tests {
     #[trace("FR-487-AC-9", "FR-125-AC-17")]
     fn atom_over_a_key_the_state_does_not_hold_is_undefined_not_false() {
         let unit = unit(EQUAL);
-        let clause = &unit.package.graph().hyper_clauses()[0];
+        let clause = &unit.package.checked().hyper_clauses()[0];
         let world = inputs(&[("a", 1)], &["a", "b"], false);
         let holder = inputs(&[("a", 1), ("b", 1)], &["a", "b"], false);
         let only = system(&unit, &world);
@@ -578,7 +578,7 @@ mod tests {
     #[trace("FR-487-AC-3")]
     fn atom_over_a_state_outside_its_system_is_unobservable() {
         let unit = unit(EQUAL);
-        let clause = &unit.package.graph().hyper_clauses()[0];
+        let clause = &unit.package.checked().hyper_clauses()[0];
         let (plain, wide) = (
             inputs(&[("a", 1)], &["a"], false),
             inputs(&[("a", 1)], &["a"], true),
@@ -614,7 +614,7 @@ mod tests {
     #[trace("FR-487-AC-12")]
     fn exhausted_meter_is_incomplete_never_a_reading() {
         let unit = unit(EQUAL);
-        let clause = &unit.package.graph().hyper_clauses()[0];
+        let clause = &unit.package.checked().hyper_clauses()[0];
         let world = inputs(&[("a", 1)], &["a"], false);
         let only = system(&unit, &world);
         let package = SubjectPackage::Source {
@@ -653,7 +653,7 @@ mod tests {
             "always holds((v = Config::ConfigVersion#\"b\") @ a or \
              v.versionNumber @ a = v.versionNumber @ b)",
         );
-        let clause = &unit.package.graph().hyper_clauses()[0];
+        let clause = &unit.package.checked().hyper_clauses()[0];
         let (fixed, created) = (
             inputs(&[("a", 1), ("b", 1)], &["a", "b"], false),
             inputs(&[("a", 1)], &["a", "b"], false),

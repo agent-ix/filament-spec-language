@@ -157,7 +157,7 @@ fn walk_term_visits(package: &CheckedPackage) -> BTreeMap<Position, usize> {
     use crate::protocol_selection::slot_bodies;
     let mut roots = Vec::new();
     let mut visits = BTreeMap::new();
-    for protocol in package.graph().protocols() {
+    for protocol in package.checked().protocols() {
         for body in slot_bodies(protocol) {
             let root = body.root();
             if roots.contains(&root.location()) {
@@ -284,7 +284,7 @@ fn every_row_reads_back_at_i2_with_its_terms_location() {
 #[test]
 fn fixture_e_keys_each_visit_to_the_occurrence_recorded_at_its_position() {
     let (package, wire) = checked_and_emitted(tc1070::SOURCE);
-    let graph = package.graph();
+    let graph = package.checker_record();
     let retry = refunds("retry 0");
     let guard = refunds("trigger-guard 0");
 
@@ -526,7 +526,7 @@ fn e_c_shared_constraint_rows_are_keyed_tried_zero_picked_one() {
 #[test]
 fn e_c_let_and_if_rows_cover_every_term_and_no_non_term() {
     let (package, wire) = checked_and_emitted(&e_c_with_let(true));
-    let graph = package.graph();
+    let graph = package.checker_record();
     let branch = composed("Branch");
     // `if im.ready then im.count >= 1 else im.count + 1 >= 2`: the
     // condition, then `>=` over `im.count`, then `>=` over `+` over
@@ -600,9 +600,10 @@ fn a_term_with_no_recorded_application_is_refused_not_dropped() {
     use crate::emit::protocol_locations::slot_rows;
     use crate::protocol_selection::slot_bodies;
     let (package, _) = checked_and_emitted(tc1070::SOURCE);
-    let graph = package.graph();
+    let graph = package.checker_record();
     let retry = site(&refunds("retry 0"), &[]);
     let body = graph
+        .checked()
         .protocols()
         .iter()
         .flat_map(slot_bodies)
@@ -756,12 +757,13 @@ fn reader_preserves_exact_occurrences_of_applications_shared_within_and_across_s
     let expected = locations
         .iter()
         .map(|at| {
-            let mut occurrences = package
-                .graph()
-                .occurrences()
-                .filter(|(_, origin, location)| {
-                    origin.role().as_str() == "expression" && *location == at
-                });
+            let mut occurrences =
+                package
+                    .checker_record()
+                    .occurrences()
+                    .filter(|(_, origin, location)| {
+                        origin.role().as_str() == "expression" && *location == at
+                    });
             let (node, origin, _) = occurrences
                 .next()
                 .expect("the authored expression is recorded");

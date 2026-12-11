@@ -13,9 +13,9 @@ use std::sync::{PoisonError, RwLock};
 use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
 #[cfg(feature = "std")]
 use fsl_foundation::Code;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation};
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 #[cfg(feature = "std")]
@@ -24,12 +24,12 @@ use fsl_package_base::{Emission, EmitRefusal};
 pub(crate) use fsl_package_base::{EmitLimits, EmittedPackage};
 
 /// S4 in-process checked package (ADR-013 T-1): this package's own checked
-/// declarations (a [`CheckedGraph`], S3's stage output) plus the checked
+/// declarations (a [`SourceCheckedGraph`], S3's stage output) plus the checked
 /// dependency closure E4 names. Every field is private to this module
 /// (ADR-011 §4); [`Self::link`] and [`Self::link_with`] are the only
 /// constructors.
 ///
-/// TC-244 row 2 (FR-087-AC-2): a `CheckedGraph` never becomes a
+/// TC-244 row 2 (FR-087-AC-2): a `SourceCheckedGraph` never becomes a
 /// `CheckedPackage` by any path other than the S4 link step -- in
 /// particular, not by naming this struct's private fields directly from
 /// outside `fsl-package`:
@@ -84,7 +84,12 @@ pub(crate) use fsl_package_base::{EmitLimits, EmittedPackage};
 ///
 /// filament:canonical
 pub struct CheckedPackage {
-    pub(crate) graph: Arc<CheckedGraph>,
+    pub(crate) graph: Arc<SourceCheckedGraph>,
+    /// The exact declaration and record-field rows model intake issued for
+    /// this package's selected documents (FR-400): Contract IR rows, so no
+    /// part of the checked graph.
+    #[cfg(feature = "std")]
+    pub(crate) selected_rows: Arc<fsl_semantics::model::intake::SelectedExactRows>,
     #[cfg(feature = "std")]
     pub(crate) source_use_owner: Option<Arc<std::sync::Mutex<crate::UseEmissionBudget>>>,
     /// E4's checked dependency closure: each directly imported package's
@@ -292,6 +297,9 @@ impl DebugWith for CheckedPackage {
     fn fmt_with(&self, f: &mut core::fmt::Formatter<'_>, table: &DebugTable) -> core::fmt::Result {
         let CheckedPackage {
             graph,
+            // The graph writes the same rows.
+            #[cfg(feature = "std")]
+                selected_rows: _,
             dependencies,
             selections,
             // Each is an emission of a dependency written above.
@@ -380,15 +388,15 @@ impl CheckedPackage {
     }
 
     /// The S4 link step (ADR-013 T-1): the sole conversion from
-    /// `CheckedGraph` to `CheckedPackage`. Fed only by already-checked
-    /// typestate -- a `CheckedGraph` -- never by an unchecked or
+    /// `SourceCheckedGraph` to `CheckedPackage`. Fed only by already-checked
+    /// typestate -- a `SourceCheckedGraph` -- never by an unchecked or
     /// wire-admitted value (R-10). The dependency closure is empty;
     /// [`Self::link_with`] is the dependency-bearing step.
     ///
     /// TC-163 (FR-065-AC-1): the function packaging/lowering
     /// public API accepts only a checked node -- built solely through the
     /// `crate::family::FamilyContract::check` hook and carried this far as
-    /// a `CheckedGraph` -- never a raw S1 CST node or a raw source string
+    /// a `SourceCheckedGraph` -- never a raw S1 CST node or a raw source string
     /// it would have to derive function semantics from itself. Neither
     /// converts into `CheckedPackage`:
     /// ```compile_fail,E0277
@@ -404,7 +412,7 @@ impl CheckedPackage {
     /// }
     /// ```
     /// The same restriction stated the other way: `link` itself takes no
-    /// type but `CheckedGraph`, so calling it directly with a raw CST node
+    /// type but `SourceCheckedGraph`, so calling it directly with a raw CST node
     /// or a raw source string also fails to compile, not only the `.into()`
     /// spelling above.
     /// ```compile_fail,E0308
@@ -460,8 +468,10 @@ impl CheckedPackage {
     ///     CheckedPackage::link(graph)
     /// }
     /// ```
-    pub fn link(graph: CheckedGraph) -> Self {
+    pub fn link(graph: SourceCheckedGraph) -> Self {
         Self {
+            #[cfg(feature = "std")]
+            selected_rows: graph.selected_rows_handoff(),
             graph: Arc::new(graph),
             #[cfg(feature = "std")]
             source_use_owner: None,
@@ -497,7 +507,7 @@ impl CheckedPackage {
     /// each (FSpec FR-451).
     ///
     /// A successful binding derives again everything checking derives from
-    /// the relation ([`CheckedGraph::bind_abstraction`]) and drops the
+    /// the relation ([`SourceCheckedGraph::bind_abstraction`]) and drops the
     /// remembered emission. A graph shared before the binding
     /// ([`Self::shared_graph`]) is unchanged.
     ///
@@ -511,7 +521,7 @@ impl CheckedPackage {
         bindings: &[AuthoredBinding],
         sites: Vec<filament_semantic_value::location::ExpressionLocation>,
     ) -> Result<(), Vec<AbstractionRefusal>> {
-        CheckedGraph::bind_abstraction(&mut self.graph, bindings, sites)?;
+        SourceCheckedGraph::bind_abstraction(&mut self.graph, bindings, sites)?;
         #[cfg(feature = "std")]
         {
             self.emission = RwLock::new(None);
@@ -554,7 +564,7 @@ impl CheckedPackage {
     pub fn emitted_package_name(&self) -> Option<&str> {
         // Every emission of a package declares its graph's package name.
         self.remembered_emission()
-            .map(|_| self.graph.package_name())
+            .map(|_| self.graph.checked().package_name())
     }
 
     /// The emission of the library `identity` of this package's closure that
@@ -571,22 +581,60 @@ impl CheckedPackage {
     pub(crate) fn linked_dependency(
         &self,
         identity: &LibraryName,
-    ) -> Option<(&CheckedGraph, &Emission)> {
+    ) -> Option<(&SourceCheckedGraph, &Emission)> {
         let selected = self.selections.get(identity)?;
         Some((&selected.package.graph, self.dependency_emission(identity)?))
     }
 
-    /// This package's own checked declarations (S3's stage output) -- the
+    /// The checker-side record of this package (S3's stage output) -- the
     /// delegation point FR-087-AC-9/TC-256 names: every check-owned-type
     /// accessor a consumer needs is reached through this method, not by
     /// `fsl-package` re-declaring or re-importing `check`'s types itself.
-    pub fn graph(&self) -> &CheckedGraph {
+    /// No shipped `fsl-eval` module calls it (FR-060 T12-H).
+    pub fn checker_record(&self) -> &SourceCheckedGraph {
         &self.graph
+    }
+
+    /// FR-400: the evaluation-visible content of this package's check.
+    #[implements("FR-400-AC-68")]
+    pub fn checked(&self) -> &Arc<filament_checked::CheckedGraph> {
+        self.graph.checked()
+    }
+
+    /// The synthetic domain packages of the unit's own `object`
+    /// declarations, which have no document.
+    pub fn source_packages(&self) -> &[fsl_semantics::model::domain_package::DomainPackage] {
+        self.graph.source_packages()
+    }
+
+    /// FR-383: protocol names in declaration order, including refused ones.
+    pub fn protocol_order(&self) -> &[String] {
+        self.graph.protocol_order()
+    }
+
+    /// The clock declaration table validated before S3 publication.
+    pub fn clock_declaration_table(
+        &self,
+    ) -> &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable {
+        self.graph.clock_declaration_table()
+    }
+
+    /// The packages an admission of this package's observations
+    /// re-normalizes, with the clock declaration table.
+    pub fn model_inputs(&self) -> fsl_semantics::model::observation::ModelSelections<'_> {
+        self.graph.model_inputs()
+    }
+
+    /// The exact declaration, record-field and tuple identity rows this
+    /// package holds, at its Contract IR projection boundary (FR-400).
+    #[cfg(feature = "std")]
+    pub fn selected_rows(&self) -> &fsl_semantics::model::intake::SelectedExactRows {
+        &self.selected_rows
     }
 
     /// This package's checked graph, shared: an importing package's E3
     /// types an imported name from it (ADR-015 D-5).
-    pub fn shared_graph(&self) -> Arc<CheckedGraph> {
+    pub fn shared_graph(&self) -> Arc<SourceCheckedGraph> {
         Arc::clone(&self.graph)
     }
 
@@ -637,7 +685,7 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
         CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
     };
     use fsl_semantics::check::PackageDeclarations;
-    static GRAPH: std::sync::OnceLock<Arc<CheckedGraph>> = std::sync::OnceLock::new();
+    static GRAPH: std::sync::OnceLock<Arc<SourceCheckedGraph>> = std::sync::OnceLock::new();
     let graph = Arc::clone(GRAPH.get_or_init(|| {
         let source = fsl_foundation::Source::read(
             fsl_foundation::SourceIdentity::new("a", "u"),
@@ -685,6 +733,7 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
     (0..length).fold(
         CheckedPackage {
             graph: Arc::clone(&graph),
+            selected_rows: graph.selected_rows_handoff(),
             source_use_owner: None,
             dependencies: BTreeMap::new(),
             selections: BTreeMap::new(),
@@ -694,6 +743,7 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
         },
         |dependency, link| CheckedPackage {
             graph: Arc::clone(&graph),
+            selected_rows: graph.selected_rows_handoff(),
             source_use_owner: None,
             dependencies: BTreeMap::from([(
                 LibraryName::new(format!("test/chain-{link}")).expect("a library identity"),
@@ -774,7 +824,7 @@ mod tests {
     /// FR-094 (TC-417), through the layer-4 `CheckedPackage`: `check` is
     /// the model correspondence's only writer. A function over a
     /// `Reference<M::A>` parameter keys `model.A`'s model node and records
-    /// it, read back through `CheckedPackage::graph().resolve_declaration`
+    /// it, read back through `CheckedPackage::checker_record().resolve_declaration`
     /// (FR-088-AC-2, ADR-013 O-04: "Consumers read the correspondence from
     /// the `CheckedPackage`"). It lives here, in layer-4 `fsl-package`: a
     /// layer-3 test cannot name `CheckedPackage` (X-6a).
@@ -842,7 +892,9 @@ mod tests {
         assert_eq!(model_nodes.len(), 1, "one model node: model.A's");
         let package = CheckedPackage::link(graph);
         assert_eq!(
-            package.graph().resolve_declaration(model_nodes[0].clone()),
+            package
+                .checked()
+                .resolve_declaration(&model_nodes[0].clone()),
             Some(&declaration)
         );
 
@@ -853,7 +905,7 @@ mod tests {
             0,
         )
         .expect("a structural node key");
-        assert_eq!(package.graph().resolve_declaration(other), None);
+        assert_eq!(package.checked().resolve_declaration(&other), None);
     }
 
     /// The emitted name comes from the required package manifest name.
@@ -910,5 +962,42 @@ mod tests {
         .expect("the encoder is infallible");
         assert_eq!(emitted.name(), "test/package");
         assert_eq!(emitted.bytes(), [1, 2, 3]);
+    }
+}
+
+/// A footprint derivation over a linked package reads its checker-side
+/// record, which holds the dispatch producer decisions.
+impl fsl_semantics::model::footprint::FootprintGraph for CheckedPackage {
+    fn footprint_types(&self) -> &filament_semantic_value::declaration::TypeEnvironment {
+        self.graph.footprint_types()
+    }
+
+    fn footprint_state_clauses(
+        &self,
+    ) -> &[filament_checked::model::state_clause::CheckedStateClause] {
+        self.graph.footprint_state_clauses()
+    }
+
+    #[implements("FR-155-AC-2")]
+    fn footprint_function_body(&self, index: usize) -> Option<filament_checked::CheckedNode<'_>> {
+        self.graph.footprint_function_body(index)
+    }
+
+    #[implements("FR-155-AC-2")]
+    fn footprint_dispatch_functions(
+        &self,
+        application: filament_checked::CheckedNode<'_>,
+    ) -> Option<Vec<usize>> {
+        self.graph.footprint_dispatch_functions(application)
+    }
+
+    #[implements("FR-155-AC-2", "FR-226-AC-13")]
+    fn footprint_dispatch_functions_with_budget(
+        &self,
+        application: filament_checked::CheckedNode<'_>,
+        budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
+    ) -> Result<Option<Vec<usize>>, fsl_semantics::model::footprint::FootprintDerivationError> {
+        self.graph
+            .footprint_dispatch_functions_with_budget(application, budget)
     }
 }

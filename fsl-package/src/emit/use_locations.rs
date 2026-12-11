@@ -10,10 +10,10 @@ use filament_contract_model::{
 use filament_exact::NodeKey;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_foundation::source::provenance::SourceRegion;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     source_use_text_order, SourceUseBudget, SourceUseKeyOrder, SourceUseLocus,
 };
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use super::location_paths::Paths;
@@ -65,7 +65,7 @@ pub(super) struct UseGraph<'a> {
 )]
 #[implements("FR-062-AC-9")]
 pub(super) fn checked_use_locations(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     graph_rows: UseGraph<'_>,
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
     output: &mut OutputMeter,

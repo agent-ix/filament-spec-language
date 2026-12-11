@@ -40,10 +40,13 @@ fn admitted(
             .expect("a document names itself"),
         bytes,
     );
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     admit_clause_observations(
         graph,
-        graph.state_clause(clause).expect("the clause is declared"),
+        graph
+            .checked()
+            .state_clause(clause)
+            .expect("the clause is declared"),
         &packages,
         SpineLimits::default().model,
         &Provisions {
@@ -290,7 +293,7 @@ impl PreparedEntries for RefusesPrepared {
 
     fn evaluate_expression(
         &self,
-        _expression: &fsl_semantics::ExpressionRecord,
+        _expression: &filament_checked::model::expression::ExpressionRecord,
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &CallLimits,

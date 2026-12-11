@@ -593,21 +593,21 @@ impl Subject {
 
     /// The source bytes of the package under the labels it names.
     fn provision(&self) -> SourceProvision {
-        SourceProvision::single(self.checked.package().graph().source(), self.unit)
+        SourceProvision::single(self.checked.package().checker_record().source(), self.unit)
     }
 
     /// The item, negotiated by the case: an item for the engine that runs it,
     /// or (FR-281-AC-3) one whose disposition is `unsupported`.
     fn work(&self, item: &EngineItem) -> Result<NegotiatedItem, CaseError> {
-        let graph = self.checked.package().graph();
+        let graph = self.checked.package().checker_record();
         let claim = |name: &str| {
             graph
+                .checked()
                 .probabilistic_model()
                 .claims()
                 .iter()
-                .zip(graph.probabilistic_facts().claims())
-                .find(|(claim, _)| claim.name() == name)
-                .and_then(|(_, facts)| facts.occurrence().cloned())
+                .find(|claim| claim.name() == name)
+                .and_then(|claim| claim.occurrence().cloned())
                 .ok_or(CaseError::at(CaseStage::Check))
         };
         let request_index = RequestIndex::new(0);
@@ -633,7 +633,7 @@ impl Subject {
             finite_bound_available: true,
         };
         let temporal = |max_states: Option<usize>| -> Result<_, CaseError> {
-            let [node] = graph.temporal_clauses() else {
+            let [node] = graph.checked().temporal_clauses() else {
                 return Err(CaseError::at(CaseStage::Check));
             };
             let mut limits = fsl_replay::ModelCheckLimits::default();
@@ -727,6 +727,7 @@ impl Subject {
             }
             EngineItem::Schedulability { claim: name } => {
                 let claim = graph
+                    .checked()
                     .task_sets()
                     .claims()
                     .iter()

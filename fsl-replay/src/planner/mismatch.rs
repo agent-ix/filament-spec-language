@@ -828,7 +828,7 @@ mod mismatch_budget_tests {
     #[test]
     fn mismatch_source_wrapper_and_bounded_facts_preserve_genuine_supplied_interfaces() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
-        let [composition] = fixture.source.graph().compositions() else {
+        let [composition] = fixture.source.checker_record().compositions() else {
             panic!("one real checked source composition");
         };
         let slots = composition.slots();

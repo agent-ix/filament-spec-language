@@ -43,7 +43,7 @@ fn stack_safe_statistical_idle_deep() {
     let unit = unit_text(PACKAGE, TIMED, &deep_clause());
     let direction = on_small_stack(move || {
         let package = deep_unit(&document(&[], &[]), unit, DEPTH);
-        let clauses = package.graph().temporal_clauses();
+        let clauses = package.checked().temporal_clauses();
         monotone(clauses[0].clause().formula())
     });
     assert_eq!(direction, Some(Monotone::Rising));

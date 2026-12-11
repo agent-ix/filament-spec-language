@@ -284,7 +284,7 @@ mod tests {
             "FR-096-AC-15 names the code runtime_invariant"
         );
         let expression = package
-            .graph()
+            .checker_record()
             .check_expression(
                 vec![("x".to_owned(), ValueType::Boolean)],
                 &Expression::logical_not(Expression::name("x".to_owned())),
@@ -391,7 +391,7 @@ mod tests {
                 }
                 S6aFamilyKind::ProtocolClause => {
                     let mut env = s6a::protocol_clause::ProtocolClauseEnv::new(
-                        empty.graph(),
+                        &empty,
                         None,
                         &objects,
                         None,

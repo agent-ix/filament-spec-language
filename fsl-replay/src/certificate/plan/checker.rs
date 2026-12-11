@@ -383,7 +383,7 @@ pub fn check_plan_certificate(
     } = request;
     let model = synthesis
         .grammar_model()
-        .and_then(|alias| package.graph().model_package_identity(alias))
+        .and_then(|alias| package.checked().model_package_identity(alias))
         .ok_or_else(|| {
             native_failure(PlanSearchError::CheckerInput(
                 "checked plan has no admitted model".to_owned(),

@@ -52,7 +52,7 @@ fn below_two(value: i64) -> Option<bool> {
 
 /// The identities of the fixture's one clause, as an envelope carries them.
 pub(crate) fn clause_identity(fixture: &Fixture) -> (NodeKey, OccurrenceKey) {
-    let node = &fixture.package.graph().temporal_clauses()[0];
+    let node = &fixture.package.checked().temporal_clauses()[0];
     let id = node.identity().clone();
     (id.clone(), OccurrenceKey::new(id, node.claim().clone()))
 }
@@ -168,7 +168,7 @@ pub(crate) fn found_from_checked(fixture: &Fixture) -> TemporalCounterexample {
         )
     };
     let system = ModelSystem::new(model().simulation).expect("the subject admits");
-    let node = &fixture.package.graph().temporal_clauses()[0];
+    let node = &fixture.package.checked().temporal_clauses()[0];
     let letters = system
         .clause_letters(node)
         .expect("the checked clause has letters");
@@ -287,7 +287,7 @@ fn a_guarded_on_each_prefix_replays_through_production_letters() {
     let unit = unit_text(&body).into_bytes();
     let package = package_from_text(&document, std::str::from_utf8(&unit).expect("UTF-8 source"));
     let clauses = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .map(|node| node.clause().clone())
@@ -315,7 +315,7 @@ fn a_guarded_on_each_prefix_replays_through_production_letters() {
         UNLIMITED,
     );
     let system = ModelSystem::new(model_subject.simulation).expect("the subject admits");
-    let node = &fixture.package.graph().temporal_clauses()[0];
+    let node = &fixture.package.checked().temporal_clauses()[0];
     let letters = system
         .clause_letters(node)
         .expect("the production letters build");
@@ -631,7 +631,7 @@ fn a_liveness_violation_settles_refuted_through_replay() {
                 letters: &letters,
             },
             Some(&fsl_replay::node_occurrence(
-                &fixture.package.graph().temporal_clauses()[0],
+                &fixture.package.checked().temporal_clauses()[0],
             )),
             fsl_replay::SmtEncodingLimits::default(),
         )
@@ -712,7 +712,7 @@ fn a_liveness_violation_settles_refuted_through_replay() {
                 letters: &letters,
             },
             Some(&fsl_replay::node_occurrence(
-                &fixture.package.graph().temporal_clauses()[0],
+                &fixture.package.checked().temporal_clauses()[0],
             )),
             fsl_replay::SmtEncodingLimits::default(),
         )
@@ -1053,7 +1053,7 @@ fn a_clause_with_a_capture_replays_through_the_production_letters() {
         .simulation,
     )
     .expect("the subject admits");
-    let node = &fixture.package.graph().temporal_clauses()[0];
+    let node = &fixture.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("the clause has letters");
     let outcome = fsl_analyze::model_check::check_model(
         fsl_analyze::model_check::ModelCheckRequest {

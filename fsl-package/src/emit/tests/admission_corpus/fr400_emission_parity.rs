@@ -543,7 +543,7 @@ fn clock_configurations(recording: &mut Recording) {
             false,
         )
         .unwrap_or_else(|refusal| panic!("the timed role clock checks: {refusal:?}"));
-    let [temporal] = graph.temporal_clauses() else {
+    let [temporal] = graph.checked().temporal_clauses() else {
         panic!("one clause");
     };
     let selections = [crate::emit::temporal_clock_selection(

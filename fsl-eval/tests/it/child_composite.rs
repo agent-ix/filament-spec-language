@@ -124,7 +124,7 @@ fn package(declarations: &str) -> CheckedPackage {
 fn an_indexed_reference_chain_evaluates_in_its_selected_component() {
     let (package_a, clause_a) = linked_ledger_clause("a");
     let (package_b, clause_b) = linked_ledger_clause("b");
-    let types = package_a.graph().scope().types();
+    let types = package_a.checked().scope().types();
     let ledger_type = types
         .object_types()
         .find(|declaration| declaration.name() == "M::ConfigVersion")
@@ -285,7 +285,7 @@ fn linked_ledger_clause(
 fn declaration(package: &CheckedPackage, name: &str) -> NodeKey {
     let wanted = format!("M::{name}");
     package
-        .graph()
+        .checked()
         .scope()
         .types()
         .composites()
@@ -302,7 +302,7 @@ fn int(value: i64) -> Value {
 /// field is absent.
 fn record(package: &CheckedPackage, name: &str, fields: Vec<(&str, Value)>) -> Value {
     package
-        .graph()
+        .checked()
         .scope()
         .types()
         .record(
@@ -395,7 +395,7 @@ fn field_of(package: &CheckedPackage, value: &Value, name: &str) -> Value {
     let Value::Composite(composite) = value else {
         panic!("a record, not {value:?}");
     };
-    let types = package.graph().scope().types();
+    let types = package.checked().scope().types();
     let declaration = types
         .composite(composite.declaration().clone())
         .expect("the record is declared");
@@ -770,7 +770,7 @@ fn equality_reaches_a_child_inside_another_value_by_the_same_rule() {
             "{function}: equal children are equal"
         );
     }
-    let types = package.graph().scope().types();
+    let types = package.checked().scope().types();
     let priced = |money: Value| {
         types
             .tuple(declaration_named(&package, "Priced"), vec![money, int(5)])
@@ -796,7 +796,7 @@ fn equality_reaches_a_child_inside_another_value_by_the_same_rule() {
 
 fn declaration_named(package: &CheckedPackage, name: &str) -> NodeKey {
     package
-        .graph()
+        .checked()
         .scope()
         .types()
         .composites()
@@ -939,7 +939,7 @@ fn two_aliases_of_one_model_agree_on_keys_order_and_equality() {
                 "function made using v(a: {alias}::Money, b: {alias}::Money): {alias}::Lines pure {{ {alias}::Lines {{ lines: sequence[a, b], tags: set[a, b], counted: bag[a, b], queue: orderedSet[a, b] }} }}\n"
             ),
         );
-        let types = package.graph().scope().types();
+        let types = package.checked().scope().types();
         let key_of = |name: &str| {
             types
                 .composites()
@@ -1141,7 +1141,7 @@ fn admit_invocation(
     let invocation = document_ref("call");
     let snapshots = BTreeMap::from([(pre.clone(), pre_bytes), (post.clone(), post_bytes)]);
     let invocations = BTreeMap::from([(invocation.clone(), invocation_bytes)]);
-    let checked = package.graph().state_clause(clause).expect("the clause");
+    let checked = package.checked().state_clause(clause).expect("the clause");
     let facts = ClauseFacts {
         identity: checked.identity().clone(),
         kind: checked.kind(),
@@ -1154,8 +1154,8 @@ fn admit_invocation(
         named_populations: fsl_semantics::source::state_clause_named_reads(checked),
     };
     admit_observations(
-        package.graph().model_selections(),
-        package.graph().scope().types(),
+        package.checked().model_selections(),
+        package.checked().scope().types(),
         &facts,
         &packages,
         ModelNormalizationLimits::default(),

@@ -30,7 +30,7 @@ pub(crate) fn claim_with(
 ) -> Outcome {
     let system: ModelSystem<'_> = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("letters");
     check_timed_model(
         ZoneCheckRequest {

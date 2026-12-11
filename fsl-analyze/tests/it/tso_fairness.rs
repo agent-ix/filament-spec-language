@@ -120,7 +120,7 @@ impl Unit {
     }
 
     fn clause(&self) -> &filament_checked::model::temporal::CheckedTemporalClause {
-        self.checked.graph().temporal_clauses()[0].clause()
+        self.checked.checked().temporal_clauses()[0].clause()
     }
 
     fn item(&self) -> ModelCheckItem<'_> {
@@ -256,7 +256,7 @@ impl Unit {
         max_store_buffer: Option<u64>,
     ) -> Result<fsl_replay::ModelTraceReplayResult, ReplayRefusal> {
         let unit = unit_text(&self.body).into_bytes();
-        let node = &self.checked.graph().temporal_clauses()[0];
+        let node = &self.checked.checked().temporal_clauses()[0];
         let clause_node = node.identity().clone();
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
         let subject = self.subject(selection);

@@ -21,7 +21,7 @@ use fsl_replay::{
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
 use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::trace;
 
 const K: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -74,7 +74,10 @@ fn members(function: &str) -> Vec<(OccurrenceKey, usize)> {
         .collect()
 }
 
-fn check(text: &str, packages: &fsl_semantics::model::intake::ModelPackageInput) -> CheckedGraph {
+fn check(
+    text: &str,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+) -> SourceCheckedGraph {
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "test:call-requirements"),
@@ -216,7 +219,7 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
         let bare_members = bare.call_requirements(function);
         assert_eq!(bare_members.len(), expected_count, "{function}");
         assert_eq!(bare_members.len(), source_members.len(), "{function}");
-        let requirements = checked.package().graph().requirements();
+        let requirements = checked.package().checker_record().requirements();
         for (bare_member, source_member) in bare_members.iter().zip(&source_members) {
             assert_eq!(
                 bare_member.occurrence(),

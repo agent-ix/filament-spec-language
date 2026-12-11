@@ -22,11 +22,11 @@ filament-walk = { git = "https://github.com/agent-ix/filament-walk", rev = "c8d7
 # repository so IR, RT and CG depend on it without the FSL repo. Only
 # `fsl-semantics` requests `construct` in its manifest; Cargo unifies the
 # feature across the workspace build.
-filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "0a10b546aaff34ccd8fb7290741692df0dba35fe" }
+filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "532da20abfdef4f4e0a2e498ba28d279de87bbb4" }
 # ADR-011 §6.1 layer E: the shared evaluation-core interface (FR-262, FR-401),
 # its own repository so RT and CG depend on it without the FSL repo.
-filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "0a10b546aaff34ccd8fb7290741692df0dba35fe" }
-filament-eval-corpus = { git = "https://github.com/agent-ix/filament-eval", rev = "0a10b546aaff34ccd8fb7290741692df0dba35fe" }
+filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "532da20abfdef4f4e0a2e498ba28d279de87bbb4" }
+filament-eval-corpus = { git = "https://github.com/agent-ix/filament-eval", rev = "532da20abfdef4f4e0a2e498ba28d279de87bbb4" }
 # Quire's extraction result types (`semantic`), which
 # `fsl-replay` reads and writes and `fsl-source` produces: one pin, one type.
 quire-rs = { git = "https://github.com/agent-ix/quire-rs", rev = "1ee3800e7c5fab09aa6de2c0a54d645bf7478099", default-features = false }

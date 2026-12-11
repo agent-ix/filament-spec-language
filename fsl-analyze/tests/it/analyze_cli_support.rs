@@ -732,7 +732,7 @@ pub(crate) fn native_with_search_controls(
         &input.subject,
         Some(&selections),
         &registry,
-        &[package.graph().source().clone()],
+        &[package.checker_record().source().clone()],
         &binding,
         &limits,
     );

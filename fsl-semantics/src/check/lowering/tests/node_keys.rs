@@ -80,10 +80,15 @@ fn checked_operation_keys_are_the_graphs_shared_structural_identities() {
         "function w using v(a: Integer, b: Integer): Integer pure { (a + b) * (a + b) }\n\
          function other using v(a: Integer, b: Integer): Integer pure { a * b }",
     );
-    let root = graph.function_state(0).expect("w").body();
+    let root = graph
+        .checked()
+        .functions()
+        .function_state(0)
+        .expect("w")
+        .body();
     let [left, right] = children(root);
     let root_key = graph_body(&graph, "w");
-    assert_eq!(graph.node_key(root), Some(&root_key));
+    assert_eq!(graph.checked().node_key(root), Some(&root_key));
     let application = graph
         .semantic_graph()
         .node(root_key.clone())
@@ -104,11 +109,11 @@ fn checked_operation_keys_are_the_graphs_shared_structural_identities() {
         })
         .collect();
     assert_eq!(targets.len(), 2);
-    assert_eq!(graph.node_key(left), Some(targets[0]));
-    assert_eq!(graph.node_key(right), Some(targets[1]));
+    assert_eq!(graph.checked().node_key(left), Some(targets[0]));
+    assert_eq!(graph.checked().node_key(right), Some(targets[1]));
     assert_eq!(
-        graph.node_key(left),
-        graph.node_key(right),
+        graph.checked().node_key(left),
+        graph.checked().node_key(right),
         "equal additions share a node"
     );
     assert_ne!(
@@ -116,14 +121,24 @@ fn checked_operation_keys_are_the_graphs_shared_structural_identities() {
         right.location(),
         "source sites stay distinct"
     );
-    assert_ne!(graph.node_key(root), graph.node_key(left));
+    assert_ne!(
+        graph.checked().node_key(root),
+        graph.checked().node_key(left)
+    );
     let other = graph_body(&graph, "other");
     assert_eq!(
-        graph.node_key(graph.function_state(1).expect("other").body()),
+        graph.checked().node_key(
+            graph
+                .checked()
+                .functions()
+                .function_state(1)
+                .expect("other")
+                .body()
+        ),
         Some(&other)
     );
     assert_ne!(other, root_key);
-    assert_ne!(Some(&other), graph.node_key(left));
+    assert_ne!(Some(&other), graph.checked().node_key(left));
 
     let cloned = root.body().clone();
     assert_eq!(
@@ -140,23 +155,41 @@ fn checked_operation_keys_are_the_graphs_shared_structural_identities() {
     let [moved_left, moved_right] = children(moved);
     assert_eq!(moved.location(), moved_left.location());
     assert_eq!(moved_left.location(), moved_right.location());
-    assert_eq!(graph.node_key(moved), graph.node_key(root));
-    assert_eq!(graph.node_key(moved_left), graph.node_key(left));
-    assert_eq!(graph.node_key(moved_right), graph.node_key(right));
+    assert_eq!(
+        graph.checked().node_key(moved),
+        graph.checked().node_key(root)
+    );
+    assert_eq!(
+        graph.checked().node_key(moved_left),
+        graph.checked().node_key(left)
+    );
+    assert_eq!(
+        graph.checked().node_key(moved_right),
+        graph.checked().node_key(right)
+    );
 }
 
 #[trace("TC-415", "FR-093-AC-62")]
 #[test]
 fn checked_operation_keys_resolve_recursive_call_drafts() {
     let graph = check(vec![recursive("f", "f")]).expect("the recursive function checks");
-    let root = graph.function_state(0).expect("f").body();
-    assert_eq!(graph.node_key(root), Some(&graph_body(&graph, "f")));
+    let root = graph
+        .checked()
+        .functions()
+        .function_state(0)
+        .expect("f")
+        .body();
+    assert_eq!(
+        graph.checked().node_key(root),
+        Some(&graph_body(&graph, "f"))
+    );
     let call = root
         .descendants()
         .into_iter()
         .find(|node| matches!(node.kind(), NodeKind::Call { .. }))
         .expect("the recursive branch calls f");
     let call_key = graph
+        .checked()
         .node_key(call)
         .expect("settle retains the recursive call key");
     let application = graph
@@ -177,10 +210,15 @@ fn checked_operation_keys_resolve_recursive_call_drafts() {
 #[test]
 fn inline_literals_have_no_expression_key_and_locals_name_their_parameter() {
     let graph = source("function f using v(x: Integer): Integer pure { x + 1 }");
-    let root = graph.function_state(0).expect("f").body();
+    let root = graph
+        .checked()
+        .functions()
+        .function_state(0)
+        .expect("f")
+        .body();
     let [local, literal] = children(root);
     assert!(
-        graph.node_key(literal).is_none(),
+        graph.checked().node_key(literal).is_none(),
         "an inline literal is not its type node"
     );
     let parameter = graph
@@ -189,15 +227,23 @@ fn inline_literals_have_no_expression_key_and_locals_name_their_parameter() {
         .expect("f node")
         .function_parameters()
         .expect("f parameters");
-    assert_eq!(graph.node_key(local), Some(&parameter[0]));
+    assert_eq!(graph.checked().node_key(local), Some(&parameter[0]));
 }
 
 #[trace("TC-415", "FR-093-AC-62")]
 #[test]
 fn a_cloned_body_keeps_its_owning_graph_context_without_shared_mutation() {
     let graph = source("function f using v(): Boolean pure { true and false }");
-    let body = graph.function_state(0).expect("f").body().body().clone();
+    let body = graph
+        .checked()
+        .functions()
+        .function_state(0)
+        .expect("f")
+        .body()
+        .body()
+        .clone();
     let original = graph
+        .checked()
         .node_key(body.root())
         .expect("the admitted body has a key")
         .clone();
@@ -240,19 +286,24 @@ fn a_cloned_body_keeps_its_owning_graph_context_without_shared_mutation() {
         changed.key().as_ref()
     );
     assert_eq!(
-        graph.node_key(body.root()),
+        graph.checked().node_key(body.root()),
         Some(&original),
         "building another context never mutates the original graph or body"
     );
     let foreign = source("function f using v(): Boolean pure { true and false }");
-    let foreign_node = foreign.function_state(0).expect("foreign f").body();
+    let foreign_node = foreign
+        .checked()
+        .functions()
+        .function_state(0)
+        .expect("foreign f")
+        .body();
     assert!(
-        graph.node_key(foreign_node).is_none(),
+        graph.checked().node_key(foreign_node).is_none(),
         "structural equality grants no body ownership"
     );
-    assert!(foreign.node_key(body.root()).is_none());
+    assert!(foreign.checked().node_key(body.root()).is_none());
     assert_eq!(
-        foreign.node_key(foreign_node),
+        foreign.checked().node_key(foreign_node),
         Some(&graph_body(&foreign, "f"))
     );
 }
@@ -286,6 +337,8 @@ fn resolution_visits(functions: usize, pending: bool) -> usize {
     let mut visits = 0;
     for index in 0..functions {
         let root = graph
+            .checked()
+            .functions()
             .function_state(index)
             .expect("the function exists")
             .body();
@@ -302,6 +355,7 @@ fn resolution_visits(functions: usize, pending: bool) -> usize {
                 Ok(match reference {
                     NodeRef::Pending(_) => NodeRef::Admitted(
                         graph
+                            .checked()
                             .node_key(root)
                             .expect("the source supplied its real key")
                             .clone(),

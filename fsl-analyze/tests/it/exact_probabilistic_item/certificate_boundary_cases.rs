@@ -114,7 +114,7 @@ fn engine_certificate_transport_preserves_all_rows_targets_ranks_and_identity() 
     let subject = world.checker();
     let checked = subject
         .check_document(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &parsed.identity,
             &written,
             limits(),
@@ -161,7 +161,7 @@ fn correct_bellman_values_cannot_hide_broken_positive_progress_ranks() {
     assert_eq!(
         subject
             .check_document(
-                world.package.graph().probabilistic_model().claims(),
+                world.package.checked().probabilistic_model().claims(),
                 &document.identity,
                 &bytes,
                 limits(),

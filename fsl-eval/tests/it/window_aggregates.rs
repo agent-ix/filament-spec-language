@@ -3,6 +3,7 @@
 //! under both trace profiles, and hand the temporal evaluator a Boolean per
 //! position.
 
+use filament_checked::model::expression::ExpressionRecord;
 use filament_checked::model::temporal::AggregateKind;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{
@@ -29,7 +30,6 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::{check_clauses, PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::ExpressionRecord;
 use ix_trace_rs::trace;
 
 const UNLIMITED: u64 = u64::MAX;
@@ -874,7 +874,7 @@ impl Observed {
     fn check(&self, expression: &Expression, expected: Option<&ValueType>) -> ExpressionRecord {
         let parameter = ValueType::Reference(self.object_type.clone());
         self.package
-            .graph()
+            .checker_record()
             .check_expression(
                 vec![("e".to_owned(), parameter)],
                 expression,

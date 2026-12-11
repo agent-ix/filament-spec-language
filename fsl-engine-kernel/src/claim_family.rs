@@ -15,7 +15,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_route::request::ItemKind;
 use fsl_semantics::check::NodeTag;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 
 /// The `semantic_form` words the reader selects by, decoded once at
 /// [`Form::from_wire`] (ADR-012 section 9).
@@ -94,7 +94,7 @@ pub fn claim_family(
     claim: &OccurrenceKey,
 ) -> Option<DeclarationFamily> {
     match item_kind {
-        ItemKind::Formula => node_family(package.graph(), claim),
+        ItemKind::Formula => node_family(package.checker_record(), claim),
         kind => kind_family(kind),
     }
 }
@@ -117,7 +117,7 @@ pub fn kind_family(item_kind: ItemKind) -> Option<DeclarationFamily> {
 
 /// The family of the node `claim` names, by FSpec FR-290's node-to-family
 /// table.
-fn node_family(graph: &CheckedGraph, claim: &OccurrenceKey) -> Option<DeclarationFamily> {
+fn node_family(graph: &SourceCheckedGraph, claim: &OccurrenceKey) -> Option<DeclarationFamily> {
     let role = Role::from_wire(claim.origin().role().as_str());
     let (tag, form) = node_form(graph, claim)?;
     match (tag, form, role) {
@@ -164,7 +164,7 @@ fn node_family(graph: &CheckedGraph, claim: &OccurrenceKey) -> Option<Declaratio
 /// The semantic graph exposes the scalar type form as a wire word; this
 /// comparison recognizes its canonical Boolean spelling at that boundary.
 #[ix_trace_rs::string_edge]
-pub fn boolean_expression(graph: &CheckedGraph, claim: &OccurrenceKey) -> bool {
+pub fn boolean_expression(graph: &SourceCheckedGraph, claim: &OccurrenceKey) -> bool {
     let Some(expression) = graph.semantic_graph().node(claim.node().clone()) else {
         return false;
     };
@@ -184,7 +184,7 @@ pub fn boolean_expression(graph: &CheckedGraph, claim: &OccurrenceKey) -> bool {
 /// component composition node are minted with the checked package (FSpec
 /// FR-375, FR-482, FR-491) beside its semantic graph, which holds none of
 /// them until the package is emitted, so the graph's own records name them.
-fn node_form(graph: &CheckedGraph, claim: &OccurrenceKey) -> Option<(NodeTag, Form)> {
+fn node_form(graph: &SourceCheckedGraph, claim: &OccurrenceKey) -> Option<(NodeTag, Form)> {
     let key = claim.node();
     if let Some(node) = graph.semantic_graph().node(key.clone()) {
         return Some((node.node_tag(), Form::from_wire(node.semantic_form())));
@@ -196,6 +196,7 @@ fn node_form(graph: &CheckedGraph, claim: &OccurrenceKey) -> Option<(NodeTag, Fo
     refinement
         .or_else(|| {
             graph
+                .checked()
                 .task_sets()
                 .claims()
                 .iter()

@@ -485,7 +485,7 @@ pub(super) fn reward_objective(
     };
     let model = if let Some(package) = system.source_package() {
         package
-            .graph()
+            .checker_record()
             .model_roots()
             .find(|(selection, _)| **selection == claim.subject().package)
             .map(|(_, node)| node)
@@ -497,7 +497,7 @@ pub(super) fn reward_objective(
             .ok_or(ProbabilityDocumentError::Unsupported)?
             .package();
         let occurrence = claim
-            .facts()
+            .claim()
             .occurrence()
             .ok_or(ProbabilityDocumentError::Unsupported)?;
         let read = package

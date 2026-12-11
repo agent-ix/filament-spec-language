@@ -150,7 +150,7 @@ fn emit_and_read(package: &CheckedPackage, document: &Value) -> (Value, Read) {
 }
 
 fn sole(package: &CheckedPackage) -> &CheckedImplementationGuarantee {
-    let [guarantee] = package.graph().implementation_guarantees() else {
+    let [guarantee] = package.checker_record().implementation_guarantees() else {
         panic!("one guarantee");
     };
     guarantee
@@ -496,7 +496,10 @@ fn an_unbound_operation_refuses_only_the_guarantee_item() {
         matches!(&refusal.element, AbstractionKey::Frame(key) if key.operation.as_str() == "inc")
     );
     assert_eq!(refusal.package(), "test/orders");
-    assert_eq!(with.graph().requirements(), without.graph().requirements());
+    assert_eq!(
+        with.checker_record().requirements(),
+        without.checker_record().requirements()
+    );
     // The bound relation leaves the item unrefused.
     let bound = checked(&unit(&clauses, RELATION, CASE_ONE));
     assert_eq!(sole(&bound).item_refusal(), None);
@@ -567,10 +570,13 @@ fn a_relation_alone_derives_nothing() {
     let clauses = format!("{LIVENESS}{SAFETY}");
     let with = checked(&unit(&clauses, RELATION, ""));
     let without = checked(&unit(&clauses, "", ""));
-    assert!(with.graph().implementation_guarantees().is_empty());
+    assert!(with.checker_record().implementation_guarantees().is_empty());
     assert!(with.abstraction().is_some());
     assert!(without.abstraction().is_none());
-    assert_eq!(with.graph().requirements(), without.graph().requirements());
+    assert_eq!(
+        with.checker_record().requirements(),
+        without.checker_record().requirements()
+    );
 }
 
 /// FR-490-AC-9: the liveness declaration without its `progress` member
@@ -737,7 +743,7 @@ fn a_rebind_that_changes_the_targets_rekeys_the_guarantees_relation() {
     assert_eq!(sole(&package).relation(), sole(&fresh).relation());
     assert_eq!(sole(&package).item_refusal(), sole(&fresh).item_refusal());
     let relation = package
-        .graph()
+        .checker_record()
         .abstraction_nodes(package.abstraction().expect("a relation"))
         .expect("the relation keys")
         .relation()

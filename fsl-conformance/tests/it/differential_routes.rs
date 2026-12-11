@@ -93,11 +93,17 @@ fn route(model: &GeneratedModel, region: bool) -> RouteResult<TimedObservation, 
     );
     let Some(claim) = world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .claims()
         .iter()
-        .zip(world.package.graph().probabilistic_facts().claims())
+        .zip(
+            world
+                .package
+                .checker_record()
+                .probabilistic_facts()
+                .claims(),
+        )
         .find(|(claim, _)| claim.name() == "Generated")
         .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
     else {

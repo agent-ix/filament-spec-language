@@ -421,7 +421,7 @@ pub(super) fn general_check(
     let original = request(world, name);
     let identity = claim_identity(original.claim).expect("original claim identity");
     world.checker().check_document(
-        world.package.graph().probabilistic_model().claims(),
+        world.package.checked().probabilistic_model().claims(),
         &identity,
         &serde_json::to_vec(proof).expect("candidate bytes"),
         fsl_replay::ProbabilityDocumentLimits::for_exact(
@@ -650,7 +650,9 @@ fn timed_profile_persistent_offset_replays_both_directional_refutations() {
     ] {
         let original = request(&world, name);
         assert_eq!(
-            fsl_semantics::check::temporal_profile_from_identity(original.claim.profile().identity()),
+            fsl_semantics::check::temporal_profile_from_identity(
+                original.claim.profile().identity()
+            ),
             Some(filament_checked::model::temporal::TemporalProfile::Timed)
         );
         let (proof, initial_key) = general_refutation_with_initial_key(&world, name);
@@ -740,7 +742,7 @@ fn fresh_grid_general_certifies_two_thirds_on_full_lcd_two() {
 #[test]
 fn fair_limit_source_keeps_b_c_excursions_and_the_strong_b_obligation() {
     let world = fair_limit();
-    let claim = crate::claims::claim_ref(world.package.graph(), "Upper");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Upper");
     assert_eq!(claim.fairness().len(), 1);
     assert_eq!(claim.fairness()[0].kind(), FairnessKind::Strong);
     let system = world.system();
@@ -838,15 +840,15 @@ fn observation_core_prototype() -> World {
 #[trace("FR-924-AC-10", "FSpec-FR-725-AC-16")]
 #[test]
 fn observation_core_source_preserves_held_letters_through_finite_timer_return_cycles() {
-    use fsl_eval::simulation::model::PredicateReading;
     use filament_checked::model::probabilistic::ProbForm;
+    use fsl_eval::simulation::model::PredicateReading;
 
     let world = observation_core_prototype();
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("the Timer-return timed source admits");
     world.checker();
     let origin = initial(&timed);
-    let claim = crate::claims::claim_ref(world.package.graph(), "Upper");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Upper");
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("the original delay-fraction predicate");
     };
@@ -984,14 +986,14 @@ fn clock_predicate_idle() -> World {
 #[trace("FSpec-FR-725-AC-16")]
 #[test]
 fn clock_predicate_source_tail_reads_advanced_ages_with_an_enabled_free_operation() {
-    use fsl_eval::simulation::model::PredicateReading;
     use filament_checked::model::probabilistic::ProbForm;
+    use fsl_eval::simulation::model::PredicateReading;
 
     let world = clock_predicate_idle();
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("the own-object clock-P source admits");
     let origin = initial(&timed);
-    let claim = crate::claims::claim_ref(world.package.graph(), "Upper");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Upper");
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("the original delay-fraction claim");
     };
@@ -1236,14 +1238,17 @@ fn given_minimum_source_repeats_a_while_physical_b_remains_enabled() {
     let timed = TimedSystem::new(&system, "M").expect("the Every/Given source admits");
     world.checker();
     let origin = initial(&timed);
-    let claim = crate::claims::claim_ref(world.package.graph(), "Fair");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Fair");
     assert!(matches!(
         &claim.scheduler(),
         filament_checked::model::probabilistic::ProbScheduler::Every
     ));
     assert_eq!(claim.fairness().len(), 1);
     assert_eq!(claim.fairness()[0].kind(), FairnessKind::Strong);
-    assert_eq!(claim.fairness()[0].granularity(), FairnessGranularity::Whole);
+    assert_eq!(
+        claim.fairness()[0].granularity(),
+        FairnessGranularity::Whole
+    );
     assert_eq!(claim.fairness()[0].operation().name(), "B");
     assert!(timed
         .invariants(origin.discrete())
@@ -1561,7 +1566,7 @@ fn general_each_reset_rows_keep_both_original_roots_after_waiting_histories_conv
             .unwrap();
     let checked = |offered: &Value| {
         checker.check_document(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &identity,
             &serde_json::to_vec(offered).unwrap(),
             document_limits,
@@ -2265,7 +2270,7 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
         let initial_key = key(&first);
         let delay_key = key(&pre);
         let post_key = key(&post);
-        let claim = crate::claims::claim_ref(candidate_world.package.graph(), "Source");
+        let claim = crate::claims::claim_ref(candidate_world.package.checker_record(), "Source");
         let mut candidate = undefined.clone();
         candidate.path.item = claim_identity(claim).unwrap();
         candidate.path.binding = Some(binding);
@@ -2371,14 +2376,14 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
 #[trace("FR-196-AC-30", "FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
 #[test]
 fn general_virtual_wait_clock_changes_do_not_create_predicate_observations() {
-    use fsl_eval::simulation::model::PredicateReading;
     use filament_checked::model::probabilistic::ProbForm;
+    use fsl_eval::simulation::model::PredicateReading;
 
     let world =
         forced_loser_source_with_predicate(false, "c.x >= rational(1, 2) ms", "<= rational(1, 4)");
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("original source");
-    let claim = crate::claims::claim_ref(world.package.graph(), "Source");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Source");
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("original fraction predicate");
     };

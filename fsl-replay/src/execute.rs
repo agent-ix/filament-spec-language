@@ -1063,8 +1063,9 @@ fn replay_observed_temporal(
     }
     let package_name = compiled.package.clone();
     let package = compiled.checked.package();
-    let graph = package.graph();
+    let graph = package.checker_record();
     let Some(clause_node) = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|candidate| candidate.clause().name() == name.render_dotted())
@@ -2100,7 +2101,7 @@ fn replay_function(
         && matches!(&claim, FunctionClaim::Predicate);
     // FR-098 step 1, after the join and before any conversion.
     if request.object_environment().is_some()
-        && !object_environment::holds_reference(package.graph().scope().types(), &call.types)
+        && !object_environment::holds_reference(package.checked().scope().types(), &call.types)
     {
         return Err(ReplayRefusal::UnusedObjectEnvironment);
     }
@@ -2110,7 +2111,7 @@ fn replay_function(
         &call,
         &claim,
         claim_free_plain_call,
-        package.graph().scope().types(),
+        package.checked().scope().types(),
         argument::enum_declarations(package),
         &model,
         package,
@@ -2127,7 +2128,7 @@ fn replay_function(
         },
         |location| {
             Ok(location
-                .and_then(|location| package.graph().region(location))
+                .and_then(|location| package.checker_record().region(location))
                 .into_iter()
                 .collect())
         },
@@ -2304,7 +2305,7 @@ fn replay_hybrid(
             TargetMember::StateClause,
         ));
     };
-    let graph = compiled.checked.package().graph();
+    let graph = compiled.checked.package().checker_record();
     let claim_position = match clause.segments() {
         [name] => graph
             .hybrid_claim_sites()
@@ -2462,7 +2463,7 @@ fn replay_hybrid(
 
 fn hybrid_counterexample_wire(
     compiled: &Recompiled,
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     claim: usize,
     model: &fsl_semantics::check::CheckedHybridModel,
     counterexample: &HybridCounterexample,
@@ -3591,7 +3592,7 @@ fn function_claim(
     if *key == declaration_occurrence(callable.identity().clone()) {
         return Ok(FunctionClaim::Predicate);
     }
-    let graph = declaring.package.graph();
+    let graph = declaring.package.checker_record();
     let refused = || ReplayRefusal::ClaimOccurrence {
         key: key.clone(),
         function: name.clone(),
@@ -3610,7 +3611,9 @@ fn function_claim(
         .map(|node| node.key().clone())
         .ok_or_else(refused)?;
     let site = graph
-        .occurrence(node, key.origin())
+        .checked()
+        .occurrences()
+        .resolve(&node, key.origin())
         .cloned()
         .ok_or_else(|| fault("requirement-record-has-a-claim-site"))?;
     let roots = record
@@ -3723,7 +3726,8 @@ pub(crate) fn lookup<'a>(
     };
     let callable = declaring
         .package
-        .graph()
+        .checked()
+        .functions()
         .callable(segment.as_str())
         .ok_or_else(unknown)?;
     // A function of another package is callable only through an import, which

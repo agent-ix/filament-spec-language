@@ -9,6 +9,9 @@ use std::sync::{Arc, Barrier, Condvar, Mutex};
 use std::{collections::HashMap, thread::ThreadId};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
 use filament_exact::{Cancel, Integer, Rational, Value};
 use filament_semantic_value::catalog::UndefinedReason;
 use filament_semantic_value::selection::DefinitionRef;
@@ -38,9 +41,6 @@ use fsl_replay::{
 };
 use fsl_replay::{ClaimPredicate, TerminalValue, UndefinedLocus};
 use fsl_route::reductions::SymmetryDeclaration;
-use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -1049,7 +1049,7 @@ fn timed_model_worker_counts_preserve_the_ordered_work_prefix() {
         "probability >= 0.5",
         3,
     );
-    let claim = crate::claims::claim_ref(world.package.graph(), "RareLate");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "RareLate");
     let limits = StatisticalLimits {
         max_samples: 8,
         max_draws: 8,
@@ -1101,7 +1101,7 @@ fn timed_workers_keep_the_first_unpaid_work_unit_in_order() {
         "probability >= 0.5",
         3,
     );
-    let claim = crate::claims::claim_ref(world.package.graph(), "RareLate");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "RareLate");
     let run_with = |workers| {
         let mut simulation = world.request();
         simulation.meter.work_units = 1;
@@ -1712,7 +1712,7 @@ fn run_timed_method_with_limits(
     limits: StatisticalLimits,
     max_witnesses: u32,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
-    let claim = crate::claims::claim_ref(world.package.graph(), claim_name);
+    let claim = crate::claims::claim_ref(world.package.checker_record(), claim_name);
     check_statistical(
         StatisticalRequest {
             workers: 1,
@@ -1955,7 +1955,7 @@ fn elapsed_measure_reads_the_sampled_timestamp_difference() {
     );
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let claim = crate::claims::claim_ref(world.package.graph(), "Latency");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Latency");
     let outcome = check_statistical(
         StatisticalRequest {
             workers: 1,
@@ -1994,7 +1994,7 @@ fn elapsed_measure_reads_the_sampled_timestamp_difference() {
     };
     let workload = world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .workload(workload_name)
         .expect("the workload checks");
@@ -2097,14 +2097,14 @@ fn timed_event_sampling_is_reproducible_and_replays_exact_grid_delays() {
 
     let system = quantized_world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let claim = crate::claims::claim_ref(quantized_world.package.graph(), "RareLate");
+    let claim = crate::claims::claim_ref(quantized_world.package.checker_record(), "RareLate");
     let workload_name = match &claim.scheduler() {
         ProbScheduler::Workload(name) => name,
         ProbScheduler::Every => panic!("the claim names its workload"),
     };
     let workload = quantized_world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .workload(workload_name)
         .expect("the workload checks");
@@ -2162,7 +2162,7 @@ fn branching_timed_formula_stops_at_the_longest_path_horizon() {
              { probability <= 0.01 [ (eventually[0 ms, 1 ms] holds(c.phase = 2)) or\n\
                  (eventually[0 ms, 3 ms] holds(c.phase = 2)) ] }\n",
     );
-    let claim = crate::claims::claim_ref(world.package.graph(), "BranchBound");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "BranchBound");
     let ProbForm::Probability {
         event: Event::Formula {
             timed_horizon: Some(horizon),
@@ -2498,10 +2498,10 @@ fn an_elapsed_witness_replays_over_the_window_that_starts_at_a() {
     assert_eq!(delays, [Some(ratio(5, 1)), Some(ratio(3, 1))]);
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let claim = crate::claims::claim_ref(world.package.graph(), "Probe");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Probe");
     let workload = world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
@@ -4014,7 +4014,7 @@ fn exact_outcome(world: &crate::timed_world::World, name: &str) -> String {
                 simulation: world.request(),
                 proof_bounds: Vec::new(),
             },
-            claim: crate::claims::claim_ref(world.package.graph(), name),
+            claim: crate::claims::claim_ref(world.package.checker_record(), name),
             limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
         },
     );
@@ -4620,7 +4620,7 @@ fn served_over(
     world: &crate::timed_world::World,
     simulation: fsl_eval::simulation::model::ModelSimulationRequest<'_>,
 ) -> fsl_replay::statistical::StatisticalRecord {
-    let claim = crate::claims::claim_ref(world.package.graph(), "Probe");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Probe");
     fsl_analyze::statistical::provider::serve_request(
         StatisticalRequest {
             workers: 1,
@@ -4795,7 +4795,7 @@ fn first_race(
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let workload = world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
@@ -4991,10 +4991,10 @@ fn a_witness_over_two_point_laws_replays() {
     );
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let claim = crate::claims::claim_ref(world.package.graph(), "Probe");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Probe");
     let workload = world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
@@ -5069,10 +5069,10 @@ fn replay_recorded(
 ) -> Result<SampledWitnessReplay, fsl_replay::statistical::SampledWitnessRefusal> {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let claim = crate::claims::claim_ref(world.package.graph(), claim);
+    let claim = crate::claims::claim_ref(world.package.checker_record(), claim);
     let workload = world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
@@ -5512,7 +5512,7 @@ fn tie_run(
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let workload = world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
@@ -5547,7 +5547,7 @@ fn tie_replay(
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let workload = world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
@@ -5716,7 +5716,7 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let workload = world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
@@ -5815,7 +5815,7 @@ mod time_window_exact {
                 simulation: world.request(),
                 proof_bounds: Vec::new(),
             },
-            claim: crate::claims::claim_ref(world.package.graph(), "Probe"),
+            claim: crate::claims::claim_ref(world.package.checker_record(), "Probe"),
             limits,
         }
     }
@@ -6247,7 +6247,7 @@ mod time_window_exact {
             .to_vec();
         let document: Json = serde_json::from_slice(&bytes).expect("canonical JSON");
         assert_eq!(document["objective"]["optimization"], "workload-maximum");
-        let probe = crate::claims::claim_ref(world.package.graph(), "Probe");
+        let probe = crate::claims::claim_ref(world.package.checker_record(), "Probe");
         let identity = fsl_analyze::analyze::claim_identity(probe).expect("identity");
         let limits = fsl_replay::ProbabilityDocumentLimits {
             bytes: 1 << 20,
@@ -6259,7 +6259,7 @@ mod time_window_exact {
         };
         let check = |bytes: &[u8]| {
             world.checker().check_document(
-                world.package.graph().probabilistic_model().claims(),
+                world.package.checked().probabilistic_model().claims(),
                 &identity,
                 bytes,
                 limits,
@@ -6563,9 +6563,9 @@ mod time_window_exact {
         world: &crate::timed_world::World,
         document: &Json,
     ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-        let claims = world.package.graph().probabilistic_model();
+        let claims = world.package.checked().probabilistic_model();
         let identity = fsl_analyze::analyze::claim_identity(crate::claims::claim_ref(
-            world.package.graph(),
+            world.package.checker_record(),
             "Probe",
         ))
         .expect("an identity");

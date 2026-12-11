@@ -6,8 +6,8 @@ use ix_trace_rs::implements;
 use std::str::FromStr;
 
 use filament_checked::model::hyper::StepRead;
+use filament_checked::model::hyper::{decodable_argument, STUTTER_TEXT};
 use filament_exact::{Integer, OptionValue, Value, ValueType};
-use fsl_semantics::evaluator::{decodable_argument, STUTTER_TEXT};
 
 use crate::hyper::StepLabel;
 use crate::simulation::model::encode::parse_reference;

@@ -32,8 +32,8 @@ use crate::proof_result::{
 };
 use crate::result::{DisagreementCause, HybridTraceDisagreement};
 use filament_exact::LimitKind;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridClaim, HybridClock, HybridHorizon};
-use fsl_semantics::CheckedGraph;
 
 mod locus;
 mod process_request;
@@ -187,7 +187,7 @@ impl SolverResult {
     /// rules, or the claim's model or a called function cannot be read.
     pub fn settle(
         &self,
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         claim: &CheckedHybridClaim,
         meter: &mut HybridReplayMeter,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -205,7 +205,7 @@ impl SolverResult {
     /// As [`Self::settle`], and a fault of the checked model.
     pub fn settle_certified(
         &self,
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         claim: &CheckedHybridClaim,
         certificate: Option<&HybridCertificate>,
         meter: &mut HybridReplayMeter,
@@ -296,7 +296,7 @@ impl SolverResult {
     #[implements("FR-751-AC-1", "FR-751-AC-2", "FR-751-AC-8")]
     fn certify_proof(
         &self,
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         claim: &CheckedHybridClaim,
         certificate: &HybridCertificate,
         settled: &mut HybridSettlement,
@@ -491,7 +491,7 @@ enum Witnessed {
 
 #[ix_trace_rs::string_edge]
 fn run_witness(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     claim: &CheckedHybridClaim,
     certificate: Option<&HybridCertificate>,
     trace: &HybridTrace,
@@ -545,7 +545,7 @@ impl HybridSettlement {
     /// FR-450: exact-replay a process provider's `refuted` hybrid counterexample.
     /// The provider payload is retained for a replay-parity disagreement.
     pub fn from_provider_counterexample(
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         claim: &CheckedHybridClaim,
         counterexample: HybridCounterexample,
         meter: &mut HybridReplayMeter,
@@ -563,7 +563,7 @@ impl HybridSettlement {
     /// [`HybridReplayRefusal`] when the trace breaks the correspondence
     /// rules, or the claim's model or a called function cannot be read.
     pub fn from_provider_certified(
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         claim: &CheckedHybridClaim,
         counterexample: HybridCounterexample,
         certificate: Option<&HybridCertificate>,
@@ -581,7 +581,7 @@ impl HybridSettlement {
     }
 
     fn from_provider_certified_inner(
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         claim: &CheckedHybridClaim,
         counterexample: HybridCounterexample,
         certificate: Option<&HybridCertificate>,
@@ -1001,8 +1001,8 @@ mod tests {
     use filament_semantic_value::checking::CheckMode;
     use filament_semantic_value::checking::CheckingLimits;
     use fsl_foundation::{RequestIndex, SourceIdentity};
+    use fsl_semantics::check::SourceCheckedGraph;
     use fsl_semantics::check::{CheckedHybridClaim, PackageDeclarations};
-    use fsl_semantics::CheckedGraph;
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -1202,7 +1202,7 @@ mod tests {
 
     /// FR-447's `Braking` and `SlowEnough`, with the declared initial set
     /// empty because the `Moving` condition is outside its invariant.
-    fn no_initial_state_fixture() -> (CheckedGraph, CheckedHybridClaim) {
+    fn no_initial_state_fixture() -> (SourceCheckedGraph, CheckedHybridClaim) {
         let parser_context = fsl_cst::ParserContext::new();
         let parsed = fsl_cst::parse(
             &parser_context,

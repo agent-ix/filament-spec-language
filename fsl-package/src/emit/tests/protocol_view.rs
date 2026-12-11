@@ -148,7 +148,7 @@ fn fixture_over(text: &str) -> Fixture {
     )
     .unwrap_or_else(|refusals| panic!("the workflow checks: {refusals:?}"));
     let selections = tc134_selections(&graph);
-    let [protocol] = graph.protocols() else {
+    let [protocol] = graph.checked().protocols() else {
         panic!("one protocol");
     };
     let protocol = protocol.clone();

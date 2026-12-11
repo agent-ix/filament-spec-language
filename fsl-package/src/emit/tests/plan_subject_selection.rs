@@ -62,7 +62,7 @@ fn rooted(selected: usize) -> Rooted {
     evidence
         .insert_domain_package_document(package_identity(document), document)
         .expect("a fresh evidence key");
-    let clauses = package.graph().temporal_clauses();
+    let clauses = package.checked().temporal_clauses();
     let subjects: Vec<(NodeKey, u64, String)> = clauses
         .iter()
         .map(|c| {

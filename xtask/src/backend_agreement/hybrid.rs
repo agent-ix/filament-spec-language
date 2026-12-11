@@ -61,7 +61,7 @@ pub(super) fn recheck_hybrid(item: &Item<'_>, record: &CandidateRecord) -> Reche
     let Some(counterexample) = item_record.get("counterexample") else {
         return Recheck::Inconclusive;
     };
-    let graph = item.checked.package().graph();
+    let graph = item.checked.package().checker_record();
     let key = &item.claim.item.claim;
     let Some(position) = graph
         .hybrid_claim_sites()

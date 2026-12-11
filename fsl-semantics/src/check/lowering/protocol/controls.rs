@@ -42,13 +42,14 @@ use super::{
 use crate::check::family::OccurrenceRole;
 use crate::check::node_key::{
     BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, MemberTerm, NodeTag, Operation,
-    OperationLaw, Operator, TupleMember, TupleTerm,
+    OperationLaw, TupleMember, TupleTerm,
 };
 use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
 use crate::value::member::Member;
 use filament_checked::model::protocol::{
     CheckedCommit, CheckedControl, CheckedControlTree, CheckedNodeBody, ProtocolNodeId,
 };
+use filament_checked::model::semantic_graph::Operator;
 use filament_checked::CheckedBody;
 
 /// The nodes one protocol `attempt` names, which are keyed after the

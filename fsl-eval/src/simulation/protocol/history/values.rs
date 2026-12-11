@@ -2287,7 +2287,7 @@ mod tests {
         let system = world.system();
         let clause = world
             .package
-            .graph()
+            .checked()
             .state_clauses()
             .iter()
             .find(|clause| clause.name() == "Ready")

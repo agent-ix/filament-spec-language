@@ -5,7 +5,7 @@
 
 use fsl_package_base::wire_id::WireGraph;
 use fsl_semantics::check::HybridTermHome;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use serde_json::Value;
 
 use crate::hybrid_replay::{ExpressionLocus, ExpressionSite, TermLocus};
@@ -14,7 +14,7 @@ use crate::hybrid_replay::{ExpressionLocus, ExpressionSite, TermLocus};
 /// claim at position `claim` of `graph`, with the node spelled by `wire`.
 /// `None` when the package has no such claim, expression or term.
 pub fn hybrid_locus_wire(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     wire: &WireGraph,
     claim: usize,
     locus: &ExpressionLocus,
@@ -64,7 +64,7 @@ pub fn hybrid_locus_wire(
 /// mode's invariant, guards, reset values and the initial conditions that
 /// name it. `None` when the locus names no term node of those expressions.
 pub fn hybrid_locus_site(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     wire: &WireGraph,
     claim: usize,
     mode: usize,

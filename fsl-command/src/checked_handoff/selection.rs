@@ -346,6 +346,21 @@ fn labelled_path(file: &str, kind: &str) -> Option<std::path::PathBuf> {
         .map(std::path::PathBuf::from)
 }
 
+/// How many protocols have a clause node, and how many compensation nodes the
+/// protocols hold together.
+fn protocol_node_counts(checked: &filament_checked::CheckedGraph) -> (usize, usize) {
+    let keys = || {
+        checked
+            .protocols()
+            .iter()
+            .filter_map(|protocol| checked.protocol_node_keys(protocol.name()))
+    };
+    (
+        keys().filter(|keys| keys.clause().is_some()).count(),
+        keys().map(|keys| keys.compensations().len()).sum(),
+    )
+}
+
 impl CheckedHandoffSelection {
     /// Parse a sidecar.
     pub fn read(bytes: &[u8]) -> Result<Self, SelectionReadError> {
@@ -388,7 +403,8 @@ impl CheckedHandoffSelection {
         bytes: &[u8],
         command_source_file: Option<&str>,
     ) -> Result<Self, Error> {
-        let graph = compiled.checked.package().graph();
+        let graph = compiled.checked.package().checker_record();
+        let checked = graph.checked();
         // The native command keeps its already produced emission. Validate the
         // named reconstruction selectors without emitting that package again.
         crate::package_inputs::clock_selections(&compiled.checked, &request.temporal_selections)?;
@@ -399,12 +415,12 @@ impl CheckedHandoffSelection {
                 what: what.to_owned(),
             })
         };
-        let clauses = graph.temporal_clauses();
+        let clauses = checked.temporal_clauses();
         let mut rows = Vec::with_capacity(clauses.len());
         for (position, node) in clauses.iter().enumerate() {
             let clause = node.clause();
             let mut requirements = Vec::new();
-            for protocol in graph.protocols() {
+            for protocol in checked.protocols() {
                 let named = protocol
                     .requirements()
                     .iter()
@@ -412,7 +428,7 @@ impl CheckedHandoffSelection {
                 if !named {
                     continue;
                 }
-                let key = graph
+                let key = checked
                     .protocol_node_keys(protocol.name())
                     .and_then(|keys| keys.clause())
                     .ok_or_else(|| Error::Unnameable {
@@ -473,8 +489,8 @@ impl CheckedHandoffSelection {
                     clock: selection.clock.clone(),
                 })
         };
-        for protocol in graph.protocols() {
-            let keys = graph.protocol_node_keys(protocol.name());
+        for protocol in checked.protocols() {
+            let keys = checked.protocol_node_keys(protocol.name());
             for (index, template) in protocol.obligations().compensations().iter().enumerate() {
                 let key = keys
                     .and_then(|keys| keys.compensations().get(&index))
@@ -490,9 +506,9 @@ impl CheckedHandoffSelection {
             }
         }
         let mut await_rows = Vec::new();
-        for protocol in graph.protocols() {
+        for protocol in checked.protocols() {
             for awaited in protocol.awaits() {
-                let key = graph
+                let key = checked
                     .protocol_node_keys(protocol.name())
                     .and_then(|keys| keys.nodes().get(&awaited.node()))
                     .ok_or_else(|| Error::Unnameable {
@@ -536,7 +552,11 @@ impl CheckedHandoffSelection {
                 })?;
         let mut hyper_nodes = std::collections::BTreeSet::new();
         let mut hyper_wrappers = std::collections::BTreeSet::new();
-        for (hyper, hyper_facts) in graph.hyper_clauses().iter().zip(graph.hyper_clause_facts()) {
+        for (hyper, hyper_facts) in checked
+            .hyper_clauses()
+            .iter()
+            .zip(graph.hyper_clause_facts())
+        {
             let occurrence = hyper.occurrence().ok_or_else(|| Error::Unnameable {
                 what: format!("hyperproperty node of {}", hyper.name()),
             })?;
@@ -624,22 +644,8 @@ impl CheckedHandoffSelection {
             .collect();
         node_counts.insert(text("claim/hyperproperty"), hyper_nodes.len() as u64);
         node_counts.insert(text("temporal/temporal_clause"), clause_nodes.len() as u64);
-        let protocol_clauses = graph
-            .protocols()
-            .iter()
-            .filter(|protocol| {
-                graph
-                    .protocol_node_keys(protocol.name())
-                    .is_some_and(|keys| keys.clause().is_some())
-            })
-            .count();
+        let (protocol_clauses, compensations) = protocol_node_counts(checked);
         node_counts.insert(text("protocol/protocol_clause"), protocol_clauses as u64);
-        let compensations: usize = graph
-            .protocols()
-            .iter()
-            .filter_map(|protocol| graph.protocol_node_keys(protocol.name()))
-            .map(|keys| keys.compensations().len())
-            .sum();
         node_counts.insert(text("protocol/compensation"), compensations as u64);
         let mut models = Vec::with_capacity(compiled.models.len());
         for (index, model) in compiled.models.iter().enumerate() {

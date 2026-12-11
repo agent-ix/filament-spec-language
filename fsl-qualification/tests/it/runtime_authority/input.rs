@@ -114,13 +114,13 @@ pub(super) fn fixture() -> Fixture {
     let (plan, _) = fsl_analyze::monitor_plan::produce(
         package,
         LibraryName::new("fixture").unwrap(),
-        package.graph().temporal_clauses()[0].clause(),
+        package.checked().temporal_clauses()[0].clause(),
         &target,
         &TimingObligationSettings::default(),
     )
     .unwrap();
     let claim = plan.subject().clone();
-    let time = &package.graph().time_sources()[0];
+    let time = &package.checker_record().time_sources()[0];
     let model_node = time.model_node.clone();
     let node = |key| progress::NodeIdentity::from_key(key, authority::Limits::owner_max()).unwrap();
     let TimeSourceKind::Tick { operation, period } = &time.source else {

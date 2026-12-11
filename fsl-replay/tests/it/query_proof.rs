@@ -66,7 +66,7 @@ fn checked_map_collection_is_explicitly_unsupported_at_proof_transfer() {
     let checked = checked_collection_query();
     let clause = checked
         .package()
-        .graph()
+        .checked()
         .state_clause("QueryCandidate")
         .expect("the selected clause is present in the checked package");
     let mut pending = vec![clause.body().root()];
@@ -105,7 +105,7 @@ fn checked_map_collection_is_explicitly_unsupported_at_proof_transfer() {
         assert_eq!(unsupported.query.visit, expected_visit);
         let selected_clause = checked
             .package()
-            .graph()
+            .checked()
             .state_clause(name)
             .expect("selected checked clause")
             .identity();

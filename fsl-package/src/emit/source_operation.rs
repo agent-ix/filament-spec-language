@@ -26,7 +26,7 @@ impl<'a> SourceEmissionOperation<'a> {
             .ok_or(fsl_package_base::EmitRefusal::SourceUseOwnerRequired)?
             .lock()
             .map_err(|_| fsl_package_base::EmitRefusal::SourceUseOwnerPoisoned)?;
-        if !owner.prepared_for(package.graph()) {
+        if !owner.prepared_for(package.checker_record()) {
             return Err(fsl_package_base::EmitRefusal::SourceUseOwnerRequired);
         }
         Ok(Self {
@@ -46,7 +46,7 @@ impl<'a> SourceEmissionOperation<'a> {
             let retained_owner = retained
                 .lock()
                 .map_err(|_| fsl_package_base::EmitRefusal::SourceUseOwnerPoisoned)?;
-            if !retained_owner.prepared_for(package.graph()) {
+            if !retained_owner.prepared_for(package.checker_record()) {
                 return Err(fsl_package_base::EmitRefusal::SourceUseOwnerRequired);
             }
             retained_owner
@@ -59,11 +59,11 @@ impl<'a> SourceEmissionOperation<'a> {
         if !grant
             .lock()
             .map_err(|_| fsl_package_base::EmitRefusal::SourceUseOwnerPoisoned)?
-            .prepared_for(package.graph())
+            .prepared_for(package.checker_record())
         {
             return Err(fsl_package_base::EmitRefusal::SourceUseOwnerRequired);
         }
-        owner.retain_source_captures(package.graph(), grant)?;
+        owner.retain_source_captures(package.checker_record(), grant)?;
         Ok(Self {
             package,
             owner: Owner::Caller(owner),

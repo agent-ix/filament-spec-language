@@ -113,9 +113,13 @@ fn raised_limits_change_provenance_without_changing_subject() {
 fn emitted_unit_retains_the_same_static_subject() {
     let checked = checked(SOURCE, MODEL, SpineLimits::default(), vec![]);
     let before = checked.static_subject().unwrap().clone();
-    let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), &Cancel::new())
-        .expect("emit")
-        .into_value();
+    let emitted = spine::package(
+        &checked,
+        spine::PackageEmissionLimits::default(),
+        &Cancel::new(),
+    )
+    .expect("emit")
+    .into_value();
     assert_eq!(&before, emitted.static_subject().unwrap());
     assert!(before
         .differences(emitted.static_subject().unwrap())
@@ -465,7 +469,7 @@ fn temporal_requirement_reference_retains_owner_and_checked_target() {
         reference.target,
         checked_unit
             .package()
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|clause| clause.clause().name() == "Due")
@@ -542,7 +546,7 @@ fn operation_contract_reference_retains_owner_site_and_checked_target() {
         reference.target,
         checked_unit
             .package()
-            .graph()
+            .checked()
             .state_clause("Ready")
             .expect("Ready has a checked operation contract")
             .identity()

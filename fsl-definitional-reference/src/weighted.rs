@@ -10,7 +10,7 @@ use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::node::NodeKind;
 use filament_exact::{Integer, Rational, Value};
 use filament_semantic_value::temporal::StateClauseKind;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::interpreter::{
@@ -72,7 +72,7 @@ struct Identity<'graph> {
 }
 
 fn identity<'graph>(
-    graph: &'graph CheckedGraph,
+    graph: &'graph SourceCheckedGraph,
     objects: &[ReferenceObject],
     operation: &'graph ReferenceOperation,
     reward: Option<&str>,
@@ -85,6 +85,7 @@ fn identity<'graph>(
         .reference
         .clone();
     let clauses: Vec<_> = graph
+        .checked()
         .state_clauses()
         .iter()
         .filter(|clause| {
@@ -98,6 +99,7 @@ fn identity<'graph>(
     };
     let parameters = declared.declaration().parameters().len();
     let mut random: Vec<_> = graph
+        .checked()
         .probabilistic_model()
         .random_parameters()
         .iter()
@@ -131,6 +133,7 @@ fn identity<'graph>(
         None => None,
         Some(wanted) => {
             let declared = graph
+                .checked()
                 .probabilistic_model()
                 .rewards()
                 .iter()
@@ -169,7 +172,7 @@ impl Identity<'_> {
     /// with a post-state, or with several, is outside the fragment.
     fn step(
         &self,
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         valuations: &[ReferenceFiniteState],
         source: &ReferenceFiniteState,
     ) -> Result<Option<BTreeMap<usize, Rational>>, ReferenceRefusal> {
@@ -227,7 +230,7 @@ impl ReferenceWeightedModel {
     /// `reward`, or no reward.
     #[implements("FR-1051-AC-29")]
     pub fn explore(
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         objects: &[ReferenceObject],
         operations: &[ReferenceOperation],
         initial: &ReferenceFiniteState,
@@ -235,7 +238,7 @@ impl ReferenceWeightedModel {
         reward: Option<&str>,
     ) -> Result<Self, ReferenceRefusal> {
         crate::validate_tiny_fragment(graph)?;
-        if !graph.timed_models().is_empty() {
+        if !graph.checked().timed_models().is_empty() {
             return Err(refuse("probabilistic timed claim"));
         }
         let valuations = data_states(graph, objects, false)?;
@@ -256,6 +259,7 @@ impl ReferenceWeightedModel {
             ProbScheduler::Every => None,
             ProbScheduler::Workload(name) => Some(
                 graph
+                    .checked()
                     .probabilistic_model()
                     .workload(name)
                     .ok_or_else(|| refuse("missing checked workload"))?

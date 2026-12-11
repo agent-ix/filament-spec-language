@@ -100,7 +100,7 @@ fn snapshot() -> Value {
 #[trace("TC-985", "TC-992", "TC-1231", "FR-106-AC-61")]
 fn record_native_fields_distinguish_string_uuid_and_payload_kinds() {
     let (checked, packages) = checked("function marker using v(): Integer pure { 41 }");
-    let graph = checked.package().graph();
+    let graph = checked.package().checker_record();
     let selected = DocumentRef {
         authority: "boundary-tests".into(),
         identity: "original:parcel-state".into(),
@@ -141,7 +141,7 @@ fn record_native_fields_distinguish_string_uuid_and_payload_kinds() {
 #[trace("FR-106-AC-15")]
 fn nested_record_shape_defects_do_not_admit_partial_field_values() {
     let (checked, packages) = checked("function marker using v(): Integer pure { 41 }");
-    let graph = checked.package().graph();
+    let graph = checked.package().checker_record();
     let selected = DocumentRef {
         authority: "boundary-tests".into(),
         identity: "original:parcel-state".into(),
@@ -255,8 +255,9 @@ fn invocation_native_parameters_and_result_are_admitted_in_their_declared_roles(
     };
     let (checked, packages) =
         checked("post Stamped using v on M::Parcel::stamp { result = result }");
-    let graph = checked.package().graph();
+    let graph = checked.package().checker_record();
     let clause = graph
+        .checked()
         .state_clause("Stamped")
         .expect("actual checked postcondition");
     let operation = clause.operation().unwrap();

@@ -44,8 +44,9 @@ pub(super) fn refinement_at<'p>(
     package: &'p CheckedPackage,
     claim: &OccurrenceKey,
 ) -> Option<fsl_replay::SourceRefinement<'p>> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     graph
+        .checked()
         .refinements()
         .iter()
         .zip(graph.refinement_facts())

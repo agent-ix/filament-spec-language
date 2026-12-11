@@ -711,7 +711,7 @@ fn check_proofs(parts: &[Part<'_>], budget: &Budget<'_>) -> Result<SmtProofCheck
 fn step_rows(request: &RefinementCertificateRequest<'_>) -> Result<u64, Halt> {
     request
         .package
-        .graph()
+        .checker_record()
         .refinement_emitting(&request.refinement)
         .map(|(refinement, _)| refinement)
         .and_then(|refinement| u64::try_from(refinement.steps().len()).ok())

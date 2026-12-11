@@ -295,7 +295,7 @@ fn bounded_rational_tuple_position_and_variant_payload_keep_the_range_node() {
     use filament_exact::{Integer, IntegerInterval, RationalDomain, ValueType};
 
     let (checked, emission, _document) = emit_with_bounded_rational_tuple_and_union();
-    let semantic = checked.graph().semantic_graph();
+    let semantic = checked.checker_record().semantic_graph();
     let tuple_node = semantic
         .nodes()
         .find(|node| {
@@ -305,7 +305,7 @@ fn bounded_rational_tuple_position_and_variant_payload_keep_the_range_node() {
         })
         .expect("the selected P tuple is a model node");
     let tuple_type = checked
-        .graph()
+        .checker_record()
         .scope()
         .types()
         .composite(tuple_node.key())
@@ -447,7 +447,6 @@ fn selected_tuple_row_projects_the_admitted_type_and_missing_row_refuses() {
     .expect("IR admits the producer rows' package");
     let admitted = read.into_value().admitted;
     let identities = checked
-        .graph()
         .selected_rows()
         .exact_identities(
             &admitted,

@@ -874,7 +874,7 @@ pub(super) fn run_bytes(
     // refused here, before package admission and identity rows. A declaration
     // the graph does not name exactly once is decided after admission.
     if names_one_value_synthesis(
-        compiled.checked.package().graph().syntheses(),
+        compiled.checked.package().checker_record().syntheses(),
         requested.declaration.as_deref(),
     ) {
         admit(RunRoute::ValueSynthesis, overrides)?;
@@ -918,7 +918,7 @@ pub(super) fn run_bytes(
             format!("checked package admission failed: {}", failure.label()),
         )
     })?;
-    let graph = compiled.checked.package().graph();
+    let graph = compiled.checked.package().checker_record();
     let hybrid_selection = match requested.declaration.as_deref() {
         Some(name) => graph
             .hybrid_syntheses()

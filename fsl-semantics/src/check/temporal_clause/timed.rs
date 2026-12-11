@@ -28,8 +28,8 @@
 //! holding a punctual interval records that interval's span: the request
 //! writer disposes its item `Unsupported`, `PunctualInterval` (DF-5).
 
-use filament_checked::model::temporal::{ModelTimeBinding, TimeSourceKind, TimedPropertyForm};
 use crate::model::carried::ClockFact;
+use filament_checked::model::temporal::{ModelTimeBinding, TimeSourceKind, TimedPropertyForm};
 use filament_exact::{Integer, Rational, ValueType};
 use filament_semantic_value::bound::TimedInterval;
 use filament_semantic_value::node_table::{
@@ -38,6 +38,7 @@ use filament_semantic_value::node_table::{
 use fsl_forms::{QuantityForm, TimedIntervalForm, TimedUpper};
 use fsl_foundation::diagnostic::{LimitExceeded, StageFailure};
 use fsl_foundation::{Setting, Span};
+use ix_trace_rs::implements;
 
 use super::{located, TemporalDeclarations};
 use crate::check::lowering::AdmittedModel;
@@ -128,6 +129,23 @@ impl DebugWith for ModelTimeSource {
 }
 
 impl ModelTimeSource {
+    /// The source-free time source evaluation reads: this one without its
+    /// spans, declaring unit and nominal nodes.
+    #[must_use]
+    #[implements("FR-400-AC-74")]
+    pub fn checked_ref(&self) -> filament_checked::model::timed::CheckedTimeSourceRef {
+        filament_checked::construct::checked_time_source_ref(
+            self.model.clone(),
+            self.model_node.clone(),
+            self.source.clone(),
+            self.tick_operation_key.clone(),
+            self.tick_operation_anchor.clone(),
+            self.unit.clone(),
+            self.unit_node.clone(),
+            self.time_dimension.clone(),
+        )
+    }
+
     /// Whether this is the time source of `model`: the model of its alias
     /// whose state object is its model node. Two units may bind one alias to
     /// two packages (FR-480 "Selections and imports"), so the alias alone
@@ -355,11 +373,13 @@ pub(crate) fn binding(
         return Err(TemporalCause::TimedTraceSubject { span: clause });
     };
     match (clock.text.as_str(), source) {
-        (MODEL_TIME, Some(source)) => Ok(TimedBinding::Model(filament_checked::construct::model_time_binding(
-            model,
-            source.source.clone(),
-            source.unit.clone(),
-        ))),
+        (MODEL_TIME, Some(source)) => Ok(TimedBinding::Model(
+            filament_checked::construct::model_time_binding(
+                model,
+                source.source.clone(),
+                source.unit.clone(),
+            ),
+        )),
         (MODEL_TIME, None) => Err(TemporalCause::ModelTimeOnUntimedModel {
             model,
             span: clock.span,

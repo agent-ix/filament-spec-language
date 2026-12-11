@@ -143,12 +143,12 @@ fn a_relation_and_a_hyper_clause_yield_one_checked_unit_with_both_nodes() {
     let staged = checked.expect("the unit checks and links");
     let unit = staged.value();
 
-    let graph = unit.package().graph();
-    let [relation] = graph.step_relations() else {
+    let graph = unit.package().checker_record();
+    let [relation] = graph.checked().step_relations() else {
         panic!("one relation in the graph");
     };
     assert_eq!(relation.name(), "Det");
-    let [clause] = graph.hyper_clauses() else {
+    let [clause] = graph.checked().hyper_clauses() else {
         panic!("one hyper clause in the graph");
     };
     assert_eq!(clause.name(), "NonInterference");

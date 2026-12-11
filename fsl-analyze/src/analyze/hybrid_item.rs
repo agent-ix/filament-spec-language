@@ -22,8 +22,8 @@ use fsl_replay::{
 };
 use fsl_route::Mode;
 use fsl_semantics::check::CheckedHybridModel;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::intake::ModelPackageInput;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
@@ -71,7 +71,7 @@ pub(super) fn hybrid_item<'a>(
     candidates: Vec<fsl_foundation::BackendId>,
     spelling: Spelling<'a>,
 ) -> Option<AnalyzeItem<'a>> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let position = graph
         .hybrid_claim_sites()
         .iter()
@@ -338,7 +338,7 @@ fn fault_of(
 /// `expression-form` detail with the construct's `locus`, or an engine fault
 /// when the model has no such mode, variable, expression or term.
 fn unsupported_construct(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     wire: &WireGraph,
     claim: usize,
     model: &CheckedHybridModel,
@@ -433,7 +433,7 @@ fn plugin_trust(value: TerminalValue) -> Result<TerminalValue, Box<TerminalValue
 /// locus the package cannot spell stays the item's counterexample with its
 /// spelling refused: the item never settles `failed` for it (FR-750).
 fn counterexample_wire(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     wire: &WireGraph,
     claim: usize,
     model: &CheckedHybridModel,

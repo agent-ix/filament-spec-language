@@ -16,10 +16,10 @@ use fsl_replay::{
 };
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     BindingValue, BodyTerm, LeafTerm, LiteralValue, MemberTerm, NodeTag, PackageDeclarations,
 };
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
 
@@ -56,7 +56,7 @@ fn interval(lower: i64, upper: i64) -> ValueType {
     ValueType::Int(IntegerInterval::new(lower.into(), upper.into()).expect("valid interval"))
 }
 
-fn graph_type(graph: &CheckedGraph, key: NodeKey) -> ValueType {
+fn graph_type(graph: &SourceCheckedGraph, key: NodeKey) -> ValueType {
     let node = graph
         .semantic_graph()
         .node(key)
@@ -142,11 +142,16 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             .expect("the unit checks");
     let items = items_from_requirements(graph.requirements(), &Registry::new(), None);
     for (index, expected) in [(19, interval(0, 10)), (20, ValueType::Integer)] {
-        let mut pending = vec![graph.function_state(index).expect("RR function").body()];
+        let mut pending = vec![graph
+            .checked()
+            .functions()
+            .function_state(index)
+            .expect("RR function")
+            .body()];
         let addition = loop {
             let node = pending.pop().expect("RR addition exists");
             if matches!(node.kind(), NodeKind::Arithmetic(..)) {
-                break graph.node_key(node).expect("RR addition keyed");
+                break graph.checked().node_key(node).expect("RR addition keyed");
             }
             pending.extend(node.children());
         };
@@ -242,6 +247,8 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
         ),
     ] {
         let body = graph
+            .checked()
+            .functions()
             .function_state(index)
             .expect("function checked")
             .body();
@@ -258,7 +265,13 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             if matches!(node.kind(), NodeKind::If { .. }) && function != "ifb" {
                 let lowered = graph
                     .semantic_graph()
-                    .node(graph.node_key(node).expect("control keyed").clone())
+                    .node(
+                        graph
+                            .checked()
+                            .node_key(node)
+                            .expect("control keyed")
+                            .clone(),
+                    )
                     .expect("control lowered");
                 assert_eq!(
                     graph_type(&graph, lowered.semantic_type().expect("control type")),
@@ -267,7 +280,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
                 );
             }
             if matches!(node.kind(), NodeKind::Arithmetic(..)) {
-                addition_key = graph.node_key(node).cloned();
+                addition_key = graph.checked().node_key(node).cloned();
             }
             if matches!(node.kind(), NodeKind::IntegerDivision { .. }) {
                 assert_eq!(
@@ -275,7 +288,11 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
                     &checked_type,
                     "{function} checked interval"
                 );
-                let key = graph.node_key(node).expect("division keyed").clone();
+                let key = graph
+                    .checked()
+                    .node_key(node)
+                    .expect("division keyed")
+                    .clone();
                 let lowered = graph
                     .semantic_graph()
                     .node(key.clone())
@@ -295,7 +312,11 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
                     NodeKind::IntegerDivision { .. } | NodeKind::Local(_)
                 ) {
                     narrows += 1;
-                    let narrow_key = graph.node_key(node).expect("coercion keyed").clone();
+                    let narrow_key = graph
+                        .checked()
+                        .node_key(node)
+                        .expect("coercion keyed")
+                        .clone();
                     let lowered = graph
                         .semantic_graph()
                         .node(narrow_key.clone())

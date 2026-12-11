@@ -377,7 +377,7 @@ impl ProtocolSelection {
             .capacity_bindings()
             .map_err(ProtocolBindingRefusal::Capacity)?;
         let effective = package
-            .graph()
+            .checked()
             .protocol(&self.protocol)
             .and_then(|checked| {
                 fsl_eval::simulation::protocol::ResolvedMemory::resolve(checked, memory).ok()
@@ -1924,9 +1924,9 @@ const REFINEMENT_KIND: &str = "refinement";
 
 /// The checked declarations by their declared qualified name.
 fn declarations(package: &CheckedPackage) -> BTreeMap<String, filament_exact::NodeKey> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let mut names: BTreeMap<String, filament_exact::NodeKey> = declared_nodes(package).collect();
-    names.extend(graph.hyper_clauses().iter().filter_map(|clause| {
+    names.extend(graph.checked().hyper_clauses().iter().filter_map(|clause| {
         Some((
             clause.name().to_owned(),
             clause.occurrence()?.node().clone(),
@@ -1934,6 +1934,7 @@ fn declarations(package: &CheckedPackage) -> BTreeMap<String, filament_exact::No
     }));
     names.extend(
         graph
+            .checked()
             .temporal_clauses()
             .iter()
             .map(|clause| (clause.clause().name().to_owned(), clause.identity().clone())),
@@ -1949,6 +1950,7 @@ fn declarations(package: &CheckedPackage) -> BTreeMap<String, filament_exact::No
     // including the pre/post clauses selected as operation-contract items.
     names.extend(
         graph
+            .checked()
             .state_clauses()
             .iter()
             .filter(|clause| clause.is_invariant() || clause.operation().is_some())
@@ -1961,18 +1963,22 @@ fn declarations(package: &CheckedPackage) -> BTreeMap<String, filament_exact::No
             .filter_map(|clause| Some((clause.name().to_owned(), clause.identity()?.clone()))),
     );
     names.extend(
-        graph.state_graph_claims().iter().filter_map(|claim| {
-            Some((claim.name().to_owned(), claim.occurrence()?.node().clone()))
-        }),
+        graph
+            .checked()
+            .state_graph_claims()
+            .iter()
+            .filter_map(|claim| {
+                Some((claim.name().to_owned(), claim.occurrence()?.node().clone()))
+            }),
     );
     names.extend(
         graph
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
-            .zip(graph.probabilistic_facts().claims())
-            .filter_map(|(claim, facts)| {
-                Some((claim.name().to_owned(), facts.occurrence()?.node().clone()))
+            .filter_map(|claim| {
+                Some((claim.name().to_owned(), claim.occurrence()?.node().clone()))
             }),
     );
     // FR-1044: a component composition is named by its declared name.
@@ -1986,6 +1992,7 @@ fn declarations(package: &CheckedPackage) -> BTreeMap<String, filament_exact::No
     // node of its requirement record (FR-144).
     names.extend(
         graph
+            .checked()
             .refinements()
             .iter()
             .zip(graph.refinement_facts())
@@ -2002,7 +2009,7 @@ fn declarations(package: &CheckedPackage) -> BTreeMap<String, filament_exact::No
 /// Whether the claim at `occurrence` is a state-graph claim (FR-165).
 pub(super) fn is_state_graph(package: &CheckedPackage, occurrence: &OccurrenceKey) -> bool {
     package
-        .graph()
+        .checked()
         .state_graph_claims()
         .iter()
         .any(|claim| claim.occurrence() == Some(occurrence))
@@ -2012,16 +2019,20 @@ pub(super) fn is_state_graph(package: &CheckedPackage, occurrence: &OccurrenceKe
 fn declared_nodes(
     package: &CheckedPackage,
 ) -> impl Iterator<Item = (String, filament_exact::NodeKey)> + '_ {
-    package.graph().semantic_graph().nodes().filter_map(|node| {
-        node.declaration().map(|name| {
-            let name = name
-                .iter()
-                .map(|segment| segment.as_str())
-                .collect::<Vec<_>>()
-                .join("::");
-            (name, node.key())
+    package
+        .checker_record()
+        .semantic_graph()
+        .nodes()
+        .filter_map(|node| {
+            node.declaration().map(|name| {
+                let name = name
+                    .iter()
+                    .map(|segment| segment.as_str())
+                    .collect::<Vec<_>>()
+                    .join("::");
+                (name, node.key())
+            })
         })
-    })
 }
 
 /// The declared name of the declaration `node`, when it declares one.
@@ -2042,8 +2053,8 @@ fn claim_occurrence(
     node: &filament_exact::NodeKey,
     name: Option<&str>,
 ) -> Option<OccurrenceKey> {
-    let graph = package.graph();
-    if let Some(clause) = graph.state_clauses().iter().find(|clause| {
+    let graph = package.checker_record();
+    if let Some(clause) = graph.checked().state_clauses().iter().find(|clause| {
         clause.identity() == node
             && clause.operation().is_some()
             && name.is_none_or(|name| clause.name() == name)
@@ -2057,6 +2068,7 @@ fn claim_occurrence(
         return Some(record.occurrence().clone());
     }
     if let Some(occurrence) = graph
+        .checked()
         .hyper_clauses()
         .iter()
         .filter_map(|clause| clause.occurrence())
@@ -2065,6 +2077,7 @@ fn claim_occurrence(
         return Some(occurrence.clone());
     }
     if let Some(clause) = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|clause| clause.identity() == node)
@@ -2084,7 +2097,7 @@ fn claim_occurrence(
             site.claim.clone(),
         ));
     }
-    if let Some(clause) = graph.state_clauses().iter().find(|clause| {
+    if let Some(clause) = graph.checked().state_clauses().iter().find(|clause| {
         clause.identity() == node && (clause.is_invariant() || clause.operation().is_some())
     }) {
         return Some(OccurrenceKey::new(
@@ -2158,14 +2171,17 @@ fn hyper_clause_extent(
     claim: &OccurrenceKey,
 ) -> Result<Option<ExtentClassification>, ()> {
     let Some(clause) = package
-        .graph()
+        .checked()
         .hyper_clauses()
         .iter()
         .find(|clause| clause.occurrence() == Some(claim))
     else {
         return Ok(None);
     };
-    let facts = package.graph().hyper_clause_facts_of(clause).ok_or(())?;
+    let facts = package
+        .checker_record()
+        .hyper_clause_facts_of(clause)
+        .ok_or(())?;
     let metadata = fsl_semantics::source::hyper_clause_metadata(clause, facts, claim.node());
     metadata
         .requirements()
@@ -2184,14 +2200,14 @@ fn value_clause_claim_extent(
     node: &filament_exact::NodeKey,
     claim: &OccurrenceKey,
 ) -> Option<fsl_semantics::family::ClaimExtent> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let declaration = graph.semantic_graph().node(node.clone());
     let is_clause = declaration
         .as_ref()
         .and_then(|declaration| declaration.function_body())
         .is_some_and(|body| body == *claim.node());
     let (Some(callable), Some(parameters), true) = (
-        graph.callable(name),
+        graph.checked().functions().callable(name),
         declaration.and_then(|declaration| declaration.function_parameters()),
         is_clause,
     ) else {
@@ -2218,7 +2234,7 @@ pub(crate) fn boolean_value_clause_extent(
     package: &CheckedPackage,
     claim: &OccurrenceKey,
 ) -> Option<fsl_semantics::family::ClaimExtent> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     declarations(package).into_iter().find_map(|(name, node)| {
         let body = graph
             .semantic_graph()
@@ -2262,7 +2278,7 @@ pub fn resolve_items(
             let mut premises = Vec::new();
             for selection in selections {
                 let on_each = selection.claim.as_deref().and_then(|name| {
-                    package.graph().protocol(name).map(|protocol| {
+                    package.checked().protocol(name).map(|protocol| {
                         matches!(
                             protocol.obligations().activation(),
                             filament_checked::model::protocol::CheckedActivation::OnEach { .. }
@@ -2340,8 +2356,9 @@ fn refinement_operation_contract_occurrences(
     let name = selection.claim.as_deref()?;
     let declarations = declarations(package);
     let node = declarations.get(name)?;
-    let graph = package.graph();
+    let graph = package.checker_record();
     let (refinement, facts) = graph
+        .checked()
         .refinements()
         .iter()
         .zip(graph.refinement_facts())
@@ -2590,7 +2607,11 @@ fn requirement_items(
     registry: &Registry,
     named: Option<&BackendId>,
 ) -> Vec<fsl_route::request::RequirementItem> {
-    fsl_route::request::items_from_requirements(package.graph().requirements(), registry, named)
+    fsl_route::request::items_from_requirements(
+        package.checker_record().requirements(),
+        registry,
+        named,
+    )
 }
 
 #[implements(
@@ -2609,6 +2630,34 @@ fn resolve_one(
     binding: &SubjectBinding<'_>,
 ) -> ResolvedItem {
     resolve_one_at_occurrence(package, subject, index, selection, registry, binding, None)
+}
+
+/// The state-graph claim `name`, when its claim is a use of `node`.
+fn named_state_graph<'p>(
+    package: &'p CheckedPackage,
+    name: &str,
+    node: &filament_exact::NodeKey,
+) -> Option<&'p filament_checked::model::state_graph::CheckedStateGraphClaim> {
+    package
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == name)
+        .filter(|claim| claim.occurrence().is_some_and(|found| found.node() == node))
+}
+
+/// The checked protocol whose clause node is `node`.
+fn protocol_of_clause<'p>(
+    package: &'p CheckedPackage,
+    node: &filament_exact::NodeKey,
+) -> Option<&'p filament_checked::model::protocol::CheckedProtocol> {
+    let checked = package.checked();
+    checked.protocols().iter().find(|protocol| {
+        checked
+            .protocol_node_keys(protocol.name())
+            .and_then(|keys| keys.clause())
+            == Some(node)
+    })
 }
 
 #[implements("FR-940-AC-54")]
@@ -2676,7 +2725,7 @@ fn resolve_one_at_occurrence(
                 ItemKind::DeadlockFreedom | ItemKind::TimeLockFreedom
             )
         })
-        && package.graph().protocol(name).is_none()
+        && package.checked().protocol(name).is_none()
     {
         return resolve_derived(package, subject, index, selection, registry, binding, name)
             .unwrap_or_else(|| unknown_claim(index, name));
@@ -2685,11 +2734,7 @@ fn resolve_one_at_occurrence(
         return resolve_derived(package, subject, index, selection, registry, binding, name)
             .unwrap_or_else(|| unknown_claim(index, name));
     };
-    let state_graph = package.graph().state_graph_claim(name).filter(|claim| {
-        claim
-            .occurrence()
-            .is_some_and(|found| found.node() == &node)
-    });
+    let state_graph = named_state_graph(package, name, &node);
     let named = selection.backend.as_deref().map(BackendId::new);
     let records = requirement_items(package, registry, named.as_ref());
     // FR-940 "Claim occurrence ordinals": an authored temporal clause is its
@@ -2697,7 +2742,7 @@ fn resolve_one_at_occurrence(
     // the name keys the whole occurrence, never the node's first.
     let Some(claim) = occurrence.or_else(|| {
         package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|clause| clause.clause().name() == name)
@@ -2736,7 +2781,7 @@ fn resolve_one_at_occurrence(
                 [kind] => *kind,
                 [] if selection.probabilistic.is_some()
                     || package
-                        .graph()
+                        .checked()
                         .probabilistic_model()
                         .claims()
                         .iter()
@@ -2746,7 +2791,7 @@ fn resolve_one_at_occurrence(
                 }
                 [] if state_graph.is_some()
                     || package
-                        .graph()
+                        .checked()
                         .hyper_clauses()
                         .iter()
                         .any(|clause| clause.occurrence() == Some(&claim)) =>
@@ -2815,7 +2860,7 @@ fn resolve_one_at_occurrence(
         .as_ref()
         .or((kind == Capability::ProbabilisticSatisfaction).then_some(&empty_member));
     let probabilistic = if let Some(value) = probabilistic_member {
-        let checked = package.graph().probabilistic_claim_at(&claim);
+        let checked = package.checker_record().probabilistic_claim_at(&claim);
         let default_evidence = match checked {
             Some(checked) if fsl_semantics::check::claim_exact_only(checked.claim()) => {
                 EvidenceKind::Exact
@@ -2843,13 +2888,7 @@ fn resolve_one_at_occurrence(
         .as_ref()
         .and_then(|temporal| temporal.item_kind)
         .map_or(ItemKind::Formula, |item_kind| item_kind.kind());
-    let protocol_claim = package.graph().protocols().iter().any(|protocol| {
-        package
-            .graph()
-            .protocol_node_keys(protocol.name())
-            .and_then(|keys| keys.clause())
-            == Some(claim.node())
-    });
+    let protocol_claim = protocol_of_clause(package, claim.node()).is_some();
     let protocol_deadlock = protocol_claim
         && kind == Capability::GlobalConformance
         && item_kind == ItemKind::DeadlockFreedom;
@@ -2889,7 +2928,7 @@ fn resolve_one_at_occurrence(
             finite_bound_available: false,
         },
         None if kind == Capability::ProbabilisticSatisfaction => package
-            .graph()
+            .checker_record()
             .probabilistic_claim_at(&claim)
             .map(|checked| {
                 ExtentClassification::of(
@@ -2969,7 +3008,7 @@ fn resolve_one_at_occurrence(
     // FR-173: no provider advertises an HP-4 form, so its item reaches the
     // negotiator with no candidate.
     let candidates = match package
-        .graph()
+        .checked()
         .hyper_clauses()
         .iter()
         .find(|clause| clause.occurrence() == Some(&claim))
@@ -3019,13 +3058,7 @@ fn resolve_one_at_occurrence(
         || protocol_analysis_kind
         || protocol_global_kind
     {
-        let owner = package.graph().protocols().iter().find(|protocol| {
-            package
-                .graph()
-                .protocol_node_keys(protocol.name())
-                .and_then(|keys| keys.clause())
-                == Some(claim.node())
-        });
+        let owner = protocol_of_clause(package, claim.node());
         match (owner, own_subject.protocol.as_ref()) {
             (Some(owner), Some(selected)) if selected.protocol == owner.name() => {
                 match selected.binding(package, &own_subject.memory) {
@@ -3046,7 +3079,7 @@ fn resolve_one_at_occurrence(
             .item_kind
             .is_none_or(|item_kind| item_kind.kind() == ItemKind::Formula)
         && package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .any(|clause| clause.identity() == claim.node())
@@ -3070,12 +3103,15 @@ fn resolve_one_at_occurrence(
         protocol.is_some() || (kind == Capability::GlobalConformance && protocol_claim);
     let hybrid_claim = kind == Capability::TemporalSatisfaction
         && package
-            .graph()
+            .checker_record()
             .hybrid_claim_sites()
             .iter()
             .any(|site| &site.identity == claim.node() && &site.claim == claim.origin());
     let refinement_operation_contract = kind == Capability::OperationContract
-        && package.graph().refinement_emitting(claim.node()).is_some();
+        && package
+            .checker_record()
+            .refinement_emitting(claim.node())
+            .is_some();
     let hybrid_limits = match selection.hybrid.as_ref().filter(|_| hybrid_claim) {
         Some(member) => match fsl_replay::SolverBudget::read_hybrid(member) {
             Ok(limits) => limits,
@@ -3094,7 +3130,7 @@ fn resolve_one_at_occurrence(
     } else if let Some(clause) = (kind == Capability::TemporalSatisfaction)
         .then(|| {
             package
-                .graph()
+                .checker_record()
                 .finite_hyper_clauses()
                 .iter()
                 .find(|clause| clause.identity() == Some(claim.node()))
@@ -3130,7 +3166,7 @@ fn resolve_one_at_occurrence(
                     let Some(owner) = owner else {
                         return invalid_member(index, name, "temporal.abstract_subject.identity");
                     };
-                    let Some(protocol) = owner.graph().protocol(clause) else {
+                    let Some(protocol) = owner.checked().protocol(clause) else {
                         return invalid_member(index, name, "temporal.abstract_subject.protocol");
                     };
                     if selection.protocol != *clause
@@ -3185,7 +3221,7 @@ fn resolve_one_at_occurrence(
         }
     }
     let claim_reads_time = claim_timed(package, &claim, binding);
-    let single_existential = package.graph().hyper_clauses().iter().any(|clause| {
+    let single_existential = package.checked().hyper_clauses().iter().any(|clause| {
         clause.occurrence() == Some(&claim)
             && matches!(
                 clause.form(),
@@ -3316,8 +3352,8 @@ fn resolve_derived(
     if matches!(kind, ItemKind::Formula | ItemKind::Refinement) {
         return None;
     }
-    let graph = package.graph();
-    let identity = graph.model_package_identity(name)?;
+    let graph = package.checker_record();
+    let identity = graph.checked().model_package_identity(name)?;
     let root = graph
         .model_roots()
         .find(|(selected, _)| selected.identity == identity)
@@ -3441,7 +3477,7 @@ fn resolve_schedule_claim(
     name: &str,
 ) -> Option<ResolvedItem> {
     let claim = package
-        .graph()
+        .checked()
         .task_sets()
         .claims()
         .iter()
@@ -3781,7 +3817,7 @@ fn resolve_protocol_freedom(
     let temporal = selection.temporal.as_ref()?;
     let kind = temporal.item_kind?.kind();
     let owner = name.split("::").next()?;
-    let checked = package.graph().protocol(owner)?;
+    let checked = package.checked().protocol(owner)?;
     let repeat = match kind {
         ItemKind::RaceFreedom => {
             let outermost =
@@ -3866,7 +3902,7 @@ fn resolve_protocol_freedom(
     let claim = match repeat {
         Some(repeat) => {
             let repeat_node = package
-                .graph()
+                .checked()
                 .protocol_node_keys(owner)?
                 .nodes()
                 .get(&repeat)?;
@@ -3947,7 +3983,7 @@ pub(super) fn claim_timed(
     binding: &SubjectBinding<'_>,
 ) -> bool {
     let owner = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|clause| {
@@ -4022,14 +4058,16 @@ mod claim_routing_tests {
 /// [`timed`] for a subject that reads the model selections `reads` holds:
 /// only a model it reads can make it timed (FR-243).
 fn timed_over(package: &CheckedPackage, reads: &BTreeSet<&str>) -> bool {
-    fsl_route::deadlock::SubjectReading::read(package.graph(), |identity| reads.contains(identity))
-        .timed()
+    fsl_route::deadlock::SubjectReading::read(package.checker_record(), |identity| {
+        reads.contains(identity)
+    })
+    .timed()
 }
 
 /// The identity of every model selection of `package`.
 fn model_identities(package: &CheckedPackage) -> BTreeSet<&str> {
     package
-        .graph()
+        .checked()
         .model_selections()
         .iter()
         .map(|selection| selection.identity.as_str())
@@ -4080,7 +4118,7 @@ fn temporal_item(
     let mut item = temporal_settings(selection);
     if item.item_kind == ItemKind::Formula {
         if let Some(clause) = package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|clause| clause.identity() == claim.node())
@@ -4205,9 +4243,10 @@ fn default_items(
     binding: &SubjectBinding<'_>,
     limits: &AnalyzeLimits,
 ) -> Vec<ResolvedItem> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let records = requirement_items(package, registry, None);
     let mut nodes: Vec<filament_exact::NodeKey> = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .map(|clause| clause.identity().clone())
@@ -4241,6 +4280,7 @@ fn default_items(
                 // A temporal clause's own declaration span lies in the
                 // program unit when its occurrence records no region.
                 let (_, facts) = graph
+                    .checked()
                     .temporal_clauses()
                     .iter()
                     .zip(graph.temporal_clause_facts())
@@ -4316,7 +4356,7 @@ fn default_items(
     }
     // FR-246, FR-620: a task-set claim's record is a default item too, the
     // claims in source order.
-    for claim in graph.task_sets().claims() {
+    for claim in graph.checked().task_sets().claims() {
         let selection = ItemSelection {
             claim: Some(claim.name().to_owned()),
             kind: Some(capability_wire(Capability::Schedulability).to_owned()),
@@ -4386,7 +4426,7 @@ fn append_hyper_subject_items(
     registry: &Registry,
     resolved: &mut Vec<ResolvedItem>,
 ) {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let mut aliases = BTreeSet::new();
     for item in resolved.iter() {
         let ResolvedItem::Claim(claim) = item else {
@@ -4396,6 +4436,7 @@ fn append_hyper_subject_items(
             continue;
         }
         if let Some(clause) = graph
+            .checked()
             .hyper_clauses()
             .iter()
             .find(|clause| clause.occurrence() == Some(&claim.item.claim))
@@ -4410,7 +4451,7 @@ fn append_hyper_subject_items(
         }
     }
     for alias in aliases {
-        let Some(identity) = graph.model_package_identity(&alias) else {
+        let Some(identity) = graph.checked().model_package_identity(&alias) else {
             continue;
         };
         let root = graph
@@ -4449,7 +4490,7 @@ fn derived_items_for_selections(
     first: usize,
     selections: &BTreeSet<&str>,
 ) -> Vec<ResolvedItem> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let timed = timed_over(package, selections);
     let mut request = fsl_route::model_request::ModelRequest::<()>::new();
     // FSpec FR-368: a model subject has its derived items whether or not the
@@ -4468,6 +4509,7 @@ fn derived_items_for_selections(
             ResolvedItem::Claim(claim)
                 if claim.item.kind == Capability::TemporalSatisfaction
                     && graph
+                        .checked()
                         .temporal_clauses()
                         .iter()
                         .any(|clause| clause.identity() == claim.item.claim.node()) =>
@@ -4599,7 +4641,7 @@ fn protocol_derived_items(
     authored: &[ResolvedItem],
     first: usize,
 ) -> Vec<ResolvedItem> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let Some(binding) = subject
         .protocol
         .as_ref()
@@ -4607,7 +4649,7 @@ fn protocol_derived_items(
     else {
         return Vec::new();
     };
-    let Some(checked) = graph.protocol(&binding.protocol) else {
+    let Some(checked) = graph.checked().protocol(&binding.protocol) else {
         return Vec::new();
     };
     let Some(facts) = graph.protocol_facts_of(checked) else {
@@ -4674,6 +4716,7 @@ fn protocol_derived_items(
                     let node = repeat
                         .and_then(|repeat| {
                             graph
+                                .checked()
                                 .protocol_node_keys(&binding.protocol)?
                                 .nodes()
                                 .get(&repeat)
@@ -5731,7 +5774,7 @@ fn with_settlement<'a, R>(
             extent: &|item| source_request_extent(package, item),
             owner: &|claim| {
                 package
-                    .graph()
+                    .checker_record()
                     .owning_model(claim.node())
                     .map(str::to_owned)
             },
@@ -5944,7 +5987,7 @@ fn with_settlement<'a, R>(
                         }
                         if settlement.checker() == Some(fsl_replay::CertificateChecker::SmtProof) {
                             let clause_node = package
-                                .graph()
+                                .checked()
                                 .temporal_clauses()
                                 .iter()
                                 .find(|node| {
@@ -6454,7 +6497,7 @@ fn source_request_extent(
     package: &CheckedPackage,
     item: &ClaimItem,
 ) -> Result<Option<Value>, serde_json::Error> {
-    let owner = if package.graph().package_name() == item.claim.node().package() {
+    let owner = if package.checked().package_name() == item.claim.node().package() {
         Some(package)
     } else {
         fsl_semantics::library::LibraryName::new(item.claim.node().package())
@@ -6465,7 +6508,7 @@ fn source_request_extent(
         return Ok(None);
     };
     let Some(record) = owner
-        .graph()
+        .checker_record()
         .requirements()
         .get_kind(&item.claim, item.kind)
     else {
@@ -7347,7 +7390,7 @@ fn refuse_clock_claim_items(
             ResolvedItem::Simulation(_) | ResolvedItem::Composition(_) => None,
         }
     }
-    let claims = package.graph().probabilistic_model();
+    let claims = package.checked().probabilistic_model();
     if items.iter().filter_map(named).any(|name| {
         claims
             .claims()

@@ -176,7 +176,7 @@ fn system<'a>(fixture: &'a Fixture) -> ProtocolSystem<'a, Sc> {
     let model = ModelSystem::new(request.clone()).expect("model subject built");
     let protocol = fixture
         .package
-        .graph()
+        .checked()
         .protocol("P")
         .expect("protocol checked");
     let subject = ProtocolSubject {

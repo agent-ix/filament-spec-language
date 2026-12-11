@@ -20,7 +20,7 @@ use fsl_route::{
 };
 use fsl_semantics::check::capability_wire;
 use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::trace;
 
 use crate::support::config_version_spine::{cases::CASES, spine};
@@ -37,7 +37,7 @@ fn with_relation(unit: &str) -> String {
     format!("{unit}{RELATION}")
 }
 
-fn graph_of(text: &str) -> CheckedGraph {
+fn graph_of(text: &str) -> SourceCheckedGraph {
     let packages = fsl_model_intake::package_input([spine::DOMAIN_PACKAGE.as_bytes()]).unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
@@ -67,7 +67,7 @@ fn graph_of(text: &str) -> CheckedGraph {
 }
 
 /// One backend per capability the records need, each advertising its kind.
-fn registry(graph: &CheckedGraph) -> Registry {
+fn registry(graph: &SourceCheckedGraph) -> Registry {
     let mut registry = Registry::new();
     let mut kinds: Vec<&'static str> = graph
         .requirements()
@@ -98,7 +98,7 @@ fn registry(graph: &CheckedGraph) -> Registry {
 /// The `route` result of every requirement item of `graph` over `registry`:
 /// an item with exactly one candidate settles `supported` with it, any other
 /// item `unsupported`.
-fn routes(graph: &CheckedGraph, registry: &Registry) -> Vec<Option<Candidate>> {
+fn routes(graph: &SourceCheckedGraph, registry: &Registry) -> Vec<Option<Candidate>> {
     let items = items_from_requirements(graph.requirements(), registry, None);
     let dispositions: Vec<RouteDisposition> = items
         .iter()
@@ -225,7 +225,7 @@ fn a_source_relation_is_emitted_and_unbound_items_name_the_population() {
         Some(&relation),
         "linking carries the source-checked relation"
     );
-    let source = package.graph().source().clone();
+    let source = package.checker_record().source().clone();
     let emission = emit(
         &package,
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()).regions(&move |_| {
@@ -252,7 +252,7 @@ fn a_source_relation_is_emitted_and_unbound_items_name_the_population() {
     );
 
     let function_item = package
-        .graph()
+        .checker_record()
         .requirements()
         .iter()
         .find(|(_, record)| {
@@ -272,7 +272,7 @@ fn a_source_relation_is_emitted_and_unbound_items_name_the_population() {
     ));
 
     let clause = package
-        .graph()
+        .checked()
         .state_clause("ParentOrder")
         .expect("the population-ranging clause");
     let population_item = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());

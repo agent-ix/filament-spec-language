@@ -24,10 +24,11 @@ use serde_json::{json, Value};
 
 /// The claim named `name` with the facts the graph keeps beside it.
 pub(crate) fn claim_named<'g>(
-    graph: &'g fsl_semantics::CheckedGraph,
+    graph: &'g fsl_semantics::check::SourceCheckedGraph,
     name: &str,
 ) -> fsl_replay::ClaimRef<'g> {
     graph
+        .checked()
         .probabilistic_model()
         .claims()
         .iter()
@@ -339,7 +340,7 @@ fn requests_for(
         compile_source_with(source, domain)
     };
     let package = checked.package();
-    let claim = claim_named(package.graph(), "Likely");
+    let claim = claim_named(package.checker_record(), "Likely");
     // One universe per snapshot population, over the keys it holds.
     let shape: Value = serde_json::from_slice(snapshot).unwrap();
     let universe_package = shape["model"]["identity"].as_str().unwrap().to_owned();
@@ -855,8 +856,8 @@ pub(super) fn check_request_document_with_accounting(
         emit: stages.package.emit(),
     };
     let subject = checker(checked.package(), &simulation);
-    let claims = checked.package().graph().probabilistic_model().claims();
-    let item = claim_identity(claim_named(checked.package().graph(), "Likely")).unwrap();
+    let claims = checked.package().checked().probabilistic_model().claims();
+    let item = claim_identity(claim_named(checked.package().checker_record(), "Likely")).unwrap();
     subject.check_document(
         claims,
         &item,
@@ -932,15 +933,15 @@ fn bounded_claim_over_is_a_real_s3_parameter_with_its_actual_model_type() {
     use fsl_semantics::check::{BodyTerm, LeafTerm, MemberTerm, NodeTag, Owner};
     let (checked, _) = compile_source(&cyclic_source(2, "0.75"));
     let package = checked.package();
-    let claim = claim_named(package.graph(), "Likely");
+    let claim = claim_named(package.checker_record(), "Likely");
     let parameter = claim.over().unwrap().2.unwrap();
-    let graph = package.graph().semantic_graph();
+    let graph = package.checker_record().semantic_graph();
     let node = graph
         .node(parameter.clone())
         .expect("S3 retains the real parameter node");
     assert_eq!(node.node_tag(), NodeTag::Value);
     assert_eq!(node.semantic_form(), "parameter");
-    assert_ne!(parameter, claim.facts().occurrence().unwrap().node());
+    assert_ne!(parameter, claim.claim().occurrence().unwrap().node());
     let reference_type = graph.node(node.semantic_type().unwrap()).unwrap();
     assert_eq!(reference_type.semantic_form(), "reference");
     let BodyTerm::Aggregate(body) = reference_type.body() else {
@@ -956,7 +957,7 @@ fn bounded_claim_over_is_a_real_s3_parameter_with_its_actual_model_type() {
     assert_eq!(owner.identity(), "test/link");
     assert_eq!(owner.node(), "ix://test/link/Msg");
     let root = graph
-        .node(claim.facts().occurrence().unwrap().node().clone())
+        .node(claim.claim().occurrence().unwrap().node().clone())
         .unwrap();
     assert!(matches!(root.body(), BodyTerm::Aggregate(body) if body.members.is_empty()));
 }
@@ -1057,13 +1058,13 @@ fn bounded_deliver_exact_minimum_maximum_and_workload_cross_the_process_boundary
         // The stronger bound is a different checked claim. Keep its actual
         // identity and monitor context while testing the same exact values.
         let (checked, _) = compile_source(&source);
-        let claim = claim_named(checked.package().graph(), "Likely");
+        let claim = claim_named(checked.package().checker_record(), "Likely");
         let item = claim_identity(claim).unwrap();
         let identity = json!({"node_id":fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model":item.model().map(|model| model.as_str()), "ordinal":item.ordinal()});
         stronger["item"] = identity.clone();
         let context = fsl_eval::automaton::StateContext {
             root: fsl_eval::automaton::ContextRoot::Clause(
-                claim.facts().occurrence().unwrap().clone(),
+                claim.claim().occurrence().unwrap().clone(),
             ),
             profile: filament_checked::model::temporal::TemporalProfile::ALL
                 .into_iter()
@@ -1701,7 +1702,7 @@ fn replace_source_and_rebind_with_mode(
     let previous_source = request["source"]["content"].as_str().unwrap().to_owned();
     let domain: Vec<u8> = serde_json::from_value(request["documents"][0].clone()).unwrap();
     let (checked, packages) = compile_with_mode(source, &domain, check_mode);
-    let claim = claim_named(checked.package().graph(), "Likely");
+    let claim = claim_named(checked.package().checker_record(), "Likely");
     let item = claim_identity(claim).unwrap();
     let identity = json!({"node_id": fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()});
     let mut certified: Value =
@@ -1749,7 +1750,7 @@ fn replace_source_and_rebind_with_mode(
     } = &claim.form()
     {
         let (previous, _) = compile_with_mode(&previous_source, &domain, check_mode);
-        let previous_claim = claim_named(previous.package().graph(), "Likely");
+        let previous_claim = claim_named(previous.package().checker_record(), "Likely");
         let filament_checked::model::probabilistic::ProbForm::Probability {
             event:
                 filament_checked::model::probabilistic::Event::Formula {

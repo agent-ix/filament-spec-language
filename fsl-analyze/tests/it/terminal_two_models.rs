@@ -366,7 +366,7 @@ fn package_state_graph_value(
     fsl_analyze::model_check::StateGraphRun,
     fsl_replay::StateGraphRecord,
 ) {
-    let selections = world.package.graph().model_selections();
+    let selections = world.package.checked().model_selections();
     assert_eq!(selections.len(), 2, "two selected model identities");
     assert_ne!(selections[0].identity, selections[1].identity);
     let bare = handoff.bare();
@@ -374,7 +374,7 @@ fn package_state_graph_value(
         .expect("the strict package read reconstructs model and claim inputs");
     let checked = world
         .package
-        .graph()
+        .checked()
         .state_graph_claims()
         .iter()
         .find(|checked| checked.name() == claim)
@@ -470,7 +470,7 @@ fn source_state_graph_run(
 ) -> fsl_analyze::model_check::StateGraphRun {
     let claim = world
         .package
-        .graph()
+        .checked()
         .state_graph_claims()
         .iter()
         .find(|claim| claim.name() == claim_name)
@@ -791,7 +791,7 @@ fn two_models_read_their_terminals_in_selection_identity_order_on_both_routes() 
     }
 }
 
-fn world_keys(world: &Two) -> fsl_semantics::check::TerminalKeys {
+fn world_keys(world: &Two) -> filament_checked::model::terminal::TerminalKeys {
     fsl_eval::simulation::model::ModelCheckInput::source(&world.package).terminal_keys()
 }
 
@@ -812,7 +812,7 @@ fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route()
     let world = two_models(&format!("{UNDEFINED_WHEN}{OTHER_FALSE}")).reading_vault_only();
     let selection = world
         .package
-        .graph()
+        .checked()
         .model_selections()
         .first()
         .expect("a selection")
@@ -936,7 +936,7 @@ fn two_aliases(
 fn bare_terminal_keys(
     package: &CheckedPackage,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
-) -> fsl_semantics::check::TerminalKeys {
+) -> filament_checked::model::terminal::TerminalKeys {
     let emission = fsl_package::emit(
         package,
         &fsl_package::EmitRequest::new(EmitLimits::fixture()),
@@ -963,7 +963,7 @@ fn bare_terminal_keys(
             &mut budget,
         )
         .expect("the package witnesses join");
-    fsl_semantics::check::TerminalKeys::of(
+    filament_checked::model::terminal::TerminalKeys::of(
         bare.terminal_declarations()
             .expect("the bare terminal rows read")
             .into_iter()
@@ -985,9 +985,9 @@ fn two_aliases_of_one_identity_keep_their_terminals_apart() {
     let (only_first, _) = two_aliases(when);
     let (only_second, _) = two_aliases(any);
 
-    let keys = both.graph().terminal_keys();
-    let first = only_first.graph().terminal_keys();
-    let second = only_second.graph().terminal_keys();
+    let keys = both.checked().terminal_keys();
+    let first = only_first.checked().terminal_keys();
+    let second = only_second.checked().terminal_keys();
     assert_ne!(keys, first, "the second alias's declaration is not dropped");
     assert_ne!(keys, second, "the first alias's declaration is not dropped");
     let resolved = fsl_package::resolve_terminals(&both).expect("the source nodes resolve");
@@ -1069,7 +1069,7 @@ fn terminal_ordinals_are_stable_when_source_placements_swap() {
 
     let keys = |package: &CheckedPackage,
                 packages: &fsl_semantics::model::intake::ModelPackageInput| {
-        let source = package.graph().terminal_keys();
+        let source = package.checked().terminal_keys();
         let resolved = fsl_package::resolve_terminals(package)
             .expect("the source terminal nodes resolve")
             .into_iter()
@@ -1079,7 +1079,10 @@ fn terminal_ordinals_are_stable_when_source_placements_swap() {
                     terminal.node,
                 )
             });
-        assert_eq!(source, fsl_semantics::check::TerminalKeys::of(resolved));
+        assert_eq!(
+            source,
+            filament_checked::model::terminal::TerminalKeys::of(resolved)
+        );
         assert_eq!(source, bare_terminal_keys(package, packages));
         source
     };
@@ -1102,7 +1105,7 @@ fn one_identity_undefined_terminal_keeps_key_and_source_label_across_routes() {
         let world = one_identity(&terminals);
         let selection = world
             .package
-            .graph()
+            .checked()
             .model_selections()
             .first()
             .expect("the shared model identity is selected")
@@ -1186,7 +1189,7 @@ fn one_identity_refused_terminal_is_inconclusive_and_names_done() {
     );
     let selection = world
         .package
-        .graph()
+        .checked()
         .model_selections()
         .first()
         .expect("the shared model identity is selected")
@@ -1293,7 +1296,7 @@ fn deadlock_outcome<'w>(
     identity: &str,
 ) -> fsl_replay::ModelCheckOutcome {
     let selection = package
-        .graph()
+        .checked()
         .model_selections()
         .iter()
         .find(|selection| selection.identity == identity)
@@ -1400,7 +1403,7 @@ fn a_subject_reads_only_the_terminals_of_its_own_identities() {
         );
         assert!(is_deadlock(&outcome), "{terminals}: {outcome:?}");
         let reading =
-            fsl_route::deadlock::SubjectReading::read(world.package.graph(), |identity| {
+            fsl_route::deadlock::SubjectReading::read(world.package.checker_record(), |identity| {
                 identity == "test/vault"
             });
         assert!(!reading.opted_out(), "{terminals}");
@@ -1481,7 +1484,7 @@ fn swapping_declarations_leaves_the_report_equal() {
             "test/vault",
         );
         (
-            world.package.graph().terminal_keys(),
+            world.package.checked().terminal_keys(),
             undefined_terminal(&outcome),
         )
     };
@@ -1514,13 +1517,13 @@ fn is_deadlock(outcome: &fsl_replay::ModelCheckOutcome) -> bool {
 fn the_deadlock_item_is_written_for_the_subjects_own_identities() {
     let vault = |identity: &str| identity == "test/vault";
     let own = two_models(ANY);
-    let reading = fsl_route::deadlock::SubjectReading::read(own.package.graph(), vault);
+    let reading = fsl_route::deadlock::SubjectReading::read(own.package.checker_record(), vault);
     assert!(reading.opted_out(), "Halt any on V writes no item");
     let other = two_models(&format!("{UNDEFINED_WHEN}{OTHER_ANY}"));
-    let reading = fsl_route::deadlock::SubjectReading::read(other.package.graph(), vault);
+    let reading = fsl_route::deadlock::SubjectReading::read(other.package.checker_record(), vault);
     assert!(!reading.opted_out(), "Halt any on N still writes the item");
     assert!(reading.anchor().is_ok());
-    let both = fsl_route::deadlock::SubjectReading::read(other.package.graph(), |_| true);
+    let both = fsl_route::deadlock::SubjectReading::read(other.package.checker_record(), |_| true);
     assert!(
         matches!(
             both.anchor(),
@@ -1544,7 +1547,7 @@ fn settled_records(
 
     let selection = world
         .package
-        .graph()
+        .checked()
         .model_selections()
         .iter()
         .find(|selection| selection.identity == "test/vault")
@@ -1589,7 +1592,7 @@ fn settled_records(
             &[],
             &[ModelStateGraphItem {
                 subject: &identity,
-                package: world.package.graph(),
+                package: world.package.checker_record(),
             }],
             &["test/vault"],
         );
@@ -1698,7 +1701,7 @@ fn an_uncovered_identitys_invariant_is_refused_and_its_snapshot_admitted() {
     );
     let clause = world
         .package
-        .graph()
+        .checked()
         .state_clauses()
         .iter()
         .find(|clause| clause.name() == "OtherSmall")
@@ -1746,7 +1749,7 @@ fn settled_items(world: &Two, items: Option<serde_json::Value>) -> Vec<serde_jso
     let selections: Option<Vec<ItemSelection>> =
         items.map(|items| serde_json::from_value(items).expect("the items are selections"));
     let binding = world.binding();
-    let units = [world.package.graph().source().clone()];
+    let units = [world.package.checker_record().source().clone()];
     let resolved = resolve_items(
         &world.package,
         &SubjectSelection::default(),
@@ -1763,7 +1766,7 @@ fn settled_items(world: &Two, items: Option<serde_json::Value>) -> Vec<serde_jso
             package: &world.package,
             binding,
             provision: SourceProvision::single(
-                world.package.graph().source(),
+                world.package.checker_record().source(),
                 world.text.as_bytes(),
             ),
             items: resolved,

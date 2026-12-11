@@ -44,7 +44,7 @@ fn settled(
     outcome: ModelCheckOutcome,
 ) -> (ModelTraceReplayResult, ModelCheckRecord) {
     let letters = Versions::new(world, vec![is_two]);
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let clause_node = node.identity().clone();
     let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(

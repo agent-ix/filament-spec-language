@@ -62,7 +62,7 @@ fn limits() -> ScalarLimits {
 }
 
 fn clause(unit: &ComposedUnit) -> &CheckedHyperClause {
-    &unit.package.graph().hyper_clauses()[0]
+    &unit.package.checked().hyper_clauses()[0]
 }
 fn atom(clause: &CheckedHyperClause) -> FormulaNodeId {
     let index = clause
@@ -77,8 +77,8 @@ fn reference(unit: &ComposedUnit, clause: &CheckedHyperClause) -> ObjectReferenc
     let object_type = clause.parameters()[0].object().clone();
     let key = unit
         .package
-        .graph()
-        .object_type_key(object_type.clone())
+        .checked()
+        .object_type_key(&object_type.clone())
         .expect("the actual checked object type resolves");
     let universe = fsl_semantics::model::key::object_type_node_key(key)
         .expect("the domain declaration has its structural universe key");
@@ -91,7 +91,7 @@ fn reference(unit: &ComposedUnit, clause: &CheckedHyperClause) -> ObjectReferenc
 fn environment(unit: &ComposedUnit, key: &ObjectReference, version: i64) -> ObjectEnvironment {
     ObjectEnvironment::new(
         ObjectClosure::new(
-            unit.package.graph().evaluator_scope().types(),
+            unit.package.checked().scope().types(),
             [(
                 key.clone(),
                 vec![(
@@ -326,7 +326,7 @@ fn a_node_naming_no_component_faults_with_two_environments_and_reads_the_only_on
     );
     let reference_fault = context.reference(
         node,
-        World::Source(unit.package.graph()),
+        World::Source(unit.package.checker_record()),
         reference.object_type(),
         b"v",
     );

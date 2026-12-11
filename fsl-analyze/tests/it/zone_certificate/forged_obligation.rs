@@ -35,7 +35,7 @@ fn two_clauses() -> World {
 fn run(world: &World, index: usize, kind: ObligationKind) -> Outcome {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let node = &world.package.graph().temporal_clauses()[index];
+    let node = &world.package.checked().temporal_clauses()[index];
     let letters = system.clause_letters(node).expect("letters");
     check_timed_model(
         ZoneCheckRequest {
@@ -63,7 +63,7 @@ fn run(world: &World, index: usize, kind: ObligationKind) -> Outcome {
 #[test]
 fn f2_obligation_named_for_another_clause_is_rejected() {
     let world = two_clauses();
-    let clauses = world.package.graph().temporal_clauses();
+    let clauses = world.package.checked().temporal_clauses();
     assert_eq!(clauses.len(), 2);
     let a = fsl_replay::node_occurrence(&clauses[0]);
     let b = fsl_replay::node_occurrence(&clauses[1]);

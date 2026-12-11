@@ -15,10 +15,10 @@ use fsl_replay::{
     HybridCertificateStep, HybridInterval, HybridProbeOutcome, HybridProofCoverage, HybridReadStop,
     HybridReplayMeter, HybridReplayRefusal, HybridTri,
 };
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     CheckedHybridClaim, HybridActivation, HybridClock, HybridFormula, HybridHorizon,
 };
-use fsl_semantics::CheckedGraph;
 
 use super::captures::{self, Status};
 use super::definedness::{self, Def};
@@ -675,7 +675,7 @@ fn claim_rule<'g>(
 /// A producer search result only; the independent checker remains the sole
 /// authority that accepts a certificate as evidence.
 pub(super) fn flowpipe<'g>(
-    graph: &'g CheckedGraph,
+    graph: &'g SourceCheckedGraph,
     claim: &'g CheckedHybridClaim,
     certificate: &HybridCertificate,
     coverage: &HybridProofCoverage,

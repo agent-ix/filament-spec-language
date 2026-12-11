@@ -201,7 +201,7 @@ fn native_closure_preserves_each_cancelled_prefix_and_original_physical_request(
         let Value::Reference(reference) = value else {
             panic!("authentic native reference")
         };
-        let types = source.graph().evaluator_scope().types();
+        let types = source.checked().scope().types();
         let run = |deny_at: Option<usize>, fail_allocation: bool| {
             // Original typed native inputs and test observations are set up
             // before injection. No DiagnosticPreparationBudget is replaced.

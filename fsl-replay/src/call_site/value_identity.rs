@@ -97,7 +97,7 @@ pub(crate) fn callable_parameter_keys(
     callable: &filament_checked::model::function::CallableFunction<'_>,
 ) -> Result<Vec<NodeKey>, InternalFault> {
     let parameters = package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .node(callable.identity().clone())
         .and_then(|node| node.function_parameters())
@@ -121,7 +121,7 @@ pub(crate) fn value_parity_preimage(
     function: NodeKey,
     parameters: &[NodeKey],
 ) -> Result<ValueParityPreimage, InternalFault> {
-    let graph = package.graph().semantic_graph();
+    let graph = package.checker_record().semantic_graph();
     let arguments = parameters
         .iter()
         .enumerate()

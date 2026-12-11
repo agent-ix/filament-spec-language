@@ -9,8 +9,8 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::Span;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{AssemblyCause, AssemblyError, SemanticCheckRefusal};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -32,7 +32,7 @@ fn document() -> Vec<u8> {
     )
 }
 
-fn checked(body: &str) -> CheckedGraph {
+fn checked(body: &str) -> SourceCheckedGraph {
     let declarations = admit_and_assemble_with_body(&document(), body)
         .unwrap_or_else(|refusal| panic!("{body}: the unit assembles: {refusal:?}"));
     declarations
@@ -44,7 +44,7 @@ fn checked(body: &str) -> CheckedGraph {
         .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"))
 }
 
-fn declaration(graph: &CheckedGraph) -> &TerminalDeclaration {
+fn declaration(graph: &SourceCheckedGraph) -> &TerminalDeclaration {
     graph
         .terminal("Config")
         .expect("the selected model has a terminal declaration")

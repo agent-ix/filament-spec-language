@@ -71,6 +71,7 @@ fn native_use_slot_corpus(
         prepared_graph(text, EmitLimits::fixture(), &filament_exact::Cancel::new())
             .expect("source preparation is admitted");
     let mut selections = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .filter_map(|clause| {
@@ -173,16 +174,16 @@ fn native_use_slot_corpus(
         };
         let identity = operation.identity().unwrap();
         let originals = checked
-            .graph()
+            .checker_record()
             .occurrences()
             .filter(|(key, origin, location)| {
                 origin.role().as_str() == "expression"
                     && checked
-                        .graph()
+                        .checker_record()
                         .region(location)
                         .is_some_and(|region| region.start() == start && region.end() == end)
                     && checked
-                        .graph()
+                        .checker_record()
                         .semantic_graph()
                         .node(key.clone())
                         .is_some_and(|node| match node.body() {
@@ -951,6 +952,7 @@ fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
         let cancel = filament_exact::Cancel::new();
         let (graph, owner) = prepared_graph(&text, limits, &cancel)?;
         let selections = graph
+            .checked()
             .temporal_clauses()
             .iter()
             .map(|node| {
@@ -962,7 +964,7 @@ fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
             })
             .collect::<Vec<_>>();
         let package = CheckedPackage::link_prepared(graph, owner)?;
-        let graph = package.graph();
+        let graph = package.checker_record();
         let mut owner = package
             .source_use_owner()
             .expect("original owner")

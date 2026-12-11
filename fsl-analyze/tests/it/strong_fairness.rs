@@ -389,7 +389,7 @@ pub(crate) fn settle_en1(
                 letters: &letters,
             },
             Some(&fsl_replay::node_occurrence(
-                &fixture.package.graph().temporal_clauses()[0],
+                &fixture.package.checked().temporal_clauses()[0],
             )),
             fsl_replay::SmtEncodingLimits::default(),
         )

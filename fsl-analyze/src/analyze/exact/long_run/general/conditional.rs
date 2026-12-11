@@ -797,7 +797,7 @@ fn prepare(
         document::Subject {
             identity: identity.clone(),
             claim,
-            unit: timed.source().unit_node.clone(),
+            unit: timed.source().unit_node().clone(),
             scale: grid.scale,
             residual_choice: parts.iter().any(|part| part.source.residual_choice),
         },
@@ -819,7 +819,7 @@ fn prepare(
         document::Subject {
             identity: identity.clone(),
             claim,
-            unit: timed.source().unit_node.clone(),
+            unit: timed.source().unit_node().clone(),
             scale: grid.scale,
             residual_choice: parts.iter().any(|part| part.source.residual_choice),
         },
@@ -855,7 +855,7 @@ fn prepare(
         document::Subject {
             identity,
             claim,
-            unit: timed.source().unit_node.clone(),
+            unit: timed.source().unit_node().clone(),
             scale: grid.scale,
             residual_choice: parts.iter().any(|part| part.source.residual_choice),
         },
@@ -997,7 +997,7 @@ pub(super) fn run_in_scope(
         Err(_) => return unavailable(),
     };
     if !matches!(
-        timed.source().source,
+        timed.source().source().clone(),
         filament_checked::model::temporal::TimeSourceKind::Dense
     ) {
         return unavailable();
@@ -1144,7 +1144,7 @@ pub(super) fn run_in_scope(
         );
     }
     let claims = match simulation.source_package() {
-        Some(package) => package.graph().probabilistic_model().claims(),
+        Some(package) => package.checked().probabilistic_model().claims(),
         None => return broken(),
     };
     let checked = checker.check_document_as_with_work_scope(
@@ -1188,7 +1188,7 @@ mod mask_retention_tests {
                 long_run_fraction holds(c.x <= rational(1,2) ms) weighted by delay >= rational(1,2) }}\n",
                 crate::timed_world::DENSE),
         );
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let base = world.system();
         let work_limit = base.meter_limits().work_units;
         let work = WorkScope::new(base.meter_limits());

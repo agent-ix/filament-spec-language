@@ -8007,6 +8007,26 @@ fn reader_body_walk_node(kind: Option<CheckedNodeKind>) -> bool {
 
 #[cfg(test)]
 mod order_tests {
+    /// One event-position clock selection per temporal clause of `checked`.
+    fn event_clocks(
+        checked: &crate::CheckedPackage,
+        authority: &str,
+    ) -> Vec<crate::emit::TemporalClockSelection> {
+        let record = checked.checker_record();
+        let clauses = checked.checked().temporal_clauses().iter();
+        clauses
+            .map(|clause| {
+                crate::emit::temporal_clock_selection(
+                    record.source().clone(),
+                    crate::emit::tests::temporal_span(record, clause),
+                    filament_contract_model::ClockConfiguration::EventPosition {
+                        sequence_authority: authority.into(),
+                    },
+                )
+            })
+            .collect()
+    }
+
     use super::*;
     use crate::bare::IdentityWitnessRefusal;
     use filament_exact::PathSegment;
@@ -8037,20 +8057,7 @@ mod order_tests {
              temporal A using t over (c: Counter) clock \"events\" on origin { holds( c.ok ) and holds(c.ok) }\n\
              temporal B using t over (c: Counter) clock \"events\" on origin { holds(c.ok) and holds( c.ok ) }\n",
         );
-        let selections = checked
-            .graph()
-            .temporal_clauses()
-            .iter()
-            .map(|clause| {
-                crate::emit::temporal_clock_selection(
-                    checked.graph().source().clone(),
-                    crate::emit::tests::temporal_span(checked.graph(), clause),
-                    filament_contract_model::ClockConfiguration::EventPosition {
-                        sequence_authority: "sequence".into(),
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
+        let selections = event_clocks(&checked, "sequence");
         let emission = checked
             .original_source_operation()
             .unwrap()
@@ -8220,20 +8227,7 @@ record Counter { ok: Boolean; }
 temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok then c.ok else false) }
 "#,
         );
-        let selections = checked
-            .graph()
-            .temporal_clauses()
-            .iter()
-            .map(|clause| {
-                crate::emit::temporal_clock_selection(
-                    checked.graph().source().clone(),
-                    crate::emit::tests::temporal_span(checked.graph(), clause),
-                    filament_contract_model::ClockConfiguration::EventPosition {
-                        sequence_authority: "sequence".into(),
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
+        let selections = event_clocks(&checked, "sequence");
         let emission = checked
             .original_source_operation()
             .unwrap()
@@ -8383,20 +8377,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         )
         .unwrap();
         let checked = crate::CheckedPackage::link_prepared(graph, owner).unwrap();
-        let clocks = checked
-            .graph()
-            .temporal_clauses()
-            .iter()
-            .map(|temporal| {
-                crate::emit::temporal_clock_selection(
-                    checked.graph().source().clone(),
-                    crate::emit::tests::temporal_span(checked.graph(), temporal),
-                    filament_contract_model::ClockConfiguration::EventPosition {
-                        sequence_authority: "population-sequence".into(),
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
+        let clocks = event_clocks(&checked, "population-sequence");
         let emission = checked
             .original_source_operation()
             .unwrap()
@@ -8464,7 +8445,13 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let projection = package.project_function("reference").unwrap().unwrap();
         assert_eq!(
             &projection.selected_function().unwrap().parameters[0].value_type,
-            &checked.graph().callable("reference").unwrap().parameters()[0].1,
+            &checked
+                .checked()
+                .functions()
+                .callable("reference")
+                .unwrap()
+                .parameters()[0]
+                .1,
             "the package retains the source-selected object identity"
         );
         let selected = fsl_semantics::model::observation::DocumentRef {
@@ -8501,8 +8488,13 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         );
         assert_eq!(views.len(), 1);
         assert_eq!(views[0].model_selection().identity, "acme/orders");
-        let ValueType::Reference(expected) =
-            &checked.graph().callable("reference").unwrap().parameters()[0].1
+        let ValueType::Reference(expected) = &checked
+            .checked()
+            .functions()
+            .callable("reference")
+            .unwrap()
+            .parameters()[0]
+            .1
         else {
             panic!("the source parameter is a reference");
         };

@@ -90,7 +90,7 @@ fn run_case_spilling(
     let model =
         ModelSystem::new(case.subject(name).model.simulation.clone()).expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0])
         .expect("the clause has letters");
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 5000;
@@ -148,7 +148,7 @@ fn a_paid_occurrence_is_established_at_most_once_over_charge() {
     let model = ModelSystem::new(case.subject("Charge").model.simulation.clone())
         .expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0])
         .expect("the clause has letters");
     assert!(matches!(
         crate::protocol_counted_steps::closure_check_over(&case, "Charge", &letters, certificate),
@@ -196,7 +196,7 @@ fn fr_338_ac_27_protocol_capture_vectors_are_rederived_and_dead_values_are_null(
     };
     let model = ModelSystem::new(case.subject("Charge").model.simulation.clone()).expect("model");
     let letters = model
-        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0])
         .expect("letters");
     let check = |certificate: &fsl_replay::ClosureCertificate| {
         crate::protocol_counted_steps::closure_check_over(&case, "Charge", &letters, certificate)
@@ -318,7 +318,7 @@ fn fr_338_ac_27_valid_capture_vectors_allow_unreached_superset_states() {
     certificate.states.push(added);
     let model = ModelSystem::new(case.subject("Charge").model.simulation.clone()).expect("model");
     let letters = model
-        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0])
         .expect("letters");
     assert!(matches!(
         crate::protocol_counted_steps::closure_check_over(&case, "Charge", &letters, &certificate),
@@ -385,7 +385,7 @@ fn fr_338_ac_27_once_on_origin_has_the_each_activate_context() {
     assert_instance_bound_reached(&outcome);
     let model = ModelSystem::new(case.subject("Once").model.simulation.clone()).expect("model");
     let letters = model
-        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0])
         .expect("letters");
     let request = fsl_analyze::model_check::protocol_certificate_request(
         case.subject("Once"),
@@ -456,7 +456,7 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
     let subject = case.subject("Once");
     let model = ModelSystem::new(subject.model.simulation.clone()).expect("model");
     let letters = model
-        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0])
         .expect("letters");
     let identity = fsl_replay::ClauseIdentity::resolve(
         &case.checked,
@@ -781,7 +781,7 @@ fn only_a_capture_compared_solely_against_a_step_read_is_dead() {
     let read = "filament::protocol::message(Echo::Rcv)";
     let dead = |clause: &str| {
         let unit = contracts("self.v = 0") + &protocol("Echo", CHANNEL, run, "d") + clause;
-        Case::new(&unit).checked.graph().temporal_clauses()[0].dead_capture_reads()
+        Case::new(&unit).checked.checked().temporal_clauses()[0].dead_capture_reads()
     };
     let against_read = format!(
         "temporal Claim using t0 over (k: M::Cell) clock \"model-steps\" on origin {{ \

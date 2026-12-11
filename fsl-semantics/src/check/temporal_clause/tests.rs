@@ -14,12 +14,12 @@ use ix_trace_rs::trace;
 
 use super::*;
 use crate::check::PackageDeclarations;
-use filament_checked::model::capability::Capability;
 use crate::family::requirements::Requirements;
+use crate::family::{DiagnosticSink, FamilyContractStageLimits, ScopeStack};
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::temporal::TemporalNodeId;
 use fsl_foundation::bound::IntervalKey;
-use crate::family::{DiagnosticSink, ScopeStack, FamilyContractStageLimits};
 
 const VALUE: &str = "filament.value.complete/v1";
 const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
@@ -275,10 +275,9 @@ fn a_bare_operator_is_unbounded_under_infinite_trace_and_refused_under_a_bounded
     assert_eq!(eventually.operator, TemporalOperator::Eventually);
     assert_eq!(eventually.interval, None);
 
-    let [claim] = clause.claims()
-        .try_into()
-        .expect("one claim");
-    let record = clause.requirements(&claim, node(1), &[node(2)], &[], &[])
+    let [claim] = clause.claims().try_into().expect("one claim");
+    let record = clause
+        .requirements(&claim, node(1), &[node(2)], &[], &[])
         .expect("the record is keyed");
     assert_eq!(record.kind(), Capability::TemporalSatisfaction);
     let ClaimExtent::Unbounded(domains) = record.extent() else {
@@ -434,11 +433,10 @@ fn a_bounded_clause_over_a_bounded_type_is_bounded_and_keys_carry_the_profile() 
     let formula = "eventually[0,2] holds(c.level = 3)";
     let key = |profile| {
         let (_, clause) = checked(&[profile], formula);
-        let [claim] = clause.claims()
-            .try_into()
-            .expect("one claim");
+        let [claim] = clause.claims().try_into().expect("one claim");
         if profile != INFINITE {
-            let record = clause.requirements(&claim, node(1), &[node(2)], &[], &[])
+            let record = clause
+                .requirements(&claim, node(1), &[node(2)], &[], &[])
                 .expect("keyed");
             assert_eq!(record.kind(), Capability::TemporalSatisfaction);
             assert_eq!(record.extent(), &ClaimExtent::Bounded);
@@ -461,10 +459,9 @@ fn a_bounded_clause_over_a_bounded_type_is_bounded_and_keys_carry_the_profile() 
 fn the_over_parameters_unbounded_positions_join_the_record() {
     let text = source(&[INFINITE], "Loose", "eventually holds(c.n = 3)");
     let clause = check(&assemble(&text)).expect("the clause checks");
-    let [claim] = clause.claims()
-        .try_into()
-        .expect("one claim");
-    let record = clause.requirements(&claim, node(1), &[node(2)], &[], &[])
+    let [claim] = clause.claims().try_into().expect("one claim");
+    let record = clause
+        .requirements(&claim, node(1), &[node(2)], &[], &[])
         .expect("keyed");
     let ClaimExtent::Unbounded(domains) = record.extent() else {
         panic!("unbounded: {:?}", record.extent());
@@ -479,10 +476,9 @@ fn the_over_parameters_unbounded_positions_join_the_record() {
 
     let bounded = source(&[EVENT], "Loose", "eventually[0,1] holds(c.n = 3)");
     let clause = check(&assemble(&bounded)).expect("the clause checks");
-    let [claim] = clause.claims()
-        .try_into()
-        .expect("one claim");
-    let record = clause.requirements(&claim, node(1), &[node(2)], &[], &[])
+    let [claim] = clause.claims().try_into().expect("one claim");
+    let record = clause
+        .requirements(&claim, node(1), &[node(2)], &[], &[])
         .expect("keyed");
     let ClaimExtent::Unbounded(domains) = record.extent() else {
         panic!("a bounded profile over an unbounded type is unbounded");
@@ -549,7 +545,7 @@ fn the_package_check_refuses_a_clause_no_emission_writes() {
                 &crate::check::test_support::ZeroRewardEvaluator,
             )
             .expect("an emitted clause compiles");
-        let [clause] = graph.temporal_clauses() else {
+        let [clause] = graph.checked().temporal_clauses() else {
             panic!("one emitted clause");
         };
         assert_eq!(clause.clause().name(), "C");
@@ -572,7 +568,7 @@ fn package_admits(text: &str) {
             &crate::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("`{text}` checks: {refusals:?}"));
-    assert_eq!(graph.temporal_clauses().len(), 1, "{text}");
+    assert_eq!(graph.checked().temporal_clauses().len(), 1, "{text}");
 }
 
 /// FR-194-AC-12 (TC-629): a carried aggregate value is refused
@@ -1010,7 +1006,7 @@ fn a_duration_window_lowers_to_quantities_of_its_unit() {
         &crate::check::test_support::ZeroRewardEvaluator,
     )
     .unwrap_or_else(|refusals| panic!("the clause checks: {refusals:?}"));
-    let [clause] = graph.temporal_clauses() else {
+    let [clause] = graph.checked().temporal_clauses() else {
         panic!("one clause");
     };
     let [unit] = duration_window_units(clause.clause()).collect::<Vec<_>>()[..] else {
@@ -1188,7 +1184,7 @@ fn an_on_each_guard_is_kept_with_the_emitted_clause() {
                 &crate::check::test_support::ZeroRewardEvaluator,
             )
             .unwrap_or_else(|refusals| panic!("{activation}: {refusals:?}"));
-        let [clause] = graph.temporal_clauses() else {
+        let [clause] = graph.checked().temporal_clauses() else {
             panic!("one emitted clause");
         };
         assert_eq!(clause.guard().is_some(), guarded, "{activation}");

@@ -501,7 +501,7 @@ fn a_timed_source_step_carries_its_checked_task_release_bindings() {
         "taskset Pair { task a periodic 4 ms deadline 3 ms bcet 1 ms wcet 1 ms priority 1 lo; }\n\
          release Pair.a on M::Call::send;",
     ));
-    let [release] = world.package.graph().task_sets().releases() else {
+    let [release] = world.package.checked().task_sets().releases() else {
         panic!("one checked release binding");
     };
     let system = system(&world);
@@ -589,7 +589,7 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
 
     let workload = world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .workload("Even")
         .expect("Even workload");
@@ -731,7 +731,7 @@ fn timed_sample_stops_at_its_transition_budget() {
         .remove(0);
     let workload = world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .workload("Even")
         .expect("Even workload");
@@ -780,7 +780,7 @@ fn timed_sampling_refuses_a_free_delay_race() {
         .expect("send at time zero");
     let workload = world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .workload("Even")
         .expect("Even workload");
@@ -910,8 +910,8 @@ fn same_type_populations_refuse_colliding_owner_keys_before_clock_evaluation() {
         json!({}),
     );
     let (single, _) = fsl_semantics::model::observation::admit_current_snapshot(
-        world.package.graph().model_inputs(),
-        world.package.graph().scope().types(),
+        world.package.model_inputs(),
+        world.package.checked().scope().types(),
         &world.packages,
         ModelNormalizationLimits::default(),
         &world.snapshots,
@@ -942,8 +942,8 @@ fn same_type_populations_refuse_colliding_owner_keys_before_clock_evaluation() {
         serde_json::to_vec(&snapshot).expect("JSON"),
     );
     let failure = fsl_semantics::model::observation::admit_current_snapshot(
-        world.package.graph().model_inputs(),
-        world.package.graph().scope().types(),
+        world.package.model_inputs(),
+        world.package.checked().scope().types(),
         &world.packages,
         ModelNormalizationLimits::default(),
         &world.snapshots,
@@ -977,8 +977,8 @@ fn same_type_populations_refuse_colliding_owner_keys_before_clock_evaluation() {
         serde_json::to_vec(&snapshot).expect("JSON"),
     );
     let (environment, _) = fsl_semantics::model::observation::admit_current_snapshot(
-        world.package.graph().model_inputs(),
-        world.package.graph().scope().types(),
+        world.package.model_inputs(),
+        world.package.checked().scope().types(),
         &world.packages,
         ModelNormalizationLimits::default(),
         &world.snapshots,
@@ -1062,8 +1062,8 @@ fn raw_reference_field_origins_keep_the_target_population_beside_the_holder() {
         serde_json::to_vec(&snapshot).expect("JSON"),
     );
     let (environment, _) = fsl_semantics::model::observation::admit_current_snapshot(
-        world.package.graph().model_inputs(),
-        world.package.graph().scope().types(),
+        world.package.model_inputs(),
+        world.package.checked().scope().types(),
         &world.packages,
         ModelNormalizationLimits::default(),
         &world.snapshots,
@@ -1098,7 +1098,7 @@ fn raw_reference_field_origins_keep_the_target_population_beside_the_holder() {
     assert_ne!(holder, target);
     let field = world
         .package
-        .graph()
+        .checked()
         .scope()
         .types()
         .attribute(calls[0].object_type().clone(), "peer")
@@ -1219,8 +1219,8 @@ fn raw_reference_origins_share_deep_prefixes_across_a_wide_sequence() {
         serde_json::to_vec(&snapshot).expect("JSON"),
     );
     let (environment, _) = fsl_semantics::model::observation::admit_current_snapshot(
-        world.package.graph().model_inputs(),
-        world.package.graph().scope().types(),
+        world.package.model_inputs(),
+        world.package.checked().scope().types(),
         &world.packages,
         ModelNormalizationLimits::default(),
         &world.snapshots,
@@ -1246,7 +1246,7 @@ fn raw_reference_origins_share_deep_prefixes_across_a_wide_sequence() {
         .expect("calls")[0];
     let field = world
         .package
-        .graph()
+        .checked()
         .scope()
         .types()
         .attribute(owner.object_type().clone(), "links")
@@ -1440,7 +1440,7 @@ fn clock_reference_enumeration_on_the_source_route() {
         }
         let read = fsl_package::read_evaluation_package(
             &world.package,
-            fsl_semantics::library::LibraryName::new(world.package.graph().package_name())
+            fsl_semantics::library::LibraryName::new(world.package.checked().package_name())
                 .expect("actual package name"),
             &world.packages,
             fsl_package::V2ReadLimits::fixture(),
@@ -1550,7 +1550,7 @@ fn with_bare_system<R>(
 ) -> R {
     let read = fsl_package::read_evaluation_package(
         &world.package,
-        fsl_semantics::library::LibraryName::new(world.package.graph().package_name())
+        fsl_semantics::library::LibraryName::new(world.package.checked().package_name())
             .expect("actual package name"),
         &world.packages,
         fsl_package::V2ReadLimits::fixture(),
@@ -1727,7 +1727,7 @@ protocol Gate using p over (input: M::Call) on origin {
         ),
     );
     let model = system(&world);
-    let graph = world.package.graph();
+    let graph = world.package.checked();
     let protocol = graph.protocol("Gate").expect("checked protocol");
     let capacities = Capacities::admit(protocol, &[]).expect("no capacity names");
     let Err(NotSimulated::RequiresBound(required)) = check_protocol_bounds(
@@ -1948,7 +1948,7 @@ fn a_quiescent_end_reads_as_an_idle_tail() {
         .expect("reply");
 
     // The clause's own profile chooses the idle tail.
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let clause = node.clause();
     let BehaviourReading::Timed(trace) = behaviour
         .clause_reading(&timed, node.clause().profile())
@@ -2040,7 +2040,7 @@ fn under_event_position_the_execution_closes_at_its_last_position() {
         key: "c".to_owned(),
     };
     let reading = |clause: usize| {
-        let node = &world.package.graph().temporal_clauses()[clause];
+        let node = &world.package.checked().temporal_clauses()[clause];
         behaviour
             .clause_reading(&timed, node.clause().profile())
             .expect("a closed reading")
@@ -2062,7 +2062,7 @@ fn under_event_position_the_execution_closes_at_its_last_position() {
         })
     );
     let at = |clause: usize, position: u64| {
-        let node = &world.package.graph().temporal_clauses()[clause];
+        let node = &world.package.checked().temporal_clauses()[clause];
         let evaluator_clause = node.clause();
         let letters = system.clause_letters(node).expect("the clause has letters");
         let mut letters = BehaviourLetters::new(&letters, &instance, &behaviour);
@@ -2236,7 +2236,7 @@ fn a_claim_reads_alike_with_and_without_time_stamps() {
         behaviour
             .advance(&timed, &exact(5, 2), &reply)
             .expect("reply");
-        let node = &world.package.graph().temporal_clauses()[0];
+        let node = &world.package.checked().temporal_clauses()[0];
         let evaluator_clause = node.clause();
         let letters = system.clause_letters(node).expect("letters");
         let stamped = behaviour.timed_trace(&timed, true).expect("a timed lasso");
@@ -5635,7 +5635,7 @@ fn clock_fixture_key(name: &str) -> DeclarationKey {
 fn clock_composite(world: &World, name: &str) -> filament_exact::NodeKey {
     world
         .package
-        .graph()
+        .checked()
         .scope()
         .types()
         .composites()
@@ -5646,7 +5646,7 @@ fn clock_composite(world: &World, name: &str) -> filament_exact::NodeKey {
 
 fn clock_case(world: &World, case: &str) -> filament_exact::Value {
     use filament_semantic_value::declaration::CompositeShape;
-    let types = world.package.graph().scope().types();
+    let types = world.package.checked().scope().types();
     let declaration = types
         .composite(clock_composite(world, "ClockChoice"))
         .expect("union");
@@ -5667,7 +5667,7 @@ fn clock_case(world: &World, case: &str) -> filament_exact::Value {
 
 fn clock_base_fields(world: &World) -> BTreeMap<DeclarationKey, filament_exact::Value> {
     use filament_exact::{FieldValue, Value};
-    let types = world.package.graph().scope().types();
+    let types = world.package.checked().scope().types();
     let timer = types
         .record(
             clock_composite(world, "Timer"),
@@ -5695,7 +5695,7 @@ fn clock_fixture_state(
     extra: Vec<(&str, filament_exact::Value)>,
 ) -> TimedState {
     use filament_exact::FieldValue;
-    let types = world.package.graph().scope().types();
+    let types = world.package.checked().scope().types();
     let idle = clock_case(world, "Idle");
     let choice = idle.clone();
     let wrap = types
@@ -5831,7 +5831,7 @@ fn a_model_union_clock_is_live_only_in_its_active_case() {
         );
         let held = system(&world);
         let timed = TimedSystem::new(&held, "M").expect("nested clock places check");
-        let types = world.package.graph().scope().types();
+        let types = world.package.checked().scope().types();
         let idle_case = clock_case(&world, "Idle");
         let wrap = types
             .record(
@@ -5982,7 +5982,7 @@ fn a_model_tuple_clock_keeps_the_authored_data_position_at_run_time() {
     let timed = TimedSystem::new(&held, "M").expect("a timed model");
     let tuple = world
         .package
-        .graph()
+        .checked()
         .scope()
         .types()
         .composites()
@@ -5994,7 +5994,7 @@ fn a_model_tuple_clock_keeps_the_authored_data_position_at_run_time() {
     assert_eq!(shape.len(), 1, "the Clock position holds no data");
     let value = world
         .package
-        .graph()
+        .checked()
         .scope()
         .types()
         .tuple(
@@ -6024,7 +6024,7 @@ fn a_model_tuple_clock_keeps_the_authored_data_position_at_run_time() {
     }));
     let zero = world
         .package
-        .graph()
+        .checked()
         .scope()
         .types()
         .tuple(
@@ -6069,7 +6069,7 @@ fn a_model_tuple_clock_traverses_a_nonterminal_collection_and_counts_its_budget(
         json!([]),
     );
     let held = system(&world);
-    let types = world.package.graph().scope().types();
+    let types = world.package.checked().scope().types();
     let timer = types
         .record(
             clock_composite(&world, "Timer"),
@@ -8009,7 +8009,7 @@ fn clock_reference_type(system: &ModelSystem<'_>, world: &World) -> filament_exa
     filament_exact::ValueType::Reference(
         world
             .package
-            .graph()
+            .checked()
             .scope()
             .types()
             .object_types()
@@ -8325,7 +8325,7 @@ fn clock_record_protocol<'w>(
         meter: METER,
     };
     let model = ModelSystem::new(request.clone()).expect("the model admits");
-    let protocol = world.package.graph().protocol("Gate").expect("protocol");
+    let protocol = world.package.checked().protocol("Gate").expect("protocol");
     let subject = ProtocolSubject {
         model: ModelSubject {
             simulation: request,
@@ -8358,7 +8358,7 @@ fn a_protocol_event_record_ranges_a_clock_reference_over_the_declared_places() {
     let world =
         clock_record_world(serde_json::from_slice(&clocked_document(true, &["y"])).expect("JSON"));
     let model = system(&world);
-    let protocol = world.package.graph().protocol("Gate").expect("protocol");
+    let protocol = world.package.checked().protocol("Gate").expect("protocol");
     let capacities = Capacities::admit(protocol, &[]).expect("no capacity names");
     check_protocol_bounds(
         &model,
@@ -8401,7 +8401,7 @@ fn a_protocol_event_record_ranges_a_clock_reference_over_the_declared_places() {
     let model = self::system(&unbounded);
     let protocol = unbounded
         .package
-        .graph()
+        .checked()
         .protocol("Gate")
         .expect("protocol");
     let capacities = Capacities::admit(protocol, &[]).expect("no capacity names");
@@ -8436,7 +8436,7 @@ fn a_model_based_parameter_holding_a_clock_reference_is_refused() {
     );
     let identity = world
         .package
-        .graph()
+        .checker_record()
         .function_identity("Pick")
         .expect("value clause");
     let request = ModelBasedTestRequest {

@@ -99,7 +99,7 @@ fn export(
     }))
     .expect("the hand-written start is a finite valuation");
     export_prism(
-        world.package.graph(),
+        world.package.checker_record(),
         world.claim(claim).claim(),
         &objects,
         &operations,
