@@ -2844,14 +2844,12 @@ impl<'a> ModelSystem<'a> {
             .worker_other_populations
             .as_ref()
             .map(|_| {
-                let mut model = StateModel::new(
+                StateModel::new(
                     request.input.model_inputs(),
                     request.input.types,
                     request.packages,
                     request.normalization,
-                )?;
-                fsl_semantics::check::retain_model_population_domains(&mut model);
-                Ok::<_, AdmissionFailure>(model)
+                )
             })
             .transpose()?;
         let selections = fsl_semantics::model::observation::ModelSelections::new(
@@ -3106,16 +3104,14 @@ impl<'a> ModelSystem<'a> {
             .input
             .prepare_normalized_models(request.packages, request.normalization)?;
         let others = if skip_other_models {
-            let mut model = StateModel::from_prepared_models(
+            Some(StateModel::from_prepared_models(
                 request.input.model_inputs(),
                 request.input.types,
                 request
                     .input
                     .normalized_models()
                     .ok_or_else(|| fault("missing-prepared-model-owners"))?,
-            )?;
-            fsl_semantics::check::retain_model_population_domains(&mut model);
-            Some(model)
+            )?)
         } else {
             None
         };
@@ -3174,7 +3170,7 @@ impl<'a> ModelSystem<'a> {
         let normalized_models = input
             .normalized_models()
             .ok_or_else(|| fault("missing-prepared-model-owners"))?;
-        let mut model = match original_package_owner {
+        let model = match original_package_owner {
             Some(owner) => AdmittedModel::Package(
                 owner
                     .package()
@@ -3187,23 +3183,20 @@ impl<'a> ModelSystem<'a> {
             None => match input.source_package() {
                 Some(source) if std::ptr::eq(types, source.checked().scope().types()) => {
                     AdmittedModel::Source(
-                        StateModel::from_prepared_models_with_type_environment_owner(
+                        fsl_package::state_model_with_population_domains_and_type_owner(
                             selections,
                             source.shared_graph(),
                             normalized_models,
                         )?,
                     )
                 }
-                _ => AdmittedModel::Source(StateModel::from_prepared_models(
+                _ => AdmittedModel::Source(fsl_package::state_model_with_population_domains(
                     selections,
                     types,
                     normalized_models,
                 )?),
             },
         };
-        if let AdmittedModel::Source(source) = &mut model {
-            fsl_semantics::check::retain_model_population_domains(source);
-        }
         let populations = model.populations();
         let other_populations = worker_other_populations.as_deref().unwrap_or_default();
 

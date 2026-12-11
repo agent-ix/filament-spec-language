@@ -202,6 +202,7 @@ pub mod wire_id;
 
 #[cfg(feature = "std")]
 pub use bare::{
+    state_model_with_population_domains, state_model_with_population_domains_and_type_owner,
     BareCallRequirement, BarePackage, BareSupply, IdentityFileRefusal, IdentityJoinFailure,
     IdentityMember, IdentityWitnessRefusal, PreparedProtocolModel, ReadIdentityRows,
     IDENTITIES_FORMAT,
