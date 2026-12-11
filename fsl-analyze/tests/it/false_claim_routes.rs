@@ -218,8 +218,8 @@ const CORPUS: &[Entry] = &[
         route: "R-19",
         ticket: "QSL-4498",
         file: "tests/it/false_claim_witnesses.rs",
-        test: "r19_a_witness_naming_a_satisfying_initial_state_is_rejected_malformed",
-        asserts: "Malformed",
+        test: "r19_a_witness_naming_a_satisfying_initial_state_is_rejected_threshold_missed",
+        asserts: "ThresholdMissed",
         forged: true,
     },
     Entry {

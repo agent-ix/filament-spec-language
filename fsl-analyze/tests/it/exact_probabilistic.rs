@@ -7164,7 +7164,7 @@ fn qsl4434_run(world: &World, bits: u64) -> fsl_analyze::analyze::AnalyzeRecord 
 /// aggregates every initial state (the minimum for `>=`) and keeps one entry
 /// per initial state; FR-198 stops the interval only when every initial state
 /// lies on one side. The claim's minimum here is 10.
-#[trace("FR-203-AC-24")]
+#[trace("FR-203-AC-24", "FR-1042-AC-36")]
 #[test]
 fn qsl4434_expected_reward_bounds_cover_every_initial_state() {
     let mut wrong = Vec::new();
@@ -7204,6 +7204,7 @@ fn qsl4434_expected_reward_bounds_cover_every_initial_state() {
 /// The independent checker takes a `>=` expected-reward bound at the minimum
 /// over every initial root (FR-201), so it must reject a lower document for
 /// `>= 15` when one root's lower value is 1, whichever root comes first.
+#[trace("FR-1042-AC-36")]
 #[test]
 fn qsl4434_checker_rejects_a_bound_one_initial_root_misses() {
     let mut wrong = Vec::new();

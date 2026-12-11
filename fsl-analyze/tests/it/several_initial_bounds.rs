@@ -112,6 +112,40 @@ pub(crate) fn costs_under(scheduler: &str, initials: &[i64]) -> World {
     )
 }
 
+/// [`costs`] with the two loops joined: `fast` moves to phase 2 or 1 and
+/// `slow` back to phase 0 or on to 1, so each initial state reaches the other.
+pub(crate) fn chained_costs(scheduler: &str, initials: &[i64]) -> World {
+    two_loops_with(
+        scheduler,
+        "2: 1, 1: 1",
+        "0: 1, 1: 9",
+        "reward cost on Item::fast = 20;\n reward cost on Item::slow = 1;\n",
+        &[
+            (
+                "False",
+                "expected accumulate cost until holds(x.phase = 1) >= rational(15, 1)",
+            ),
+            (
+                "Capped",
+                "expected accumulate cost until holds(x.phase = 1) <= rational(15, 1)",
+            ),
+        ],
+        initials,
+    )
+}
+
+/// A long-run fraction of phase 1 on each side of 3/5.
+const FRACTIONS: &[(&str, &str)] = &[
+    (
+        "High",
+        "long_run_fraction holds(x.phase = 1) >= rational(3,5)",
+    ),
+    (
+        "Tight",
+        "long_run_fraction holds(x.phase = 1) <= rational(3,5)",
+    ),
+];
+
 /// The loops of [`reachability`] as long-run fractions of phase 1: 1/2 from
 /// phase 0 and 3/4 from phase 2.
 fn fractions(scheduler: &str, initials: &[i64]) -> World {
@@ -120,16 +154,7 @@ fn fractions(scheduler: &str, initials: &[i64]) -> World {
         "0: 1, 1: 1, 3: 1",
         "2: 1, 1: 3, 3: 1",
         "",
-        &[
-            (
-                "High",
-                "long_run_fraction holds(x.phase = 1) >= rational(3,5)",
-            ),
-            (
-                "Tight",
-                "long_run_fraction holds(x.phase = 1) <= rational(3,5)",
-            ),
-        ],
+        FRACTIONS,
         initials,
     )
 }
@@ -457,14 +482,17 @@ fn qsl4498_a_state_event_document_of_one_initial_state_does_not_cover_two() {
 }
 
 /// A long-run witness renamed to the initial state that meets the bound is
-/// not reproduced: 3/4 from phase 2 meets `>= 3/5`.
+/// rejected. Phase 0 moves to 2 or to 3, and phase 2 to 1 or 3 in the ratio
+/// 3:1, so the fractions of phase 1 are 3/8 and 3/4, and the rows of phase 0's
+/// chain cover phase 2's.
 #[trace("FR-202-AC-49")]
 #[test]
-fn qsl4498_a_long_run_witness_naming_a_satisfying_initial_state_is_not_refuted() {
+fn qsl4498_a_long_run_witness_naming_a_satisfying_initial_state_is_rejected() {
     let mut wrong = Vec::new();
     for scheduler in ["Even", "every scheduler"] {
         for order in [[0, 2], [2, 0]] {
-            let world = fractions(scheduler, &order);
+            let world =
+                two_loops_with(scheduler, "2: 1, 3: 1", "1: 3, 3: 1", "", FRACTIONS, &order);
             let satisfying = std::cell::RefCell::new(None);
             crate::false_claim_witnesses::tampered(&world, "Tight", |witness| {
                 *satisfying.borrow_mut() =
@@ -477,10 +505,108 @@ fn qsl4498_a_long_run_witness_naming_a_satisfying_initial_state_is_not_refuted()
                 witness.initial_key = key.clone();
             });
             let value = record.terminal().map(|terminal| terminal.value());
-            if !matches!(value, Some(TerminalValue::Inconclusive(_))) {
+            if !matches!(
+                value,
+                Some(TerminalValue::Inconclusive(
+                    fsl_replay::InconclusiveCause::CertificateRejected { .. }
+                ))
+            ) {
                 wrong.push(format!("{scheduler} {order:?}: {value:?}"));
             }
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A finite-horizon budget stop reports the claim's interval, not that of
+/// whichever initial state straddles the threshold first. Within three steps
+/// phase 1 is reached with 13/27 from phase 0 and 93/125 from phase 2.
+#[trace("FR-197-AC-4", "FR-203-AC-23")]
+#[test]
+fn qsl4498_a_finite_horizon_precision_budget_reports_the_claim_ends() {
+    let claims = [("Below", "<= rational(12,25)"), ("Above", ">= rational(18,25)")]
+        .map(|(name, bound)| {
+            format!("probabilistic {name} using ev on M over (x: M::Item) under Even on origin {{ probability {bound} [ eventually[0,3] holds(x.phase = 1) ] }}\n")
+        })
+        .concat();
+    let mut wrong = Vec::new();
+    for order in [[0, 2], [2, 0]] {
+        let world = two_loops_with(
+            "Even",
+            "0: 1, 1: 1, 3: 1",
+            "2: 1, 1: 3, 3: 1",
+            &claims,
+            &[],
+            &order,
+        );
+        // `<=` reads the greater value and `>=` the lesser.
+        for (name, value) in [("Below", ratio(93, 125)), ("Above", ratio(13, 27))] {
+            let record = run(&world, name, |limits| {
+                limits.max_rational_bits = 2;
+                limits.precision_bits = 4;
+                limits.max_precision_bits = 4;
+            });
+            let terminal = record.terminal().map(|terminal| terminal.value());
+            let Some(TerminalValue::Incomplete(IncompleteCause::PrecisionBudget { lower, upper })) =
+                terminal
+            else {
+                wrong.push(format!("{order:?} {name}: {terminal:?}"));
+                continue;
+            };
+            if !(*lower.value() <= value && value <= *upper.value()) {
+                wrong.push(format!(
+                    "{order:?} {name}: {:?} .. {:?} misses {value:?}",
+                    lower.value(),
+                    upper.value()
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// FR-1042-AC-36's basis and rejection clauses, in both orders: past the
+/// rational budget each entry encloses its own state's cost (40 from phase 0,
+/// 10 from phase 2), the claim's interval encloses 10, the restated `>= 15`
+/// document is rejected at the state of cost 10, and `<= 15` is not proved.
+#[trace("FR-1042-AC-36", "FR-203-AC-24")]
+#[test]
+fn qsl4498_a_value_bound_basis_encloses_each_initial_value() {
+    let cheapest = run(&costs(&[2]), "False", |_| {})
+        .probabilistic_counterexample
+        .expect("10 misses `>= 15`")
+        .evidence()
+        .initial_key
+        .clone();
+    let budget = |limits: &mut fsl_analyze::exact_probabilistic::ExactProbLimits| {
+        limits.max_rational_bits = 5;
+    };
+    for order in [[0, 2], [2, 0]] {
+        let world = costs(&order);
+        let record = run(&world, "Floor", budget);
+        let (basis, document) = proved(&record);
+        let ProofBasis::ValueBounds { entries, .. } = basis else {
+            panic!("{order:?}: value bounds: {basis:?}");
+        };
+        assert_entries(
+            basis,
+            &order.map(|phase| ratio(if phase == 0 { 40 } else { 10 }, 1)),
+            &ratio(10, 1),
+            false,
+        );
+        assert_eq!(entries.len(), 2, "{order:?}");
+        assert_eq!(
+            missed_at(&world, "False", &for_claim(&world, "False", &document)),
+            ProbabilityCertificateLocus::ProductState(cheapest.clone()),
+            "{order:?}"
+        );
+        let capped = run(&world, "Capped", budget);
+        assert!(
+            !matches!(
+                capped.terminal().map(|terminal| terminal.value()),
+                Some(TerminalValue::Proved { .. })
+            ),
+            "{order:?}: {capped:#?}"
+        );
+    }
 }
