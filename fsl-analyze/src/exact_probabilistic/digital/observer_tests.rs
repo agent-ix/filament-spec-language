@@ -463,7 +463,14 @@ fn a_native_post_resolution_retains_its_actual_complete_drawn_invocation() {
     let choice = ProductAction::Identity(action.identity.clone());
     let mut planned = Vec::new();
     builder
-        .picked_edges_scaled(at, &state, action, one(), &[], &choice, true, &mut planned)
+        .picked_edges_scaled(
+            at,
+            (&state, action),
+            one(),
+            &[],
+            (&choice, true),
+            &mut planned,
+        )
         .unwrap_or_else(|_| panic!("native scheduler post resolution"));
     let [edge] = planned.as_slice() else {
         panic!("one drawn edge")
@@ -643,9 +650,7 @@ fn native_tied_continuation_reads_the_updated_window_residual_and_restores_the_f
     let mut planned = Vec::new();
     builder
         .chain_edges(
-            at,
-            &fire,
-            &original_ready,
+            DueSource::new(at, &fire, &original_ready),
             TieOrder {
                 identities: &ordered,
                 factors: &factors,

@@ -97,9 +97,7 @@ fn episode(world: &crate::timed_world::World, name: &str) -> Vec<Planned> {
     let mut planned = Vec::new();
     builder
         .chain_edges(
-            at,
-            &start,
-            &original,
+            DueSource::new(at, &start, &original),
             TieOrder {
                 identities: &due,
                 factors: &[],

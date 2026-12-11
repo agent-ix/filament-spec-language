@@ -487,7 +487,9 @@ pub use model_check::graph_replay::{
     replay_model_graph_with_cancel_and_temporal_selections,
     replay_model_graph_with_temporal_selections,
 };
-pub use model_check::graph_settle::{settle_state_graph, StateGraphMethod, StateGraphRecord};
+pub use model_check::graph_settle::{
+    settle_state_graph, StateGraphMethod, StateGraphRecord, StateGraphSettlementContext,
+};
 pub use model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace,
     HyperUndefined, MatchWitness, StepMark,
@@ -775,7 +777,8 @@ pub use proof_result::{
     EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum,
     FslOnlyCause, HyperTerminalRetentionError, IncompleteCause, InconclusiveCause, InstanceBound,
     MemoryBound, MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused,
-    PluginReplayContext, PluginReplayRefusal, PluginResultRefusal, PremiseOutcome, ProofBasis,
+    PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal, PluginResultRefusal,
+    PremiseOutcome, ProofBasis,
     ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal, Proviso, RecordWarnings,
     RecordedWarning, RecordedWarningView, ReportedInconclusiveCause, RetainedUncertifiedProof,
     RetainedWarningSource, SettlementBasis, SharedCertificateLocus, SpillStorageFailure,

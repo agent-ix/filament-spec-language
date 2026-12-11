@@ -33,13 +33,39 @@ mod result_read;
 pub(crate) use result_read::read_original_entry as read_original_result_entry;
 mod causal_prefix;
 use causal_prefix::causal_prefix_order_core;
-pub(crate) use causal_prefix::recording_counterexample_retained_funded;
+pub(super) use causal_prefix::recording_counterexample_retained_funded;
 use causal_prefix::{causal_prefix_order_admitted, causal_storage, recording_prefix_bytes_funded};
 use causal_prefix::{charge_comparison, compared_units, key_units, observation_units};
 use causal_prefix::{offered_units, pair_units, value_bytes};
+mod inputs;
+use inputs::RecordingCharges;
+pub(super) use inputs::{NativeSubject, RecordingSelection};
 mod lifecycle;
 pub(crate) use lifecycle::AdmittedRecording;
 pub use lifecycle::RecordingNativeFacts;
+
+/// The kept indices, deciding position, checked node, separating witness and
+/// witness JSON of one prepared recording counterexample.
+pub(crate) type RecordingCounterexampleOwner = (
+    Vec<usize>,
+    Option<usize>,
+    filament_exact::NodeKey,
+    fsl_replay::SeparatingWitnessRecord,
+    serde_json::Value,
+);
+
+/// The settled native assessment, and its raw prefixes unless preparation refused.
+type SettledAndPrefixes = (
+    Arc<RecordingAssessment>,
+    Option<Vec<Arc<RecordingAssessment>>>,
+);
+
+/// An assessment with the admitted recording and checked protocol it was read with.
+type RetainedAssessment<'a> = (
+    RecordingAssessment,
+    lifecycle::AdmittedRecording,
+    CheckedProtocol<'a>,
+);
 
 const FORMAT: &str = fsl_foundation::wire_format::WireFormat::ProtocolRecording.as_str();
 
@@ -1201,12 +1227,14 @@ pub fn assess_recording_incrementally(
             &source,
             None,
             prefix.to_string().as_bytes(),
-            None,
-            &[],
+            RecordingSelection {
+                population: None,
+                capacities: &[],
+                compensation_limits: &compensation_limits,
+                execution_instance: selected_execution_instance,
+                workflow_bindings: selected_workflow_bindings,
+            },
             tables.as_ref(),
-            &compensation_limits,
-            selected_execution_instance,
-            selected_workflow_bindings,
             Some((original_indices, original_count)),
         )
     })
@@ -1219,11 +1247,7 @@ pub(super) fn assess_selected_prefixes(
     input: &CheckedPackage<'_, '_>,
     selected_protocol: &str,
     bytes: &[u8],
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    selection: RecordingSelection<'_>,
 ) -> Result<Vec<RecordingAssessment>, PrefixRefusal> {
     let tables = join_tables_of(input, Some(selected_protocol), bytes)?;
     assess_prefixes(bytes, |prefix, original_indices, original_count| {
@@ -1233,7 +1257,7 @@ pub(super) fn assess_selected_prefixes(
             .flatten()
             .filter_map(|observation| WorkflowInstanceKey::read(&observation["instance"]).ok())
             .collect();
-        let population = population.map(|groups| {
+        let population = selection.population.map(|groups| {
             groups
                 .iter()
                 .filter(|group| population_instance(group).is_none_or(|key| begun.contains(&key)))
@@ -1244,12 +1268,11 @@ pub(super) fn assess_selected_prefixes(
             input,
             Some(selected_protocol),
             prefix.to_string().as_bytes(),
-            population.as_deref(),
-            capacities,
+            RecordingSelection {
+                population: population.as_deref(),
+                ..selection
+            },
             tables.as_ref(),
-            compensation_limits,
-            selected_execution_instance,
-            selected_workflow_bindings,
             Some((original_indices, original_count)),
         )
     })
@@ -1537,12 +1560,14 @@ pub fn assess_recording_with_population(
         &CheckedPackage::Source(package),
         None,
         bytes,
-        population,
-        &[],
+        RecordingSelection {
+            population,
+            capacities: &[],
+            compensation_limits: &compensation_limits,
+            execution_instance: selected_execution_instance,
+            workflow_bindings: selected_workflow_bindings,
+        },
         None,
-        &compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
         None,
     )
 }
@@ -1552,24 +1577,9 @@ pub(super) fn assess_selected_recording(
     input: &CheckedPackage<'_, '_>,
     selected_protocol: &str,
     bytes: &[u8],
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    selection: RecordingSelection<'_>,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
-    assess_with_input(
-        input,
-        Some(selected_protocol),
-        bytes,
-        population,
-        capacities,
-        None,
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
-        None,
-    )
+    assess_with_input(input, Some(selected_protocol), bytes, selection, None, None)
 }
 
 /// Prepare the closed-scope candidate for native on-each qualification. The
@@ -1630,16 +1640,9 @@ pub(super) fn assess_selected_recording_native<
     input: &CheckedPackage<'a, '_>,
     selected_protocol: &str,
     bytes: &[u8],
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    selection: RecordingSelection<'_>,
     original_indices: Option<(&[usize], usize)>,
-    system: &fsl_eval::simulation::protocol::ProtocolSystem<'a, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    locus: filament_contract_model::NativeJoinLocus,
+    native: NativeSubject<'_, 'a, M>,
     before_prefix: impl FnOnce(
         &RecordingAssessment,
         &AdmittedRecording,
@@ -1649,6 +1652,12 @@ pub(super) fn assess_selected_recording_native<
         RecordingRefusal,
     >,
 ) -> Result<Arc<RecordingAssessment>, RecordingRefusal> {
+    let NativeSubject {
+        system,
+        original,
+        cancel,
+        locus,
+    } = native;
     // The added borrowed RawValue selection scans only these original tokens;
     // admit that work before the raw owner captures any evidence ranges.
     fsl_replay::protocol_analysis::admit_native_protocol_charge(
@@ -1664,17 +1673,10 @@ pub(super) fn assess_selected_recording_native<
         input,
         selected_protocol,
         bytes,
-        population,
-        capacities,
+        selection,
         None,
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
         original_indices,
-        system,
-        original,
-        cancel,
-        locus,
+        native,
     )?;
     prepare_native_on_each_candidate(&mut assessment, &protocol, system, original, cancel, locus)?;
     let retained_indices = if let Some((indices, count)) = original_indices {
@@ -1695,17 +1697,12 @@ pub(super) fn assess_selected_recording_native<
         None
     };
     let mut owner = lifecycle::retain_native(
-        input,
-        &protocol,
+        (input, &protocol),
         assessment,
         document,
         retained_indices,
-        selected_execution_instance,
-        selected_workflow_bindings,
-        system,
-        original,
-        cancel,
-        locus,
+        selection,
+        native,
         before_prefix,
     )?;
     lifecycle::qualify_native(
@@ -1731,15 +1728,8 @@ pub(super) fn assess_selected_recording_native_prefixes<
     input: &CheckedPackage<'a, '_>,
     selected_protocol: &str,
     bytes: &[u8],
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
-    system: &fsl_eval::simulation::protocol::ProtocolSystem<'a, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    locus: filament_contract_model::NativeJoinLocus,
+    selection: RecordingSelection<'_>,
+    native: NativeSubject<'_, 'a, M>,
     mut before_prefix: impl FnMut(
         &RecordingAssessment,
         &AdmittedRecording,
@@ -1748,13 +1738,13 @@ pub(super) fn assess_selected_recording_native_prefixes<
         Arc<fsl_replay::outcome::ProtocolConformanceOutput>,
         RecordingRefusal,
     >,
-) -> Result<
-    (
-        Arc<RecordingAssessment>,
-        Option<Vec<Arc<RecordingAssessment>>>,
-    ),
-    RecordingRefusal,
-> {
+) -> Result<SettledAndPrefixes, RecordingRefusal> {
+    let NativeSubject {
+        system,
+        original,
+        cancel,
+        locus,
+    } = native;
     fsl_replay::protocol_analysis::admit_native_protocol_charge(
         system,
         original,
@@ -1768,32 +1758,20 @@ pub(super) fn assess_selected_recording_native_prefixes<
         input,
         selected_protocol,
         bytes,
-        population,
-        capacities,
+        selection,
         None,
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
         None,
-        system,
-        original,
-        cancel,
-        locus,
+        native,
     )?;
     prepare_native_on_each_candidate(&mut assessment, &protocol, system, original, cancel, locus)?;
     let count = document.observations.len();
     let mut settled = lifecycle::retain_native(
-        input,
-        &protocol,
+        (input, &protocol),
         assessment,
         document,
         None,
-        selected_execution_instance,
-        selected_workflow_bindings,
-        system,
-        original,
-        cancel,
-        locus,
+        selection,
+        native,
         &mut before_prefix,
     )?;
     if settled
@@ -1848,7 +1826,13 @@ pub(super) fn assess_selected_recording_native_prefixes<
                 kept.insert(at, index);
             }
             let filtered = prefix_population_funded(
-                population, admitted, &kept, system, original, cancel, locus,
+                selection.population,
+                admitted,
+                &kept,
+                system,
+                original,
+                cancel,
+                locus,
             )?;
             let prefix_bytes = recording_prefix_bytes_funded(
                 &settled, admitted, &kept, system, original, cancel, locus,
@@ -1857,17 +1841,13 @@ pub(super) fn assess_selected_recording_native_prefixes<
                 input,
                 selected_protocol,
                 &prefix_bytes,
-                filtered.as_deref(),
-                capacities,
+                RecordingSelection {
+                    population: filtered.as_deref(),
+                    ..selection
+                },
                 Some(tables),
-                compensation_limits,
-                selected_execution_instance,
-                selected_workflow_bindings,
                 Some((&kept, count)),
-                system,
-                original,
-                cancel,
-                locus,
+                native,
             )?;
             prepare_native_on_each_candidate(
                 &mut raw,
@@ -1878,17 +1858,12 @@ pub(super) fn assess_selected_recording_native_prefixes<
                 locus,
             )?;
             let mut partial = lifecycle::retain_native(
-                input,
-                &partial_protocol,
+                (input, &partial_protocol),
                 raw,
                 document,
                 Some((kept, count)),
-                selected_execution_instance,
-                selected_workflow_bindings,
-                system,
-                original,
-                cancel,
-                locus,
+                selection,
+                native,
                 &mut before_prefix,
             )?;
             if let Some(error) = lifecycle::take_owner_refusal(&mut partial)? {
@@ -2083,24 +2058,16 @@ fn assess_with_input(
     package: &CheckedPackage<'_, '_>,
     selected_protocol: Option<&str>,
     bytes: &[u8],
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    selection: RecordingSelection<'_>,
     join_tables: Option<&JoinTables>,
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     original_indices: Option<(&[usize], usize)>,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
     assess_with_input_retained(
         package,
         selected_protocol,
         bytes,
-        population,
-        capacities,
+        selection,
         join_tables,
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
         original_indices,
     )
     .map(|(assessment, _, _)| assessment)
@@ -2111,21 +2078,10 @@ fn assess_with_input_retained<'a>(
     package: &CheckedPackage<'a, '_>,
     selected_protocol: Option<&str>,
     bytes: &[u8],
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    selection: RecordingSelection<'_>,
     join_tables: Option<&JoinTables>,
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     original_indices: Option<(&[usize], usize)>,
-) -> Result<
-    (
-        RecordingAssessment,
-        lifecycle::AdmittedRecording,
-        CheckedProtocol<'a>,
-    ),
-    RecordingRefusal,
-> {
+) -> Result<RetainedAssessment<'a>, RecordingRefusal> {
     // The general package-only raw API historically has no cancellation token.
     // Keep that explicit legacy policy while spending its actual original
     // allowance for new clock arithmetic, as its metadata owner already does.
@@ -2165,12 +2121,8 @@ fn assess_with_input_retained<'a>(
         package,
         selected_protocol,
         bytes,
-        population,
-        capacities,
+        selection,
         join_tables,
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
         original_indices,
         clock,
     )
@@ -2181,12 +2133,8 @@ fn assess_with_input_retained_clock<'a>(
     package: &CheckedPackage<'a, '_>,
     selected_protocol: Option<&str>,
     bytes: &[u8],
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    selection: RecordingSelection<'_>,
     join_tables: Option<&JoinTables>,
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     original_indices: Option<(&[usize], usize)>,
     clock_charge: Option<
         &mut dyn FnMut(
@@ -2194,35 +2142,26 @@ fn assess_with_input_retained_clock<'a>(
             u128,
         ) -> Result<(), RecordingRefusal>,
     >,
-) -> Result<
-    (
-        RecordingAssessment,
-        lifecycle::AdmittedRecording,
-        CheckedProtocol<'a>,
-    ),
-    RecordingRefusal,
-> {
+) -> Result<RetainedAssessment<'a>, RecordingRefusal> {
     assess_with_input_retained_by(
         package,
         selected_protocol,
         bytes,
-        population,
-        capacities,
+        selection,
         join_tables,
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
         original_indices,
-        &mut |_, _| Ok(()),
-        &mut |raw| {
-            let text = lifecycle::original_definition_text(raw, bytes)?;
-            fsl_foundation::node_wire::node_key_from_text(text).map_err(|error| {
-                RecordingRefusal::native_prefix_failure(
-                    fsl_replay::NativeProtocolPrefixRefusal::NodeWire(error),
-                )
-            })
+        RecordingCharges {
+            charge: &mut |_, _| Ok(()),
+            definition: &mut |raw| {
+                let text = lifecycle::original_definition_text(raw, bytes)?;
+                fsl_foundation::node_wire::node_key_from_text(text).map_err(|error| {
+                    RecordingRefusal::native_prefix_failure(
+                        fsl_replay::NativeProtocolPrefixRefusal::NodeWire(error),
+                    )
+                })
+            },
+            clock_charge,
         },
-        clock_charge,
     )
 }
 
@@ -2231,25 +2170,17 @@ fn assess_with_native_definitions<'a, M: fsl_eval::simulation::protocol::MemoryM
     package: &CheckedPackage<'a, '_>,
     selected_protocol: &str,
     bytes: &[u8],
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    selection: RecordingSelection<'_>,
     join_tables: Option<&JoinTables>,
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     original_indices: Option<(&[usize], usize)>,
-    system: &fsl_eval::simulation::protocol::ProtocolSystem<'a, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    locus: filament_contract_model::NativeJoinLocus,
-) -> Result<
-    (
-        RecordingAssessment,
-        lifecycle::AdmittedRecording,
-        CheckedProtocol<'a>,
-    ),
-    RecordingRefusal,
-> {
+    native: NativeSubject<'_, 'a, M>,
+) -> Result<RetainedAssessment<'a>, RecordingRefusal> {
+    let NativeSubject {
+        system,
+        original,
+        cancel,
+        locus,
+    } = native;
     if !lifecycle::same_original_scope(package, selected_protocol, system) {
         return Err(RecordingRefusal::fault(
             "recording-original-native-scope",
@@ -2260,34 +2191,32 @@ fn assess_with_native_definitions<'a, M: fsl_eval::simulation::protocol::MemoryM
         package,
         Some(selected_protocol),
         bytes,
-        population,
-        capacities,
+        selection,
         join_tables,
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
         original_indices,
-        &mut |kind, amount| {
-            fsl_replay::protocol_analysis::admit_native_protocol_charge(
-                system, original, cancel, kind, amount, locus,
-            )
-            .map_err(RecordingRefusal::native_prefix_failure)
-        },
-        &mut |raw| {
-            fsl_replay::protocol_analysis::admit_native_protocol_charge(
-                system,
-                original,
-                cancel,
-                filament_contract_model::NativeJoinChargeKind::Work,
-                raw.source.len() as u128,
-                locus,
-            )
-            .map_err(RecordingRefusal::native_prefix_failure)?;
-            let text = lifecycle::original_definition_text(raw, bytes)?;
-            fsl_replay::read_native_protocol_node_key(system, original, cancel, text, locus)
+        RecordingCharges {
+            charge: &mut |kind, amount| {
+                fsl_replay::protocol_analysis::admit_native_protocol_charge(
+                    system, original, cancel, kind, amount, locus,
+                )
                 .map_err(RecordingRefusal::native_prefix_failure)
+            },
+            definition: &mut |raw| {
+                fsl_replay::protocol_analysis::admit_native_protocol_charge(
+                    system,
+                    original,
+                    cancel,
+                    filament_contract_model::NativeJoinChargeKind::Work,
+                    raw.source.len() as u128,
+                    locus,
+                )
+                .map_err(RecordingRefusal::native_prefix_failure)?;
+                let text = lifecycle::original_definition_text(raw, bytes)?;
+                fsl_replay::read_native_protocol_node_key(system, original, cancel, text, locus)
+                    .map_err(RecordingRefusal::native_prefix_failure)
+            },
+            clock_charge: None,
         },
-        None,
     )
 }
 
@@ -2297,34 +2226,11 @@ fn assess_with_input_retained_by<'a>(
     package: &CheckedPackage<'a, '_>,
     selected_protocol: Option<&str>,
     bytes: &[u8],
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    selection: RecordingSelection<'_>,
     join_tables: Option<&JoinTables>,
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     original_indices: Option<(&[usize], usize)>,
-    charge: &mut dyn FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
-    definition: &mut dyn FnMut(
-        &ObservationEvidence,
-    ) -> Result<filament_exact::NodeKey, RecordingRefusal>,
-    clock_charge: Option<
-        &mut dyn FnMut(
-            filament_contract_model::NativeJoinChargeKind,
-            u128,
-        ) -> Result<(), RecordingRefusal>,
-    >,
-) -> Result<
-    (
-        RecordingAssessment,
-        lifecycle::AdmittedRecording,
-        CheckedProtocol<'a>,
-    ),
-    RecordingRefusal,
-> {
+    charges: RecordingCharges<'_, '_>,
+) -> Result<RetainedAssessment<'a>, RecordingRefusal> {
     // Keep canonical duplicate admission ahead of Value-backed evidence fields.
     // This is the supplied byte extent, not a new native authority allowance.
     let extent = u64::try_from(bytes.len()).map_err(|_| {
@@ -2367,23 +2273,18 @@ fn assess_with_input_retained_by<'a>(
     admit_workflow_identity(
         &protocol,
         &mut document,
-        selected_execution_instance,
-        selected_workflow_bindings,
+        selection.execution_instance,
+        selection.workflow_bindings,
         original_indices,
     )?;
     assess_admitted_input(
-        package,
-        &protocol,
+        (package, &protocol),
         document,
-        population,
-        capacities,
+        selection,
         join_tables,
-        compensation_limits,
         bytes.len(),
         original_indices.map(|(indices, _)| indices),
-        charge,
-        definition,
-        clock_charge,
+        charges,
     )
     .map(|(assessment, admitted)| (assessment, admitted, protocol))
     .map_err(|mut refusal| {
@@ -2398,29 +2299,24 @@ fn assess_with_input_retained_by<'a>(
 #[implements("FR-991-AC-4")]
 #[implements("FR-895-AC-52")]
 fn assess_admitted_input<'tables>(
-    package: &CheckedPackage<'_, '_>,
-    protocol: &CheckedProtocol<'_>,
+    (package, protocol): (&CheckedPackage<'_, '_>, &CheckedProtocol<'_>),
     mut document: RecordingDocument<'tables>,
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    selection: RecordingSelection<'_>,
     join_tables: Option<&'tables JoinTables>,
-    compensation_limits: &RecordingCompensationLimits,
     input_bytes: usize,
     original_indices: Option<&[usize]>,
-    charge: &mut dyn FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
-    definition: &mut dyn FnMut(
-        &ObservationEvidence,
-    ) -> Result<filament_exact::NodeKey, RecordingRefusal>,
-    clock_charge: Option<
-        &mut dyn FnMut(
-            filament_contract_model::NativeJoinChargeKind,
-            u128,
-        ) -> Result<(), RecordingRefusal>,
-    >,
+    RecordingCharges {
+        charge,
+        definition,
+        clock_charge,
+    }: RecordingCharges<'_, '_>,
 ) -> Result<(RecordingAssessment, lifecycle::AdmittedRecording), RecordingRefusal> {
+    let RecordingSelection {
+        population,
+        capacities,
+        compensation_limits,
+        ..
+    } = selection;
     document.join_tables = match join_tables {
         Some(tables) => Cow::Borrowed(tables),
         None => Cow::Owned(predicate_join_tables(package, protocol)?),
@@ -5063,15 +4959,14 @@ fn requirement_obligations(
                 retained_positions: fsl_monitor::monitor::DEFAULT_RETAINED_POSITIONS,
                 retained_identities: fsl_monitor::monitor::DEFAULT_RETAINED_IDENTITIES,
             };
-            let outcome =
-                fsl_monitor::monitor::monitor(
-                    package,
-                    &request,
-                    &limits,
-                    &filament_exact::Cancel::new(),
-                )
-                    .ok()?
-                    .into_value();
+            let outcome = fsl_monitor::monitor::monitor(
+                package,
+                &request,
+                &limits,
+                &filament_exact::Cancel::new(),
+            )
+            .ok()?
+            .into_value();
             outcome.records.first().map(|record| record.verdict)
         });
         let (verdict, cause) = match result {
@@ -6453,16 +6348,20 @@ pub fn recording_assessment_native<'a, M: fsl_eval::simulation::protocol::Memory
         &input,
         system.protocol_name(),
         bytes,
+        RecordingSelection {
+            population: None,
+            capacities: &[],
+            compensation_limits,
+            execution_instance: selected_execution_instance,
+            workflow_bindings: selected_workflow_bindings,
+        },
         None,
-        &[],
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
-        None,
-        system,
-        original,
-        cancel,
-        locus,
+        NativeSubject {
+            system,
+            original,
+            cancel,
+            locus,
+        },
         |assessment, _admitted, _deciding_key| {
             super::conformance::recording_output_funded(
                 assessment,
@@ -6522,15 +6421,19 @@ pub fn recording_assessment_native_prefixes<
         &input,
         system.protocol_name(),
         bytes,
-        None,
-        &[],
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
-        system,
-        original,
-        cancel,
-        locus,
+        RecordingSelection {
+            population: None,
+            capacities: &[],
+            compensation_limits,
+            execution_instance: selected_execution_instance,
+            workflow_bindings: selected_workflow_bindings,
+        },
+        NativeSubject {
+            system,
+            original,
+            cancel,
+            locus,
+        },
         |assessment, _admitted, _deciding_key| {
             super::conformance::recording_output_funded(
                 assessment,
@@ -6566,11 +6469,13 @@ pub fn recording_assessment_package(
         &CheckedPackage::Package(Box::new(input.clone())),
         selected_protocol,
         bytes,
-        None,
-        &[],
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
+        RecordingSelection {
+            population: None,
+            capacities: &[],
+            compensation_limits,
+            execution_instance: selected_execution_instance,
+            workflow_bindings: selected_workflow_bindings,
+        },
     )
 }
 
@@ -9280,11 +9185,7 @@ pub(super) fn assess_selected_recording_against_decision(
     original: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     selected_protocol: &str,
     bytes: &[u8],
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    selection: RecordingSelection<'_>,
     expected: &filament_exact::NodeKey,
     cancel: &filament_exact::Cancel,
 ) -> Result<(RecordingAssessment, bool), RecordingRefusal> {
@@ -9325,12 +9226,8 @@ pub(super) fn assess_selected_recording_against_decision(
         &input,
         Some(selected_protocol),
         bytes,
-        population,
-        capacities,
+        selection,
         None,
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
         None,
         clock,
     )?;
@@ -9386,11 +9283,13 @@ pub fn recording_assessment_decision(
         original,
         selected_protocol,
         bytes,
-        population,
-        capacities,
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
+        RecordingSelection {
+            population,
+            capacities,
+            compensation_limits,
+            execution_instance: selected_execution_instance,
+            workflow_bindings: selected_workflow_bindings,
+        },
         expected,
         cancel,
     )?;

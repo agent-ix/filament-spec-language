@@ -599,8 +599,7 @@ mod eligible_map_tests {
         .unwrap();
         let keys = key::NativeKeys::new(
             &timed,
-            &grid.caps,
-            grid.scale,
+            (&grid.caps, grid.scale),
             Some(&reference),
             None,
             IdentityLimits::default(),

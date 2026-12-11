@@ -412,8 +412,7 @@ mod retention_tests {
         let activation = waiting.then_some(&reference);
         let keys = key::NativeKeys::new(
             &timed,
-            &grid.caps,
-            grid.scale,
+            (&grid.caps, grid.scale),
             Some(&reference),
             activation,
             IdentityLimits::default(),

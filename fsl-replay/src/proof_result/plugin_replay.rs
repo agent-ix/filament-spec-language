@@ -86,6 +86,31 @@ pub struct PluginReplayContext {
     observation: ObservationIdentity,
 }
 
+/// The selected invocation and its pre-snapshot source documents for replay.
+pub struct PluginReplayInvocation {
+    source_invocation: crate::InvocationDocumentRef,
+    invocation: crate::InvocationDocumentRef,
+    observation: ObservationIdentity,
+    source_documents: Vec<Vec<u8>>,
+}
+
+impl PluginReplayInvocation {
+    /// Build the invocation context selected by the source and replay product.
+    pub fn new(
+        source_invocation: crate::InvocationDocumentRef,
+        invocation: crate::InvocationDocumentRef,
+        observation: ObservationIdentity,
+        source_documents: Vec<Vec<u8>>,
+    ) -> Self {
+        Self {
+            source_invocation,
+            invocation,
+            observation,
+            source_documents,
+        }
+    }
+}
+
 /// The reference a replay request names `source` by: its two FR-001 labels
 /// and the SHA-256 of its bytes.
 fn source_reference(source: &Source) -> DefinitionSourceRef {
@@ -109,11 +134,14 @@ impl PluginReplayContext {
         emitted: &EmittedUnit,
         models: &AdmittedModels,
         limits: CallerLimits,
-        source_invocation: crate::InvocationDocumentRef,
-        invocation: crate::InvocationDocumentRef,
-        observation: ObservationIdentity,
-        source_documents: Vec<Vec<u8>>,
+        invocation: PluginReplayInvocation,
     ) -> Self {
+        let PluginReplayInvocation {
+            source_invocation,
+            invocation,
+            observation,
+            source_documents,
+        } = invocation;
         let graph = checked.package().checker_record();
         let functions = (0..)
             .map_while(|index| graph.checked().functions().function_state(index))

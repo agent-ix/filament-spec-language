@@ -396,8 +396,7 @@ where
                 });
             }
             if let Some(original) = law_cell::strict(
-                &ready_geometry,
-                fire_geometry,
+                (&ready_geometry, fire_geometry),
                 windows.iter().map(|window| &window.schedule),
                 &proposals,
                 given,
@@ -711,8 +710,7 @@ mod work_tests {
         .unwrap();
         let keys = key::NativeKeys::new(
             &timed,
-            &grid.caps,
-            grid.scale,
+            (&grid.caps, grid.scale),
             Some(&reference),
             None,
             IdentityLimits::default(),

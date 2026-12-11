@@ -2,6 +2,7 @@
 //! Original Each history, active envelopes and proper root-specific conditioning.
 
 use super::*;
+use crate::exact_probabilistic::SolveControl;
 
 #[path = "conditional/ratio.rs"]
 mod ratio;
@@ -155,6 +156,9 @@ fn state(product: &ProbProduct, index: usize) -> Result<ProbStateId, Probability
         .ok_or(ProbabilityDocumentError::Malformed)
 }
 
+/// A retained subgraph, its original state indices and the index mapping back.
+type Projection = (ProbProduct, Vec<usize>, Vec<Option<usize>>);
+
 /// A value-free native graph view. Complete source keys and actions retain
 /// their original history; only state indices change for the numerical owner.
 #[implements("FR-196-AC-15", "FR-204-AC-46", "FSpec-FR-725-AC-15")]
@@ -162,7 +166,7 @@ fn project(
     source: &ProbProduct,
     retained: &[bool],
     candidate: &mut CandidateBudget<'_>,
-) -> Result<(ProbProduct, Vec<usize>, Vec<Option<usize>>), ProbabilityDocumentError> {
+) -> Result<Projection, ProbabilityDocumentError> {
     candidate.reserve(
         source
             .states
@@ -239,15 +243,13 @@ fn reset(
     system: &ModelSystem<'_>,
     part: &ConditionalPart,
     root: ProbStateId,
-    ordinal: u32,
-    root_count: usize,
-    can_activate: &[bool],
-    resettable: &[bool],
+    (ordinal, root_count): (u32, usize),
     candidate: &mut CandidateBudget<'_>,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
+    control: SolveControl<'_>,
     output: &mut GeneralLongRunDocument,
 ) -> Result<Rational, Failure> {
+    let SolveControl { limits, cancel } = control;
+    let (can_activate, resettable) = (&part.can_activate, &part.resettable);
     let product = &part.source.product;
     let post = part
         .solution
@@ -444,16 +446,15 @@ fn reset(
 )]
 #[implements("FSpec-FR-421-AC-19")]
 fn prepare(
-    system: &ModelSystem<'_>,
-    timed: &TimedSystem<'_, '_>,
+    (system, timed): (&ModelSystem<'_>, &TimedSystem<'_, '_>),
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
-    limits: &ExactProbLimits,
+    control: SolveControl<'_>,
     document_limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
     candidate: &mut CandidateBudget<'_>,
     accounting: &mut accounting::Capture,
 ) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
+    let SolveControl { limits, cancel } = control;
     let Some(value_type) = claim.activation().value_type() else {
         return Err(Failure::Unavailable);
     };
@@ -903,13 +904,9 @@ fn prepare(
                     system,
                     data,
                     root,
-                    ordinal,
-                    root_count,
-                    &data.can_activate,
-                    &data.resettable,
+                    (ordinal, root_count),
                     candidate,
-                    limits,
-                    cancel,
+                    control,
                     &mut reset_document,
                 )?
             };
@@ -1018,13 +1015,14 @@ pub(super) fn run_in_scope(
         Err(error) => return reset_long_run::build_error(error, subject),
     };
     let prepared = prepare(
-        &system,
-        &timed,
+        (&system, &timed),
         claim,
         &grid,
-        &request.limits,
+        SolveControl {
+            limits: &request.limits,
+            cancel,
+        },
         document_limits,
-        cancel,
         &mut candidate,
         accounting,
     );

@@ -165,13 +165,7 @@ pub(crate) fn read_original_entry(
     assessment: &RecordingAssessment,
     publication: &SharedRecordingOutput,
     native_prefixes: Option<&[std::sync::Arc<RecordingAssessment>]>,
-    counterexample_owner: Option<&(
-        Vec<usize>,
-        Option<usize>,
-        filament_exact::NodeKey,
-        fsl_replay::SeparatingWitnessRecord,
-        Value,
-    )>,
+    counterexample_owner: Option<&super::RecordingCounterexampleOwner>,
     value: &Value,
 ) -> Result<(), OutcomeReadError> {
     fsl_replay::read_recording_result_entry(value)?;

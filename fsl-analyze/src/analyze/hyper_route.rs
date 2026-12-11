@@ -148,8 +148,7 @@ pub(super) fn hyper_item<'a>(
                         }
                         return single(
                             package,
-                            clause,
-                            evaluator_clause,
+                            (clause, evaluator_clause),
                             alone,
                             system,
                             &letters,
@@ -324,8 +323,10 @@ struct SingleControl<'a, 'capture> {
 #[implements("FR-621-AC-37")]
 fn single(
     package: &fsl_package::CheckedPackage,
-    clause: &filament_checked::model::hyper::CheckedHyperClause,
-    evaluator_clause: &filament_checked::model::hyper::CheckedHyperClause,
+    (clause, evaluator_clause): (
+        &filament_checked::model::hyper::CheckedHyperClause,
+        &filament_checked::model::hyper::CheckedHyperClause,
+    ),
     simulation: ModelSimulationRequest<'_>,
     system: &ModelSystem<'_>,
     letters: &CheckedHyperLetters<'_, '_>,
@@ -645,8 +646,10 @@ pub(super) fn relation_item<'a>(
                     limits,
                     &relation,
                     &form,
-                    cancel,
-                    output_admission,
+                    super::ItemControl {
+                        cancel,
+                        output_owner: output_admission,
+                    },
                 )
             },
         )
@@ -663,9 +666,12 @@ fn run_relation(
     limits: AnalyzeLimits,
     relation: &fsl_eval::simulation::model::ModelRelationDescriptor,
     form: &TemporalItem,
-    cancel: &Cancel,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    control: super::ItemControl<'_>,
 ) -> Result<EngineReport, super::AnalyzeRefusal> {
+    let super::ItemControl {
+        cancel,
+        output_owner: output_admission,
+    } = control;
     let simulation = ModelSimulationRequest {
         input: input.clone(),
         packages: binding.packages,
@@ -947,8 +953,10 @@ impl<'a> PackageRelationSubject<'a> {
                     self.limits,
                     &self.relation,
                     &self.form,
-                    cancel,
-                    output_admission,
+                    super::ItemControl {
+                        cancel,
+                        output_owner: output_admission,
+                    },
                 )
             },
         )

@@ -49,6 +49,7 @@ use fsl_replay::{
     settle_state_graph, AppliedReduction, GraphReplayResult, GraphUndefined, IncompleteCause,
     ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, OpenCause, Proviso, ReachedLimit, RunEnd,
     StateGraphInstanceOutcome, StateGraphMethod, StateGraphOutcome, StateGraphRecord,
+    StateGraphSettlementContext,
     DEFAULT_WITNESS_SEED,
 };
 use fsl_route::reductions::Reductions;
@@ -825,8 +826,7 @@ fn check_state_graph_with_accounting(
                 request.deadlock_freedom,
                 halt,
                 seed,
-                false,
-                None,
+                (false, None),
                 output_owner,
             );
         }
@@ -868,8 +868,7 @@ fn check_state_graph_with_accounting(
             request.deadlock_freedom,
             halt,
             seed,
-            phase_zero_started,
-            Some(&sampled),
+            (phase_zero_started, Some(&sampled)),
             output_owner,
         );
     }
@@ -1219,10 +1218,12 @@ fn check_and_settle_state_graph_until(
             let mut replay_admission = None;
             let record = settle_state_graph(
                 instance,
-                &method,
-                &subject,
-                claim,
-                &temporal_clock_selections,
+                StateGraphSettlementContext::new(
+                    &method,
+                    &subject,
+                    claim,
+                    &temporal_clock_selections,
+                ),
                 output_owner,
                 cancel,
                 |instance, loan| {
@@ -1373,8 +1374,7 @@ fn stopped_before_exploring(
     deadlock_freedom: bool,
     halt: Halt,
     seed: u64,
-    phase_zero_started: bool,
-    sampled: Option<&sample::Sampled>,
+    (phase_zero_started, sampled): (bool, Option<&sample::Sampled>),
     output_owner: &mut OutputAdmission,
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
     let end = halt.into_end(output_owner)?;

@@ -779,8 +779,10 @@ impl Execution<'_> {
                 binding,
                 bound,
                 limits,
-                cancel,
-                output_owner,
+                crate::analyze::ItemControl {
+                    cancel,
+                    output_owner,
+                },
             );
         }
         let unsettled = |status, code, cause, member| PlanDisposition {
@@ -1064,9 +1066,12 @@ fn simulate(
     binding: &SubjectBinding<'_>,
     bound: Option<u64>,
     limits: &AnalyzeLimits,
-    cancel: &Cancel,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    control: crate::analyze::ItemControl<'_>,
 ) -> Result<PlanDisposition, StageFailure<PlanRefusal>> {
+    let crate::analyze::ItemControl {
+        cancel,
+        output_owner,
+    } = control;
     let item = crate::analyze::SimulationItem {
         index: RequestIndex::new(index),
         subject: None,
