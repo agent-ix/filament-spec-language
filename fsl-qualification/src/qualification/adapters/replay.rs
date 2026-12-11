@@ -7,6 +7,7 @@ use std::path::{Component, Path};
 
 use fsl_foundation::unique_json::{self, Deep};
 use fsl_foundation::{SettingLimits, SettingName};
+use fsl_replay::settle::replay_result_function_json;
 use fsl_replay::{OutcomeDiagnostic, OutcomeLocus, ReplayRefusal};
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -98,7 +99,7 @@ pub(super) fn execute(
     let mut outcome_document = None;
     let actual = match &result {
         Ok(result) => {
-            let row = match result.to_function_json(Some(&mut output_owner)) {
+            let row = match replay_result_function_json(result, Some(&mut output_owner)) {
                 Ok(row) => row,
                 Err(error) => {
                     return from_document(
@@ -113,7 +114,7 @@ pub(super) fn execute(
                 result,
                 row.into_inner(),
             ));
-            let row = match result.to_function_json(Some(&mut output_owner)) {
+            let row = match replay_result_function_json(result, Some(&mut output_owner)) {
                 Ok(row) => row,
                 Err(error) => {
                     return from_document(

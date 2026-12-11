@@ -4,6 +4,7 @@
 use ix_trace_rs::implements;
 
 pub use crate::proof_result::plugin::plugin_counterexample_record;
+pub use crate::result::wire::replay::replay_result_function_json;
 
 mod contract_check;
 pub(crate) mod exact_probabilistic;

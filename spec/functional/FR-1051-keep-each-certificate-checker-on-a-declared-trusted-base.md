@@ -82,7 +82,7 @@ relative to `fsl-replay/src` unless they name a crate.
 
 | Class | Members |
 | --- | --- |
-| Checker code | `probability_certificate.rs`, `probability_certificate/**`, `probability_certificate_wire.rs`; `certificate.rs`, `certificate/**`; `smt/independent_query/**`; `hybrid_replay.rs`, `hybrid_replay/**`; `model_check/replay.rs`, `model_check/replay/**`, `model_check/race_replay.rs`, `timed/explore.rs`; `model_check/graph_replay.rs`, `model_check/graph_evidence_read.rs`, `model_check/graph_hyper.rs`; `model_check/hyper_replay.rs`, `model_check/hyper_replay/**`, `model_check/finite_hyper_replay.rs`, `model_check/finite_hyper_replay/**`; `refinement.rs`, `refinement/**`, `model_check/refinement_replay.rs`; `contract_check.rs`, `contract_check/**`; the method `RefinementQueryRequest::check_smt_proof` in `refinement_query.rs`; the method `HybridPlanAnswer::check_exact_certificate` and functions `check_exact_hybrid_plan_certificate`, `exact_hybrid_plan_initial_state`, `certificate_refusal`, `point`, `mode_at_boundary`, `contains_unsupported_boundary_logic` and `comparison_at_boundary` in `hybrid/provider.rs`; the functions `clock_constraints`, `clock_constraints_with_budget`, `follow_carries`, `follow_carries_with_budget` and `model_constants` in `timed.rs`; the method `ProtocolWitnessWire::recording_funded` in `result/wire.rs`; the crate `tools/fsl-probability-check` |
+| Checker code | `probability_certificate.rs`, `probability_certificate/**`, `probability_certificate_wire.rs`; `certificate.rs`, `certificate/**`; `smt/independent_query/**`; `hybrid_replay.rs`, `hybrid_replay/**`; `model_check/replay.rs`, `model_check/replay/**`, `model_check/race_replay.rs`, `timed/explore.rs`; `model_check/graph_replay.rs`, `model_check/graph_evidence_read.rs`, `model_check/graph_hyper.rs`; `model_check/hyper_replay.rs`, `model_check/hyper_replay/**`, `model_check/finite_hyper_replay.rs`, `model_check/finite_hyper_replay/**`; `refinement.rs`, `refinement/**`, `model_check/refinement_replay.rs`; `contract_check.rs`, `contract_check/**`; the method `RefinementQueryRequest::check_smt_proof` in `refinement_query.rs`; the method `HybridPlanAnswer::check_exact_certificate` and functions `check_exact_hybrid_plan_certificate`, `exact_hybrid_plan_initial_state`, `certificate_refusal`, `point`, `mode_at_boundary`, `contains_unsupported_boundary_logic` and `comparison_at_boundary` in `hybrid/provider.rs`; the functions `clock_constraints`, `clock_constraints_with_budget`, `follow_carries`, `follow_carries_with_budget` and `model_constants` in `timed.rs`; the crate `tools/fsl-probability-check` |
 | Settling code | `settle.rs`, `settle/**`; `outcome/engine.rs`, `outcome/engine/**`; `model_check/settle.rs`, `model_check/graph_settle.rs`, `model_check/hyper_settle.rs`, `model_check/existential_settle.rs`, `model_check/refinement_settle.rs`, `model_check/step_settle.rs`, `model_check/step_safety.rs`, `hybrid.rs`, `proof_result.rs`, `proof_result/**` |
 | Trusted-base crates | the workspace crates `fsl-foundation`, `fsl-cst`, `fsl-source`, `fsl-forms`, `fsl-semantics`, `fsl-semantics-value`, `fsl-semantics-model`, `fsl-semantics-library`, `fsl-semantics-check`, `fsl-package-base`, `fsl-package`, `fsl-package-write`, `fsl-route` and `fsl-eval` (what checker code may name of `fsl-eval` is set by the Trusted base table) |
 | Out of scope | `statistical/**`, `protocol_analysis/**`, `plan_certificate_transport.rs` |
@@ -118,12 +118,10 @@ Classes are by file, except the items of checker code listed under Checker code 
   from a caller who asks for certified results; this requirement adds no
   checker for them.
 
-`result/wire.rs` otherwise remains Producer code. Its one Checker-code item,
-`ProtocolWitnessWire::recording_funded`, is called only from
-`model_check/replay/native_wire.rs`. It projects and validates the checker's
-own typed protocol witness under the original native scope; it neither returns a
-verdict nor serves producer calls. Classifying this exact method as checker code
-keeps the checker-owned witness validation out of the shared-codec exception.
+`result/wire.rs` is Producer code and names no Checker-code item. The checker's
+own typed protocol witness projection and validation, `recording_wire_funded`,
+is written in `model_check/replay/native_wire.rs`, which is Checker code by its
+path; it neither returns a verdict nor serves producer calls.
 
 ### Names and detection
 

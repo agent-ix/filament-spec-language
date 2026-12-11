@@ -13,7 +13,7 @@
 # planner (6), above the outcome document crate (5, ADR-039). The engine calls the checker (CE-7: the producer hands its run
 # to the checker; CF-3/CF-6), so the checker sits below it. Behaviour
 # submodules of the result types (`proof_result::plugin*`, `witness::derivation`,
-# `result::wire`) are owned by settle, except the plugin
+# `result::wire::replay`) are owned by settle, except the plugin
 # member reader `proof_result::plugin_read`, which the hybrid provider calls and
 # the certificate checker owns; the hybrid counterexample modules
 # `hybrid_replay::{counterexample, locus, poly, real, trace}`, which result and
@@ -236,7 +236,7 @@ paths = [
     "model_check::step_safety", "model_check::step_settle",
     "proof_result::cross_check", "proof_result::plugin",
     "proof_result::plugin_replay", "proof_result::settlement", "call_replay_context",
-    "outcome::recording_accounting", "result::wire", "settle", "settle::contract_check",
+    "outcome::recording_accounting", "result::wire::replay", "settle", "settle::contract_check",
     "settle::value_check",
 ]
 
