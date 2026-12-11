@@ -48,6 +48,7 @@ pub(crate) struct PackageSimulationInput<'r, 'p> {
 }
 
 impl<'r, 'p> PackageSimulationInput<'r, 'p> {
+    #[implements("FR-940-AC-54")]
     pub(crate) fn data(&self) -> ContractSimulationData<'_> {
         ContractSimulationData {
             refinement: &self.refinement,

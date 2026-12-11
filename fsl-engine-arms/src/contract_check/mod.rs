@@ -350,7 +350,6 @@ pub fn read_received(
 type Systems<'a> = (ModelSystem<'a>, Option<ModelSystem<'a>>);
 
 struct SourceSimulationInput<'a> {
-    package: &'a CheckedPackage,
     world: &'a CheckedPackage,
     refinement: fsl_replay::SourceRefinement<'a>,
     operations: Vec<Option<fsl_replay::contract_check::ContractOperationIdentity>>,
@@ -358,6 +357,7 @@ struct SourceSimulationInput<'a> {
 }
 
 impl SourceSimulationInput<'_> {
+    #[implements("FR-940-AC-54")]
     fn data(&self) -> ContractSimulationData<'_> {
         ContractSimulationData {
             refinement: &self.refinement,
@@ -404,7 +404,6 @@ fn source_simulation<'a>(
         })
         .collect();
     Some(SourceSimulationInput {
-        package,
         world: abstract_subject.package,
         refinement,
         operations,

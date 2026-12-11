@@ -65,6 +65,7 @@ struct Simulation<'a> {
 }
 
 impl Simulation<'_> {
+    #[implements("FR-940-AC-54")]
     fn data(&self) -> ContractSimulationData<'_> {
         ContractSimulationData {
             refinement: self.refinement,
