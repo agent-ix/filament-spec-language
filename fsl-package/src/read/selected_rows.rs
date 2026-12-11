@@ -8,7 +8,7 @@ use filament_contract_model::{
 use crate::native_row as charge;
 use crate::NativeRowError;
 
-use fsl_package_base::{Emission, SelectedSourceCollectionRow};
+use fsl_package_base::Emission;
 
 pub(crate) fn selected_source_enum_rows(
     emission: &Emission,
@@ -176,37 +176,4 @@ pub(crate) fn selected_ir_model_enum_shape_rows(
         });
     }
     Ok(rows)
-}
-
-pub(crate) fn selected_source_collection_row_to_ir(
-    row: &SelectedSourceCollectionRow,
-    budget: &mut NativeJoinBudget,
-    locus: NativeJoinLocus,
-) -> Result<filament_contract_model::SelectedSourceCollectionRow, NativeRowError> {
-    // Convert this already-selected collection row to IR's native row type.
-    // Other retained collections in the emission are neither inspected nor
-    // materialized. A map retains its original key before its value node.
-    // `locus` identifies this row in the caller's retained selection.
-    //
-    // # Errors
-    //
-    // A compact [`NativeRowError`] on an unpaid charge.
-    charge::start(budget, locus.form)?;
-    charge::work(budget, locus, 1)?;
-    let (structural_node, base_node, key_node, element_node, value_type) =
-        fsl_package_base::internal::source_collection_fields(row);
-    charge::node(budget, locus, structural_node)?;
-    charge::node(budget, locus, base_node)?;
-    if let Some(key) = key_node {
-        charge::node(budget, locus, key)?;
-    }
-    charge::node(budget, locus, element_node)?;
-    charge::value_type(budget, locus, value_type)?;
-    Ok(filament_contract_model::SelectedSourceCollectionRow {
-        structural_node: structural_node.clone(),
-        base_node: base_node.clone(),
-        key_node: key_node.cloned(),
-        element_node: element_node.clone(),
-        value_type: value_type.clone(),
-    })
 }
