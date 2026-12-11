@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-286 (ADR-029 CB-4): the one `filament-outcome/1` JSON outcome document
-//! every FSL lifecycle operation's outcome serializes to, and its one
-//! serializer.
+//! FR-286 (ADR-029 CB-4): the typed outcome data for every FSL lifecycle
+//! operation. The command edge owns its `filament-outcome/1` encoding.
 //!
 //! A driver writes a document with a constructor over the operation's own
 //! outcome ([`OutcomeDocument::from_parse`], [`OutcomeDocument::from_format`],
@@ -9,14 +8,11 @@
 //! [`OutcomeDocument::from_package`],
 //! [`OutcomeDocument::from_replay`]), or, for the operations whose outcome
 //! types live above this crate (`prove`, `analyze`, `monitor`), with
-//! [`OutcomeDocument::settled`] over their items; [`OutcomeDocument::to_bytes`]
-//! writes it. The CLI in machine mode writes exactly these bytes, so the
-//! library and the CLI give one document for one request (FSpec
-//! FR-300-AC-3).
+//! [`OutcomeDocument::settled`] over their items. The command edge writes the
+//! same document bytes for one request (FSpec FR-300-AC-3).
 //!
-//! The serializer is pure: it runs no stage and reads no clock. The document
-//! is a typed value, so its members are the types below, not keys inserted by
-//! hand, and the same value serializes to the same bytes every time. Every
+//! The document is a typed value, so its members are the types below, not keys
+//! inserted by hand. Every
 //! cause spelling is its typed cause's own. A proof item's label type has no
 //! `undefined` member, so an undefined claim evaluation can only be written as
 //! a `refuted` item with the `undefined-evaluation` cause and category
@@ -5310,7 +5306,6 @@ pub struct OutcomeDocument {
     native_fences: Option<crate::spine::NativeFenceReport>,
     #[cfg(feature = "filament-extraction")]
     filament_fences: Option<crate::spine::FenceReport>,
-    format: &'static str,
     operation: Operation,
     last_stage: Option<OutcomeStage>,
     category: Category,
@@ -6003,15 +5998,8 @@ struct RequirementItems {
     registry: serde_json::Value,
 }
 
+#[cfg(feature = "test-support")]
 impl Serialize for OutcomeDocument {
-    #[implements("FR-286-AC-44")]
-    #[implements(
-        "FR-355-AC-1",
-        "FR-355-AC-2",
-        "FR-355-AC-3",
-        "FR-355-AC-4",
-        "FR-355-AC-5"
-    )]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let fields = if self.generate.is_some() || self.empty_lifecycle_members {
             10
@@ -6021,7 +6009,7 @@ impl Serialize for OutcomeDocument {
             8
         };
         let mut document = serializer.serialize_struct("OutcomeDocument", fields)?;
-        document.serialize_field("format", &self.format)?;
+        document.serialize_field("format", OUTCOME_FORMAT)?;
         document.serialize_field("operation", &self.operation)?;
         document.serialize_field("last_stage", &self.last_stage)?;
         document.serialize_field("category", self.category.as_str())?;
@@ -6060,16 +6048,13 @@ impl Serialize for OutcomeDocument {
     }
 }
 
-/// Why a document could not be written.
+/// Why the test-only document writer could not encode the data.
+#[cfg(feature = "test-support")]
 #[derive(Debug, thiserror::Error)]
 #[error("the outcome document could not be encoded: {0}")]
 pub struct OutcomeWriteError(#[from] fsl_foundation::canonical_json::CanonicalJsonError);
 
 impl OutcomeDocument {
-    /// The original published format identifier.
-    pub fn format(&self) -> &str {
-        self.format
-    }
     /// The operation that produced this document.
     pub fn operation(&self) -> Operation {
         self.operation
@@ -6096,6 +6081,10 @@ impl OutcomeDocument {
     pub fn has_result(&self) -> bool {
         self.result.is_some()
     }
+    /// The document result's serializable data, when present.
+    pub fn result_data(&self) -> Option<&impl Serialize> {
+        self.result.as_ref()
+    }
     /// The original requirement entries and registry, without formatting them.
     pub fn requirement_items(&self) -> Option<(&[serde_json::Value], &serde_json::Value)> {
         self.requirements
@@ -6106,6 +6095,20 @@ impl OutcomeDocument {
     pub fn has_generate_items(&self) -> bool {
         self.generate.is_some()
     }
+    /// The generated outcome's serializable item data, when present.
+    pub fn generate_items_data(&self) -> Option<&impl Serialize> {
+        self.generate.as_ref().map(|generated| &generated.items)
+    }
+    /// The generated outcome's registry entries, when present.
+    pub fn generate_registry_data(&self) -> Option<&[serde_json::Value]> {
+        self.generate
+            .as_ref()
+            .map(|generated| generated.registry.as_slice())
+    }
+    /// The generated outcome's serializable aggregate data, when present.
+    pub fn generate_aggregate_data(&self) -> Option<&impl Serialize> {
+        self.generate.as_ref().map(|generated| &generated.aggregate)
+    }
     /// Whether the original document writes the empty lifecycle members.
     pub fn empty_lifecycle_members(&self) -> bool {
         self.empty_lifecycle_members
@@ -6114,6 +6117,16 @@ impl OutcomeDocument {
     #[cfg(feature = "filament-extraction")]
     pub fn filament_fences(&self) -> Option<&crate::spine::FenceReport> {
         self.filament_fences.as_ref()
+    }
+    /// The serializable Filament fence items, when this is a fence document.
+    #[cfg(feature = "filament-extraction")]
+    pub fn filament_fence_items_data(&self) -> Option<&impl Serialize> {
+        self.filament_fences.as_ref().map(|report| &report.fences)
+    }
+    /// The serializable native fence items, when this is a native fence document.
+    #[cfg(feature = "filament-extraction")]
+    pub fn native_fence_items_data(&self) -> Option<&impl Serialize> {
+        self.native_fences.as_ref().map(|report| &report.fences)
     }
     /// This document with `last_stage` (FR-286): the greatest stage it entered.
     #[must_use]
@@ -6268,7 +6281,6 @@ impl OutcomeDocument {
             native_fences: None,
             #[cfg(feature = "filament-extraction")]
             filament_fences: None,
-            format: OUTCOME_FORMAT,
             operation,
             last_stage,
             category,
@@ -7114,7 +7126,8 @@ impl OutcomeDocument {
         }
     }
 
-    /// The document's bytes: the same document gives the same bytes.
+    /// Test-only writer retained for replay's unit and integration assertions.
+    #[cfg(feature = "test-support")]
     pub fn to_bytes(&self) -> Result<Vec<u8>, OutcomeWriteError> {
         Ok(fsl_foundation::canonical_json::encode(self)?)
     }

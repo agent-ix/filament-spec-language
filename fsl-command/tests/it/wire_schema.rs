@@ -2,6 +2,7 @@
 //! FR-286/FR-644 published schema and golden wire checks.
 
 use filament_semantic_value::catalog::Category;
+use fsl_command::outcome_format::outcome_document_bytes;
 use fsl_replay::{Operation, OutcomeDocument};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -21,7 +22,7 @@ fn schema(text: &str) -> jsonschema::JSONSchema {
 fn outcome_golden_validates_and_rejects_mutations() {
     let validate = schema(fsl_replay::outcome::OUTCOME_SCHEMA_1);
     let success = OutcomeDocument::new(Operation::Check, None, Category::Success);
-    let bytes = success.to_bytes().expect("canonical outcome bytes");
+    let bytes = outcome_document_bytes(&success).expect("canonical outcome bytes");
     assert_eq!(
         bytes,
         include_bytes!("../fixtures/outcome-golden/FR-286-AC-1.json")
@@ -45,7 +46,7 @@ fn outcome_golden_validates_and_rejects_mutations() {
                 "bad value",
             ),
         ]);
-    let refused_bytes = refused.to_bytes().expect("canonical refusal bytes");
+    let refused_bytes = outcome_document_bytes(&refused).expect("canonical refusal bytes");
     assert_eq!(
         refused_bytes,
         include_bytes!("../fixtures/outcome-golden/FR-286-AC-2.json")
@@ -70,9 +71,7 @@ fn outcome_golden_validates_and_rejects_mutations() {
             "bad handoff input",
         )]);
     let input_value: Value = serde_json::from_slice(
-        &input_document
-            .to_bytes()
-            .expect("input-locus outcome serializes"),
+        &outcome_document_bytes(&input_document).expect("input-locus outcome serializes"),
     )
     .expect("input-locus outcome JSON");
     assert!(validate.is_valid(&input_value));

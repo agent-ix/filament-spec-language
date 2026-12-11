@@ -7001,9 +7001,7 @@ fn write_run(
             .collect(),
     );
     let mut category = base.category();
-    let mut document = serde_json::to_value(&base).map_err(|_| AnalyzeDocumentError::Fault)?;
-    document["operation"] =
-        serde_json::to_value(operation).map_err(|_| AnalyzeDocumentError::Fault)?;
+    let mut document = outcome_document_data_value(&base, operation)?;
     let written: Vec<Value> = document["items"].as_array().cloned().unwrap_or_default();
     let mut items = Vec::with_capacity(records.len());
     let mut unavailable = BTreeSet::new();
@@ -7184,9 +7182,7 @@ fn write_run(
         )
         .map_err(outcome_item_document_error)?;
         category = base.category();
-        document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
-        document["operation"] =
-            serde_json::to_value(operation).map_err(|_| AnalyzeDocumentError::Fault)?;
+        document = outcome_document_data_value(&base, operation)?;
         if document["category"] != "internal-failure" {
             document["last_stage"] =
                 serde_json::to_value(entered_stage).map_err(|_| AnalyzeDocumentError::Fault)?;
@@ -7337,9 +7333,14 @@ fn unavailable_graph_item(
         output_owner,
     )
     .map_err(outcome_item_document_error)?;
-    let document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
+    let written = serde_json::to_value(base.items())
+        .map_err(|_| AnalyzeDocumentError::Fault)?
+        .as_array()
+        .and_then(|items| items.first())
+        .cloned()
+        .ok_or(AnalyzeDocumentError::Fault)?;
     item_document(
-        document["items"][0].clone(),
+        written,
         ItemMembers {
             recording_payload: None,
             accounting: fsl_replay::outcome::accounting::ItemAccounting::from_terminal_using(
@@ -7360,6 +7361,32 @@ fn unavailable_graph_item(
         },
         None,
     )
+}
+
+fn outcome_document_data_value(
+    document: &fsl_replay::OutcomeDocument,
+    operation: fsl_replay::Operation,
+) -> Result<Value, AnalyzeDocumentError> {
+    let items = serde_json::to_value(document.items()).map_err(|_| AnalyzeDocumentError::Fault)?;
+    let diagnostics =
+        serde_json::to_value(document.diagnostics()).map_err(|_| AnalyzeDocumentError::Fault)?;
+    let result =
+        serde_json::to_value(document.result_data()).map_err(|_| AnalyzeDocumentError::Fault)?;
+    let mut value = json!({
+        "format": fsl_replay::OUTCOME_FORMAT,
+        "operation": operation,
+        "last_stage": document.last_stage(),
+        "category": document.category().as_str(),
+        "items": items,
+        "diagnostics": diagnostics,
+        "artifacts": [],
+        "result": result,
+    });
+    if document.empty_lifecycle_members() {
+        value["registry"] = json!([]);
+        value["aggregate"] = json!({"status": "incomplete", "gaps": []});
+    }
+    Ok(value)
 }
 
 /// Whether an item of `kind` has an activation scope, so it carries

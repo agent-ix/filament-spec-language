@@ -673,9 +673,11 @@ pub use outcome::{
     ConformanceRecoveryOutcome, ConformanceReplayOutput, CounterexampleWireError, ExecuteResult,
     ItemCause, ModelCounterexampleWire, OmittedWitness, OutcomeDiagnosticRead, OutcomeDocument,
     OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeReadError, OutcomeStage,
-    OutcomeWriteError, ParityReason, ProbabilisticValueSchema, RecordingResultCause,
+    ParityReason, ProbabilisticValueSchema, RecordingResultCause,
     TemporalCounterexampleReadRefusal, TraceAlphabet, UnspelledMember, WitnessDeclarations,
 };
+#[cfg(feature = "test-support")]
+pub use outcome::OutcomeWriteError;
 pub use planner::{
     read_premise_item, read_result_entry, read_settlement_request, Budget, PlannerDeclaration,
     PlannerResult, PremiseItem, PremiseResult, ResultEntry, SettlementRequest,

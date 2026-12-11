@@ -130,7 +130,20 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
     let mut owner = output_owner();
     match (left.report(), right.report()) {
         (Report::Document(left), Report::Document(right)) => {
-            assert_text(left.format(), right.format(), &mut owner, label);
+            let left_bytes = fsl_command::outcome_format::outcome_document_bytes(left)
+                .expect("left outcome serializes");
+            let right_bytes = fsl_command::outcome_format::outcome_document_bytes(right)
+                .expect("right outcome serializes");
+            let left_json: serde_json::Value =
+                serde_json::from_slice(&left_bytes).expect("left outcome JSON");
+            let right_json: serde_json::Value =
+                serde_json::from_slice(&right_bytes).expect("right outcome JSON");
+            assert_text(
+                left_json["format"].as_str().expect("format is text"),
+                right_json["format"].as_str().expect("format is text"),
+                &mut owner,
+                label,
+            );
             assert_eq!(left.operation(), right.operation(), "{label}");
             assert_eq!(left.last_stage(), right.last_stage(), "{label}");
             assert_eq!(left.category(), right.category(), "{label}");
