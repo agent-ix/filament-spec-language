@@ -389,24 +389,3 @@ pub enum StateRecordRefusal {
     /// A link end is no object of the state.
     LinkEnd,
 }
-
-/// A violation the native replay reproduced: the only evidence of a
-/// `refuted` arm outcome.
-#[derive(Clone, Debug)]
-pub struct ReproducedContractViolation {
-    pub(super) counterexample: ContractCounterexample,
-}
-
-/// What reading a received `contract-counterexample` document gave (FSpec
-/// FR-485 "Replay").
-#[derive(Clone, Debug)]
-pub enum ReadDocument {
-    /// The replay reproduced it.
-    Reproduced(Box<ReproducedContractViolation>),
-    /// The replay did not reproduce it; the strict reader's refusal of one of
-    /// its state records, when it gave one.
-    NotReproduced(Option<StateRecordRefusal>),
-    /// It is bound and this reader holds no implementation engine:
-    /// `inconclusive` `replay-refused`, never `refuted`.
-    ReplayRefused,
-}

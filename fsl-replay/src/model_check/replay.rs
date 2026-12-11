@@ -116,7 +116,8 @@ use crate::witness::{FamilyPayload, WitnessEnvelope};
 
 mod vocabulary;
 pub use vocabulary::{
-    HandoffSupply, ModelTraceReplayResult, ProtocolTraceEnd, ProtocolTraceRun, ModelTraceSettlement, ModelTraceValue, ProtocolTraceSubject,
+    HandoffSupply, ModelTraceReplayResult, ModelTraceSettlement, ModelTraceValue, ProtocolTraceEnd,
+    ProtocolTraceRun, ProtocolTraceSubject,
 };
 
 /// What forbids a delay in a timed counterexample (FR-231 "Delay").

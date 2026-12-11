@@ -112,8 +112,7 @@ use crate::certificate::protocol_fairness::{ClauseConstraints, FairnessInputs};
 use crate::certificate::recording::Recording;
 use crate::certificate::scc::{check_partition, Component, ComponentCertificate};
 use crate::certificate::subject::{
-    own_item, own_item_clause, protocol_subject, OwnClause,
-    SubjectPackage,
+    own_item, own_item_clause, protocol_subject, OwnClause, SubjectPackage,
 };
 use crate::certificate::{CertificateLocus, CertificateMember, CertificateRule};
 use crate::model_check::identity::ClauseRootRefusal;
@@ -133,7 +132,6 @@ pub(crate) mod vocabulary;
 pub use vocabulary::{
     CertificateRejection, CertificateRequest, ProtocolCertificateRequest, TemporalCertificateCheck,
 };
-
 
 /// Why [`check_closure`] checked nothing: the request, not the certificate,
 /// is at fault.

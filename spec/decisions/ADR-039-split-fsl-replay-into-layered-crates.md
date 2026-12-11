@@ -424,13 +424,13 @@ does the reader `DigitalProductKeyInput::read`, now the extension trait
 
 **Replay requests and refusals below the engines (QSL-4419).** The handoff
 supply, the protocol trace run and end, the closure and protocol certificate
-requests, the state-record refusal and the read-document and reproduced
-contract violation results are base data. `HandoffSupply::admit_package` and
-`ReproducedContractViolation::counterexample` stay above as separate `impl`
-blocks and become free functions at extraction. The new files stay under their
-parents' FR-1051 classes: `certificate/closure/vocabulary.rs` and
-`contract_check/vocabulary.rs` are checker code, `model_check/replay/vocabulary.rs`
-settles.
+requests and the state-record refusal are base data. `ReadDocument` and
+`ReproducedContractViolation` stay above, as stated for the operation-contract
+data. `HandoffSupply::admit_package` stays above as a separate `impl` block
+and becomes a free function at extraction. The new files stay under their
+parents' FR-1051 classes: `certificate/closure/vocabulary.rs`,
+`contract_check/vocabulary.rs` and `model_check/replay/vocabulary.rs` are
+checker code (`certificate/**`, `contract_check/**`, `model_check/replay/**`).
 
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at
