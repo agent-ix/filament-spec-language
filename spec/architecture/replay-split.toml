@@ -15,7 +15,9 @@
 # submodules of the result types (`proof_result::plugin*`, `witness::derivation`,
 # `result::wire`, `outcome::accounting`) are owned by settle, except the plugin
 # member reader `proof_result::plugin_read`, which the hybrid provider calls and
-# the certificate checker owns; `request` by the
+# the certificate checker owns; the hybrid counterexample modules
+# `hybrid_replay::{counterexample, locus, poly, real, trace}`, which result and
+# witness types hold, are owned by the envelopes; `request` by the
 # spine; the spine protocol modules by the engine. The result-side module
 # `refinement_query`, which only lib.rs re-exports, is owned by the engine.
 
@@ -27,10 +29,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 19
+upward = 16
 sideways = 0
 scc_modules = 30
-items_upward = 135
+items_upward = 133
 items_sideways = 0
 
 [[crates]]
@@ -69,6 +71,10 @@ paths = [
     "outcome::ConformanceInstanceRecoveryOutput", "outcome::ConformanceObligationOutput",
     "outcome::ConformanceRecordingIdentity", "outcome::ConformanceRecoveryOutcome",
     "outcome::OutcomeReadError", "outcome::RecordingResultCause",
+    # The hybrid counterexample vocabulary, its codec and the exact real
+    # numbers it holds. The rest of `hybrid_replay` is the certificate rank.
+    "hybrid_replay::counterexample", "hybrid_replay::locus", "hybrid_replay::poly",
+    "hybrid_replay::real", "hybrid_replay::trace",
 ]
 
 [[crates]]

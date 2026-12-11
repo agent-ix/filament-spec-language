@@ -545,7 +545,7 @@ impl Joint {
 mod tests {
     use filament_exact::Rational;
 
-    use super::super::super::expand::TermLocus;
+    use super::super::super::counterexample::TermLocus;
     use super::*;
 
     fn n(value: i64) -> Rational {
@@ -686,7 +686,7 @@ mod tests {
 
 #[cfg(test)]
 mod nonlinear_tests {
-    use super::super::super::expand::TermLocus;
+    use super::super::super::counterexample::TermLocus;
     use super::*;
     use fsl_semantics::check::LogicOp;
 

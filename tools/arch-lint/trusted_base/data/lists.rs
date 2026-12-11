@@ -657,7 +657,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::outcome::counterexample::write_temporal", "C-1"),
     ("fsl_replay::outcome::counterexample::write_protocol_temporal", "C-1"),
     ("fsl_replay::outcome::counterexample::binding_wire", "C-1"),
-    ("fsl_replay::hybrid_replay::HybridCounterexample::from_wire", "C-1"),
+    ("fsl_replay::hybrid_replay::counterexample::HybridCounterexample::from_wire", "C-1"),
     ("fsl_replay::shared_wire::transition::protocol_transition_wire", "C-1"),
     ("fsl_replay::shared_wire::transition::protocol_send_record_wire", "C-1"),
     (
