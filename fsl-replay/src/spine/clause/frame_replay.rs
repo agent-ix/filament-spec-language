@@ -12,7 +12,7 @@
 //! over the invocation, admitted by FR-106 from the byte provision, and
 //! settles an FR-072 result on the envelope's arm.
 
-use super::FrameIdentityMismatch;
+use crate::execute::FrameIdentityMismatch;
 use filament_checked::model::operation::CheckedOperationFrame;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
@@ -23,11 +23,11 @@ use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentRef, FrameWitness, Provisions};
 use ix_trace_rs::implements;
 
-use super::{
+use crate::bounds::ReplayLimits;
+use crate::execute::{
     charges, check_envelope_target, recompile, wrong_target, MalformedOperationReason,
     ReplayRefusal,
 };
-use crate::bounds::ReplayLimits;
 use crate::identity::DefinitionSourceRef;
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::result::{
@@ -160,7 +160,7 @@ pub fn replay_frame(
     };
     check_envelope_target(&request, envelope.replay_target())?;
     check_envelope(envelope).map_err(ReplayRefusal::FrameIdentity)?;
-    let limits = super::request_limits(
+    let limits = crate::execute::request_limits(
         request.stage_limits(),
         request.accounting_limits(),
         replay_limits,
