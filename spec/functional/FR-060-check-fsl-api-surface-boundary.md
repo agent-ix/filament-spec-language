@@ -123,8 +123,7 @@ stay in `check`. Its entries are `package_clause`, `package_run_clause`,
 `package_model_time_clause`, `package_hyper_clause`,
 `package_probabilistic_model`, `package_state_graph_claim`,
 `model_time_binding`, `hyper_clause_metadata`, `PackageStateGraphForm`,
-`PackageProbabilistic`, `ClauseCheck`, `HyperClauseFacts`,
-`ProbabilisticModelFacts`, `PackageClauseRefusal`,
+`PackageProbabilistic`, `ClauseCheck`, `PackageClauseRefusal`,
 `PackageProbabilisticRefusal` and `AssemblyRefusal`. Each entry records the
 item, the class, the owner QSL-4417 and the expiry 2027-03-31, and holds as
 [FR-400](FR-400-separate-checked-terms-from-the-checker.md) states for an

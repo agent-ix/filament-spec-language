@@ -1091,13 +1091,19 @@ fn a_universal_package_hyper_form_rebuilds_equal_from_emitted_facts() {
         // supplied domain packages, as the analysis entry reads them.
         let selections = crate::AnalysisView::model_selections(&bare);
         let packages = packages_of(&built.documents);
-        let model = fsl_semantics::model::state::StateModel::new(
-            fsl_semantics::model::observation::ModelSelections::new(&selections, &[]),
-            &built.types,
+        let inputs = fsl_semantics::model::observation::ModelSelections::new(&selections, &[]);
+        let owners = fsl_semantics::model::state::StateModel::prepare_normalized_models(
+            inputs,
             &packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
         )
         .expect("the selected packages re-admit");
+        let model = fsl_package_read::bare::state_model_with_population_domains(
+            inputs,
+            &built.types,
+            &owners,
+        )
+        .expect("the selected packages build a model");
         form.bind_populations(&model);
         assert_eq!(form.name, "Equal");
         assert_eq!(
@@ -1147,6 +1153,13 @@ fn a_universal_package_hyper_form_rebuilds_equal_from_emitted_facts() {
         };
         assert_eq!(aliases_of(&rebuilt), aliases_of(source));
         assert_eq!(rebuilt.parameters(), source.parameters());
+        for index in 0..source.parameters().len() {
+            assert!(!source_facts.parameter_populations(index).is_empty());
+            assert_eq!(
+                rebuilt_facts.parameter_populations(index),
+                source_facts.parameter_populations(index)
+            );
+        }
         assert_eq!(rebuilt.quantifiers(), source.quantifiers());
         assert_eq!(rebuilt.formula().nodes(), source.formula().nodes());
         assert_eq!(rebuilt_facts.operators(), source_facts.operators());

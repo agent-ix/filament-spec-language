@@ -92,7 +92,7 @@ fn bounded_monitor_keys_are_rederived_on_source_and_package_routes() {
         routes.push(route.to_owned());
         let claim = claims
             .iter()
-            .zip(facts.claims())
+            .zip(facts)
             .find(|(claim, _)| claim.name() == "Bounded")
             .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
             .expect("both routes carry the bounded claim");
@@ -138,7 +138,7 @@ fn bounded_population_predicate_reads_the_admitted_catalog_on_both_routes() {
         routes.push(route.to_owned());
         let claim = claims
             .iter()
-            .zip(facts.claims())
+            .zip(facts)
             .find(|(claim, _)| claim.name() == "Present")
             .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
             .expect("both routes project the population predicate");
@@ -174,7 +174,7 @@ fn bounded_undefined_observation_replays_on_source_and_package_routes() {
         routes.push(route.to_owned());
         let claim = claims
             .iter()
-            .zip(facts.claims())
+            .zip(facts)
             .find(|(claim, _)| claim.name() == "Undefined")
             .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
             .expect("the package projection retains the bounded G claim");
