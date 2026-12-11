@@ -66,6 +66,9 @@ paths = [
     # Plain subject records shared with engines; checker builders remain at
     # certificate rank.
     "certificate::subject::vocabulary",
+    # Plan certificate request/result/failure records shared with the plan
+    # engine; independent checking behavior remains at certificate rank.
+    "certificate::plan::checker::vocabulary",
     # The `outcome` re-exports of those modules: a `Type::member` path written
     # through the re-export is matched by name.
     "outcome::CounterexampleWireError", "outcome::ItemLabel", "outcome::OutcomeDiagnostic",
