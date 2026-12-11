@@ -16,7 +16,7 @@ use fsl_package::{
     AnalysisView, BareClauseFormRefusal, BarePackage, CompositionMemberValue,
     CompositionModelContextRefusal, CompositionView, CompositionViewRefusal, OwnedNodeRef,
 };
-use fsl_package::wire_id::{
+use fsl_package_base::wire_id::{
     StructuralKeyMaterializationError, StructuralKeys, WireIdError,
 };
 use fsl_semantics::check::{CompositionGraphRefusal, CompositionRule, PackageClauseForm, PackagePropertyRefusal};

@@ -22,7 +22,7 @@ fn fixture(test: impl FnOnce(&fsl_package::CheckedPackage, &fsl_package::BareWor
     .expect("the actual source checks");
     let emission = fsl_package::emit(
         &compiled.package,
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(16_777_216))
+        &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::new(16_777_216))
             .through_original_operation(),
     )
     .unwrap();

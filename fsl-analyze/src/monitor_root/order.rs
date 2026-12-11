@@ -8,7 +8,7 @@ use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_exact::{NodeKey, Rational};
-use fsl_package::wire_id::structural_id;
+use fsl_package_base::wire_id::structural_id;
 use fsl_semantics::check::{ModelTimeSource};
 
 use super::PlanRoot;

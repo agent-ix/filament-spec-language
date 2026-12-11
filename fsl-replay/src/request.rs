@@ -30,7 +30,7 @@ use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::BackendId;
 use fsl_foundation::Code;
 use fsl_foundation::{AccountingSetting, Setting, SettingName};
-use fsl_package::ObligationIdentity;
+use fsl_package_base::ObligationIdentity;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
@@ -1234,7 +1234,7 @@ impl ReplayRequest {
         package_route: bool,
     ) -> Result<Self, ReplayRequestRefusal> {
         let expected_model =
-            fsl_package::ModelIdentity::new(target.model_root().package().to_owned());
+            fsl_package_base::obligation_identity::ModelIdentity::new(target.model_root().package().to_owned());
         if wire.obligation_identity.node() != target.model_root()
             || wire.obligation_identity.model() != Some(&expected_model)
             || wire.obligation_identity.ordinal() != 0
@@ -2824,7 +2824,7 @@ mod tests {
             .expect("generated model root occurrence selects a model subject");
         let identity = ObligationIdentity::new(
             root.clone(),
-            Some(fsl_package::ModelIdentity::new("test/counter")),
+            Some(fsl_package_base::obligation_identity::ModelIdentity::new("test/counter")),
             0,
         );
         let mut request_wire = wire(1);

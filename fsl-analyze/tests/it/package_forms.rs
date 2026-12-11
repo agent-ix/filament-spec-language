@@ -1421,7 +1421,9 @@ fn package_state_clauses_equal_their_source_forms() {
         .expect("the handoff's supply joins the package");
     let source = handoff.compiled.checked();
     let counter_a = || SelectedObject {
-        population: "ix://test/counter/counters".to_owned(),
+        population: fsl_semantics::model::key::PopulationKey::decode(
+            "ix://test/counter/counters".to_owned(),
+        ),
         key: "a".to_owned(),
     };
     let mut snapshots = BTreeMap::new();

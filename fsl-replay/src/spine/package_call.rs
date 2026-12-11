@@ -552,7 +552,7 @@ mod tests {
         let evidence = fsl_package::checked_package_evidence(&models, &BTreeMap::new())
             .expect("the seed model is admissible evidence");
         let read_limits =
-            fsl_package::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
+            fsl_package_base::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
         let mut budget = read_limits.native_join_budget();
         let admitted = fsl_package::admit_checked_package_with_catalog(
             bytes,

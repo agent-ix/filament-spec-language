@@ -43,7 +43,7 @@ use fsl_replay::{
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
 use fsl_route::StateGraphFormKind;
-use fsl_semantics::check::{PredicateRole};
+use fsl_semantics::check::PredicateRole;
 use ix_trace_rs::implements;
 
 use super::instance_records::{decisive, undecided};
@@ -186,12 +186,10 @@ impl<'a> Run<'_, 'a> {
     /// graph keeps: the package route rebuilds the claim without its facts.
     fn claim_span(&self) -> Option<fsl_foundation::Span> {
         match &self.source {
-            Source::Checked { package, .. } => {
-                package
-                    .graph()
-                    .state_graph_claim_facts_of(self.claim)
-                    .map(|facts| facts.span())
-            }
+            Source::Checked { package, .. } => package
+                .graph()
+                .state_graph_claim_facts_of(self.claim)
+                .map(|facts| facts.span()),
             Source::Bytes { .. } => None,
         }
     }
@@ -294,7 +292,10 @@ fn run_with_accounting(
     ) {
         Ok(settled) => settled,
         Err(StateGraphPipelineRefusal::Engine(
-            crate::model_check::refusal::ModelCheckRefusal::GraphStopRetention { original, failure },
+            crate::model_check::refusal::ModelCheckRefusal::GraphStopRetention {
+                original,
+                failure,
+            },
         )) => {
             return Err(super::AnalyzeRefusal::GraphStopRetention { original, failure });
         }
@@ -463,10 +464,7 @@ fn run_digital(
     }
     // FR-243: `always possible` and `unique path` quantify over timed states
     // the integer-clock reading does not visit.
-    match digitisation_decline(DigitalItem::StateGraph(
-        read.claim,
-        read.claim_span(),
-    )) {
+    match digitisation_decline(DigitalItem::StateGraph(read.claim, read.claim_span())) {
         Ok(None) => {}
         Ok(Some(declined)) => {
             return EngineReport::Refused(super::digital_item::not_digitisable(declined));
@@ -603,7 +601,10 @@ fn run_digital(
         let held = matches!(decision, DigitalDecision::Holds(_));
         let evidence = match decision {
             DigitalDecision::Holds(witnesses)
-                if matches!(read.claim.form().view(), StateGraphFormView::Possible { .. }) =>
+                if matches!(
+                    read.claim.form().view(),
+                    StateGraphFormView::Possible { .. }
+                ) =>
             {
                 let paths = witnesses
                     .into_iter()
@@ -1967,7 +1968,7 @@ fn resolved_constraint(
 ) -> Option<fsl_package::CheckedNodeId> {
     let name = read.form.reductions.constraint.as_deref()?;
     let key = system.constraint_node(name)?;
-    Some(fsl_package::wire_id::structural_id(&key))
+    Some(fsl_package_base::wire_id::structural_id(&key))
 }
 
 /// The FSpec FR-393 document of `evidence`: the one writer both the record and

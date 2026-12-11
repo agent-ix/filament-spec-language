@@ -2831,7 +2831,7 @@ impl Disposition {
                 match refusal.as_ref() {
                     super::RunRefusal::SourceEnum(error) => {
                         let fields: BTreeMap<&'static str, String> = match error.as_ref() {
-                            fsl_package::SourceEnumCatalogError::Native(error) => {
+                            fsl_package_base::SourceEnumCatalogError::Native(error) => {
                                 let mut fields = BTreeMap::new();
                                 if let Some(denied) = error.denied() {
                                     fields.insert("kind", format!("{:?}", denied.kind));
@@ -2845,7 +2845,7 @@ impl Disposition {
                                 }
                                 fields
                             }
-                            fsl_package::SourceEnumCatalogError::UnsupportedSourceScope(scope) => {
+                            fsl_package_base::SourceEnumCatalogError::UnsupportedSourceScope(scope) => {
                                 BTreeMap::from([
                                     (
                                         "declaration",
@@ -2860,13 +2860,13 @@ impl Disposition {
                                     ),
                                 ])
                             }
-                            fsl_package::SourceEnumCatalogError::Allocation
-                            | fsl_package::SourceEnumCatalogError::InvalidJoinedInvariant {
+                            fsl_package_base::SourceEnumCatalogError::Allocation
+                            | fsl_package_base::SourceEnumCatalogError::InvalidJoinedInvariant {
                                 ..
                             }
-                            | fsl_package::SourceEnumCatalogError::ConflictingMember { .. }
-                            | fsl_package::SourceEnumCatalogError::MissingNativePermission
-                            | fsl_package::SourceEnumCatalogError::MissingIdentityWitness => {
+                            | fsl_package_base::SourceEnumCatalogError::ConflictingMember { .. }
+                            | fsl_package_base::SourceEnumCatalogError::MissingNativePermission
+                            | fsl_package_base::SourceEnumCatalogError::MissingIdentityWitness => {
                                 BTreeMap::new()
                             }
                         };

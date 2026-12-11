@@ -14,10 +14,10 @@
 use std::collections::HashMap;
 
 use super::*;
+use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_exact::{CancelCause, Integer};
 use fsl_eval::simulation::model::TimedState;
 use fsl_replay::{TimedChain, TimedChainBranch, TimedChainState};
-use filament_checked::model::probabilistic::CheckedPredicate;
 use num_integer::Integer as _;
 use num_traits::ToPrimitive;
 
@@ -145,7 +145,9 @@ impl Query<'_, '_, '_> {
         let mut largest = match self.bound {
             Bound::AtLeast(value) | Bound::AtMost(value) => value.clone(),
         };
-        for constraint in crate::exact_probabilistic::model_constraints::model_constraints(self.timed) {
+        for constraint in
+            crate::exact_probabilistic::model_constraints::model_constraints(self.timed)
+        {
             if *constraint.bound() > largest {
                 largest = constraint.bound().clone();
             }
@@ -752,7 +754,7 @@ pub(super) struct Refutation<'r, 's, 'a> {
     pub(super) timed: &'r TimedSystem<'s, 'a>,
     pub(super) claim: fsl_replay::ClaimRef<'r>,
     /// The claim's identity, as the caller derived it.
-    pub(super) identity: &'r fsl_package::ObligationIdentity,
+    pub(super) identity: &'r fsl_package_base::ObligationIdentity,
     /// The reference the claim's `over` parameter binds, if it has one.
     pub(super) binding: Option<&'r filament_exact::ObjectReference>,
     pub(super) route: TimedProbabilityRoute,

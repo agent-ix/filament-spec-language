@@ -1143,7 +1143,7 @@ pub(crate) fn complete_population_over_failure_from_resolution(
 pub struct TemporalAuthentication<'a> {
     /// The compiled package's `temporal_bindings` rows, keyed by clause
     /// identity (FR-522 "Authentication").
-    pub clock_rows: &'a fsl_package::TemporalBindingRows,
+    pub clock_rows: &'a fsl_package_base::TemporalBindingRows,
     /// The emitted bytes after strict checked-package admission.
     pub admitted_package: &'a filament_contract_model::CheckedPackageV2,
 }

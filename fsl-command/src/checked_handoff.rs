@@ -24,7 +24,7 @@
 //!     write, CheckedHandoffRequest, Corpus, CheckedHandoffSelection,
 //! };
 //! use fsl_command::package_inputs::Request;
-//! use fsl_package::NativeJoinLimits;
+//! use fsl_package_base::NativeJoinLimits;
 //!
 //! fn handoff(emit: Request, directory: &std::path::Path) {
 //!     let request = CheckedHandoffRequest {
@@ -101,7 +101,7 @@ fn json_file(value: &impl serde::Serialize, what: &'static str) -> Result<Vec<u8
 }
 
 struct DependencyArtifact {
-    emission: fsl_package::Emission,
+    emission: fsl_package_base::Emission,
     package: Arc<CheckedPackageV2>,
 }
 
@@ -127,7 +127,7 @@ pub struct CheckedHandoffRequest {
     /// The finite work and logical-storage ceilings of the identity file's
     /// native joins (FR-531, FR-358). The writer owns no default: the caller
     /// states them, and one budget of them serves the write.
-    pub native_join: fsl_package::NativeJoinLimits,
+    pub native_join: fsl_package_base::NativeJoinLimits,
 }
 
 /// A stable code for an [`Error`].
@@ -247,7 +247,7 @@ pub enum Error {
     /// joining the selected identities (FR-358). The stage diagnostic keeps
     /// IR's native refusal; it is not an unnameable value.
     #[error("the native join budget was consumed: {0}")]
-    NativeJoinExhausted(Box<fsl_package::NativeJoinLimitError>),
+    NativeJoinExhausted(Box<fsl_package_base::NativeJoinLimitError>),
     /// A file of the handoff directory could not be read, or is over its
     /// byte ceiling.
     #[error("cannot read {path}: {source}")]
@@ -265,7 +265,7 @@ pub enum Error {
 impl Error {
     /// The emitted package's wire graph does not read, so nothing in it has
     /// a name.
-    fn unreadable_graph(error: fsl_package::wire_id::WireGraphError) -> Self {
+    fn unreadable_graph(error: fsl_package_base::wire_id::WireGraphError) -> Self {
         Self::Unnameable {
             what: error.to_string(),
         }
@@ -569,7 +569,7 @@ impl CompiledHandoff {
 
     /// The ceiling on each package emission the compile made
     /// (`emit.output_bytes`), which an analysis of the package reuses.
-    pub fn emit_limits(&self) -> fsl_package::EmitLimits {
+    pub fn emit_limits(&self) -> fsl_package_base::EmitLimits {
         self.compiled.emit
     }
 }
@@ -676,7 +676,7 @@ fn read_catalog_bound(
     evidence: &CheckedPackageEvidence,
 ) -> Result<Box<CheckedPackageV2>, Error> {
     use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
-    let limits = fsl_package::V2ReadLimits::bounded(1 << 24)
+    let limits = fsl_package_base::V2ReadLimits::bounded(1 << 24)
         .with_artifact_bytes(usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX));
     let mut budget = limits
         .native_join_budget()
@@ -721,16 +721,16 @@ fn identity_file(
     compiled: &EmittedPackageInputs,
     package: &filament_contract_model::CheckedPackageV2,
     budget: &mut filament_contract_model::NativeJoinBudget,
-    limits: fsl_package::NativeJoinLimits,
+    limits: fsl_package_base::NativeJoinLimits,
 ) -> Result<Vec<u8>, Error> {
     emission_identity_file(compiled.emitted.emission(), package, budget, limits)
 }
 
 fn emission_identity_file(
-    emission: &fsl_package::Emission,
+    emission: &fsl_package_base::Emission,
     package: &CheckedPackageV2,
     budget: &mut filament_contract_model::NativeJoinBudget,
-    limits: fsl_package::NativeJoinLimits,
+    limits: fsl_package_base::NativeJoinLimits,
 ) -> Result<Vec<u8>, Error> {
     let unnameable = |what: String| Error::Unnameable { what };
     fsl_package::identity_rows(&emission, package, budget)
@@ -761,16 +761,16 @@ fn equality_file(
     _request: &CheckedHandoffRequest,
     package: &filament_contract_model::CheckedPackageV2,
     budget: &mut filament_contract_model::NativeJoinBudget,
-    limits: fsl_package::NativeJoinLimits,
+    limits: fsl_package_base::NativeJoinLimits,
 ) -> Result<Vec<u8>, Error> {
     emission_equality_file(compiled.emitted.emission(), package, budget, limits)
 }
 
 fn emission_equality_file(
-    emission: &fsl_package::Emission,
+    emission: &fsl_package_base::Emission,
     package: &CheckedPackageV2,
     budget: &mut filament_contract_model::NativeJoinBudget,
-    limits: fsl_package::NativeJoinLimits,
+    limits: fsl_package_base::NativeJoinLimits,
 ) -> Result<Vec<u8>, Error> {
     let unnameable = |what: String| Error::Unnameable { what };
     fsl_package::equality_witness(&emission, package, budget)
@@ -951,7 +951,7 @@ predicate Ready using v (ready: Boolean): Boolean { ready }
                 out: None,
             },
             corpus: checked_handoff::Corpus::None,
-            native_join: fsl_package::NativeJoinLimits::new(1 << 40, 1 << 28),
+            native_join: fsl_package_base::NativeJoinLimits::new(1 << 40, 1 << 28),
         };
         let handoff = directory.path().join("handoff");
         checked_handoff::write(&request, &handoff)
@@ -964,7 +964,7 @@ predicate Ready using v (ready: Boolean): Boolean { ready }
             emission,
             fsl_semantics::library::LibraryName::of_package(compiled.admitted()),
             compiled.packages(),
-            fsl_package::V2ReadLimits::bounded(1 << 28),
+            fsl_package_base::V2ReadLimits::bounded(1 << 28),
             compiled.emit_limits(),
             fsl_package::SourceWitnessSupplier::new(emission),
         )

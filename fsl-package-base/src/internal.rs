@@ -12,6 +12,450 @@ use crate::{EmissionGraph, EmissionIdentity, EmitRefusal};
 
 pub use crate::base::{IdentityRowSelection, RetainedNodes};
 
+/// Read the source-enum catalog inputs through the package implementation boundary.
+pub fn source_enum_catalog_parts(
+    data: &crate::SourceEnumCatalogData,
+) -> (
+    &[filament_contract_model::SelectedSourceEnumRow],
+    &[filament_contract_model::SelectedModelEnumShapeRow],
+    &filament_semantic_value::enumeration::EnumMemberIndex,
+) {
+    (&data.sources, &data.models, &data.members)
+}
+
+/// Construct the reader's immutable source-enum index after authenticated admission.
+pub fn source_enum_catalog_data(
+    sources: Vec<filament_contract_model::SelectedSourceEnumRow>,
+    models: Vec<filament_contract_model::SelectedModelEnumShapeRow>,
+    members: filament_semantic_value::enumeration::EnumMemberIndex,
+) -> crate::SourceEnumCatalogData {
+    crate::SourceEnumCatalogData {
+        sources,
+        models,
+        members,
+    }
+}
+
+/// Read the checked facts retained for one source-object member.
+pub fn source_object_member_facts(
+    facts: &crate::SourceObjectMemberFacts,
+) -> (
+    &str,
+    &str,
+    filament_exact::Presence,
+    Option<&filament_exact::ValueType>,
+) {
+    (
+        &facts.original_member_identity,
+        &facts.admitted_name,
+        facts.presence,
+        facts.value_type.as_ref(),
+    )
+}
+
+/// Read the source identity and query flag retained for one source-object operation.
+pub fn source_object_operation_facts(facts: &crate::SourceObjectOperationFacts) -> (&str, bool) {
+    (&facts.identity, facts.query)
+}
+
+/// Construct checked source-object member facts at the package boundary.
+pub fn source_object_member_facts_row(
+    original_member_identity: alloc::boxed::Box<str>,
+    admitted_name: alloc::boxed::Box<str>,
+    presence: filament_exact::Presence,
+    value_type: Option<filament_exact::ValueType>,
+) -> crate::SourceObjectMemberFacts {
+    crate::SourceObjectMemberFacts {
+        original_member_identity,
+        admitted_name,
+        presence,
+        value_type,
+    }
+}
+
+/// Construct checked source-object operation facts at the package boundary.
+pub fn source_object_operation_facts_row(
+    identity: alloc::boxed::Box<str>,
+    query: bool,
+) -> crate::SourceObjectOperationFacts {
+    crate::SourceObjectOperationFacts { identity, query }
+}
+
+/// Construct one selected model-enum shape case from checked writer data.
+pub fn model_enum_shape_case_row(
+    case: alloc::boxed::Box<str>,
+    structural_node: filament_contract_model::CheckedNodeId,
+    member_key: NodeKey,
+    member_original_identity: alloc::boxed::Box<str>,
+    variant: filament_exact::VariantId,
+) -> crate::SelectedModelEnumShapeCaseRow {
+    crate::SelectedModelEnumShapeCaseRow {
+        case,
+        structural_node,
+        member_key,
+        member_original_identity,
+        variant,
+    }
+}
+
+/// Construct one selected model-enum shape from checked writer data.
+pub fn model_enum_shape_row(
+    structural_node: filament_contract_model::CheckedNodeId,
+    node_key: NodeKey,
+    selected_document: alloc::boxed::Box<str>,
+    original_identity: alloc::boxed::Box<str>,
+    shape: filament_exact::EnumShape,
+    cases: Vec<crate::SelectedModelEnumShapeCaseRow>,
+) -> crate::SelectedModelEnumShapeRow {
+    crate::SelectedModelEnumShapeRow {
+        structural_node,
+        node_key,
+        selected_document,
+        original_identity,
+        shape,
+        cases,
+    }
+}
+
+/// Construct one selected source-collection row from checked writer data.
+pub fn source_collection_row(
+    structural_node: filament_contract_model::CheckedNodeId,
+    base_node: filament_contract_model::CheckedNodeId,
+    element_node: filament_contract_model::CheckedNodeId,
+    key_node: Option<filament_contract_model::CheckedNodeId>,
+    value_type: filament_exact::ValueType,
+) -> crate::SelectedSourceCollectionRow {
+    crate::SelectedSourceCollectionRow {
+        structural_node,
+        base_node,
+        element_node,
+        key_node,
+        value_type,
+    }
+}
+
+/// Construct one selected source-record member from checked writer data.
+pub fn source_record_member_row(
+    original_member_identity: alloc::boxed::Box<str>,
+    admitted_name: alloc::boxed::Box<str>,
+    presence: filament_exact::Presence,
+    type_node: Option<filament_contract_model::CheckedNodeId>,
+    value_type: Option<filament_exact::ValueType>,
+    member_type: Option<alloc::boxed::Box<str>>,
+    collections: Vec<filament_contract_model::SelectedClockCollectionLayer>,
+) -> crate::SelectedSourceRecordMemberRow {
+    crate::SelectedSourceRecordMemberRow {
+        original_member_identity,
+        admitted_name,
+        presence,
+        type_node,
+        value_type,
+        member_type,
+        collections,
+    }
+}
+
+/// Construct the refusal payload for a recognized but unsupported wire version.
+pub fn unsupported_wire(actual: alloc::boxed::Box<str>) -> crate::UnsupportedWire {
+    crate::UnsupportedWire { actual }
+}
+
+/// Read one omitted node and its reason without exposing the carrier fields.
+pub fn omitted_node_fields(
+    omitted: &crate::OmittedNode,
+) -> (
+    &filament_contract_model::CheckedNodeId,
+    &crate::OmissionCause,
+) {
+    (&omitted.node, &omitted.cause)
+}
+
+/// Mutate only an omitted node's identity.
+pub fn omitted_node_id_mut(
+    omitted: &mut crate::OmittedNode,
+) -> &mut filament_contract_model::CheckedNodeId {
+    &mut omitted.node
+}
+
+/// Mutate only an omitted node's reason.
+pub fn omitted_node_cause_mut(omitted: &mut crate::OmittedNode) -> &mut crate::OmissionCause {
+    &mut omitted.cause
+}
+
+/// Construct one omitted-node carrier after the writer has selected its cause.
+pub fn omitted_node(
+    node: filament_contract_model::CheckedNodeId,
+    cause: crate::OmissionCause,
+) -> crate::OmittedNode {
+    crate::OmittedNode { node, cause }
+}
+
+/// Read the chosen clock and its provenance through the package boundary.
+pub fn temporal_clock_selection_fields(
+    selection: &crate::TemporalClockSelection,
+) -> (
+    &filament_contract_model::ClockConfiguration,
+    &filament_contract_model::CheckedArtifactRef,
+    &fsl_foundation::source::provenance::RawSourceRef,
+    fsl_foundation::Span,
+    Option<&Box<str>>,
+) {
+    (
+        &selection.clock,
+        &selection.definition,
+        &selection.source,
+        selection.declaration_span,
+        selection.trace.as_ref(),
+    )
+}
+
+/// Read the emitted declaration and occurrence identity of one temporal clause.
+pub fn temporal_clause_ref_fields(
+    clause: &crate::TemporalClauseRef,
+) -> (&filament_contract_model::CheckedNodeId, u64) {
+    (&clause.declaration, clause.occurrence)
+}
+
+/// Read the source-record row data required by the identity reader.
+pub fn source_record_fields(
+    row: &crate::SelectedSourceRecordRow,
+) -> (
+    &filament_contract_model::CheckedNodeId,
+    &str,
+    &str,
+    &[Box<str>],
+    &NodeKey,
+    &[crate::SelectedSourceRecordMemberRow],
+) {
+    (
+        &row.structural_node,
+        &row.source_authority,
+        &row.source_identity,
+        &row.qualified_declaration,
+        &row.record_key,
+        &row.members,
+    )
+}
+
+/// Read byte and storage ceilings used to keep an emitted package within the caller's limits.
+pub fn emit_limit_values(limits: &crate::EmitLimits) -> (u64, u64, u64) {
+    (
+        limits.output_bytes,
+        limits.use_location_work_units,
+        limits.use_location_storage,
+    )
+}
+
+/// Read limits needed by the reader's structural preflight.
+pub fn read_limit_values(limits: &crate::V2ReadLimits) -> (usize, u64) {
+    (limits.artifact_bytes, limits.storage)
+}
+
+/// Set the reader's native-join storage ceiling without exposing limit fields.
+pub fn read_limits_with_storage(
+    mut limits: crate::V2ReadLimits,
+    storage: u64,
+) -> crate::V2ReadLimits {
+    limits.storage = storage;
+    limits
+}
+
+/// Construct one selected source-record carrier after its identity is admitted.
+pub fn source_record_row(
+    structural_node: filament_contract_model::CheckedNodeId,
+    source_authority: Box<str>,
+    source_identity: Box<str>,
+    qualified_declaration: Vec<Box<str>>,
+    record_key: NodeKey,
+    members: Vec<crate::SelectedSourceRecordMemberRow>,
+) -> crate::SelectedSourceRecordRow {
+    crate::SelectedSourceRecordRow {
+        structural_node,
+        source_authority,
+        source_identity,
+        qualified_declaration,
+        record_key,
+        members,
+    }
+}
+
+/// Mutate the structural node and member rows retained for one source record.
+pub fn source_record_node_and_members_mut(
+    row: &mut crate::SelectedSourceRecordRow,
+) -> (
+    &mut filament_contract_model::CheckedNodeId,
+    &mut Vec<crate::SelectedSourceRecordMemberRow>,
+) {
+    (&mut row.structural_node, &mut row.members)
+}
+
+/// Mutate the emitted declaration identity of one temporal clause row.
+pub fn temporal_clause_declaration_mut(
+    clause: &mut crate::TemporalClauseRef,
+) -> &mut filament_contract_model::CheckedNodeId {
+    &mut clause.declaration
+}
+
+/// Construct a temporal-clause reference after its declaration identity is admitted.
+pub fn temporal_clause_ref(
+    declaration: filament_contract_model::CheckedNodeId,
+    occurrence: u64,
+    clause: usize,
+) -> crate::TemporalClauseRef {
+    crate::TemporalClauseRef {
+        declaration,
+        occurrence,
+        clause,
+    }
+}
+
+/// Construct a clock selection at the package implementation boundary.
+pub fn temporal_clock_selection(
+    source: fsl_foundation::source::provenance::RawSourceRef,
+    declaration_span: fsl_foundation::Span,
+    clock: filament_contract_model::ClockConfiguration,
+    definition: filament_contract_model::CheckedArtifactRef,
+    trace: Option<Box<str>>,
+) -> crate::TemporalClockSelection {
+    crate::TemporalClockSelection {
+        source,
+        declaration_span,
+        clock,
+        definition,
+        trace,
+    }
+}
+
+/// Inspect one source-record member through the package implementation boundary.
+pub fn source_record_member_fields(
+    row: &crate::SelectedSourceRecordMemberRow,
+) -> (
+    &str,
+    &str,
+    filament_exact::Presence,
+    Option<&filament_contract_model::CheckedNodeId>,
+    Option<&filament_exact::ValueType>,
+    Option<&str>,
+    &[filament_contract_model::SelectedClockCollectionLayer],
+) {
+    (
+        &row.original_member_identity,
+        &row.admitted_name,
+        row.presence,
+        row.type_node.as_ref(),
+        row.value_type.as_ref(),
+        row.member_type.as_deref(),
+        &row.collections,
+    )
+}
+
+/// Mutate only the emitted name on a retained source-record member.
+pub fn source_record_member_admitted_name_mut(
+    row: &mut crate::SelectedSourceRecordMemberRow,
+) -> &mut alloc::boxed::Box<str> {
+    &mut row.admitted_name
+}
+
+/// Read the selected model-enum shape required by the reader adapter.
+pub fn model_enum_shape_fields(
+    row: &crate::SelectedModelEnumShapeRow,
+) -> (
+    &filament_contract_model::CheckedNodeId,
+    &NodeKey,
+    &str,
+    &str,
+    &filament_exact::EnumShape,
+    &[crate::SelectedModelEnumShapeCaseRow],
+) {
+    (
+        &row.structural_node,
+        &row.node_key,
+        &row.selected_document,
+        &row.original_identity,
+        &row.shape,
+        &row.cases,
+    )
+}
+
+/// Read one selected model-enum case required by the reader adapter.
+pub fn model_enum_shape_case_fields(
+    row: &crate::SelectedModelEnumShapeCaseRow,
+) -> (
+    &str,
+    &filament_contract_model::CheckedNodeId,
+    &NodeKey,
+    &str,
+    &filament_exact::VariantId,
+) {
+    (
+        &row.case,
+        &row.structural_node,
+        &row.member_key,
+        &row.member_original_identity,
+        &row.variant,
+    )
+}
+
+/// Mutate the node identity on a selected model-enum shape and its cases.
+pub fn model_enum_shape_nodes_mut(
+    row: &mut crate::SelectedModelEnumShapeRow,
+) -> (
+    &mut filament_contract_model::CheckedNodeId,
+    &mut Vec<crate::SelectedModelEnumShapeCaseRow>,
+) {
+    (&mut row.structural_node, &mut row.cases)
+}
+
+/// Mutate one selected model-enum case's node identity.
+pub fn model_enum_shape_case_node_mut(
+    row: &mut crate::SelectedModelEnumShapeCaseRow,
+) -> &mut filament_contract_model::CheckedNodeId {
+    &mut row.structural_node
+}
+
+/// Read the selected collection row needed by its reader adapter.
+pub fn source_collection_fields(
+    row: &crate::SelectedSourceCollectionRow,
+) -> (
+    &filament_contract_model::CheckedNodeId,
+    &filament_contract_model::CheckedNodeId,
+    Option<&filament_contract_model::CheckedNodeId>,
+    &filament_contract_model::CheckedNodeId,
+    &filament_exact::ValueType,
+) {
+    (
+        &row.structural_node,
+        &row.base_node,
+        row.key_node.as_ref(),
+        &row.element_node,
+        &row.value_type,
+    )
+}
+
+/// Mutate the final node identities on a retained source collection row.
+pub fn source_collection_fields_mut(
+    row: &mut crate::SelectedSourceCollectionRow,
+) -> (
+    &mut filament_contract_model::CheckedNodeId,
+    &mut filament_contract_model::CheckedNodeId,
+    &mut Option<filament_contract_model::CheckedNodeId>,
+    &mut filament_contract_model::CheckedNodeId,
+) {
+    (
+        &mut row.structural_node,
+        &mut row.base_node,
+        &mut row.key_node,
+        &mut row.element_node,
+    )
+}
+
+/// Mutate one retained source-record member's optional type node.
+pub fn source_record_member_type_node_mut(
+    row: &mut crate::SelectedSourceRecordMemberRow,
+) -> &mut Option<filament_contract_model::CheckedNodeId> {
+    &mut row.type_node
+}
+
 /// Construct the writer's retained-node count and function-mode summary.
 pub fn retained_nodes(
     node_count: usize,
@@ -26,38 +470,346 @@ pub fn retained_nodes(
 /// Writer-only construction input for one final emission carrier.
 #[doc(hidden)]
 pub struct EmissionParts {
+    #[cfg(not(feature = "test-support"))]
+    package: crate::EmittedPackage,
+    #[cfg(feature = "test-support")]
     pub package: crate::EmittedPackage,
+    #[cfg(not(feature = "test-support"))]
+    artifact_identity: fsl_foundation::source::provenance::RawSourceRef,
+    #[cfg(feature = "test-support")]
     pub artifact_identity: fsl_foundation::source::provenance::RawSourceRef,
+    #[cfg(not(feature = "test-support"))]
+    omitted: Vec<crate::OmittedNode>,
+    #[cfg(feature = "test-support")]
     pub omitted: Vec<crate::OmittedNode>,
+    #[cfg(not(feature = "test-support"))]
+    evidence: filament_contract_model::CheckedPackageEvidence,
+    #[cfg(feature = "test-support")]
     pub evidence: filament_contract_model::CheckedPackageEvidence,
+    #[cfg(not(feature = "test-support"))]
+    capability_report: Vec<filament_contract_model::CheckedCapability>,
+    #[cfg(feature = "test-support")]
     pub capability_report: Vec<filament_contract_model::CheckedCapability>,
+    #[cfg(not(feature = "test-support"))]
+    source_map: Arc<fsl_foundation::source::provenance::PackageSourceMap>,
+    #[cfg(feature = "test-support")]
     pub source_map: Arc<fsl_foundation::source::provenance::PackageSourceMap>,
+    #[cfg(not(feature = "test-support"))]
+    selected_operation_member_rows: Vec<filament_contract_model::SelectedOperationMemberRow>,
+    #[cfg(feature = "test-support")]
     pub selected_operation_member_rows: Vec<filament_contract_model::SelectedOperationMemberRow>,
+    #[cfg(not(feature = "test-support"))]
+    selected_tuple_declaration_rows: Vec<filament_contract_model::SelectedTupleDeclarationRow>,
+    #[cfg(feature = "test-support")]
     pub selected_tuple_declaration_rows: Vec<filament_contract_model::SelectedTupleDeclarationRow>,
+    #[cfg(not(feature = "test-support"))]
+    selected_source_unit_rows: Vec<filament_contract_model::SelectedSourceUnitRow>,
+    #[cfg(feature = "test-support")]
     pub selected_source_unit_rows: Vec<filament_contract_model::SelectedSourceUnitRow>,
+    #[cfg(not(feature = "test-support"))]
+    selected_model_enum_declaration_rows:
+        Vec<filament_contract_model::SelectedModelEnumDeclarationRow>,
+    #[cfg(feature = "test-support")]
     pub selected_model_enum_declaration_rows:
         Vec<filament_contract_model::SelectedModelEnumDeclarationRow>,
+    #[cfg(not(feature = "test-support"))]
+    selected_model_enum_member_rows: Vec<filament_contract_model::SelectedModelEnumMemberRow>,
+    #[cfg(feature = "test-support")]
     pub selected_model_enum_member_rows: Vec<filament_contract_model::SelectedModelEnumMemberRow>,
+    #[cfg(not(feature = "test-support"))]
+    selected_enum_declaration_rows: Vec<filament_contract_model::SelectedEnumDeclarationRow>,
+    #[cfg(feature = "test-support")]
     pub selected_enum_declaration_rows: Vec<filament_contract_model::SelectedEnumDeclarationRow>,
+    #[cfg(not(feature = "test-support"))]
+    selected_enum_member_rows: Vec<filament_contract_model::SelectedEnumMemberRow>,
+    #[cfg(feature = "test-support")]
     pub selected_enum_member_rows: Vec<filament_contract_model::SelectedEnumMemberRow>,
+    #[cfg(not(feature = "test-support"))]
+    selected_source_union_rows: Vec<filament_contract_model::SelectedSourceUnionRow>,
+    #[cfg(feature = "test-support")]
     pub selected_source_union_rows: Vec<filament_contract_model::SelectedSourceUnionRow>,
+    #[cfg(not(feature = "test-support"))]
+    selected_source_record_rows: Vec<crate::SelectedSourceRecordRow>,
+    #[cfg(feature = "test-support")]
     pub selected_source_record_rows: Vec<crate::SelectedSourceRecordRow>,
+    #[cfg(not(feature = "test-support"))]
+    selected_source_object_rows: Vec<filament_contract_model::SelectedSourceObjectRow>,
+    #[cfg(feature = "test-support")]
     pub selected_source_object_rows: Vec<filament_contract_model::SelectedSourceObjectRow>,
+    #[cfg(not(feature = "test-support"))]
+    source_object_member_facts: Vec<Vec<crate::SourceObjectMemberFacts>>,
+    #[cfg(feature = "test-support")]
     pub source_object_member_facts: Vec<Vec<crate::SourceObjectMemberFacts>>,
+    #[cfg(not(feature = "test-support"))]
+    source_object_operations: Vec<Vec<crate::SourceObjectOperationFacts>>,
+    #[cfg(feature = "test-support")]
     pub source_object_operations: Vec<Vec<crate::SourceObjectOperationFacts>>,
+    #[cfg(not(feature = "test-support"))]
+    selected_source_operation_rows: Vec<filament_contract_model::SelectedSourceOperationRow>,
+    #[cfg(feature = "test-support")]
     pub selected_source_operation_rows: Vec<filament_contract_model::SelectedSourceOperationRow>,
+    #[cfg(not(feature = "test-support"))]
+    selected_source_tuple_rows: Vec<filament_contract_model::SelectedSourceTupleRow>,
+    #[cfg(feature = "test-support")]
     pub selected_source_tuple_rows: Vec<filament_contract_model::SelectedSourceTupleRow>,
+    #[cfg(not(feature = "test-support"))]
+    selected_model_enum_shape_rows: Vec<crate::SelectedModelEnumShapeRow>,
+    #[cfg(feature = "test-support")]
     pub selected_model_enum_shape_rows: Vec<crate::SelectedModelEnumShapeRow>,
+    #[cfg(not(feature = "test-support"))]
+    selected_model_union_rows: Vec<filament_contract_model::SelectedModelUnionRow>,
+    #[cfg(feature = "test-support")]
     pub selected_model_union_rows: Vec<filament_contract_model::SelectedModelUnionRow>,
+    #[cfg(not(feature = "test-support"))]
+    selected_source_collection_rows: Vec<crate::SelectedSourceCollectionRow>,
+    #[cfg(feature = "test-support")]
     pub selected_source_collection_rows: Vec<crate::SelectedSourceCollectionRow>,
+    #[cfg(not(feature = "test-support"))]
+    selected_exact_declaration_rows: Vec<filament_contract_model::SelectedExactDeclarationRow>,
+    #[cfg(feature = "test-support")]
     pub selected_exact_declaration_rows: Vec<filament_contract_model::SelectedExactDeclarationRow>,
+    #[cfg(not(feature = "test-support"))]
+    selected_exact_field_rows: Vec<filament_contract_model::SelectedExactFieldRow>,
+    #[cfg(feature = "test-support")]
     pub selected_exact_field_rows: Vec<filament_contract_model::SelectedExactFieldRow>,
+    #[cfg(not(feature = "test-support"))]
+    identity_row_selection: IdentityRowSelection,
+    #[cfg(feature = "test-support")]
     pub identity_row_selection: IdentityRowSelection,
+    #[cfg(not(feature = "test-support"))]
+    equality_producer_identity_rows: Vec<crate::EqualityProducerEmissionRow>,
+    #[cfg(feature = "test-support")]
     pub equality_producer_identity_rows: Vec<crate::EqualityProducerEmissionRow>,
+    #[cfg(not(feature = "test-support"))]
+    equality_fact_witness_rows: Vec<crate::EqualityFactWitnessRow>,
+    #[cfg(feature = "test-support")]
     pub equality_fact_witness_rows: Vec<crate::EqualityFactWitnessRow>,
+    #[cfg(not(feature = "test-support"))]
+    retained_nodes: RetainedNodes,
+    #[cfg(feature = "test-support")]
     pub retained_nodes: RetainedNodes,
+    #[cfg(not(feature = "test-support"))]
+    temporal_binding_rows: crate::TemporalBindingRows,
+    #[cfg(feature = "test-support")]
     pub temporal_binding_rows: crate::TemporalBindingRows,
+    #[cfg(not(feature = "test-support"))]
+    temporal_rows: crate::TemporalRows,
+    #[cfg(feature = "test-support")]
     pub temporal_rows: crate::TemporalRows,
+}
+
+/// Selected row groups accepted by the package writer's hidden carrier builder.
+#[doc(hidden)]
+pub type SelectedEmissionRows = (
+    Vec<filament_contract_model::SelectedOperationMemberRow>,
+    Vec<filament_contract_model::SelectedTupleDeclarationRow>,
+    Vec<filament_contract_model::SelectedSourceUnitRow>,
+    Vec<filament_contract_model::SelectedModelEnumDeclarationRow>,
+    Vec<filament_contract_model::SelectedModelEnumMemberRow>,
+    Vec<filament_contract_model::SelectedEnumDeclarationRow>,
+    Vec<filament_contract_model::SelectedEnumMemberRow>,
+    Vec<filament_contract_model::SelectedSourceUnionRow>,
+    Vec<crate::SelectedSourceRecordRow>,
+    Vec<filament_contract_model::SelectedSourceObjectRow>,
+    Vec<Vec<crate::SourceObjectMemberFacts>>,
+    Vec<Vec<crate::SourceObjectOperationFacts>>,
+    Vec<filament_contract_model::SelectedSourceOperationRow>,
+    Vec<filament_contract_model::SelectedSourceTupleRow>,
+    Vec<crate::SelectedModelEnumShapeRow>,
+    Vec<filament_contract_model::SelectedModelUnionRow>,
+    Vec<crate::SelectedSourceCollectionRow>,
+    Vec<filament_contract_model::SelectedExactDeclarationRow>,
+    Vec<filament_contract_model::SelectedExactFieldRow>,
+);
+
+impl EmissionParts {
+    /// Start a writer-owned emission assembly with the wire and source identity.
+    pub fn new(
+        package: crate::EmittedPackage,
+        artifact_identity: fsl_foundation::source::provenance::RawSourceRef,
+        omitted: Vec<crate::OmittedNode>,
+        evidence: filament_contract_model::CheckedPackageEvidence,
+        capability_report: Vec<filament_contract_model::CheckedCapability>,
+        source_map: Arc<fsl_foundation::source::provenance::PackageSourceMap>,
+    ) -> Self {
+        Self {
+            package,
+            artifact_identity,
+            omitted,
+            evidence,
+            capability_report,
+            source_map,
+            selected_operation_member_rows: Vec::new(),
+            selected_tuple_declaration_rows: Vec::new(),
+            selected_source_unit_rows: Vec::new(),
+            selected_model_enum_declaration_rows: Vec::new(),
+            selected_model_enum_member_rows: Vec::new(),
+            selected_enum_declaration_rows: Vec::new(),
+            selected_enum_member_rows: Vec::new(),
+            selected_source_union_rows: Vec::new(),
+            selected_source_record_rows: Vec::new(),
+            selected_source_object_rows: Vec::new(),
+            source_object_member_facts: Vec::new(),
+            source_object_operations: Vec::new(),
+            selected_source_operation_rows: Vec::new(),
+            selected_source_tuple_rows: Vec::new(),
+            selected_model_enum_shape_rows: Vec::new(),
+            selected_model_union_rows: Vec::new(),
+            selected_source_collection_rows: Vec::new(),
+            selected_exact_declaration_rows: Vec::new(),
+            selected_exact_field_rows: Vec::new(),
+            identity_row_selection: IdentityRowSelection::default(),
+            equality_producer_identity_rows: Vec::new(),
+            equality_fact_witness_rows: Vec::new(),
+            retained_nodes: retained_nodes(0, Vec::new()),
+            temporal_binding_rows: crate::TemporalBindingRows::default(),
+            temporal_rows: crate::TemporalRows::default(),
+        }
+    }
+
+    /// Add the selected semantic rows retained by this emission.
+    pub fn selected_rows(mut self, rows: SelectedEmissionRows) -> Self {
+        (
+            self.selected_operation_member_rows,
+            self.selected_tuple_declaration_rows,
+            self.selected_source_unit_rows,
+            self.selected_model_enum_declaration_rows,
+            self.selected_model_enum_member_rows,
+            self.selected_enum_declaration_rows,
+            self.selected_enum_member_rows,
+            self.selected_source_union_rows,
+            self.selected_source_record_rows,
+            self.selected_source_object_rows,
+            self.source_object_member_facts,
+            self.source_object_operations,
+            self.selected_source_operation_rows,
+            self.selected_source_tuple_rows,
+            self.selected_model_enum_shape_rows,
+            self.selected_model_union_rows,
+            self.selected_source_collection_rows,
+            self.selected_exact_declaration_rows,
+            self.selected_exact_field_rows,
+        ) = rows;
+        self
+    }
+
+    /// Add equality rows, selection metadata and retained nodes from the writer.
+    pub fn equality_rows(
+        mut self,
+        producer_rows: Vec<crate::EqualityProducerEmissionRow>,
+        witness_rows: Vec<crate::EqualityFactWitnessRow>,
+    ) -> Self {
+        self.equality_producer_identity_rows = producer_rows;
+        self.equality_fact_witness_rows = witness_rows;
+        self
+    }
+
+    /// Set the exact identity rows selected for later reader materialization.
+    pub fn identity_row_selection(mut self, selection: IdentityRowSelection) -> Self {
+        self.identity_row_selection = selection;
+        self
+    }
+
+    /// Set the writer's retained-node summary.
+    pub fn retained_nodes(mut self, nodes: RetainedNodes) -> Self {
+        self.retained_nodes = nodes;
+        self
+    }
+
+    /// Set the temporal row groups retained by this emission.
+    pub fn temporal_rows(
+        mut self,
+        bindings: crate::TemporalBindingRows,
+        rows: crate::TemporalRows,
+    ) -> Self {
+        self.temporal_binding_rows = bindings;
+        self.temporal_rows = rows;
+        self
+    }
+
+    /// Test-only access to selected source rows for retained-row fixtures.
+    #[cfg(feature = "test-support")]
+    pub fn selected_source_record_rows(&self) -> &[crate::SelectedSourceRecordRow] {
+        &self.selected_source_record_rows
+    }
+
+    /// Test-only mutable access to retained equality producer rows.
+    #[cfg(feature = "test-support")]
+    pub fn equality_producer_identity_rows_mut(
+        &mut self,
+    ) -> &mut Vec<crate::EqualityProducerEmissionRow> {
+        &mut self.equality_producer_identity_rows
+    }
+
+    /// Test-only mutable access to retained equality fact rows.
+    #[cfg(feature = "test-support")]
+    pub fn equality_fact_witness_rows_mut(&mut self) -> &mut Vec<crate::EqualityFactWitnessRow> {
+        &mut self.equality_fact_witness_rows
+    }
+
+    /// Test-only mutable access to selected model enum declaration rows.
+    #[cfg(feature = "test-support")]
+    pub fn selected_model_enum_declaration_rows_mut(
+        &mut self,
+    ) -> &mut Vec<filament_contract_model::SelectedModelEnumDeclarationRow> {
+        &mut self.selected_model_enum_declaration_rows
+    }
+
+    /// Test-only mutable access to selected model enum member rows.
+    #[cfg(feature = "test-support")]
+    pub fn selected_model_enum_member_rows_mut(
+        &mut self,
+    ) -> &mut Vec<filament_contract_model::SelectedModelEnumMemberRow> {
+        &mut self.selected_model_enum_member_rows
+    }
+
+    /// Test-only mutable access to selected enum declaration rows.
+    #[cfg(feature = "test-support")]
+    pub fn selected_enum_declaration_rows_mut(
+        &mut self,
+    ) -> &mut Vec<filament_contract_model::SelectedEnumDeclarationRow> {
+        &mut self.selected_enum_declaration_rows
+    }
+
+    /// Test-only mutable access to selected enum member rows.
+    #[cfg(feature = "test-support")]
+    pub fn selected_enum_member_rows_mut(
+        &mut self,
+    ) -> &mut Vec<filament_contract_model::SelectedEnumMemberRow> {
+        &mut self.selected_enum_member_rows
+    }
+
+    /// Test-only mutable access to selected source union rows.
+    #[cfg(feature = "test-support")]
+    pub fn selected_source_union_rows_mut(
+        &mut self,
+    ) -> &mut Vec<filament_contract_model::SelectedSourceUnionRow> {
+        &mut self.selected_source_union_rows
+    }
+
+    /// Test-only mutable access to selected source record rows.
+    #[cfg(feature = "test-support")]
+    pub fn selected_source_record_rows_mut(&mut self) -> &mut Vec<crate::SelectedSourceRecordRow> {
+        &mut self.selected_source_record_rows
+    }
+
+    /// Test-only mutable access to omitted emission rows.
+    #[cfg(feature = "test-support")]
+    pub fn omitted_mut(&mut self) -> &mut Vec<crate::OmittedNode> {
+        &mut self.omitted
+    }
+
+    /// Test-only mutable access to temporal binding rows.
+    #[cfg(feature = "test-support")]
+    pub fn temporal_binding_rows_mut(&mut self) -> &mut crate::TemporalBindingRows {
+        &mut self.temporal_binding_rows
+    }
+
+    /// Test-only access to temporal binding rows.
+    #[cfg(feature = "test-support")]
+    pub fn temporal_binding_rows(&self) -> &crate::TemporalBindingRows {
+        &self.temporal_binding_rows
+    }
 }
 
 /// Construct the private base-owned emission fields for the writer crate.
@@ -99,6 +851,7 @@ pub fn emission(parts: EmissionParts) -> crate::Emission {
 
 /// Split the writer's final carrier into the same private-field input used to
 /// construct it, so its crate can compose and rekey retained rows.
+#[cfg(any(test, feature = "test-support"))]
 pub fn into_emission_parts(emission: crate::Emission) -> EmissionParts {
     EmissionParts {
         package: emission.package,
@@ -234,6 +987,7 @@ pub fn temporal_rows(
 }
 
 /// Construct retained temporal binding rows for the package writer.
+#[cfg(any(test, feature = "test-support"))]
 pub fn temporal_binding_rows(
     rows: Vec<(NodeKey, filament_contract_model::TemporalBinding)>,
     declarations: Vec<(NodeKey, u64, filament_contract_model::CheckedNodeId)>,

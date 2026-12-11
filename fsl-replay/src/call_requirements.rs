@@ -59,7 +59,7 @@ pub struct CallRequirements {
     function: String,
     arguments: Vec<CallArgument>,
     members: Vec<CallRequirement>,
-    temporal_selections: Arc<[fsl_package::TemporalClockSelection]>,
+    temporal_selections: Arc<[fsl_package_base::TemporalClockSelection]>,
 }
 
 impl CallRequirements {
@@ -76,7 +76,7 @@ impl CallRequirements {
     #[implements("FR-621-AC-31")]
     pub(crate) fn with_temporal_selections(
         mut self,
-        selections: Arc<[fsl_package::TemporalClockSelection]>,
+        selections: Arc<[fsl_package_base::TemporalClockSelection]>,
     ) -> Self {
         self.temporal_selections = selections;
         self
@@ -84,7 +84,7 @@ impl CallRequirements {
 
     /// The genuine clock selections retained by this call's compilation.
     #[implements("FR-621-AC-31")]
-    pub fn temporal_selections(&self) -> &[fsl_package::TemporalClockSelection] {
+    pub fn temporal_selections(&self) -> &[fsl_package_base::TemporalClockSelection] {
         &self.temporal_selections
     }
 

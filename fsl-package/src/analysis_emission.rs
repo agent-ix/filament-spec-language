@@ -5,13 +5,13 @@ use std::collections::BTreeMap;
 
 use crate::emit::{order_metadata, reserve_metadata_slot, UseProducerBudget};
 use crate::wire_id::WireGraph;
-use crate::{EmissionGraph, EmissionIdentity, EmitRefusal};
 use filament_contract_model::{
     CheckedNodeKind, CheckedNodeTag, CheckedOccurrenceRole, CheckedSemanticNodeV2, ClaimForm,
     NativeJoinChargeKind,
 };
 use filament_exact::{Cancel, NodeKey, Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_package_base::{EmissionGraph, EmissionIdentity, EmitRefusal};
 use fsl_semantics::check::SourceUseLocus;
 use ix_trace_rs::implements;
 
@@ -29,7 +29,7 @@ pub(crate) fn from_emitted_nodes(
     budget: &mut impl UseProducerBudget,
 ) -> Result<EmissionGraph, EmitRefusal> {
     let poll = || match cancel.poll().then(|| cancel.cause()).flatten() {
-        Some(cause) => Err(EmitRefusal::Cancelled { cause }),
+        Some(cause) => Err(fsl_package_base::EmitRefusal::Cancelled { cause }),
         None => Ok(()),
     };
     let mut wrappers = Vec::<Wrapper>::new();
@@ -38,7 +38,7 @@ pub(crate) fn from_emitted_nodes(
         budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
         poll()?;
         if let Some(wrapper) = crate::read::emitted_hyper_wrapper(&graph, holder, node)
-            .map_err(|_| EmitRefusal::SourceMapInvariant)?
+            .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?
         {
             reserve_metadata_slot(&mut wrappers, budget, locus)?;
             wrappers.push(Wrapper {
@@ -63,7 +63,7 @@ pub(crate) fn from_emitted_nodes(
         let key = graph
             .keys()
             .get(holder)
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         if is_wrapper(&wrappers, key, budget, locus)? {
             continue;
         }
@@ -79,12 +79,12 @@ pub(crate) fn from_emitted_nodes(
         }
         let identity = if let Some(identity) =
             crate::read::emitted_clause_identity(&graph, holder, node)
-                .map_err(|_| EmitRefusal::SourceMapInvariant)?
+                .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?
         {
             Some(identity)
         } else if let Some(identity) =
             crate::read::emitted_state_graph_identity(&graph, holder, node)
-                .map_err(|_| EmitRefusal::SourceMapInvariant)?
+                .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?
         {
             Some(identity)
         } else {
@@ -122,7 +122,7 @@ pub(crate) fn from_emitted_nodes(
             SourceUseLocus::CanonicalNode(pair[1].2),
         )?;
         if pair[0].0 == pair[1].0 {
-            return Err(EmitRefusal::SourceMapInvariant);
+            return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
         }
     }
     Ok(fsl_package_base::internal::emission_graph_from_parts(
@@ -160,12 +160,12 @@ fn copy_role(
 ) -> Result<String, EmitRefusal> {
     budget.text_copy(role, locus)?;
     let mut copied = String::new();
-    copied
-        .try_reserve_exact(role.len())
-        .map_err(|_| EmitRefusal::UseLocationAllocation {
+    copied.try_reserve_exact(role.len()).map_err(|_| {
+        fsl_package_base::EmitRefusal::UseLocationAllocation {
             requested: role.len() as u128,
             locus,
-        })?;
+        }
+    })?;
     copied.push_str(role);
     Ok(copied)
 }

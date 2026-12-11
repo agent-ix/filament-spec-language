@@ -1528,7 +1528,7 @@ fn execute_inner(
                     },
                     &mut budget,
                 )
-                .map_err(fsl_package::DependencyJoinRefusal::from)
+                .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })
         .map_err(super::analyze::dependency_join_cause)?;
     let mut claim_selection = None;
@@ -2093,7 +2093,7 @@ pub(super) fn execute_value_invariants(
                     },
                     &mut budget,
                 )
-                .map_err(fsl_package::DependencyJoinRefusal::from)
+                .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })
         .map_err(super::analyze::dependency_join_cause)?;
     let cancel = request.cancel.clone();

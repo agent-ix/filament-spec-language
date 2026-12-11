@@ -107,9 +107,9 @@ fn inputs<'a>(world: &'a World, plan: &VerificationPlan) -> PlanInputs<'a> {
 #[trace("FR-753-AC-5", "FR-356-AC-14")]
 fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_order() {
     use fsl_package::verification_plan::{
-        read_verification_plan, write_verification_plan, VerificationPlanNodeIdentity,
-        VerificationPlanPathSegment,
+        read_verification_plan, VerificationPlanNodeIdentity, VerificationPlanPathSegment,
     };
+    use fsl_package::write_verification_plan;
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(|| {

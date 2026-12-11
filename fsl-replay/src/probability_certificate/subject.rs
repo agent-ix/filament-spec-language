@@ -12,7 +12,7 @@ use fsl_eval::simulation::model::{
     PopulationUniverse,
 };
 use fsl_package::CheckedPackage;
-use fsl_package::ObligationIdentity;
+use fsl_package_base::ObligationIdentity;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
@@ -54,7 +54,7 @@ pub struct ProbabilitySubjectInput<'a> {
     /// The evaluation meter budget.
     pub meter: ScalarLimits,
     /// The package emission ceiling.
-    pub emit: fsl_package::EmitLimits,
+    pub emit: fsl_package_base::EmitLimits,
 }
 
 #[cfg(feature = "test-support")]

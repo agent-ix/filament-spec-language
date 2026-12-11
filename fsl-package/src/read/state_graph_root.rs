@@ -189,7 +189,7 @@ pub(crate) fn emitted_identity(
     graph: &WireGraph,
     holder: usize,
     node: &CheckedSemanticNodeV2,
-) -> Result<Option<crate::EmissionIdentity>, InternalFault> {
+) -> Result<Option<fsl_package_base::EmissionIdentity>, InternalFault> {
     if !is_state_graph(node) {
         return Ok(None);
     }
@@ -207,7 +207,7 @@ pub(crate) fn emitted_identity(
     reference(node, "from", &resolve)?;
     reference(node, "target", &resolve)?.ok_or(BODY_FAULT)?;
     Ok(Some(fsl_package_base::internal::emission_identity(
-        crate::EmissionIdentityKind::StateGraph,
+        fsl_package_base::EmissionIdentityKind::StateGraph,
         over,
     )))
 }

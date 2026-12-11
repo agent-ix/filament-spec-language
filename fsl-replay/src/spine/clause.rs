@@ -1828,7 +1828,7 @@ impl RunBinding {
     #[implements("FR-267-AC-38", "FR-267-AC-39")]
     fn of(
         package: &fsl_package::CheckedPackage,
-        emitted: &fsl_package::EmittedPackage,
+        emitted: &fsl_package_base::EmittedPackage,
         selection: &ClauseRunSelection,
     ) -> Box<Self> {
         let claim = match selection {
@@ -2070,7 +2070,7 @@ pub struct ClauseRun<'a> {
     /// selected source and its resolved libraries, keyed by each
     /// declaration's exact locus. A non-empty table replaces the
     /// configurations `request.clocks` names.
-    pub temporal_selections: &'a [fsl_package::TemporalClockSelection],
+    pub temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
     /// Bounds native consequent observation inside actual binder and
     /// called-function body occurrences; `None` observes none.
     pub consequent_limits: Option<ConsequentObservationLimits>,
@@ -2107,8 +2107,8 @@ pub fn run_clause<'a>(run: impl Into<ClauseRun<'a>>) -> Result<ClauseRunReport, 
     } = run.into();
     let mut emitted_map = None;
     let report = {
-        let mut retain_map = |emission: &fsl_package::Emission| {
-            emitted_map = Some(emission.source_map_shared());
+        let mut retain_map = |emission: &fsl_package_base::Emission| {
+            emitted_map = Some(fsl_package_base::Emission::source_map_shared(emission));
         };
         let mut binding = None;
         let mut report = run_compiling(
@@ -2120,7 +2120,7 @@ pub fn run_clause<'a>(run: impl Into<ClauseRun<'a>>) -> Result<ClauseRunReport, 
             ClauseObservers {
                 retain_source_map: source_map
                     .is_some()
-                    .then_some(&mut retain_map as &mut dyn FnMut(&fsl_package::Emission)),
+                    .then_some(&mut retain_map as &mut dyn FnMut(&fsl_package_base::Emission)),
                 consequent_limits,
             },
             &mut binding,
@@ -2137,7 +2137,7 @@ pub fn run_clause<'a>(run: impl Into<ClauseRun<'a>>) -> Result<ClauseRunReport, 
 #[cfg(test)]
 pub(crate) fn run_clause_with_function_modes(
     request: ClauseRunRequest,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
     function_modes: &BTreeMap<String, filament_semantic_value::checking::CheckMode>,
 ) -> Result<ClauseRunReport, ClauseRunRefusal> {
     run_clause_reading(
@@ -2179,7 +2179,7 @@ pub fn run_temporal_behaviours(
 
 fn run_clause_reading(
     request: ClauseRunRequest,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
     valuation: bool,
     function_modes: Option<&BTreeMap<String, filament_semantic_value::checking::CheckMode>>,
     behaviours: Option<(&DocumentRef, usize)>,
@@ -2204,7 +2204,7 @@ fn run_clause_reading(
 /// The run of one request from its unit's source; `binding` is set once the
 /// unit has compiled.
 struct ClauseObservers<'capture> {
-    retain_source_map: Option<&'capture mut dyn FnMut(&fsl_package::Emission)>,
+    retain_source_map: Option<&'capture mut dyn FnMut(&fsl_package_base::Emission)>,
     consequent_limits: Option<ConsequentObservationLimits>,
 }
 
@@ -2216,7 +2216,7 @@ struct ClauseObservers<'capture> {
 #[implements("FR-194-AC-3")]
 fn run_compiling(
     request: ClauseRunRequest,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
     valuation: bool,
     function_modes: Option<&BTreeMap<String, filament_semantic_value::checking::CheckMode>>,
     behaviours: Option<(&DocumentRef, usize)>,
@@ -2547,7 +2547,7 @@ struct CompiledClauseProgram {
     emitted: super::EmittedUnit,
     sources: Vec<Source>,
     temporal_package: Option<Box<filament_contract_model::CheckedPackageV2>>,
-    temporal_selections: std::sync::Arc<[fsl_package::TemporalClockSelection]>,
+    temporal_selections: std::sync::Arc<[fsl_package_base::TemporalClockSelection]>,
 }
 
 /// Source and compile inputs shared by a whole FR-651 `items` request.
@@ -2663,7 +2663,7 @@ pub enum ValueInvariantsBatchFailure {
     /// native allowance denied one: the original typed cause.
     Supply(fsl_package::SourceSupplyRefusal),
     /// The supplied witnesses did not join the admitted package.
-    Join(fsl_package::DependencyJoinRefusal),
+    Join(fsl_package_base::DependencyJoinRefusal),
     /// The admitted package holds a model form the package route does not
     /// read yet.
     ModelInput(Box<ReplayPendingPackageForm>),
@@ -2755,8 +2755,8 @@ struct CompiledProgramContext {
     packages: fsl_semantics::model::intake::ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     /// The strict reader's ceilings, which the value-invariant read-back runs under.
-    read: fsl_package::V2ReadLimits,
-    emit: fsl_package::EmitLimits,
+    read: fsl_package_base::V2ReadLimits,
+    emit: fsl_package_base::EmitLimits,
 }
 
 /// Compile the common program once, then independently evaluate each
@@ -3485,7 +3485,7 @@ pub(crate) struct CompiledRun<'a> {
     pub(crate) progress_capacity: u64,
     /// The ceiling on the bytes of each package emission the run makes
     /// (`emit.output_bytes`).
-    pub(crate) emit: fsl_package::EmitLimits,
+    pub(crate) emit: fsl_package_base::EmitLimits,
 }
 
 /// A report that holds `disposition` and nothing derived from it yet.

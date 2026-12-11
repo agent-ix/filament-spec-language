@@ -19,8 +19,7 @@ use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 #[cfg(feature = "std")]
-use crate::Emission;
-use crate::EmitRefusal;
+use fsl_package_base::{Emission, EmitRefusal};
 
 pub(crate) use fsl_package_base::{EmitLimits, EmittedPackage};
 
@@ -898,7 +897,7 @@ mod tests {
         };
         let lock = crate::emit::emit(
             &CheckedPackage::link(graph),
-            &crate::EmitRequest::new(crate::EmitLimits::fixture()).regions(&whole_unit),
+            &crate::EmitRequest::new(fsl_package_base::EmitLimits::fixture()).regions(&whole_unit),
         )
         .expect("the package emits")
         .package()

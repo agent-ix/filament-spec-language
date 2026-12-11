@@ -60,10 +60,10 @@ mod settle_frames;
 use settle_frames::{boxed_arm, fallible_arm, settle_reference_output_error, terminal_by};
 mod task_product_item;
 pub use task_product_item::TaskProductReport;
+mod operation_contract_item;
 pub(crate) mod simulation_item;
 mod state_graph_item;
 mod timed_item;
-mod operation_contract_item;
 mod value_validity_item;
 pub(crate) use request::{analyze_bound, AnalyzeExecution};
 
@@ -104,16 +104,14 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{AdmissionFailure, ObservationLimits};
 use ix_trace_rs::implements;
 
+#[cfg(feature = "test-support")]
+pub use crate::engine_kernel::claim_identity::claim_identity;
 pub(crate) use crate::engine_kernel::refusal_document::refusal_document;
 pub(crate) use clause_item::replay_budget;
 pub(crate) use clause_item::{
     read_package, replay_protocol_over, request_and_envelope, request_and_envelope_model_subject,
     ProtocolReplayInputs, ReplayShape, WireParts,
 };
-pub use operation_contract_item::contract_item;
-pub(crate) use operation_contract_item::{package_simulation_item, package_step_relation_item};
-pub use value_validity_item::value_item;
-pub(crate) use value_validity_item::{incomplete_input, invalid_input, value_item_in};
 pub use clause_item::{
     ClauseExplorationLimits, ClauseItemRefusal, ClauseSubject, PackageClauseSubject,
     CLAUSE_TRANSCRIPT,
@@ -139,8 +137,6 @@ pub use exact::{
 #[cfg(feature = "test-support")]
 pub use exact::{claim_binding, monitor_context};
 #[cfg(feature = "test-support")]
-pub use crate::engine_kernel::claim_identity::claim_identity;
-#[cfg(feature = "test-support")]
 pub use exact::{
     cyclic_mdp_proof_document, partial_lower_proof_document, probability_proof_document,
 };
@@ -159,17 +155,21 @@ pub use items::{
     protocol_item, statistical_item, timed_refinement_item, zone_item, DerivedItemMismatch,
     ModelItem, ProtocolItem, ProtocolReplayFn, RefinementReplayFn, TimedItem, TimedRefinementItem,
 };
+pub use operation_contract_item::contract_item;
+pub(crate) use operation_contract_item::{package_simulation_item, package_step_relation_item};
 pub use simulation_item::{SimulationItem, SimulationMode, SimulationSelection};
 #[cfg(feature = "test-support")]
 pub use state_graph_item::AlterEvidence;
 pub use state_graph_item::PackageStateGraphSubject;
+pub use value_validity_item::value_item;
+pub(crate) use value_validity_item::{incomplete_input, invalid_input, value_item_in};
 
-use fsl_replay::settle::zone_check::ZoneCheckRecord;
 use crate::provider::{
     ExternalProvider, ProviderOptions, ProviderRegistrationCause, ProviderRegistrationRefusal,
     ProviderReport,
 };
 use crate::{contract_check, model_check, statistical, value_check, zone_check};
+use fsl_replay::settle::zone_check::ZoneCheckRecord;
 
 pub use fsl_replay::outcome::accounting::{BackendTool, EmptyToolMember};
 
@@ -1404,10 +1404,10 @@ pub struct AnalyzeLimits {
     pub deadline: DeadlineSupply,
     /// The ceiling on the canonical bytes of each package emission the
     /// analysis makes (`emit.output_bytes`, FR-264 Behavior 5).
-    pub emit: fsl_package::EmitLimits,
+    pub emit: fsl_package_base::EmitLimits,
     /// The strict reader's ceilings on each package the analysis reads back
     /// (`i2.*`, FR-255 "Lifecycle caller-limit coverage").
-    pub read: fsl_package::V2ReadLimits,
+    pub read: fsl_package_base::V2ReadLimits,
     /// The bound on each replay read the analysis starts
     /// (`replay.input_bytes`, FR-255; FR-940-AC-22).
     pub replay: fsl_replay::ReplayLimits,
@@ -1473,8 +1473,9 @@ impl AnalyzeLimits {
     #[implements("FR-226-AC-13")]
     #[must_use]
     pub fn published(deadline: DeadlineSupply) -> Self {
-        let read =
-            fsl_package::V2ReadLimits::bounded(fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT);
+        let read = fsl_package_base::V2ReadLimits::bounded(
+            fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT,
+        );
         Self {
             diagnostics: None,
             accounting: fsl_replay::spine::default_accounting(
@@ -1494,7 +1495,7 @@ impl AnalyzeLimits {
             deadline,
             // One source for the I2 read limits: `read` states them and `emit`
             // carries them to the model-check read-back (FR-255-AC-24).
-            emit: fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT)
+            emit: fsl_package_base::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT)
                 .with_read(read),
             read,
             replay: fsl_replay::ReplayLimits::default(),
@@ -1627,13 +1628,13 @@ pub struct AnalyzeOutcome {
 #[derive(Clone)]
 pub struct DocumentGraphs {
     /// The graph of the request's own admitted package.
-    pub own: Result<fsl_package::wire_id::WireGraph, GraphUnavailable>,
+    pub own: Result<fsl_package_base::wire_id::WireGraph, GraphUnavailable>,
     /// The graph of each admitted dependency package of the request, by its
     /// package identity text: the graph an item over that dependency, and
     /// every id that names one of its nodes, indexes (FSpec FR-322).
     pub dependencies: std::collections::BTreeMap<
         String,
-        Result<fsl_package::wire_id::WireGraph, GraphUnavailable>,
+        Result<fsl_package_base::wire_id::WireGraph, GraphUnavailable>,
     >,
     /// Unavailable declarations in a retained complete graph: `None` selects
     /// the request graph, `Some(identity)` its named dependency graph.
@@ -1651,7 +1652,7 @@ pub enum GraphUnavailable {
     NotEmitted,
     /// The emitter refused the package, or reached its limit: its own typed
     /// refusal, with the code and cause it carries (FSL FR-621-AC-17).
-    EmitRefused(Box<fsl_package::EmitRefusal>),
+    EmitRefused(Box<fsl_package_base::EmitRefusal>),
     /// The admitted bytes hold no readable `semantic_graph`.
     Unreadable(String),
 }
@@ -1687,7 +1688,7 @@ impl GraphUnavailable {
 
     /// The stop of a package whose read ended without an admission refusal:
     /// the emitter's refusal when it named one.
-    pub(crate) fn of_not_admitted(refusal: Option<Box<fsl_package::EmitRefusal>>) -> Self {
+    pub(crate) fn of_not_admitted(refusal: Option<Box<fsl_package_base::EmitRefusal>>) -> Self {
         refusal.map_or(Self::NotEmitted, Self::EmitRefused)
     }
 }
@@ -1696,8 +1697,8 @@ impl DocumentGraphs {
     /// The graph of the package whose emission is `bytes`.
     pub fn of_bytes(
         bytes: &[u8],
-    ) -> Result<fsl_package::wire_id::WireGraph, GraphUnavailable> {
-        fsl_package::wire_id::WireGraph::read_package_bytes(bytes)
+    ) -> Result<fsl_package_base::wire_id::WireGraph, GraphUnavailable> {
+        fsl_package_base::wire_id::WireGraph::read_package_bytes(bytes)
             .map_err(|error| GraphUnavailable::Unreadable(error.to_string()))
     }
 
@@ -1716,9 +1717,9 @@ impl DocumentGraphs {
     pub fn of_package(
         package: &CheckedPackage,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
-        emit: fsl_package::EmitLimits,
-        read: fsl_package::V2ReadLimits,
-    ) -> Result<fsl_package::wire_id::WireGraph, AnalyzeRefusal> {
+        emit: fsl_package_base::EmitLimits,
+        read: fsl_package_base::V2ReadLimits,
+    ) -> Result<fsl_package_base::wire_id::WireGraph, AnalyzeRefusal> {
         Self::of_package_with_temporal_selections(package, packages, emit, read, &[])
     }
 
@@ -1730,10 +1731,10 @@ impl DocumentGraphs {
     pub fn of_package_with_temporal_selections(
         package: &CheckedPackage,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
-        emit: fsl_package::EmitLimits,
-        read: fsl_package::V2ReadLimits,
-        selections: &[fsl_package::TemporalClockSelection],
-    ) -> Result<fsl_package::wire_id::WireGraph, AnalyzeRefusal> {
+        emit: fsl_package_base::EmitLimits,
+        read: fsl_package_base::V2ReadLimits,
+        selections: &[fsl_package_base::TemporalClockSelection],
+    ) -> Result<fsl_package_base::wire_id::WireGraph, AnalyzeRefusal> {
         let (read, retained) =
             crate::provider::read_package_with_graph(package, packages, emit, read, selections);
         match read {
@@ -1747,7 +1748,7 @@ impl DocumentGraphs {
                 Err(AnalyzeRefusal::HostAllocationFailed(failure))
             }
             Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
-                Some(retained) => Ok(retained.into_parts().0),
+                Some(retained) => Ok(fsl_package_base::EmissionGraph::into_parts(retained).0),
                 None => Err(AnalyzeRefusal::Emission(GraphUnavailable::of_not_admitted(
                     refusal,
                 ))),
@@ -3351,7 +3352,10 @@ pub(crate) enum EngineReport {
         Option<Box<fsl_replay::outcome::ProtocolWire>>,
     ),
     /// EN-4's record, settled by FR-192's map.
-    Statistical(Box<StatisticalRecord>, crate::statistical::StatisticalOutput),
+    Statistical(
+        Box<StatisticalRecord>,
+        crate::statistical::StatisticalOutput,
+    ),
     /// The value-validity arm's finding.
     Value(Box<value_check::ValueReport>),
     /// The operation-contract arm's finding.

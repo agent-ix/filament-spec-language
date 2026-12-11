@@ -585,7 +585,7 @@ mod tests {
     fn admitted_units(
         name: &str,
         declarations: &str,
-    ) -> (crate::Emission, std::sync::Arc<CheckedPackageV2>) {
+    ) -> (fsl_package_base::Emission, std::sync::Arc<CheckedPackageV2>) {
         use filament_contract_model::CheckedPackageEvidence;
         use filament_semantic_value::checking::{CheckMode, CheckingLimits};
         use fsl_semantics::check::PackageDeclarations;
@@ -620,7 +620,7 @@ mod tests {
         );
         let emission = crate::emit(
             &checked,
-            &crate::EmitRequest::new(crate::EmitLimits::fixture()),
+            &crate::EmitRequest::new(fsl_package_base::EmitLimits::fixture()),
         )
         .expect("the declarations emit");
         let wire: serde_json::Value =
@@ -635,7 +635,7 @@ mod tests {
         let crate::read::Read::Verified { admitted, .. } = crate::read::read_v2(
             emission.package().bytes(),
             LibraryName::new(emission.package().name()).expect("the package name"),
-            crate::V2ReadLimits::fixture(),
+            fsl_package_base::V2ReadLimits::fixture(),
             &evidence,
         ) else {
             panic!("the actual emitted declarations must admit");
@@ -652,7 +652,7 @@ mod tests {
              unit ms : Time = rational(1, 1000) * s;\n\
              dimension Money; unit U : Money = rational(1, 1);",
         );
-        let mut budget = crate::V2ReadLimits::fixture().native_join_budget();
+        let mut budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
         let identities =
             crate::emit::identity_rows::identity_rows(&emission, &package, &mut budget).unwrap();
         let equality =
@@ -830,7 +830,7 @@ mod tests {
             },
             root.capability_report(),
             root.diagnostics(),
-            fsl_package_base::internal::canonical_limits(crate::EmitLimits::fixture()),
+            fsl_package_base::internal::canonical_limits(fsl_package_base::EmitLimits::fixture()),
         )
         .expect("the real IR writer encodes the selected package");
         let mut evidence = CheckedPackageEvidence::new();
@@ -843,7 +843,7 @@ mod tests {
         let read = crate::read::read_v2(
             &bytes,
             LibraryName::new(root.name()).expect("the importing identity"),
-            crate::V2ReadLimits::fixture(),
+            fsl_package_base::V2ReadLimits::fixture(),
             &evidence,
         );
         let crate::read::Read::Verified { admitted, .. } = read else {
@@ -868,7 +868,7 @@ mod tests {
                 .count(),
             1
         );
-        let mut budget = crate::V2ReadLimits::fixture().native_join_budget();
+        let mut budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
         let root_equality =
             crate::emit::equality_reader::equality_witness(&root_emission, &admitted, &mut budget)
                 .expect("the original root's unit witnesses");

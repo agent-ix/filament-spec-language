@@ -2308,7 +2308,6 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
                 EmitRefusal::UseLocationLimit { .. }
                 | EmitRefusal::UseLocationAllocation { .. }
                 | EmitRefusal::UseLocationEntryAllocation { .. }
-                | EmitRefusal::UseLocationKeyAllocation { .. }
                 | EmitRefusal::UseLocationSizeOverflow { .. }
                 | EmitRefusal::SourceUseOwnerRequired
                 | EmitRefusal::SourceUseContextChanged
@@ -2325,7 +2324,7 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
             Err(EmitRefusal::ProbabilisticModelNotEmitted { .. }) => {
                 panic!("the fixture set declares no random parameter, reward or workload")
             }
-            Err(EmitRefusal::TimedModelNotEmitted { .. } | EmitRefusal::TimedOrder(_)) => {
+            Err(EmitRefusal::TimedOrder(_)) => {
                 panic!("the fixture set declares no timed model")
             }
         }

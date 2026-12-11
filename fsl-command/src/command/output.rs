@@ -1884,12 +1884,13 @@ mod tests {
     #[trace("TC-3154", "FR-621-AC-17", "TC-709", "FR-254-AC-17")]
     fn an_emission_stop_renders_the_emitters_code_and_cause() {
         use fsl_analyze::analyze::GraphUnavailable;
-        let limit =
-            fsl_package::EmitRefusal::OutputLimit(fsl_foundation::diagnostic::LimitExceeded::new(
+        let limit = fsl_package_base::EmitRefusal::OutputLimit(
+            fsl_foundation::diagnostic::LimitExceeded::new(
                 fsl_foundation::Setting::EmitOutputBytes,
                 1,
                 2,
-            ));
+            ),
+        );
         for (stop, code, cause) in [
             (
                 GraphUnavailable::EmitRefused(Box::new(limit)),
@@ -2652,7 +2653,7 @@ mod tests {
                 let mut refusal = fsl_replay::spine::CompileRefusal::Emit(
                     fsl_replay::spine::EmitRefusal::ClockSelection(Box::new(
                         fsl_replay::spine::ClockSelectionRefusal {
-                            cause: fsl_replay::spine::ClockSelectionCause::UnusedClockSelection,
+                            cause: fsl_package_base::ClockSelectionCause::UnusedClockSelection,
                             clock: "innermost".to_owned(),
                             declaration: None,
                             supplied: None,
@@ -2922,7 +2923,7 @@ mod tests {
                 .expect("real first unpaid request");
             let failure = RunError::new(
                 RunCause::RecordingResultRead(crate::command::AnalyzeReadError::from(
-                    fsl_package::NativeJoinFailure::Rows(row).with_budget(&budget),
+                    fsl_package_base::NativeJoinFailure::Rows(row).with_budget(&budget),
                 )),
                 crate::Sources::default(),
             );
@@ -2944,9 +2945,9 @@ mod tests {
             let original = read
                 .source()
                 .unwrap()
-                .downcast_ref::<fsl_package::NativeJoinFailure>()
+                .downcast_ref::<fsl_package_base::NativeJoinFailure>()
                 .unwrap();
-            let fsl_package::NativeJoinFailure::Rows(original) = original.native() else {
+            let fsl_package_base::NativeJoinFailure::Rows(original) = original.native() else {
                 panic!("original row source");
             };
             assert_eq!(original.denied(), Some(denied));

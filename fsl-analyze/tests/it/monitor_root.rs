@@ -1128,10 +1128,9 @@ fn retained_source_tuple_rows_follow_the_plan_root_and_the_ir_join_accepts_them(
         assert_eq!(projected.source_tuple_view(), Some(row));
     }
     // The enum and collection rows follow the same rekey.
-    let enum_rows = root
-        .emission()
-        .selected_source_enum_rows(&mut native_budget)
-        .expect("budgeted enum rows");
+    let enum_rows =
+        fsl_package::test_support::selected_source_enum_rows(root.emission(), &mut native_budget)
+            .expect("budgeted enum rows");
     let color = enum_rows
         .iter()
         .find(|row| {
@@ -1632,12 +1631,11 @@ fn reach_model_type(reached: ReachedModelType) {
         .expect("same-emission identity rows");
     let equality = fsl_package::equality_witness(&emission, &package, &mut budget)
         .expect("same-emission equality rows");
-    let enums = emission
-        .selected_source_enum_rows(&mut budget)
+    let enums = fsl_package::test_support::selected_source_enum_rows(&emission, &mut budget)
         .expect("source enum adapter");
-    let model_shapes = emission
-        .selected_ir_model_enum_shape_rows(&mut budget)
-        .expect("model enum adapter");
+    let model_shapes =
+        fsl_package::test_support::selected_ir_model_enum_shape_rows(&emission, &mut budget)
+            .expect("model enum adapter");
     assert_eq!(
         model_shapes.len(),
         usize::from(!union),
@@ -1648,7 +1646,8 @@ fn reach_model_type(reached: ReachedModelType) {
         .iter()
         .enumerate()
         .map(|(index, row)| {
-            row.to_ir(
+            fsl_package::test_support::selected_source_collection_row_to_ir(
+                row,
                 &mut budget,
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::AdapterRow(index),

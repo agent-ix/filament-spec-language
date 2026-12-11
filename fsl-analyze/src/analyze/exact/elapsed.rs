@@ -344,13 +344,12 @@ pub(super) fn run(
     }
     let route = super::timed_route::timed_route(&system, &timed, claim, &limits, cancel);
     match route {
-        Some(super::timed_route::TimedRoute::Stopped(ProductStop::NativeConstruction(
-            stop,
-        ))) => return EngineReport::Refused(crate::analyze::items::native_construction(stop)),
-        Some(super::timed_route::TimedRoute::Stopped(ProductStop::Limit {
-            limit,
-            value,
-        })) => return settled(ExactProbBuildIssue::Limit { limit, value }, subject),
+        Some(super::timed_route::TimedRoute::Stopped(ProductStop::NativeConstruction(stop))) => {
+            return EngineReport::Refused(crate::analyze::items::native_construction(stop))
+        }
+        Some(super::timed_route::TimedRoute::Stopped(ProductStop::Limit { limit, value })) => {
+            return settled(ExactProbBuildIssue::Limit { limit, value }, subject)
+        }
         Some(super::timed_route::TimedRoute::Stopped(ProductStop::Cancelled(cause))) => {
             return settled(ExactProbBuildIssue::Cancelled(cause), subject);
         }

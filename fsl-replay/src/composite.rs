@@ -22,7 +22,7 @@ use crate::proof_result::{
 };
 use crate::scalar::{OperandRefusal, ScalarAgreement};
 use crate::witness::WitnessValue;
-use fsl_package::ObligationIdentity;
+use fsl_package_base::ObligationIdentity;
 
 /// One equality evaluation's outcome: the verdict under the claimed
 /// operator and the occurrence-pair count, counted with no early exit after

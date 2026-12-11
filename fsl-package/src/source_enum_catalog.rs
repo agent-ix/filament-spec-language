@@ -80,7 +80,7 @@ fn push<T>(
         charge(budget, at, NativeJoinChargeKind::Storage, 2)?;
         items
             .try_reserve_exact(1)
-            .map_err(|_| SourceEnumCatalogError::Allocation)?;
+            .map_err(|_| fsl_package_base::SourceEnumCatalogError::Allocation)?;
     }
     items.push(item);
     Ok(())
@@ -113,10 +113,12 @@ impl SourceEnumCatalog {
                     at,
                 )? || !text_equal(member.variant.case(), &member.case, budget, at)?
                 {
-                    return Err(SourceEnumCatalogError::InvalidJoinedInvariant {
-                        row_kind: SourceEnumRowKind::Source,
-                        index: sources.len(),
-                    });
+                    return Err(
+                        fsl_package_base::SourceEnumCatalogError::InvalidJoinedInvariant {
+                            row_kind: fsl_package_base::SourceEnumRowKind::Source,
+                            index: sources.len(),
+                        },
+                    );
                 }
                 native_row::enum_member(budget, at, member)?;
             }
@@ -125,7 +127,7 @@ impl SourceEnumCatalog {
                 charge(budget, at, NativeJoinChargeKind::Storage, 2)?;
                 sources
                     .try_reserve_exact(1)
-                    .map_err(|_| SourceEnumCatalogError::Allocation)?;
+                    .map_err(|_| fsl_package_base::SourceEnumCatalogError::Allocation)?;
             }
             sources.push(row.clone());
         }
@@ -133,7 +135,7 @@ impl SourceEnumCatalog {
         let mut models = Vec::new();
         models
             .try_reserve_exact(model_rows.len())
-            .map_err(|_| SourceEnumCatalogError::Allocation)?;
+            .map_err(|_| fsl_package_base::SourceEnumCatalogError::Allocation)?;
         for (index, row) in model_rows.iter().enumerate() {
             let at = locus(index, "source_enum_catalog_model");
             work(budget, at)?;
@@ -164,7 +166,7 @@ impl SourceEnumCatalog {
             native_row::items(budget, at, row.members.len())?;
             cases
                 .try_reserve_exact(row.members.len())
-                .map_err(|_| SourceEnumCatalogError::Allocation)?;
+                .map_err(|_| fsl_package_base::SourceEnumCatalogError::Allocation)?;
             for member in &row.members {
                 native_row::text(budget, at, &member.case)?;
                 cases.push(member.case.to_string());
@@ -175,9 +177,11 @@ impl SourceEnumCatalog {
                 row.declaration.shape.is_ordered(),
                 cases,
             )
-            .map_err(|_| SourceEnumCatalogError::InvalidJoinedInvariant {
-                row_kind: SourceEnumRowKind::Source,
-                index,
+            .map_err(|_| {
+                fsl_package_base::SourceEnumCatalogError::InvalidJoinedInvariant {
+                    row_kind: fsl_package_base::SourceEnumRowKind::Source,
+                    index,
+                }
             })?;
             for (case, member) in row.members.iter().enumerate() {
                 work(budget, at)?;
@@ -197,32 +201,34 @@ impl SourceEnumCatalog {
                     .chain(row.members[..case].iter().map(|member| &member.variant));
                 for previous in previous_variants {
                     if variant_equal(previous, &member.variant, budget, at)? {
-                        return Err(SourceEnumCatalogError::ConflictingMember {
-                            row_kind: SourceEnumRowKind::Source,
-                            index,
-                            case,
-                        });
+                        return Err(
+                            fsl_package_base::SourceEnumCatalogError::ConflictingMember {
+                                row_kind: fsl_package_base::SourceEnumRowKind::Source,
+                                index,
+                                case,
+                            },
+                        );
                     }
                 }
                 let value = declaration
                     .member(&member.case, member.member_key.clone())
-                    .map_err(|_| SourceEnumCatalogError::InvalidJoinedInvariant {
-                        row_kind: SourceEnumRowKind::Source,
-                        index,
+                    .map_err(|_| {
+                        fsl_package_base::SourceEnumCatalogError::InvalidJoinedInvariant {
+                            row_kind: fsl_package_base::SourceEnumRowKind::Source,
+                            index,
+                        }
                     })?;
                 members.record(value);
             }
         }
-        Ok(Self(Arc::new(SourceEnumCatalogData {
-            sources,
-            models,
-            members,
-        })))
+        Ok(Self(Arc::new(
+            fsl_package_base::internal::source_enum_catalog_data(sources, models, members),
+        )))
     }
 
     /// The single immutable index containing actual source and model members.
     pub fn enum_members(&self) -> &EnumMemberIndex {
-        &self.0.members
+        fsl_package_base::internal::source_enum_catalog_parts(&self.0).2
     }
 
     /// Match a complete ordered shape under the caller's original permission.
@@ -233,13 +239,14 @@ impl SourceEnumCatalog {
     ) -> Result<EnumScope<'a>, SourceEnumCatalogError> {
         let at = locus(0, "source_enum_catalog_shape");
         work(budget, at)?;
-        for (index, row) in self.0.sources.iter().enumerate() {
+        let (sources, models, _) = fsl_package_base::internal::source_enum_catalog_parts(&self.0);
+        for (index, row) in sources.iter().enumerate() {
             let at = locus(index, "source_enum_catalog_source_shape");
             if shape_equal(&row.declaration.shape, shape, budget, at)? {
                 return Ok(self.source_scope(index));
             }
         }
-        for (index, row) in self.0.models.iter().enumerate() {
+        for (index, row) in models.iter().enumerate() {
             let at = locus(index, "source_enum_catalog_model_shape");
             if shape_equal(&row.shape, shape, budget, at)? {
                 return Ok(EnumScope::Model {
@@ -258,7 +265,8 @@ impl SourceEnumCatalog {
     ) -> Result<EnumScope<'a>, SourceEnumCatalogError> {
         let at = locus(0, "source_enum_catalog_variant");
         work(budget, at)?;
-        for (index, row) in self.0.sources.iter().enumerate() {
+        let (sources, models, _) = fsl_package_base::internal::source_enum_catalog_parts(&self.0);
+        for (index, row) in sources.iter().enumerate() {
             let at = locus(index, "source_enum_catalog_source_variant");
             for member in &row.members {
                 if variant_equal(&member.variant, variant, budget, at)? {
@@ -266,7 +274,7 @@ impl SourceEnumCatalog {
                 }
             }
         }
-        for (index, row) in self.0.models.iter().enumerate() {
+        for (index, row) in models.iter().enumerate() {
             let at = locus(index, "source_enum_catalog_model_variant");
             for case in &row.cases {
                 if variant_equal(&case.variant, variant, budget, at)? {
@@ -280,7 +288,7 @@ impl SourceEnumCatalog {
     }
 
     fn source_scope(&self, index: usize) -> EnumScope<'_> {
-        let row = &self.0.sources[index];
+        let row = &fsl_package_base::internal::source_enum_catalog_parts(&self.0).0[index];
         match row.declaration.qualified_declaration.as_slice() {
             [name] => EnumScope::NamedSource { name },
             qualified_declaration => EnumScope::UnsupportedSourceScope {
@@ -302,25 +310,27 @@ impl SourceEnumCatalog {
         if let Err(error) = work(budget, at) {
             return error;
         }
-        let Some(row) = self.0.sources.get(index) else {
-            return SourceEnumCatalogError::InvalidJoinedInvariant {
-                row_kind: SourceEnumRowKind::Source,
+        let Some(row) = fsl_package_base::internal::source_enum_catalog_parts(&self.0)
+            .0
+            .get(index)
+        else {
+            return fsl_package_base::SourceEnumCatalogError::InvalidJoinedInvariant {
+                row_kind: fsl_package_base::SourceEnumRowKind::Source,
                 index,
             };
         };
         if row.declaration.qualified_declaration.len() == 1 {
-            return SourceEnumCatalogError::InvalidJoinedInvariant {
-                row_kind: SourceEnumRowKind::Source,
+            return fsl_package_base::SourceEnumCatalogError::InvalidJoinedInvariant {
+                row_kind: fsl_package_base::SourceEnumRowKind::Source,
                 index,
             };
         }
         if let Err(error) = charge(budget, at, NativeJoinChargeKind::Storage, 1) {
             return error;
         }
-        SourceEnumCatalogError::UnsupportedSourceScope(SourceEnumUnsupportedScope::from_catalog(
-            Arc::clone(&self.0),
-            index,
-        ))
+        fsl_package_base::SourceEnumCatalogError::UnsupportedSourceScope(
+            SourceEnumUnsupportedScope::from_catalog(Arc::clone(&self.0), index),
+        )
     }
 }
 
@@ -452,7 +462,7 @@ mod tests {
     const ENUMS: &str = "enum Status { READY, DONE }\nordered enum Level { LOW, MID, HIGH }\nfunction ready using v(s: Status): Boolean pure { s = Status::READY }\n";
 
     struct Fixture {
-        emission: crate::Emission,
+        emission: fsl_package_base::Emission,
         admitted: CheckedPackageV2,
         checked: crate::CheckedPackage,
     }
@@ -508,7 +518,7 @@ mod tests {
         };
         let emission = crate::emit(
             &checked,
-            &crate::EmitRequest::new(crate::EmitLimits::fixture()),
+            &crate::EmitRequest::new(fsl_package_base::EmitLimits::fixture()),
         )
         .unwrap();
         let wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).unwrap();
@@ -678,8 +688,8 @@ mod tests {
             assert!(
                 matches!(
                     SourceEnumCatalog::from_joined(&joined, &[], &mut ledger),
-                    Err(SourceEnumCatalogError::InvalidJoinedInvariant {
-                        row_kind: SourceEnumRowKind::Source, index: refused,
+                    Err(fsl_package_base::SourceEnumCatalogError::InvalidJoinedInvariant {
+                        row_kind: fsl_package_base::SourceEnumRowKind::Source, index: refused,
                     }) if refused == index
                 ),
                 "the catalog must refuse instead of substituting a different VariantId for {field}"
@@ -791,7 +801,7 @@ mod tests {
             assert!(budget.first_unpaid_locus().is_some());
             match error {
                 BuildStop::Adapter(error)
-                | BuildStop::Catalog(SourceEnumCatalogError::Native(error)) => {
+                | BuildStop::Catalog(fsl_package_base::SourceEnumCatalogError::Native(error)) => {
                     assert_eq!(error.denied(), Some(denied));
                     assert_eq!(error.locus(), budget.first_unpaid_locus());
                     assert_eq!(
@@ -847,7 +857,7 @@ mod tests {
             let mut short = NativeJoinBudget::new(work_limit, storage_limit);
             let error = SourceEnumCatalog::from_joined(&joined, &[], &mut short)
                 .expect_err("one-short catalog-only budget refuses");
-            let SourceEnumCatalogError::Native(error) = error else {
+            let fsl_package_base::SourceEnumCatalogError::Native(error) = error else {
                 panic!("budget denial retains its native owner error")
             };
             let denied = short
@@ -881,14 +891,14 @@ mod tests {
         let error = catalog
             .classify_shape(&row.declaration.shape, &mut budget)
             .unwrap_err();
-        let SourceEnumCatalogError::Native(original) = error else {
+        let fsl_package_base::SourceEnumCatalogError::Native(original) = error else {
             panic!("native lookup denial")
         };
         let denied = original.denied().unwrap();
         assert_eq!(denied.kind, NativeJoinChargeKind::Work);
         assert_eq!(denied.amount, 1);
         assert_eq!(original.configured_bound(), Some(0));
-        let SourceEnumCatalogError::Native(again) = catalog
+        let fsl_package_base::SourceEnumCatalogError::Native(again) = catalog
             .classify_variant(&row.members[0].variant, &mut budget)
             .unwrap_err()
         else {
@@ -926,7 +936,7 @@ mod tests {
                 allocation.count_total, 0,
                 "unpaid catalog construction must allocate nothing"
             );
-            let Some(SourceEnumCatalogError::Native(error)) = refusal else {
+            let Some(fsl_package_base::SourceEnumCatalogError::Native(error)) = refusal else {
                 panic!("original native denial")
             };
             assert_eq!(error.denied().unwrap().kind, kind);
@@ -996,11 +1006,11 @@ mod tests {
         let mut no_work = NativeJoinBudget::new(0, u64::MAX);
         assert!(matches!(
             catalog.unsupported_scope_refusal(index, &mut no_work),
-            SourceEnumCatalogError::Native(_)
+            fsl_package_base::SourceEnumCatalogError::Native(_)
         ));
         assert_eq!(Arc::strong_count(&catalog.0), strong_count);
         let mut no_storage = NativeJoinBudget::new(u64::MAX, 0);
-        let SourceEnumCatalogError::Native(error) =
+        let fsl_package_base::SourceEnumCatalogError::Native(error) =
             catalog.unsupported_scope_refusal(index, &mut no_storage)
         else {
             panic!("retaining an unsupported scope handle requires original storage permission")
@@ -1017,7 +1027,8 @@ mod tests {
         );
         drop(second);
         drop(catalog);
-        let SourceEnumCatalogError::UnsupportedSourceScope(context) = refusal else {
+        let fsl_package_base::SourceEnumCatalogError::UnsupportedSourceScope(context) = refusal
+        else {
             panic!("typed unsupported source scope")
         };
         assert_eq!(
@@ -1048,7 +1059,7 @@ mod tests {
             locus(7, "source_enum_nested_identity"),
         )
         .unwrap_err();
-        let SourceEnumCatalogError::Native(error) = error else {
+        let fsl_package_base::SourceEnumCatalogError::Native(error) = error else {
             panic!("scratch storage must be paid")
         };
         assert_eq!(error.denied().unwrap().kind, NativeJoinChargeKind::Storage);

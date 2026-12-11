@@ -151,7 +151,7 @@ impl<'p> BarePackage<'p> {
     /// shares its one admitted artifact rather than copying subtrees.
     ///
     /// # Errors
-    /// [`crate::DependencyJoinRefusal::Name`] when an artifact's package name
+    /// [`fsl_package_base::DependencyJoinRefusal::Name`] when an artifact's package name
     /// is this package's or an attached library's, before anything is joined;
     /// otherwise the original native join denial, without a partially joined
     /// view.
@@ -160,7 +160,7 @@ impl<'p> BarePackage<'p> {
         mut self,
         artifacts: &'p [crate::DependencyArtifact],
         budget: &mut NativeJoinBudget,
-    ) -> Result<Self, crate::DependencyJoinRefusal> {
+    ) -> Result<Self, fsl_package_base::DependencyJoinRefusal> {
         // A package's name keys its node ids, so two packages of one name
         // would define the same keys.
         let mut names: BTreeSet<&str> = std::iter::once(self.package)
@@ -171,7 +171,7 @@ impl<'p> BarePackage<'p> {
             .iter()
             .find(|artifact| !names.insert(artifact.package.name()))
         {
-            return Err(crate::DependencyJoinRefusal::Name {
+            return Err(fsl_package_base::DependencyJoinRefusal::Name {
                 package: artifact.package.name().to_owned(),
             });
         }
@@ -395,7 +395,7 @@ impl<'p> BarePackage<'p> {
             Result<SelectedExactIdentities, IdentityWitnessRefusal>,
             crate::bare_units::UnitDefinitions,
         ),
-        crate::NativeJoinFailure,
+        fsl_package_base::NativeJoinFailure,
     > {
         let none = crate::bare_units::UnitDefinitions::default();
         // Another package's rows are the equality stage's refusal to report.
@@ -412,7 +412,7 @@ impl<'p> BarePackage<'p> {
         ) {
             Ok(extended) => extended,
             Err(denial) if fsl_semantics::model::intake::is_native_budget_denial(&denial) => {
-                return Err(crate::NativeJoinFailure::from(denial).with_budget(budget));
+                return Err(fsl_package_base::NativeJoinFailure::from(denial).with_budget(budget));
             }
             Err(_) => return Ok((Err(IdentityWitnessRefusal::Unknown), none)),
         };
@@ -433,7 +433,10 @@ impl<'p> BarePackage<'p> {
                     }
                     None => return Ok((Err(IdentityWitnessRefusal::Unknown), none)),
                 };
-                Err(crate::NativeJoinFailure::UnitDefinitions { setting }.with_budget(budget))
+                Err(
+                    fsl_package_base::NativeJoinFailure::UnitDefinitions { setting }
+                        .with_budget(budget),
+                )
             }
             Err(_) => Ok((Err(IdentityWitnessRefusal::Unknown), none)),
         }
@@ -447,18 +450,18 @@ impl<'p> BarePackage<'p> {
     ///
     /// # Errors
     ///
-    /// [`crate::NativeJoinFailure`] retains IR's `ExhaustedWork` or
+    /// [`fsl_package_base::NativeJoinFailure`] retains IR's `ExhaustedWork` or
     /// `ExhaustedStorage` for identity/type projection, or its `WorkLimit` or
     /// `StorageLimit` for equality admission. No package is returned when
     /// `budget` runs out; the denial is never an unknown witness, a fault or
     /// an empty identity set. Resource denials carry a
-    /// [`crate::NativeJoinFailure::Limit`] diagnostic with the original owner
+    /// [`fsl_package_base::NativeJoinFailure::Limit`] diagnostic with the original owner
     /// error, caller-configured ceiling, setting and cumulative attempted charge.
     pub fn with_supply(
         mut self,
         supply: BareSupply<'p>,
         budget: &mut NativeJoinBudget,
-    ) -> Result<Self, crate::NativeJoinFailure> {
+    ) -> Result<Self, fsl_package_base::NativeJoinFailure> {
         self.joined = match supply.identities.selected(self.package, budget) {
             Ok(identities) => {
                 let (joined, units) =
@@ -468,10 +471,10 @@ impl<'p> BarePackage<'p> {
             }
             Err(IdentityJoinFailure::Witness(defect)) => Some(Err(defect)),
             Err(IdentityJoinFailure::Exhausted(denial)) => {
-                return Err(crate::NativeJoinFailure::from(*denial).with_budget(budget));
+                return Err(fsl_package_base::NativeJoinFailure::from(*denial).with_budget(budget));
             }
             Err(IdentityJoinFailure::Rows(denial)) => {
-                return Err(crate::NativeJoinFailure::Rows(denial).with_budget(budget));
+                return Err(fsl_package_base::NativeJoinFailure::Rows(denial).with_budget(budget));
             }
         };
         self.supply = Some(supply);
@@ -482,9 +485,8 @@ impl<'p> BarePackage<'p> {
                     .project_exact_type(&node.node_id, identities, budget);
                 if let Err(denial) = &projection {
                     if fsl_semantics::model::intake::is_native_budget_denial(denial) {
-                        return Err(
-                            crate::NativeJoinFailure::from(denial.clone()).with_budget(budget)
-                        );
+                        return Err(fsl_package_base::NativeJoinFailure::from(denial.clone())
+                            .with_budget(budget));
                     }
                 }
                 self.projections.insert(node.node_id.clone(), projection);
@@ -502,15 +504,17 @@ impl<'p> BarePackage<'p> {
             self.read_selected_objects(budget)?;
             let identities = self
                 .identities()
-                .ok_or(crate::SourceEnumCatalogError::MissingIdentityWitness)
-                .map_err(crate::NativeJoinFailure::from)?;
+                .ok_or(fsl_package_base::SourceEnumCatalogError::MissingIdentityWitness)
+                .map_err(fsl_package_base::NativeJoinFailure::from)?;
             self.source_enums = Some(
                 crate::SourceEnumCatalog::from_joined(
                     identities,
                     &supply.identities.model_enum_shapes,
                     budget,
                 )
-                .map_err(|error| crate::NativeJoinFailure::from(error).with_budget(budget))?,
+                .map_err(|error| {
+                    fsl_package_base::NativeJoinFailure::from(error).with_budget(budget)
+                })?,
             );
             self.read_population_catalog(budget)?;
         }
@@ -524,7 +528,7 @@ impl<'p> BarePackage<'p> {
     fn read_selected_objects(
         &mut self,
         budget: &mut NativeJoinBudget,
-    ) -> Result<(), crate::NativeJoinFailure> {
+    ) -> Result<(), fsl_package_base::NativeJoinFailure> {
         let Some(Ok(identities)) = &self.joined else {
             return Ok(());
         };
@@ -561,8 +565,9 @@ impl<'p> BarePackage<'p> {
                     }
                     Ok::<_, crate::NativeRowError>(tuples)
                 };
-                self.model_tuples = copy_tuples(budget)
-                    .map_err(|error| crate::NativeJoinFailure::Rows(error).with_budget(budget))?;
+                self.model_tuples = copy_tuples(budget).map_err(|error| {
+                    fsl_package_base::NativeJoinFailure::Rows(error).with_budget(budget)
+                })?;
                 let copy_records = |budget: &mut NativeJoinBudget| {
                     let locus = crate::native_row::start(budget, "model_record_world")?;
                     crate::native_row::items(budget, locus, declarations.records().len())?;
@@ -579,8 +584,9 @@ impl<'p> BarePackage<'p> {
                     }
                     Ok::<_, crate::NativeRowError>(records)
                 };
-                self.record_supertypes = copy_records(budget)
-                    .map_err(|error| crate::NativeJoinFailure::Rows(error).with_budget(budget))?;
+                self.record_supertypes = copy_records(budget).map_err(|error| {
+                    fsl_package_base::NativeJoinFailure::Rows(error).with_budget(budget)
+                })?;
                 self.objects = Ok(declarations
                     .objects()
                     .iter()
@@ -622,7 +628,9 @@ impl<'p> BarePackage<'p> {
                     }),
                 };
                 if fsl_semantics::model::intake::is_native_budget_denial(&refusal) {
-                    return Err(crate::NativeJoinFailure::from(refusal).with_budget(budget));
+                    return Err(
+                        fsl_package_base::NativeJoinFailure::from(refusal).with_budget(budget)
+                    );
                 }
                 self.objects = Err(());
                 self.model_tuples.clear();
@@ -638,7 +646,7 @@ impl<'p> BarePackage<'p> {
     fn read_population_catalog(
         &mut self,
         budget: &NativeJoinBudget,
-    ) -> Result<(), crate::NativeJoinFailure> {
+    ) -> Result<(), fsl_package_base::NativeJoinFailure> {
         use filament_contract_model::{
             CheckedModelPopulationCatalogError as CatalogError,
             CheckedModelPopulationCatalogLimitKind as Kind,
@@ -662,7 +670,7 @@ impl<'p> BarePackage<'p> {
                     Kind::Work => fsl_foundation::Setting::I2WorkUnits,
                     Kind::Entries => fsl_foundation::Setting::I2NativeJoinStorage,
                 };
-                return Err(crate::NativeJoinFailure::PopulationCatalog {
+                return Err(fsl_package_base::NativeJoinFailure::PopulationCatalog {
                     setting,
                     limit: fsl_foundation::diagnostic::LimitExceeded::new(
                         setting,
@@ -924,8 +932,8 @@ pub struct ReadIdentityRows {
     source_unions: Vec<SelectedSourceUnionRow>,
     source_enums: Vec<filament_contract_model::SelectedSourceEnumRow>,
     source_objects: Vec<SelectedSourceObjectRow>,
-    source_object_member_facts: Vec<Vec<crate::SourceObjectMemberFacts>>,
-    source_object_operations: Vec<Vec<crate::SourceObjectOperationFacts>>,
+    source_object_member_facts: Vec<Vec<fsl_package_base::SourceObjectMemberFacts>>,
+    source_object_operations: Vec<Vec<fsl_package_base::SourceObjectOperationFacts>>,
     source_operations: Vec<SelectedSourceOperationRow>,
     model_enum_declarations: Vec<filament_contract_model::SelectedModelEnumDeclarationRow>,
     model_enum_members: Vec<filament_contract_model::SelectedModelEnumMemberRow>,
@@ -1190,8 +1198,8 @@ struct SourceOperationJson {
 impl SourceObjectJson {
     fn of(
         row: &SelectedSourceObjectRow,
-        member_facts: &[crate::SourceObjectMemberFacts],
-        operations: &[crate::SourceObjectOperationFacts],
+        member_facts: &[fsl_package_base::SourceObjectMemberFacts],
+        operations: &[fsl_package_base::SourceObjectOperationFacts],
     ) -> Result<Self, IdentityFileRefusal> {
         let malformed = || IdentityFileRefusal::Malformed {
             member: IdentityMember::SourceObjects,
@@ -1204,22 +1212,22 @@ impl SourceObjectJson {
             .iter()
             .zip(member_facts)
             .map(|(member, facts)| {
-                if member.name.as_ref() != facts.admitted_name.as_ref()
-                    || member.optional != (facts.presence == Presence::Optional)
+                let (original_member_identity, admitted_name, presence, value_type) =
+                    fsl_package_base::internal::source_object_member_facts(facts);
+                if member.name.as_ref() != admitted_name
+                    || member.optional != (presence == Presence::Optional)
                 {
                     return Err(malformed());
                 }
                 Ok(SourceObjectMemberJson {
-                    original_member_identity: facts.original_member_identity.to_string(),
-                    admitted_name: facts.admitted_name.to_string(),
-                    presence: match facts.presence {
+                    original_member_identity: original_member_identity.to_string(),
+                    admitted_name: admitted_name.to_string(),
+                    presence: match presence {
                         Presence::Required => SourceObjectPresenceJson::Required,
                         Presence::Optional => SourceObjectPresenceJson::Optional,
                     },
                     type_node: member.type_node.clone(),
-                    value_type: facts
-                        .value_type
-                        .as_ref()
+                    value_type: value_type
                         .map(OriginalValueType::of)
                         .transpose()
                         .map_err(|_| malformed())?,
@@ -1256,19 +1264,23 @@ impl SourceObjectJson {
                 row.operations
                     .iter()
                     .zip(operations)
-                    .map(|(held, operation)| SourceObjectOperationJson {
-                        identity: operation.identity.to_string(),
-                        query: operation.query,
-                        clock_parameters: held
-                            .clock_parameters
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect(),
-                        parameters: held
-                            .parameters
-                            .iter()
-                            .map(SourceObjectParameterJson::of)
-                            .collect(),
+                    .map(|(held, operation)| {
+                        let (identity, query) =
+                            fsl_package_base::internal::source_object_operation_facts(operation);
+                        SourceObjectOperationJson {
+                            identity: identity.to_string(),
+                            query,
+                            clock_parameters: held
+                                .clock_parameters
+                                .iter()
+                                .map(ToString::to_string)
+                                .collect(),
+                            parameters: held
+                                .parameters
+                                .iter()
+                                .map(SourceObjectParameterJson::of)
+                                .collect(),
+                        }
                     })
                     .collect()
             } else {
@@ -1282,8 +1294,8 @@ impl SourceObjectJson {
     ) -> Result<
         (
             SelectedSourceObjectRow,
-            Vec<crate::SourceObjectMemberFacts>,
-            Vec<crate::SourceObjectOperationFacts>,
+            Vec<fsl_package_base::SourceObjectMemberFacts>,
+            Vec<fsl_package_base::SourceObjectOperationFacts>,
         ),
         IdentityFileRefusal,
     > {
@@ -1326,12 +1338,12 @@ impl SourceObjectJson {
                     _ => return Err(malformed()),
                 };
             members.push(entry);
-            facts.push(crate::SourceObjectMemberFacts {
-                original_member_identity: member.original_member_identity.into(),
-                admitted_name: member.admitted_name.into(),
+            facts.push(fsl_package_base::internal::source_object_member_facts_row(
+                member.original_member_identity.into(),
+                member.admitted_name.into(),
                 presence,
                 value_type,
-            });
+            ));
         }
         let row_operations = self
             .operations
@@ -1377,9 +1389,11 @@ impl SourceObjectJson {
             facts,
             self.operations
                 .into_iter()
-                .map(|operation| crate::SourceObjectOperationFacts {
-                    identity: operation.identity.into(),
-                    query: operation.query,
+                .map(|operation| {
+                    fsl_package_base::internal::source_object_operation_facts_row(
+                        operation.identity.into(),
+                        operation.query,
+                    )
                 })
                 .collect(),
         ))
@@ -1962,13 +1976,15 @@ impl ReadIdentityRows {
 
     /// The operations each source-object row's type declares itself, aligned
     /// with [`Self::source_objects`].
-    pub fn source_object_operations(&self) -> &[Vec<crate::SourceObjectOperationFacts>] {
+    pub fn source_object_operations(&self) -> &[Vec<fsl_package_base::SourceObjectOperationFacts>] {
         &self.source_object_operations
     }
 
     /// The exact member identities, presence and checked value types aligned
     /// with [`Self::source_objects`] and each object's members.
-    pub(crate) fn source_object_member_facts(&self) -> &[Vec<crate::SourceObjectMemberFacts>] {
+    pub(crate) fn source_object_member_facts(
+        &self,
+    ) -> &[Vec<fsl_package_base::SourceObjectMemberFacts>] {
         &self.source_object_member_facts
     }
 
@@ -2269,8 +2285,8 @@ impl ReadIdentityRows {
         source_unions: Vec<SelectedSourceUnionRow>,
         source_objects: Vec<SelectedSourceObjectRow>,
         source_operations: Vec<SelectedSourceOperationRow>,
-        source_object_member_facts: Vec<Vec<crate::SourceObjectMemberFacts>>,
-        source_object_operations: Vec<Vec<crate::SourceObjectOperationFacts>>,
+        source_object_member_facts: Vec<Vec<fsl_package_base::SourceObjectMemberFacts>>,
+        source_object_operations: Vec<Vec<fsl_package_base::SourceObjectOperationFacts>>,
     ) -> Self {
         Self {
             package: package.name().to_owned(),

@@ -16,7 +16,7 @@ use filament_contract_model::NativeJoinBudget;
 use filament_exact::NodeKey;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_package::CheckedPackage;
-use fsl_package::wire_id::WireGraph;
+use fsl_package_base::wire_id::WireGraph;
 use fsl_semantics::check::{composition_components, ComponentPackages, CompositionSlot};
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
@@ -344,9 +344,9 @@ impl SettlementRequest {
             let identity = slot.get_mut("identity").ok_or_else(invalid)?;
             let package = key.component_package.as_deref().ok_or_else(invalid)?;
             let assumptions = source_assumptions(key).map_err(|_| invalid())?;
-            fsl_package::wire_id::check_component_key_package(Some(package), identity)
+            fsl_package_base::wire_id::check_component_key_package(Some(package), identity)
                 .map_err(|_| invalid())?;
-            if fsl_package::wire_id::key_holds_index_segment(identity) {
+            if fsl_package_base::wire_id::key_holds_index_segment(identity) {
                 let graph = dependencies.get(package).ok_or_else(invalid)?;
                 *identity = context.component_key(
                     graph,
@@ -663,7 +663,7 @@ fn original_component_graph<'a>(
     slot: &DerivedSlot,
     graphs: &'a DependencyGraphs,
     pointer: &str,
-) -> Result<&'a fsl_package::wire_id::WireGraph, Fault> {
+) -> Result<&'a fsl_package_base::wire_id::WireGraph, Fault> {
     let SlotKey::Item(key) = &slot.key else {
         return Err(Fault::invalid(pointer.to_owned()));
     };
@@ -681,7 +681,7 @@ fn original_component_graph<'a>(
 fn normalize_bound_pair(
     pair: &Value,
     original: &Value,
-    graph: &fsl_package::wire_id::WireGraph,
+    graph: &fsl_package_base::wire_id::WireGraph,
     pointer: &str,
     context: Option<&super::accounting::Context>,
 ) -> Result<Value, RequestRefusal> {
@@ -1673,8 +1673,8 @@ fn source_sccs(
                         denied,
                         configured_bound,
                         locus,
-                    } => fsl_package::wire_id::WireGraphError::Materialization(
-                        fsl_package::wire_id::StructuralKeyMaterializationError::Budget {
+                    } => fsl_package_base::wire_id::WireGraphError::Materialization(
+                        fsl_package_base::wire_id::StructuralKeyMaterializationError::Budget {
                             denied,
                             configured_bound,
                             locus,
@@ -2111,13 +2111,13 @@ pub type DependencyGraphs = BTreeMap<String, WireGraph>;
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum DependencyGraphsRefusal {
     /// A dependency did not emit; the emit limit is
-    /// [`fsl_package::EmitRefusal::OutputLimit`].
+    /// [`fsl_package_base::EmitRefusal::OutputLimit`].
     #[error("the dependency {package} did not emit: {refusal}")]
     Emission {
         /// The dependency's package identity.
         package: String,
         /// Why it did not emit.
-        refusal: Box<fsl_package::EmitRefusal>,
+        refusal: Box<fsl_package_base::EmitRefusal>,
     },
     /// A dependency's emission holds no readable `semantic_graph`.
     #[error("the dependency {package} holds no readable graph: {message}")]
@@ -2137,7 +2137,7 @@ pub enum DependencyGraphsRefusal {
 /// [`DependencyGraphsRefusal`] for the first dependency that has no graph.
 pub fn dependency_graphs(
     package: &CheckedPackage,
-    emit: fsl_package::EmitLimits,
+    emit: fsl_package_base::EmitLimits,
 ) -> Result<DependencyGraphs, DependencyGraphsRefusal> {
     let mut graphs = DependencyGraphs::new();
     let request = fsl_package::EmitRequest::new(emit);
@@ -2215,7 +2215,7 @@ fn resolve_held_slots(
     if let Some(context) = context {
         context.json(slots, "planner_held_slot_copy")?;
     }
-    use fsl_package::wire_id::{
+    use fsl_package_base::wire_id::{
         check_component_key_package, component_key_structural, key_holds_index_segment,
     };
     let mut resolved = slots.to_vec();
@@ -2386,7 +2386,7 @@ mod original_context_tests {
     #[ignore = "QSL-4350"]
     fn source_and_admitted_settlement_retain_full_original_context_and_held_keys() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
-        let graphs = dependency_graphs(&fixture.source, fsl_package::EmitLimits::fixture())
+        let graphs = dependency_graphs(&fixture.source, fsl_package_base::EmitLimits::fixture())
             .expect("original dependency graphs");
         let mut native = ledger();
         let mut source = source_declaration(&fixture);
@@ -2439,7 +2439,7 @@ mod original_context_tests {
                 .component_package
                 .as_ref()
                 .expect("checked component owner");
-            held["slots"][index]["identity"] = fsl_package::wire_id::component_key_held(
+            held["slots"][index]["identity"] = fsl_package_base::wire_id::component_key_held(
                 &graphs[package],
                 &key.to_wire().expect("key"),
                 &source_assumptions(key).expect("slot indices"),
@@ -2498,7 +2498,7 @@ mod original_context_tests {
     #[ignore = "QSL-4350"]
     fn bound_premises_refuse_changed_settings_references_and_component_metadata() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
-        let graphs = dependency_graphs(&fixture.source, fsl_package::EmitLimits::fixture())
+        let graphs = dependency_graphs(&fixture.source, fsl_package_base::EmitLimits::fixture())
             .expect("original dependency graphs");
         let mut declaration = source_declaration(&fixture);
         let mut native = ledger();
@@ -2665,7 +2665,7 @@ mod original_context_tests {
     #[ignore = "QSL-4350"]
     fn original_native_unpaid_state_and_identity_ceiling_are_preserved() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
-        let graphs = dependency_graphs(&fixture.source, fsl_package::EmitLimits::fixture())
+        let graphs = dependency_graphs(&fixture.source, fsl_package_base::EmitLimits::fixture())
             .expect("original dependency graphs");
         let declaration = source_declaration(&fixture);
         let originals = original_requests(&declaration);
@@ -3089,6 +3089,6 @@ pub fn read_context_dependency_graph(
     bytes: &[u8],
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
-) -> Result<fsl_package::wire_id::WireGraph, RequestRefusal> {
+) -> Result<fsl_package_base::wire_id::WireGraph, RequestRefusal> {
     super::accounting::Context::new(original, cancel).graph(bytes)
 }

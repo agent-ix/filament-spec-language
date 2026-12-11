@@ -1157,7 +1157,7 @@ pub(super) fn raw_budget_charge(
     budget.accounted_charge(kind, amount, locus).map_err(|_| {
         match fsl_package::NativeRowError::from_budget(&budget) {
             Some(error) => RecordingRefusal::native_denial(
-                fsl_package::NativeJoinFailure::Rows(error).with_budget(&budget),
+                fsl_package_base::NativeJoinFailure::Rows(error).with_budget(&budget),
             ),
             None => RecordingRefusal::fault(
                 "recording-package-original-budget",

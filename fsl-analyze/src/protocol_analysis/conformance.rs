@@ -239,13 +239,13 @@ mod native_refusal_tests {
             )
             .unwrap_err();
         let row = fsl_package::NativeRowError::from_budget(&budget).unwrap();
-        let native = fsl_package::NativeJoinFailure::Rows(row).with_budget(&budget);
+        let native = fsl_package_base::NativeJoinFailure::Rows(row).with_budget(&budget);
         let limit = native.limit().unwrap().clone();
         let original = super::super::recording::RecordingRefusal::native_denial(native);
         let crate::analyze::Refusal::Recording(retained) = engine_refusal(&original) else {
             panic!("the engine must retain its actual typed source");
         };
-        let fsl_package::NativeJoinFailure::Rows(retained_row) =
+        let fsl_package_base::NativeJoinFailure::Rows(retained_row) =
             retained.native_join().unwrap().native()
         else {
             panic!("original native row");
@@ -265,7 +265,7 @@ mod native_refusal_tests {
         assert!(source
             .source()
             .unwrap()
-            .downcast_ref::<fsl_package::NativeJoinFailure>()
+            .downcast_ref::<fsl_package_base::NativeJoinFailure>()
             .is_some());
     }
 
@@ -3193,7 +3193,7 @@ impl ConformanceReplayRefusal {
 
     /// The unchanged native denial, including its first unpaid charge and locus.
     #[implements("FR-531-AC-30")]
-    pub fn native_join(&self) -> Option<&fsl_package::NativeJoinFailure> {
+    pub fn native_join(&self) -> Option<&fsl_package_base::NativeJoinFailure> {
         self.recording
             .as_ref()
             .and_then(super::recording::RecordingRefusal::native_join)

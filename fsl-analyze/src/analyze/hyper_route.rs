@@ -40,7 +40,7 @@ pub(super) fn search_parameters(
         core.set_limit("max_candidates", simulation.expansion.max_candidates)?;
         if let Some(constraint) = constraint.and_then(|name| simulation.input.constraint_node(name))
         {
-            core.set_constraint(fsl_package::wire_id::structural_id(&constraint))?;
+            core.set_constraint(fsl_package_base::wire_id::structural_id(&constraint))?;
         }
         Ok(())
     });
@@ -111,7 +111,8 @@ pub(super) fn hyper_item<'a>(
                     }
                     let slot_of = |name: &str| {
                         clause
-                            .identity().aliases()
+                            .identity()
+                            .aliases()
                             .iter()
                             .position(|alias| alias.as_str() == name)
                     };
@@ -181,7 +182,8 @@ pub(super) fn hyper_item<'a>(
                             evaluator_clause: &evaluator_clause,
                             facts,
                             subjects: clause
-                                .identity().aliases()
+                                .identity()
+                                .aliases()
                                 .iter()
                                 .map(|_| ModelSubject {
                                     simulation: simulation.clone(),
@@ -442,7 +444,11 @@ fn single(
             for (index, (parameter, instance)) in
                 clause.parameters().iter().zip(evidence.over()).enumerate()
             {
-                let Some(declared) = clause.parameters().get(index).map(|parameter| parameter.object()) else {
+                let Some(declared) = clause
+                    .parameters()
+                    .get(index)
+                    .map(|parameter| parameter.object())
+                else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
                 let reference = match system.written_reference(declared.clone(), instance) {
@@ -455,11 +461,8 @@ fn single(
                 .iter()
                 .map(|(parameter, reference)| (*parameter, reference))
                 .collect();
-            let locus = fsl_replay::graph_undefined_occurrence(
-                package,
-                evidence,
-                clause.occurrence(),
-            );
+            let locus =
+                fsl_replay::graph_undefined_occurrence(package, evidence, clause.occurrence());
             wire = match fsl_replay::graph_evidence_wire_for_parameters(
                 evidence,
                 StateGraphPropertyForm::Possible,
@@ -551,7 +554,10 @@ fn item_binding(
 ) -> Option<Option<fsl_replay::StateGraphInstance>> {
     let (Some(parameter), Some(declared), Some((_, key))) = (
         clause.parameters().first(),
-        clause.parameters().get(0).map(|parameter| parameter.object()),
+        clause
+            .parameters()
+            .get(0)
+            .map(|parameter| parameter.object()),
         instance.first(),
     ) else {
         return Some(None);
@@ -1035,7 +1041,7 @@ impl ReplayEnvelope<'_, '_> {
         let package = super::clause_item::read_package(emission.package().bytes(), &self.limits)
             .inspect_err(|error| capture_replay_stop(accounting, error))
             .map_err(Box::new)?;
-        let obligation = fsl_package::ObligationIdentity::new(node.clone(), None, 0);
+        let obligation = fsl_package_base::ObligationIdentity::new(node.clone(), None, 0);
         let identity = SubjectIdentity::of(&ModelSubject {
             simulation: self.simulation.clone(),
             proof_bounds: self.form.proof_bounds.clone(),

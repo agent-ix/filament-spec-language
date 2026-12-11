@@ -14,16 +14,16 @@ pub(crate) fn selected_source_enum_rows(
     emission: &Emission,
     budget: &mut NativeJoinBudget,
 ) -> Result<Vec<SelectedSourceEnumRow>, NativeRowError> {
-    /// Materialize complete source enum rows in canonical variant order under
-    /// the caller's shared native allowance.
-    ///
-    /// Every owned row and payload is precharged before copying. These are
-    /// original producer claims; IR's subsequent join establishes admission.
-    ///
-    /// # Errors
-    ///
-    /// A compact [`NativeRowError`] on an unpaid charge or an incomplete case
-    /// population. A preceding denial is preserved without resuming over it.
+    // Materialize complete source enum rows in canonical variant order under
+    // the caller's shared native allowance.
+    //
+    // Every owned row and payload is precharged before copying. These are
+    // original producer claims; IR's subsequent join establishes admission.
+    //
+    // # Errors
+    //
+    // A compact [`NativeRowError`] on an unpaid charge or an incomplete case
+    // population. A preceding denial is preserved without resuming over it.
     let locus = charge::start(budget, "selected_source_enum_rows")?;
     charge::items(
         budget,
@@ -115,13 +115,13 @@ pub(crate) fn selected_ir_model_enum_shape_rows(
     emission: &Emission,
     budget: &mut NativeJoinBudget,
 ) -> Result<Vec<filament_contract_model::SelectedModelEnumShapeRow>, NativeRowError> {
-    /// Convert model enum shape rows to IR's native selected-monitor row type,
-    /// preserving complete original shapes, cases and identities.
-    ///
-    /// # Errors
-    ///
-    /// A compact [`NativeRowError`] before an allocation whose charge cannot
-    /// be admitted by the caller's shared budget.
+    // Convert model enum shape rows to IR's native selected-monitor row type,
+    // preserving complete original shapes, cases and identities.
+    //
+    // # Errors
+    //
+    // A compact [`NativeRowError`] before an allocation whose charge cannot
+    // be admitted by the caller's shared budget.
     let locus = charge::start(budget, "selected_model_enum_shape_rows")?;
     charge::items(
         budget,
@@ -129,42 +129,49 @@ pub(crate) fn selected_ir_model_enum_shape_rows(
         emission.selected_model_enum_shape_rows().len(),
     )?;
     for (index, row) in emission.selected_model_enum_shape_rows().iter().enumerate() {
+        let (structural_node, _, selected_document, original_identity, shape, cases) =
+            fsl_package_base::internal::model_enum_shape_fields(row);
         let locus = NativeJoinLocus {
             source: NativeJoinLocusSource::AdapterRow(index),
             form: "model_enum_shape_row",
         };
-        charge::node(budget, locus, &row.structural_node)?;
-        charge::text(budget, locus, &row.selected_document)?;
-        charge::text(budget, locus, &row.original_identity)?;
-        charge::enum_shape(budget, locus, &row.shape)?;
-        charge::items(budget, locus, row.cases.len())?;
-        for case in &row.cases {
-            charge::node(budget, locus, &case.structural_node)?;
-            charge::text(budget, locus, &case.case)?;
-            charge::text(budget, locus, &case.member_original_identity)?;
-            charge::text(budget, locus, case.variant.case())?;
+        charge::node(budget, locus, structural_node)?;
+        charge::text(budget, locus, selected_document)?;
+        charge::text(budget, locus, original_identity)?;
+        charge::enum_shape(budget, locus, shape)?;
+        charge::items(budget, locus, cases.len())?;
+        for case in cases {
+            let (case_name, structural_node, _, member_original_identity, variant) =
+                fsl_package_base::internal::model_enum_shape_case_fields(case);
+            charge::node(budget, locus, structural_node)?;
+            charge::text(budget, locus, case_name)?;
+            charge::text(budget, locus, member_original_identity)?;
+            charge::text(budget, locus, variant.case())?;
         }
     }
     let mut rows = Vec::with_capacity(emission.selected_model_enum_shape_rows().len());
     for row in emission.selected_model_enum_shape_rows() {
+        let (structural_node, node_key, selected_document, original_identity, shape, cases) =
+            fsl_package_base::internal::model_enum_shape_fields(row);
         rows.push(filament_contract_model::SelectedModelEnumShapeRow {
-            structural_node: row.structural_node.clone(),
-            node_key: row.node_key.clone(),
-            selected_document: row.selected_document.clone(),
-            original_identity: row.original_identity.clone(),
-            shape: row.shape.clone(),
-            cases: row
-                .cases
+            structural_node: structural_node.clone(),
+            node_key: node_key.clone(),
+            selected_document: selected_document.into(),
+            original_identity: original_identity.into(),
+            shape: shape.clone(),
+            cases: cases
                 .iter()
-                .map(
-                    |case| filament_contract_model::SelectedModelEnumShapeCaseRow {
-                        case: case.case.clone(),
-                        structural_node: case.structural_node.clone(),
-                        member_key: case.member_key.clone(),
-                        member_original_identity: case.member_original_identity.clone(),
-                        variant: case.variant.clone(),
-                    },
-                )
+                .map(|case| {
+                    let (case_name, structural_node, member_key, member_identity, variant) =
+                        fsl_package_base::internal::model_enum_shape_case_fields(case);
+                    filament_contract_model::SelectedModelEnumShapeCaseRow {
+                        case: case_name.into(),
+                        structural_node: structural_node.clone(),
+                        member_key: member_key.clone(),
+                        member_original_identity: member_identity.into(),
+                        variant: variant.clone(),
+                    }
+                })
                 .collect(),
         });
     }
@@ -176,28 +183,30 @@ pub(crate) fn selected_source_collection_row_to_ir(
     budget: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
 ) -> Result<filament_contract_model::SelectedSourceCollectionRow, NativeRowError> {
-    /// Convert this already-selected collection row to IR's native row type.
-    /// Other retained collections in the emission are neither inspected nor
-    /// materialized. A map retains its original key before its value node.
-    /// `locus` identifies this row in the caller's retained selection.
-    ///
-    /// # Errors
-    ///
-    /// A compact [`NativeRowError`] on an unpaid charge.
+    // Convert this already-selected collection row to IR's native row type.
+    // Other retained collections in the emission are neither inspected nor
+    // materialized. A map retains its original key before its value node.
+    // `locus` identifies this row in the caller's retained selection.
+    //
+    // # Errors
+    //
+    // A compact [`NativeRowError`] on an unpaid charge.
     charge::start(budget, locus.form)?;
     charge::work(budget, locus, 1)?;
-    charge::node(budget, locus, &row.structural_node)?;
-    charge::node(budget, locus, &row.base_node)?;
-    if let Some(key) = &row.key_node {
+    let (structural_node, base_node, key_node, element_node, value_type) =
+        fsl_package_base::internal::source_collection_fields(row);
+    charge::node(budget, locus, structural_node)?;
+    charge::node(budget, locus, base_node)?;
+    if let Some(key) = key_node {
         charge::node(budget, locus, key)?;
     }
-    charge::node(budget, locus, &row.element_node)?;
-    charge::value_type(budget, locus, &row.value_type)?;
+    charge::node(budget, locus, element_node)?;
+    charge::value_type(budget, locus, value_type)?;
     Ok(filament_contract_model::SelectedSourceCollectionRow {
-        structural_node: row.structural_node.clone(),
-        base_node: row.base_node.clone(),
-        key_node: row.key_node.clone(),
-        element_node: row.element_node.clone(),
-        value_type: row.value_type.clone(),
+        structural_node: structural_node.clone(),
+        base_node: base_node.clone(),
+        key_node: key_node.cloned(),
+        element_node: element_node.clone(),
+        value_type: value_type.clone(),
     })
 }

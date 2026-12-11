@@ -192,7 +192,7 @@ pub(in crate::emit) fn renumber(
     // walk may enter a nested function body transitively. Walk every expression
     // node so those uses can be identified as well.
     let mut needed = multiply_used(graph);
-    let invariant = |_| EmitRefusal::SourceMapInvariant;
+    let invariant = |_| fsl_package_base::EmitRefusal::SourceMapInvariant;
     let mut function_index = HashMap::<NodeKey, usize>::new();
     let mut omitted_functions = HashSet::<usize>::new();
     let mut at = 0;
@@ -340,7 +340,7 @@ pub(in crate::emit) fn renumber(
                 } else {
                     None
                 }
-                .ok_or(EmitRefusal::SourceMapInvariant)?;
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
                 let ordinal = slots.len() as u64;
                 slots.push(Slot::Synthetic { from, ordinal });
             }
@@ -424,7 +424,7 @@ fn apply(
                 .insert(entry.ordinal, entry.clone())
                 .is_some()
             {
-                return Err(EmitRefusal::SourceMapInvariant);
+                return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
             }
         }
     }
@@ -470,7 +470,7 @@ fn apply(
         .iter()
         .any(|(position, entries)| !entries.is_empty() && !inserted.contains(position))
     {
-        return Err(EmitRefusal::SourceMapInvariant);
+        return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
     }
     *source_map = rebuilt;
     Ok(())
@@ -489,7 +489,7 @@ pub(in crate::emit) fn rewalk(
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &mut Vec<CheckedSourceMapEntry>,
 ) -> Result<(BTreeMap<CheckedNodeId, Mapping>, Synthetics), EmitRefusal> {
-    let carry = |reason| EmitRefusal::RequirementRowCarry(reason);
+    let carry = |reason| fsl_package_base::EmitRefusal::RequirementRowCarry(reason);
     let finals = nodes
         .get(..base_nodes.len())
         .ok_or(carry("the writer's graph holds fewer nodes than the base"))?;
@@ -925,7 +925,7 @@ fn relabel_term_data_inner(
             // The selected original record moves exactly once. Its root/visit,
             // region, semantic path and per-use ordinal are not rank-paired.
             if relabel(&row.application, &mut row.occurrence).is_none() {
-                return Err(EmitRefusal::UseLocationInvariant { locus: None });
+                return Err(fsl_package_base::EmitRefusal::UseLocationInvariant { locus: None });
             }
         }
     }
@@ -1277,7 +1277,7 @@ mod rewalk_tests {
         let removed = BTreeMap::from([(id("app"), vec![(1, None)])]);
         assert!(matches!(
             relabel_term_data(&removed, &Synthetics::new(), &mut data),
-            Err(super::EmitRefusal::UseLocationInvariant { .. })
+            Err(fsl_package_base::EmitRefusal::UseLocationInvariant { .. })
         ));
     }
 }

@@ -459,7 +459,7 @@ fn subsystem_base(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     product: &ProbProduct,
-    item: &fsl_package::ObligationIdentity,
+    item: &fsl_package_base::ObligationIdentity,
     start: ProbStateId,
     stop: &[bool],
     label: &dyn Fn(usize, usize) -> bool,

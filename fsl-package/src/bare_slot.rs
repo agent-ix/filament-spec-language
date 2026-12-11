@@ -90,7 +90,7 @@ pub enum BareSelectionFailure {
     Equality(EqualityWitnessRefusal),
     /// A caller-owned native work charge was denied while constructing the
     /// package's owning type environment.
-    NativeJoin(crate::NativeJoinFailure),
+    NativeJoin(fsl_package_base::NativeJoinFailure),
     /// The descriptor names no slot (FR-390 "Selection and supply admission",
     /// rules 1 and 2).
     Slot(SlotSelectionFailure),
@@ -118,7 +118,7 @@ pub enum BareSourceOperationFailure {
     /// Identity, anchor, or clause projection refusal.
     Selection(BareSelectionFailure),
     /// Caller-owned native work budget exhaustion.
-    NativeJoin(crate::NativeJoinFailure),
+    NativeJoin(fsl_package_base::NativeJoinFailure),
 }
 
 impl From<BareSelectionFailure> for BareSourceOperationFailure {
@@ -135,7 +135,7 @@ impl From<SlotSelectionFailure> for BareSourceOperationFailure {
 
 impl From<crate::native_row::NativeRowError> for BareSourceOperationFailure {
     fn from(failure: crate::native_row::NativeRowError) -> Self {
-        Self::NativeJoin(crate::NativeJoinFailure::Rows(failure))
+        Self::NativeJoin(fsl_package_base::NativeJoinFailure::Rows(failure))
     }
 }
 
@@ -645,7 +645,7 @@ impl<'p> BarePackage<'p> {
             .source_operation_validation_work_bound(package);
         crate::native_row::work(budget, locus, selected_work_bound).map_err(|failure| {
             BareSourceOperationFailure::NativeJoin(
-                crate::NativeJoinFailure::Rows(failure).with_budget(budget),
+                fsl_package_base::NativeJoinFailure::Rows(failure).with_budget(budget),
             )
         })?;
         let selected_work_limit = u64::try_from(selected_work_bound)
@@ -674,7 +674,7 @@ impl<'p> BarePackage<'p> {
             })?;
         crate::native_row::work(budget, locus, u128::from(read.work())).map_err(|failure| {
             BareSourceOperationFailure::NativeJoin(
-                crate::NativeJoinFailure::Rows(failure).with_budget(budget),
+                fsl_package_base::NativeJoinFailure::Rows(failure).with_budget(budget),
             )
         })?;
         let Some(callable) = read.callable() else {

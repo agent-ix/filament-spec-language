@@ -25,13 +25,13 @@ pub(crate) fn admitted_equality(
     application: &filament_contract_model::CheckedNodeId,
     occurrence: &filament_contract_model::CheckedOccurrence,
     budget: &mut filament_contract_model::NativeJoinBudget,
-) -> Result<AdmittedEqualityDecision, crate::NativeJoinFailure> {
-    /// Read the admitted equality decision for one exact emitted application.
-    /// The producer rows supply only identity correspondence; IR validates
-    /// them against this package's admitted decision before returning it.
+) -> Result<AdmittedEqualityDecision, fsl_package_base::NativeJoinFailure> {
+    // Read the admitted equality decision for one exact emitted application.
+    // The producer rows supply only identity correspondence; IR validates
+    // them against this package's admitted decision before returning it.
     let rows = equality_rows(emission, budget)?;
     admitted_equality_from(emission, &rows, package, application, occurrence, budget)
-        .map_err(|error| crate::NativeJoinFailure::Equality(Box::new(error)))
+        .map_err(|error| fsl_package_base::NativeJoinFailure::Equality(Box::new(error)))
 }
 
 /// [`Self::admitted_equality`] over rows already built by

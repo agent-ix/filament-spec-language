@@ -5,12 +5,12 @@
 //! its own code; the two share only the data types (`ObligationIdentity`,
 //! `ClaimBinding`, `StateContext`).
 
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_exact::ObjectReference;
 use fsl_eval::automaton::{ContextActivation, ContextBinding, ContextRoot, StateContext};
 use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::NotSimulated;
 use fsl_replay::{ClaimBinding, ExactProbabilityGraphError};
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
 
 #[cfg(test)]
@@ -259,13 +259,16 @@ mod tests {
         let bound = reference("m1");
         let context = monitor_context(claim, Some(&bound)).expect("a context");
         let parameter = claim
-            .over().and_then(|over| over.2)
+            .over()
+            .and_then(|over| over.2)
             .expect("the over parameter node")
             .clone();
         let expected = StateContext {
             root: ContextRoot::Clause(claim.facts().occurrence().expect("an occurrence").clone()),
-            profile: fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
-                .expect("a temporal profile"),
+            profile: fsl_semantics::check::temporal_profile_from_identity(
+                claim.profile().identity(),
+            )
+            .expect("a temporal profile"),
             activation: ContextActivation::Origin,
             binding: vec![ContextBinding::instance(parameter, "m1")],
         };

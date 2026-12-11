@@ -3,7 +3,7 @@
 //! operations over a caller-owned handle, and compose to a checked,
 //! emitted package.
 
-use fsl_package::EmitLimits;
+use fsl_package_base::EmitLimits;
 use fsl_semantics::check::capability_wire;
 use fsl_semantics::check::Edge;
 use std::collections::BTreeMap;
@@ -2293,7 +2293,7 @@ fn aggregate_package_accepts_temporal_selection_from_later_source() {
     assert!(matches!(
         &*refusal,
         CompileRefusal::Emit(
-            fsl_package::EmitRefusal::SurplusTemporalClockSelection { .. },
+            fsl_package_base::EmitRefusal::SurplusTemporalClockSelection { .. },
             _
         )
     ));
@@ -3668,7 +3668,7 @@ fn read_back(
         LibraryName::new(identity).expect("a non-empty identity"),
         packages,
         &mut AdmittedPackages::default(),
-        fsl_package::V2ReadLimits::fixture(),
+        fsl_package_base::V2ReadLimits::fixture(),
         EmitLimits::fixture(),
     )
     .unwrap_or_else(|refusal| panic!("the I2 reader refused {identity}: {refusal}"));

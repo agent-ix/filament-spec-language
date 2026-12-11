@@ -7,15 +7,13 @@ use alloc::vec::Vec;
 use filament_contract_model::{CheckedNodeId, SelectedModelEnumShapeRow, SelectedSourceEnumRow};
 use filament_semantic_value::enumeration::EnumMemberIndex;
 
-use crate::NativeRowError;
+use crate::native_row::NativeRowError;
 
 /// The authenticated row family at a catalog construction refusal.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SourceEnumRowKind {
     /// An enum declared by an admitted source unit.
     Source,
-    /// An enum declared by an admitted model document.
-    Model,
 }
 
 /// A catalog failure, retaining the original native denial without allocation.
@@ -65,11 +63,20 @@ pub enum SourceEnumCatalogError {
 #[derive(Debug)]
 pub struct SourceEnumCatalogData {
     /// Authenticated source enum rows.
+    #[cfg(feature = "test-support")]
     pub sources: Vec<SelectedSourceEnumRow>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) sources: Vec<SelectedSourceEnumRow>,
     /// Authenticated model enum rows.
+    #[cfg(feature = "test-support")]
     pub models: Vec<SelectedModelEnumShapeRow>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) models: Vec<SelectedModelEnumShapeRow>,
     /// Shared runtime member lookup index.
+    #[cfg(feature = "test-support")]
     pub members: EnumMemberIndex,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) members: EnumMemberIndex,
 }
 
 /// Original unsupported source metadata retained without copying its payload.

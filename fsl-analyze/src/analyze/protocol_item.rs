@@ -32,7 +32,6 @@ use fsl_replay::{
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 
-
 use super::clause_item::{
     clause_name, replay_wire, request_and_envelope_model_subject, ReplayInputs, ReplayShape,
     WireParts, CLAUSE_TRANSCRIPT,

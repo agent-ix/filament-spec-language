@@ -21,6 +21,13 @@ use std::num::NonZeroUsize;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use filament_canonical::{Encode, Reservation, ReservationDenied, Sink, Writer};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ClaimActivation;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ReachTarget;
+use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Meter, ObjectReference, Rational, RationalArithmetic, WorkScope};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -30,7 +37,7 @@ use fsl_eval::simulation::model::{
     WeightedStep,
 };
 use fsl_eval::simulation::TransitionSystem;
-use fsl_package::ObligationIdentity;
+use fsl_package_base::ObligationIdentity;
 use fsl_replay::{
     Combined, ExactProbBuildIssue, ExactProbabilityGraphError, ExactProbabilityValue, InstanceFold,
     InstanceRecordStep, InstanceVerdict, ModelCheckLimit, ProbabilisticCounterexample,
@@ -38,13 +45,6 @@ use fsl_replay::{
     ProbabilityDocumentLimits, ProbabilityProductKey, ProbabilityWitnessPath,
     ProbabilityWitnessStep, ProductAction,
 };
-use filament_checked::model::probabilistic::Bound;
-use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::ClaimActivation;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ReachTarget;
-use filament_checked::model::task::Workload;
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;
@@ -213,10 +213,7 @@ impl Instances {
         };
         let overs = match &claim.over() {
             None => vec![None],
-            Some(over) => references(system, over.1)?
-                .into_iter()
-                .map(Some)
-                .collect(),
+            Some(over) => references(system, over.1)?.into_iter().map(Some).collect(),
         };
         Ok(Self {
             initials: system.try_initial()?,

@@ -503,7 +503,7 @@ fn selected_frame(package: &CheckedPackage, node: &VerificationPlanNode) -> bool
         .any(|selected| {
             node.claim
                 .node
-                .matches_structural(&fsl_package::wire_id::structural_id(&selected.key()))
+                .matches_structural(&fsl_package_base::wire_id::structural_id(&selected.key()))
                 && selected.node_tag() == fsl_semantics::check::NodeTag::State
                 && selected.semantic_form() == "frame"
         })
@@ -542,7 +542,7 @@ fn claim(package: &CheckedPackage, node: &VerificationPlanNode) -> Option<Occurr
                 .graph()
                 .occurrences()
                 .find_map(|(key, origin, _)| {
-                    let structural = fsl_package::wire_id::structural_id(&key);
+                    let structural = fsl_package_base::wire_id::structural_id(&key);
                     (node.claim.node.matches_structural(&structural)
                         && requested_role.as_str() == Some(origin.role().as_str())
                         && origin.ordinal() == node.claim.occurrence.ordinal)

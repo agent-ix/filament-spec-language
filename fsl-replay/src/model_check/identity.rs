@@ -26,9 +26,10 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::{
     read_import_view, resolve_clause_root, resolve_hyper_root, resolve_state_graph_root,
     AdmittedPackageRead, AdmittedPackages, AnalysisEmission, CheckedPackage, CheckedPackageV2,
-    ClauseRootUnresolved, EmissionGraph, EmissionIdentity, EmissionIdentityKind, EmitRefusal,
-    ImportViewRefusal, TemporalClockSelection, UseEmissionBudget, V2ReadLimits,
+    ClauseRootUnresolved, EmissionIdentityKind, EmitRefusal, ImportViewRefusal,
+    TemporalClockSelection, UseEmissionBudget, V2ReadLimits,
 };
+use fsl_package_base::{EmissionGraph, EmissionIdentity};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
@@ -129,7 +130,7 @@ impl ClauseIdentity {
         clause: &CheckedTemporalClause,
         temporal_clock_selections: &[TemporalClockSelection],
         cancel: &Cancel,
-        emit: fsl_package::EmitLimits,
+        emit: fsl_package_base::EmitLimits,
     ) -> Result<Self, ClauseRootRefusal> {
         Self::resolve_reading(package, clause, || {
             read_back(
@@ -191,11 +192,11 @@ impl ClauseIdentity {
             .ok_or_else(|| ClauseRootRefusal::Undeclared {
                 name: clause.name().to_owned(),
             })?;
-        let facts =
-            package.graph().temporal_clause_facts_of(node).ok_or_else(|| {
-                ClauseRootRefusal::Undeclared {
-                    name: clause.name().to_owned(),
-                }
+        let facts = package
+            .graph()
+            .temporal_clause_facts_of(node)
+            .ok_or_else(|| ClauseRootRefusal::Undeclared {
+                name: clause.name().to_owned(),
             })?;
         let triple = node_occurrence(node);
         // FR-1000's pending reference-literal node lowers to a typed literal
@@ -322,7 +323,7 @@ fn read_back<'a>(
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     temporal_clock_selections: &[TemporalClockSelection],
     cancel: &Cancel,
-    emit: fsl_package::EmitLimits,
+    emit: fsl_package_base::EmitLimits,
 ) -> Result<IdentityRead<'a>, ClauseRootRefusal> {
     // A package that carries its original prepared source owner is emitted by
     // an explicit independent operation: this read supplies its own owner under
@@ -431,7 +432,7 @@ impl StateGraphIdentity {
         claim: &CheckedStateGraphClaim,
         temporal_clock_selections: &[TemporalClockSelection],
         cancel: &Cancel,
-        emit: fsl_package::EmitLimits,
+        emit: fsl_package_base::EmitLimits,
     ) -> Result<Self, ClauseRootRefusal> {
         Self::resolve_reading(claim, || {
             read_back(
@@ -531,7 +532,7 @@ impl ClauseHyperIdentity {
         clause: &CheckedHyperClause,
         temporal_clock_selections: &[TemporalClockSelection],
         cancel: &Cancel,
-        emit: fsl_package::EmitLimits,
+        emit: fsl_package_base::EmitLimits,
     ) -> Result<Self, ClauseRootRefusal> {
         Self::resolve_reading(package, clause, || {
             read_back(

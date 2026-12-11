@@ -765,7 +765,7 @@ step Impl::Counter::retryB -> stutter;
         );
         let emitted = fsl_package::emit(
             world.package(),
-            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+            &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::fixture()),
         )
         .expect("the checked protocol package emits");
         let read = fsl_package::read_evaluation_emission(
@@ -774,13 +774,13 @@ step Impl::Counter::retryB -> stutter;
             fsl_semantics::library::LibraryName::new(emitted.package().name())
                 .expect("library identity"),
             world.package_provision(),
-            fsl_package::V2ReadLimits::fixture(),
-            fsl_package::EmitLimits::fixture(),
+            fsl_package_base::V2ReadLimits::fixture(),
+            fsl_package_base::EmitLimits::fixture(),
             fsl_package::SourceWitnessSupplier::new(&emitted),
         )
         .expect("the protocol package reads");
         let admitted = read.admitted();
-        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+        let mut budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
         let identities = fsl_package::identity_rows(&emitted, admitted, &mut budget)
             .expect("original identities");
         let equality = fsl_package::equality_witness(&emitted, admitted, &mut budget)
@@ -822,8 +822,8 @@ step Impl::Counter::retryB -> stutter;
             fsl_semantics::library::LibraryName::new(emitted.package().name())
                 .expect("same library identity"),
             world.package_provision(),
-            fsl_package::V2ReadLimits::fixture(),
-            fsl_package::EmitLimits::fixture(),
+            fsl_package_base::V2ReadLimits::fixture(),
+            fsl_package_base::EmitLimits::fixture(),
             fsl_package::SourceWitnessSupplier::new(&emitted),
         )
         .expect("a separate bounded read of the same compiler emission");

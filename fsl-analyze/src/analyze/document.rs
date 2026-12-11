@@ -12,7 +12,9 @@
 //! FR-331 request item ([`ClaimItem::request_item_wire`]) so it can be
 //! requested again exactly.
 
-use fsl_semantics::check::{capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES};
+use fsl_semantics::check::{
+    capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU32, NonZeroU64};
 
@@ -34,13 +36,15 @@ use fsl_replay::{
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{CandidateOutcome, EvidenceKind, ItemEvidence, Registry};
-use fsl_semantics::model::observation::{DocumentProvision};
+use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 pub use crate::engine_kernel::document_selection::DocumentSelection;
-pub use crate::protocol_analysis::recording_request::{ActivatedRoleMember, ActivatedRolePopulation};
+pub use crate::protocol_analysis::recording_request::{
+    ActivatedRoleMember, ActivatedRolePopulation,
+};
 
 use super::request::ProtocolAnalysisSelection;
 use super::{
@@ -2157,8 +2161,7 @@ fn hyper_clause_extent(
     else {
         return Ok(None);
     };
-    let facts =
-        package.graph().hyper_clause_facts_of(clause).ok_or(())?;
+    let facts = package.graph().hyper_clause_facts_of(clause).ok_or(())?;
     let metadata = fsl_semantics::source::hyper_clause_metadata(clause, facts, claim.node());
     metadata
         .requirements()
@@ -2192,7 +2195,12 @@ fn value_clause_claim_extent(
     };
     let roots: Vec<(filament_exact::NodeKey, &filament_exact::ValueType)> = parameters
         .into_iter()
-        .zip(callable.parameters().iter().map(|(_, value_type)| value_type))
+        .zip(
+            callable
+                .parameters()
+                .iter()
+                .map(|(_, value_type)| value_type),
+        )
         .collect();
     fsl_semantics::family::requirements::classify_extent(&roots, graph.scope().types(), u64::MAX)
         .ok()
@@ -2805,7 +2813,9 @@ fn resolve_one_at_occurrence(
     let probabilistic = if let Some(value) = probabilistic_member {
         let checked = package.graph().probabilistic_claim_at(&claim);
         let default_evidence = match checked {
-            Some(checked) if fsl_semantics::check::claim_exact_only(checked.claim()) => EvidenceKind::Exact,
+            Some(checked) if fsl_semantics::check::claim_exact_only(checked.claim()) => {
+                EvidenceKind::Exact
+            }
             _ => EvidenceKind::Statistical,
         };
         let long_run = checked.is_some_and(|checked| {
@@ -2874,8 +2884,9 @@ fn resolve_one_at_occurrence(
         None if protocol_analysis_kind => ExtentClassification::Unbounded {
             finite_bound_available: false,
         },
-        None if kind == Capability::ProbabilisticSatisfaction => {
-            package.graph().probabilistic_claim_at(&claim)
+        None if kind == Capability::ProbabilisticSatisfaction => package
+            .graph()
+            .probabilistic_claim_at(&claim)
             .map(|checked| {
                 ExtentClassification::of(
                     fsl_semantics::check::probabilistic_claim_requirements(
@@ -2885,8 +2896,7 @@ fn resolve_one_at_occurrence(
                     .extent(),
                 )
             })
-            .unwrap_or(ExtentClassification::Bounded)
-        }
+            .unwrap_or(ExtentClassification::Bounded),
         None if kind == Capability::ValueValidity => {
             value_clause_extent(package, name, &node, &claim)
         }
@@ -3784,16 +3794,17 @@ fn resolve_protocol_freedom(
         ItemKind::LoopInvariant | ItemKind::LoopTermination => {
             let (_, path) = name.split_once("::")?;
             let path = path.split("::").collect::<Vec<_>>();
-            let control = checked
-                .controls()
-                .controls()
-                .iter()
-                .find(|control| control.path().iter().map(String::as_str).eq(path.iter().copied()))?;
-            let repeat = checked
-                .slots()
-                .repeats()
-                .iter()
-                .find(|repeat| repeat.node() == control.node() && repeat.loop_proof().is_some())?;
+            let control = checked.controls().controls().iter().find(|control| {
+                control
+                    .path()
+                    .iter()
+                    .map(String::as_str)
+                    .eq(path.iter().copied())
+            })?;
+            let repeat =
+                checked.slots().repeats().iter().find(|repeat| {
+                    repeat.node() == control.node() && repeat.loop_proof().is_some()
+                })?;
             if kind == ItemKind::LoopTermination && repeat.maximum().is_some() {
                 return Some(invalid_kind(index, Some(name), "inapplicable-kind"));
             }
@@ -3935,7 +3946,9 @@ pub(super) fn claim_timed(
         .graph()
         .temporal_clauses()
         .iter()
-        .find(|clause| &OccurrenceKey::new(clause.identity().clone(), clause.claim().clone()) == claim)
+        .find(|clause| {
+            &OccurrenceKey::new(clause.identity().clone(), clause.claim().clone()) == claim
+        })
         .and_then(|clause| match &clause.clause().over().1 {
             filament_exact::ValueType::Reference(object) => {
                 Some(object.original().package().to_owned())
@@ -4385,7 +4398,8 @@ fn append_hyper_subject_items(
         {
             aliases.extend(
                 clause
-                    .identity().aliases()
+                    .identity()
+                    .aliases()
                     .iter()
                     .map(|alias| alias.as_str().to_owned()),
             );
@@ -5582,7 +5596,7 @@ fn with_settlement<'a, R>(
         Vec<String>,
         BTreeMap<RequestIndex, super::ItemRoute>,
         BTreeMap<RequestIndex, bool>,
-        Option<&fsl_package::Emission>,
+        Option<&fsl_package_base::Emission>,
         fsl_eval::simulation::model::ReferenceBudget,
         Box<dyn FnOnce() -> Result<SettledRun, AnalyzeDocumentError> + '_>,
     ) -> R,
@@ -8094,7 +8108,7 @@ mod graph_failure_tests {
     #[test]
     fn a_cause_less_emission_failure_keeps_its_original_typed_representation() {
         let cause = super::super::GraphUnavailable::EmitRefused(Box::new(
-            fsl_package::EmitRefusal::SourceMapInvariant,
+            fsl_package_base::EmitRefusal::SourceMapInvariant,
         ));
         let error = unavailable_graph_record(RequestIndex::new(0), &cause)
             .expect_err("there is no published item catalog cause to invent");

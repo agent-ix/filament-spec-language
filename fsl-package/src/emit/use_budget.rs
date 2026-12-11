@@ -27,8 +27,8 @@ impl UseEmissionBudget {
     pub fn new(limits: EmitLimits, cancel: &Cancel) -> Self {
         Self {
             ledger: filament_contract_model::NativeJoinBudget::new(
-                limits.use_location_work_units,
-                limits.use_location_storage,
+                fsl_package_base::internal::emit_limit_values(&limits).1,
+                fsl_package_base::internal::emit_limit_values(&limits).2,
             ),
             cancel: cancel.clone(),
             first_denial: None,
@@ -45,8 +45,9 @@ impl UseEmissionBudget {
 
     pub(crate) fn matches_context(&self, limits: EmitLimits, cancel: &Cancel) -> bool {
         self.cancel == *cancel
-            && self.ledger.work_limit() == limits.use_location_work_units
-            && self.ledger.storage_limit() == limits.use_location_storage
+            && self.ledger.work_limit() == fsl_package_base::internal::emit_limit_values(&limits).1
+            && self.ledger.storage_limit()
+                == fsl_package_base::internal::emit_limit_values(&limits).2
     }
     /// Preserve a prepared capture's original denial in the emitter envelope.
     pub fn source_refusal(error: SourceUseRefusal<EmitRefusal>) -> EmitRefusal {
@@ -84,7 +85,7 @@ impl UseEmissionBudget {
     > {
         if self.prepared_graph.is_some() {
             return Err(fsl_semantics::check::SourcePreparedCheckRefusal::Source(
-                SourceUseRefusal::Budget(EmitRefusal::SourceUseContextChanged),
+                SourceUseRefusal::Budget(fsl_package_base::EmitRefusal::SourceUseContextChanged),
             ));
         }
         let cancel = self.cancel.clone();
@@ -122,7 +123,7 @@ impl UseEmissionBudget {
     ) -> Result<(), EmitRefusal> {
         if let Some(identity) = &self.prepared_graph {
             if !identity.matches(graph) {
-                return Err(EmitRefusal::SourceUseOwnerRequired);
+                return Err(fsl_package_base::EmitRefusal::SourceUseOwnerRequired);
             }
         } else {
             self.prepared_graph = Some(graph.source_use_identity());
@@ -201,10 +202,10 @@ impl UseEmissionBudget {
             .checked_mul(
                 std::mem::size_of::<filament_contract_model::CheckedUseSemanticLocation>() as u128,
             )
-            .ok_or(EmitRefusal::UseLocationSizeOverflow { locus })?;
-        copied
-            .try_reserve_exact(rows.len())
-            .map_err(|_| EmitRefusal::UseLocationAllocation { requested, locus })?;
+            .ok_or(fsl_package_base::EmitRefusal::UseLocationSizeOverflow { locus })?;
+        copied.try_reserve_exact(rows.len()).map_err(|_| {
+            fsl_package_base::EmitRefusal::UseLocationAllocation { requested, locus }
+        })?;
         for (index, row) in rows.iter().enumerate() {
             let locus = SourceUseLocus::OutputRow(index);
             self.charge(NativeJoinChargeKind::Work, 1, locus)?;
@@ -223,9 +224,12 @@ impl UseEmissionBudget {
                 .checked_mul(
                     std::mem::size_of::<filament_contract_model::CheckedKeyOrdinal>() as u128,
                 )
-                .ok_or(EmitRefusal::UseLocationSizeOverflow { locus })?;
+                .ok_or(fsl_package_base::EmitRefusal::UseLocationSizeOverflow { locus })?;
             down.try_reserve_exact(row.location.down.len())
-                .map_err(|_| EmitRefusal::UseLocationAllocation { requested, locus })?;
+                .map_err(|_| fsl_package_base::EmitRefusal::UseLocationAllocation {
+                    requested,
+                    locus,
+                })?;
             for step in &row.location.down {
                 self.charge(NativeJoinChargeKind::Work, 1, locus)?;
                 if let filament_contract_model::CheckedKeyOrdinal::BeyondSafe(text) = step {
@@ -255,7 +259,7 @@ impl UseEmissionBudget {
     fn poll(&self) -> Result<(), EmitRefusal> {
         self.cancel.poll();
         match self.cancel.tripped() {
-            Some(cause) => Err(EmitRefusal::Cancelled { cause }),
+            Some(cause) => Err(fsl_package_base::EmitRefusal::Cancelled { cause }),
             None => Ok(()),
         }
     }
@@ -264,13 +268,13 @@ impl UseEmissionBudget {
 
     fn denied(&mut self, native: crate::NativeRowError, locus: SourceUseLocus) -> EmitRefusal {
         let Some(denied) = native.denied() else {
-            return EmitRefusal::UseLocationInvariant { locus: Some(locus) };
+            return fsl_package_base::EmitRefusal::UseLocationInvariant { locus: Some(locus) };
         };
         let Some(original_locus) = native.locus() else {
-            return EmitRefusal::UseLocationInvariant { locus: Some(locus) };
+            return fsl_package_base::EmitRefusal::UseLocationInvariant { locus: Some(locus) };
         };
         if original_locus.source != NativeJoinLocusSource::AuthorityRow {
-            return EmitRefusal::UseLocationInvariant { locus: Some(locus) };
+            return fsl_package_base::EmitRefusal::UseLocationInvariant { locus: Some(locus) };
         }
         let locus = *self.first_denial.get_or_insert(locus);
         let consumed = self.ledger.consumed();
@@ -287,9 +291,9 @@ impl UseEmissionBudget {
             ),
         };
         let Some(actual) = u128::from(before).checked_add(denied.amount) else {
-            return EmitRefusal::UseLocationSizeOverflow { locus };
+            return fsl_package_base::EmitRefusal::UseLocationSizeOverflow { locus };
         };
-        EmitRefusal::UseLocationLimit {
+        fsl_package_base::EmitRefusal::UseLocationLimit {
             limit: fsl_foundation::diagnostic::LimitExceeded::new(setting, bound, actual),
             locus,
             native_amount: denied.amount,
@@ -367,23 +371,27 @@ impl UseProducerBudget for UseEmissionBudget {
 pub(super) fn source_use_refusal(error: SourceUseRefusal<EmitRefusal>) -> EmitRefusal {
     match error {
         SourceUseRefusal::Budget(error) => error,
-        SourceUseRefusal::MissingRoot => EmitRefusal::UseLocationInvariant { locus: None },
+        SourceUseRefusal::MissingRoot => {
+            fsl_package_base::EmitRefusal::UseLocationInvariant { locus: None }
+        }
         SourceUseRefusal::Inconsistent(locus) => {
-            EmitRefusal::UseLocationInvariant { locus: Some(locus) }
+            fsl_package_base::EmitRefusal::UseLocationInvariant { locus: Some(locus) }
         }
         SourceUseRefusal::Allocation { requested, locus } => {
-            EmitRefusal::UseLocationAllocation { requested, locus }
+            fsl_package_base::EmitRefusal::UseLocationAllocation { requested, locus }
         }
         SourceUseRefusal::EntryAllocation {
             additional,
             source,
             locus,
-        } => EmitRefusal::UseLocationEntryAllocation {
+        } => fsl_package_base::EmitRefusal::UseLocationEntryAllocation {
             additional,
             source,
             locus,
         },
-        SourceUseRefusal::SizeOverflow(locus) => EmitRefusal::UseLocationSizeOverflow { locus },
+        SourceUseRefusal::SizeOverflow(locus) => {
+            fsl_package_base::EmitRefusal::UseLocationSizeOverflow { locus }
+        }
     }
 }
 
@@ -406,7 +414,7 @@ mod tests {
             .charge(NativeJoinChargeKind::Work, 3, locus)
             .unwrap_err();
         let (native, native_locus) = refusal.native_use_charge().unwrap();
-        let EmitRefusal::UseLocationLimit {
+        let fsl_package_base::EmitRefusal::UseLocationLimit {
             limit,
             locus: actual,
             ..
@@ -425,7 +433,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(repeated.native_use_charge(), Some((native, native_locus)));
         assert!(
-            matches!(&repeated, EmitRefusal::UseLocationLimit { locus: actual, .. } if *actual == locus)
+            matches!(&repeated, fsl_package_base::EmitRefusal::UseLocationLimit { locus: actual, .. } if *actual == locus)
         );
         let repeated_limit = repeated.limit().unwrap();
         assert_eq!(repeated_limit.setting(), limit.setting());
@@ -435,7 +443,7 @@ mod tests {
         cancel.cancel(filament_exact::CancelCause::Deadline);
         assert!(matches!(
             budget.charge(NativeJoinChargeKind::Storage, 1, locus),
-            Err(EmitRefusal::Cancelled {
+            Err(fsl_package_base::EmitRefusal::Cancelled {
                 cause: filament_exact::CancelCause::Deadline
             })
         ));
@@ -443,7 +451,7 @@ mod tests {
         let mut fresh = UseEmissionBudget::new(EmitLimits::fixture(), &cancel);
         assert!(matches!(
             fresh.charge(NativeJoinChargeKind::Work, 1, locus),
-            Err(EmitRefusal::Cancelled {
+            Err(fsl_package_base::EmitRefusal::Cancelled {
                 cause: filament_exact::CancelCause::Deadline
             })
         ));

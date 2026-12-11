@@ -97,12 +97,14 @@ impl EmissionGraph {
         Ok(Some(identity))
     }
     /// The original full node-index graph, after canonical rekeying.
+    #[cfg(feature = "test-support")]
     #[implements("FR-621-AC-31")]
     pub fn graph(&self) -> &WireGraph {
         &self.graph
     }
 
     /// Each unavailable declaration and its original typed emission cause.
+    #[cfg(feature = "test-support")]
     #[implements("FR-621-AC-31")]
     pub fn unavailable(&self) -> &BTreeMap<NodeKey, EmitRefusal> {
         &self.unavailable

@@ -601,14 +601,14 @@ fn decode<E: From<RequestDefect>>(
         invocation,
         observation,
         source_invocation,
-        obligation_identity: fsl_package::ObligationIdentity::new(
+        obligation_identity: fsl_package_base::ObligationIdentity::new(
             node(
                 &obligation["node_id"],
                 "/obligation_identity/node_id",
                 &graph,
             )?,
             optional(&obligation["model"], |value| {
-                text(value, "/obligation_identity/model").map(fsl_package::ModelIdentity::new)
+                text(value, "/obligation_identity/model").map(fsl_package_base::obligation_identity::ModelIdentity::new)
             })?,
             ordinal,
         ),
@@ -1160,7 +1160,7 @@ mod tests {
             0,
         )
         .unwrap();
-        let id = fsl_package::wire_id::structural_id(&key);
+        let id = fsl_package_base::wire_id::structural_id(&key);
         let graph = fsl_replay::WireGraph::new([&id]).unwrap();
         let declaration = graph.wire_value(&key).unwrap();
         let record = json!({"kind":"record", "declaration":declaration, "fields":[

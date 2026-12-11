@@ -19,9 +19,9 @@ pub use base::{
     EmissionIdentity, EmissionIdentityKind, EmitRefusal, NativeJoinLimitError, OmissionCause,
     OmittedNode, OrderFault, OrderFault as TimedOrderFault, SelectedModelEnumShapeCaseRow,
     SelectedModelEnumShapeRow, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
-    SelectedSourceRecordRow, SourceObjectMemberFacts, SourceObjectOperationFacts,
-    TemporalBindingRows, TemporalClauseRef, TemporalClockSelection, TemporalRows,
-    UnsupportedWire, SourceMapDefect, V2ReadRefusal,
+    SelectedSourceRecordRow, SourceMapDefect, SourceObjectMemberFacts, SourceObjectOperationFacts,
+    TemporalBindingRows, TemporalClauseRef, TemporalClockSelection, TemporalRows, UnsupportedWire,
+    V2ReadRefusal,
 };
 #[cfg(feature = "std")]
 #[doc(hidden)]
@@ -36,22 +36,19 @@ mod checked;
 pub use checked::{EmitLimits, EmittedPackage};
 
 #[cfg(feature = "std")]
-pub mod native_join_failure;
+mod native_join_failure;
 #[cfg(feature = "std")]
 pub use native_join_failure::{DependencyJoinRefusal, NativeJoinFailure};
 
 #[cfg(feature = "std")]
-pub mod native_row;
-#[cfg(feature = "std")]
-pub use native_row::{NativeRowError, NativeRowErrorCode};
+mod native_row;
 
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod obligation_identity;
 #[cfg(feature = "std")]
 pub use obligation_identity::{
-    ObligationIdentity, ObligationIdentityCodecError, ObligationIdentityCodecErrorCode,
-    ObligationIdentityError,
+    ObligationIdentity, ObligationIdentityCodecError, ObligationIdentityError,
 };
 
 #[cfg(feature = "std")]
@@ -63,17 +60,16 @@ pub use read_limits::{NativeJoinLimits, V2ReadLimits};
 mod source_enum_error;
 #[cfg(feature = "std")]
 pub use source_enum_error::{
-    SourceEnumCatalogData, SourceEnumCatalogError, SourceEnumRowKind,
-    SourceEnumUnsupportedScope,
+    SourceEnumCatalogData, SourceEnumCatalogError, SourceEnumRowKind, SourceEnumUnsupportedScope,
 };
 
 #[cfg(feature = "std")]
 mod term_scan;
 
-#[cfg(feature = "std")]
+#[cfg(all(feature = "std", feature = "test-support"))]
 #[doc(hidden)]
 pub mod number;
-#[cfg(feature = "std")]
+#[cfg(all(feature = "std", feature = "test-support"))]
 pub use number::*;
 
 #[cfg(feature = "std")]

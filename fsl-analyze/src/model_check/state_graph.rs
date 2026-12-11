@@ -117,7 +117,7 @@ pub struct StateGraphRequest<'a> {
     pub subject: ModelSubject<'a>,
     /// Explicit clock configuration for every configured temporal clause in
     /// the checked package, keyed by exact source and declaration locus.
-    pub temporal_clock_selections: Vec<fsl_package::TemporalClockSelection>,
+    pub temporal_clock_selections: Vec<fsl_package_base::TemporalClockSelection>,
     /// The subject's state-graph items.
     pub items: Vec<StateGraphItem<'a>>,
     /// State-space reductions selected by the request (FR-159, ADR-022 GR-1).

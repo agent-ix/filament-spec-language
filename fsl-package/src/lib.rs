@@ -179,6 +179,7 @@ mod read;
 mod source_model_read;
 #[cfg(feature = "std")]
 mod term_scan;
+#[cfg(all(feature = "std", feature = "test-support"))]
 pub use fsl_package_base::number;
 #[cfg(feature = "std")]
 pub use probabilistic_read::ProbabilisticReadFault;
@@ -283,10 +284,9 @@ pub use filament_contract_model::{
     CheckedUseLocationSlot, ValueForm,
 };
 #[cfg(feature = "std")]
-pub use fsl_package_base::{NativeRowError, NativeRowErrorCode};
+pub use fsl_package_base::internal::native_row::{NativeRowError, NativeRowErrorCode};
 pub use obligation_identity::{
-    ModelIdentity, ObligationIdentity, ObligationIdentityCodecError,
-    ObligationIdentityCodecErrorCode, ObligationIdentityError,
+    ModelIdentity, ObligationIdentity, ObligationIdentityCodecError, ObligationIdentityError,
 };
 #[cfg(feature = "std")]
 pub use protocol_occurrence::{
@@ -344,6 +344,34 @@ pub use emit::checked_node_id_of;
 #[doc(hidden)]
 pub mod test_support {
     use filament_contract_model::{CheckedSemanticNodeV2, CheckedSourceMapEntry};
+
+    /// Materialize the selected source-enum rows for an integration-test
+    /// assertion without exposing the writer's producer helper in normal builds.
+    pub fn selected_source_enum_rows(
+        emission: &fsl_package_base::Emission,
+        budget: &mut filament_contract_model::NativeJoinBudget,
+    ) -> Result<Vec<filament_contract_model::SelectedSourceEnumRow>, crate::NativeRowError> {
+        crate::read::selected_rows::selected_source_enum_rows(emission, budget)
+    }
+
+    /// Materialize selected model-enum shapes for an integration-test
+    /// assertion without exposing the writer's producer helper in normal builds.
+    pub fn selected_ir_model_enum_shape_rows(
+        emission: &fsl_package_base::Emission,
+        budget: &mut filament_contract_model::NativeJoinBudget,
+    ) -> Result<Vec<filament_contract_model::SelectedModelEnumShapeRow>, crate::NativeRowError>
+    {
+        crate::read::selected_rows::selected_ir_model_enum_shape_rows(emission, budget)
+    }
+
+    /// Convert one selected collection row for an integration-test assertion.
+    pub fn selected_source_collection_row_to_ir(
+        row: &fsl_package_base::SelectedSourceCollectionRow,
+        budget: &mut filament_contract_model::NativeJoinBudget,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<filament_contract_model::SelectedSourceCollectionRow, crate::NativeRowError> {
+        crate::read::selected_rows::selected_source_collection_row_to_ir(row, budget, locus)
+    }
 
     /// One explicit observer supplied for one emission. Production entrypoints
     /// use a no-op observer; test-support callers own accumulated state.

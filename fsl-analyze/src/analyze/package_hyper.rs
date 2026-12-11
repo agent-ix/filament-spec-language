@@ -113,7 +113,8 @@ impl<'a> PackageHyperSubject<'a> {
             };
             let subjects: Vec<_> = self
                 .source_clause
-                .identity().aliases()
+                .identity()
+                .aliases()
                 .iter()
                 .map(|_| ModelSubject {
                     simulation: simulation.clone(),
@@ -420,7 +421,10 @@ impl<'a> PackageHyperSubject<'a> {
             });
             let wire = if let Some(evidence) = settled.evidence.as_ref() {
                 let reference = match (
-                    source_clause.parameters().get(0).map(|parameter| parameter.object()),
+                    source_clause
+                        .parameters()
+                        .get(0)
+                        .map(|parameter| parameter.object()),
                     evidence.over().first(),
                 ) {
                     (Some(declared), Some(instance)) => {

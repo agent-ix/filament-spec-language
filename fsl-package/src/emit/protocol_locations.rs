@@ -191,7 +191,7 @@ pub(super) fn term_rows<L>(
             // leaves no application to key the row to: refuse rather
             // than drop the row.
             if always_application(node) {
-                return Err(EmitRefusal::UnrecordedProtocolTerm {
+                return Err(fsl_package_base::EmitRefusal::UnrecordedProtocolTerm {
                     location: at.clone(),
                 });
             }
@@ -255,7 +255,7 @@ pub(super) fn term_rows<L>(
 }
 
 fn refusal(application: &NodeKey) -> EmitRefusal {
-    EmitRefusal::MissingProtocolLocationContext {
+    fsl_package_base::EmitRefusal::MissingProtocolLocationContext {
         application: application.clone(),
     }
 }
@@ -491,7 +491,9 @@ fn term_application<'c>(
         (Some(key), Some(_)) => Err(refusal(key)),
         (None, _) => Err(keys
             .first()
-            .map_or(EmitRefusal::SourceMapInvariant, |key| refusal(key))),
+            .map_or(fsl_package_base::EmitRefusal::SourceMapInvariant, |key| {
+                refusal(key)
+            })),
     }
 }
 
@@ -700,7 +702,7 @@ protocol Places using p over (call: Reference<C::ConfigVersion>) on each (opened
             &package,
             fsl_semantics::library::LibraryName::new("fixture").expect("library"),
             &packages,
-            crate::V2ReadLimits::fixture(),
+            fsl_package_base::V2ReadLimits::fixture(),
             super::super::EmitLimits::fixture(),
         )
         .expect("the actual emitted protocol and all its locations admit");

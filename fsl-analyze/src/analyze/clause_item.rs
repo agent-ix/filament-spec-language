@@ -31,6 +31,7 @@ use fsl_eval::simulation::protocol::{PackageProtocolProgram, ProtocolTransition}
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_foundation::RequestIndex;
 use fsl_package::{CheckedPackage, ObligationIdentity};
+use fsl_package_base::EmissionGraph;
 use fsl_replay::{
     replay_model_subject, replay_model_trace_with_temporal_selections,
     replay_protocol_trace_from_model_subject_package, replay_protocol_trace_from_package,
@@ -172,7 +173,7 @@ pub struct ClauseSubject<'a> {
     temporal: Option<super::TemporalItem>,
     /// The run's clock selections of the declarations over a model subject,
     /// which the checker's S4 emit reads (FR-640).
-    selections: Vec<fsl_package::TemporalClockSelection>,
+    selections: Vec<fsl_package_base::TemporalClockSelection>,
 }
 
 impl<'a> ClauseSubject<'a> {
@@ -716,7 +717,7 @@ pub(crate) fn read_package(
 /// then refuses as it names.
 pub(super) fn model_selections(
     package: &CheckedPackage,
-) -> Vec<fsl_package::TemporalClockSelection> {
+) -> Vec<fsl_package_base::TemporalClockSelection> {
     fsl_replay::spine::RequestClocks::model_selections(package).unwrap_or_default()
 }
 
@@ -744,7 +745,7 @@ pub(crate) fn selected_model_subject_occurrence(
 pub(super) fn clock_selections(
     package: &CheckedPackage,
     provision: &super::SourceProvision,
-) -> Vec<fsl_package::TemporalClockSelection> {
+) -> Vec<fsl_package_base::TemporalClockSelection> {
     let mut selections = provision.temporal_selections().to_vec();
     for derived in model_selections(package) {
         if !selections.iter().any(|held| {
@@ -925,7 +926,9 @@ pub(crate) fn request_and_envelope_model_subject<
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
     let target = ModelSubjectTarget::from_occurrence(occurrence)
         .ok_or_else(|| fault("model-subject-occurrence"))?;
-    let model = fsl_package::ModelIdentity::new(occurrence.node().package().to_owned());
+    let model = fsl_package_base::obligation_identity::ModelIdentity::new(
+        occurrence.node().package().to_owned(),
+    );
     let ordinal = u32::try_from(occurrence.origin().ordinal())
         .map_err(|_| fault("model-subject-obligation-ordinal"))?;
     let identity = ObligationIdentity::new(occurrence.node().clone(), Some(model), ordinal);
@@ -1009,7 +1012,7 @@ fn retained_replay_envelope(
     shape: &ReplayShape,
     payload: &TemporalCounterexample,
 ) -> Result<Option<WitnessEnvelope<TemporalCounterexample>>, ReplayRefusal> {
-    let fsl_package::AnalysisEmission::GraphOnly { graph, .. } =
+    let fsl_package_base::AnalysisEmission::GraphOnly { graph, .. } =
         crate::provider::emit_selected_for_analysis(
             inputs.package,
             &clock_selections(inputs.package, inputs.provision),
@@ -1018,8 +1021,9 @@ fn retained_replay_envelope(
     else {
         return Ok(None);
     };
-    match graph.identity(
-        fsl_package::EmissionIdentityKind::Temporal,
+    match EmissionGraph::identity(
+        &graph,
+        fsl_package_base::EmissionIdentityKind::Temporal,
         &shape.occurrence,
     ) {
         Ok(Some(_)) => replay_envelope(shape, payload, inputs.limits, inputs.backend).map(Some),
@@ -2531,10 +2535,10 @@ protocol Flow using p over (input: M::Widget) on origin {
         let admitted = fsl_package::admit_checked_package(
             bytes,
             &packages,
-            fsl_package::V2ReadLimits::bounded(1 << 24),
+            fsl_package_base::V2ReadLimits::bounded(1 << 24),
         )
         .expect("the strict reader admits the actual replay emission");
-        let graph = fsl_package::wire_id::WireGraph::read_package_bytes(bytes)
+        let graph = fsl_package_base::wire_id::WireGraph::read_package_bytes(bytes)
             .expect("the replay package identities");
         let node = graph
             .wire_id(

@@ -36,7 +36,7 @@ use fsl_replay::value_check::{ValueCheckSelection, ValueTarget};
 use fsl_replay::{Certification, InconclusiveCause, Value};
 use fsl_route::request::{ExtentClassification, ItemKind, RequirementItem};
 use fsl_route::{BackendDescriptor, CandidateOutcome, ProviderOrigin, Registry};
-use fsl_package::wire_id::WireGraph;
+use fsl_package_base::wire_id::WireGraph;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
@@ -2268,7 +2268,7 @@ pub struct ProviderItemInput<'a> {
     /// The ceiling on the package's emission.
     pub emit: EmitLimits,
     /// The strict reader's ceilings on the package read back.
-    pub read: fsl_package::V2ReadLimits,
+    pub read: fsl_package_base::V2ReadLimits,
     /// The claim's target.
     pub selection: Result<ValueTarget<'a>, ValueCheckSelection>,
 }
@@ -2281,7 +2281,7 @@ pub(crate) struct ProviderWork<'a> {
     packages: &'a ModelPackageInput,
     routed: Option<RequirementItem>,
     emit: EmitLimits,
-    read: fsl_package::V2ReadLimits,
+    read: fsl_package_base::V2ReadLimits,
     selection: ProviderSelection<'a>,
 }
 
@@ -2416,7 +2416,7 @@ pub(crate) struct PackageCompositionProviderInput<'a> {
     pub(crate) packages: &'a ModelPackageInput,
     pub(crate) routed: Option<RequirementItem>,
     pub(crate) emit: EmitLimits,
-    pub(crate) read: fsl_package::V2ReadLimits,
+    pub(crate) read: fsl_package_base::V2ReadLimits,
     pub(crate) target: CompositionTarget,
 }
 
@@ -2426,7 +2426,7 @@ pub(crate) struct PackageProviderInput<'a> {
     pub(crate) packages: &'a ModelPackageInput,
     pub(crate) routed: Option<RequirementItem>,
     pub(crate) emit: EmitLimits,
-    pub(crate) read: fsl_package::V2ReadLimits,
+    pub(crate) read: fsl_package_base::V2ReadLimits,
     pub(crate) target: ValueTarget<'a>,
 }
 
@@ -2442,7 +2442,7 @@ pub(crate) fn contract_provider_item_over<'a>(
     package: &'a CheckedPackage,
     packages: &'a ModelPackageInput,
     routed: Option<RequirementItem>,
-    (emit, read): (EmitLimits, fsl_package::V2ReadLimits),
+    (emit, read): (EmitLimits, fsl_package_base::V2ReadLimits),
     selection: Result<
         crate::contract_check::ContractRequest<'a>,
         fsl_replay::contract_check::ContractSelection,
@@ -2479,7 +2479,7 @@ pub(crate) fn composition_provider_item_over<'a>(
     (routed, emit, read): (
         Option<RequirementItem>,
         EmitLimits,
-        fsl_package::V2ReadLimits,
+        fsl_package_base::V2ReadLimits,
     ),
     target: CompositionTarget,
     shared: Option<Shared<'a>>,
@@ -2534,7 +2534,7 @@ pub(crate) fn admitted_bytes(
     package: &CheckedPackage,
     packages: &ModelPackageInput,
     emit: EmitLimits,
-    limits: fsl_package::V2ReadLimits,
+    limits: fsl_package_base::V2ReadLimits,
 ) -> Result<EmittedPackage, NotAdmitted> {
     let read = read_package(package, packages, emit, limits)?;
     Ok(read.emission().package().clone())
@@ -2549,7 +2549,7 @@ pub(crate) enum NotAdmitted {
     HostAllocationFailed(filament_contract_model::CheckedPackageHostAllocationFailed),
     /// The package did not emit, or the read failed for a reason that is no
     /// admission refusal: the emitter's own refusal when it named one.
-    Other(Option<Box<fsl_package::EmitRefusal>>),
+    Other(Option<Box<fsl_package_base::EmitRefusal>>),
 }
 
 /// `package` emitted and read back through the strict reader against
@@ -2558,7 +2558,7 @@ pub(crate) fn read_package<'p>(
     package: &'p CheckedPackage,
     packages: &ModelPackageInput,
     emit: EmitLimits,
-    limits: fsl_package::V2ReadLimits,
+    limits: fsl_package_base::V2ReadLimits,
 ) -> Result<fsl_package::AdmittedPackageRead<'p>, NotAdmitted> {
     read_package_with_temporal_selections(package, packages, emit, limits, &[])
 }
@@ -2569,8 +2569,8 @@ pub(crate) fn read_package_with_temporal_selections<'p>(
     package: &'p CheckedPackage,
     packages: &ModelPackageInput,
     emit: EmitLimits,
-    limits: fsl_package::V2ReadLimits,
-    selections: &[fsl_package::TemporalClockSelection],
+    limits: fsl_package_base::V2ReadLimits,
+    selections: &[fsl_package_base::TemporalClockSelection],
 ) -> Result<fsl_package::AdmittedPackageRead<'p>, NotAdmitted> {
     read_package_with_graph(package, packages, emit, limits, selections).0
 }
@@ -2582,24 +2582,24 @@ pub(crate) fn read_package_with_graph<'p>(
     package: &'p CheckedPackage,
     packages: &ModelPackageInput,
     emit: EmitLimits,
-    limits: fsl_package::V2ReadLimits,
-    selections: &[fsl_package::TemporalClockSelection],
+    limits: fsl_package_base::V2ReadLimits,
+    selections: &[fsl_package_base::TemporalClockSelection],
 ) -> (
     Result<fsl_package::AdmittedPackageRead<'p>, NotAdmitted>,
-    Option<fsl_package::EmissionGraph>,
+    Option<fsl_package_base::EmissionGraph>,
 ) {
     let Ok(identity) = LibraryName::new(package.graph().package_name()) else {
         return (Err(NotAdmitted::Other(None)), None);
     };
     let emission = match emit_selected_for_analysis(package, selections, emit) {
-        fsl_package::AnalysisEmission::Complete(emission) => emission,
-        fsl_package::AnalysisEmission::GraphOnly { graph, refusal } => {
+        fsl_package_base::AnalysisEmission::Complete(emission) => emission,
+        fsl_package_base::AnalysisEmission::GraphOnly { graph, refusal } => {
             return (
                 Err(NotAdmitted::Other(Some(Box::new(refusal)))),
                 Some(graph),
             );
         }
-        fsl_package::AnalysisEmission::Refused(refusal) => {
+        fsl_package_base::AnalysisEmission::Refused(refusal) => {
             return (Err(NotAdmitted::Other(Some(Box::new(refusal)))), None);
         }
     };
@@ -2660,7 +2660,7 @@ impl<'r> Shared<'r> {
     pub(crate) fn of(
         read: &'r fsl_package::AdmittedPackageRead<'_>,
         domain_packages: &'r ModelPackageInput,
-        selections: &'r [fsl_package::TemporalClockSelection],
+        selections: &'r [fsl_package_base::TemporalClockSelection],
     ) -> Self {
         Self {
             read: fsl_package::SourceRead::new(read, domain_packages, selections),
@@ -3398,7 +3398,7 @@ fn component_premises(
     premises: &[serde_json::Value],
     assumptions: &[Vec<usize>],
 ) -> Result<Vec<serde_json::Value>, serde_json::Error> {
-    use fsl_package::wire_id::{component_key_held, key_subject_package};
+    use fsl_package_base::wire_id::{component_key_held, key_subject_package};
     use serde::ser::Error as _;
     let mut assumed = assumptions.iter();
     premises

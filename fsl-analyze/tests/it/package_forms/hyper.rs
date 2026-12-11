@@ -191,7 +191,9 @@ fn package_hyper_atom_preserves_absent_object_outcomes_and_charges() {
                     if slot.trace() == missing {
                         HyperSlot::Absent {
                             key: reference.clone(),
-                            population: crate::counter::key("counters").node,
+                            population: fsl_semantics::model::key::PopulationKey::decode(
+                                crate::counter::key("counters").node,
+                            ),
                         }
                     } else {
                         HyperSlot::Bound(Value::Reference(reference.clone()))

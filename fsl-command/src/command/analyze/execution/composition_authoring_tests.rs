@@ -452,7 +452,7 @@ fn composition_preserves_original_requested_and_deadline_stops() {
                     let stopped = || {
                         if let Some(request) = request {
                             let error = request.settle_bound(fsl_replay::planner::Budget::default(), fsl_replay::CertificationPolicy::RequireCertified).expect_err("retained original stop refuses settlement");
-                            assert!(matches!(error, fsl_replay::planner::SettleRefusal::Contextual(fsl_replay::planner::RequestRefusal::Cancelled(actual)) if actual == cause));
+                            assert!(matches!(error, fsl_replay::planner::SettleRefusal::Contextual(contextual) if matches!(*contextual, fsl_replay::planner::RequestRefusal::Cancelled(actual) if actual == cause)));
                         } else {
                             let error = execution.settle_composition(0, bytes, &fsl_replay::planner::ReadLimits::default(), fsl_replay::planner::Budget::default()).unwrap_err();
                             assert_eq!(error.cause.code().as_str(), "cancelled");

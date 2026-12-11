@@ -29,7 +29,7 @@ pub struct SpineLimits {
     pub assembly: AssemblyLimits,
     /// The I2 reader's ceilings for each library's emitted package the
     /// compile imports (`i2.*`).
-    pub imports: fsl_package::V2ReadLimits,
+    pub imports: fsl_package_base::V2ReadLimits,
     /// The progress ledger's ceilings (FR-502).
     pub progress: ProgressLimits,
     /// E4's ceiling on the canonical bytes of each emitted package
@@ -61,7 +61,7 @@ impl Default for SpineLimits {
             checking: CheckingLimits::default(),
             dependencies: DependencyLimits::default(),
             assembly: AssemblyLimits::default(),
-            imports: fsl_package::V2ReadLimits::bounded(I2_NATIVE_JOIN_STORAGE_DEFAULT),
+            imports: fsl_package_base::V2ReadLimits::bounded(I2_NATIVE_JOIN_STORAGE_DEFAULT),
             progress: ProgressLimits::default(),
             package: PackageEmissionLimits::default(),
             export: ExportLimits::default(),
@@ -307,8 +307,8 @@ impl PackageEmissionLimits {
 
     /// The emit entries' ceiling for these limits.
     #[must_use]
-    pub const fn emit(self) -> fsl_package::EmitLimits {
-        fsl_package::EmitLimits::new(self.output_bytes)
+    pub const fn emit(self) -> fsl_package_base::EmitLimits {
+        fsl_package_base::EmitLimits::new(self.output_bytes)
             .with_use_location_limits(self.use_location_work_units, self.use_location_storage)
     }
 }

@@ -392,7 +392,7 @@ pub(crate) struct EmittedPackageInputs {
         Result<filament_contract_model::source_obligation::SourceInventoryOutcome, InventoryError>,
     /// The ceiling on each package emission the handoff writer makes
     /// (`emit.output_bytes`).
-    pub(crate) emit: fsl_package::EmitLimits,
+    pub(crate) emit: fsl_package_base::EmitLimits,
     /// The emitted package and the evidence its reader needs.
     pub(crate) emitted: EmittedUnit,
 }
@@ -625,7 +625,7 @@ pub(crate) fn compile_inputs(
 fn clause_clock_selections(
     parsed: &spine::ParsedUnitSource,
     selections: &[ClockSelection],
-) -> Vec<fsl_package::TemporalClockSelection> {
+) -> Vec<fsl_package_base::TemporalClockSelection> {
     selections
         .iter()
         .filter_map(|selection| {
@@ -653,7 +653,7 @@ fn clause_clock_selections(
 pub(crate) fn clock_selections(
     checked: &CheckedUnit,
     selections: &[ClockSelection],
-) -> Result<Vec<fsl_package::TemporalClockSelection>, Error> {
+) -> Result<Vec<fsl_package_base::TemporalClockSelection>, Error> {
     let clauses = checked.package().graph().temporal_clauses();
     let mut joined = Vec::with_capacity(selections.len());
     for (position, selection) in selections.iter().enumerate() {
@@ -791,7 +791,7 @@ fn per_trace_clocks(checked: &CheckedUnit, clause: &str, span: fsl_foundation::S
     .ok();
     Error::Producer(Box::new(ReplayRefusal::Recompile {
         refusal: Box::new(spine::CompileRefusal::Emit(
-            fsl_package::EmitRefusal::PerTraceClockConfigurations {
+            fsl_package_base::EmitRefusal::PerTraceClockConfigurations {
                 declaration: clause.to_owned(),
             },
             region,

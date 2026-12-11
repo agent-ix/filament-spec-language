@@ -2,7 +2,6 @@
 //! FR-640, FSpec FR-540: the refusal of a clock selection keyed by clock
 //! name, and the clock kind each temporal profile reads.
 
-use crate::base::ClockSelectionRefusal;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::ClockConfiguration;
 

@@ -1154,7 +1154,7 @@ pub struct MissingLocation {
 pub(crate) enum PackageRefusal {
     Unsupported(UnsupportedView),
     Fault(InternalFault),
-    Exhausted(crate::NativeJoinFailure),
+    Exhausted(fsl_package_base::NativeJoinFailure),
 }
 
 /// The original application visit multiset. Paid storage uses the native
@@ -1227,11 +1227,11 @@ pub(crate) struct SlotRequest {
 /// its origin's `protocol_locations` rows (FR-390 view creation).
 pub(crate) fn project_package(
     admitted: &CheckedPackageV2,
-    emission: &crate::Emission,
+    emission: &fsl_package_base::Emission,
     package: &str,
     requests: Vec<SlotRequest>,
     identities: filament_contract_model::SelectedExactIdentities,
-    dependencies: &[(&CheckedPackageV2, &crate::Emission)],
+    dependencies: &[(&CheckedPackageV2, &fsl_package_base::Emission)],
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<ReaderProtocolSlots, PackageRefusal> {
     use crate::read::EvaluationWitnessSupplier;
@@ -1266,7 +1266,7 @@ pub(crate) fn project_package(
 
 fn source_index<'wire>(
     admitted: &'wire CheckedPackageV2,
-    emission: &crate::Emission,
+    emission: &fsl_package_base::Emission,
     identities: filament_contract_model::SelectedExactIdentities,
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<WireIndex<'wire>, PackageRefusal> {
@@ -1444,7 +1444,7 @@ pub(crate) fn admit_equality_decisions(
     admitted: &CheckedPackageV2,
     source: ProjectionSource<'_>,
     budget: &mut filament_contract_model::NativeJoinBudget,
-) -> Result<EqualityDecisions, crate::NativeJoinFailure> {
+) -> Result<EqualityDecisions, fsl_package_base::NativeJoinFailure> {
     let mut decisions = BTreeMap::new();
     let rows = match &source {
         ProjectionSource::Source { emission } => Some(crate::read::equality_reader::equality_rows(
@@ -1475,7 +1475,7 @@ pub(crate) fn admit_equality_decisions(
                                 | filament_contract_model::AdmittedEqualityReadErrorCode::StorageLimit
                         ) =>
                     {
-                        return Err(crate::NativeJoinFailure::Equality(Box::new(error)))
+                        return Err(fsl_package_base::NativeJoinFailure::Equality(Box::new(error)))
                     }
                     Err(_) => Err(EqualityWitnessRefusal::Unknown),
                 }
@@ -1487,7 +1487,7 @@ pub(crate) fn admit_equality_decisions(
                 Ok(value) => Ok(value),
                 Err(crate::equality_file::EqualityDecisionFailure::Witness(error)) => Err(error),
                 Err(crate::equality_file::EqualityDecisionFailure::Exhausted(error)) => {
-                    return Err(crate::NativeJoinFailure::Equality(error));
+                    return Err(fsl_package_base::NativeJoinFailure::Equality(error));
                 }
             },
         };
@@ -1523,7 +1523,9 @@ pub(crate) struct WireIndex<'wire> {
 pub(crate) enum ProjectionSource<'wire> {
     /// The in-process route: the emission's equality rows. The identities
     /// are the source graph's, joined once by the view entry.
-    Source { emission: &'wire crate::Emission },
+    Source {
+        emission: &'wire fsl_package_base::Emission,
+    },
     /// The bytes route: where the handoff carried one, the equality rows
     /// (FR-531). The identity witness the supply gave is borrowed.
     Bytes {
@@ -7841,7 +7843,7 @@ fn project_literal_type_using(
 #[cfg(test)]
 pub(crate) fn route_types_of(
     admitted: &CheckedPackageV2,
-    emission: &crate::Emission,
+    emission: &fsl_package_base::Emission,
     identities: filament_contract_model::SelectedExactIdentities,
     id: &CheckedNodeId,
 ) -> RouteTypes {
@@ -8056,7 +8058,7 @@ mod order_tests {
             .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::V2ReadLimits::fixture().for_ir(),
+            fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -8239,7 +8241,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::V2ReadLimits::fixture().for_ir(),
+            fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -8406,7 +8408,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::V2ReadLimits::fixture().for_ir(),
+            fsl_package_base::V2ReadLimits::fixture().for_ir(),
             &evidence,
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -8593,7 +8595,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let emission = crate::emit(&checked, &request).unwrap();
         let package = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::V2ReadLimits::fixture().for_ir(),
+            fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -8643,7 +8645,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let emission = crate::emit(&checked, &request).unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::V2ReadLimits::fixture().for_ir(),
+            fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -8796,7 +8798,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             serde_json::json!(["18446744073709551616"]);
         let package = match filament_contract_model::read_checked_package(
             &serde_json::to_vec(&wire).unwrap(),
-            crate::V2ReadLimits::fixture().for_ir(),
+            fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,

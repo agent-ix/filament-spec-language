@@ -124,6 +124,7 @@ use super::items::{admission, instance_stop, InstanceStop, BROKEN, NOT_YET};
 use super::timed_item::subject_refusal;
 use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::analyze::settlement::settle_product_refusal;
+use crate::engine_kernel::instance_tuples::parameter_instances;
 use crate::exact_probabilistic::{
     admit_in_scope, build_retaining_monitor_in_scope, build_retaining_monitor_routed,
     decide_always_with_budget, decide_bounded_event, decide_expected_reward,
@@ -131,7 +132,6 @@ use crate::exact_probabilistic::{
     manifest as en5, ExtRational, FhError, FhResult, ProbBuild, ProbProduct, ProductRefusal,
     ProductRequest, ProductStop, UnboundedError, UnboundedObjective,
 };
-use crate::engine_kernel::instance_tuples::parameter_instances;
 
 /// The certificate EN-5 produced and the core's checker accepted for a
 /// `proved` item (FR-281-AC-1: the record carries the certificate).
@@ -1204,10 +1204,10 @@ pub(super) fn graph_failure_at_claim(
         | ExactProbabilityGraphError::ClaimNotBound
         // A claim identity carries no declared domains, so it never repeats one.
         | ExactProbabilityGraphError::ClaimIdentity(
-            fsl_package::ObligationIdentityError::DuplicateDomainKey,
+            fsl_package_base::ObligationIdentityError::DuplicateDomainKey,
         ) => broken(),
         ExactProbabilityGraphError::ClaimIdentity(
-            fsl_package::ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal },
+            fsl_package_base::ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal },
         ) => {
             let mut detail = serde_json::Map::new();
             detail.insert(
@@ -1961,7 +1961,7 @@ pub(super) fn on_each_window_document(
     system: &ModelSystem<'_>,
     timed: TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
-    item: &fsl_package::ObligationIdentity,
+    item: &fsl_package_base::ObligationIdentity,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -2248,7 +2248,7 @@ struct RefuteWindowSubsystem<'a, 'model> {
     system: &'a ModelSystem<'model>,
     checker: &'a ProbabilityCheckSubject<'model>,
     claim: fsl_replay::ClaimRef<'a>,
-    identity: &'a fsl_package::ObligationIdentity,
+    identity: &'a fsl_package_base::ObligationIdentity,
     product: &'a ProbProduct,
     start: crate::exact_probabilistic::ProbStateId,
     bound: &'a Bound,
@@ -3067,13 +3067,7 @@ fn region_not_built(
     let Ok(timed) = TimedSystem::for_subject(&system, &request.claim.subject()) else {
         return Ok(None);
     };
-    let issue = match timed_route(
-        &system,
-        &timed,
-        request.claim,
-        &request.limits,
-        cancel,
-    ) {
+    let issue = match timed_route(&system, &timed, request.claim, &request.limits, cancel) {
         None => return Ok(None),
         Some(TimedRoute::Product { region: true })
             if (matches!(
@@ -3107,13 +3101,7 @@ fn region_not_built(
             // FR-198: a claim whose only reason to be unbuilt is its fairness set
             // takes its fairness-free twin's route once the premise scan passes.
             fair_gate::admit(&system, &timed, request, cancel, subject)?;
-            match fairness_free_route(
-                &system,
-                &timed,
-                request.claim,
-                &request.limits,
-                cancel,
-            ) {
+            match fairness_free_route(&system, &timed, request.claim, &request.limits, cancel) {
                 None => return Ok(None),
                 Some(TimedRoute::Product { region }) => return Ok(Some(region)),
                 Some(TimedRoute::RegionNotBuilt(cause)) => {
@@ -3197,7 +3185,8 @@ fn run_accounted(
 #[implements("FR-203-AC-20", "FR-203-AC-34", "FR-203-AC-37")]
 fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<EngineReport> {
     let system = ModelSystem::new_with_cancel(request.subject.simulation.clone(), cancel).ok()?;
-    let parameters = crate::engine_kernel::on_each_instancing::claim_parameters(&system, request.claim.claim());
+    let parameters =
+        crate::engine_kernel::on_each_instancing::claim_parameters(&system, request.claim.claim());
     let failure = parameter_instances(&[&system], &parameters).err()?;
     Some(match instance_stop(failure) {
         InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => {
@@ -4732,7 +4721,7 @@ fn optional_monitor(
 /// What the claim's subject is checked and written over: the admitted model
 /// system, the independent checker, and the claim's bindings.
 struct ClaimSystem<'a> {
-    item: fsl_package::ObligationIdentity,
+    item: fsl_package_base::ObligationIdentity,
     system: ModelSystem<'a>,
     checker: ProbabilityCheckSubject<'a>,
     bindings: Vec<fsl_replay::ClaimBinding>,
@@ -5905,7 +5894,7 @@ struct IntervalSubject<'a> {
     checker: &'a ProbabilityCheckSubject<'a>,
     claims: &'a [filament_checked::model::probabilistic::CheckedProbabilisticClaim],
     claim: fsl_replay::ClaimRef<'a>,
-    item: &'a fsl_package::ObligationIdentity,
+    item: &'a fsl_package_base::ObligationIdentity,
     product: &'a ProbProduct,
     reference: Option<&'a ObjectReference>,
     monitor: Option<&'a fsl_eval::automaton::QualifiedBoundedMonitor>,

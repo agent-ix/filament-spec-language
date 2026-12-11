@@ -283,7 +283,7 @@ mod retained_authority_tests {
 /// The original admitted registry and the request items selected for execution.
 pub struct AnalyzeSelection<'a> {
     registry: &'a Registry,
-    emission: Option<&'a fsl_package::Emission>,
+    emission: Option<&'a fsl_package_base::Emission>,
     selected: Vec<(RequestIndex, BackendId)>,
     requests: Vec<Value>,
     claim_names: Vec<String>,
@@ -483,7 +483,7 @@ impl<'a> AnalyzeSelection<'a> {
 
     /// The original source emission admitted by native preparation, when available.
     #[implements("FR-620-AC-19")]
-    pub fn source_emission(&self) -> Option<&fsl_package::Emission> {
+    pub fn source_emission(&self) -> Option<&fsl_package_base::Emission> {
         self.emission
     }
 
@@ -1015,7 +1015,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     #[implements("FR-620-AC-18")]
     pub(super) fn new(
         registry: &'a Registry,
-        emission: Option<&'a fsl_package::Emission>,
+        emission: Option<&'a fsl_package_base::Emission>,
         selected: Vec<(RequestIndex, BackendId)>,
         requests: Vec<Value>,
         claim_names: Vec<String>,

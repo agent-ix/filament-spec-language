@@ -61,14 +61,26 @@ impl EmissionIdentity {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SourceObjectMemberFacts {
     /// The exact original declaration identity of the field.
+    #[cfg(feature = "test-support")]
     pub original_member_identity: Box<str>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) original_member_identity: Box<str>,
     /// The admitted member name.
+    #[cfg(feature = "test-support")]
     pub admitted_name: Box<str>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) admitted_name: Box<str>,
     /// The field's checked required/optional presence.
+    #[cfg(feature = "test-support")]
     pub presence: filament_exact::Presence,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) presence: filament_exact::Presence,
     /// The field's checked original value type; `None` for a clock entry,
     /// which has no Exact value type.
+    #[cfg(feature = "test-support")]
     pub value_type: Option<filament_exact::ValueType>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) value_type: Option<filament_exact::ValueType>,
 }
 
 /// One operation a source object type itself declares, as its FR-569
@@ -78,9 +90,15 @@ pub struct SourceObjectMemberFacts {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SourceObjectOperationFacts {
     /// The operation's source identity, `<type>::<operation>`.
+    #[cfg(feature = "test-support")]
     pub identity: Box<str>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) identity: Box<str>,
     /// Whether the operation is a query: it has a result and an empty effect.
+    #[cfg(feature = "test-support")]
     pub query: bool,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) query: bool,
 }
 
 /// ADR-013 O-22: IR refused the artifact's contract version.
@@ -89,7 +107,10 @@ pub struct SourceObjectOperationFacts {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UnsupportedWire {
     /// The `contract_version` IR read.
+    #[cfg(feature = "test-support")]
     pub actual: Box<str>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) actual: Box<str>,
 }
 
 impl CatalogCoded for UnsupportedWire {
@@ -182,9 +203,15 @@ pub enum V2ReadRefusal {
 pub struct NativeJoinLimitError {
     /// The native refusal, including its structural locus and admitted work.
     #[source]
+    #[cfg(feature = "test-support")]
     pub native: crate::NativeJoinFailure,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) native: crate::NativeJoinFailure,
     /// The stage limit with its configured bound and attempted total.
+    #[cfg(feature = "test-support")]
     pub limit: fsl_foundation::diagnostic::LimitExceeded,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) limit: fsl_foundation::diagnostic::LimitExceeded,
 }
 
 impl filament_semantic_value::catalog::CatalogCoded for NativeJoinLimitError {
@@ -201,9 +228,15 @@ impl filament_semantic_value::catalog::CatalogCoded for NativeJoinLimitError {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OmittedNode {
     /// The omitted node.
+    #[cfg(feature = "test-support")]
     pub node: CheckedNodeId,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) node: CheckedNodeId,
     /// Why it is omitted.
+    #[cfg(feature = "test-support")]
     pub cause: OmissionCause,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) cause: OmissionCause,
 }
 
 /// Why a node is omitted from the wire.
@@ -323,14 +356,6 @@ pub enum EmitRefusal {
         /// Original producer position.
         locus: fsl_semantics::check::SourceUseLocus,
     },
-    /// The shared structural-key owner could not reserve its prepaid storage.
-    #[error("use-location structural-key allocation failed at {locus:?}: {source}")]
-    UseLocationKeyAllocation {
-        /// Original opaque owner error, without an invented byte request.
-        source: std::collections::TryReserveError,
-        /// Original producer position.
-        locus: fsl_semantics::check::SourceUseLocus,
-    },
     /// A producer size cannot be represented on this platform.
     #[error("use-location size overflow at {locus:?}")]
     UseLocationSizeOverflow {
@@ -383,19 +408,6 @@ pub enum EmitRefusal {
         profile: Option<&'static str>,
         /// The checked source locus of the first unsupported declaration.
         region: fsl_foundation::source::provenance::SourceRegion,
-    },
-    /// Interim fail-closed guard: this emission path does not yet map a
-    /// checked time source into `timed_model` nodes, and it cannot omit one
-    /// because the time source is part of the package's meaning.
-    /// [`emit_timed_models`] writes typed timed models; QSL-1032 maps
-    /// `CheckedGraph::time_sources` into them here and removes this guard
-    /// (FR-230-AC-32, TC-685 step 26).
-    #[error(
-        "timed model `{model}` is not yet mapped to checked-package/v2 timed nodes on this path (QSL-1032)"
-    )]
-    TimedModelNotEmitted {
-        /// The first timed model's alias.
-        model: String,
     },
     /// The typed timed models do not describe exactly the timed nodes in the
     /// already-admitted base package.
@@ -668,7 +680,7 @@ pub enum ClockSelectionCause {
 
 impl ClockSelectionCause {
     /// The cause tag the refusal's `details.cause` carries.
-    pub const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::MissingClockSelection => "missing-clock-selection",
             Self::UnusedClockSelection => "unused-clock-selection",
@@ -685,9 +697,15 @@ impl ClockSelectionCause {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClockSelectionDeclaration {
     /// The declaration's authored name.
+    #[cfg(feature = "test-support")]
     pub name: String,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) name: String,
     /// The declaration's temporal profile.
+    #[cfg(feature = "test-support")]
     pub profile: TemporalProfile,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) profile: TemporalProfile,
 }
 
 /// FR-640: a clock selection keyed by clock name that does not fit the
@@ -695,15 +713,30 @@ pub struct ClockSelectionDeclaration {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClockSelectionRefusal {
     /// Why the selection does not fit.
+    #[cfg(feature = "test-support")]
     pub cause: ClockSelectionCause,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) cause: ClockSelectionCause,
     /// The clock name at fault.
+    #[cfg(feature = "test-support")]
     pub clock: String,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) clock: String,
     /// The one declaration at fault, for a missing or mismatched selection.
+    #[cfg(feature = "test-support")]
     pub declaration: Option<ClockSelectionDeclaration>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) declaration: Option<ClockSelectionDeclaration>,
     /// The kind of the supplied configuration, for a mismatch.
+    #[cfg(feature = "test-support")]
     pub supplied: Option<&'static str>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) supplied: Option<&'static str>,
     /// The configured unit, for an unknown or non-time unit.
+    #[cfg(feature = "test-support")]
     pub unit: Option<String>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) unit: Option<String>,
 }
 
 impl core::fmt::Display for ClockSelectionRefusal {
@@ -782,40 +815,79 @@ pub enum OrderFault {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SelectedSourceRecordRow {
     /// The record declaration's emitted `composite_type` node.
+    #[cfg(feature = "test-support")]
     pub structural_node: CheckedNodeId,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) structural_node: CheckedNodeId,
     /// Authority of the selected raw source.
+    #[cfg(feature = "test-support")]
     pub source_authority: Box<str>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) source_authority: Box<str>,
     /// Identity of the selected raw source.
+    #[cfg(feature = "test-support")]
     pub source_identity: Box<str>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) source_identity: Box<str>,
     /// Original qualified declaration segments in that source.
+    #[cfg(feature = "test-support")]
     pub qualified_declaration: Vec<Box<str>>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) qualified_declaration: Vec<Box<str>>,
     /// The checked declaration's key, which every `ValueType::Composite` of
     /// the record carries.
+    #[cfg(feature = "test-support")]
     pub record_key: NodeKey,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) record_key: NodeKey,
     /// Every member in declaration order, unselected members included.
+    #[cfg(feature = "test-support")]
     pub members: Vec<SelectedSourceRecordMemberRow>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) members: Vec<SelectedSourceRecordMemberRow>,
 }
 
 /// One member of a [`SelectedSourceRecordRow`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SelectedSourceRecordMemberRow {
     /// The declared field name, read from the checked declaration.
+    #[cfg(feature = "test-support")]
     pub original_member_identity: Box<str>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) original_member_identity: Box<str>,
     /// The record node's binding name, read from the emitted node.
+    #[cfg(feature = "test-support")]
     pub admitted_name: Box<str>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) admitted_name: Box<str>,
     /// The declared presence, never inferred from an `Option` type.
+    #[cfg(feature = "test-support")]
     pub presence: filament_exact::Presence,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) presence: filament_exact::Presence,
     /// The emitted type node the binding references; `None` for a clock
     /// entry, which has no node (FR-367 "Member entries").
+    #[cfg(feature = "test-support")]
     pub type_node: Option<CheckedNodeId>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) type_node: Option<CheckedNodeId>,
     /// The checked field type after presence handling; `None` exactly for a
     /// clock entry.
+    #[cfg(feature = "test-support")]
     pub value_type: Option<filament_exact::ValueType>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) value_type: Option<filament_exact::ValueType>,
     /// The FSpec FR-789 rendering of a clock entry's type; `None` for a data
     /// entry.
+    #[cfg(feature = "test-support")]
     pub member_type: Option<Box<str>>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) member_type: Option<Box<str>>,
     /// The collection layers of a clock entry, outermost first.
+    #[cfg(feature = "test-support")]
     pub collections: Vec<filament_contract_model::SelectedClockCollectionLayer>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) collections: Vec<filament_contract_model::SelectedClockCollectionLayer>,
 }
 
 /// anonymous, so the row has a node and no declaration or source owner.
@@ -823,29 +895,53 @@ pub struct SelectedSourceRecordMemberRow {
 pub struct SelectedSourceCollectionRow {
     /// The collection type's emitted node: the `collection_bounds` domain of a
     /// bounded collection, otherwise the collection composite node itself.
+    #[cfg(feature = "test-support")]
     pub structural_node: CheckedNodeId,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) structural_node: CheckedNodeId,
     /// The emitted collection composite node holding the element reference.
+    #[cfg(feature = "test-support")]
     pub base_node: CheckedNodeId,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) base_node: CheckedNodeId,
     /// The emitted element type node the base references; a map's value
     /// type node.
+    #[cfg(feature = "test-support")]
     pub element_node: CheckedNodeId,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) element_node: CheckedNodeId,
     /// A map's emitted key type node, which the base references before the
     /// value; `None` for every other collection.
+    #[cfg(feature = "test-support")]
     pub key_node: Option<CheckedNodeId>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) key_node: Option<CheckedNodeId>,
     /// The checker's `ValueType::Collection` or `ValueType::Map`, kind,
     /// element and bound included.
+    #[cfg(feature = "test-support")]
     pub value_type: filament_exact::ValueType,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) value_type: filament_exact::ValueType,
 }
 
 /// the id exists.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TemporalClauseRef {
     /// The emitted clause node.
+    #[cfg(feature = "test-support")]
     pub declaration: CheckedNodeId,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) declaration: CheckedNodeId,
     /// The claim occurrence ordinal of this declaration.
+    #[cfg(feature = "test-support")]
     pub occurrence: u64,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) occurrence: u64,
     /// The position of the clause in the checked graph's temporal clauses.
+    #[cfg(feature = "test-support")]
     pub clause: usize,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) clause: usize,
 }
 
 /// The temporal rows of an emission, exactly as written (FR-337, FR-515).
@@ -871,32 +967,65 @@ pub struct TemporalBindingRows {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SelectedModelEnumShapeRow {
     /// The variant type declaration's emitted node.
+    #[cfg(feature = "test-support")]
     pub structural_node: CheckedNodeId,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) structural_node: CheckedNodeId,
     /// The checked declaration's key, which every enum type of it carries.
+    #[cfg(feature = "test-support")]
     pub node_key: NodeKey,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) node_key: NodeKey,
     /// The selected domain model document.
+    #[cfg(feature = "test-support")]
     pub selected_document: Box<str>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) selected_document: Box<str>,
     /// The declaration's original IR identity in that document.
+    #[cfg(feature = "test-support")]
     pub original_identity: Box<str>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) original_identity: Box<str>,
     /// The checked shape: the ordered flag and the canonical variant sequence.
+    #[cfg(feature = "test-support")]
     pub shape: filament_exact::EnumShape,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) shape: filament_exact::EnumShape,
     /// Every case in the shape's canonical order.
+    #[cfg(feature = "test-support")]
     pub cases: Vec<SelectedModelEnumShapeCaseRow>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) cases: Vec<SelectedModelEnumShapeCaseRow>,
 }
 
 /// One case of a [`SelectedModelEnumShapeRow`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SelectedModelEnumShapeCaseRow {
     /// The selected case label.
+    #[cfg(feature = "test-support")]
     pub case: Box<str>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) case: Box<str>,
     /// The case's emitted member node.
+    #[cfg(feature = "test-support")]
     pub structural_node: CheckedNodeId,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) structural_node: CheckedNodeId,
     /// The case's checked member key.
+    #[cfg(feature = "test-support")]
     pub member_key: NodeKey,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) member_key: NodeKey,
     /// The case's original IR identity in the selected document.
+    #[cfg(feature = "test-support")]
     pub member_original_identity: Box<str>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) member_original_identity: Box<str>,
     /// The checked variant the shape holds at this case's rank.
+    #[cfg(feature = "test-support")]
     pub variant: filament_exact::VariantId,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) variant: filament_exact::VariantId,
 }
 
 /// One clock configuration selected for an exact checked temporal declaration
@@ -906,19 +1035,34 @@ pub struct SelectedModelEnumShapeCaseRow {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TemporalClockSelection {
     /// The exact source document containing the checked declaration.
+    #[cfg(feature = "test-support")]
     pub source: fsl_foundation::source::provenance::RawSourceRef,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) source: fsl_foundation::source::provenance::RawSourceRef,
     /// The declaration's exact half-open source byte span.
+    #[cfg(feature = "test-support")]
     pub declaration_span: fsl_foundation::Span,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) declaration_span: fsl_foundation::Span,
     /// The independently selected typed clock configuration.
+    #[cfg(feature = "test-support")]
     pub clock: filament_contract_model::ClockConfiguration,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) clock: filament_contract_model::ClockConfiguration,
     /// The selected temporal definition identity. Emission requires it to
     /// equal the declaration's `temporal_profile` law, which the lock's
     /// `profile_selections` row names (FSpec FR-322 "Temporal clock
     /// bindings"); the wire carries no second copy.
+    #[cfg(feature = "test-support")]
     pub definition: filament_contract_model::CheckedArtifactRef,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) definition: filament_contract_model::CheckedArtifactRef,
     /// The quantified hyper trace this model-derived selection serves.
     /// Configurable clock-role selections are unscoped.
+    #[cfg(feature = "test-support")]
     pub trace: Option<Box<str>>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) trace: Option<Box<str>>,
 }
 
 /// The emitted package and the nodes it omits.
@@ -1212,16 +1356,13 @@ impl EmitRefusal {
             Self::Cancelled { .. } => Code::Cancelled,
             Self::UseLocationAllocation { .. }
             | Self::UseLocationEntryAllocation { .. }
-            | Self::UseLocationKeyAllocation { .. }
             | Self::UseLocationSizeOverflow { .. } => Code::ResourceExhausted,
             Self::UseLocationInvariant { .. }
             | Self::SourceUseOwnerRequired
             | Self::SourceUseContextChanged
             | Self::SourceUseOwnerPoisoned => Code::RuntimeInvariant,
             Self::UseLocationLimit { .. } => Code::StageLimitExceeded,
-            Self::ProbabilisticModelNotEmitted { .. } | Self::TimedModelNotEmitted { .. } => {
-                Code::UnsupportedConstruct
-            }
+            Self::ProbabilisticModelNotEmitted { .. } => Code::UnsupportedConstruct,
             Self::RequirementNotEmitted { .. } => Code::UnsupportedConstruct,
             Self::MonitorPlanAmbiguous { .. } => Code::InvalidProjectionCorrespondence,
             Self::MonitorBaseRefused(read) => read.code(),
@@ -1260,9 +1401,7 @@ impl EmitRefusal {
             Self::MonitorBaseRefused(_) => None,
             Self::ClockSelection(refusal) => Some(refusal.cause.as_str()),
             Self::PerTraceClockConfigurations { .. } => Some("not-yet-implemented"),
-            Self::ProbabilisticModelNotEmitted { .. } | Self::TimedModelNotEmitted { .. } => {
-                Some("not-yet-implemented")
-            }
+            Self::ProbabilisticModelNotEmitted { .. } => Some("not-yet-implemented"),
             Self::RefinementNotEmitted => Some("not-yet-implemented"),
             Self::NothingToEmit { .. }
             | Self::ProtocolResultsRequired
@@ -1302,9 +1441,9 @@ impl EmitRefusal {
             Self::ProtocolResultInvariant => None,
             Self::OutputLimit(limit) => Some(limit.kind().catalog_cause()),
             Self::UseLocationLimit { limit, .. } => Some(limit.kind().catalog_cause()),
-            Self::UseLocationAllocation { .. }
-            | Self::UseLocationEntryAllocation { .. }
-            | Self::UseLocationKeyAllocation { .. } => Some("allocation-failed"),
+            Self::UseLocationAllocation { .. } | Self::UseLocationEntryAllocation { .. } => {
+                Some("allocation-failed")
+            }
             Self::UseLocationSizeOverflow { .. } => Some("size-overflow"),
             Self::UseLocationInvariant { .. }
             | Self::SourceUseOwnerRequired
@@ -1497,10 +1636,7 @@ impl V2ReadRefusal {
     /// `unknown_wire`/`unsupported-wire`, the `actual` and `expected`
     /// versions, and its locus. `None` for every other refusal, whose
     /// catalog mapping is IR conformance work (ADR-013 O-17).
-    #[allow(
-        dead_code,
-        reason = "no production caller yet: unused pending ADR-011 §4's round trip (QSL-347); until then only this module's own tests call it"
-    )]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn unsupported_wire_record(&self) -> Option<fsl_foundation::diagnostic::RefusalRecord> {
         match self {
             Self::UnsupportedVersion { wire, locus } => {

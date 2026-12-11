@@ -85,7 +85,7 @@ pub struct RefinementQuerySubject<'a> {
     pub meter: ScalarLimits,
     /// The ceiling on the canonical bytes of each package emission the
     /// item's analysis makes (`emit.output_bytes`, FR-264 Behavior 5).
-    pub emit: fsl_package::EmitLimits,
+    pub emit: fsl_package_base::EmitLimits,
     /// The ADR-014 B-4 proof bounds the item is qualified by.
     pub proof_bounds: Vec<ProofBound>,
 }
@@ -123,7 +123,7 @@ impl<'a> RefinementQuerySubject<'a> {
         universes: Vec<RefinementUniverse>,
         max_candidates: u64,
         meter: ScalarLimits,
-        emit: fsl_package::EmitLimits,
+        emit: fsl_package_base::EmitLimits,
     ) -> Self {
         Self {
             packages,

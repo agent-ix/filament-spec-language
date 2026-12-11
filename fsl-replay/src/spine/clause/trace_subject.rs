@@ -966,7 +966,7 @@ mod decisive_aggregate_tests {
 #[ix_trace_rs::string_edge]
 fn temporal_clock_selections(
     parsed: &front_end::ParsedUnitSource,
-) -> Vec<fsl_package::TemporalClockSelection> {
+) -> Vec<fsl_package_base::TemporalClockSelection> {
     use fsl_forms::DeclarationForm;
     use fsl_package::{ClockConfiguration, TemporalClockSelection};
 

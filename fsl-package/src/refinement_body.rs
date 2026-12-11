@@ -27,7 +27,7 @@ use fsl_semantics::source::RefinementFacts;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
-use crate::emit::EmitRefusal;
+use fsl_package_base::EmitRefusal;
 
 /// A refinement's typed V2 node: its key, its body, its dependencies, the
 /// source row of each step and whether it is proof-eligible.
@@ -54,9 +54,9 @@ pub(crate) struct RefinementNode {
 ///
 /// # Errors
 ///
-/// [`EmitRefusal::RefinementSubjectNotEmitted`] when a subject or the keyed
-/// rows are missing, [`EmitRefusal::LiteralEncoding`] for a row literal with
-/// no checked JSON value and [`EmitRefusal::RefinementIdentityEncoding`] for
+/// [`fsl_package_base::EmitRefusal::RefinementSubjectNotEmitted`] when a subject or the keyed
+/// rows are missing, [`fsl_package_base::EmitRefusal::LiteralEncoding`] for a row literal with
+/// no checked JSON value and [`fsl_package_base::EmitRefusal::RefinementIdentityEncoding`] for
 /// any other row term or identity with no V2 spelling.
 pub(crate) fn refinement_body(
     refinement: &CheckedRefinement,
@@ -65,11 +65,11 @@ pub(crate) fn refinement_body(
     let (Some(abstract_subject), Some(_)) =
         (refinement.abstract_subject(), refinement.concrete_subject())
     else {
-        return Err(EmitRefusal::RefinementSubjectNotEmitted);
+        return Err(fsl_package_base::EmitRefusal::RefinementSubjectNotEmitted);
     };
     let rows = facts
         .row_keys()
-        .ok_or(EmitRefusal::RefinementSubjectNotEmitted)?;
+        .ok_or(fsl_package_base::EmitRefusal::RefinementSubjectNotEmitted)?;
     let local = |key: &NodeKey| RefinementKey::Local(structural_id(key));
     let selected = |key: &NodeKey, package: Option<&String>| match package {
         Some(package) => RefinementKey::External(RefinementPackageNodeKey {
@@ -249,9 +249,9 @@ pub(crate) fn refinement_body(
         .ok_or(match refinement.emission().err() {
             Some(RefinementEmissionFailure::MissingSubject)
             | Some(RefinementEmissionFailure::MissingRows) => {
-                EmitRefusal::RefinementSubjectNotEmitted
+                fsl_package_base::EmitRefusal::RefinementSubjectNotEmitted
             }
-            _ => EmitRefusal::RefinementIdentityEncoding,
+            _ => fsl_package_base::EmitRefusal::RefinementIdentityEncoding,
         })?
         .clone();
     let protocol_is_external = matches!(
@@ -416,7 +416,7 @@ fn leaf_checked_term(leaf: &LeafTerm) -> Result<CheckedTerm, EmitRefusal> {
     let admitted = |node: &NodeRef| {
         node.admitted()
             .map(structural_id)
-            .ok_or(EmitRefusal::RefinementIdentityEncoding)
+            .ok_or(fsl_package_base::EmitRefusal::RefinementIdentityEncoding)
     };
     let spelled = |value: &filament_exact::Rational| {
         if value.is_integer() {
@@ -450,10 +450,10 @@ fn leaf_checked_term(leaf: &LeafTerm) -> Result<CheckedTerm, EmitRefusal> {
                 LiteralValue::Enum(case) => ("enum", json!(case)),
             };
             let type_id = admitted(ty)?;
-            let value_kind =
-                LiteralKind::from_wire(kind).ok_or(EmitRefusal::RefinementIdentityEncoding)?;
-            let value =
-                CheckedJson::from_serializable(&value).map_err(|_| EmitRefusal::LiteralEncoding)?;
+            let value_kind = LiteralKind::from_wire(kind)
+                .ok_or(fsl_package_base::EmitRefusal::RefinementIdentityEncoding)?;
+            let value = CheckedJson::from_serializable(&value)
+                .map_err(|_| fsl_package_base::EmitRefusal::LiteralEncoding)?;
             CheckedTerm::Literal {
                 type_id,
                 value_kind,
@@ -468,7 +468,7 @@ fn leaf_checked_term(leaf: &LeafTerm) -> Result<CheckedTerm, EmitRefusal> {
             let node = node
                 .admitted()
                 .and_then(|key| declared_id(key).ok())
-                .ok_or(EmitRefusal::RefinementIdentityEncoding)?;
+                .ok_or(fsl_package_base::EmitRefusal::RefinementIdentityEncoding)?;
             CheckedTerm::DependencyReference {
                 package: node.package.as_ref().into(),
                 node,

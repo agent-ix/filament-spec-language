@@ -501,13 +501,13 @@ pub fn claim_locus_wire(
 #[derive(Debug)]
 pub enum CertificateIdentityWireError {
     /// The source occurrence ordinal exceeds O-09's representable range.
-    ObligationIdentity(fsl_package::ObligationIdentityError),
+    ObligationIdentity(fsl_package_base::ObligationIdentityError),
     /// The wire value could not be serialized.
     Json(serde_json::Error),
 }
 
-impl From<fsl_package::ObligationIdentityError> for CertificateIdentityWireError {
-    fn from(error: fsl_package::ObligationIdentityError) -> Self {
+impl From<fsl_package_base::ObligationIdentityError> for CertificateIdentityWireError {
+    fn from(error: fsl_package_base::ObligationIdentityError) -> Self {
         Self::ObligationIdentity(error)
     }
 }
@@ -7006,8 +7006,8 @@ impl OutcomeDocumentRead {
     #[implements("FR-621-AC-38")]
     pub fn validate_accounting_references(
         &self,
-        own: &fsl_package::wire_id::WireGraph,
-        dependencies: &BTreeMap<String, fsl_package::wire_id::WireGraph>,
+        own: &fsl_package_base::wire_id::WireGraph,
+        dependencies: &BTreeMap<String, fsl_package_base::wire_id::WireGraph>,
     ) -> Result<(), OutcomeReadError> {
         for (position, accounting) in self.accounting.iter().enumerate() {
             let Some(accounting) = accounting else {
@@ -8778,7 +8778,7 @@ mod tests {
     #[trace("FR-621-AC-38")]
     fn accounting_references_resolve_in_the_named_dependency_graph() {
         use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
-        use fsl_package::wire_id::WireGraph;
+        use fsl_package_base::wire_id::WireGraph;
 
         let constraint = CheckedNodeId {
             package: "dep".into(),
@@ -11591,7 +11591,7 @@ mod tests {
                 TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(
                     crate::scalar::ScalarAgreement::new(
                         crate::scalar::ScalarClaim::Function(Box::new(crate::ValueIdentity {
-                            obligation: fsl_package::ObligationIdentity::new(
+                            obligation: fsl_package_base::ObligationIdentity::new(
                                 crate::fixture_node(1),
                                 None,
                                 0,

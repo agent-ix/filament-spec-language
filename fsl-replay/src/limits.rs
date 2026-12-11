@@ -889,7 +889,7 @@ mod tests {
                         .with_input_bytes(27),
                     ..fsl_semantics::check::AssemblyLimits::default()
                 },
-                imports: fsl_package::V2ReadLimits::fixture()
+                imports: fsl_package_base::V2ReadLimits::fixture()
                     .with_artifact_bytes(19)
                     .with_nodes(20)
                     .with_edges(21)

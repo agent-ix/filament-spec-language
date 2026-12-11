@@ -624,7 +624,7 @@ pub enum GeneratePackageItemError {
         /// The original reader being invoked.
         field: &'static str,
         /// The unchanged typed owner failure with its original budget attached.
-        failure: Box<fsl_package::NativeJoinFailure>,
+        failure: Box<fsl_package_base::NativeJoinFailure>,
     },
     /// A physical reservation refused by the original composition owner.
     #[error(transparent)]
@@ -680,7 +680,7 @@ impl GeneratePackageItemError {
     fn native_join(
         row_index: usize,
         field: &'static str,
-        failure: fsl_package::NativeJoinFailure,
+        failure: fsl_package_base::NativeJoinFailure,
         budget: &filament_contract_model::NativeJoinBudget,
     ) -> Self {
         Self::NativeJoin {
@@ -764,10 +764,18 @@ impl GeneratePackageItemError {
                 }
             };
         }
-        let allocation = matches!(
-            self,
-            Self::CompositionAllocation(_) | Self::FairnessAllocation(_)
-        ) || matches!(self, Self::NativeJoin {failure, ..} if matches!(failure.native(), fsl_package::NativeJoinFailure::SourceEnum(fsl_package::SourceEnumCatalogError::Allocation)));
+        let allocation = match self {
+            Self::CompositionAllocation(_) | Self::FairnessAllocation(_) => true,
+            Self::NativeJoin { failure, .. } => {
+                match fsl_package_base::NativeJoinFailure::native(failure) {
+                    fsl_package_base::NativeJoinFailure::SourceEnum(
+                        fsl_package_base::SourceEnumCatalogError::Allocation,
+                    ) => true,
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
         if allocation {
             // These existing owners retain no requested-byte amount. Keep
             // their typed refusal and resource class without inventing the
@@ -3816,13 +3824,13 @@ mod tests {
                 &emitted,
                 fsl_semantics::library::LibraryName::new(emitted.package().name()).unwrap(),
                 world.package_provision(),
-                fsl_package::V2ReadLimits::fixture(),
-                fsl_package::EmitLimits::fixture(),
+                fsl_package_base::V2ReadLimits::fixture(),
+                fsl_package_base::EmitLimits::fixture(),
                 fsl_package::SourceWitnessSupplier::new(&emitted),
             )
             .unwrap();
             let admitted = read.admitted();
-            let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+            let mut budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
             let identities = fsl_package::identity_rows(&emitted, admitted, &mut budget).unwrap();
             let equality = fsl_package::equality_witness(&emitted, admitted, &mut budget).unwrap();
             let bare = fsl_package::BarePackage::new(admitted)

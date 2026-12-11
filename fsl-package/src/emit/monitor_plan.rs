@@ -31,7 +31,7 @@ use super::{
     own_evidence, read_index_segments, write_index_segments, CheckedNodeId, CheckedOccurrence,
     CheckedOccurrenceRole, CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef,
     CheckedPackageV2, CheckedSemanticGraphV2, CheckedSourceMapEntry, Emission, EmitRefusal,
-    EmittedPackage, ForeignNodes, OmittedNode, StructuralIds, GRAPH_V2,
+    ForeignNodes, OmittedNode, StructuralIds, GRAPH_V2,
 };
 
 /// What the writer needs of one plan.
@@ -78,7 +78,7 @@ pub struct MonitorPlanWire<'a> {
 }
 
 fn invariant(reason: &'static str) -> EmitRefusal {
-    EmitRefusal::MonitorPlanInvariant(reason)
+    fsl_package_base::EmitRefusal::MonitorPlanInvariant(reason)
 }
 
 /// The one node declared as `name`; two declarations of one name refuse
@@ -99,7 +99,7 @@ fn declared(
     });
     let first = found.next().ok_or_else(|| invariant(missing))?;
     if found.next().is_some() {
-        return Err(EmitRefusal::MonitorPlanAmbiguous {
+        return Err(fsl_package_base::EmitRefusal::MonitorPlanAmbiguous {
             name: name.to_owned(),
         });
     }
@@ -354,13 +354,13 @@ pub fn emit_monitor_plan_over(
     identity: fsl_semantics::library::LibraryName,
     evidence: &filament_contract_model::CheckedPackageEvidence,
     plan: &MonitorPlanWire<'_>,
-    limits: crate::V2ReadLimits,
+    limits: fsl_package_base::V2ReadLimits,
     emit: crate::checked::EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
     let read = crate::read::read_checked_package_v2_at(
-        retained.package().bytes(),
+        fsl_package_base::EmittedPackage::bytes(fsl_package_base::Emission::package(retained)),
         identity,
-        retained.artifact_identity().clone(),
+        fsl_package_base::Emission::artifact_identity(retained).clone(),
         limits,
         evidence,
     )
@@ -369,12 +369,16 @@ pub fn emit_monitor_plan_over(
         match failure {
             // The reader's own refusal of the producer's base package
             // (QSL-1822): a typed refusal, not a broken invariant.
-            StageFailure::Refused(read) => EmitRefusal::MonitorBaseRefused(Box::new(read)),
-            StageFailure::RefusedWithPayload(read, ()) => EmitRefusal::MonitorBaseRefused(read),
-            StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, ()) => {
-                EmitRefusal::OutputLimit(limit)
+            StageFailure::Refused(read) => {
+                fsl_package_base::EmitRefusal::MonitorBaseRefused(Box::new(read))
             }
-            StageFailure::Cancelled(cause) => EmitRefusal::Cancelled { cause },
+            StageFailure::RefusedWithPayload(read, ()) => {
+                fsl_package_base::EmitRefusal::MonitorBaseRefused(read)
+            }
+            StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, ()) => {
+                fsl_package_base::EmitRefusal::OutputLimit(limit)
+            }
+            StageFailure::Cancelled(cause) => fsl_package_base::EmitRefusal::Cancelled { cause },
             // The reader's own internal fault is a broken invariant.
             StageFailure::Fault(_) => invariant("the base package does not read back"),
         }
@@ -418,7 +422,7 @@ fn emit_monitor_plan(
         .map(|(at, _)| at)
         .ok_or_else(|| invariant("the selected temporal clause is in the package"))?;
     if clauses.next().is_some() {
-        return Err(EmitRefusal::MonitorPlanAmbiguous {
+        return Err(fsl_package_base::EmitRefusal::MonitorPlanAmbiguous {
             name: "the selected temporal clause".to_owned(),
         });
     }
@@ -888,10 +892,12 @@ pub(super) fn carry_rows(
 ) -> RetainedRows {
     use filament_contract_model as m;
     let rekey = Rekey(changes);
-    let mut omitted = retained.omitted().to_vec();
+    let mut omitted = fsl_package_base::Emission::omitted(retained).to_vec();
     for omitted_node in &mut omitted {
-        rekey.id(&mut omitted_node.node);
-        match &mut omitted_node.cause {
+        rekey.id(fsl_package_base::internal::omitted_node_id_mut(
+            omitted_node,
+        ));
+        match fsl_package_base::internal::omitted_node_cause_mut(omitted_node) {
             super::OmissionCause::UnsupportedForm { .. }
             | super::OmissionCause::DeclarationOccurrenceMismatch
             | super::OmissionCause::UnlockedOwner
@@ -900,7 +906,8 @@ pub(super) fn carry_rows(
             | super::OmissionCause::NamesOmittedNode(id) => rekey.id(id),
         }
     }
-    let mut operation = retained.selected_operation_member_rows().to_vec();
+    let mut operation =
+        fsl_package_base::Emission::selected_operation_member_rows(retained).to_vec();
     for row in &mut operation {
         let m::SelectedOperationMemberRow {
             anchor,
@@ -912,7 +919,7 @@ pub(super) fn carry_rows(
         } = row;
         rekey.id(anchor);
     }
-    let mut tuples = retained.selected_tuple_declaration_rows().to_vec();
+    let mut tuples = fsl_package_base::Emission::selected_tuple_declaration_rows(retained).to_vec();
     for row in &mut tuples {
         let m::SelectedTupleDeclarationRow {
             structural_node,
@@ -922,7 +929,7 @@ pub(super) fn carry_rows(
         } = row;
         rekey.id(structural_node);
     }
-    let mut units = retained.selected_source_unit_rows().to_vec();
+    let mut units = fsl_package_base::Emission::selected_source_unit_rows(retained).to_vec();
     for row in &mut units {
         let m::SelectedSourceUnitRow {
             structural_node,
@@ -933,7 +940,8 @@ pub(super) fn carry_rows(
         } = row;
         rekey.id(structural_node);
     }
-    let mut enum_declarations = retained.selected_model_enum_declaration_rows().to_vec();
+    let mut enum_declarations =
+        fsl_package_base::Emission::selected_model_enum_declaration_rows(retained).to_vec();
     for row in &mut enum_declarations {
         let m::SelectedModelEnumDeclarationRow {
             structural_node,
@@ -943,7 +951,8 @@ pub(super) fn carry_rows(
         } = row;
         rekey.id(structural_node);
     }
-    let mut enum_members = retained.selected_model_enum_member_rows().to_vec();
+    let mut enum_members =
+        fsl_package_base::Emission::selected_model_enum_member_rows(retained).to_vec();
     for row in &mut enum_members {
         let m::SelectedModelEnumMemberRow {
             structural_node,
@@ -957,7 +966,8 @@ pub(super) fn carry_rows(
         rekey.id(structural_node);
         rekey.id(declaration_node);
     }
-    let mut source_enum_declarations = retained.selected_enum_declaration_rows().to_vec();
+    let mut source_enum_declarations =
+        fsl_package_base::Emission::selected_enum_declaration_rows(retained).to_vec();
     for row in &mut source_enum_declarations {
         let m::SelectedEnumDeclarationRow {
             structural_node,
@@ -969,7 +979,8 @@ pub(super) fn carry_rows(
         } = row;
         rekey.id(structural_node);
     }
-    let mut source_enum_members = retained.selected_enum_member_rows().to_vec();
+    let mut source_enum_members =
+        fsl_package_base::Emission::selected_enum_member_rows(retained).to_vec();
     for row in &mut source_enum_members {
         let m::SelectedEnumMemberRow {
             structural_node,
@@ -984,7 +995,8 @@ pub(super) fn carry_rows(
         rekey.id(structural_node);
         rekey.id(declaration_node);
     }
-    let mut source_unions = retained.selected_source_union_rows().to_vec();
+    let mut source_unions =
+        fsl_package_base::Emission::selected_source_union_rows(retained).to_vec();
     for row in &mut source_unions {
         let m::SelectedSourceUnionRow {
             structural_node,
@@ -1008,33 +1020,21 @@ pub(super) fn carry_rows(
             }
         }
     }
-    let mut source_records = retained.selected_source_record_rows().to_vec();
+    let mut source_records =
+        fsl_package_base::Emission::selected_source_record_rows(retained).to_vec();
     for row in &mut source_records {
-        let super::SelectedSourceRecordRow {
-            structural_node,
-            source_authority: _,
-            source_identity: _,
-            qualified_declaration: _,
-            record_key: _,
-            members,
-        } = row;
+        let (structural_node, members) =
+            fsl_package_base::internal::source_record_node_and_members_mut(row);
         rekey.id(structural_node);
         for member in members {
-            let super::SelectedSourceRecordMemberRow {
-                original_member_identity: _,
-                admitted_name: _,
-                presence: _,
-                type_node,
-                value_type: _,
-                member_type: _,
-                collections: _,
-            } = member;
+            let type_node = fsl_package_base::internal::source_record_member_type_node_mut(member);
             if let Some(type_node) = type_node {
                 rekey.id(type_node);
             }
         }
     }
-    let mut source_objects = retained.selected_source_object_rows().to_vec();
+    let mut source_objects =
+        fsl_package_base::Emission::selected_source_object_rows(retained).to_vec();
     for row in &mut source_objects {
         rekey.id(&mut row.structural_node);
         for node in &mut row.supertypes {
@@ -1050,12 +1050,14 @@ pub(super) fn carry_rows(
             }
         }
     }
-    let mut source_operations = retained.selected_source_operation_rows().to_vec();
+    let mut source_operations =
+        fsl_package_base::Emission::selected_source_operation_rows(retained).to_vec();
     for row in &mut source_operations {
         rekey.id(&mut row.anchor_id);
         rekey.id(&mut row.structural_node);
     }
-    let mut source_tuples = retained.selected_source_tuple_rows().to_vec();
+    let mut source_tuples =
+        fsl_package_base::Emission::selected_source_tuple_rows(retained).to_vec();
     for row in &mut source_tuples {
         let m::SelectedSourceTupleRow {
             structural_node,
@@ -1079,29 +1081,17 @@ pub(super) fn carry_rows(
             }
         }
     }
-    let mut model_enum_shapes = retained.selected_model_enum_shape_rows().to_vec();
+    let mut model_enum_shapes =
+        fsl_package_base::Emission::selected_model_enum_shape_rows(retained).to_vec();
     for row in &mut model_enum_shapes {
-        let super::SelectedModelEnumShapeRow {
-            structural_node,
-            node_key: _,
-            selected_document: _,
-            original_identity: _,
-            shape: _,
-            cases,
-        } = row;
+        let (structural_node, cases) = fsl_package_base::internal::model_enum_shape_nodes_mut(row);
         rekey.id(structural_node);
         for case in cases {
-            let super::SelectedModelEnumShapeCaseRow {
-                case: _,
-                structural_node,
-                member_key: _,
-                member_original_identity: _,
-                variant: _,
-            } = case;
+            let structural_node = fsl_package_base::internal::model_enum_shape_case_node_mut(case);
             rekey.id(structural_node);
         }
     }
-    let mut model_unions = retained.selected_model_union_rows().to_vec();
+    let mut model_unions = fsl_package_base::Emission::selected_model_union_rows(retained).to_vec();
     for row in &mut model_unions {
         let filament_contract_model::SelectedModelUnionRow {
             structural_node,
@@ -1119,15 +1109,11 @@ pub(super) fn carry_rows(
             }
         }
     }
-    let mut source_collections = retained.selected_source_collection_rows().to_vec();
+    let mut source_collections =
+        fsl_package_base::Emission::selected_source_collection_rows(retained).to_vec();
     for row in &mut source_collections {
-        let super::SelectedSourceCollectionRow {
-            structural_node,
-            base_node,
-            element_node,
-            key_node,
-            value_type: _,
-        } = row;
+        let (structural_node, base_node, key_node, element_node) =
+            fsl_package_base::internal::source_collection_fields_mut(row);
         rekey.id(structural_node);
         rekey.id(base_node);
         rekey.id(element_node);
@@ -1135,7 +1121,8 @@ pub(super) fn carry_rows(
             rekey.id(key_node);
         }
     }
-    let mut exact_declarations = retained.selected_exact_declaration_rows().to_vec();
+    let mut exact_declarations =
+        fsl_package_base::Emission::selected_exact_declaration_rows(retained).to_vec();
     for row in &mut exact_declarations {
         let m::SelectedExactDeclarationRow {
             structural_node,
@@ -1146,7 +1133,7 @@ pub(super) fn carry_rows(
         } = row;
         rekey.id(structural_node);
     }
-    let mut exact_fields = retained.selected_exact_field_rows().to_vec();
+    let mut exact_fields = fsl_package_base::Emission::selected_exact_field_rows(retained).to_vec();
     for row in &mut exact_fields {
         let m::SelectedExactFieldRow {
             record_node,
@@ -1157,14 +1144,15 @@ pub(super) fn carry_rows(
         } = row;
         rekey.id(record_node);
     }
-    let mut producers = retained.equality_producer_identity_rows().to_vec();
+    let mut producers =
+        fsl_package_base::Emission::equality_producer_identity_rows(retained).to_vec();
     for row in &mut producers {
         let (checked_node, source_map_entry) =
             fsl_package_base::internal::equality_producer_rekey_parts_mut(row);
         rekey.id(checked_node);
         rekey.entry(source_map_entry);
     }
-    let mut facts = retained.equality_fact_witness_rows().to_vec();
+    let mut facts = fsl_package_base::Emission::equality_fact_witness_rows(retained).to_vec();
     for row in &mut facts {
         let (checked_application, source_map_entry, structural_node, fact) =
             fsl_package_base::internal::equality_fact_rekey_parts_mut(row);
@@ -1173,7 +1161,7 @@ pub(super) fn carry_rows(
         rekey.id(structural_node);
         rekey.fact(fact);
     }
-    let mut temporal = retained.temporal_binding_rows().clone();
+    let mut temporal = fsl_package_base::Emission::temporal_binding_rows(retained).clone();
     let (temporal_rows, temporal_declarations) =
         fsl_package_base::internal::temporal_binding_rows_parts_mut(&mut temporal);
     for (_, row) in temporal_rows {
@@ -1194,16 +1182,13 @@ pub(super) fn carry_rows(
     for declaration in temporal_declarations {
         rekey.id(&mut declaration.2);
     }
-    let mut temporal_rows = retained.temporal_rows().clone();
+    let mut temporal_rows = fsl_package_base::Emission::temporal_rows(retained).clone();
     let (clauses, bindings) =
         fsl_package_base::internal::temporal_rows_parts_mut(&mut temporal_rows);
-    for super::TemporalClauseRef {
-        declaration,
-        occurrence: _,
-        clause: _,
-    } in clauses
-    {
-        rekey.id(declaration);
+    for clause in clauses {
+        rekey.id(fsl_package_base::internal::temporal_clause_declaration_mut(
+            clause,
+        ));
     }
     for row in bindings {
         let m::TemporalBinding {
@@ -1228,8 +1213,12 @@ pub(super) fn carry_rows(
         selected_source_union_rows: source_unions,
         selected_source_record_rows: source_records,
         selected_source_object_rows: source_objects,
-        source_object_member_facts: retained.source_object_member_facts().to_vec(),
-        source_object_operations: retained.source_object_operations().to_vec(),
+        source_object_member_facts: fsl_package_base::Emission::source_object_member_facts(
+            retained,
+        )
+        .to_vec(),
+        source_object_operations: fsl_package_base::Emission::source_object_operations(retained)
+            .to_vec(),
         selected_source_operation_rows: source_operations,
         selected_source_tuple_rows: source_tuples,
         selected_model_enum_shape_rows: model_enum_shapes,
@@ -1255,9 +1244,11 @@ fn follow_final_bindings(
     nodes: &[CheckedSemanticNodeV2],
 ) -> Result<(), EmitRefusal> {
     for row in rows {
+        let (structural_node, row_members) =
+            fsl_package_base::internal::source_record_node_and_members_mut(row);
         let node = nodes
             .iter()
-            .find(|node| node.node_id == row.structural_node)
+            .find(|node| node.node_id == *structural_node)
             .ok_or_else(|| invariant("a source record row names a node of the package"))?;
         let CheckedTerm::Aggregate { members, .. } = &node.body else {
             return Err(invariant("a source record node's body is an aggregate"));
@@ -1269,11 +1260,12 @@ fn follow_final_bindings(
                 _ => None,
             })
             .collect();
-        if names.len() != row.members.len() || names.len() != members.len() {
+        if names.len() != row_members.len() || names.len() != members.len() {
             return Err(invariant("a source record node binds each row member"));
         }
-        for (member, name) in row.members.iter_mut().zip(names) {
-            member.admitted_name = name.into();
+        for (member, name) in row_members.iter_mut().zip(names) {
+            *fsl_package_base::internal::source_record_member_admitted_name_mut(member) =
+                name.into();
         }
     }
     Ok(())
@@ -1335,12 +1327,14 @@ pub(super) fn follow_final_collections(
             .ok_or_else(|| invariant("a collection row names a node of the package"))
     };
     for row in rows {
-        let base = find(&row.base_node)?;
+        let (structural_node, base_node, key_node, element_node) =
+            fsl_package_base::internal::source_collection_fields_mut(row);
+        let base = find(base_node)?;
         let CheckedTerm::Aggregate { members, .. } = &base.body else {
             return Err(invariant("a collection node's body is an aggregate"));
         };
-        match (&row.key_node, members.as_slice()) {
-            (None, [CheckedTerm::Reference { target }]) => row.element_node = target.clone(),
+        match (key_node.as_ref(), members.as_slice()) {
+            (None, [CheckedTerm::Reference { target }]) => *element_node = target.clone(),
             (Some(_), [key, value]) => {
                 let (Some(key), Some(value)) = (
                     binding_reference(key, "key"),
@@ -1348,14 +1342,12 @@ pub(super) fn follow_final_collections(
                 ) else {
                     return Err(invariant("a map node binds its key then its value"));
                 };
-                row.key_node = Some(key.clone());
-                row.element_node = value.clone();
+                *key_node = Some(key.clone());
+                *element_node = value.clone();
             }
             _ => return Err(invariant("a collection node references its element")),
         }
-        if row.structural_node != row.base_node
-            && find(&row.structural_node)?.semantic_type != row.base_node
-        {
+        if structural_node != base_node && find(structural_node)?.semantic_type != *base_node {
             return Err(invariant("a bounded collection is typed by its collection"));
         }
     }
@@ -1492,7 +1484,7 @@ pub(super) fn finish(
             &diagnostics,
             fsl_package_base::internal::canonical_limits(limits),
         )
-        .map_err(EmitRefusal::from)
+        .map_err(fsl_package_base::EmitRefusal::from)
     })?;
     let retained_nodes = super::retained_nodes(&semantic_graph);
     let mut probe = super::NoopEmitProbe;
@@ -1511,40 +1503,45 @@ pub(super) fn finish(
     follow_final_positions(&mut rows.selected_source_tuple_rows, &nodes)?;
     follow_final_collections(&mut rows.selected_source_collection_rows, &nodes)?;
     refresh_equality_membership(&mut rows.equality_fact_witness_rows, &nodes);
+    let selected_rows: fsl_package_base::internal::SelectedEmissionRows = (
+        rows.selected_operation_member_rows,
+        rows.selected_tuple_declaration_rows,
+        rows.selected_source_unit_rows,
+        rows.selected_model_enum_declaration_rows,
+        rows.selected_model_enum_member_rows,
+        rows.selected_enum_declaration_rows,
+        rows.selected_enum_member_rows,
+        rows.selected_source_union_rows,
+        rows.selected_source_record_rows,
+        rows.selected_source_object_rows,
+        rows.source_object_member_facts,
+        rows.source_object_operations,
+        rows.selected_source_operation_rows,
+        rows.selected_source_tuple_rows,
+        rows.selected_model_enum_shape_rows,
+        rows.selected_model_union_rows,
+        rows.selected_source_collection_rows,
+        rows.selected_exact_declaration_rows,
+        rows.selected_exact_field_rows,
+    );
+    let parts = fsl_package_base::internal::EmissionParts::new(
+        package,
+        fsl_package_base::Emission::artifact_identity(retained).clone(),
+        rows.omitted,
+        own_evidence(&lock),
+        capability_report,
+        Arc::new(inspection_source_map),
+    )
+    .selected_rows(selected_rows)
+    .identity_row_selection(super::IdentityRowSelection::default())
+    .equality_rows(
+        rows.equality_producer_identity_rows,
+        rows.equality_fact_witness_rows,
+    )
+    .retained_nodes(retained_nodes)
+    .temporal_rows(rows.temporal_binding_rows, rows.temporal_rows);
     Ok(super::identity_rows::with_identity_row_selection(
-        fsl_package_base::internal::emission(fsl_package_base::internal::EmissionParts {
-            package,
-            artifact_identity: retained.artifact_identity().clone(),
-            omitted: rows.omitted,
-            evidence: own_evidence(&lock),
-            capability_report,
-            source_map: Arc::new(inspection_source_map),
-            selected_operation_member_rows: rows.selected_operation_member_rows,
-            selected_tuple_declaration_rows: rows.selected_tuple_declaration_rows,
-            selected_source_unit_rows: rows.selected_source_unit_rows,
-            selected_model_enum_declaration_rows: rows.selected_model_enum_declaration_rows,
-            selected_model_enum_member_rows: rows.selected_model_enum_member_rows,
-            selected_enum_declaration_rows: rows.selected_enum_declaration_rows,
-            selected_enum_member_rows: rows.selected_enum_member_rows,
-            selected_source_union_rows: rows.selected_source_union_rows,
-            selected_source_record_rows: rows.selected_source_record_rows,
-            selected_source_object_rows: rows.selected_source_object_rows,
-            source_object_member_facts: rows.source_object_member_facts,
-            source_object_operations: rows.source_object_operations,
-            selected_source_operation_rows: rows.selected_source_operation_rows,
-            selected_source_tuple_rows: rows.selected_source_tuple_rows,
-            selected_model_enum_shape_rows: rows.selected_model_enum_shape_rows,
-            selected_model_union_rows: rows.selected_model_union_rows,
-            selected_source_collection_rows: rows.selected_source_collection_rows,
-            selected_exact_declaration_rows: rows.selected_exact_declaration_rows,
-            selected_exact_field_rows: rows.selected_exact_field_rows,
-            identity_row_selection: super::IdentityRowSelection::default(),
-            equality_producer_identity_rows: rows.equality_producer_identity_rows,
-            equality_fact_witness_rows: rows.equality_fact_witness_rows,
-            retained_nodes,
-            temporal_binding_rows: rows.temporal_binding_rows,
-            temporal_rows: rows.temporal_rows,
-        }),
+        fsl_package_base::internal::emission(parts),
         &nodes,
     ))
 }
@@ -1603,7 +1600,7 @@ mod tests {
         let limits = crate::checked::EmitLimits::new(1 << 20);
         let retained = super::super::emit(&checked, &crate::EmitRequest::new(limits))
             .expect("scalar functions emit");
-        let read_limits = crate::V2ReadLimits::fixture().for_ir();
+        let read_limits = fsl_package_base::V2ReadLimits::fixture().for_ir();
         let base = match read_checked_package(
             retained.package().bytes(),
             read_limits,
@@ -1744,7 +1741,7 @@ mod tests {
         let limits = crate::checked::EmitLimits::new(1 << 20);
         let retained = super::super::emit(&checked, &crate::EmitRequest::new(limits))
             .expect("scalar functions emit");
-        let read_limits = crate::V2ReadLimits::fixture().for_ir();
+        let read_limits = fsl_package_base::V2ReadLimits::fixture().for_ir();
         let base = match read_checked_package(
             retained.package().bytes(),
             read_limits,
@@ -2033,7 +2030,7 @@ mod tests {
             .remove("requirement_items")
             .expect("the final package carries requirement_items");
         let stripped = serde_json::to_vec(&stripped).unwrap();
-        let read_limits = crate::V2ReadLimits::fixture().for_ir();
+        let read_limits = fsl_package_base::V2ReadLimits::fixture().for_ir();
         let refusal = match read_checked_package(&stripped, read_limits, &rekeyed.evidence) {
             CheckedPackageDispatchResult::Refused(refusal) => refusal,
             other => panic!("record nodes without rows must be refused: {other:?}"),
@@ -2209,12 +2206,14 @@ mod tests {
         assert_eq!(declared(&nodes, "Other", "missing").ok(), Some(1));
         assert!(matches!(
             declared(&nodes, "Absent", "missing"),
-            Err(EmitRefusal::MonitorPlanInvariant("missing"))
+            Err(fsl_package_base::EmitRefusal::MonitorPlanInvariant(
+                "missing"
+            ))
         ));
         let twice = [node("State", "record"), node("State", "function")];
         assert!(matches!(
             declared(&twice, "State", "missing"),
-            Err(EmitRefusal::MonitorPlanAmbiguous { name }) if name == "State"
+            Err(fsl_package_base::EmitRefusal::MonitorPlanAmbiguous { name }) if name == "State"
         ));
     }
 }

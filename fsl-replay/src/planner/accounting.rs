@@ -130,12 +130,12 @@ impl Context {
 impl Context {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn graph_error(
-        error: fsl_package::wire_id::WireGraphError,
+        error: fsl_package_base::wire_id::WireGraphError,
         native: &filament_contract_model::NativeJoinBudget,
         pointer: &str,
         identity_limit: u64,
     ) -> RequestRefusal {
-        use fsl_package::wire_id::{StructuralKeyMaterializationError, WireGraphError};
+        use fsl_package_base::wire_id::{StructuralKeyMaterializationError, WireGraphError};
         match error {
             WireGraphError::Cancelled(cause) => RequestRefusal::Cancelled(cause),
             WireGraphError::IdentityLimit(_) => RequestRefusal::IdentityLimit {
@@ -165,14 +165,14 @@ impl Context {
     pub(super) fn graph(
         &self,
         bytes: &[u8],
-    ) -> Result<fsl_package::wire_id::WireGraph, RequestRefusal> {
+    ) -> Result<fsl_package_base::wire_id::WireGraph, RequestRefusal> {
         self.poll()?;
         let mut native = self
             .original
             .0
             .lock()
             .map_err(|_| RequestRefusal::BudgetPoisoned)?;
-        fsl_package::wire_id::WireGraph::read_package_bytes_accounted(
+        fsl_package_base::wire_id::WireGraph::read_package_bytes_accounted(
             bytes,
             &mut native,
             self.original.1,
@@ -186,7 +186,7 @@ impl Context {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn structural_value(
         &self,
-        graph: &fsl_package::wire_id::WireGraph,
+        graph: &fsl_package_base::wire_id::WireGraph,
         value: &serde_json::Value,
         pointer: &str,
     ) -> Result<serde_json::Value, RequestRefusal> {
@@ -208,7 +208,7 @@ impl Context {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn component_key(
         &self,
-        graph: &fsl_package::wire_id::WireGraph,
+        graph: &fsl_package_base::wire_id::WireGraph,
         package: Option<&str>,
         value: &serde_json::Value,
         assumptions: &[usize],
@@ -220,7 +220,7 @@ impl Context {
             .0
             .lock()
             .map_err(|_| RequestRefusal::BudgetPoisoned)?;
-        fsl_package::wire_id::component_key_structural_accounted(
+        fsl_package_base::wire_id::component_key_structural_accounted(
             graph,
             package,
             value,

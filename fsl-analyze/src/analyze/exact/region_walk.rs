@@ -8,10 +8,10 @@
 //! the run from the stated delays (FR-921, ruling Q20).
 
 use crate::exact_probabilistic::ProductAction;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_eval::simulation::model::{ClockValuation, ModelSimState, ModelSystem, TimedSystem};
 use fsl_replay::ClockPlace;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;

@@ -1040,7 +1040,7 @@ impl HandoffSupply<'_> {
         self,
         bytes: &[u8],
         documents: &fsl_semantics::model::intake::ModelPackageInput,
-        limits: fsl_package::V2ReadLimits,
+        limits: fsl_package_base::V2ReadLimits,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<
         (
@@ -1072,12 +1072,12 @@ impl HandoffSupply<'_> {
         self,
         bytes: &[u8],
         documents: &fsl_semantics::model::intake::ModelPackageInput,
-        limits: fsl_package::V2ReadLimits,
+        limits: fsl_package_base::V2ReadLimits,
         budget: &mut filament_contract_model::NativeJoinBudget,
         mut read: impl FnMut(
             &[u8],
             &filament_contract_model::CheckedPackageEvidence,
-            fsl_package::V2ReadLimits,
+            fsl_package_base::V2ReadLimits,
             &mut filament_contract_model::NativeJoinBudget,
         ) -> Result<
             filament_contract_model::CheckedPackageV2,
@@ -1173,14 +1173,14 @@ fn admission_replay_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> Re
 /// through [`native_join_refusal`].
 #[implements("FR-531-AC-61")]
 pub(crate) fn handoff_join_refusal(
-    refusal: fsl_package::DependencyJoinRefusal,
+    refusal: fsl_package_base::DependencyJoinRefusal,
     budget: &filament_contract_model::NativeJoinBudget,
 ) -> ReplayRefusal {
     match refusal {
-        fsl_package::DependencyJoinRefusal::Name { .. } => {
+        fsl_package_base::DependencyJoinRefusal::Name { .. } => {
             ReplayRefusal::PackageRead(crate::execute::PackageReadRefusal::Malformed)
         }
-        fsl_package::DependencyJoinRefusal::Native(failure) => {
+        fsl_package_base::DependencyJoinRefusal::Native(failure) => {
             native_join_refusal(failure, budget, "handoff-supply-joins")
         }
     }
@@ -1195,12 +1195,12 @@ pub(crate) fn handoff_identities_refusal(
 ) -> ReplayRefusal {
     match refusal {
         fsl_package::IdentityFileRefusal::Native(error) => native_join_refusal(
-            fsl_package::NativeJoinFailure::from(error),
+            fsl_package_base::NativeJoinFailure::from(error),
             budget,
             "handoff-identities-admit",
         ),
         fsl_package::IdentityFileRefusal::Rows(error) => native_join_refusal(
-            fsl_package::NativeJoinFailure::Rows(error),
+            fsl_package_base::NativeJoinFailure::Rows(error),
             budget,
             "handoff-identities-admit",
         ),
@@ -1213,7 +1213,7 @@ pub(crate) fn handoff_identities_refusal(
 /// limit, never as an internal fault. A failure that is no resource denial
 /// stays the internal fault `invariant`.
 fn native_join_refusal(
-    failure: fsl_package::NativeJoinFailure,
+    failure: fsl_package_base::NativeJoinFailure,
     budget: &filament_contract_model::NativeJoinBudget,
     invariant: &'static str,
 ) -> ReplayRefusal {
@@ -1264,7 +1264,7 @@ mod host_allocation_admission_tests {
             .admit_package_with_reader(
                 b"injected bytes",
                 &fsl_semantics::model::intake::ModelPackageInput::new(),
-                fsl_package::V2ReadLimits::bounded(100),
+                fsl_package_base::V2ReadLimits::bounded(100),
                 &mut budget,
                 move |_bytes, _evidence, _limits, _budget| {
                     Err(fsl_package::PackageAdmissionRefusal {
@@ -1559,7 +1559,7 @@ fn replay_model_trace_from_package_with_target<
                         },
                         &mut budget,
                     )
-                    .map_err(fsl_package::DependencyJoinRefusal::from)
+                    .map_err(fsl_package_base::DependencyJoinRefusal::from)
             })
             .map_err(|refusal| handoff_join_refusal(refusal, &budget))?;
         if let Some(target) = request.model_subject_target() {
@@ -1779,7 +1779,7 @@ pub fn replay_model_trace_with_temporal_selections<
     subject: &ModelTraceSubject,
     envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
@@ -1835,7 +1835,7 @@ fn replay_model_trace_with_target<P: FamilyPayload + Borrow<TemporalCounterexamp
     subject: &ModelTraceSubject,
     envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
@@ -1948,7 +1948,7 @@ fn validate_model_subject_target<P: FamilyPayload>(
         root.clone(),
         filament_exact::Origin::new(filament_exact::Role::new("generated"), 0),
     );
-    let expected_model = fsl_package::ModelIdentity::new(root.package().to_owned());
+    let expected_model = fsl_package_base::obligation_identity::ModelIdentity::new(root.package().to_owned());
     if envelope.clause_node() == root
         && occurrence == &expected_key
         && identity.node() == root
@@ -2282,7 +2282,7 @@ pub fn replay_protocol_trace_with_temporal_selections<
     subject: &ProtocolTraceSubject,
     envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     replay_protocol_trace_with_target(
@@ -2339,7 +2339,7 @@ pub fn replay_protocol_model_subject_with_temporal_selections<
     subject: &ProtocolTraceSubject,
     envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     validate_model_subject_target(&target, envelope)?;
@@ -2367,7 +2367,7 @@ fn replay_protocol_trace_with_target<
     subject: &ProtocolTraceSubject,
     envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let typed_target = model_subject_target.is_some();
@@ -2636,7 +2636,7 @@ fn replay_protocol_trace_from_package_with_target<
                     },
                     &mut budget,
                 )
-                .map_err(fsl_package::DependencyJoinRefusal::from)
+                .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })
         .map_err(|refusal| handoff_join_refusal(refusal, &budget))?;
     if let Some(target) = request.model_subject_target() {
@@ -3085,7 +3085,7 @@ fn replay_on(
     reference_budget: Option<ReferenceBudget>,
     model_subject_target: Option<ModelSubjectTarget>,
     model_subject: Option<&ModelTraceSubject>,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
     replay: impl for<'p> FnOnce(
         PackageWithLibrary<'p>,

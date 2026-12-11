@@ -369,7 +369,7 @@ pub(super) fn check_protocol<M>(
     system: &ProtocolSystem<'_, M>,
     memory_bound: Option<MemoryBound>,
     item: ModelCheckItem<'_>,
-    temporal_clock_selections: &[fsl_package::TemporalClockSelection],
+    temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
     max_depth: Option<usize>,
     options: ProtocolLivenessOptions<'_>,
     cancel: &Cancel,

@@ -408,7 +408,7 @@ fn a_join_refusal_of_an_artifact_name_is_the_handoff_refusal() {
         };
         assert_refuses(Err(handoff_join_refusal(refusal, &join_budget())), case);
     }
-    let denial = fsl_package::NativeJoinFailure::UnitDefinitions {
+    let denial = fsl_package_base::NativeJoinFailure::UnitDefinitions {
         setting: fsl_foundation::Setting::I2WorkUnits,
     };
     let control = handoff_join_refusal(denial.into(), &join_budget());

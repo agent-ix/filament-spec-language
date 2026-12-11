@@ -17,6 +17,12 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use filament_canonical::{Reservation, ReservationDenied};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Meter, ObjectReference, WorkScope};
@@ -25,19 +31,13 @@ use fsl_eval::probabilistic::key::{MeasureProductKey, RewardKey};
 use fsl_eval::probabilistic::{Accumulator, MeasureComparison, MeasurePayoff, MonitorState};
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, ModelSystem};
 use fsl_eval::simulation::EncodingRefusal;
-use fsl_package::ObligationIdentity;
+use fsl_package_base::ObligationIdentity;
 use fsl_replay::{
     assemble_measure_probability_document, ExactProbabilityCertificate, MeasureObjective,
     MeasurePayoffKind, MeasureProbabilityDocument, ProbabilityDocumentError,
     ProbabilityDocumentLimits, ProbabilityKeyAdmission, ProbabilityObjective,
     ProbabilityProductKey, ProbabilityRewardObjective,
 };
-use filament_checked::model::probabilistic::Bound;
-use filament_checked::model::probabilistic::BoundedMeasure;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;

@@ -149,9 +149,11 @@ pub(crate) fn identity_output_rows(
                 .iter()
                 .map(|fact| {
                     charge::work(budget, locus, 1)?;
-                    charge::text(budget, locus, &fact.original_member_identity)?;
-                    charge::text(budget, locus, &fact.admitted_name)?;
-                    if let Some(value_type) = &fact.value_type {
+                    let (original_member_identity, admitted_name, _, value_type) =
+                        fsl_package_base::internal::source_object_member_facts(fact);
+                    charge::text(budget, locus, original_member_identity)?;
+                    charge::text(budget, locus, admitted_name)?;
+                    if let Some(value_type) = value_type {
                         charge::value_type(budget, locus, value_type)?;
                     }
                     Ok(fact.clone())
@@ -169,7 +171,9 @@ pub(crate) fn identity_output_rows(
             own.iter()
                 .map(|operation| {
                     charge::work(budget, locus, 1)?;
-                    charge::text(budget, locus, &operation.identity)?;
+                    let (identity, _) =
+                        fsl_package_base::internal::source_object_operation_facts(operation);
+                    charge::text(budget, locus, identity)?;
                     Ok(operation.clone())
                 })
                 .collect::<Result<Vec<_>, NativeRowError>>()?,
@@ -359,52 +363,78 @@ pub(crate) fn copy_source_record(
     budget: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
 ) -> Result<SelectedSourceRecordRow, NativeRowError> {
+    let (
+        structural_node,
+        source_authority,
+        source_identity,
+        qualified_declaration,
+        record_key,
+        members,
+    ) = fsl_package_base::internal::source_record_fields(row);
     charge::work(budget, locus, 1)?;
-    charge::node(budget, locus, &row.structural_node)?;
-    charge::text(budget, locus, &row.source_authority)?;
-    charge::text(budget, locus, &row.source_identity)?;
-    charge::texts(budget, locus, &row.qualified_declaration)?;
-    charge::items(budget, locus, row.members.len())?;
-    for member in &row.members {
+    charge::node(budget, locus, structural_node)?;
+    charge::text(budget, locus, source_authority)?;
+    charge::text(budget, locus, source_identity)?;
+    charge::texts(budget, locus, qualified_declaration)?;
+    charge::items(budget, locus, members.len())?;
+    for member in members {
         let locus = NativeJoinLocus {
             source: locus.source,
             form: "identity_record_member_output",
         };
         charge::work(budget, locus, 1)?;
-        charge::text(budget, locus, &member.original_member_identity)?;
-        charge::text(budget, locus, &member.admitted_name)?;
-        if let Some(node) = &member.type_node {
+        let (
+            original_member_identity,
+            admitted_name,
+            _,
+            type_node,
+            value_type,
+            member_type,
+            collections,
+        ) = fsl_package_base::internal::source_record_member_fields(member);
+        charge::text(budget, locus, original_member_identity)?;
+        charge::text(budget, locus, admitted_name)?;
+        if let Some(node) = type_node {
             charge::node(budget, locus, node)?;
         }
-        if let Some(value_type) = &member.value_type {
+        if let Some(value_type) = value_type {
             charge::value_type(budget, locus, value_type)?;
         }
-        if let Some(rendering) = &member.member_type {
+        if let Some(rendering) = member_type {
             charge::text(budget, locus, rendering)?;
         }
-        charge::items(budget, locus, member.collections.len())?;
+        charge::items(budget, locus, collections.len())?;
     }
+    let copied_members = members
+        .iter()
+        .map(|member| {
+            let (
+                original_member_identity,
+                admitted_name,
+                presence,
+                type_node,
+                value_type,
+                member_type,
+                collections,
+            ) = fsl_package_base::internal::source_record_member_fields(member);
+            filament_contract_model::SelectedSourceRecordMemberRow {
+                original_member_identity: original_member_identity.into(),
+                admitted_name: admitted_name.into(),
+                presence,
+                type_node: type_node.cloned(),
+                value_type: value_type.cloned(),
+                member_type: member_type.map(Into::into),
+                collections: collections.to_vec(),
+            }
+        })
+        .collect();
     Ok(SelectedSourceRecordRow {
-        structural_node: row.structural_node.clone(),
-        source_authority: row.source_authority.clone(),
-        source_identity: row.source_identity.clone(),
-        qualified_declaration: row.qualified_declaration.clone(),
-        record_key: row.record_key.clone(),
-        members: row
-            .members
-            .iter()
-            .map(
-                |member| filament_contract_model::SelectedSourceRecordMemberRow {
-                    original_member_identity: member.original_member_identity.clone(),
-                    admitted_name: member.admitted_name.clone(),
-                    presence: member.presence,
-                    type_node: member.type_node.clone(),
-                    value_type: member.value_type.clone(),
-                    member_type: member.member_type.clone(),
-                    collections: member.collections.clone(),
-                },
-            )
-            .collect(),
+        structural_node: structural_node.clone(),
+        source_authority: source_authority.into(),
+        source_identity: source_identity.into(),
+        qualified_declaration: qualified_declaration.to_vec(),
+        record_key: record_key.clone(),
+        members: copied_members,
     })
 }
 

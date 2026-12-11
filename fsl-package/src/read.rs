@@ -18,27 +18,24 @@ use filament_contract_model::{
 };
 
 use crate::wire_id::{WireGraph, WireIdError};
-use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
+use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::diagnostic::{
-    Code, JsonPointer, LimitExceeded, Locus, RefusalRecord, StageFailure, Staged,
-};
-use fsl_foundation::source::provenance::{
-    InvalidProvenance, PackageSourceMap, RawSourceRef, SourceRegion,
-};
-use fsl_foundation::{Setting, DEFAULT_I2_READ_STORAGE_BYTES};
-use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage, LibraryRefusal};
+use fsl_foundation::diagnostic::{Code, JsonPointer, LimitExceeded, Locus, StageFailure, Staged};
+use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
+use fsl_foundation::Setting;
+use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage};
 use fsl_semantics::model::intake::ModelPackageInput;
 
-pub(crate) use crate::V2ReadLimits;
+pub(crate) use fsl_package_base::V2ReadLimits;
 pub use fsl_package_base::{SourceMapDefect, UnsupportedWire, V2ReadRefusal};
 
-use crate::checked::{CheckedPackage, EmitLimits};
-use crate::emit::Emission;
-use crate::EmitRefusal;
-use crate::TemporalClockSelection;
+use crate::checked::CheckedPackage;
 use filament_exact::{NodeKey, Origin, Role};
+use fsl_package_base::Emission;
+use fsl_package_base::EmitLimits;
+use fsl_package_base::EmitRefusal;
+use fsl_package_base::TemporalClockSelection;
 
 pub(crate) mod equality_reader;
 pub(crate) mod identity_rows;
@@ -166,7 +163,7 @@ fn occurrence(
 ) -> Result<(OccurrenceKey, Vec<SourceRegion>), SourceMapDefect> {
     let node = graph
         .key(&entry.node_id)
-        .map_err(|_| SourceMapDefect::NodeId)?;
+        .map_err(|_| fsl_package_base::SourceMapDefect::NodeId)?;
     let origin = Origin::new(Role::new(entry.role.as_wire()), entry.ordinal);
     let regions = entry
         .regions
@@ -357,9 +354,10 @@ fn package_source_map(
         .iter()
         .map(|entry| occurrence(graph, entry))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(PackageSourceMap::from_entries(entries)?)
+    Ok(PackageSourceMap::from_entries(entries).map_err(SourceMapDefect::Provenance)?)
 }
 
+/// Return the diagnostic code for one Contract IR checked-package refusal.
 pub fn checked_package_refusal_code(code: CheckedPackageRefusalCode) -> Code {
     fsl_package_base::internal::checked_package_refusal_code(code)
 }
@@ -493,18 +491,19 @@ pub(crate) fn read_checked_package_v2_at(
 ) -> V2ReadOutcome {
     #[cfg(any(test, feature = "test-support"))]
     STRICT_READ_COUNT.with(|count| count.set(count.get() + 1));
-    if bytes.len() > limits.artifact_bytes {
+    if bytes.len() > fsl_package_base::internal::read_limit_values(&limits).0 {
         // No locus: the byte ceiling refuses before the artifact is decoded.
         return Err(StageFailure::Limit(LimitExceeded::new(
             Setting::I2InputBytes,
-            u64::try_from(limits.artifact_bytes).unwrap_or(u64::MAX),
+            u64::try_from(fsl_package_base::internal::read_limit_values(&limits).0)
+                .unwrap_or(u64::MAX),
             u128::try_from(bytes.len()).unwrap_or(u128::MAX),
         )));
     }
     match read_checked_package(bytes, limits.for_ir(), evidence) {
         CheckedPackageDispatchResult::AdmittedV2(package) => {
             if package.name() != identity.as_str() {
-                return refused(V2ReadRefusal::IdentityMismatch {
+                return refused(fsl_package_base::V2ReadRefusal::IdentityMismatch {
                     expected: identity,
                     actual: package.name().into(),
                     locus: Box::new(Locus::Artifact {
@@ -517,17 +516,17 @@ pub(crate) fn read_checked_package_v2_at(
                 let locus = Artifact::new(artifact_identity)
                     .at_ir(refusal.loci.first().and_then(|locus| locus.path.as_ref()));
                 return match locus {
-                    Ok(locus) => refused(V2ReadRefusal::Envelope {
+                    Ok(locus) => refused(fsl_package_base::V2ReadRefusal::Envelope {
                         refusal: Box::new(refusal),
                         locus: locus.map(Box::new),
                     }),
-                    Err(fault) => refused(V2ReadRefusal::Fault(fault)),
+                    Err(fault) => refused(fsl_package_base::V2ReadRefusal::Fault(fault)),
                 };
             }
             let timed_models = match TimedModelNodes::from_admitted(&package) {
                 Ok(models) => models,
                 Err(invariant) => {
-                    return refused(V2ReadRefusal::Fault(InternalFault::new(
+                    return refused(fsl_package_base::V2ReadRefusal::Fault(InternalFault::new(
                         "I2",
                         invariant.invariant(),
                     )));
@@ -536,7 +535,7 @@ pub(crate) fn read_checked_package_v2_at(
             let model_correspondence = match model_correspondence::read(&package) {
                 Ok(rows) => rows,
                 Err(()) => {
-                    return refused(V2ReadRefusal::Fault(InternalFault::new(
+                    return refused(fsl_package_base::V2ReadRefusal::Fault(InternalFault::new(
                         "I2",
                         "admitted-model-correspondence-has-closed-preimage-shape",
                     )));
@@ -545,7 +544,7 @@ pub(crate) fn read_checked_package_v2_at(
             let graph = match wire_graph(&package) {
                 Ok(graph) => graph,
                 Err(_) => {
-                    return refused(V2ReadRefusal::Fault(InternalFault::new(
+                    return refused(fsl_package_base::V2ReadRefusal::Fault(InternalFault::new(
                         "I2",
                         "admitted-node-ids-rebuild-structural-keys",
                     )));
@@ -566,7 +565,9 @@ pub(crate) fn read_checked_package_v2_at(
             }
             let source_map = match package_source_map(&graph, package.source_map()) {
                 Ok(source_map) => source_map,
-                Err(defect) => return refused(defect.into()),
+                Err(defect) => {
+                    return refused(fsl_package_base::V2ReadRefusal::SourceMap(defect));
+                }
             };
             let candidate = LibraryPackage {
                 library: identity,
@@ -582,7 +583,9 @@ pub(crate) fn read_checked_package_v2_at(
                     admitted: Arc::from(package),
                     timed_models,
                 })),
-                Err(refusal) => refused(V2ReadRefusal::Structural(Box::new(refusal))),
+                Err(refusal) => refused(fsl_package_base::V2ReadRefusal::Structural(Box::new(
+                    refusal,
+                ))),
             }
         }
         CheckedPackageDispatchResult::Refused(mut refusal) => {
@@ -591,31 +594,32 @@ pub(crate) fn read_checked_package_v2_at(
             let locus =
                 match artifact.at_ir(refusal.loci.first().and_then(|locus| locus.path.as_ref())) {
                     Ok(locus) => locus.map(Box::new),
-                    Err(fault) => return refused(V2ReadRefusal::Fault(fault)),
+                    Err(fault) => return refused(fsl_package_base::V2ReadRefusal::Fault(fault)),
                 };
             refused(match (refusal.code, &refusal.contract_version, locus) {
                 (CheckedPackageRefusalCode::UnknownContractVersion, Some(actual), Some(locus)) => {
-                    V2ReadRefusal::UnsupportedVersion {
-                        wire: UnsupportedWire {
-                            actual: actual.clone(),
-                        },
+                    fsl_package_base::V2ReadRefusal::UnsupportedVersion {
+                        wire: fsl_package_base::internal::unsupported_wire(actual.clone()),
                         locus,
                     }
                 }
-                (_, _, locus) => V2ReadRefusal::Envelope {
+                (_, _, locus) => fsl_package_base::V2ReadRefusal::Envelope {
                     refusal: Box::new(refusal),
                     locus,
                 },
             })
         }
-        CheckedPackageDispatchResult::CatalogUnavailable(_) => refused(V2ReadRefusal::Fault(
-            InternalFault::new("I2", "operation-catalog-unavailable"),
-        )),
+        CheckedPackageDispatchResult::CatalogUnavailable(_) => {
+            refused(fsl_package_base::V2ReadRefusal::Fault(InternalFault::new(
+                "I2",
+                "operation-catalog-unavailable",
+            )))
+        }
         // The host refused an allocation the read had admitted: a tool fault,
         // not a judgement of the package.
-        CheckedPackageDispatchResult::HostAllocationFailed(failure) => {
-            refused(V2ReadRefusal::HostAllocationFailed(failure))
-        }
+        CheckedPackageDispatchResult::HostAllocationFailed(failure) => refused(
+            fsl_package_base::V2ReadRefusal::HostAllocationFailed(failure),
+        ),
         CheckedPackageDispatchResult::Incomplete(CheckedPackageIncomplete {
             limit_kind: kind,
             limit,
@@ -625,7 +629,7 @@ pub(crate) fn read_checked_package_v2_at(
             Ok(locus) => Err(StageFailure::Limit(
                 LimitExceeded::new(limit_setting(kind), limit, u128::from(consumed)).at(locus),
             )),
-            Err(fault) => refused(V2ReadRefusal::Fault(fault)),
+            Err(fault) => refused(fsl_package_base::V2ReadRefusal::Fault(fault)),
         },
     }
 }
@@ -952,7 +956,7 @@ impl<'a> SourceRead<'a> {
     /// The admitted package, when emitting `package` under `selections` and
     /// `emit` and reading those bytes back would repeat this read: the same
     /// package, domain packages (by identity of the borrowed input) and clock
-    /// selections, bytes within `emit.output_bytes` and the same `i2.*`
+    /// selections, bytes within `fsl_package_base::internal::emit_limit_values(&emit).0` and the same `i2.*`
     /// limits. The native-join storage ceiling is not compared,
     /// since a node lookup performs no native join. `None` otherwise, and the
     /// caller reads its own, so each of its limits still applies.
@@ -963,11 +967,12 @@ impl<'a> SourceRead<'a> {
         selections: &[TemporalClockSelection],
         emit: EmitLimits,
     ) -> Option<&'a CheckedPackageV2> {
-        let asked = V2ReadLimits {
-            storage: self.limits.storage,
-            ..emit.read_limits()
-        };
-        let fits = u64::try_from(self.emitted_bytes).is_ok_and(|bytes| bytes <= emit.output_bytes);
+        let asked = fsl_package_base::internal::read_limits_with_storage(
+            emit.read_limits(),
+            fsl_package_base::internal::read_limit_values(&self.limits).1,
+        );
+        let fits = u64::try_from(self.emitted_bytes)
+            .is_ok_and(|bytes| bytes <= fsl_package_base::internal::emit_limit_values(&emit).0);
         (std::ptr::eq(self.source, package)
             && std::ptr::eq(self.domain_packages, domain_packages)
             && self.selections == selections
@@ -1312,13 +1317,13 @@ impl ClosureReader<'_> {
         emission: &Emission,
         identity: LibraryName,
     ) -> Result<V2Read, ImportViewRefusal> {
-        if !emission.omitted().is_empty() {
+        if !fsl_package_base::Emission::omitted(emission).is_empty() {
             return Err(ImportViewRefusal::Emission {
                 package: identity,
                 refusal: None,
             });
         }
-        let mut evidence = emission.evidence().clone();
+        let mut evidence = fsl_package_base::Emission::evidence(emission).clone();
         for (selected, document) in self.domain_packages.iter() {
             evidence
                 .insert_domain_package_document(selected.as_str(), document.to_json_bytes())

@@ -2,7 +2,7 @@
 //! A probabilistic claim's request-item identity, read by the exact adapter
 //! and by EN-4 (FR-1051 P-5).
 
-use fsl_package::ObligationIdentity;
+use fsl_package_base::ObligationIdentity;
 use fsl_replay::ExactProbabilityGraphError;
 use ix_trace_rs::implements;
 
@@ -23,7 +23,7 @@ fn claim_identity(
     let ordinal = occurrence.origin().ordinal();
     let ordinal = u32::try_from(ordinal).map_err(|_| {
         ExactProbabilityGraphError::ClaimIdentity(
-            fsl_package::ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal },
+            fsl_package_base::ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal },
         )
     })?;
     Ok(ObligationIdentity::new(

@@ -353,7 +353,7 @@ pub enum RunRefusal {
     ReferenceCatalog(Box<fsl_package::ReferenceCatalogError>),
     /// The original admitted enum scope, identity or native resource refusal.
     #[error(transparent)]
-    SourceEnum(Box<fsl_package::SourceEnumCatalogError>),
+    SourceEnum(Box<fsl_package_base::SourceEnumCatalogError>),
     /// An original shared reference admission, resource or cancellation result.
     #[error(transparent)]
     Reference(Box<crate::reference_codec::ReferenceCodecError>),
@@ -517,9 +517,9 @@ pub enum RunRefusal {
 
 impl RunRefusal {
     pub(crate) fn source_enum_cause(
-        error: &fsl_package::SourceEnumCatalogError,
+        error: &fsl_package_base::SourceEnumCatalogError,
     ) -> Option<&'static str> {
-        use fsl_package::SourceEnumCatalogError;
+        use fsl_package_base::SourceEnumCatalogError;
         Some(match error {
             SourceEnumCatalogError::Native(error) => error.code().as_str(),
             SourceEnumCatalogError::Allocation => "allocation",
@@ -629,19 +629,19 @@ impl RunRefusal {
         match self {
             Self::ReferenceCatalog(error) => super::run_value::catalog_error_code(error),
             Self::SourceEnum(error) => match error.as_ref() {
-                fsl_package::SourceEnumCatalogError::Native(error) => match error.code() {
+                fsl_package_base::SourceEnumCatalogError::Native(error) => match error.code() {
                     fsl_package::NativeRowErrorCode::WorkLimit
                     | fsl_package::NativeRowErrorCode::StorageLimit => Code::StageLimitExceeded,
                     fsl_package::NativeRowErrorCode::IncompleteEnum => Code::InvalidPackage,
                 },
-                fsl_package::SourceEnumCatalogError::Allocation => Code::StageLimitExceeded,
-                fsl_package::SourceEnumCatalogError::UnsupportedSourceScope(_)
-                | fsl_package::SourceEnumCatalogError::MissingNativePermission => {
+                fsl_package_base::SourceEnumCatalogError::Allocation => Code::StageLimitExceeded,
+                fsl_package_base::SourceEnumCatalogError::UnsupportedSourceScope(_)
+                | fsl_package_base::SourceEnumCatalogError::MissingNativePermission => {
                     Code::UnknownRequiredFeature
                 }
-                fsl_package::SourceEnumCatalogError::MissingIdentityWitness
-                | fsl_package::SourceEnumCatalogError::InvalidJoinedInvariant { .. }
-                | fsl_package::SourceEnumCatalogError::ConflictingMember { .. } => {
+                fsl_package_base::SourceEnumCatalogError::MissingIdentityWitness
+                | fsl_package_base::SourceEnumCatalogError::InvalidJoinedInvariant { .. }
+                | fsl_package_base::SourceEnumCatalogError::ConflictingMember { .. } => {
                     Code::InvalidPackage
                 }
             },
@@ -709,13 +709,13 @@ impl RunRefusal {
             }
             Self::ReferenceCatalog(_) => None,
             Self::SourceEnum(error) => match error.as_ref() {
-                fsl_package::SourceEnumCatalogError::UnsupportedSourceScope(scope) => {
+                fsl_package_base::SourceEnumCatalogError::UnsupportedSourceScope(scope) => {
                     object(json!({
                         "declaration": scope.declaration(),
                         "qualified_declaration": scope.qualified_declaration(),
                     }))
                 }
-                fsl_package::SourceEnumCatalogError::Native(error) => {
+                fsl_package_base::SourceEnumCatalogError::Native(error) => {
                     let denied = error.denied();
                     object(json!({
                         "kind": denied.map(|denied| match denied.kind { filament_contract_model::NativeJoinChargeKind::Work => "Work", filament_contract_model::NativeJoinChargeKind::Storage => "Storage" }),
@@ -724,11 +724,11 @@ impl RunRefusal {
                         "locus": error.locus().map(|locus| format!("{locus:?}")),
                     }))
                 }
-                fsl_package::SourceEnumCatalogError::Allocation
-                | fsl_package::SourceEnumCatalogError::InvalidJoinedInvariant { .. }
-                | fsl_package::SourceEnumCatalogError::ConflictingMember { .. }
-                | fsl_package::SourceEnumCatalogError::MissingNativePermission
-                | fsl_package::SourceEnumCatalogError::MissingIdentityWitness => None,
+                fsl_package_base::SourceEnumCatalogError::Allocation
+                | fsl_package_base::SourceEnumCatalogError::InvalidJoinedInvariant { .. }
+                | fsl_package_base::SourceEnumCatalogError::ConflictingMember { .. }
+                | fsl_package_base::SourceEnumCatalogError::MissingNativePermission
+                | fsl_package_base::SourceEnumCatalogError::MissingIdentityWitness => None,
             },
             Self::Reference(error) => {
                 let mut fields = json!({"path": super::run_value::reference_error_pointer(error)});
@@ -945,7 +945,7 @@ pub(crate) fn run_reading_with_policy<T>(
         &CheckedUnit,
         Option<&EmittedUnit>,
         &AdmittedModels,
-        &[fsl_package::TemporalClockSelection],
+        &[fsl_package_base::TemporalClockSelection],
     ) -> Result<T, Box<RunRefusal>>,
 ) -> Result<(CallOutcome, T), Box<RunRefusal>> {
     let RunRequest {
@@ -1038,7 +1038,7 @@ pub(crate) fn run_reading_with_policy<T>(
                 && matches!(
                     compile.as_ref(),
                     CompileRefusal::Emit(
-                        fsl_package::EmitRefusal::MissingTemporalClockSelection { .. },
+                        fsl_package_base::EmitRefusal::MissingTemporalClockSelection { .. },
                         _
                     )
                 ) =>

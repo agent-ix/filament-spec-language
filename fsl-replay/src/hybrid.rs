@@ -1236,7 +1236,7 @@ mod tests {
     }
 
     fn process_item(package: &[u8], budget: SolverBudget) -> HybridProcessItem {
-        let wire = fsl_package::wire_id::resolved_package_value(package)
+        let wire = fsl_package_base::wire_id::resolved_package_value(package)
             .expect("the package's document-held identities");
         let nodes = wire["semantic_graph"]["nodes"]
             .as_array()
@@ -1625,10 +1625,10 @@ mod tests {
         .unwrap();
         let raw: serde_json::Value = serde_json::from_slice(package.package().bytes()).unwrap();
         let resolved =
-            fsl_package::wire_id::resolved_package_value(package.package().bytes()).unwrap();
+            fsl_package_base::wire_id::resolved_package_value(package.package().bytes()).unwrap();
         let raw_nodes = raw["semantic_graph"]["nodes"].as_array().unwrap();
         let graph =
-            fsl_package::wire_id::WireGraph::read_package_bytes(package.package().bytes()).unwrap();
+            fsl_package_base::wire_id::WireGraph::read_package_bytes(package.package().bytes()).unwrap();
         let positions: Vec<_> = raw_nodes
             .iter()
             .enumerate()
@@ -1704,7 +1704,7 @@ mod tests {
         let package = fsl_package::CheckedPackage::link(graph);
         let emission = fsl_package::emit(
             &package,
-            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+            &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::fixture()),
         )
         .expect("the package emits");
         let package_bytes = emission.package().bytes();
@@ -1866,7 +1866,7 @@ mod tests {
         let package = fsl_package::CheckedPackage::link(graph);
         let emission = fsl_package::emit(
             &package,
-            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+            &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::fixture()),
         )
         .expect("the v2 provider package emits");
         let package_bytes = emission.package().bytes();
