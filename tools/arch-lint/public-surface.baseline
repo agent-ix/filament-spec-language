@@ -34151,7 +34151,7 @@ origin	fsl-replay	const	spine::call::DEFAULT_WORK_UNITS
 origin	fsl-replay	const	spine::clause::clause_state::CLAUSE_STATE_FORMAT
 baseline	fsl-replay	const	spine::clause::clause_state::CLAUSE_STATE_FORMAT
 origin	fsl-replay	const	spine::clause::correction::EVIDENCE_LEDGER_FORMAT
-baseline	fsl-replay	const	spine::clause::correction::EVIDENCE_LEDGER_FORMAT
+baseline	fsl-replay	const	spine::evidence_ledger::EVIDENCE_LEDGER_FORMAT	replaces	fsl-replay	const	spine::clause::correction::EVIDENCE_LEDGER_FORMAT
 origin	fsl-replay	const	spine::clause::temporal::DEFAULT_MODEL_MAX_CANDIDATES
 origin	fsl-replay	const	spine::clause::temporal::SAMPLE_AUTHORITY
 baseline	fsl-replay	const	spine::run_vocabulary::DEFAULT_MODEL_MAX_CANDIDATES	replaces	fsl-replay	const	spine::clause::temporal::DEFAULT_MODEL_MAX_CANDIDATES
@@ -34842,7 +34842,7 @@ baseline	fsl-replay	enum	spine::call::CallValue
 origin	fsl-replay	enum	spine::call::RunRefusal
 baseline	fsl-replay	enum	spine::call::RunRefusal
 origin	fsl-replay	enum	spine::clause::ClauseArgumentValue
-baseline	fsl-replay	enum	spine::clause::ClauseArgumentValue
+baseline	fsl-replay	enum	spine::clause_request::ClauseArgumentValue	replaces	fsl-replay	enum	spine::clause::ClauseArgumentValue
 origin	fsl-replay	enum	spine::clause::ClauseDisposition
 baseline	fsl-replay	enum	spine::clause::ClauseDisposition
 origin	fsl-replay	enum	spine::clause::ClauseRunBatchOutcome
@@ -34852,9 +34852,9 @@ baseline	fsl-replay	enum	spine::clause::ClauseRunBatchRefusal
 origin	fsl-replay	enum	spine::clause::ClauseRunRefusal
 baseline	fsl-replay	enum	spine::clause::ClauseRunRefusal
 origin	fsl-replay	enum	spine::clause::ClauseRunSelection
-baseline	fsl-replay	enum	spine::clause::ClauseRunSelection
+baseline	fsl-replay	enum	spine::clause_request::ClauseRunSelection	replaces	fsl-replay	enum	spine::clause::ClauseRunSelection
 origin	fsl-replay	enum	spine::clause::ClauseRunSource
-baseline	fsl-replay	enum	spine::clause::ClauseRunSource
+baseline	fsl-replay	enum	spine::clause_request::ClauseRunSource	replaces	fsl-replay	enum	spine::clause::ClauseRunSource
 origin	fsl-replay	enum	spine::clause::ClauseRunStage
 origin	fsl-replay	enum	spine::clause::ConsequentEventRefusal
 baseline	fsl-replay	enum	spine::clause::ConsequentEventRefusal
@@ -34869,17 +34869,17 @@ baseline	fsl-replay	enum	spine::clause::ProgramBatchSelection
 origin	fsl-replay	enum	spine::clause::ReplayPendingPackageFormKind
 baseline	fsl-replay	enum	spine::clause::ReplayPendingPackageFormKind
 origin	fsl-replay	enum	spine::clause::TemporalIndeterminateReason
-baseline	fsl-replay	enum	spine::clause::TemporalIndeterminateReason
+baseline	fsl-replay	enum	spine::temporal_verdict::TemporalIndeterminateReason	replaces	fsl-replay	enum	spine::clause::TemporalIndeterminateReason
 origin	fsl-replay	enum	spine::clause::TemporalPositionRefusal
-baseline	fsl-replay	enum	spine::clause::TemporalPositionRefusal
+baseline	fsl-replay	enum	spine::temporal_verdict::TemporalPositionRefusal	replaces	fsl-replay	enum	spine::clause::TemporalPositionRefusal
 origin	fsl-replay	enum	spine::clause::TemporalTraceRefusal
-baseline	fsl-replay	enum	spine::clause::TemporalTraceRefusal
+baseline	fsl-replay	enum	spine::temporal_verdict::TemporalTraceRefusal	replaces	fsl-replay	enum	spine::clause::TemporalTraceRefusal
 origin	fsl-replay	enum	spine::clause::TemporalUndefinedCause
-baseline	fsl-replay	enum	spine::clause::TemporalUndefinedCause
+baseline	fsl-replay	enum	spine::temporal_verdict::TemporalUndefinedCause	replaces	fsl-replay	enum	spine::clause::TemporalUndefinedCause
 origin	fsl-replay	enum	spine::clause::TemporalVerdict
-baseline	fsl-replay	enum	spine::clause::TemporalVerdict
+baseline	fsl-replay	enum	spine::temporal_verdict::TemporalVerdict	replaces	fsl-replay	enum	spine::clause::TemporalVerdict
 origin	fsl-replay	enum	spine::clause::TemporalWindowRefusal
-baseline	fsl-replay	enum	spine::clause::TemporalWindowRefusal
+baseline	fsl-replay	enum	spine::temporal_verdict::TemporalWindowRefusal	replaces	fsl-replay	enum	spine::clause::TemporalWindowRefusal
 origin	fsl-replay	enum	spine::clause::ValueInvariantsBatchFailure
 baseline	fsl-replay	enum	spine::clause::ValueInvariantsBatchFailure
 origin	fsl-replay	enum	spine::clause::clause_state::AdmittedValue
@@ -34889,33 +34889,33 @@ baseline	fsl-replay	enum	spine::clause::clause_state::ClauseTraceKind
 origin	fsl-replay	enum	spine::clause::clause_state::refusal::ClauseRefusal
 baseline	fsl-replay	enum	spine::clause::clause_state::refusal::ClauseRefusal
 origin	fsl-replay	enum	spine::clause::correction::RunRelation
-baseline	fsl-replay	enum	spine::clause::correction::RunRelation
+baseline	fsl-replay	enum	spine::evidence_ledger::RunRelation	replaces	fsl-replay	enum	spine::clause::correction::RunRelation
 origin	fsl-replay	enum	spine::clause::native_failure::IdentityEncodingRefusal
-baseline	fsl-replay	enum	spine::clause::native_failure::IdentityEncodingRefusal
+baseline	fsl-replay	enum	spine::native_failure::IdentityEncodingRefusal	replaces	fsl-replay	enum	spine::clause::native_failure::IdentityEncodingRefusal
 origin	fsl-replay	enum	spine::clause::native_failure::NativeConstructionFailure
-baseline	fsl-replay	enum	spine::clause::native_failure::NativeConstructionFailure
+baseline	fsl-replay	enum	spine::native_failure::NativeConstructionFailure	replaces	fsl-replay	enum	spine::clause::native_failure::NativeConstructionFailure
 origin	fsl-replay	enum	spine::clause::package_authentication::AuthenticationFailure
 baseline	fsl-replay	enum	spine::clause::package_authentication::AuthenticationFailure
 origin	fsl-replay	enum	spine::clause::package_authentication::PackagesStage
 baseline	fsl-replay	enum	spine::clause::package_authentication::PackagesStage
 origin	fsl-replay	enum	spine::clause::progress::ContradictedDimension
-baseline	fsl-replay	enum	spine::clause::progress::ContradictedDimension
+baseline	fsl-replay	enum	spine::progress::ContradictedDimension	replaces	fsl-replay	enum	spine::clause::progress::ContradictedDimension
 origin	fsl-replay	enum	spine::clause::progress::ProgressClosure
-baseline	fsl-replay	enum	spine::clause::progress::ProgressClosure
+baseline	fsl-replay	enum	spine::progress::ProgressClosure	replaces	fsl-replay	enum	spine::clause::progress::ProgressClosure
 origin	fsl-replay	enum	spine::clause::progress::ProgressCompleteness
-baseline	fsl-replay	enum	spine::clause::progress::ProgressCompleteness
+baseline	fsl-replay	enum	spine::progress::ProgressCompleteness	replaces	fsl-replay	enum	spine::clause::progress::ProgressCompleteness
 origin	fsl-replay	enum	spine::clause::progress::ProgressLowerBoundary
-baseline	fsl-replay	enum	spine::clause::progress::ProgressLowerBoundary
+baseline	fsl-replay	enum	spine::progress::ProgressLowerBoundary	replaces	fsl-replay	enum	spine::clause::progress::ProgressLowerBoundary
 origin	fsl-replay	enum	spine::clause::progress::ProgressValue
-baseline	fsl-replay	enum	spine::clause::progress::ProgressValue
+baseline	fsl-replay	enum	spine::progress::ProgressValue	replaces	fsl-replay	enum	spine::clause::progress::ProgressValue
 origin	fsl-replay	enum	spine::clause::temporal::FiniteWindowAssessment
-baseline	fsl-replay	enum	spine::clause::temporal::FiniteWindowAssessment
+baseline	fsl-replay	enum	spine::temporal_verdict::FiniteWindowAssessment	replaces	fsl-replay	enum	spine::clause::temporal::FiniteWindowAssessment
 origin	fsl-replay	enum	spine::clause::temporal::FiniteWindowReportView
 baseline	fsl-replay	enum	spine::clause::temporal::FiniteWindowReportView
 origin	fsl-replay	enum	spine::clause::temporal::TimestampedCover
-baseline	fsl-replay	enum	spine::clause::temporal::TimestampedCover
+baseline	fsl-replay	enum	spine::trace_input::TimestampedCover	replaces	fsl-replay	enum	spine::clause::temporal::TimestampedCover
 origin	fsl-replay	enum	spine::clause::temporal::TraceInput
-baseline	fsl-replay	enum	spine::clause::temporal::TraceInput
+baseline	fsl-replay	enum	spine::trace_input::TraceInput	replaces	fsl-replay	enum	spine::clause::temporal::TraceInput
 origin	fsl-replay	enum	spine::clause::temporal::package_selection::PackageSelectionNotRead
 baseline	fsl-replay	enum	spine::clause::temporal::package_selection::PackageSelectionNotRead
 origin	fsl-replay	enum	spine::filament_fences::FilamentFenceCheckCause
@@ -38828,9 +38828,9 @@ baseline	fsl-replay	field	spine::clause::AuthenticatedTemporalSelection::profile
 origin	fsl-replay	field	spine::clause::AuthenticatedTemporalSelection::source_regions
 baseline	fsl-replay	field	spine::clause::AuthenticatedTemporalSelection::source_regions
 origin	fsl-replay	field	spine::clause::ClauseArgument::parameter
-baseline	fsl-replay	field	spine::clause::ClauseArgument::parameter
+baseline	fsl-replay	field	spine::clause_request::ClauseArgument::parameter	replaces	fsl-replay	field	spine::clause::ClauseArgument::parameter
 origin	fsl-replay	field	spine::clause::ClauseArgument::value
-baseline	fsl-replay	field	spine::clause::ClauseArgument::value
+baseline	fsl-replay	field	spine::clause_request::ClauseArgument::value	replaces	fsl-replay	field	spine::clause::ClauseArgument::value
 origin	fsl-replay	field	spine::clause::ClauseRun::consequent_limits
 baseline	fsl-replay	field	spine::clause::ClauseRun::consequent_limits
 origin	fsl-replay	field	spine::clause::ClauseRun::request
@@ -38868,27 +38868,27 @@ baseline	fsl-replay	field	spine::clause::ClauseRunReport::usage
 origin	fsl-replay	field	spine::clause::ClauseRunReport::witness
 baseline	fsl-replay	field	spine::clause::ClauseRunReport::witness
 origin	fsl-replay	field	spine::clause::ClauseRunRequest::accounting
-baseline	fsl-replay	field	spine::clause::ClauseRunRequest::accounting
+baseline	fsl-replay	field	spine::clause_request::ClauseRunRequest::accounting	replaces	fsl-replay	field	spine::clause::ClauseRunRequest::accounting
 origin	fsl-replay	field	spine::clause::ClauseRunRequest::clocks
-baseline	fsl-replay	field	spine::clause::ClauseRunRequest::clocks
+baseline	fsl-replay	field	spine::clause_request::ClauseRunRequest::clocks	replaces	fsl-replay	field	spine::clause::ClauseRunRequest::clocks
 origin	fsl-replay	field	spine::clause::ClauseRunRequest::dependencies
-baseline	fsl-replay	field	spine::clause::ClauseRunRequest::dependencies
+baseline	fsl-replay	field	spine::clause_request::ClauseRunRequest::dependencies	replaces	fsl-replay	field	spine::clause::ClauseRunRequest::dependencies
 origin	fsl-replay	field	spine::clause::ClauseRunRequest::invocations
-baseline	fsl-replay	field	spine::clause::ClauseRunRequest::invocations
+baseline	fsl-replay	field	spine::clause_request::ClauseRunRequest::invocations	replaces	fsl-replay	field	spine::clause::ClauseRunRequest::invocations
 origin	fsl-replay	field	spine::clause::ClauseRunRequest::limits
-baseline	fsl-replay	field	spine::clause::ClauseRunRequest::limits
+baseline	fsl-replay	field	spine::clause_request::ClauseRunRequest::limits	replaces	fsl-replay	field	spine::clause::ClauseRunRequest::limits
 origin	fsl-replay	field	spine::clause::ClauseRunRequest::observation_limits
-baseline	fsl-replay	field	spine::clause::ClauseRunRequest::observation_limits
+baseline	fsl-replay	field	spine::clause_request::ClauseRunRequest::observation_limits	replaces	fsl-replay	field	spine::clause::ClauseRunRequest::observation_limits
 origin	fsl-replay	field	spine::clause::ClauseRunRequest::package_name
-baseline	fsl-replay	field	spine::clause::ClauseRunRequest::package_name
+baseline	fsl-replay	field	spine::clause_request::ClauseRunRequest::package_name	replaces	fsl-replay	field	spine::clause::ClauseRunRequest::package_name
 origin	fsl-replay	field	spine::clause::ClauseRunRequest::packages
-baseline	fsl-replay	field	spine::clause::ClauseRunRequest::packages
+baseline	fsl-replay	field	spine::clause_request::ClauseRunRequest::packages	replaces	fsl-replay	field	spine::clause::ClauseRunRequest::packages
 origin	fsl-replay	field	spine::clause::ClauseRunRequest::selection
-baseline	fsl-replay	field	spine::clause::ClauseRunRequest::selection
+baseline	fsl-replay	field	spine::clause_request::ClauseRunRequest::selection	replaces	fsl-replay	field	spine::clause::ClauseRunRequest::selection
 origin	fsl-replay	field	spine::clause::ClauseRunRequest::snapshots
-baseline	fsl-replay	field	spine::clause::ClauseRunRequest::snapshots
+baseline	fsl-replay	field	spine::clause_request::ClauseRunRequest::snapshots	replaces	fsl-replay	field	spine::clause::ClauseRunRequest::snapshots
 origin	fsl-replay	field	spine::clause::ClauseRunRequest::source
-baseline	fsl-replay	field	spine::clause::ClauseRunRequest::source
+baseline	fsl-replay	field	spine::clause_request::ClauseRunRequest::source	replaces	fsl-replay	field	spine::clause::ClauseRunRequest::source
 origin	fsl-replay	field	spine::clause::ClauseRunUsage::admission_consumed
 baseline	fsl-replay	field	spine::clause::ClauseRunUsage::admission_consumed
 origin	fsl-replay	field	spine::clause::ClauseRunUsage::evaluation_admissions
@@ -38914,21 +38914,21 @@ baseline	fsl-replay	field	spine::clause::ConsequentSourceEvent::occurrence
 origin	fsl-replay	field	spine::clause::ConsequentSourceEvent::state
 baseline	fsl-replay	field	spine::clause::ConsequentSourceEvent::state
 origin	fsl-replay	field	spine::clause::OperationContractViolation::artifact
-baseline	fsl-replay	field	spine::clause::OperationContractViolation::artifact
+baseline	fsl-replay	field	spine::run_vocabulary::OperationContractViolation::artifact	replaces	fsl-replay	field	spine::clause::OperationContractViolation::artifact
 origin	fsl-replay	field	spine::clause::OperationContractViolation::kind
-baseline	fsl-replay	field	spine::clause::OperationContractViolation::kind
+baseline	fsl-replay	field	spine::run_vocabulary::OperationContractViolation::kind	replaces	fsl-replay	field	spine::clause::OperationContractViolation::kind
 origin	fsl-replay	field	spine::clause::OperationContractViolation::member
-baseline	fsl-replay	field	spine::clause::OperationContractViolation::member
+baseline	fsl-replay	field	spine::run_vocabulary::OperationContractViolation::member	replaces	fsl-replay	field	spine::clause::OperationContractViolation::member
 origin	fsl-replay	field	spine::clause::OperationContractViolation::operation
-baseline	fsl-replay	field	spine::clause::OperationContractViolation::operation
+baseline	fsl-replay	field	spine::run_vocabulary::OperationContractViolation::operation	replaces	fsl-replay	field	spine::clause::OperationContractViolation::operation
 origin	fsl-replay	field	spine::clause::OperationContractViolation::operation_name
-baseline	fsl-replay	field	spine::clause::OperationContractViolation::operation_name
+baseline	fsl-replay	field	spine::run_vocabulary::OperationContractViolation::operation_name	replaces	fsl-replay	field	spine::clause::OperationContractViolation::operation_name
 origin	fsl-replay	field	spine::clause::OperationContractViolation::origin
-baseline	fsl-replay	field	spine::clause::OperationContractViolation::origin
+baseline	fsl-replay	field	spine::run_vocabulary::OperationContractViolation::origin	replaces	fsl-replay	field	spine::clause::OperationContractViolation::origin
 origin	fsl-replay	field	spine::clause::OperationContractViolation::position
-baseline	fsl-replay	field	spine::clause::OperationContractViolation::position
+baseline	fsl-replay	field	spine::run_vocabulary::OperationContractViolation::position	replaces	fsl-replay	field	spine::clause::OperationContractViolation::position
 origin	fsl-replay	field	spine::clause::OperationContractViolation::span
-baseline	fsl-replay	field	spine::clause::OperationContractViolation::span
+baseline	fsl-replay	field	spine::run_vocabulary::OperationContractViolation::span	replaces	fsl-replay	field	spine::clause::OperationContractViolation::span
 origin	fsl-replay	field	spine::clause::OperationName::model
 origin	fsl-replay	field	spine::clause::OperationName::object
 origin	fsl-replay	field	spine::clause::OperationName::operation
@@ -39057,13 +39057,13 @@ baseline	fsl-replay	field	spine::clause::correction::CorrectionRecord::relation
 origin	fsl-replay	field	spine::clause::correction::CorrectionRecord::result_identity
 baseline	fsl-replay	field	spine::clause::correction::CorrectionRecord::result_identity
 origin	fsl-replay	field	spine::clause::correction::CorrectionRefusal::cause
-baseline	fsl-replay	field	spine::clause::correction::CorrectionRefusal::cause
+baseline	fsl-replay	field	spine::evidence_ledger::CorrectionRefusal::cause	replaces	fsl-replay	field	spine::clause::correction::CorrectionRefusal::cause
 origin	fsl-replay	field	spine::clause::correction::CorrectionRefusal::member
-baseline	fsl-replay	field	spine::clause::correction::CorrectionRefusal::member
+baseline	fsl-replay	field	spine::evidence_ledger::CorrectionRefusal::member	replaces	fsl-replay	field	spine::clause::correction::CorrectionRefusal::member
 origin	fsl-replay	field	spine::clause::correction::CorrectionRefusal::observation
-baseline	fsl-replay	field	spine::clause::correction::CorrectionRefusal::observation
+baseline	fsl-replay	field	spine::evidence_ledger::CorrectionRefusal::observation	replaces	fsl-replay	field	spine::clause::correction::CorrectionRefusal::observation
 origin	fsl-replay	field	spine::clause::correction::EvidenceLedgerReadError::reason
-baseline	fsl-replay	field	spine::clause::correction::EvidenceLedgerReadError::reason
+baseline	fsl-replay	field	spine::evidence_ledger::EvidenceLedgerReadError::reason	replaces	fsl-replay	field	spine::clause::correction::EvidenceLedgerReadError::reason
 origin	fsl-replay	field	spine::clause::model_trace::PackageBehaviours::accounting
 baseline	fsl-replay	field	spine::clause::model_trace::PackageBehaviours::accounting
 origin	fsl-replay	field	spine::clause::model_trace::PackageBehaviours::clause
@@ -39109,43 +39109,43 @@ baseline	fsl-replay	field	spine::clause::package_state::PackageStateClauseReques
 origin	fsl-replay	field	spine::clause::package_state::PackageStateClauseRequest::sources
 baseline	fsl-replay	field	spine::clause::package_state::PackageStateClauseRequest::sources
 origin	fsl-replay	field	spine::clause::progress::LedgerBinding::clause
-baseline	fsl-replay	field	spine::clause::progress::LedgerBinding::clause
+baseline	fsl-replay	field	spine::progress::LedgerBinding::clause	replaces	fsl-replay	field	spine::clause::progress::LedgerBinding::clause
 origin	fsl-replay	field	spine::clause::progress::LedgerBinding::clock
-baseline	fsl-replay	field	spine::clause::progress::LedgerBinding::clock
+baseline	fsl-replay	field	spine::progress::LedgerBinding::clock	replaces	fsl-replay	field	spine::clause::progress::LedgerBinding::clock
 origin	fsl-replay	field	spine::clause::progress::LedgerBinding::occurrence
-baseline	fsl-replay	field	spine::clause::progress::LedgerBinding::occurrence
+baseline	fsl-replay	field	spine::progress::LedgerBinding::occurrence	replaces	fsl-replay	field	spine::clause::progress::LedgerBinding::occurrence
 origin	fsl-replay	field	spine::clause::progress::LedgerBinding::package
-baseline	fsl-replay	field	spine::clause::progress::LedgerBinding::package
+baseline	fsl-replay	field	spine::progress::LedgerBinding::package	replaces	fsl-replay	field	spine::clause::progress::LedgerBinding::package
 origin	fsl-replay	field	spine::clause::progress::LedgerBinding::profile
-baseline	fsl-replay	field	spine::clause::progress::LedgerBinding::profile
+baseline	fsl-replay	field	spine::progress::LedgerBinding::profile	replaces	fsl-replay	field	spine::clause::progress::LedgerBinding::profile
 origin	fsl-replay	field	spine::clause::progress::ObservedPosition::fingerprint
-baseline	fsl-replay	field	spine::clause::progress::ObservedPosition::fingerprint
+baseline	fsl-replay	field	spine::progress::ObservedPosition::fingerprint	replaces	fsl-replay	field	spine::clause::progress::ObservedPosition::fingerprint
 origin	fsl-replay	field	spine::clause::progress::ObservedPosition::identity
-baseline	fsl-replay	field	spine::clause::progress::ObservedPosition::identity
+baseline	fsl-replay	field	spine::progress::ObservedPosition::identity	replaces	fsl-replay	field	spine::clause::progress::ObservedPosition::identity
 origin	fsl-replay	field	spine::clause::progress::ObservedPosition::stamp
-baseline	fsl-replay	field	spine::clause::progress::ObservedPosition::stamp
+baseline	fsl-replay	field	spine::progress::ObservedPosition::stamp	replaces	fsl-replay	field	spine::clause::progress::ObservedPosition::stamp
 origin	fsl-replay	field	spine::clause::progress::ProgressAssertion::completeness
-baseline	fsl-replay	field	spine::clause::progress::ProgressAssertion::completeness
+baseline	fsl-replay	field	spine::progress::ProgressAssertion::completeness	replaces	fsl-replay	field	spine::clause::progress::ProgressAssertion::completeness
 origin	fsl-replay	field	spine::clause::progress::ProgressAssertion::execution
-baseline	fsl-replay	field	spine::clause::progress::ProgressAssertion::execution
+baseline	fsl-replay	field	spine::progress::ProgressAssertion::execution	replaces	fsl-replay	field	spine::clause::progress::ProgressAssertion::execution
 origin	fsl-replay	field	spine::clause::progress::ProgressAssertion::scope
-baseline	fsl-replay	field	spine::clause::progress::ProgressAssertion::scope
+baseline	fsl-replay	field	spine::progress::ProgressAssertion::scope	replaces	fsl-replay	field	spine::clause::progress::ProgressAssertion::scope
 origin	fsl-replay	field	spine::clause::progress::ProgressAssertion::watermark
-baseline	fsl-replay	field	spine::clause::progress::ProgressAssertion::watermark
+baseline	fsl-replay	field	spine::progress::ProgressAssertion::watermark	replaces	fsl-replay	field	spine::clause::progress::ProgressAssertion::watermark
 origin	fsl-replay	field	spine::clause::progress::ProgressContradiction::asserted
-baseline	fsl-replay	field	spine::clause::progress::ProgressContradiction::asserted
+baseline	fsl-replay	field	spine::progress::ProgressContradiction::asserted	replaces	fsl-replay	field	spine::clause::progress::ProgressContradiction::asserted
 origin	fsl-replay	field	spine::clause::progress::ProgressContradiction::clock
-baseline	fsl-replay	field	spine::clause::progress::ProgressContradiction::clock
+baseline	fsl-replay	field	spine::progress::ProgressContradiction::clock	replaces	fsl-replay	field	spine::clause::progress::ProgressContradiction::clock
 origin	fsl-replay	field	spine::clause::progress::ProgressContradiction::dimension
-baseline	fsl-replay	field	spine::clause::progress::ProgressContradiction::dimension
+baseline	fsl-replay	field	spine::progress::ProgressContradiction::dimension	replaces	fsl-replay	field	spine::clause::progress::ProgressContradiction::dimension
 origin	fsl-replay	field	spine::clause::progress::ProgressContradiction::retained
-baseline	fsl-replay	field	spine::clause::progress::ProgressContradiction::retained
+baseline	fsl-replay	field	spine::progress::ProgressContradiction::retained	replaces	fsl-replay	field	spine::clause::progress::ProgressContradiction::retained
 origin	fsl-replay	field	spine::clause::progress::ProgressLimitReached::limit
-baseline	fsl-replay	field	spine::clause::progress::ProgressLimitReached::limit
+baseline	fsl-replay	field	spine::progress::ProgressLimitReached::limit	replaces	fsl-replay	field	spine::clause::progress::ProgressLimitReached::limit
 origin	fsl-replay	field	spine::clause::progress::ProgressLimitReached::setting
-baseline	fsl-replay	field	spine::clause::progress::ProgressLimitReached::setting
+baseline	fsl-replay	field	spine::progress::ProgressLimitReached::setting	replaces	fsl-replay	field	spine::clause::progress::ProgressLimitReached::setting
 origin	fsl-replay	field	spine::clause::progress::ProgressLimitReached::value
-baseline	fsl-replay	field	spine::clause::progress::ProgressLimitReached::value
+baseline	fsl-replay	field	spine::progress::ProgressLimitReached::value	replaces	fsl-replay	field	spine::clause::progress::ProgressLimitReached::value
 origin	fsl-replay	field	spine::clause::temporal::AdmittedLate::observation
 baseline	fsl-replay	field	spine::clause::temporal::AdmittedLate::observation
 origin	fsl-replay	field	spine::clause::temporal::AdmittedLate::position
@@ -39203,21 +39203,21 @@ baseline	fsl-replay	field	spine::clause::temporal::LateEntry::position
 origin	fsl-replay	field	spine::clause::temporal::LateEntry::stamp
 baseline	fsl-replay	field	spine::clause::temporal::LateEntry::stamp
 origin	fsl-replay	field	spine::clause::temporal::LateInputs::admit_late
-baseline	fsl-replay	field	spine::clause::temporal::LateInputs::admit_late
+baseline	fsl-replay	field	spine::trace_input::LateInputs::admit_late	replaces	fsl-replay	field	spine::clause::temporal::LateInputs::admit_late
 origin	fsl-replay	field	spine::clause::temporal::LateInputs::arrivals
-baseline	fsl-replay	field	spine::clause::temporal::LateInputs::arrivals
+baseline	fsl-replay	field	spine::trace_input::LateInputs::arrivals	replaces	fsl-replay	field	spine::clause::temporal::LateInputs::arrivals
 origin	fsl-replay	field	spine::clause::temporal::LateInputs::cutoff
-baseline	fsl-replay	field	spine::clause::temporal::LateInputs::cutoff
+baseline	fsl-replay	field	spine::trace_input::LateInputs::cutoff	replaces	fsl-replay	field	spine::clause::temporal::LateInputs::cutoff
 origin	fsl-replay	field	spine::clause::temporal::LateInputs::evidence_ledger
-baseline	fsl-replay	field	spine::clause::temporal::LateInputs::evidence_ledger
+baseline	fsl-replay	field	spine::trace_input::LateInputs::evidence_ledger	replaces	fsl-replay	field	spine::clause::temporal::LateInputs::evidence_ledger
 origin	fsl-replay	field	spine::clause::temporal::LateInputs::intervals
-baseline	fsl-replay	field	spine::clause::temporal::LateInputs::intervals
+baseline	fsl-replay	field	spine::trace_input::LateInputs::intervals	replaces	fsl-replay	field	spine::clause::temporal::LateInputs::intervals
 origin	fsl-replay	field	spine::clause::temporal::LateInputs::relation
-baseline	fsl-replay	field	spine::clause::temporal::LateInputs::relation
+baseline	fsl-replay	field	spine::trace_input::LateInputs::relation	replaces	fsl-replay	field	spine::clause::temporal::LateInputs::relation
 origin	fsl-replay	field	spine::clause::temporal::OverObject::key
-baseline	fsl-replay	field	spine::clause::temporal::OverObject::key
+baseline	fsl-replay	field	spine::trace_input::OverObject::key	replaces	fsl-replay	field	spine::clause::temporal::OverObject::key
 origin	fsl-replay	field	spine::clause::temporal::OverObject::population
-baseline	fsl-replay	field	spine::clause::temporal::OverObject::population
+baseline	fsl-replay	field	spine::trace_input::OverObject::population	replaces	fsl-replay	field	spine::clause::temporal::OverObject::population
 origin	fsl-replay	field	spine::clause::temporal::PackageSampledRequest::accounting
 baseline	fsl-replay	field	spine::clause::temporal::PackageSampledRequest::accounting
 origin	fsl-replay	field	spine::clause::temporal::PackageSampledRequest::authenticated
@@ -39271,9 +39271,9 @@ baseline	fsl-replay	field	spine::clause::temporal::PackageTemporalRequest::sourc
 origin	fsl-replay	field	spine::clause::temporal::PackageTemporalRequest::trace
 baseline	fsl-replay	field	spine::clause::temporal::PackageTemporalRequest::trace
 origin	fsl-replay	field	spine::clause::temporal::ProgressRefusal::contradiction
-baseline	fsl-replay	field	spine::clause::temporal::ProgressRefusal::contradiction
+baseline	fsl-replay	field	spine::temporal_verdict::ProgressRefusal::contradiction	replaces	fsl-replay	field	spine::clause::temporal::ProgressRefusal::contradiction
 origin	fsl-replay	field	spine::clause::temporal::ProgressRefusal::record
-baseline	fsl-replay	field	spine::clause::temporal::ProgressRefusal::record
+baseline	fsl-replay	field	spine::temporal_verdict::ProgressRefusal::record	replaces	fsl-replay	field	spine::clause::temporal::ProgressRefusal::record
 origin	fsl-replay	field	spine::clause::temporal::RenderedClauseAtom::name
 baseline	fsl-replay	field	spine::clause::temporal::RenderedClauseAtom::name
 origin	fsl-replay	field	spine::clause::temporal::RenderedClauseAtom::region
@@ -39305,39 +39305,39 @@ baseline	fsl-replay	field	spine::clause::temporal::TemporalBounds::covered_posit
 origin	fsl-replay	field	spine::clause::temporal::TemporalBounds::max_window_values
 baseline	fsl-replay	field	spine::clause::temporal::TemporalBounds::max_window_values
 origin	fsl-replay	field	spine::clause::temporal::TimedObservation::document
-baseline	fsl-replay	field	spine::clause::temporal::TimedObservation::document
+baseline	fsl-replay	field	spine::trace_input::TimedObservation::document	replaces	fsl-replay	field	spine::clause::temporal::TimedObservation::document
 origin	fsl-replay	field	spine::clause::temporal::TimedObservation::stamp
-baseline	fsl-replay	field	spine::clause::temporal::TimedObservation::stamp
+baseline	fsl-replay	field	spine::trace_input::TimedObservation::stamp	replaces	fsl-replay	field	spine::clause::temporal::TimedObservation::stamp
 origin	fsl-replay	field	spine::clause::temporal::TimestampedMissingValuation::atom
-baseline	fsl-replay	field	spine::clause::temporal::TimestampedMissingValuation::atom
+baseline	fsl-replay	field	spine::trace_input::TimestampedMissingValuation::atom	replaces	fsl-replay	field	spine::clause::temporal::TimestampedMissingValuation::atom
 origin	fsl-replay	field	spine::clause::temporal::TimestampedMissingValuation::position
-baseline	fsl-replay	field	spine::clause::temporal::TimestampedMissingValuation::position
+baseline	fsl-replay	field	spine::trace_input::TimestampedMissingValuation::position	replaces	fsl-replay	field	spine::clause::temporal::TimestampedMissingValuation::position
 origin	fsl-replay	field	spine::clause::temporal::TimestampedObservation::document
-baseline	fsl-replay	field	spine::clause::temporal::TimestampedObservation::document
+baseline	fsl-replay	field	spine::trace_input::TimestampedObservation::document	replaces	fsl-replay	field	spine::clause::temporal::TimestampedObservation::document
 origin	fsl-replay	field	spine::clause::temporal::TimestampedObservation::order_key
-baseline	fsl-replay	field	spine::clause::temporal::TimestampedObservation::order_key
+baseline	fsl-replay	field	spine::trace_input::TimestampedObservation::order_key	replaces	fsl-replay	field	spine::clause::temporal::TimestampedObservation::order_key
 origin	fsl-replay	field	spine::clause::temporal::TimestampedObservation::stamp
-baseline	fsl-replay	field	spine::clause::temporal::TimestampedObservation::stamp
+baseline	fsl-replay	field	spine::trace_input::TimestampedObservation::stamp	replaces	fsl-replay	field	spine::clause::temporal::TimestampedObservation::stamp
 origin	fsl-replay	field	spine::clause::temporal::TimestampedOrderKey::authority
-baseline	fsl-replay	field	spine::clause::temporal::TimestampedOrderKey::authority
+baseline	fsl-replay	field	spine::trace_input::TimestampedOrderKey::authority	replaces	fsl-replay	field	spine::clause::temporal::TimestampedOrderKey::authority
 origin	fsl-replay	field	spine::clause::temporal::TimestampedOrderKey::key
-baseline	fsl-replay	field	spine::clause::temporal::TimestampedOrderKey::key
+baseline	fsl-replay	field	spine::trace_input::TimestampedOrderKey::key	replaces	fsl-replay	field	spine::clause::temporal::TimestampedOrderKey::key
 origin	fsl-replay	field	spine::clause::temporal::TimestampedWindow::authoritative_origin
-baseline	fsl-replay	field	spine::clause::temporal::TimestampedWindow::authoritative_origin
+baseline	fsl-replay	field	spine::trace_input::TimestampedWindow::authoritative_origin	replaces	fsl-replay	field	spine::clause::temporal::TimestampedWindow::authoritative_origin
 origin	fsl-replay	field	spine::clause::temporal::TimestampedWindow::binding
-baseline	fsl-replay	field	spine::clause::temporal::TimestampedWindow::binding
+baseline	fsl-replay	field	spine::trace_input::TimestampedWindow::binding	replaces	fsl-replay	field	spine::clause::temporal::TimestampedWindow::binding
 origin	fsl-replay	field	spine::clause::temporal::TimestampedWindow::cover
-baseline	fsl-replay	field	spine::clause::temporal::TimestampedWindow::cover
+baseline	fsl-replay	field	spine::trace_input::TimestampedWindow::cover	replaces	fsl-replay	field	spine::clause::temporal::TimestampedWindow::cover
 origin	fsl-replay	field	spine::clause::temporal::TimestampedWindow::late
-baseline	fsl-replay	field	spine::clause::temporal::TimestampedWindow::late
+baseline	fsl-replay	field	spine::trace_input::TimestampedWindow::late	replaces	fsl-replay	field	spine::clause::temporal::TimestampedWindow::late
 origin	fsl-replay	field	spine::clause::temporal::TimestampedWindow::missing_valuations
-baseline	fsl-replay	field	spine::clause::temporal::TimestampedWindow::missing_valuations
+baseline	fsl-replay	field	spine::trace_input::TimestampedWindow::missing_valuations	replaces	fsl-replay	field	spine::clause::temporal::TimestampedWindow::missing_valuations
 origin	fsl-replay	field	spine::clause::temporal::TraceBinding::clock_name
-baseline	fsl-replay	field	spine::clause::temporal::TraceBinding::clock_name
+baseline	fsl-replay	field	spine::trace_input::TraceBinding::clock_name	replaces	fsl-replay	field	spine::clause::temporal::TraceBinding::clock_name
 origin	fsl-replay	field	spine::clause::temporal::TraceBinding::parameters
-baseline	fsl-replay	field	spine::clause::temporal::TraceBinding::parameters
+baseline	fsl-replay	field	spine::trace_input::TraceBinding::parameters	replaces	fsl-replay	field	spine::clause::temporal::TraceBinding::parameters
 origin	fsl-replay	field	spine::clause::temporal::TraceBinding::profile
-baseline	fsl-replay	field	spine::clause::temporal::TraceBinding::profile
+baseline	fsl-replay	field	spine::trace_input::TraceBinding::profile	replaces	fsl-replay	field	spine::clause::temporal::TraceBinding::profile
 origin	fsl-replay	field	spine::clause::temporal::package_selection::PackageSnapshotRequest::accounting
 baseline	fsl-replay	field	spine::clause::temporal::package_selection::PackageSnapshotRequest::accounting
 origin	fsl-replay	field	spine::clause::temporal::package_selection::PackageSnapshotRequest::clause
@@ -40751,15 +40751,15 @@ baseline	fsl-replay	function	spine::clause::clause_state::incomplete_of
 origin	fsl-replay	function	spine::clause::clause_state::pending_report
 baseline	fsl-replay	function	spine::clause::clause_state::pending_report
 origin	fsl-replay	function	spine::clause::correction::read_evidence_ledger
-baseline	fsl-replay	function	spine::clause::correction::read_evidence_ledger
+baseline	fsl-replay	function	spine::evidence_ledger::read_evidence_ledger	replaces	fsl-replay	function	spine::clause::correction::read_evidence_ledger
 origin	fsl-replay	function	spine::clause::correction::settle_correction
 baseline	fsl-replay	function	spine::clause::correction::settle_correction
 origin	fsl-replay	function	spine::clause::correction::settle_run_correction
 baseline	fsl-replay	function	spine::clause::correction::settle_run_correction
 origin	fsl-replay	function	spine::clause::ledger_wire::read_ledger
-baseline	fsl-replay	function	spine::clause::ledger_wire::read_ledger
+baseline	fsl-replay	function	spine::ledger_wire::read_ledger	replaces	fsl-replay	function	spine::clause::ledger_wire::read_ledger
 origin	fsl-replay	function	spine::clause::ledger_wire::write_ledger
-baseline	fsl-replay	function	spine::clause::ledger_wire::write_ledger
+baseline	fsl-replay	function	spine::ledger_wire::write_ledger	replaces	fsl-replay	function	spine::clause::ledger_wire::write_ledger
 origin	fsl-replay	function	spine::clause::model_trace::run_package_behaviours
 baseline	fsl-replay	function	spine::clause::model_trace::run_package_behaviours
 origin	fsl-replay	function	spine::clause::package_authentication::authenticate_emission
@@ -40807,7 +40807,7 @@ baseline	fsl-replay	function	spine::clause::temporal::run_package_temporal
 origin	fsl-replay	function	spine::clause::temporal::run_package_valuation
 baseline	fsl-replay	function	spine::clause::temporal::run_package_valuation
 origin	fsl-replay	function	spine::clause::temporal::sample_position
-baseline	fsl-replay	function	spine::clause::temporal::sample_position
+baseline	fsl-replay	function	spine::trace_input::sample_position	replaces	fsl-replay	function	spine::clause::temporal::sample_position
 origin	fsl-replay	function	spine::clause::temporal_batch_exit_code
 baseline	fsl-replay	function	spine::clause::temporal_batch_exit_code
 origin	fsl-replay	function	spine::clause::temporal_batch_outcome
@@ -43890,9 +43890,9 @@ baseline	fsl-replay	method	spine::clause::ClauseRunReport::category
 origin	fsl-replay	method	spine::clause::ClauseRunReport::category_label
 baseline	fsl-replay	method	spine::clause::ClauseRunReport::category_label
 origin	fsl-replay	method	spine::clause::ClauseRunSelection::clause_name
-baseline	fsl-replay	method	spine::clause::ClauseRunSelection::clause_name
+baseline	fsl-replay	method	spine::clause_request::ClauseRunSelection::clause_name	replaces	fsl-replay	method	spine::clause::ClauseRunSelection::clause_name
 origin	fsl-replay	method	spine::clause::ClauseRunSelection::request_pointer
-baseline	fsl-replay	method	spine::clause::ClauseRunSelection::request_pointer
+baseline	fsl-replay	method	spine::clause_request::ClauseRunSelection::request_pointer	replaces	fsl-replay	method	spine::clause::ClauseRunSelection::request_pointer
 origin	fsl-replay	method	spine::clause::ClauseRunUsage::from_evaluation
 baseline	fsl-replay	method	spine::clause::ClauseRunUsage::from_evaluation
 origin	fsl-replay	method	spine::clause::ConsequentEventRefusal::code
@@ -43904,13 +43904,13 @@ baseline	fsl-replay	method	spine::clause::RunBinding::of_admitted_package
 origin	fsl-replay	method	spine::clause::RunBinding::of_admitted_state_clause
 baseline	fsl-replay	method	spine::clause::RunBinding::of_admitted_state_clause
 origin	fsl-replay	method	spine::clause::TemporalTraceRefusal::catalog_code
-baseline	fsl-replay	method	spine::clause::TemporalTraceRefusal::catalog_code
+baseline	fsl-replay	method	spine::temporal_verdict::TemporalTraceRefusal::catalog_code	replaces	fsl-replay	method	spine::clause::TemporalTraceRefusal::catalog_code
 origin	fsl-replay	method	spine::clause::TemporalUndefinedCause::reason
-baseline	fsl-replay	method	spine::clause::TemporalUndefinedCause::reason
+baseline	fsl-replay	method	spine::temporal_verdict::TemporalUndefinedCause::reason	replaces	fsl-replay	method	spine::clause::TemporalUndefinedCause::reason
 origin	fsl-replay	method	spine::clause::TemporalVerdict::basis
-baseline	fsl-replay	method	spine::clause::TemporalVerdict::basis
+baseline	fsl-replay	method	spine::temporal_verdict::TemporalVerdict::basis	replaces	fsl-replay	method	spine::clause::TemporalVerdict::basis
 origin	fsl-replay	method	spine::clause::TemporalVerdict::category
-baseline	fsl-replay	method	spine::clause::TemporalVerdict::category
+baseline	fsl-replay	method	spine::temporal_verdict::TemporalVerdict::category	replaces	fsl-replay	method	spine::clause::TemporalVerdict::category
 origin	fsl-replay	method	spine::clause::clause_state::ClauseState::advance
 baseline	fsl-replay	method	spine::clause::clause_state::ClauseState::advance
 origin	fsl-replay	method	spine::clause::clause_state::ClauseState::advance_timed
@@ -43956,43 +43956,43 @@ baseline	fsl-replay	method	spine::clause::clause_state::progress::ClauseProgress
 origin	fsl-replay	method	spine::clause::clause_state::progress::ClauseProgress::validate_checkpoint
 baseline	fsl-replay	method	spine::clause::clause_state::progress::ClauseProgress::validate_checkpoint
 origin	fsl-replay	method	spine::clause::correction::EvidenceKey::new
-baseline	fsl-replay	method	spine::clause::correction::EvidenceKey::new
+baseline	fsl-replay	method	spine::evidence_ledger::EvidenceKey::new	replaces	fsl-replay	method	spine::clause::correction::EvidenceKey::new
 origin	fsl-replay	method	spine::clause::correction::RunRelation::kind
-baseline	fsl-replay	method	spine::clause::correction::RunRelation::kind
+baseline	fsl-replay	method	spine::evidence_ledger::RunRelation::kind	replaces	fsl-replay	method	spine::clause::correction::RunRelation::kind
 origin	fsl-replay	method	spine::clause::correction::RunRelation::predecessor
-baseline	fsl-replay	method	spine::clause::correction::RunRelation::predecessor
+baseline	fsl-replay	method	spine::evidence_ledger::RunRelation::predecessor	replaces	fsl-replay	method	spine::clause::correction::RunRelation::predecessor
 origin	fsl-replay	method	spine::clause::correction::RunRelation::wire
-baseline	fsl-replay	method	spine::clause::correction::RunRelation::wire
+baseline	fsl-replay	method	spine::evidence_ledger::RunRelation::wire	replaces	fsl-replay	method	spine::clause::correction::RunRelation::wire
 origin	fsl-replay	method	spine::clause::native_failure::IdentityEncodingRefusal::catalog_code
-baseline	fsl-replay	method	spine::clause::native_failure::IdentityEncodingRefusal::catalog_code
+baseline	fsl-replay	method	spine::native_failure::IdentityEncodingRefusal::catalog_code	replaces	fsl-replay	method	spine::clause::native_failure::IdentityEncodingRefusal::catalog_code
 origin	fsl-replay	method	spine::clause::package_authentication::PackageAuthentication::temporal
 baseline	fsl-replay	method	spine::clause::package_authentication::PackageAuthentication::temporal
 origin	fsl-replay	method	spine::clause::progress::ProgressLedger::bindings
-baseline	fsl-replay	method	spine::clause::progress::ProgressLedger::bindings
+baseline	fsl-replay	method	spine::progress::ProgressLedger::bindings	replaces	fsl-replay	method	spine::clause::progress::ProgressLedger::bindings
 origin	fsl-replay	method	spine::clause::progress::ProgressLedger::entries
-baseline	fsl-replay	method	spine::clause::progress::ProgressLedger::entries
+baseline	fsl-replay	method	spine::progress::ProgressLedger::entries	replaces	fsl-replay	method	spine::clause::progress::ProgressLedger::entries
 origin	fsl-replay	method	spine::clause::progress::ProgressLedger::entry
-baseline	fsl-replay	method	spine::clause::progress::ProgressLedger::entry
+baseline	fsl-replay	method	spine::progress::ProgressLedger::entry	replaces	fsl-replay	method	spine::clause::progress::ProgressLedger::entry
 origin	fsl-replay	method	spine::clause::progress::ProgressLedger::from_entries
-baseline	fsl-replay	method	spine::clause::progress::ProgressLedger::from_entries
+baseline	fsl-replay	method	spine::progress::ProgressLedger::from_entries	replaces	fsl-replay	method	spine::clause::progress::ProgressLedger::from_entries
 origin	fsl-replay	method	spine::clause::progress::ProgressLedger::is_empty
-baseline	fsl-replay	method	spine::clause::progress::ProgressLedger::is_empty
+baseline	fsl-replay	method	spine::progress::ProgressLedger::is_empty	replaces	fsl-replay	method	spine::clause::progress::ProgressLedger::is_empty
 origin	fsl-replay	method	spine::clause::progress::ProgressLedger::len
-baseline	fsl-replay	method	spine::clause::progress::ProgressLedger::len
+baseline	fsl-replay	method	spine::progress::ProgressLedger::len	replaces	fsl-replay	method	spine::clause::progress::ProgressLedger::len
 origin	fsl-replay	method	spine::clause::progress::ProgressLedger::new
-baseline	fsl-replay	method	spine::clause::progress::ProgressLedger::new
+baseline	fsl-replay	method	spine::progress::ProgressLedger::new	replaces	fsl-replay	method	spine::clause::progress::ProgressLedger::new
 origin	fsl-replay	method	spine::clause::progress::ProgressLedgerEntry::completeness
-baseline	fsl-replay	method	spine::clause::progress::ProgressLedgerEntry::completeness
+baseline	fsl-replay	method	spine::progress::ProgressLedgerEntry::completeness	replaces	fsl-replay	method	spine::clause::progress::ProgressLedgerEntry::completeness
 origin	fsl-replay	method	spine::clause::progress::ProgressLedgerEntry::covered
-baseline	fsl-replay	method	spine::clause::progress::ProgressLedgerEntry::covered
+baseline	fsl-replay	method	spine::progress::ProgressLedgerEntry::covered	replaces	fsl-replay	method	spine::clause::progress::ProgressLedgerEntry::covered
 origin	fsl-replay	method	spine::clause::progress::ProgressLedgerEntry::execution
-baseline	fsl-replay	method	spine::clause::progress::ProgressLedgerEntry::execution
+baseline	fsl-replay	method	spine::progress::ProgressLedgerEntry::execution	replaces	fsl-replay	method	spine::clause::progress::ProgressLedgerEntry::execution
 origin	fsl-replay	method	spine::clause::progress::ProgressLedgerEntry::new
-baseline	fsl-replay	method	spine::clause::progress::ProgressLedgerEntry::new
+baseline	fsl-replay	method	spine::progress::ProgressLedgerEntry::new	replaces	fsl-replay	method	spine::clause::progress::ProgressLedgerEntry::new
 origin	fsl-replay	method	spine::clause::progress::ProgressLedgerEntry::scope
-baseline	fsl-replay	method	spine::clause::progress::ProgressLedgerEntry::scope
+baseline	fsl-replay	method	spine::progress::ProgressLedgerEntry::scope	replaces	fsl-replay	method	spine::clause::progress::ProgressLedgerEntry::scope
 origin	fsl-replay	method	spine::clause::progress::ProgressLedgerEntry::watermark
-baseline	fsl-replay	method	spine::clause::progress::ProgressLedgerEntry::watermark
+baseline	fsl-replay	method	spine::progress::ProgressLedgerEntry::watermark	replaces	fsl-replay	method	spine::clause::progress::ProgressLedgerEntry::watermark
 origin	fsl-replay	method	spine::clause::temporal::FiniteWindowReportView::admitted_late
 baseline	fsl-replay	method	spine::clause::temporal::FiniteWindowReportView::admitted_late
 origin	fsl-replay	method	spine::clause::temporal::FiniteWindowReportView::admitted_late_mut
@@ -44020,23 +44020,23 @@ baseline	fsl-replay	method	spine::clause::temporal::FiniteWindowReportView::unma
 origin	fsl-replay	method	spine::clause::temporal::FiniteWindowReportView::unmatched_admissions_mut
 baseline	fsl-replay	method	spine::clause::temporal::FiniteWindowReportView::unmatched_admissions_mut
 origin	fsl-replay	method	spine::clause::temporal::SharedWindowEvaluation::assessment
-baseline	fsl-replay	method	spine::clause::temporal::SharedWindowEvaluation::assessment
+baseline	fsl-replay	method	spine::temporal_verdict::SharedWindowEvaluation::assessment	replaces	fsl-replay	method	spine::clause::temporal::SharedWindowEvaluation::assessment
 origin	fsl-replay	method	spine::clause::temporal::SharedWindowEvaluation::basis
-baseline	fsl-replay	method	spine::clause::temporal::SharedWindowEvaluation::basis
+baseline	fsl-replay	method	spine::temporal_verdict::SharedWindowEvaluation::basis	replaces	fsl-replay	method	spine::clause::temporal::SharedWindowEvaluation::basis
 origin	fsl-replay	method	spine::clause::temporal::SharedWindowEvaluation::identity
-baseline	fsl-replay	method	spine::clause::temporal::SharedWindowEvaluation::identity
+baseline	fsl-replay	method	spine::temporal_verdict::SharedWindowEvaluation::identity	replaces	fsl-replay	method	spine::clause::temporal::SharedWindowEvaluation::identity
 origin	fsl-replay	method	spine::clause::temporal::SharedWindowEvaluation::is_family_incomplete
-baseline	fsl-replay	method	spine::clause::temporal::SharedWindowEvaluation::is_family_incomplete
+baseline	fsl-replay	method	spine::temporal_verdict::SharedWindowEvaluation::is_family_incomplete	replaces	fsl-replay	method	spine::clause::temporal::SharedWindowEvaluation::is_family_incomplete
 origin	fsl-replay	method	spine::clause::temporal::SharedWindowEvaluation::support_positions
-baseline	fsl-replay	method	spine::clause::temporal::SharedWindowEvaluation::support_positions
+baseline	fsl-replay	method	spine::temporal_verdict::SharedWindowEvaluation::support_positions	replaces	fsl-replay	method	spine::clause::temporal::SharedWindowEvaluation::support_positions
 origin	fsl-replay	method	spine::clause::temporal::SharedWindowEvaluation::undefined_position
-baseline	fsl-replay	method	spine::clause::temporal::SharedWindowEvaluation::undefined_position
+baseline	fsl-replay	method	spine::temporal_verdict::SharedWindowEvaluation::undefined_position	replaces	fsl-replay	method	spine::clause::temporal::SharedWindowEvaluation::undefined_position
 origin	fsl-replay	method	spine::clause::temporal::TraceInput::documents
-baseline	fsl-replay	method	spine::clause::temporal::TraceInput::documents
+baseline	fsl-replay	method	spine::trace_input::TraceInput::documents	replaces	fsl-replay	method	spine::clause::temporal::TraceInput::documents
 origin	fsl-replay	method	spine::clause::temporal::TraceInput::kind
-baseline	fsl-replay	method	spine::clause::temporal::TraceInput::kind
+baseline	fsl-replay	method	spine::trace_input::TraceInput::kind	replaces	fsl-replay	method	spine::clause::temporal::TraceInput::kind
 origin	fsl-replay	method	spine::clause::temporal::TraceInput::request_pointer
-baseline	fsl-replay	method	spine::clause::temporal::TraceInput::request_pointer
+baseline	fsl-replay	method	spine::trace_input::TraceInput::request_pointer	replaces	fsl-replay	method	spine::clause::temporal::TraceInput::request_pointer
 origin	fsl-replay	method	spine::clause::trace_refusal::TraceRefusal::record_fields
 baseline	fsl-replay	method	spine::clause::trace_refusal::TraceRefusal::record_fields
 origin	fsl-replay	method	spine::clocks::RequestClocks::available_package_selections
@@ -52580,20 +52580,14 @@ baseline	fsl-replay	reexport	spine::clause::ConsequentObservationLimits
 origin	fsl-replay	reexport	spine::clause::ConsequentState
 baseline	fsl-replay	reexport	spine::clause::ConsequentState
 origin	fsl-replay	reexport	spine::clause::ContradictedDimension
-baseline	fsl-replay	reexport	spine::clause::ContradictedDimension
 origin	fsl-replay	reexport	spine::clause::CorrectionRecord
 baseline	fsl-replay	reexport	spine::clause::CorrectionRecord
 origin	fsl-replay	reexport	spine::clause::CorrectionRefusal
-baseline	fsl-replay	reexport	spine::clause::CorrectionRefusal
 origin	fsl-replay	reexport	spine::clause::DEFAULT_MODEL_MAX_CANDIDATES
 origin	fsl-replay	reexport	spine::clause::EVIDENCE_LEDGER_FORMAT
-baseline	fsl-replay	reexport	spine::clause::EVIDENCE_LEDGER_FORMAT
 origin	fsl-replay	reexport	spine::clause::EvidenceLedgerFile
-baseline	fsl-replay	reexport	spine::clause::EvidenceLedgerFile
 origin	fsl-replay	reexport	spine::clause::EvidenceLedgerReadError
-baseline	fsl-replay	reexport	spine::clause::EvidenceLedgerReadError
 origin	fsl-replay	reexport	spine::clause::FiniteWindowAssessment
-baseline	fsl-replay	reexport	spine::clause::FiniteWindowAssessment
 origin	fsl-replay	reexport	spine::clause::FiniteWindowPremises
 baseline	fsl-replay	reexport	spine::clause::FiniteWindowPremises
 origin	fsl-replay	reexport	spine::clause::FiniteWindowReport
@@ -52603,19 +52597,13 @@ baseline	fsl-replay	reexport	spine::clause::FiniteWindowReportView
 origin	fsl-replay	reexport	spine::clause::FiniteWindowSupport
 baseline	fsl-replay	reexport	spine::clause::FiniteWindowSupport
 origin	fsl-replay	reexport	spine::clause::IdentityEncodingRefusal
-baseline	fsl-replay	reexport	spine::clause::IdentityEncodingRefusal
 origin	fsl-replay	reexport	spine::clause::LateEntry
 baseline	fsl-replay	reexport	spine::clause::LateEntry
 origin	fsl-replay	reexport	spine::clause::LateInputs
-baseline	fsl-replay	reexport	spine::clause::LateInputs
 origin	fsl-replay	reexport	spine::clause::LedgerBinding
-baseline	fsl-replay	reexport	spine::clause::LedgerBinding
 origin	fsl-replay	reexport	spine::clause::NativeConstructionFailure
-baseline	fsl-replay	reexport	spine::clause::NativeConstructionFailure
 origin	fsl-replay	reexport	spine::clause::ObservedPosition
-baseline	fsl-replay	reexport	spine::clause::ObservedPosition
 origin	fsl-replay	reexport	spine::clause::OverObject
-baseline	fsl-replay	reexport	spine::clause::OverObject
 origin	fsl-replay	reexport	spine::clause::PackageAtomAttributionFailure
 origin	fsl-replay	reexport	spine::clause::PackageAuthentication
 baseline	fsl-replay	reexport	spine::clause::PackageAuthentication
@@ -52636,54 +52624,34 @@ baseline	fsl-replay	reexport	spine::clause::PackageTraceSubjectRequest
 origin	fsl-replay	reexport	spine::clause::PackagesStage
 baseline	fsl-replay	reexport	spine::clause::PackagesStage
 origin	fsl-replay	reexport	spine::clause::ProgressAssertion
-baseline	fsl-replay	reexport	spine::clause::ProgressAssertion
 origin	fsl-replay	reexport	spine::clause::ProgressClosure
-baseline	fsl-replay	reexport	spine::clause::ProgressClosure
 origin	fsl-replay	reexport	spine::clause::ProgressCompleteness
-baseline	fsl-replay	reexport	spine::clause::ProgressCompleteness
 origin	fsl-replay	reexport	spine::clause::ProgressContradiction
-baseline	fsl-replay	reexport	spine::clause::ProgressContradiction
 origin	fsl-replay	reexport	spine::clause::ProgressLedger
-baseline	fsl-replay	reexport	spine::clause::ProgressLedger
 origin	fsl-replay	reexport	spine::clause::ProgressLedgerEntry
-baseline	fsl-replay	reexport	spine::clause::ProgressLedgerEntry
 origin	fsl-replay	reexport	spine::clause::ProgressLimitReached
-baseline	fsl-replay	reexport	spine::clause::ProgressLimitReached
 origin	fsl-replay	reexport	spine::clause::ProgressLowerBoundary
-baseline	fsl-replay	reexport	spine::clause::ProgressLowerBoundary
 origin	fsl-replay	reexport	spine::clause::ProgressRefusal
-baseline	fsl-replay	reexport	spine::clause::ProgressRefusal
 origin	fsl-replay	reexport	spine::clause::ProgressValue
-baseline	fsl-replay	reexport	spine::clause::ProgressValue
 origin	fsl-replay	reexport	spine::clause::RenderedClauseAtom
 baseline	fsl-replay	reexport	spine::clause::RenderedClauseAtom
 origin	fsl-replay	reexport	spine::clause::RunRelation
-baseline	fsl-replay	reexport	spine::clause::RunRelation
 origin	fsl-replay	reexport	spine::clause::SAMPLE_AUTHORITY
 origin	fsl-replay	reexport	spine::clause::SharedFiniteWindowReport
 baseline	fsl-replay	reexport	spine::clause::SharedFiniteWindowReport
 origin	fsl-replay	reexport	spine::clause::SharedWindowEvaluation
-baseline	fsl-replay	reexport	spine::clause::SharedWindowEvaluation
 origin	fsl-replay	reexport	spine::clause::TemporalAuthentication
 baseline	fsl-replay	reexport	spine::clause::TemporalAuthentication
 origin	fsl-replay	reexport	spine::clause::TemporalBounds
 baseline	fsl-replay	reexport	spine::clause::TemporalBounds
 origin	fsl-replay	reexport	spine::clause::TimedObservation
-baseline	fsl-replay	reexport	spine::clause::TimedObservation
 origin	fsl-replay	reexport	spine::clause::TimestampedCover
-baseline	fsl-replay	reexport	spine::clause::TimestampedCover
 origin	fsl-replay	reexport	spine::clause::TimestampedMissingValuation
-baseline	fsl-replay	reexport	spine::clause::TimestampedMissingValuation
 origin	fsl-replay	reexport	spine::clause::TimestampedObservation
-baseline	fsl-replay	reexport	spine::clause::TimestampedObservation
 origin	fsl-replay	reexport	spine::clause::TimestampedOrderKey
-baseline	fsl-replay	reexport	spine::clause::TimestampedOrderKey
 origin	fsl-replay	reexport	spine::clause::TimestampedWindow
-baseline	fsl-replay	reexport	spine::clause::TimestampedWindow
 origin	fsl-replay	reexport	spine::clause::TraceBinding
-baseline	fsl-replay	reexport	spine::clause::TraceBinding
 origin	fsl-replay	reexport	spine::clause::TraceInput
-baseline	fsl-replay	reexport	spine::clause::TraceInput
 origin	fsl-replay	reexport	spine::clause::TraceRefusal
 baseline	fsl-replay	reexport	spine::clause::TraceRefusal
 origin	fsl-replay	reexport	spine::clause::TraceSubjectClauseRequest
@@ -52723,9 +52691,7 @@ baseline	fsl-replay	reexport	spine::clause::pending_report
 origin	fsl-replay	reexport	spine::clause::profile_reads
 baseline	fsl-replay	reexport	spine::clause::profile_reads
 origin	fsl-replay	reexport	spine::clause::read_evidence_ledger
-baseline	fsl-replay	reexport	spine::clause::read_evidence_ledger
 origin	fsl-replay	reexport	spine::clause::read_ledger
-baseline	fsl-replay	reexport	spine::clause::read_ledger
 origin	fsl-replay	reexport	spine::clause::render_clause_atom
 baseline	fsl-replay	reexport	spine::clause::render_clause_atom
 origin	fsl-replay	reexport	spine::clause::run_package_behaviours
@@ -52745,7 +52711,6 @@ baseline	fsl-replay	reexport	spine::clause::run_package_valuation
 origin	fsl-replay	reexport	spine::clause::run_trace_subject_clause
 baseline	fsl-replay	reexport	spine::clause::run_trace_subject_clause
 origin	fsl-replay	reexport	spine::clause::sample_position
-baseline	fsl-replay	reexport	spine::clause::sample_position
 origin	fsl-replay	reexport	spine::clause::settle_correction
 baseline	fsl-replay	reexport	spine::clause::settle_correction
 origin	fsl-replay	reexport	spine::clause::settle_run_correction
@@ -52758,7 +52723,6 @@ baseline	fsl-replay	reexport	spine::clause::temporal::PackageSnapshotRequest
 origin	fsl-replay	reexport	spine::clause::temporal::run_package_snapshots
 baseline	fsl-replay	reexport	spine::clause::temporal::run_package_snapshots
 origin	fsl-replay	reexport	spine::clause::write_ledger
-baseline	fsl-replay	reexport	spine::clause::write_ledger
 origin	fsl-replay	reexport	spine::clause_trace_binding
 baseline	fsl-replay	reexport	spine::clause_trace_binding
 origin	fsl-replay	reexport	spine::effective_form
@@ -53955,19 +53919,19 @@ baseline	fsl-replay	struct	spine::call::WireArgument
 origin	fsl-replay	struct	spine::clause::AuthenticatedTemporalSelection
 baseline	fsl-replay	struct	spine::clause::AuthenticatedTemporalSelection
 origin	fsl-replay	struct	spine::clause::ClauseArgument
-baseline	fsl-replay	struct	spine::clause::ClauseArgument
+baseline	fsl-replay	struct	spine::clause_request::ClauseArgument	replaces	fsl-replay	struct	spine::clause::ClauseArgument
 origin	fsl-replay	struct	spine::clause::ClauseRun
 baseline	fsl-replay	struct	spine::clause::ClauseRun
 origin	fsl-replay	struct	spine::clause::ClauseRunReport
 baseline	fsl-replay	struct	spine::clause::ClauseRunReport
 origin	fsl-replay	struct	spine::clause::ClauseRunRequest
-baseline	fsl-replay	struct	spine::clause::ClauseRunRequest
+baseline	fsl-replay	struct	spine::clause_request::ClauseRunRequest	replaces	fsl-replay	struct	spine::clause::ClauseRunRequest
 origin	fsl-replay	struct	spine::clause::ClauseRunUsage
 baseline	fsl-replay	struct	spine::clause::ClauseRunUsage
 origin	fsl-replay	struct	spine::clause::ConsequentSourceEvent
 baseline	fsl-replay	struct	spine::clause::ConsequentSourceEvent
 origin	fsl-replay	struct	spine::clause::OperationContractViolation
-baseline	fsl-replay	struct	spine::clause::OperationContractViolation
+baseline	fsl-replay	struct	spine::run_vocabulary::OperationContractViolation	replaces	fsl-replay	struct	spine::clause::OperationContractViolation
 origin	fsl-replay	struct	spine::clause::OperationName
 origin	fsl-replay	struct	spine::clause::ProgramBatchCallOutcome
 baseline	fsl-replay	struct	spine::clause::ProgramBatchCallOutcome
@@ -54002,13 +53966,13 @@ baseline	fsl-replay	struct	spine::clause::clause_state::progress::ClauseProgress
 origin	fsl-replay	struct	spine::clause::correction::CorrectionRecord
 baseline	fsl-replay	struct	spine::clause::correction::CorrectionRecord
 origin	fsl-replay	struct	spine::clause::correction::CorrectionRefusal
-baseline	fsl-replay	struct	spine::clause::correction::CorrectionRefusal
+baseline	fsl-replay	struct	spine::evidence_ledger::CorrectionRefusal	replaces	fsl-replay	struct	spine::clause::correction::CorrectionRefusal
 origin	fsl-replay	struct	spine::clause::correction::EvidenceKey
-baseline	fsl-replay	struct	spine::clause::correction::EvidenceKey
+baseline	fsl-replay	struct	spine::evidence_ledger::EvidenceKey	replaces	fsl-replay	struct	spine::clause::correction::EvidenceKey
 origin	fsl-replay	struct	spine::clause::correction::EvidenceLedgerFile
-baseline	fsl-replay	struct	spine::clause::correction::EvidenceLedgerFile
+baseline	fsl-replay	struct	spine::evidence_ledger::EvidenceLedgerFile	replaces	fsl-replay	struct	spine::clause::correction::EvidenceLedgerFile
 origin	fsl-replay	struct	spine::clause::correction::EvidenceLedgerReadError
-baseline	fsl-replay	struct	spine::clause::correction::EvidenceLedgerReadError
+baseline	fsl-replay	struct	spine::evidence_ledger::EvidenceLedgerReadError	replaces	fsl-replay	struct	spine::clause::correction::EvidenceLedgerReadError
 origin	fsl-replay	struct	spine::clause::model_trace::PackageBehaviours
 baseline	fsl-replay	struct	spine::clause::model_trace::PackageBehaviours
 origin	fsl-replay	struct	spine::clause::package_authentication::PackageAuthentication
@@ -54016,19 +53980,19 @@ baseline	fsl-replay	struct	spine::clause::package_authentication::PackageAuthent
 origin	fsl-replay	struct	spine::clause::package_state::PackageStateClauseRequest
 baseline	fsl-replay	struct	spine::clause::package_state::PackageStateClauseRequest
 origin	fsl-replay	struct	spine::clause::progress::LedgerBinding
-baseline	fsl-replay	struct	spine::clause::progress::LedgerBinding
+baseline	fsl-replay	struct	spine::progress::LedgerBinding	replaces	fsl-replay	struct	spine::clause::progress::LedgerBinding
 origin	fsl-replay	struct	spine::clause::progress::ObservedPosition
-baseline	fsl-replay	struct	spine::clause::progress::ObservedPosition
+baseline	fsl-replay	struct	spine::progress::ObservedPosition	replaces	fsl-replay	struct	spine::clause::progress::ObservedPosition
 origin	fsl-replay	struct	spine::clause::progress::ProgressAssertion
-baseline	fsl-replay	struct	spine::clause::progress::ProgressAssertion
+baseline	fsl-replay	struct	spine::progress::ProgressAssertion	replaces	fsl-replay	struct	spine::clause::progress::ProgressAssertion
 origin	fsl-replay	struct	spine::clause::progress::ProgressContradiction
-baseline	fsl-replay	struct	spine::clause::progress::ProgressContradiction
+baseline	fsl-replay	struct	spine::progress::ProgressContradiction	replaces	fsl-replay	struct	spine::clause::progress::ProgressContradiction
 origin	fsl-replay	struct	spine::clause::progress::ProgressLedger
-baseline	fsl-replay	struct	spine::clause::progress::ProgressLedger
+baseline	fsl-replay	struct	spine::progress::ProgressLedger	replaces	fsl-replay	struct	spine::clause::progress::ProgressLedger
 origin	fsl-replay	struct	spine::clause::progress::ProgressLedgerEntry
-baseline	fsl-replay	struct	spine::clause::progress::ProgressLedgerEntry
+baseline	fsl-replay	struct	spine::progress::ProgressLedgerEntry	replaces	fsl-replay	struct	spine::clause::progress::ProgressLedgerEntry
 origin	fsl-replay	struct	spine::clause::progress::ProgressLimitReached
-baseline	fsl-replay	struct	spine::clause::progress::ProgressLimitReached
+baseline	fsl-replay	struct	spine::progress::ProgressLimitReached	replaces	fsl-replay	struct	spine::clause::progress::ProgressLimitReached
 origin	fsl-replay	struct	spine::clause::temporal::AdmittedLate
 baseline	fsl-replay	struct	spine::clause::temporal::AdmittedLate
 origin	fsl-replay	struct	spine::clause::temporal::FiniteWindowPremises
@@ -54040,37 +54004,37 @@ baseline	fsl-replay	struct	spine::clause::temporal::FiniteWindowSupport
 origin	fsl-replay	struct	spine::clause::temporal::LateEntry
 baseline	fsl-replay	struct	spine::clause::temporal::LateEntry
 origin	fsl-replay	struct	spine::clause::temporal::LateInputs
-baseline	fsl-replay	struct	spine::clause::temporal::LateInputs
+baseline	fsl-replay	struct	spine::trace_input::LateInputs	replaces	fsl-replay	struct	spine::clause::temporal::LateInputs
 origin	fsl-replay	struct	spine::clause::temporal::OverObject
-baseline	fsl-replay	struct	spine::clause::temporal::OverObject
+baseline	fsl-replay	struct	spine::trace_input::OverObject	replaces	fsl-replay	struct	spine::clause::temporal::OverObject
 origin	fsl-replay	struct	spine::clause::temporal::PackageSampledRequest
 baseline	fsl-replay	struct	spine::clause::temporal::PackageSampledRequest
 origin	fsl-replay	struct	spine::clause::temporal::PackageTemporalRequest
 baseline	fsl-replay	struct	spine::clause::temporal::PackageTemporalRequest
 origin	fsl-replay	struct	spine::clause::temporal::ProgressRefusal
-baseline	fsl-replay	struct	spine::clause::temporal::ProgressRefusal
+baseline	fsl-replay	struct	spine::temporal_verdict::ProgressRefusal	replaces	fsl-replay	struct	spine::clause::temporal::ProgressRefusal
 origin	fsl-replay	struct	spine::clause::temporal::RenderedClauseAtom
 baseline	fsl-replay	struct	spine::clause::temporal::RenderedClauseAtom
 origin	fsl-replay	struct	spine::clause::temporal::SharedFiniteWindowReport
 baseline	fsl-replay	struct	spine::clause::temporal::SharedFiniteWindowReport
 origin	fsl-replay	struct	spine::clause::temporal::SharedWindowEvaluation
-baseline	fsl-replay	struct	spine::clause::temporal::SharedWindowEvaluation
+baseline	fsl-replay	struct	spine::temporal_verdict::SharedWindowEvaluation	replaces	fsl-replay	struct	spine::clause::temporal::SharedWindowEvaluation
 origin	fsl-replay	struct	spine::clause::temporal::TemporalAuthentication
 baseline	fsl-replay	struct	spine::clause::temporal::TemporalAuthentication
 origin	fsl-replay	struct	spine::clause::temporal::TemporalBounds
 baseline	fsl-replay	struct	spine::clause::temporal::TemporalBounds
 origin	fsl-replay	struct	spine::clause::temporal::TimedObservation
-baseline	fsl-replay	struct	spine::clause::temporal::TimedObservation
+baseline	fsl-replay	struct	spine::trace_input::TimedObservation	replaces	fsl-replay	struct	spine::clause::temporal::TimedObservation
 origin	fsl-replay	struct	spine::clause::temporal::TimestampedMissingValuation
-baseline	fsl-replay	struct	spine::clause::temporal::TimestampedMissingValuation
+baseline	fsl-replay	struct	spine::trace_input::TimestampedMissingValuation	replaces	fsl-replay	struct	spine::clause::temporal::TimestampedMissingValuation
 origin	fsl-replay	struct	spine::clause::temporal::TimestampedObservation
-baseline	fsl-replay	struct	spine::clause::temporal::TimestampedObservation
+baseline	fsl-replay	struct	spine::trace_input::TimestampedObservation	replaces	fsl-replay	struct	spine::clause::temporal::TimestampedObservation
 origin	fsl-replay	struct	spine::clause::temporal::TimestampedOrderKey
-baseline	fsl-replay	struct	spine::clause::temporal::TimestampedOrderKey
+baseline	fsl-replay	struct	spine::trace_input::TimestampedOrderKey	replaces	fsl-replay	struct	spine::clause::temporal::TimestampedOrderKey
 origin	fsl-replay	struct	spine::clause::temporal::TimestampedWindow
-baseline	fsl-replay	struct	spine::clause::temporal::TimestampedWindow
+baseline	fsl-replay	struct	spine::trace_input::TimestampedWindow	replaces	fsl-replay	struct	spine::clause::temporal::TimestampedWindow
 origin	fsl-replay	struct	spine::clause::temporal::TraceBinding
-baseline	fsl-replay	struct	spine::clause::temporal::TraceBinding
+baseline	fsl-replay	struct	spine::trace_input::TraceBinding	replaces	fsl-replay	struct	spine::clause::temporal::TraceBinding
 origin	fsl-replay	struct	spine::clause::temporal::package_selection::PackageSnapshotRequest
 baseline	fsl-replay	struct	spine::clause::temporal::package_selection::PackageSnapshotRequest
 origin	fsl-replay	struct	spine::clause::temporal::package_window::PackageAtomAttributionFailure
@@ -58625,11 +58589,11 @@ baseline	fsl-replay	variant	spine::call::RunRefusal::UnsupportedResult
 origin	fsl-replay	variant	spine::call::RunRefusal::WrongValueKind
 baseline	fsl-replay	variant	spine::call::RunRefusal::WrongValueKind
 origin	fsl-replay	variant	spine::clause::ClauseArgumentValue::Form
-baseline	fsl-replay	variant	spine::clause::ClauseArgumentValue::Form
+baseline	fsl-replay	variant	spine::clause_request::ClauseArgumentValue::Form	replaces	fsl-replay	variant	spine::clause::ClauseArgumentValue::Form
 origin	fsl-replay	variant	spine::clause::ClauseArgumentValue::Integer
-baseline	fsl-replay	variant	spine::clause::ClauseArgumentValue::Integer
+baseline	fsl-replay	variant	spine::clause_request::ClauseArgumentValue::Integer	replaces	fsl-replay	variant	spine::clause::ClauseArgumentValue::Integer
 origin	fsl-replay	variant	spine::clause::ClauseArgumentValue::Reference
-baseline	fsl-replay	variant	spine::clause::ClauseArgumentValue::Reference
+baseline	fsl-replay	variant	spine::clause_request::ClauseArgumentValue::Reference	replaces	fsl-replay	variant	spine::clause::ClauseArgumentValue::Reference
 origin	fsl-replay	variant	spine::clause::ClauseDisposition::Admit
 baseline	fsl-replay	variant	spine::clause::ClauseDisposition::Admit
 origin	fsl-replay	variant	spine::clause::ClauseDisposition::ArgumentRefusal
@@ -58681,23 +58645,23 @@ baseline	fsl-replay	variant	spine::clause::ClauseRunBatchRefusal::EmptySource
 origin	fsl-replay	variant	spine::clause::ClauseRunRefusal::EmptySource
 baseline	fsl-replay	variant	spine::clause::ClauseRunRefusal::EmptySource
 origin	fsl-replay	variant	spine::clause::ClauseRunSelection::CanonicalFunction
-baseline	fsl-replay	variant	spine::clause::ClauseRunSelection::CanonicalFunction
+baseline	fsl-replay	variant	spine::clause_request::ClauseRunSelection::CanonicalFunction	replaces	fsl-replay	variant	spine::clause::ClauseRunSelection::CanonicalFunction
 origin	fsl-replay	variant	spine::clause::ClauseRunSelection::Clause
-baseline	fsl-replay	variant	spine::clause::ClauseRunSelection::Clause
+baseline	fsl-replay	variant	spine::clause_request::ClauseRunSelection::Clause	replaces	fsl-replay	variant	spine::clause::ClauseRunSelection::Clause
 origin	fsl-replay	variant	spine::clause::ClauseRunSelection::ClauseWithPath
-baseline	fsl-replay	variant	spine::clause::ClauseRunSelection::ClauseWithPath
+baseline	fsl-replay	variant	spine::clause_request::ClauseRunSelection::ClauseWithPath	replaces	fsl-replay	variant	spine::clause::ClauseRunSelection::ClauseWithPath
 origin	fsl-replay	variant	spine::clause::ClauseRunSelection::Frame
-baseline	fsl-replay	variant	spine::clause::ClauseRunSelection::Frame
+baseline	fsl-replay	variant	spine::clause_request::ClauseRunSelection::Frame	replaces	fsl-replay	variant	spine::clause::ClauseRunSelection::Frame
 origin	fsl-replay	variant	spine::clause::ClauseRunSelection::Function
-baseline	fsl-replay	variant	spine::clause::ClauseRunSelection::Function
+baseline	fsl-replay	variant	spine::clause_request::ClauseRunSelection::Function	replaces	fsl-replay	variant	spine::clause::ClauseRunSelection::Function
 origin	fsl-replay	variant	spine::clause::ClauseRunSelection::SampledTemporal
-baseline	fsl-replay	variant	spine::clause::ClauseRunSelection::SampledTemporal
+baseline	fsl-replay	variant	spine::clause_request::ClauseRunSelection::SampledTemporal	replaces	fsl-replay	variant	spine::clause::ClauseRunSelection::SampledTemporal
 origin	fsl-replay	variant	spine::clause::ClauseRunSelection::Temporal
-baseline	fsl-replay	variant	spine::clause::ClauseRunSelection::Temporal
+baseline	fsl-replay	variant	spine::clause_request::ClauseRunSelection::Temporal	replaces	fsl-replay	variant	spine::clause::ClauseRunSelection::Temporal
 origin	fsl-replay	variant	spine::clause::ClauseRunSource::Extracted
-baseline	fsl-replay	variant	spine::clause::ClauseRunSource::Extracted
+baseline	fsl-replay	variant	spine::clause_request::ClauseRunSource::Extracted	replaces	fsl-replay	variant	spine::clause::ClauseRunSource::Extracted
 origin	fsl-replay	variant	spine::clause::ClauseRunSource::Program
-baseline	fsl-replay	variant	spine::clause::ClauseRunSource::Program
+baseline	fsl-replay	variant	spine::clause_request::ClauseRunSource::Program	replaces	fsl-replay	variant	spine::clause::ClauseRunSource::Program
 origin	fsl-replay	variant	spine::clause::ClauseRunStage::Admit
 origin	fsl-replay	variant	spine::clause::ClauseRunStage::Compile
 origin	fsl-replay	variant	spine::clause::ClauseRunStage::Evaluate
@@ -58757,101 +58721,101 @@ baseline	fsl-replay	variant	spine::clause::ReplayPendingPackageFormKind::SourceM
 origin	fsl-replay	variant	spine::clause::ReplayPendingPackageFormKind::World
 baseline	fsl-replay	variant	spine::clause::ReplayPendingPackageFormKind::World
 origin	fsl-replay	variant	spine::clause::TemporalIndeterminateReason::ConflictingValuation
-baseline	fsl-replay	variant	spine::clause::TemporalIndeterminateReason::ConflictingValuation
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalIndeterminateReason::ConflictingValuation	replaces	fsl-replay	variant	spine::clause::TemporalIndeterminateReason::ConflictingValuation
 origin	fsl-replay	variant	spine::clause::TemporalIndeterminateReason::IncompleteInput
-baseline	fsl-replay	variant	spine::clause::TemporalIndeterminateReason::IncompleteInput
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalIndeterminateReason::IncompleteInput	replaces	fsl-replay	variant	spine::clause::TemporalIndeterminateReason::IncompleteInput
 origin	fsl-replay	variant	spine::clause::TemporalIndeterminateReason::MissingHistory
-baseline	fsl-replay	variant	spine::clause::TemporalIndeterminateReason::MissingHistory
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalIndeterminateReason::MissingHistory	replaces	fsl-replay	variant	spine::clause::TemporalIndeterminateReason::MissingHistory
 origin	fsl-replay	variant	spine::clause::TemporalIndeterminateReason::MissingValuation
-baseline	fsl-replay	variant	spine::clause::TemporalIndeterminateReason::MissingValuation
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalIndeterminateReason::MissingValuation	replaces	fsl-replay	variant	spine::clause::TemporalIndeterminateReason::MissingValuation
 origin	fsl-replay	variant	spine::clause::TemporalIndeterminateReason::StraddlesBound
-baseline	fsl-replay	variant	spine::clause::TemporalIndeterminateReason::StraddlesBound
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalIndeterminateReason::StraddlesBound	replaces	fsl-replay	variant	spine::clause::TemporalIndeterminateReason::StraddlesBound
 origin	fsl-replay	variant	spine::clause::TemporalPositionRefusal::LeadingZero
-baseline	fsl-replay	variant	spine::clause::TemporalPositionRefusal::LeadingZero
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalPositionRefusal::LeadingZero	replaces	fsl-replay	variant	spine::clause::TemporalPositionRefusal::LeadingZero
 origin	fsl-replay	variant	spine::clause::TemporalPositionRefusal::NotDecimal
-baseline	fsl-replay	variant	spine::clause::TemporalPositionRefusal::NotDecimal
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalPositionRefusal::NotDecimal	replaces	fsl-replay	variant	spine::clause::TemporalPositionRefusal::NotDecimal
 origin	fsl-replay	variant	spine::clause::TemporalPositionRefusal::OutsideTrace
-baseline	fsl-replay	variant	spine::clause::TemporalPositionRefusal::OutsideTrace
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalPositionRefusal::OutsideTrace	replaces	fsl-replay	variant	spine::clause::TemporalPositionRefusal::OutsideTrace
 origin	fsl-replay	variant	spine::clause::TemporalPositionRefusal::Overflow
-baseline	fsl-replay	variant	spine::clause::TemporalPositionRefusal::Overflow
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalPositionRefusal::Overflow	replaces	fsl-replay	variant	spine::clause::TemporalPositionRefusal::Overflow
 origin	fsl-replay	variant	spine::clause::TemporalTraceRefusal::AlignSkipNotLockstep
-baseline	fsl-replay	variant	spine::clause::TemporalTraceRefusal::AlignSkipNotLockstep
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalTraceRefusal::AlignSkipNotLockstep	replaces	fsl-replay	variant	spine::clause::TemporalTraceRefusal::AlignSkipNotLockstep
 origin	fsl-replay	variant	spine::clause::TemporalTraceRefusal::EmptyLoop
-baseline	fsl-replay	variant	spine::clause::TemporalTraceRefusal::EmptyLoop
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalTraceRefusal::EmptyLoop	replaces	fsl-replay	variant	spine::clause::TemporalTraceRefusal::EmptyLoop
 origin	fsl-replay	variant	spine::clause::TemporalTraceRefusal::EmptyTrace
-baseline	fsl-replay	variant	spine::clause::TemporalTraceRefusal::EmptyTrace
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalTraceRefusal::EmptyTrace	replaces	fsl-replay	variant	spine::clause::TemporalTraceRefusal::EmptyTrace
 origin	fsl-replay	variant	spine::clause::TemporalTraceRefusal::Encoding
-baseline	fsl-replay	variant	spine::clause::TemporalTraceRefusal::Encoding
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalTraceRefusal::Encoding	replaces	fsl-replay	variant	spine::clause::TemporalTraceRefusal::Encoding
 origin	fsl-replay	variant	spine::clause::TemporalTraceRefusal::Fault
-baseline	fsl-replay	variant	spine::clause::TemporalTraceRefusal::Fault
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalTraceRefusal::Fault	replaces	fsl-replay	variant	spine::clause::TemporalTraceRefusal::Fault
 origin	fsl-replay	variant	spine::clause::TemporalTraceRefusal::LassoUnderBoundedProfile
-baseline	fsl-replay	variant	spine::clause::TemporalTraceRefusal::LassoUnderBoundedProfile
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalTraceRefusal::LassoUnderBoundedProfile	replaces	fsl-replay	variant	spine::clause::TemporalTraceRefusal::LassoUnderBoundedProfile
 origin	fsl-replay	variant	spine::clause::TemporalTraceRefusal::NativeConstruction
-baseline	fsl-replay	variant	spine::clause::TemporalTraceRefusal::NativeConstruction
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalTraceRefusal::NativeConstruction	replaces	fsl-replay	variant	spine::clause::TemporalTraceRefusal::NativeConstruction
 origin	fsl-replay	variant	spine::clause::TemporalTraceRefusal::NotProjectionAligned
-baseline	fsl-replay	variant	spine::clause::TemporalTraceRefusal::NotProjectionAligned
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalTraceRefusal::NotProjectionAligned	replaces	fsl-replay	variant	spine::clause::TemporalTraceRefusal::NotProjectionAligned
 origin	fsl-replay	variant	spine::clause::TemporalTraceRefusal::Position
-baseline	fsl-replay	variant	spine::clause::TemporalTraceRefusal::Position
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalTraceRefusal::Position	replaces	fsl-replay	variant	spine::clause::TemporalTraceRefusal::Position
 origin	fsl-replay	variant	spine::clause::TemporalTraceRefusal::ProfileNotEvaluated
-baseline	fsl-replay	variant	spine::clause::TemporalTraceRefusal::ProfileNotEvaluated
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalTraceRefusal::ProfileNotEvaluated	replaces	fsl-replay	variant	spine::clause::TemporalTraceRefusal::ProfileNotEvaluated
 origin	fsl-replay	variant	spine::clause::TemporalTraceRefusal::SameStampOrderUnavailable
-baseline	fsl-replay	variant	spine::clause::TemporalTraceRefusal::SameStampOrderUnavailable
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalTraceRefusal::SameStampOrderUnavailable	replaces	fsl-replay	variant	spine::clause::TemporalTraceRefusal::SameStampOrderUnavailable
 origin	fsl-replay	variant	spine::clause::TemporalTraceRefusal::TraceTooLong
-baseline	fsl-replay	variant	spine::clause::TemporalTraceRefusal::TraceTooLong
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalTraceRefusal::TraceTooLong	replaces	fsl-replay	variant	spine::clause::TemporalTraceRefusal::TraceTooLong
 origin	fsl-replay	variant	spine::clause::TemporalTraceRefusal::TupleArity
-baseline	fsl-replay	variant	spine::clause::TemporalTraceRefusal::TupleArity
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalTraceRefusal::TupleArity	replaces	fsl-replay	variant	spine::clause::TemporalTraceRefusal::TupleArity
 origin	fsl-replay	variant	spine::clause::TemporalTraceRefusal::Window
-baseline	fsl-replay	variant	spine::clause::TemporalTraceRefusal::Window
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalTraceRefusal::Window	replaces	fsl-replay	variant	spine::clause::TemporalTraceRefusal::Window
 origin	fsl-replay	variant	spine::clause::TemporalUndefinedCause::Family
-baseline	fsl-replay	variant	spine::clause::TemporalUndefinedCause::Family
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalUndefinedCause::Family	replaces	fsl-replay	variant	spine::clause::TemporalUndefinedCause::Family
 origin	fsl-replay	variant	spine::clause::TemporalUndefinedCause::InsufficientData
-baseline	fsl-replay	variant	spine::clause::TemporalUndefinedCause::InsufficientData
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalUndefinedCause::InsufficientData	replaces	fsl-replay	variant	spine::clause::TemporalUndefinedCause::InsufficientData
 origin	fsl-replay	variant	spine::clause::TemporalUndefinedCause::Kernel
-baseline	fsl-replay	variant	spine::clause::TemporalUndefinedCause::Kernel
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalUndefinedCause::Kernel	replaces	fsl-replay	variant	spine::clause::TemporalUndefinedCause::Kernel
 origin	fsl-replay	variant	spine::clause::TemporalVerdict::ActivationIncomplete
-baseline	fsl-replay	variant	spine::clause::TemporalVerdict::ActivationIncomplete
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalVerdict::ActivationIncomplete	replaces	fsl-replay	variant	spine::clause::TemporalVerdict::ActivationIncomplete
 origin	fsl-replay	variant	spine::clause::TemporalVerdict::Cancelled
-baseline	fsl-replay	variant	spine::clause::TemporalVerdict::Cancelled
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalVerdict::Cancelled	replaces	fsl-replay	variant	spine::clause::TemporalVerdict::Cancelled
 origin	fsl-replay	variant	spine::clause::TemporalVerdict::ExpansionLimitReached
-baseline	fsl-replay	variant	spine::clause::TemporalVerdict::ExpansionLimitReached
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalVerdict::ExpansionLimitReached	replaces	fsl-replay	variant	spine::clause::TemporalVerdict::ExpansionLimitReached
 origin	fsl-replay	variant	spine::clause::TemporalVerdict::FamilyIncomplete
-baseline	fsl-replay	variant	spine::clause::TemporalVerdict::FamilyIncomplete
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalVerdict::FamilyIncomplete	replaces	fsl-replay	variant	spine::clause::TemporalVerdict::FamilyIncomplete
 origin	fsl-replay	variant	spine::clause::TemporalVerdict::Holds
-baseline	fsl-replay	variant	spine::clause::TemporalVerdict::Holds
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalVerdict::Holds	replaces	fsl-replay	variant	spine::clause::TemporalVerdict::Holds
 origin	fsl-replay	variant	spine::clause::TemporalVerdict::Inactive
-baseline	fsl-replay	variant	spine::clause::TemporalVerdict::Inactive
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalVerdict::Inactive	replaces	fsl-replay	variant	spine::clause::TemporalVerdict::Inactive
 origin	fsl-replay	variant	spine::clause::TemporalVerdict::Incomplete
-baseline	fsl-replay	variant	spine::clause::TemporalVerdict::Incomplete
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalVerdict::Incomplete	replaces	fsl-replay	variant	spine::clause::TemporalVerdict::Incomplete
 origin	fsl-replay	variant	spine::clause::TemporalVerdict::Indeterminate
-baseline	fsl-replay	variant	spine::clause::TemporalVerdict::Indeterminate
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalVerdict::Indeterminate	replaces	fsl-replay	variant	spine::clause::TemporalVerdict::Indeterminate
 origin	fsl-replay	variant	spine::clause::TemporalVerdict::MissingFairnessPremise
-baseline	fsl-replay	variant	spine::clause::TemporalVerdict::MissingFairnessPremise
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalVerdict::MissingFairnessPremise	replaces	fsl-replay	variant	spine::clause::TemporalVerdict::MissingFairnessPremise
 origin	fsl-replay	variant	spine::clause::TemporalVerdict::Pending
-baseline	fsl-replay	variant	spine::clause::TemporalVerdict::Pending
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalVerdict::Pending	replaces	fsl-replay	variant	spine::clause::TemporalVerdict::Pending
 origin	fsl-replay	variant	spine::clause::TemporalVerdict::PendingNextEvent
-baseline	fsl-replay	variant	spine::clause::TemporalVerdict::PendingNextEvent
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalVerdict::PendingNextEvent	replaces	fsl-replay	variant	spine::clause::TemporalVerdict::PendingNextEvent
 origin	fsl-replay	variant	spine::clause::TemporalVerdict::PendingWindow
-baseline	fsl-replay	variant	spine::clause::TemporalVerdict::PendingWindow
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalVerdict::PendingWindow	replaces	fsl-replay	variant	spine::clause::TemporalVerdict::PendingWindow
 origin	fsl-replay	variant	spine::clause::TemporalVerdict::ProgressLimitReached
-baseline	fsl-replay	variant	spine::clause::TemporalVerdict::ProgressLimitReached
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalVerdict::ProgressLimitReached	replaces	fsl-replay	variant	spine::clause::TemporalVerdict::ProgressLimitReached
 origin	fsl-replay	variant	spine::clause::TemporalVerdict::SharedFamilyIncomplete
-baseline	fsl-replay	variant	spine::clause::TemporalVerdict::SharedFamilyIncomplete
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalVerdict::SharedFamilyIncomplete	replaces	fsl-replay	variant	spine::clause::TemporalVerdict::SharedFamilyIncomplete
 origin	fsl-replay	variant	spine::clause::TemporalVerdict::SharedWindowFamilyIncomplete
-baseline	fsl-replay	variant	spine::clause::TemporalVerdict::SharedWindowFamilyIncomplete
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalVerdict::SharedWindowFamilyIncomplete	replaces	fsl-replay	variant	spine::clause::TemporalVerdict::SharedWindowFamilyIncomplete
 origin	fsl-replay	variant	spine::clause::TemporalVerdict::SharedWindowUndefined
-baseline	fsl-replay	variant	spine::clause::TemporalVerdict::SharedWindowUndefined
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalVerdict::SharedWindowUndefined	replaces	fsl-replay	variant	spine::clause::TemporalVerdict::SharedWindowUndefined
 origin	fsl-replay	variant	spine::clause::TemporalVerdict::Undefined
-baseline	fsl-replay	variant	spine::clause::TemporalVerdict::Undefined
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalVerdict::Undefined	replaces	fsl-replay	variant	spine::clause::TemporalVerdict::Undefined
 origin	fsl-replay	variant	spine::clause::TemporalVerdict::Violated
-baseline	fsl-replay	variant	spine::clause::TemporalVerdict::Violated
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalVerdict::Violated	replaces	fsl-replay	variant	spine::clause::TemporalVerdict::Violated
 origin	fsl-replay	variant	spine::clause::TemporalVerdict::WindowLimitReached
-baseline	fsl-replay	variant	spine::clause::TemporalVerdict::WindowLimitReached
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalVerdict::WindowLimitReached	replaces	fsl-replay	variant	spine::clause::TemporalVerdict::WindowLimitReached
 origin	fsl-replay	variant	spine::clause::TemporalWindowRefusal::OutsideTrace
-baseline	fsl-replay	variant	spine::clause::TemporalWindowRefusal::OutsideTrace
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalWindowRefusal::OutsideTrace	replaces	fsl-replay	variant	spine::clause::TemporalWindowRefusal::OutsideTrace
 origin	fsl-replay	variant	spine::clause::TemporalWindowRefusal::TimestampsDecrease
-baseline	fsl-replay	variant	spine::clause::TemporalWindowRefusal::TimestampsDecrease
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalWindowRefusal::TimestampsDecrease	replaces	fsl-replay	variant	spine::clause::TemporalWindowRefusal::TimestampsDecrease
 origin	fsl-replay	variant	spine::clause::TemporalWindowRefusal::WindowKindMismatch
-baseline	fsl-replay	variant	spine::clause::TemporalWindowRefusal::WindowKindMismatch
+baseline	fsl-replay	variant	spine::temporal_verdict::TemporalWindowRefusal::WindowKindMismatch	replaces	fsl-replay	variant	spine::clause::TemporalWindowRefusal::WindowKindMismatch
 origin	fsl-replay	variant	spine::clause::ValueInvariantsBatchFailure::Admission
 baseline	fsl-replay	variant	spine::clause::ValueInvariantsBatchFailure::Admission
 origin	fsl-replay	variant	spine::clause::ValueInvariantsBatchFailure::Evaluation
@@ -58895,21 +58859,21 @@ baseline	fsl-replay	variant	spine::clause::clause_state::refusal::ClauseRefusal:
 origin	fsl-replay	variant	spine::clause::clause_state::refusal::ClauseRefusal::StateMismatch
 baseline	fsl-replay	variant	spine::clause::clause_state::refusal::ClauseRefusal::StateMismatch
 origin	fsl-replay	variant	spine::clause::correction::RunRelation::Invalidating
-baseline	fsl-replay	variant	spine::clause::correction::RunRelation::Invalidating
+baseline	fsl-replay	variant	spine::evidence_ledger::RunRelation::Invalidating	replaces	fsl-replay	variant	spine::clause::correction::RunRelation::Invalidating
 origin	fsl-replay	variant	spine::clause::correction::RunRelation::Original
-baseline	fsl-replay	variant	spine::clause::correction::RunRelation::Original
+baseline	fsl-replay	variant	spine::evidence_ledger::RunRelation::Original	replaces	fsl-replay	variant	spine::clause::correction::RunRelation::Original
 origin	fsl-replay	variant	spine::clause::correction::RunRelation::Superseding
-baseline	fsl-replay	variant	spine::clause::correction::RunRelation::Superseding
+baseline	fsl-replay	variant	spine::evidence_ledger::RunRelation::Superseding	replaces	fsl-replay	variant	spine::clause::correction::RunRelation::Superseding
 origin	fsl-replay	variant	spine::clause::native_failure::IdentityEncodingRefusal::Allocation
-baseline	fsl-replay	variant	spine::clause::native_failure::IdentityEncodingRefusal::Allocation
+baseline	fsl-replay	variant	spine::native_failure::IdentityEncodingRefusal::Allocation	replaces	fsl-replay	variant	spine::clause::native_failure::IdentityEncodingRefusal::Allocation
 origin	fsl-replay	variant	spine::clause::native_failure::IdentityEncodingRefusal::Limit
-baseline	fsl-replay	variant	spine::clause::native_failure::IdentityEncodingRefusal::Limit
+baseline	fsl-replay	variant	spine::native_failure::IdentityEncodingRefusal::Limit	replaces	fsl-replay	variant	spine::clause::native_failure::IdentityEncodingRefusal::Limit
 origin	fsl-replay	variant	spine::clause::native_failure::IdentityEncodingRefusal::NoEncoding
-baseline	fsl-replay	variant	spine::clause::native_failure::IdentityEncodingRefusal::NoEncoding
+baseline	fsl-replay	variant	spine::native_failure::IdentityEncodingRefusal::NoEncoding	replaces	fsl-replay	variant	spine::clause::native_failure::IdentityEncodingRefusal::NoEncoding
 origin	fsl-replay	variant	spine::clause::native_failure::NativeConstructionFailure::Allocation
-baseline	fsl-replay	variant	spine::clause::native_failure::NativeConstructionFailure::Allocation
+baseline	fsl-replay	variant	spine::native_failure::NativeConstructionFailure::Allocation	replaces	fsl-replay	variant	spine::clause::native_failure::NativeConstructionFailure::Allocation
 origin	fsl-replay	variant	spine::clause::native_failure::NativeConstructionFailure::Other
-baseline	fsl-replay	variant	spine::clause::native_failure::NativeConstructionFailure::Other
+baseline	fsl-replay	variant	spine::native_failure::NativeConstructionFailure::Other	replaces	fsl-replay	variant	spine::clause::native_failure::NativeConstructionFailure::Other
 origin	fsl-replay	variant	spine::clause::package_authentication::AuthenticationFailure::Cancelled
 baseline	fsl-replay	variant	spine::clause::package_authentication::AuthenticationFailure::Cancelled
 origin	fsl-replay	variant	spine::clause::package_authentication::AuthenticationFailure::Fault
@@ -58925,59 +58889,59 @@ baseline	fsl-replay	variant	spine::clause::package_authentication::PackagesStage
 origin	fsl-replay	variant	spine::clause::package_authentication::PackagesStage::StrictRead
 baseline	fsl-replay	variant	spine::clause::package_authentication::PackagesStage::StrictRead
 origin	fsl-replay	variant	spine::clause::progress::ContradictedDimension::Closure
-baseline	fsl-replay	variant	spine::clause::progress::ContradictedDimension::Closure
+baseline	fsl-replay	variant	spine::progress::ContradictedDimension::Closure	replaces	fsl-replay	variant	spine::clause::progress::ContradictedDimension::Closure
 origin	fsl-replay	variant	spine::clause::progress::ContradictedDimension::Completeness
-baseline	fsl-replay	variant	spine::clause::progress::ContradictedDimension::Completeness
+baseline	fsl-replay	variant	spine::progress::ContradictedDimension::Completeness	replaces	fsl-replay	variant	spine::clause::progress::ContradictedDimension::Completeness
 origin	fsl-replay	variant	spine::clause::progress::ContradictedDimension::Watermark
-baseline	fsl-replay	variant	spine::clause::progress::ContradictedDimension::Watermark
+baseline	fsl-replay	variant	spine::progress::ContradictedDimension::Watermark	replaces	fsl-replay	variant	spine::clause::progress::ContradictedDimension::Watermark
 origin	fsl-replay	variant	spine::clause::progress::ProgressClosure::Closed
-baseline	fsl-replay	variant	spine::clause::progress::ProgressClosure::Closed
+baseline	fsl-replay	variant	spine::progress::ProgressClosure::Closed	replaces	fsl-replay	variant	spine::clause::progress::ProgressClosure::Closed
 origin	fsl-replay	variant	spine::clause::progress::ProgressClosure::Open
-baseline	fsl-replay	variant	spine::clause::progress::ProgressClosure::Open
+baseline	fsl-replay	variant	spine::progress::ProgressClosure::Open	replaces	fsl-replay	variant	spine::clause::progress::ProgressClosure::Open
 origin	fsl-replay	variant	spine::clause::progress::ProgressCompleteness::Complete
-baseline	fsl-replay	variant	spine::clause::progress::ProgressCompleteness::Complete
+baseline	fsl-replay	variant	spine::progress::ProgressCompleteness::Complete	replaces	fsl-replay	variant	spine::clause::progress::ProgressCompleteness::Complete
 origin	fsl-replay	variant	spine::clause::progress::ProgressCompleteness::Incomplete
-baseline	fsl-replay	variant	spine::clause::progress::ProgressCompleteness::Incomplete
+baseline	fsl-replay	variant	spine::progress::ProgressCompleteness::Incomplete	replaces	fsl-replay	variant	spine::clause::progress::ProgressCompleteness::Incomplete
 origin	fsl-replay	variant	spine::clause::progress::ProgressLowerBoundary::AuthoritativeOrigin
-baseline	fsl-replay	variant	spine::clause::progress::ProgressLowerBoundary::AuthoritativeOrigin
+baseline	fsl-replay	variant	spine::progress::ProgressLowerBoundary::AuthoritativeOrigin	replaces	fsl-replay	variant	spine::clause::progress::ProgressLowerBoundary::AuthoritativeOrigin
 origin	fsl-replay	variant	spine::clause::progress::ProgressLowerBoundary::HistoryCutoff
-baseline	fsl-replay	variant	spine::clause::progress::ProgressLowerBoundary::HistoryCutoff
+baseline	fsl-replay	variant	spine::progress::ProgressLowerBoundary::HistoryCutoff	replaces	fsl-replay	variant	spine::clause::progress::ProgressLowerBoundary::HistoryCutoff
 origin	fsl-replay	variant	spine::clause::progress::ProgressValue::Completeness
-baseline	fsl-replay	variant	spine::clause::progress::ProgressValue::Completeness
+baseline	fsl-replay	variant	spine::progress::ProgressValue::Completeness	replaces	fsl-replay	variant	spine::clause::progress::ProgressValue::Completeness
 origin	fsl-replay	variant	spine::clause::progress::ProgressValue::DecisionScope
-baseline	fsl-replay	variant	spine::clause::progress::ProgressValue::DecisionScope
+baseline	fsl-replay	variant	spine::progress::ProgressValue::DecisionScope	replaces	fsl-replay	variant	spine::clause::progress::ProgressValue::DecisionScope
 origin	fsl-replay	variant	spine::clause::progress::ProgressValue::Position
-baseline	fsl-replay	variant	spine::clause::progress::ProgressValue::Position
+baseline	fsl-replay	variant	spine::progress::ProgressValue::Position	replaces	fsl-replay	variant	spine::clause::progress::ProgressValue::Position
 origin	fsl-replay	variant	spine::clause::progress::ProgressValue::SurroundingExecution
-baseline	fsl-replay	variant	spine::clause::progress::ProgressValue::SurroundingExecution
+baseline	fsl-replay	variant	spine::progress::ProgressValue::SurroundingExecution	replaces	fsl-replay	variant	spine::clause::progress::ProgressValue::SurroundingExecution
 origin	fsl-replay	variant	spine::clause::progress::ProgressValue::Watermark
-baseline	fsl-replay	variant	spine::clause::progress::ProgressValue::Watermark
+baseline	fsl-replay	variant	spine::progress::ProgressValue::Watermark	replaces	fsl-replay	variant	spine::clause::progress::ProgressValue::Watermark
 origin	fsl-replay	variant	spine::clause::temporal::FiniteWindowAssessment::Completed
-baseline	fsl-replay	variant	spine::clause::temporal::FiniteWindowAssessment::Completed
+baseline	fsl-replay	variant	spine::temporal_verdict::FiniteWindowAssessment::Completed	replaces	fsl-replay	variant	spine::clause::temporal::FiniteWindowAssessment::Completed
 origin	fsl-replay	variant	spine::clause::temporal::FiniteWindowAssessment::Failed
-baseline	fsl-replay	variant	spine::clause::temporal::FiniteWindowAssessment::Failed
+baseline	fsl-replay	variant	spine::temporal_verdict::FiniteWindowAssessment::Failed	replaces	fsl-replay	variant	spine::clause::temporal::FiniteWindowAssessment::Failed
 origin	fsl-replay	variant	spine::clause::temporal::FiniteWindowReportView::Owned
 baseline	fsl-replay	variant	spine::clause::temporal::FiniteWindowReportView::Owned
 origin	fsl-replay	variant	spine::clause::temporal::FiniteWindowReportView::Shared
 baseline	fsl-replay	variant	spine::clause::temporal::FiniteWindowReportView::Shared
 origin	fsl-replay	variant	spine::clause::temporal::TimestampedCover::Bounded
-baseline	fsl-replay	variant	spine::clause::temporal::TimestampedCover::Bounded
+baseline	fsl-replay	variant	spine::trace_input::TimestampedCover::Bounded	replaces	fsl-replay	variant	spine::clause::temporal::TimestampedCover::Bounded
 origin	fsl-replay	variant	spine::clause::temporal::TimestampedCover::Counter
-baseline	fsl-replay	variant	spine::clause::temporal::TimestampedCover::Counter
+baseline	fsl-replay	variant	spine::trace_input::TimestampedCover::Counter	replaces	fsl-replay	variant	spine::clause::temporal::TimestampedCover::Counter
 origin	fsl-replay	variant	spine::clause::temporal::TimestampedCover::Exact
-baseline	fsl-replay	variant	spine::clause::temporal::TimestampedCover::Exact
+baseline	fsl-replay	variant	spine::trace_input::TimestampedCover::Exact	replaces	fsl-replay	variant	spine::clause::temporal::TimestampedCover::Exact
 origin	fsl-replay	variant	spine::clause::temporal::TraceInput::Finite
-baseline	fsl-replay	variant	spine::clause::temporal::TraceInput::Finite
+baseline	fsl-replay	variant	spine::trace_input::TraceInput::Finite	replaces	fsl-replay	variant	spine::clause::temporal::TraceInput::Finite
 origin	fsl-replay	variant	spine::clause::temporal::TraceInput::Lasso
-baseline	fsl-replay	variant	spine::clause::temporal::TraceInput::Lasso
+baseline	fsl-replay	variant	spine::trace_input::TraceInput::Lasso	replaces	fsl-replay	variant	spine::clause::temporal::TraceInput::Lasso
 origin	fsl-replay	variant	spine::clause::temporal::TraceInput::Model
-baseline	fsl-replay	variant	spine::clause::temporal::TraceInput::Model
+baseline	fsl-replay	variant	spine::trace_input::TraceInput::Model	replaces	fsl-replay	variant	spine::clause::temporal::TraceInput::Model
 origin	fsl-replay	variant	spine::clause::temporal::TraceInput::Progressed
-baseline	fsl-replay	variant	spine::clause::temporal::TraceInput::Progressed
+baseline	fsl-replay	variant	spine::trace_input::TraceInput::Progressed	replaces	fsl-replay	variant	spine::clause::temporal::TraceInput::Progressed
 origin	fsl-replay	variant	spine::clause::temporal::TraceInput::Timed
-baseline	fsl-replay	variant	spine::clause::temporal::TraceInput::Timed
+baseline	fsl-replay	variant	spine::trace_input::TraceInput::Timed	replaces	fsl-replay	variant	spine::clause::temporal::TraceInput::Timed
 origin	fsl-replay	variant	spine::clause::temporal::TraceInput::Timestamped
-baseline	fsl-replay	variant	spine::clause::temporal::TraceInput::Timestamped
+baseline	fsl-replay	variant	spine::trace_input::TraceInput::Timestamped	replaces	fsl-replay	variant	spine::clause::temporal::TraceInput::Timestamped
 origin	fsl-replay	variant	spine::clause::temporal::package_selection::PackageSelectionNotRead::Attribution
 baseline	fsl-replay	variant	spine::clause::temporal::package_selection::PackageSelectionNotRead::Attribution
 origin	fsl-replay	variant	spine::clause::temporal::package_selection::PackageSelectionNotRead::Run
