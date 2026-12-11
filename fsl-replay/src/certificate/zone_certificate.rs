@@ -820,11 +820,9 @@ fn bind_refinement_artifact_identity(
     // source map only establish that it belongs to this admitted package.
     bind_source_identities(
         offered,
-        package
-            .lock()
-            .sources
-            .iter()
-            .map(|source| RawSourceRef::new(&source.authority, &source.identity).map_err(|_| ())),
+        package.lock().sources.iter().map(|source| {
+            RawSourceRef::new(source.authority.as_ref(), source.identity.as_ref()).map_err(|_| ())
+        }),
         package.source_map().iter().flat_map(|entry| {
             entry.regions.iter().map(|region| {
                 RawSourceRef::new(&*region.source.authority, &*region.source.identity)
