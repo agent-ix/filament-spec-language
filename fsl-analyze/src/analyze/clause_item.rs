@@ -1700,16 +1700,18 @@ impl<'a> PackageClauseSubject<'a> {
             wire,
             self.binding.packages,
             self.supply,
-            &ModelTraceSubject {
-                timed,
-                initial: self.binding.initial.clone(),
-                universes: self.binding.universes.clone(),
-                expansion: ExpansionLimits {
-                    max_candidates: self.run.max_candidates,
+            fsl_replay::ModelTraceEvidence {
+                subject: &ModelTraceSubject {
+                    timed,
+                    initial: self.binding.initial.clone(),
+                    universes: self.binding.universes.clone(),
+                    expansion: ExpansionLimits {
+                        max_candidates: self.run.max_candidates,
+                    },
+                    stutter_closure: selects_stutter_closure(self.temporal.as_ref()),
                 },
-                stutter_closure: selects_stutter_closure(self.temporal.as_ref()),
+                envelope: &envelope,
             },
-            &envelope,
             replay_budget(&self.input),
             self.limits.replay,
             cancel,

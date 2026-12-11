@@ -332,16 +332,18 @@ impl<'a> PackageInvariantSubject<'a> {
             wire,
             self.binding.packages,
             self.supply,
-            &fsl_replay::ModelTraceSubject {
-                timed: None,
-                initial: self.binding.initial.clone(),
-                universes: self.binding.universes.clone(),
-                expansion: ExpansionLimits {
-                    max_candidates: self.form.max_candidates,
+            fsl_replay::ModelTraceEvidence {
+                subject: &fsl_replay::ModelTraceSubject {
+                    timed: None,
+                    initial: self.binding.initial.clone(),
+                    universes: self.binding.universes.clone(),
+                    expansion: ExpansionLimits {
+                        max_candidates: self.form.max_candidates,
+                    },
+                    stutter_closure: false,
                 },
-                stutter_closure: false,
+                envelope: &envelope,
             },
-            &envelope,
             super::clause_item::replay_budget(&self.owner.input()),
             self.limits.replay,
             cancel,
