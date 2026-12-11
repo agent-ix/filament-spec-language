@@ -2921,10 +2921,10 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     let error = fsl_command::command::execute_tl_lowering(*prepared)
         .expect_err("the stage limit refuses TL lowering execution");
     let outcome: Value = serde_json::from_slice(
-        &error
-            .outcome_document(fsl_replay::Operation::Execute)
-            .to_bytes()
-            .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &error.outcome_document(fsl_replay::Operation::Execute),
+        )
+        .unwrap(),
     )
     .unwrap();
     assert_eq!(outcome["format"], "filament-outcome/1", "{outcome}");
@@ -2961,10 +2961,10 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     let error = fsl_command::command::execute_tl_lowering(*prepared)
         .expect_err("the emit limit refuses TL lowering execution");
     let outcome: Value = serde_json::from_slice(
-        &error
-            .outcome_document(fsl_replay::Operation::Execute)
-            .to_bytes()
-            .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &error.outcome_document(fsl_replay::Operation::Execute),
+        )
+        .unwrap(),
     )
     .unwrap();
     assert_eq!(outcome["format"], "filament-outcome/1", "{outcome}");
@@ -3862,9 +3862,10 @@ fn package_clause_selection_outcomes(
             Ok(result) => (
                 result.exit_code,
                 result.value.as_value().clone(),
-                result
-                    .outcome
-                    .map(|outcome| outcome.to_bytes().expect("the complete outcome encodes")),
+                result.outcome.map(|outcome| {
+                    fsl_command::outcome_format::outcome_document_bytes(&outcome)
+                        .expect("the complete outcome encodes")
+                }),
             ),
             Err(error) => (error.category().exit_code(), error.value().unwrap(), None),
         }

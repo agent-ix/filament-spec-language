@@ -283,7 +283,7 @@ fn finite_parameter_refusals(model: &Value, label: &str) -> Vec<(Value, Value, O
         assert_eq!(native["cause"],"unbounded-extent","{native}");
         assert!(native.get("synthesis").is_none(),"{native}");
         names(&native,"parameter n");
-        let canonical: Value = serde_json::from_slice(&failure.outcome_document(fsl_replay::Operation::Check).to_bytes().unwrap()).unwrap();
+        let canonical: Value = serde_json::from_slice(&fsl_command::outcome_format::outcome_document_bytes(&failure.outcome_document(fsl_replay::Operation::Check)).unwrap()).unwrap();
         let diagnostics = fsl_replay::read_outcome_diagnostics(&serde_json::to_vec(&canonical).unwrap(),fsl_replay::spine::NativeRunLimits::UNBOUNDED).unwrap();
         assert_eq!(diagnostics[0].code(),"unsupported_projection");
         assert_eq!(diagnostics[0].cause(),Some("unbounded-extent"));
@@ -1309,7 +1309,10 @@ pub(crate) fn counter_analysis() -> (u8, Value) {
 
 /// The JSON form of an FR-286 outcome document.
 pub(crate) fn outcome_json(document: &fsl_replay::OutcomeDocument) -> Value {
-    serde_json::from_slice(&document.to_bytes().expect("serializes")).unwrap()
+    serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(document).expect("serializes"),
+    )
+    .unwrap()
 }
 
 /// Writes `BRAKING` as the unit and a `native-run/1` request whose `export`
@@ -1881,10 +1884,10 @@ fn native_plan_grammar_refusals_retain_completed_package_stage() {
         ))
         .expect_err("form admission refuses before any engine");
         assert_eq!(error.category().exit_code(), 20);
-        let bytes = error
-            .outcome_document(fsl_replay::Operation::Execute)
-            .to_bytes()
-            .expect("public native refusal");
+        let bytes = fsl_command::outcome_format::outcome_document_bytes(
+            &error.outcome_document(fsl_replay::Operation::Execute),
+        )
+        .expect("public native refusal");
         let document: Value = serde_json::from_slice(&bytes).expect("native JSON");
         assert_eq!(
             document,

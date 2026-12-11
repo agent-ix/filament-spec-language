@@ -382,9 +382,10 @@ fn the_parse_operation_admits_a_form_only_with_its_catalog() {
         &filament_exact::Cancel::new(),
     );
     let document: serde_json::Value = serde_json::from_slice(
-        &fsl_replay::OutcomeDocument::from_parse(&without)
-            .to_bytes()
-            .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &fsl_replay::OutcomeDocument::from_parse(&without),
+        )
+        .unwrap(),
     )
     .unwrap();
     assert_eq!(document["category"], "unsupported", "{document}");

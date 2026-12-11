@@ -287,10 +287,10 @@ fn settle(
         cancel,
     ) {
         Ok(result) => result.value.to_string().into_bytes(),
-        Err(error) => error
-            .outcome_document(fsl_replay::Operation::Analyze)
-            .to_bytes()
-            .expect("the outcome document serializes"),
+        Err(error) => fsl_command::outcome_format::outcome_document_bytes(
+            &error.outcome_document(fsl_replay::Operation::Analyze),
+        )
+        .expect("the outcome document serializes"),
     };
     let document: Value = serde_json::from_slice(&bytes).expect("one JSON document");
     if multiple {
