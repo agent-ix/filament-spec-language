@@ -367,6 +367,19 @@ from the spine, so neither moves yet. The three `vocabulary` files of
 `refinement::{map, read, protocol_system}` stay under `refinement/**` and stay
 FR-1051 checker code.
 
+**Probability document ceilings below the engines (QSL-4421).**
+`probability_certificate::document::vocabulary` holds
+`ProbabilityDocumentLimits`, `ProbabilityDocumentLimit`,
+`TimedProbabilityRoute`, `TimedProbabilityForm` and
+`WorkloadFreeDelayRefusal` with their methods, which name base items only; it
+stays FR-1051 checker code (`probability_certificate/**`), and the three limit
+projections keep their codec records at the new path. The `pub(crate)`
+`accounting_meter` and the module-private `accounting_meter_in_scope` are
+called by the checker, so at extraction they are widened to it (criterion 3).
+`TimedProbabilityObjective` and `ProbabilityDocumentError` do not move yet:
+they hold `TimedChain` and `ChainRefusal` of
+`probability_certificate::timed_chain`, which is at the certificate rank.
+
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at
 extraction (criterion 3); until then no visibility changes and no `widened`
