@@ -474,7 +474,7 @@ core = true
 normal = ["filament-contract-model", "fsl-package-base"]
 dev = []
 build = []
-exact_normal = ["filament-contract-model", "fsl-package-base", "ix-trace-rs"]
+exact_normal = ["filament-contract-model", "fsl-package-base", "ix-trace-rs", "thiserror"]
 
 [[packages]]
 name = "fsl-package"

@@ -9,12 +9,13 @@ description = "ADR-043 rank 1: readers over admitted checked-package/v2 values."
 
 [features]
 default = ["std"]
-std = ["fsl-package-base/std"]
+std = ["fsl-package-base/std", "thiserror/std"]
 
 [dependencies]
 filament-contract-model = { workspace = true }
 fsl-package-base = { workspace = true, default-features = false }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+thiserror = { version = "2.0.20", default-features = false }
 
 [lints.rust]
 unsafe_code = "forbid"
