@@ -6,7 +6,19 @@ use filament_exact::ScalarLimits;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::ExpansionLimits;
 
+use crate::proof_result::TerminalValue;
 use crate::statistical::{ClaimForm, StatisticalMethod};
+
+/// One EN-4 item's terminal record (FR-192).
+#[derive(Debug)]
+pub struct StatisticalRecord {
+    /// The terminal value.
+    pub value: TerminalValue,
+    /// The one diagnostic a `failed` record carries: an internal failure's
+    /// `runtime_invariant`/`established-invariant-broken`, or the stop's own
+    /// cause for an expansion stop that names no limit.
+    pub diagnostic: Option<CatalogCode>,
+}
 
 /// The FR-120 limits of a statistical request's subject: the configured
 /// bound a `Stopped` by an expansion that names a limit takes as its value,
