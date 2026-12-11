@@ -307,7 +307,7 @@ fn both_request(package: &EvidencePackage<'_>, clause: &CheckedNodeId) -> Eviden
         position.valuations = [(0, value.clone()), (1, value)].into();
     }
     asked.completeness.as_mut().expect("a record").state =
-        fsl_eval::temporal::ProgressCompleteness::Complete { through: 1 };
+        fsl_foundation::progress::ProgressCompleteness::Complete { through: 1 };
     asked
 }
 
@@ -324,7 +324,7 @@ fn issued_full_result_borrows_preserve_outputs_and_do_not_evaluate_again() {
     let package = read_back(&read);
     let [clause] = clause_ids(&package).try_into().expect("one clause");
     let mut asked = both_request(&package, &clause);
-    asked.decision_closure = Some(fsl_eval::temporal::ProgressClosure::Open);
+    asked.decision_closure = Some(fsl_foundation::progress::ProgressClosure::Open);
     let mut meter = unlimited();
     let original = package
         .evaluate_temporal_evidence(
@@ -354,7 +354,7 @@ fn issued_full_result_borrows_preserve_outputs_and_do_not_evaluate_again() {
     assert!(std::ptr::eq(original.result(), original.result()));
 
     let mut correction = asked.clone();
-    correction.decision_closure = Some(fsl_eval::temporal::ProgressClosure::Closed);
+    correction.decision_closure = Some(fsl_foundation::progress::ProgressClosure::Closed);
     for position in &mut correction.positions {
         position
             .valuations

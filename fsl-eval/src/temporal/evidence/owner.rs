@@ -1096,7 +1096,7 @@ mod tests {
         use crate::temporal::finite_window::{
             LowerBoundary, TimestampedObservation, Watermark, WindowClock, WindowProgress,
         };
-        use crate::temporal::{ProgressClosure, ProgressCompleteness};
+        use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
         let declaration: CheckedNodeId = serde_json::from_value(json!({
             "package": "recipe", "path": ["Due"], "ordinal": 0
         }))
@@ -1625,7 +1625,7 @@ mod tests {
     fn optional_activation_histories_classify_empty_scopes_and_instance_captures() {
         use super::activation::{ActivationCapture, ActivationInstance};
         use crate::temporal::evidence::{TriggerEvidence, TriggerRecord, TriggerScope};
-        use crate::temporal::ProgressClosure;
+        use fsl_foundation::progress::ProgressClosure;
         use filament_observation::authority::activation::{
             ActivationState, EvidenceState, ExecutionState,
         };

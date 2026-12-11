@@ -36,6 +36,7 @@ pub mod native_allocation;
 pub mod node_identity;
 pub mod node_wire;
 pub mod nonempty;
+pub mod progress;
 pub mod qualified_name;
 pub mod reduction;
 pub mod request_index;

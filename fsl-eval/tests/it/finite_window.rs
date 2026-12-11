@@ -15,11 +15,12 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{ChargePoint, LimitKind, Meter, ScalarLimits, Undefined};
 use fsl_eval::temporal::{
     evaluate, evaluate_finite_window, Assessment, AtomReading, Basis, CaptureReading, ClockCover,
-    Containment, IndeterminateReason, LetterStop, LowerBoundary, OrderKey, ProgressClosure,
-    ProgressCompleteness, StampInterval, TemporalLetters, TemporalOutcome, TemporalPosition,
-    TemporalRefusal, TemporalTrace, TimestampedObservation, TimestampedTrace, UndefinedCause,
-    Valuation, Watermark, WindowClock, WindowProgress, WindowVerdict,
+    Containment, IndeterminateReason, LetterStop, LowerBoundary, OrderKey, StampInterval,
+    TemporalLetters, TemporalOutcome, TemporalPosition, TemporalRefusal, TemporalTrace,
+    TimestampedObservation, TimestampedTrace, UndefinedCause, Valuation, Watermark, WindowClock,
+    WindowProgress, WindowVerdict,
 };
+use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 

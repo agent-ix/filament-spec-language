@@ -363,15 +363,14 @@ fn limit_values_read_decimal_strings_and_refuse_other_encodings() {
 #[trace("FSpec-TC-1485", "FSpec-FR-352-AC-16", "FSpec-FR-352-AC-17")]
 #[test]
 fn progress_contradictions_read_exact_refusals() {
-    use crate::spine::{
-        ContradictedDimension, ProgressContradiction, ProgressRefusal, ProgressValue,
-    };
+    use crate::spine::ProgressRefusal;
+    use fsl_foundation::progress::{ContradictedDimension, ProgressContradiction};
 
     let contradiction = ProgressContradiction {
         dimension: ContradictedDimension::Watermark,
         clock: "event-time".to_owned(),
-        retained: ProgressValue::Watermark(100),
-        asserted: ProgressValue::Watermark(60),
+        retained: fsl_foundation::progress::ProgressValue::Watermark(100),
+        asserted: fsl_foundation::progress::ProgressValue::Watermark(60),
     };
     let value = document(&with_disposition(ClauseDisposition::ProgressContradiction(
         Box::new(ProgressRefusal::from(contradiction.clone())),
