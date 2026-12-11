@@ -1,19 +1,19 @@
+use std::collections::BTreeSet;
 use filament_contract_model::{
     CheckedNodeOwner, CheckedPackageV2, CheckedRational, NativeJoinBudget, SelectedSourceUnitRow,
 };
 use filament_exact::{Integer, NodeKey, Rational};
 use filament_semantic_value::quantity::UnitTable;
-use fsl_package_read::bare::BarePackage;
-use fsl_package_read::bare_units::UnitDefinitionRefusal;
-use fsl_package_read::bare_units::{admit, owner, rational, read_unit_table, world_units};
-use fsl_package_read::dependency_artifact::DependencyArtifact;
-use fsl_package_read::equality_file::ReadEqualityRows;
-use fsl_package_read::internal::read::wire_graph;
-use fsl_package_read::{BareSupply, ReadIdentityRows};
 use fsl_semantics::value::{
     admit_unit_graph, DimensionPreimage, NodeOwner, OwnerSelection, OwnerSubject, UnitPreimage,
 };
-use std::collections::BTreeSet;
+use fsl_package_read::bare_units::{admit, owner, rational, read_unit_table, world_units};
+use fsl_package_read::bare::BarePackage;
+use fsl_package_read::bare_units::UnitDefinitionRefusal;
+use fsl_package_read::internal::read::wire_graph;
+use fsl_package_read::dependency_artifact::DependencyArtifact;
+use fsl_package_read::equality_file::ReadEqualityRows;
+use fsl_package_read::{BareSupply, ReadIdentityRows};
 
 #[cfg(test)]
 mod tests {
@@ -428,10 +428,8 @@ mod tests {
         let mut bare = fsl_package_read::bare::BarePackage::new(&admitted)
             .with_dependency_artifacts(&artifacts, &mut budget)
             .expect("the actual dependency artifacts join");
-        bare.replace_units_for_test(
-            read_unit_table(&admitted, root_equality.source_units(), &mut budget)
-                .expect("the admitted local unit definitions"),
-        );
+        bare.replace_units_for_test(read_unit_table(&admitted, root_equality.source_units(), &mut budget)
+            .expect("the admitted local unit definitions"));
         let table = world_units(&bare).expect("the Package operand reconstructs the runtime graph");
         let declared_unit = |package: &CheckedPackageV2| {
             let node = package

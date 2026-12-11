@@ -729,7 +729,9 @@ impl<'p> BarePackage<'p> {
 
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
-    pub fn equality_decisions(&self) -> &crate::reader_protocol_projection::EqualityDecisions {
+    pub fn equality_decisions(
+        &self,
+    ) -> &crate::reader_protocol_projection::EqualityDecisions {
         &self.equality
     }
 

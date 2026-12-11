@@ -1,4 +1,5 @@
 #![cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
+
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-515 "The temporal subject": the view of one temporal clause of an
 //! admitted checked package.
@@ -17,8 +18,8 @@ use ix_trace_rs::implements;
 use super::graph::Graph;
 use super::ViewRefusal;
 use crate::native_row::{self, NativeRowError};
+use crate::source_read::{resolve_clause_root_base as resolve_clause_root};
 use crate::read::wire_graph;
-use crate::source_read::resolve_clause_root_base as resolve_clause_root;
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus};
 
 /// The most formula applications one view expands: the reader's own

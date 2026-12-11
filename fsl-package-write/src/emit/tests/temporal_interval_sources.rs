@@ -346,10 +346,7 @@ fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
             cause: filament_exact::CancelCause::Requested
         })
     ));
-    assert_eq!(
-        crate::test_support::source_use_consumed_for_test(&owner),
-        after_second
-    );
+    assert_eq!(crate::test_support::source_use_consumed_for_test(&owner), after_second);
 }
 
 #[test]
@@ -440,15 +437,11 @@ fn independent_caller_owners_pay_their_own_ledger_and_emit_identical_bytes() {
         false,
         "interval-independent",
     );
-    let original_prefix = crate::test_support::source_use_consumed_for_test(
-        crate::test_support::source_use_owner_for_test(&fixture.package).unwrap(),
-    );
+    let original_prefix = crate::test_support::source_use_consumed_for_test(crate::test_support::source_use_owner_for_test(&fixture.package).unwrap());
     let expected = operation(&fixture)
         .emit(&crate::EmitRequest::new(crate::EmitLimits::fixture()))
         .unwrap();
-    let after_original = crate::test_support::source_use_consumed_for_test(
-        crate::test_support::source_use_owner_for_test(&fixture.package).unwrap(),
-    );
+    let after_original = crate::test_support::source_use_consumed_for_test(crate::test_support::source_use_owner_for_test(&fixture.package).unwrap());
     let grant = crate::test_support::source_use_owner_for_test(&fixture.package).unwrap();
     let grants_before = Arc::strong_count(grant);
 
@@ -474,9 +467,7 @@ fn independent_caller_owners_pay_their_own_ledger_and_emit_identical_bytes() {
     let (first_spent, second_spent) = (first.consumed(), second.consumed());
     assert!(first_spent.0 > 0 && first_spent.1 > 0 && second_spent.0 > 0);
     assert_eq!(
-        crate::test_support::source_use_consumed_for_test(
-            crate::test_support::source_use_owner_for_test(&fixture.package).unwrap()
-        ),
+        crate::test_support::source_use_consumed_for_test(crate::test_support::source_use_owner_for_test(&fixture.package).unwrap()),
         after_original,
         "an independent request never spends the original owner"
     );
@@ -513,7 +504,8 @@ fn independent_caller_owners_pay_their_own_ledger_and_emit_identical_bytes() {
         crate::test_support::source_use_owner_for_test(&other.package).unwrap(),
     ));
     assert!(matches!(
-        crate::source_emission_operation(&fixture.package, &mut prepared).err(),
+        crate::source_emission_operation(&fixture.package, &mut prepared)
+            .err(),
         Some(crate::EmitRefusal::SourceUseOwnerRequired)
     ));
     drop(prepared);

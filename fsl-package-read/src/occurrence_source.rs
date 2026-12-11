@@ -1,4 +1,5 @@
 #![cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
+
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-940: source attribution of an explicitly selected admitted occurrence.
 //!
@@ -596,3 +597,4 @@ pub fn body_source(
     )?;
     Ok((source, cursor.work_consumed()))
 }
+

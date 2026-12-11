@@ -1,13 +1,13 @@
 #[cfg(test)]
 mod tests {
-    use filament_contract_model::{
-        CheckedBodyLocationOrigin, CheckedBodyLocationReadError, CheckedKeyOrdinal,
-    };
     use fsl_package_read::occurrence_source::{
         body_source, occurrence_source, BodySourceCoordinate, OccurrenceSourceRefusal,
     };
-    use ix_trace_rs::trace;
+    use filament_contract_model::{
+        CheckedBodyLocationOrigin, CheckedBodyLocationReadError, CheckedKeyOrdinal,
+    };
     use std::cmp::Ordering;
+    use ix_trace_rs::trace;
 
     #[trace("FR-531-AC-39", "FSpec-FR-322-AC-510")]
     #[test]

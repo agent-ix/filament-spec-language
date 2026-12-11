@@ -150,9 +150,7 @@ fn unequal_definitions_for_one_unit_key_are_a_world_fault() {
 
     let alone = worlds(&joined(&thousand)).map(|world| world.expect("one view forms a world"));
     let mut equal = joined(&thousand);
-    equal
-        .dependency_views_mut_for_test()
-        .push(joined(&thousand));
+    equal.dependency_views_mut_for_test().push(joined(&thousand));
     for (world, alone) in worlds(&equal).into_iter().zip(alone) {
         let world = world.expect("equal definitions form one world");
         assert_eq!(world.types().units(), alone.types().units());
@@ -164,8 +162,7 @@ fn unequal_definitions_for_one_unit_key_are_a_world_fault() {
         (&other_root, vec![&thousand, &two_thousand]),
     ] {
         let mut bare = joined(root);
-        bare.dependency_views_mut_for_test()
-            .extend(views.into_iter().map(joined));
+        bare.dependency_views_mut_for_test().extend(views.into_iter().map(joined));
         assert_disagreement(&bare, root.package.name());
     }
 }

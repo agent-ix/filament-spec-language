@@ -1,4 +1,5 @@
 #![cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
+
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-515 "The checked predicate": the view of one Boolean leaf of a
 //! temporal clause of an admitted checked package.

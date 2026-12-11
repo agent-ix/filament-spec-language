@@ -43,7 +43,9 @@ pub mod deep {
     }
 
     /// Run `body` on a 512 KiB thread and propagate its panic.
-    pub fn on_small_stack<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static) -> T {
+    pub fn on_small_stack<T: Send + 'static>(
+        body: impl FnOnce() -> T + Send + 'static,
+    ) -> T {
         std::thread::Builder::new()
             .stack_size(SMALL_STACK)
             .spawn(body)

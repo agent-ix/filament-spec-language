@@ -163,7 +163,10 @@ pub struct PreparationCaller<'a> {
 
 impl<'a> PreparationCaller<'a> {
     #[implements("FR-226-AC-13")]
-    pub fn new(budget: &'a mut dyn DiagnosticPreparationBudget, meter: &'a mut Meter) -> Self {
+    pub fn new(
+        budget: &'a mut dyn DiagnosticPreparationBudget,
+        meter: &'a mut Meter,
+    ) -> Self {
         Self {
             budget: RefCell::new(budget),
             failure: RefCell::new(None),

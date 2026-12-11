@@ -55,7 +55,8 @@ fn rooted(selected: usize) -> Rooted {
         CheckingLimits::default(),
     )
     .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
-    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package =
+        crate::link_prepared(graph, owner).expect("the original source owner links");
     let base = emit_checked(&package).expect("the package emits");
     let mut evidence = base.evidence().clone();
     evidence

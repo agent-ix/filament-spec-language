@@ -2,8 +2,8 @@
 //! S4 production and wire emission for FSL verification plans (FR-753).
 
 use alloc::{string::String, vec, vec::Vec};
-use core::convert::Infallible;
 use core::marker::PhantomData;
+use core::convert::Infallible;
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment, CheckedOccurrence};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_semantics::check::claim_reads_clock;
@@ -340,68 +340,39 @@ impl<'a> Fold for StructuralIdentity<'a> {
 
 #[implements("FR-753-AC-3", "FR-356-AC-14")]
 fn write_native(plan: &VerificationPlan) -> Result<Vec<u8>, serde_json::Error> {
-    let mut text = PlanWriter {
-        bytes: Vec::new(),
-        marker: PhantomData,
-    };
+    let mut text = PlanWriter { bytes: Vec::new(), marker: PhantomData };
     let mut formatter = CompactFormatter;
-    formatter
-        .begin_object(&mut text.bytes)
-        .map_err(serde_json::Error::io)?;
+    formatter.begin_object(&mut text.bytes).map_err(serde_json::Error::io)?;
     text.field("format", &plan.format, true)?;
     text.field("package", &plan.package, false)?;
     text.field("plan", &plan.plan, false)?;
     text.field("profile", &plan.profile, false)?;
     text.key("nodes", false)?;
-    formatter
-        .begin_array(&mut text.bytes)
-        .map_err(serde_json::Error::io)?;
+    formatter.begin_array(&mut text.bytes).map_err(serde_json::Error::io)?;
     for (index, node) in plan.nodes.iter().enumerate() {
-        formatter
-            .begin_array_value(&mut text.bytes, index == 0)
-            .map_err(serde_json::Error::io)?;
-        formatter
-            .begin_object(&mut text.bytes)
-            .map_err(serde_json::Error::io)?;
+        formatter.begin_array_value(&mut text.bytes, index == 0).map_err(serde_json::Error::io)?;
+        formatter.begin_object(&mut text.bytes).map_err(serde_json::Error::io)?;
         text.field("name", &node.name, true)?;
         text.key("claim", false)?;
-        formatter
-            .begin_object(&mut text.bytes)
-            .map_err(serde_json::Error::io)?;
+        formatter.begin_object(&mut text.bytes).map_err(serde_json::Error::io)?;
         text.key("node", true)?;
         fold(&mut text, PlanAction::Identity(&node.claim.node))?;
-        formatter
-            .end_object_value(&mut text.bytes)
-            .map_err(serde_json::Error::io)?;
+        formatter.end_object_value(&mut text.bytes).map_err(serde_json::Error::io)?;
         text.field("occurrence", &node.claim.occurrence, false)?;
-        formatter
-            .end_object(&mut text.bytes)
-            .map_err(serde_json::Error::io)?;
-        formatter
-            .end_object_value(&mut text.bytes)
-            .map_err(serde_json::Error::io)?;
+        formatter.end_object(&mut text.bytes).map_err(serde_json::Error::io)?;
+        formatter.end_object_value(&mut text.bytes).map_err(serde_json::Error::io)?;
         text.field("method", &node.method, false)?;
         text.field("domain", &node.domain, false)?;
         if let Some(bound) = &node.bound {
             text.field("bound", bound, false)?;
         }
-        formatter
-            .end_object(&mut text.bytes)
-            .map_err(serde_json::Error::io)?;
-        formatter
-            .end_array_value(&mut text.bytes)
-            .map_err(serde_json::Error::io)?;
+        formatter.end_object(&mut text.bytes).map_err(serde_json::Error::io)?;
+        formatter.end_array_value(&mut text.bytes).map_err(serde_json::Error::io)?;
     }
-    formatter
-        .end_array(&mut text.bytes)
-        .map_err(serde_json::Error::io)?;
-    formatter
-        .end_object_value(&mut text.bytes)
-        .map_err(serde_json::Error::io)?;
+    formatter.end_array(&mut text.bytes).map_err(serde_json::Error::io)?;
+    formatter.end_object_value(&mut text.bytes).map_err(serde_json::Error::io)?;
     text.field("edges", &plan.edges, false)?;
-    formatter
-        .end_object(&mut text.bytes)
-        .map_err(serde_json::Error::io)?;
+    formatter.end_object(&mut text.bytes).map_err(serde_json::Error::io)?;
     Ok(text.bytes)
 }
 
@@ -424,16 +395,10 @@ impl PlanWriter<'_> {
     #[implements("FR-753-AC-3", "FR-356-AC-14")]
     fn key(&mut self, name: &str, first: bool) -> Result<(), serde_json::Error> {
         let mut formatter = CompactFormatter;
-        formatter
-            .begin_object_key(&mut self.bytes, first)
-            .map_err(serde_json::Error::io)?;
+        formatter.begin_object_key(&mut self.bytes, first).map_err(serde_json::Error::io)?;
         serde_json::to_writer(&mut self.bytes, name)?;
-        formatter
-            .end_object_key(&mut self.bytes)
-            .map_err(serde_json::Error::io)?;
-        formatter
-            .begin_object_value(&mut self.bytes)
-            .map_err(serde_json::Error::io)
+        formatter.end_object_key(&mut self.bytes).map_err(serde_json::Error::io)?;
+        formatter.begin_object_value(&mut self.bytes).map_err(serde_json::Error::io)
     }
 
     #[implements("FR-753-AC-3", "FR-356-AC-14")]
@@ -445,9 +410,7 @@ impl PlanWriter<'_> {
     ) -> Result<(), serde_json::Error> {
         self.key(name, first)?;
         serde_json::to_writer(&mut self.bytes, value)?;
-        CompactFormatter
-            .end_object_value(&mut self.bytes)
-            .map_err(serde_json::Error::io)
+        CompactFormatter.end_object_value(&mut self.bytes).map_err(serde_json::Error::io)
     }
 }
 
@@ -466,34 +429,20 @@ impl<'a> Fold for PlanWriter<'a> {
         let mut formatter = CompactFormatter;
         match node {
             PlanAction::Identity(identity) => {
-                formatter
-                    .begin_object(&mut self.bytes)
-                    .map_err(serde_json::Error::io)?;
+                formatter.begin_object(&mut self.bytes).map_err(serde_json::Error::io)?;
                 self.field("package", &identity.package, true)?;
                 self.key("path", false)?;
-                formatter
-                    .begin_array(&mut self.bytes)
-                    .map_err(serde_json::Error::io)?;
-                children.extend(
-                    identity
-                        .path
-                        .iter()
-                        .enumerate()
-                        .map(|(index, segment)| PlanAction::Segment(segment, index == 0)),
-                );
+                formatter.begin_array(&mut self.bytes).map_err(serde_json::Error::io)?;
+                children.extend(identity.path.iter().enumerate().map(|(index, segment)| {
+                    PlanAction::Segment(segment, index == 0)
+                }));
                 Ok(Entered::Open(PlanFrame::Identity(identity.ordinal)))
             }
             PlanAction::Segment(segment, first) => {
-                formatter
-                    .begin_array_value(&mut self.bytes, first)
-                    .map_err(serde_json::Error::io)?;
+                formatter.begin_array_value(&mut self.bytes, first).map_err(serde_json::Error::io)?;
                 match segment {
-                    VerificationPlanPathSegment::Name(name) => {
-                        serde_json::to_writer(&mut self.bytes, name)?
-                    }
-                    VerificationPlanPathSegment::Node(node) => {
-                        children.push(PlanAction::Identity(node))
-                    }
+                    VerificationPlanPathSegment::Name(name) => serde_json::to_writer(&mut self.bytes, name)?,
+                    VerificationPlanPathSegment::Node(node) => children.push(PlanAction::Identity(node)),
                 }
                 Ok(Entered::Open(PlanFrame::Element))
             }
@@ -505,20 +454,12 @@ impl<'a> Fold for PlanWriter<'a> {
         let mut formatter = CompactFormatter;
         match frame {
             PlanFrame::Identity(ordinal) => {
-                formatter
-                    .end_array(&mut self.bytes)
-                    .map_err(serde_json::Error::io)?;
-                formatter
-                    .end_object_value(&mut self.bytes)
-                    .map_err(serde_json::Error::io)?;
+                formatter.end_array(&mut self.bytes).map_err(serde_json::Error::io)?;
+                formatter.end_object_value(&mut self.bytes).map_err(serde_json::Error::io)?;
                 self.field("ordinal", &ordinal, false)?;
-                formatter
-                    .end_object(&mut self.bytes)
-                    .map_err(serde_json::Error::io)
+                formatter.end_object(&mut self.bytes).map_err(serde_json::Error::io)
             }
-            PlanFrame::Element => formatter
-                .end_array_value(&mut self.bytes)
-                .map_err(serde_json::Error::io),
+            PlanFrame::Element => formatter.end_array_value(&mut self.bytes).map_err(serde_json::Error::io),
         }
     }
 }

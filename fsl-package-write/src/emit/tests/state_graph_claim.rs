@@ -61,7 +61,8 @@ pub(super) fn compile(unit: &str) -> Compiled {
         CheckingLimits::default(),
     )
     .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
-    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package =
+        crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission = emit_checked(&package).expect("the package emits");
     assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);

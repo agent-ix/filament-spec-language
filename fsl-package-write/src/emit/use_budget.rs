@@ -37,19 +37,23 @@ impl UseEmissionBudget {
 }
 
 impl UseEmissionBudget {
-    pub(crate) fn from_shared(state: Arc<Mutex<fsl_package_base::UseEmissionBudgetState>>) -> Self {
+    pub(crate) fn from_shared(
+        state: Arc<Mutex<fsl_package_base::UseEmissionBudgetState>>,
+    ) -> Self {
         Self { state }
     }
 
-    pub(crate) fn shared_state(&self) -> Arc<Mutex<fsl_package_base::UseEmissionBudgetState>> {
+    pub(crate) fn shared_state(
+        &self,
+    ) -> Arc<Mutex<fsl_package_base::UseEmissionBudgetState>> {
         Arc::clone(&self.state)
     }
 
-    fn with_state<R>(&self, f: impl FnOnce(&fsl_package_base::UseEmissionBudgetState) -> R) -> R {
-        let state = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    fn with_state<R>(
+        &self,
+        f: impl FnOnce(&fsl_package_base::UseEmissionBudgetState) -> R,
+    ) -> R {
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         f(&state)
     }
 
@@ -57,10 +61,7 @@ impl UseEmissionBudget {
         &mut self,
         f: impl FnOnce(&mut fsl_package_base::UseEmissionBudgetState) -> R,
     ) -> R {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         f(&mut state)
     }
 }
@@ -134,12 +135,9 @@ impl UseEmissionBudget {
     }
 
     pub(crate) fn prepared_for(&self, graph: &fsl_semantics::check::SourceCheckedGraph) -> bool {
-        self.with_state(|state| {
-            state
-                .prepared_graph
-                .as_ref()
-                .is_some_and(|identity| identity.matches(graph))
-        })
+        self.with_state(|state| state.prepared_graph
+            .as_ref()
+            .is_some_and(|identity| identity.matches(graph)))
     }
 
     pub(crate) fn reserve_source_grant(&mut self) -> Result<(), EmitRefusal> {
@@ -385,12 +383,11 @@ impl SourceUseBudget for UseEmissionBudget {
     ) -> Result<(), Self::Error> {
         self.poll()?;
         if let Err(denied) = self.with_state_mut(|state| {
-            state
-                .ledger
-                .accounted_charge(kind, amount, native_locus(locus))
+            state.ledger.accounted_charge(kind, amount, native_locus(locus))
         }) {
-            let native =
-                self.with_state(|state| crate::NativeRowError::exhausted(denied, &state.ledger));
+            let native = self.with_state(|state| {
+                crate::NativeRowError::exhausted(denied, &state.ledger)
+            });
             return Err(self.denied(native, locus));
         }
         self.poll()

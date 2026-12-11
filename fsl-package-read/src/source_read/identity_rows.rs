@@ -1,4 +1,5 @@
 #![cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
+
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-531: derive reader identity rows from the producer emission.
 
@@ -295,9 +296,9 @@ pub fn identity_output_rows(
         source_object_operations,
     )
     .with_source_tuples(tuples)
-    .with_source_enums(
-        crate::source_read::selected_rows::selected_source_enum_rows(emission, budget)?,
-    )
+    .with_source_enums(crate::source_read::selected_rows::selected_source_enum_rows(
+        emission, budget,
+    )?)
     .with_model_enums(
         emission.selected_model_enum_declaration_rows().to_vec(),
         emission.selected_model_enum_member_rows().to_vec(),

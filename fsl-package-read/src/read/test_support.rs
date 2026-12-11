@@ -83,8 +83,10 @@ fn read_wire(
     envelope: &Value,
     name: &str,
     evidence: &CheckedPackageEvidence,
-) -> Result<crate::V2Read, fsl_foundation::diagnostic::StageFailure<fsl_package_base::V2ReadRefusal>>
-{
+) -> Result<
+    crate::V2Read,
+    fsl_foundation::diagnostic::StageFailure<fsl_package_base::V2ReadRefusal>,
+> {
     let mut wire = envelope.clone();
     fsl_package_base::wire_id::write_operand_rows(&mut wire);
     let bytes = serde_json::to_vec(&wire).expect("fixture wire is JSON");

@@ -269,10 +269,11 @@ pub(super) fn emit_selected(
     limits: EmitLimits,
 ) -> Result<crate::emit::Emission, EmitRefusal> {
     if crate::has_original_source_operation(&package) {
-        crate::original_source_operation(&package)?.emit(&crate::EmitRequest {
-            temporal_selections: Some(selections),
-            ..crate::EmitRequest::new(limits)
-        })
+        crate::original_source_operation(&package)?
+            .emit(&crate::EmitRequest {
+                temporal_selections: Some(selections),
+                ..crate::EmitRequest::new(limits)
+            })
     } else {
         crate::emit(
             package,
@@ -620,7 +621,8 @@ fn configured_temporal_clause_without_selection_refuses_emission() {
     let source_ref = graph.source();
     let source_label = format!("{}/{}", source_ref.authority(), source_ref.identity());
     let span = crate::emit::tests::temporal_span(&graph, temporal);
-    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package =
+        crate::link_prepared(graph, owner).expect("the original source owner links");
     let refusal = crate::original_source_operation(&package)
         .and_then(|mut operation| operation.emit(&crate::EmitRequest::new(ceiling())))
         .expect_err("configured temporal clauses require explicit clock selection");
@@ -711,7 +713,8 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
             ))
         })
         .collect();
-    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package =
+        crate::link_prepared(graph, owner).expect("the original source owner links");
     let ordinary_refusal = emit_selected(&package, &[], crate::EmitLimits::fixture())
         .expect_err("ordinary emission still requires every configured clock selection");
     let partial = match emit_analysis(&package, &[], crate::EmitLimits::fixture()) {
@@ -857,7 +860,8 @@ fn temporal_clock_selections_are_unique_locus_bound_and_profile_typed() {
         crate::emit::tests::temporal_span(&graph, temporal),
         fixture_clock(temporal.clause().profile()).expect("event profile selection"),
     );
-    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package =
+        crate::link_prepared(graph, owner).expect("the original source owner links");
 
     let duplicate = [event_selection.clone(), event_selection.clone()];
     assert!(matches!(
@@ -965,7 +969,8 @@ fn a_substituted_definition_identity_refuses_emission_at_the_definition_field() 
             },
             "the constructor names the definition the clock alternative selects"
         );
-        let package = crate::link_prepared(graph, owner).expect("the original source owner links");
+        let package =
+            crate::link_prepared(graph, owner).expect("the original source owner links");
         let emission = emit_selected(
             &package,
             std::slice::from_ref(&selected),
@@ -1064,7 +1069,8 @@ fn temporal_clock_bindings_follow_node_reference_order() {
         .rev()
         .map(|(_, selection)| selection)
         .collect();
-    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package =
+        crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission = emit_selected(&package, &reversed, crate::EmitLimits::fixture())
         .expect("selection order is independent of emitted binding order");
     let wire = wire(&emission);
@@ -1126,7 +1132,8 @@ fn malformed_temporal_clock_values_refuse_emission_at_the_field() {
             sequence_authority: "valid-authority".into(),
         },
     );
-    let event_package = crate::link_prepared(event_graph, event_owner).expect("source owner links");
+    let event_package =
+        crate::link_prepared(event_graph, event_owner).expect("source owner links");
     for authority in [
         String::new(),
         "a".repeat(filament_semantic_value::selection::MAX_SELECTION_IDENTITY_BYTES + 1),
@@ -1163,7 +1170,8 @@ fn malformed_temporal_clock_values_refuse_emission_at_the_field() {
         &fixed_graph,
         fixed(integer("0"), rational("1", "10"), "test-ms".into()),
     );
-    let fixed_package = crate::link_prepared(fixed_graph, fixed_owner).expect("source owner links");
+    let fixed_package =
+        crate::link_prepared(fixed_graph, fixed_owner).expect("source owner links");
     for (clock, field) in [
         (
             fixed(rational("2", "2"), rational("1", "10"), "test-ms".into()),
@@ -1222,8 +1230,8 @@ fn malformed_temporal_clock_values_refuse_emission_at_the_field() {
             timestamp_unit: "test-rfc3339".into(),
         },
     );
-    let timestamp_package =
-        crate::link_prepared(timestamp_graph, timestamp_owner).expect("source owner links");
+    let timestamp_package = crate::link_prepared(timestamp_graph, timestamp_owner)
+        .expect("source owner links");
     for timestamp_unit in [
         String::new(),
         "t".repeat(filament_semantic_value::selection::MAX_SELECTION_IDENTITY_BYTES + 1),
@@ -2838,7 +2846,8 @@ fn assert_graph_only_identity_budget(source_text: &str, expected: &crate::Emissi
         let graph = package.checker_record();
         let result = {
             let mut original = crate::UseEmissionBudget::from_shared(Arc::clone(
-                crate::test_support::source_use_owner_for_test(&package).expect("original owner"),
+                crate::test_support::source_use_owner_for_test(&package)
+                    .expect("original owner"),
             ));
             emit_package_nodes(
                 &package,

@@ -69,7 +69,8 @@ fn emitted(clause: &str) -> (Emission, Vec<u8>) {
                 })
         }))
         .collect();
-    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package =
+        crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission =
         super::temporal_clause::emit_selected(&package, &selections, crate::EmitLimits::fixture())
             .expect("the package emits");

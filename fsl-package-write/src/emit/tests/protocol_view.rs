@@ -152,9 +152,9 @@ fn fixture_over(text: &str) -> Fixture {
         panic!("one protocol");
     };
     let protocol = protocol.clone();
-    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
-    let activation_rows =
-        fsl_package_read::protocol_activation::protocol_activation_relation(&package);
+    let package =
+        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let activation_rows = fsl_package_read::protocol_activation::protocol_activation_relation(&package);
     let emission =
         super::temporal_clause::emit_selected(&package, &selections, crate::EmitLimits::fixture())
             .expect("the package emits");

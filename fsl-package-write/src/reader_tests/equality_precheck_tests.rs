@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #[cfg(test)]
 mod equality_precheck_tests {
-    use filament_exact::{IntegerDecimalBudget, Reservation, ReservationDenied, ScalarLimits};
-    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
-    use fsl_package_base::wire_id::WireGraphPreparationError;
-    use fsl_package_read::equality_file::EqualityWitnessRefusal;
     use fsl_package_read::{BarePackage, BareSupply};
+    use fsl_package_read::equality_file::EqualityWitnessRefusal;
+    use fsl_package_base::wire_id::WireGraphPreparationError;
+    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
+    use filament_exact::{IntegerDecimalBudget, Reservation, ReservationDenied, ScalarLimits};
     use ix_trace_rs::trace;
 
     struct Caller<'a> {
@@ -13,34 +13,21 @@ mod equality_precheck_tests {
         stopped: Option<fsl_foundation::budget::BudgetStop>,
     }
     impl Caller<'_> {
-        fn admit(
-            &mut self,
-            result: Result<(), fsl_foundation::budget::BudgetStop>,
-        ) -> Result<(), filament_exact::ReservationDenied> {
+        fn admit(&mut self, result: Result<(), fsl_foundation::budget::BudgetStop>) -> Result<(), filament_exact::ReservationDenied> {
             result.map_err(|original| {
-                if self.stopped.is_none() {
-                    self.stopped = Some(original);
-                }
+                if self.stopped.is_none() { self.stopped = Some(original); }
                 filament_exact::ReservationDenied
             })
         }
     }
     impl filament_exact::Reservation for Caller<'_> {
         fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-            self.admit(
-                self.owner
-                    .retain(u64::try_from(bytes).expect("fixture request fits")),
-            )
+            self.admit(self.owner.retain(u64::try_from(bytes).expect("fixture request fits")))
         }
     }
     impl filament_exact::IntegerDecimalBudget for Caller<'_> {
         fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-            self.admit(
-                self.owner.charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                        .work(filament_exact::Integer::from(units)),
-                ),
-            )
+            self.admit(self.owner.charge(filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge).work(filament_exact::Integer::from(units))))
         }
     }
 
@@ -65,12 +52,9 @@ mod equality_precheck_tests {
         };
         let mut input_budget =
             filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-        let identities = fsl_package_read::source_read::identity_rows::identity_rows(
-            &emission,
-            &admitted,
-            &mut input_budget,
-        )
-        .unwrap();
+        let identities =
+            fsl_package_read::source_read::identity_rows::identity_rows(&emission, &admitted, &mut input_budget)
+                .unwrap();
         let package = fsl_package_read::BarePackage::new(&admitted)
             .with_supply(
                 fsl_package_read::BareSupply {

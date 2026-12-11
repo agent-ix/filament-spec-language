@@ -12,10 +12,10 @@ use ix_trace_rs::implements;
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
 use crate::bare_term::{fault, walk_failure};
-use crate::internal::plan_candidate::{binding, reference};
 use crate::protocol_selection::SlotSelectionFailure;
 use crate::read::wire_graph;
 use crate::reader_protocol_projection::{BareWalker, ReaderProtocolProjection};
+use crate::internal::plan_candidate::{binding, reference};
 
 /// The optional objective of an admitted value synthesis.
 pub struct BareSynthesisObjective {
@@ -279,8 +279,8 @@ fn parse_objective(term: &CheckedTerm) -> Option<(&str, &str, &CheckedNodeId)> {
 
 /// Turns an absent selected slot into its typed malformed refusal.
 fn malformed(package: &CheckedPackageV2, declaration: &CheckedNodeId) -> BareSelectionFailure {
-    use crate::internal::plan_candidate::{binding, reference};
     use crate::protocol_selection::SlotSelectionFailure;
+    use crate::internal::plan_candidate::{binding, reference};
 
     let key = crate::read::wire_graph(package)
         .ok()

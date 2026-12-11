@@ -41,7 +41,8 @@ pub(super) fn emit_checked_with_limits(
     limits: crate::EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
     if crate::has_original_source_operation(&package) {
-        crate::original_source_operation(&package)?.emit(&crate::EmitRequest::new(limits))
+        crate::original_source_operation(&package)?
+            .emit(&crate::EmitRequest::new(limits))
     } else {
         crate::emit(package, &crate::EmitRequest::new(limits))
     }
