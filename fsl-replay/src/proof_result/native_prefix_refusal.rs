@@ -128,8 +128,8 @@ impl From<fsl_eval::simulation::model::ModelKeyError> for NativeProtocolPrefixRe
     }
 }
 
-/// Charge producer-owned recording reads without entering certificate-checker
-/// admission code.
+/// Charge producer-owned recording reads and native protocol work without
+/// entering certificate-checker admission code.
 #[implements("FR-895-AC-56", "FR-895-AC-57")]
 pub fn admit_recording_read_charge(
     original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -143,7 +143,7 @@ pub fn admit_recording_read_charge(
 
 /// Charge the original native-join ledger, preserving its first denial and
 /// cancellation.
-pub(crate) fn charge_original_budget(
+fn charge_original_budget(
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
     kind: filament_contract_model::NativeJoinChargeKind,

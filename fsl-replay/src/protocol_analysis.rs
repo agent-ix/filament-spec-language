@@ -13,7 +13,6 @@
 //! key (PA-14).
 
 pub use crate::proof_result::native_prefix_refusal::admit_recording_read_charge;
-use crate::proof_result::native_prefix_refusal::charge_original_budget;
 pub use crate::proof_result::protocol_causes::{
     InconclusiveCause, UnsupportedCause, UnsupportedSlug,
 };
@@ -66,7 +65,7 @@ pub fn admit_native_protocol_charge<M: fsl_eval::simulation::protocol::MemoryMod
     if actual_cancel != *cancel {
         return Err(Refusal::ForeignCancellation);
     }
-    charge_original_budget(original, cancel, kind, amount, locus)
+    admit_recording_read_charge(original, cancel, kind, amount, locus)
 }
 
 /// Admit producer-owned JSON retention against the original native operation.
@@ -165,7 +164,8 @@ impl<'a> ProducerNativeBudget<'a> {
         kind: filament_contract_model::NativeJoinChargeKind,
         amount: u128,
     ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
-        let result = charge_original_budget(self.original, self.cancel, kind, amount, self.locus);
+        let result =
+            admit_recording_read_charge(self.original, self.cancel, kind, amount, self.locus);
         if let Err(error) = &result {
             let mut first = self.first.borrow_mut();
             if first.is_none() {
