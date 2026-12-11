@@ -84,6 +84,12 @@ paths = [
     "contract_check::vocabulary",
     # The realizability artifacts (FR-571).
     "protocol_analysis::strategy",
+    # The refinement rows read from an admitted package; the reader stays at
+    # the certificate rank.
+    "refinement::package::vocabulary",
+    # The plan data that holds no rule; the plan step and the rule interface
+    # stay at the planner rank.
+    "plan_certificate::types::vocabulary",
 ]
 
 [[crates]]

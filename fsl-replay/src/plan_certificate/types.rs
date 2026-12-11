@@ -9,6 +9,12 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::ExpansionStop;
 use ix_trace_rs::implements;
 
+mod vocabulary;
+pub use vocabulary::{
+    Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanOutcome, PlanScenario,
+    StepTotal,
+};
+
 pub(crate) fn zero() -> Rational {
     Rational::from_integer(filament_exact::Integer::from(0_i64))
 }
@@ -47,46 +53,6 @@ impl PlanLengths {
     }
 }
 
-/// The objective's direction (FSpec FR-802 "Comparison").
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Direction {
-    /// Smaller values improve.
-    Minimize,
-    /// Greater values improve.
-    Maximize,
-}
-
-/// FSpec FR-802's classification of the objective.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ObjectiveKind {
-    /// A sum of per-step costs (including `length`, whose cost is 1 per
-    /// step): [`PlanRules::step_cost`] supplies each term.
-    StepSum,
-    /// Any other objective: [`PlanRules::objective`] evaluates it on a
-    /// completed plan.
-    General,
-}
-
-/// The result of evaluating a general objective on a completed plan.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ObjectiveEvaluation {
-    /// A comparable exact projection of the typed objective value.
-    Value(Rational),
-    /// The objective is undefined for this plan.
-    Undefined,
-    /// A floating-point NaN excludes this plan under FR-802.
-    NaN,
-}
-
-/// A policy monitor's verdict after reading one position.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum MonitorStep {
-    /// The prefix is still admissible; the monitor's next canonical state.
-    Continue(Vec<u8>),
-    /// A safety monitor rejected the prefix, which is pruned (FSpec FR-803).
-    Reject,
-}
-
 /// A plan-owned invocation identity plus its canonical runtime outcome.
 /// Native ModelTransition remains unchanged for every other model caller.
 #[derive(Clone, Debug)]
@@ -97,24 +63,6 @@ pub struct PlanStep {
     objective_bound: Option<(Rational, bool)>,
     native: Option<std::sync::Arc<(filament_exact::ObjectReference, Vec<filament_exact::Value>)>>,
     scheduled: Option<std::sync::Arc<ScheduledIdentity>>,
-}
-
-/// One model state and its exact weight in a probabilistic plan prefix.
-#[derive(Clone, Debug)]
-pub struct PlanOutcome {
-    /// The model state reached on this outcome.
-    pub state: ModelSimState,
-    /// The exact probability of reaching `state`.
-    pub probability: Rational,
-    /// Policy monitor state on this outcome.
-    pub monitors: Vec<Vec<u8>>,
-}
-
-/// One adversarial choice of the model's stochastic transition relation.
-#[derive(Clone, Debug)]
-pub struct PlanScenario {
-    /// The exact weighted support in this adversarial scenario.
-    pub outcomes: Vec<PlanOutcome>,
 }
 
 impl PartialEq for PlanStep {
@@ -403,32 +351,6 @@ impl RetainedPlanSemanticIncomplete {
     #[implements("FR-090-AC-27")]
     pub fn source(&self) -> &SharedClauseOutcome {
         &self.source
-    }
-}
-
-/// A running exact objective value, including its family's admitted payload.
-/// The payload preserves Decimal scale and rounding state across extensions;
-/// ordering and certificate values use the exact Rational projection.
-#[derive(Clone, Debug)]
-pub struct StepTotal {
-    /// Exact rational projection used for comparisons and certificate values.
-    pub value: Rational,
-    pub(crate) carried: Option<filament_exact::Value>,
-}
-
-impl StepTotal {
-    /// A Rational-only adapter's running value. Source adapters retain their
-    /// typed payload instead of reconstructing it from this projection.
-    pub fn from_rational(value: Rational) -> Self {
-        Self {
-            value,
-            carried: None,
-        }
-    }
-
-    /// The exact mathematical value used for canonical objective ordering.
-    pub fn value(&self) -> &Rational {
-        &self.value
     }
 }
 
