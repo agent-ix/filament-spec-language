@@ -84,7 +84,11 @@ Accepted with these three cuts, taken from ADR-040 and ADR-043:
    as producer and out-of-scope code, and `protocol_analysis/settle.rs`
    settles results without a checker. `refinement::protocol_witness` and
    `refinement::step_view`, which name its types and which only producers use,
-   stay in the engine rank with it as producer code. Until `fsl-replay-engine`
+   stay in the engine rank with it. FR-1051 still classes them as checker code
+   (`refinement/**`) until the rank-2 extraction reclasses them, together with
+   the two re-export pairs below: `step_view` names
+   `refinement::protocol_system`, so reclassing them is a change of its own.
+   Until `fsl-replay-engine`
    is extracted, the two `pub use` lines of `refinement.rs` that re-export them
    are the only upward references from the certificate rank. Measured on the
    plan at acceptance: remapping the paths alone lowers `items_upward` from 428
