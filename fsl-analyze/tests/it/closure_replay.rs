@@ -515,6 +515,7 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
         item: fsl_replay::CheckItem::Clause {
             claim: &partial.claims[0],
         },
+        package_provision: Ok(None),
         smt_encoding: Default::default(),
     };
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(

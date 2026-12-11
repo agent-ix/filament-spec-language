@@ -298,7 +298,12 @@ impl Ir {
         }
     }
 
-    fn intern(&mut self, node: Node, future: bool, core: Option<AutomatonNodeId>) -> AutomatonNodeId {
+    fn intern(
+        &mut self,
+        node: Node,
+        future: bool,
+        core: Option<AutomatonNodeId>,
+    ) -> AutomatonNodeId {
         self.intern_operands(node, future, core, Vec::new())
     }
 
@@ -334,7 +339,10 @@ impl Ir {
     }
 
     /// The negation of a state formula.
-    pub(super) fn not(&mut self, operand: AutomatonNodeId) -> Result<AutomatonNodeId, AutomatonError> {
+    pub(super) fn not(
+        &mut self,
+        operand: AutomatonNodeId,
+    ) -> Result<AutomatonNodeId, AutomatonError> {
         if self.has_future(operand) {
             return Err(invariant("negation-of-state-formula"));
         }
@@ -345,11 +353,19 @@ impl Ir {
         })
     }
 
-    pub(super) fn and(&mut self, left: AutomatonNodeId, right: AutomatonNodeId) -> Result<AutomatonNodeId, AutomatonError> {
+    pub(super) fn and(
+        &mut self,
+        left: AutomatonNodeId,
+        right: AutomatonNodeId,
+    ) -> Result<AutomatonNodeId, AutomatonError> {
         self.connective(left, right, true)
     }
 
-    pub(super) fn or(&mut self, left: AutomatonNodeId, right: AutomatonNodeId) -> Result<AutomatonNodeId, AutomatonError> {
+    pub(super) fn or(
+        &mut self,
+        left: AutomatonNodeId,
+        right: AutomatonNodeId,
+    ) -> Result<AutomatonNodeId, AutomatonError> {
         self.connective(left, right, false)
     }
 
@@ -548,7 +564,10 @@ impl Ir {
     /// that holds a future operator (the translation asserts it when a
     /// counter's operand does not hold, or in the branch of a disjunction that
     /// does not discharge on that operand), in ascending order.
-    pub(super) fn reachable(&mut self, root: AutomatonNodeId) -> Result<Vec<AutomatonNodeId>, AutomatonError> {
+    pub(super) fn reachable(
+        &mut self,
+        root: AutomatonNodeId,
+    ) -> Result<Vec<AutomatonNodeId>, AutomatonError> {
         let mut seen = vec![false; self.len()];
         let mut pending = vec![root];
         while let Some(id) = pending.pop() {
@@ -628,7 +647,8 @@ pub(super) fn lower(formula: &CheckedFormula, normal: bool) -> Result<Lowered, A
     }
     // Both polarities of each node, filled from the last node to the first,
     // so every operand's pair exists before its operator's.
-    let mut pairs: Vec<Option<(AutomatonNodeId, AutomatonNodeId)>> = vec![None; formula.nodes().len()];
+    let mut pairs: Vec<Option<(AutomatonNodeId, AutomatonNodeId)>> =
+        vec![None; formula.nodes().len()];
     for (index, node) in formula.nodes().iter().enumerate().rev() {
         let pair_of = |operand: FormulaNodeId| {
             pairs
@@ -853,7 +873,8 @@ fn occurrence_nodes(
         negative: root_negative,
     }];
     let mut origins: BTreeMap<AutomatonNodeId, Vec<SourceOccurrence>> = BTreeMap::new();
-    let mut past_origins: BTreeMap<AutomatonNodeId, Vec<(Vec<u64>, PastOperator)>> = BTreeMap::new();
+    let mut past_origins: BTreeMap<AutomatonNodeId, Vec<(Vec<u64>, PastOperator)>> =
+        BTreeMap::new();
     let mut next = 0;
     while next < pending.len() {
         let entry = pending

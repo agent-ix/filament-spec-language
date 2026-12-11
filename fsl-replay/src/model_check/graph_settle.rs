@@ -80,7 +80,6 @@ impl<'context, 'subject> StateGraphSettlementContext<'context, 'subject> {
 
 pub use crate::proof_result::state_graph_record::StateGraphRecord;
 
-
 /// FR-169: settle `instance`, decided by a run under `method`, as one
 /// terminal record. A `Witnessed` or `Holds` outcome's certificate is checked
 /// by [`check_state_graph`] over `subject` for `claim`'s instance. Evidence is
@@ -125,13 +124,7 @@ pub fn settle_state_graph(
                 ModelCheckSettlementError::RunEndAdmission { failure },
             )
         })?;
-    let result = settle_shared_state_graph(
-        &instance,
-        context,
-        output,
-        cancel,
-        replay,
-    );
+    let result = settle_shared_state_graph(&instance, context, output, cancel, replay);
     match result {
         Ok(record) => Ok((record, instance)),
         Err(error) => Err((instance, error)),
@@ -209,7 +202,9 @@ fn settle_shared_state_graph(
                     }
                     ClauseRootRefusal::Undeclared { .. }
                     | ClauseRootRefusal::Unresolved(_)
-                    | ClauseRootRefusal::Package(_) => Row::failed(),
+                    | ClauseRootRefusal::Package(_)
+                    | ClauseRootRefusal::Provision(_)
+                    | ClauseRootRefusal::MissingProvision => Row::failed(),
                 };
                 return Ok(record_of(row, walks_stopped, method, None, None));
             }

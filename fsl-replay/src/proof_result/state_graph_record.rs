@@ -3,11 +3,11 @@
 
 use std::sync::Arc;
 
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use filament_checked::model::state_graph::PredicateRole;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::temporal::UndefinedCause;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
@@ -105,7 +105,6 @@ impl GraphUndefined {
     }
 }
 
-
 /// One state-graph item instance's terminal record (FR-169 Outputs).
 #[derive(Debug)]
 pub struct StateGraphRecord {
@@ -143,4 +142,3 @@ pub struct StateGraphRecord {
     /// `Undefined` record states (ADR-022 GV-7).
     pub undefined: Option<GraphUndefined>,
 }
-

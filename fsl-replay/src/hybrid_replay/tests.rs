@@ -1647,8 +1647,9 @@ mod settlement {
             crate::ReplayLimits::default(),
         ))
         .expect("the unit compiles");
-        let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes(package.package().bytes())
-            .expect("the emitted graph");
+        let wire =
+            fsl_package_base::wire_id::WireGraph::read_package_bytes(package.package().bytes())
+                .expect("the emitted graph");
         let defined = unit
             .claims
             .iter()

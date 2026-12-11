@@ -257,8 +257,8 @@ pub(super) fn check_event(
     storage: &mut u64,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
+    use filament_checked::model::probabilistic::ProbForm;
+    use filament_checked::model::probabilistic::ProbScheduler;
     let ProbForm::Probability {
         bound,
         event: Event::Compare { .. },
@@ -509,7 +509,10 @@ pub(super) fn replay(
     if symbolic_eligible(system, &timed, claim) {
         return elapsed_region::replay_paths(system, &timed, claim, witness, limits, cancel, work);
     }
-    if !matches!(claim.scheduler(), filament_checked::model::probabilistic::ProbScheduler::Every) {
+    if !matches!(
+        claim.scheduler(),
+        filament_checked::model::probabilistic::ProbScheduler::Every
+    ) {
         return Err(unsupported());
     }
     if route == TimedProbabilityRoute::Region {

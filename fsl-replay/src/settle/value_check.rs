@@ -10,12 +10,8 @@ use crate::{
 };
 use filament_semantic_value::catalog::Category;
 
-type ValueOutcomeInput = ValueOutcome<
-    Box<ReproducedViolation>,
-    Stop,
-    ClaimForm,
-    crate::ValueCheckUnsupported,
->;
+type ValueOutcomeInput =
+    ValueOutcome<Box<ReproducedViolation>, Stop, ClaimForm, crate::ValueCheckUnsupported>;
 
 /// Settle one value-validity engine outcome as its FR-331 terminal record.
 pub(super) fn settle_value_outcome(

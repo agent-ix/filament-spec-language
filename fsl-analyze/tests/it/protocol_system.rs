@@ -306,6 +306,224 @@ impl Case {
     }
 }
 
+fn assert_source_provision_refusal(
+    refusal: fsl_package::ImportViewRefusal,
+    expected_variant: &'static str,
+) {
+    use fsl_foundation::budget::OutputAdmission;
+    use fsl_replay::{Operation, OutcomeDocument, OutcomeItem, OutcomeStage, RequestIndex};
+    let expected = br#"{"artifacts":[],"category":"internal-failure","diagnostics":[],"format":"filament-outcome/1","items":[{"accounting":{"request_index":0,"settled_by":"result"},"category":"internal-failure","cause":null,"record":{"settled_by":"result"},"request_index":0,"result":"failed"}],"last_stage":"S6c","operation":"analyze","result":null}"#;
+
+    let body = fill_unit("self.v <= 1", "")
+        + &crate::protocol_counted_steps::claim("eventually[0,2] holds(k.v >= 2)");
+    let case = crate::protocol_counted_steps::Case::new(&body);
+    let letters = crate::protocol_counted_steps::CellV(|value| value >= 2);
+    let outcome = case.check("Fill", &letters);
+    assert!(
+        matches!(&outcome, ModelCheckOutcome::Holds { .. }),
+        "the fixture's clause is a protocol Holds proof: {outcome:?}"
+    );
+    let mut certificate = fsl_analyze::model_check::protocol_certificate_request(
+        case.subject("Fill"),
+        &case.temporal_clock_selections,
+        ModelCheckItem::Clause {
+            clause: case.clause(),
+            letters: &letters,
+        },
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("the protocol item names its package");
+    certificate.package_provision = Err(refusal);
+    match certificate.package_provision.as_ref() {
+        Err(fsl_package::ImportViewRefusal::RootEmission { refusal }) => {
+            assert_eq!(expected_variant, "root-emission");
+            assert!(matches!(
+                refusal.as_ref(),
+                fsl_package_base::EmitRefusal::NothingToEmit { .. }
+            ));
+        }
+        Err(fsl_package::ImportViewRefusal::Emission { package, refusal }) => {
+            assert_eq!(expected_variant, "dependency-emission");
+            assert_eq!(package.as_str(), "Dependency");
+            assert!(refusal.is_none());
+        }
+        Err(fsl_package::ImportViewRefusal::UnheldDependency { identity }) => {
+            assert_eq!(expected_variant, "unheld-dependency");
+            assert_eq!(identity.as_str(), "Missing");
+        }
+        _ => panic!("expected a retained typed provision refusal"),
+    }
+
+    let limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner: OutputAdmission =
+        crate::analyze_cli_support::output_admission_for_limits(&limits);
+    let record = settle_protocol_check(
+        outcome,
+        &ModelCheckLimits::default(),
+        &certificate,
+        &mut output_owner,
+        &Cancel::new(),
+        |_, _| panic!("a failed certificate check has no replay"),
+    )
+    .expect("the missing-provision refusal settles");
+    assert!(matches!(record.value, TerminalValue::Failed));
+    let mut terminal = record
+        .into_terminal(RequestIndex::new(0), fsl_foundation::BackendId::new("en-1"))
+        .expect("failed records encode");
+    let item = OutcomeItem::from_terminal(&mut terminal);
+    let document =
+        OutcomeDocument::settled(Operation::Analyze, Some(OutcomeStage::S6c), vec![item]);
+    assert_eq!(
+        document.category(),
+        filament_semantic_value::catalog::Category::InternalFailure
+    );
+    assert_eq!(document.last_stage(), Some(OutcomeStage::S6c));
+    assert_eq!(document.to_bytes().expect("canonical outcome"), expected);
+}
+
+/// A root emission refusal stays at the old missing-provision boundary.
+#[trace("TC-650", "FR-226-AC-13", "FR-1051-AC-4")]
+#[test]
+fn root_emission_refusal_preserves_s6c_document_bytes() {
+    assert_source_provision_refusal(
+        fsl_package::ImportViewRefusal::RootEmission {
+            refusal: Box::new(fsl_package_base::EmitRefusal::NothingToEmit {
+                omitted: Vec::new(),
+            }),
+        },
+        "root-emission",
+    );
+}
+
+/// A dependency emission refusal stays at the old missing-provision boundary.
+#[trace("TC-650", "FR-226-AC-13", "FR-1051-AC-4")]
+#[test]
+fn dependency_emission_refusal_preserves_s6c_document_bytes() {
+    assert_source_provision_refusal(
+        fsl_package::ImportViewRefusal::Emission {
+            package: fsl_semantics::library::LibraryName::new("Dependency")
+                .expect("valid library name"),
+            refusal: None,
+        },
+        "dependency-emission",
+    );
+}
+
+/// An unheld dependency refusal stays at the old missing-provision boundary.
+#[trace("TC-650", "FR-226-AC-13", "FR-1051-AC-4")]
+#[test]
+fn unheld_dependency_refusal_preserves_s6c_document_bytes() {
+    assert_source_provision_refusal(
+        fsl_package::ImportViewRefusal::UnheldDependency {
+            identity: fsl_semantics::library::LibraryName::new("Missing")
+                .expect("valid library name"),
+        },
+        "unheld-dependency",
+    );
+}
+
+/// A typed provision refusal is carried on a non-Clause item but not
+/// consulted, preserving main's Proved outcome bytes.
+#[trace("TC-656", "FR-211-AC-2")]
+#[test]
+fn non_clause_provision_errors_preserve_main_baseline() {
+    use fsl_foundation::budget::OutputAdmission;
+    use fsl_replay::{
+        Operation, OutcomeDocument, OutcomeItem, OutcomeStage, RequestIndex, ResultLabel,
+    };
+    const PROVED_BYTES: &[u8] = br#"{"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/1","items":[{"accounting":{"request_index":0,"settled_by":"result"},"basis":{"type":"exhaustive"},"category":"success","cause":null,"certification":"certified","record":{"settled_by":"result"},"request_index":0,"result":"proved"}],"last_stage":"S6c","operation":"analyze","result":null}"#;
+
+    let body = fill_unit("self.v = 0", "terminal when { k.v = 1 };");
+    let case = Case::new(&body, &[0]);
+    let make_request = || {
+        fsl_analyze::model_check::protocol_certificate_request(
+            case.subject("Fill"),
+            &[],
+            ModelCheckItem::DeadlockFreedom,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package")
+    };
+    let settle = |outcome, request: &fsl_replay::ProtocolCertificateRequest<'_>| {
+        let limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_owner: OutputAdmission =
+            crate::analyze_cli_support::output_admission_for_limits(&limits);
+        let record = settle_protocol_check(
+            outcome,
+            &ModelCheckLimits::default(),
+            request,
+            &mut output_owner,
+            &Cancel::new(),
+            |_, _| panic!("a Holds deadlock result has no replay"),
+        )
+        .expect("the fixture native construction succeeds");
+        let label = record.label;
+        let mut terminal = record
+            .into_terminal(RequestIndex::new(0), fsl_foundation::BackendId::new("en-1"))
+            .expect("the record encodes");
+        let item = OutcomeItem::from_terminal(&mut terminal);
+        let document =
+            OutcomeDocument::settled(Operation::Analyze, Some(OutcomeStage::S6c), vec![item]);
+        let bytes = document.to_bytes().expect("canonical outcome");
+        (label, document.category(), document.last_stage(), bytes)
+    };
+
+    let baseline_outcome = case.deadlock("Fill");
+    assert!(matches!(&baseline_outcome, ModelCheckOutcome::Holds { .. }));
+    let mut baseline_request = make_request();
+    baseline_request.package_provision = Ok(None);
+    let baseline = settle(baseline_outcome, &baseline_request);
+    assert_eq!(baseline.0, ResultLabel::Proved);
+    assert_eq!(
+        baseline.1,
+        filament_semantic_value::catalog::Category::Success
+    );
+    assert_eq!(baseline.2, Some(OutcomeStage::S6c));
+    assert_eq!(baseline.3, PROVED_BYTES);
+
+    let refusals = [
+        fsl_package::ImportViewRefusal::RootEmission {
+            refusal: Box::new(fsl_package_base::EmitRefusal::NothingToEmit {
+                omitted: Vec::new(),
+            }),
+        },
+        fsl_package::ImportViewRefusal::Emission {
+            package: fsl_semantics::library::LibraryName::new("Dependency")
+                .expect("valid library name"),
+            refusal: None,
+        },
+        fsl_package::ImportViewRefusal::UnheldDependency {
+            identity: fsl_semantics::library::LibraryName::new("Missing")
+                .expect("valid library name"),
+        },
+    ];
+
+    for refusal in refusals {
+        let outcome = case.deadlock("Fill");
+        assert!(matches!(&outcome, ModelCheckOutcome::Holds { .. }));
+        let mut request = make_request();
+        request.package_provision = Err(refusal);
+        let actual = settle(outcome, &request);
+        assert_eq!(actual.0, ResultLabel::Proved);
+        assert_eq!(
+            actual.1,
+            filament_semantic_value::catalog::Category::Success
+        );
+        assert_eq!(actual.2, Some(OutcomeStage::S6c));
+        assert_eq!(actual.3, PROVED_BYTES);
+    }
+}
+
 /// The counterexample of a `Violated` outcome.
 pub(crate) fn violated(
     outcome: &ModelCheckOutcome<ProtocolTransition>,
