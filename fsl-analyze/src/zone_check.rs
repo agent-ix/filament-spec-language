@@ -94,3 +94,73 @@ fn read_back(
         && written == wire)
         .then_some((wire, read))
 }
+
+#[cfg(test)]
+mod transport_tests {
+    use filament_exact::{Integer, NodeKey, Origin, PathSegment, Role};
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_replay::{
+        CertEdge, DivergenceWitness, DivergentTarget, LuBounds, StoredCertNode, StoredZone,
+        StoredZoneCertificate, ZoneCertificateWire,
+    };
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[trace("FSpec-TC-371")]
+    #[test]
+    fn a_witness_the_wire_decodes_differently_is_not_read_back_unchanged() {
+        let key = NodeKey::new("fixture", vec![PathSegment::Text("claim".to_owned())], 0)
+            .expect("fixture occurrence");
+        let occurrence = OccurrenceKey::new(key, Origin::new(Role::new("claim"), 0));
+        let node = |key: &[u8]| StoredCertNode {
+            state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.to_vec()),
+            automaton_state: 0,
+            zone: StoredZone::new(1, vec![Some((Integer::from(0_i64), false))])
+                .expect("zero-clock matrix"),
+            locked: false,
+            product: None,
+        };
+        let mut certificate = StoredZoneCertificate {
+            obligation: occurrence.clone(),
+            scale: Integer::from(1_i64),
+            lu_bounds: LuBounds {
+                lower: Vec::new(),
+                upper: Vec::new(),
+            },
+            nodes: vec![node(b"[0,[]]"), node(b"[1,[]]")],
+            edges: vec![CertEdge {
+                from: 0,
+                transition: None,
+                task_transition: None,
+                part: None,
+                horizon: None,
+                to: 1,
+                silent: None,
+            }],
+            initials: vec![0],
+            components: None,
+            non_zeno: None,
+            divergence: None,
+            admitted: Some(DivergenceWitness {
+                start: 0,
+                path: vec![0],
+                target: DivergentTarget::Quiescent(1),
+            }),
+            state_graph: None,
+            refinement: None,
+            task_product: None,
+        };
+        let (honest_wire, _) = super::read_back_unchanged(&certificate, json!({}), &occurrence)
+            .expect("the honest witness reads back unchanged");
+        certificate.admitted.as_mut().expect("witness").target = DivergentTarget::Quiescent(0);
+        let forged_wire = fsl_replay::read_stored_certificate(&certificate)
+            .expect("stored matrices")
+            .to_wire(json!({}))
+            .expect("the target is omitted by the writer");
+        assert_eq!(
+            forged_wire, honest_wire,
+            "only the unwritten target changed"
+        );
+        assert!(super::read_back_unchanged(&certificate, json!({}), &occurrence).is_none());
+    }
+}
