@@ -5747,8 +5747,8 @@ type Answer = Result<
     spine::ProgressLedger,
     (
         fsl_eval::temporal::ContradictedDimension,
-        spine::ProgressValue,
-        spine::ProgressValue,
+        fsl_eval::temporal::ProgressValue,
+        fsl_eval::temporal::ProgressValue,
     ),
 >;
 
@@ -5869,11 +5869,14 @@ enum Expect {
 fn check_expect(case: &str, answer: &Answer, retained: ProgressCompleteness, expect: Expect) {
     match (expect, answer) {
         (Expect::Accepted, Ok(_)) => {}
-        (Expect::ChangedSample, Err((dimension, kept, spine::ProgressValue::Position(_)))) => {
+        (
+            Expect::ChangedSample,
+            Err((dimension, kept, fsl_eval::temporal::ProgressValue::Position(_))),
+        ) => {
             assert_eq!(*dimension, ContradictedDimension::Completeness, "{case}");
             assert_eq!(
                 *kept,
-                spine::ProgressValue::Completeness(retained),
+                fsl_eval::temporal::ProgressValue::Completeness(retained),
                 "{case}"
             );
         }
@@ -5881,12 +5884,12 @@ fn check_expect(case: &str, answer: &Answer, retained: ProgressCompleteness, exp
             assert_eq!(*dimension, ContradictedDimension::Completeness, "{case}");
             assert_eq!(
                 *kept,
-                spine::ProgressValue::Completeness(retained),
+                fsl_eval::temporal::ProgressValue::Completeness(retained),
                 "{case}"
             );
             assert_eq!(
                 *asserted,
-                spine::ProgressValue::Completeness(value),
+                fsl_eval::temporal::ProgressValue::Completeness(value),
                 "{case}"
             );
         }

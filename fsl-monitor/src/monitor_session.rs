@@ -20,7 +20,7 @@ use filament_exact::{Cancel, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::temporal::{
     ContradictedDimension, LedgerBinding, ProgressAssertion, ProgressClosure, ProgressCompleteness,
-    ProgressContradiction,
+    ProgressContradiction, ProgressValue,
 };
 use fsl_foundation::diagnostic::{Code, LimitExceeded, StageFailure};
 use fsl_foundation::node_wire::node_key_to_text;
@@ -33,9 +33,9 @@ use fsl_replay::spine::{
     incomplete_json, incomplete_of, pending_report, read_ledger, write_ledger, AdmittedPosition,
     AdmittedValue, CarriedClauseLimits, ClauseDisposition, ClauseMark, ClauseOpen, ClauseProgress,
     ClauseRefusal, ClauseRunReport, ClauseState, ClauseTraceKind, PackageAuthentication,
-    ProgressLedger, ProgressLimitReached, ProgressLowerBoundary, ProgressRefusal, ProgressValue,
-    SpineLimits, TemporalVerdict, TimestampedCover, TimestampedMissingValuation,
-    TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput,
+    ProgressLedger, ProgressLimitReached, ProgressLowerBoundary, ProgressRefusal, SpineLimits,
+    TemporalVerdict, TimestampedCover, TimestampedMissingValuation, TimestampedObservation,
+    TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput,
 };
 
 use fsl_semantics::model::intake::ModelPackageInput;
