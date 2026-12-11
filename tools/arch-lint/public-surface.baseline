@@ -11239,7 +11239,6 @@ baseline	fsl-eval	field	automaton::timed_window::Undefined::cause
 origin	fsl-eval	field	automaton::timed_window::Undefined::instance
 baseline	fsl-eval	field	automaton::timed_window::Undefined::instance
 origin	fsl-eval	field	automaton::timed_window::WindowState::tail
-baseline	fsl-eval	field	automaton::timed_window::WindowState::tail
 origin	fsl-eval	field	automaton::translate::AtomSymmetry::generators
 baseline	fsl-eval	field	automaton::translate::AtomSymmetry::generators
 origin	fsl-eval	field	execution::BackendCoverage::expression_forms
@@ -14223,7 +14222,6 @@ baseline	fsl-eval	function	temporal::observed::package::observed_valuation
 origin	fsl-eval	function	temporal::observed::package::package_observed_valuation
 baseline	fsl-eval	function	temporal::observed::package::package_observed_valuation
 origin	fsl-eval	function	temporal::observed::package::package_observed_valuation_for_use
-baseline	fsl-eval	function	temporal::observed::package::package_observed_valuation_for_use
 origin	fsl-eval	function	temporal::observed::package::read_anchor_letter
 baseline	fsl-eval	function	temporal::observed::package::read_anchor_letter
 origin	fsl-eval	function	temporal::observed::push_object
@@ -18201,7 +18199,6 @@ baseline	fsl-eval	reexport	temporal::finite_window::window_reach
 origin	fsl-eval	reexport	temporal::observed::package
 baseline	fsl-eval	reexport	temporal::observed::package
 origin	fsl-eval	reexport	temporal::package_observed_valuation_for_use
-baseline	fsl-eval	reexport	temporal::package_observed_valuation_for_use
 origin	fsl-eval	reexport	temporal::read_closed_atom
 baseline	fsl-eval	reexport	temporal::read_closed_atom
 origin	fsl-eval	reexport	temporal::unrolling
@@ -18539,7 +18536,6 @@ baseline	fsl-eval	struct	automaton::timed_window::Undefined
 origin	fsl-eval	struct	automaton::timed_window::WindowClaim
 baseline	fsl-eval	struct	automaton::timed_window::WindowClaim
 origin	fsl-eval	struct	automaton::timed_window::WindowState
-baseline	fsl-eval	struct	automaton::timed_window::WindowState
 origin	fsl-eval	struct	automaton::translate::AtomSymmetry
 baseline	fsl-eval	struct	automaton::translate::AtomSymmetry
 origin	fsl-eval	struct	automaton::translate::PropertyAutomaton
@@ -74490,4 +74486,4 @@ baseline	fsl-string-edge	variant	error::Error::RulesMalformed
 origin	fsl-string-edge	variant	error::Error::RulesRead
 baseline	fsl-string-edge	variant	error::Error::RulesRead
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x142a9c5054a22eba
+# active fingerprint: 0xd660e31ac9607b2a
