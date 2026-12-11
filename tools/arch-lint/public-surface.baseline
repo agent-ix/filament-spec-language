@@ -42931,7 +42931,6 @@ baseline	fsl-replay	method	proof_result::TerminalRecord::protocol_analysis_key
 origin	fsl-replay	method	proof_result::TerminalRecord::protocol_analysis_root
 baseline	fsl-replay	method	proof_result::TerminalRecord::protocol_analysis_root
 origin	fsl-replay	method	proof_result::TerminalRecord::proved_by_smt_proof
-baseline	fsl-replay	method	proof_result::cross_check::TerminalRecord::proved_by_smt_proof	replaces	fsl-replay	method	proof_result::TerminalRecord::proved_by_smt_proof
 origin	fsl-replay	method	proof_result::TerminalRecord::recording_acquisition_disposition
 baseline	fsl-replay	method	proof_result::TerminalRecord::recording_acquisition_disposition
 origin	fsl-replay	method	proof_result::TerminalRecord::recording_diagnostic
@@ -43010,9 +43009,7 @@ baseline	fsl-replay	method	proof_result::cross_check_vocabulary::TerminalRecord:
 origin	fsl-replay	method	proof_result::cross_check::TerminalRecord::cross_check_warning
 baseline	fsl-replay	method	proof_result::recorded_warning::TerminalRecord::cross_check_warning	replaces	fsl-replay	method	proof_result::cross_check::TerminalRecord::cross_check_warning
 origin	fsl-replay	method	proof_result::cross_check::TerminalRecord::from_smt_settlement
-baseline	fsl-replay	method	proof_result::cross_check::TerminalRecord::from_smt_settlement
 origin	fsl-replay	method	proof_result::cross_check::TerminalRecord::with_cross_check
-baseline	fsl-replay	method	proof_result::cross_check::TerminalRecord::with_cross_check
 baseline	fsl-replay	method	proof_result::cross_check_vocabulary::SmtCrossCheckTool::name	replaces	fsl-replay	method	proof_result::cross_check::SmtCrossCheckTool::name
 baseline	fsl-replay	method	proof_result::hybrid_record::ExactCheck::number	replaces	fsl-replay	method	hybrid_replay::ExactCheck::number
 baseline	fsl-replay	method	proof_result::hybrid_record::StaticCheck::number	replaces	fsl-replay	method	hybrid_replay::StaticCheck::number
@@ -73207,4 +73204,4 @@ baseline	fsl-package-base	reexport	NativeJoinLimits::budget	replaces	fsl-package
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_probabilistic_facts	replaces	fsl-eval	method	simulation::model::input::ModelCheckInput::probabilistic_facts
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0xc959c4001624bf43
+# active fingerprint: 0x6add38f3d400ba72
