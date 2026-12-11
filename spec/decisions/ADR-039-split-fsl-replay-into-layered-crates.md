@@ -346,6 +346,13 @@ and the projection replay stay above. The draft's `read_wire` and
 `recording_copy_funded` are inherent methods on a base type; they become free
 functions when the crates are extracted.
 
+**Refinement mapping data below the engines.** The values state mapping
+returns, the borrowed views of the original mapping rows and the protocol
+system's memory-model variant are base data. The mapping and lifting rules, the
+read interfaces and `AbstractProtocolSystem` stay above. `MappingTarget` borrows
+the `MappingExpression` interface and `ReplayTransitions` takes its default
+from the spine, so neither moves yet.
+
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at
 extraction (criterion 3); until then no visibility changes and no `widened`

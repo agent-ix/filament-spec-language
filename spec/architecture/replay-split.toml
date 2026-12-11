@@ -112,6 +112,10 @@ paths = [
     # The refinement rows read from an admitted package; the reader stays at
     # the certificate rank.
     "refinement::package::vocabulary",
+    # Mapping results, borrowed row views and the protocol system's variant;
+    # the mapping rules and read interfaces stay at the certificate rank.
+    "refinement::map::vocabulary", "refinement::read::vocabulary",
+    "refinement::protocol_system::vocabulary",
     # The plan data that holds no rule; the plan step and the rule interface
     # stay at the planner rank.
     "plan_certificate::types::vocabulary",
