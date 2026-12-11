@@ -591,7 +591,7 @@ fn control_operator(
 
 fn in_process_nodes(package: &CheckedPackage) -> Result<Vec<Raw>, OccurrenceRefusal> {
     let mut nodes = Vec::new();
-    for node in package.graph().semantic_graph().nodes() {
+    for node in package.checker_record().semantic_graph().nodes() {
         if node.node_tag() != NodeTag::Protocol {
             continue;
         }

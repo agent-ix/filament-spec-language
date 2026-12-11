@@ -75,8 +75,9 @@ fn convert_from_to(name: &str, source: &str) -> Expression {
 #[test]
 fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
     let package = package_with(SOURCE).expect("the compound fixture checks");
-    let graph = package.graph();
+    let graph = package.checked();
     let function = graph
+        .functions()
         .function_state(0)
         .expect("the compound producer exists");
     let NodeKind::Equality(_, _, _, right) = function.body().kind() else {
@@ -87,6 +88,7 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
         panic!("the compound node has a quantity result");
     };
     let callable = graph
+        .functions()
         .callable("form_compound")
         .expect("the producer is callable");
     let ValueType::Quantity(n_m) = &callable.parameters()[0].1 else {
@@ -157,7 +159,8 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
         ]
     };
 
-    let named_dimension_mismatch = graph
+    let named_dimension_mismatch = package
+        .checker_record()
         .check_clause_expression(
             vec![("n".to_owned(), ValueType::Quantity(n_m.clone()))],
             &convert_from_to("J", "n"),
@@ -193,7 +196,8 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
         &Rational::from_integer(1_i64.into())
     );
 
-    let first_conversion = graph
+    let first_conversion = package
+        .checker_record()
         .check_quantity_conversion(
             callable.parameters().to_vec(),
             &Expression::name("n".to_owned()),
@@ -253,7 +257,8 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
     };
     assert_eq!(charge_points(&first_meter), expected_charges);
 
-    let second_conversion = graph
+    let second_conversion = package
+        .checker_record()
         .check_clause_expression(
             vec![("q".to_owned(), ValueType::Quantity(compound_unit.clone()))],
             &convert_to("J"),
@@ -278,7 +283,8 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
     let Outcome::Completed(Value::Quantity(joule)) = second_result else {
         panic!("the second conversion returns J: {second_result:?}");
     };
-    let ValueType::Quantity(joule_unit) = second_conversion.term().body().root().value_type() else {
+    let ValueType::Quantity(joule_unit) = second_conversion.term().body().root().value_type()
+    else {
         panic!("the checked second conversion targets a quantity");
     };
     assert_eq!(joule.unit(), joule_unit);
@@ -289,7 +295,8 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
         crate::support::ids::node_key([0xAB]),
         Integer::one(),
     )]);
-    let unknown = graph
+    let unknown = package
+        .checker_record()
         .check_quantity_conversion(
             callable.parameters().to_vec(),
             &Expression::name("n".to_owned()),
@@ -301,7 +308,8 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
         .expect_err("an unretained compound target refuses during checking");
     assert!(matches!(unknown.cause.as_ref(), CheckCause::IllTyped(_)));
 
-    let mismatch = graph
+    let mismatch = package
+        .checker_record()
         .check_quantity_conversion(
             callable.parameters().to_vec(),
             &Expression::name("n".to_owned()),

@@ -269,7 +269,7 @@ impl<'a> ModelCheckRequest<'a> {
         subject
             .simulation
             .source_package()?
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| node.clause() == clause)
@@ -342,7 +342,7 @@ fn unavailable_protocol_step_read(
             // refused declarations `protocols()` leaves out.
             let selected_protocol = input
                 .source_package()?
-                .graph()
+                .checker_record()
                 .protocol_order()
                 .iter()
                 .position(|name| name == protocol)?;

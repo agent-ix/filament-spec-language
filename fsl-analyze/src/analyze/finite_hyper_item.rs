@@ -90,15 +90,15 @@ pub(super) fn item<'a>(
                     "finite trace population header is invalid".to_owned(),
                 );
             }
-            let expression = package.graph().finite_hyper_expression(form.clause.name());
+            let expression = package.checker_record().finite_hyper_expression(form.clause.name());
             let Some(expression) = expression else {
                 return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
                     "runtime_invariant",
                     "established-invariant-broken",
                 )));
             };
-            let types = package.graph().scope().types();
-            let enums = package.graph().scope().enums();
+            let types = package.checked().scope().types();
+            let enums = package.checked().scope().enums();
             let supplied_run = match filament_semantic_value::supplied_stop::SuppliedRun::new(
                 filament_semantic_value::supplied_stop::SuppliedLimits::default(),
                 filament_exact::Cancel::new(),
@@ -555,7 +555,7 @@ fn record_type_name(
     key: &filament_exact::NodeKey,
 ) -> String {
     package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .node(key.clone())
         .and_then(|node| node.declaration())

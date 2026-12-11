@@ -246,7 +246,7 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
 /// The reference literals whose subject binding affects this hyper clause.
 #[implements("FR-1000-AC-11")]
 pub(super) fn reference_literals(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &filament_checked::CheckedGraph,
     clause: &CheckedHyperClause,
 ) -> BTreeSet<ReferenceLiteralKey> {
     let mut literals = BTreeSet::new();

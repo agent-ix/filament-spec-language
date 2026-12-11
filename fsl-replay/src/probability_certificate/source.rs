@@ -366,7 +366,7 @@ fn check_recompiled(
     // A held certificate and its request may agree on a model that does not
     // own the claim: the recompiled package decides the owner.
     if let (Some(_), Some(model)) = (&held, request.item.model()) {
-        let graph = checked.package().graph();
+        let graph = checked.package().checker_record();
         if graph.owning_model(request.item.node()) != Some(model.as_str()) {
             return Err(ProbabilityDocumentError::IdentityMismatch.into());
         }
@@ -384,14 +384,9 @@ fn check_recompiled(
         )?;
     }
     let certificate = resolved.as_deref().unwrap_or(request.certificate);
-    let claims = checked.package().graph().probabilistic_model().claims();
-    super::bind_claim(
-        claims,
-        checked.package().graph().probabilistic_facts().claims(),
-        &claimed(request.item, held.is_some()),
-        cancel,
-    )
-    .map_err(ProbabilityDocumentError::from)?;
+    let claims = checked.package().checked().probabilistic_model().claims();
+    super::bind_claim(claims, &claimed(request.item, held.is_some()), cancel)
+        .map_err(ProbabilityDocumentError::from)?;
     let snapshots = request.provision.snapshots();
     let subject = ProbabilityCheckSubject::from_checked(
         checked.package(),

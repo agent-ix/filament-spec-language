@@ -27,13 +27,15 @@ pub(super) fn atom_name(
         return Err(fault("named-atom-is-a-holds-or-aggregate-node"));
     }
     let span = package
-        .graph()
+        .checker_record()
         .temporal_clause_facts_of(node)
         .and_then(|facts| facts.formula_span(atom))
         .ok_or_else(|| fault("source-atom-has-its-original-formula-span"))?;
-    let graph = package.graph();
+    let graph = package.checker_record();
     let declaration = graph
-        .occurrence(node.identity().clone(), node.claim())
+        .checked()
+        .occurrences()
+        .resolve(&node.identity().clone(), node.claim())
         .and_then(|location| graph.region(location))
         .ok_or_else(|| fault("clause-declaration-has-a-region"))?;
     let region = SourceRegion::new(

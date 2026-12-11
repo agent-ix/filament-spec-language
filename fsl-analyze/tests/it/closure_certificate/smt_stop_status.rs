@@ -36,7 +36,7 @@ fn settle_under_statuses(
             &format!("always[0,3] holds(c.value <= {limit})"),
         )],
     );
-    let clause_node = &package.graph().temporal_clauses()[0];
+    let clause_node = &package.checked().temporal_clauses()[0];
     let claim = OccurrenceKey::new(clause_node.identity().clone(), clause_node.claim().clone());
     let clause = clause_node.clause();
     let letters = crate::counter::Letters {
@@ -124,7 +124,7 @@ fn settle_under_statuses(
         selections: &[],
         package: &package,
         binding: binding.clone(),
-        provision: SourceProvision::single(package.graph().source(), source.as_bytes()),
+        provision: SourceProvision::single(package.checker_record().source(), source.as_bytes()),
         items: vec![ResolvedItem::Claim(Box::new(ResolvedClaim {
             item: item.clone(),
             claim_name: "Bounded".to_owned(),

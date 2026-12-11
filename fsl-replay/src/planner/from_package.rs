@@ -23,7 +23,12 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::{Code, Span};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedComposition, CheckedImplementationGuarantee, ClauseConstraint, ClauseRef, ComponentGuaranteeKey, CompositionRule, CompositionSlot, CompositionSlotKey, Correspondence as SemCorrespondence, ExtentClass as SemExtent, GuaranteeSlot, ItemPlacement, SlotBacking as SemBacking, SlotKey as SemSlotKey, SlotRole as SemRole, Supplies};
+use fsl_semantics::check::{
+    CheckedComposition, CheckedImplementationGuarantee, ClauseConstraint, ClauseRef,
+    ComponentGuaranteeKey, CompositionRule, CompositionSlot, CompositionSlotKey,
+    Correspondence as SemCorrespondence, ExtentClass as SemExtent, GuaranteeSlot, ItemPlacement,
+    SlotBacking as SemBacking, SlotKey as SemSlotKey, SlotRole as SemRole, Supplies,
+};
 use ix_trace_rs::implements;
 
 use super::declaration::{
@@ -90,7 +95,7 @@ pub fn subject_text(identity: &str) -> Result<String, KeyWireError> {
 impl PlannerDeclaration {
     /// The planner declaration of the implementation guarantee or the
     /// `assume-guarantee` composition at `node` in `package`. The package
-    /// identity text is the checked package's own (`CheckedGraph::package_name`),
+    /// identity text is the checked package's own (`SourceCheckedGraph::package_name`),
     /// never a caller's string.
     ///
     /// # Errors
@@ -101,8 +106,8 @@ impl PlannerDeclaration {
         package: &CheckedPackage,
         node: &NodeKey,
     ) -> Result<Self, DeclarationRefusal> {
-        let graph = package.graph();
-        let identity = graph.package_name();
+        let graph = package.checker_record();
+        let identity = graph.checked().package_name();
         let regions = Regions {
             source: graph.source(),
         };
@@ -148,7 +153,7 @@ pub fn composition_premises(
     package: &CheckedPackage,
     node: &NodeKey,
 ) -> Result<Vec<CompositionPremise>, DeclarationRefusal> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let composition = graph
         .compositions()
         .iter()
@@ -748,7 +753,7 @@ mod tests {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
         let composition = fixture
             .source
-            .graph()
+            .checker_record()
             .compositions()
             .iter()
             .find(|composition| composition.name() == "Sys")

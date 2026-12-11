@@ -16,7 +16,7 @@
 //! invariant's does.
 
 use crate::check::Edge;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -29,10 +29,10 @@ use ix_trace_rs::string_edge;
 use super::node_key::{BindingValue, BodyTerm, LeafTerm, LiteralValue, MemberTerm, NodeTag};
 use super::refusal::{CheckCause, SemanticCheckRefusal};
 use super::state_clause::{ClauseDeclarations, ClauseView};
-use filament_checked::model::population::PopulationDomain;
-use super::SourceCheckedGraph;
 use super::SemanticNode;
+use super::SourceCheckedGraph;
 use crate::family::CheckContext;
+use filament_checked::model::population::PopulationDomain;
 use filament_checked::model::terminal::{CheckedTerminal, TerminalDeclaration};
 
 /// One `terminal` declaration the assembler resolved (FR-124 "Inputs"): its
@@ -250,125 +250,7 @@ impl TerminalNode {
     }
 }
 
-/// FR-411 "Deadlock-freedom verdict join": each declared terminal's node key, by
-/// its model's selection identity and ordinal; a model with no declaration has none.
-///
-/// The node key carries the declaration's mode, model and predicate and not
-/// its written name, so two packages that differ only in a model's
-/// declaration have different keys here although the deadlock-freedom item's
-/// obligation identity is the same (ADR-013 O-09). FSL settlement compares
-/// the keys the request was written under with those a run, a certificate
-/// check or a replay read.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct TerminalKeys(BTreeMap<(String, usize), NodeKey>);
-
-/// A declaration's key in a [`TerminalKeys`]: the model's selection identity
-/// and the declaration's ordinal among that identity's declarations in
-/// terminal node key order (FR-124-AC-11). A package holds one declaration
-/// per identity today, at ordinal 0.
-fn terminal_name((identity, ordinal): &(String, usize)) -> String {
-    if *ordinal == 0 {
-        identity.clone()
-    } else {
-        format!("{identity}#{ordinal}")
-    }
-}
-
-impl TerminalKeys {
-    /// The keys of `declarations`, each a model selection identity with its
-    /// terminal node key: how the package route, which records no alias,
-    /// names the declarations a run reads (FR-411, FR-940).
-    pub fn of(declarations: impl IntoIterator<Item = ((String, usize), NodeKey)>) -> Self {
-        Self(declarations.into_iter().collect())
-    }
-
-    /// The first model selection identity, in ascending order, whose declaration differs
-    /// between `self`, the declarations a request was written under, and
-    /// `read`, the declarations a run, check or replay read. An identity one
-    /// side does not list has no declaration there.
-    pub fn mismatch(&self, read: &Self) -> Option<TerminalMismatch> {
-        let key = |keys: &Self, model: &(String, usize)| keys.0.get(model).cloned();
-        self.0
-            .keys()
-            .chain(read.0.keys())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .find_map(|model| {
-                let requested = key(self, model);
-                let recompiled = key(read, model);
-                (requested != recompiled).then(|| TerminalMismatch {
-                    model: terminal_name(model),
-                    requested,
-                    recompiled,
-                })
-            })
-    }
-}
-
-/// A model, by selection identity, whose terminal declaration differs between a
-/// request and what a run, check or replay read (FR-411 "Deadlock-freedom verdict
-/// join"): `stale_dependency`/`content-mismatch`.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TerminalMismatch {
-    /// The model's selection identity, with `#` and the declaration's ordinal
-    /// when it is not the identity's first.
-    pub model: String,
-    /// The terminal node key the request was written under; `None` for no
-    /// declaration.
-    pub requested: Option<NodeKey>,
-    /// The terminal node key that was read; `None` for no declaration.
-    pub recompiled: Option<NodeKey>,
-}
-
-impl std::fmt::Display for TerminalMismatch {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let key = |key: &Option<NodeKey>| {
-            key.as_ref()
-                .map_or_else(|| "none".to_owned(), ToString::to_string)
-        };
-        write!(
-            f,
-            "model {}: requested terminal {}, read terminal {}",
-            self.model,
-            key(&self.requested),
-            key(&self.recompiled)
-        )
-    }
-}
-
 impl SourceCheckedGraph {
-    /// FR-411 "Deadlock-freedom verdict join": each selected model's
-    /// terminal node key, the node its declaration's `claim` occurrence
-    /// names. Its ordinal is within the model identity's declarations sorted
-    /// by terminal node key, independent of alias or source order. A model
-    /// with no declaration is left out of the map; an absent key reads as no
-    /// declaration.
-    pub fn terminal_keys(&self) -> TerminalKeys {
-        let mut nodes = self
-            .terminals()
-            .iter()
-            .filter_map(|terminal| {
-                Some((
-                    terminal.package().to_owned(),
-                    terminal.occurrence()?.node().clone(),
-                ))
-            })
-            .collect::<Vec<_>>();
-        nodes.sort();
-        let mut ordinals = BTreeMap::<String, usize>::new();
-        TerminalKeys(
-            nodes
-                .into_iter()
-                .map(|(identity, node)| {
-                    let ordinal = ordinals.entry(identity.clone()).or_default();
-                    let key = (identity, *ordinal);
-                    *ordinal += 1;
-                    (key, node)
-                })
-                .collect(),
-        )
-    }
-
     /// FR-411: every `temporal`/`terminal` node of this graph, ascending by
     /// key. The node, not the S3 value, says whether a model declares a
     /// terminal and in which mode.

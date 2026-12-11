@@ -64,7 +64,7 @@ fn contains(bytes: &[u8], needle: &str) -> bool {
 fn an_operation_through_a_shared_alias_is_its_own_units_packages_operation() {
     for packages in ASSIGNMENTS {
         let graph = checked(packages, &probabilistic("a"), &probabilistic("b"));
-        let model = graph.probabilistic_model();
+        let model = graph.checked().probabilistic_model();
         for (unit, package) in ["a", "b"].into_iter().zip(packages) {
             let workload = model.workload(&format!("W{unit}")).expect("the workload");
             let weighted: Vec<&str> = workload
@@ -96,12 +96,13 @@ fn a_claims_normal_form_names_its_own_packages_operations_only() {
             .zip([packages, [packages[1], packages[0]]])
         {
             let position = graph
+                .checked()
                 .probabilistic_model()
                 .claims()
                 .iter()
                 .position(|claim| claim.name() == format!("C{unit}"))
                 .expect("the claim");
-            let claim = &graph.probabilistic_model().claims()[position];
+            let claim = &graph.checked().probabilistic_model().claims()[position];
             let facts = &graph.probabilistic_facts().claims()[position];
             assert_eq!(claim.subject().package.identity, own);
             let bytes = facts.normal_form().expect("a source claim").as_bytes();
@@ -177,6 +178,7 @@ fn each_package_under_a_shared_alias_has_its_own_terminal_record() {
     };
     let records = |graph: &SourceCheckedGraph| {
         let mut records: Vec<(String, bool)> = graph
+            .checked()
             .terminals()
             .iter()
             .map(|terminal| {
@@ -238,10 +240,11 @@ fn each_units_timed_model_through_a_shared_alias_is_its_own_package() {
     let b = "time N dense unit ms;\n";
     for packages in ASSIGNMENTS {
         let graph = checked(packages, a, b);
-        assert_eq!(graph.timed_models().len(), 2, "{packages:?}");
+        assert_eq!(graph.checked().timed_models().len(), 2, "{packages:?}");
         for package in packages {
             assert!(
                 graph
+                    .checked()
                     .timed_models()
                     .iter()
                     .any(|timed| timed.model_node().package() == package),
@@ -268,7 +271,7 @@ fn two_units_binding_one_package_still_share_one_model() {
     let second = probabilistic("b").replace("cost", "costb");
     for package in [ORIGINAL, ALTERNATE] {
         let graph = checked([package, package], &probabilistic("a"), &second);
-        let model = graph.probabilistic_model();
+        let model = graph.checked().probabilistic_model();
         let rewarded: Vec<&str> = model
             .rewards()
             .iter()
@@ -394,11 +397,12 @@ fn refinement_rows_keep_the_declaring_units_model_package_identities() {
 
     for (name, package) in [("RefA", ORIGINAL), ("RefB", ALTERNATE)] {
         let position = graph
+            .checked()
             .refinements()
             .iter()
             .position(|refinement| refinement.name() == name)
             .expect("the unit's checked refinement");
-        let refinement = &graph.refinements()[position];
+        let refinement = &graph.checked().refinements()[position];
         let facts = &graph.refinement_facts()[position];
         assert_eq!(
             facts.abstract_model_selection().identity,

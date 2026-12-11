@@ -345,8 +345,8 @@ fn a_resolving_protocol_with_unchecked_content_still_refuses() {
 #[test]
 fn a_fully_covered_attempt_protocol_checks() {
     let graph = checks(&attempt_flow("Flow", ""));
-    let [protocol] = graph.protocols() else {
-        panic!("one protocol: {:?}", graph.protocols());
+    let [protocol] = graph.checked().protocols() else {
+        panic!("one protocol: {:?}", graph.checked().protocols());
     };
     assert_eq!(protocol.name(), "Flow");
     let [attempt] = protocol.attempts() else {

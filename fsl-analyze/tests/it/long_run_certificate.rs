@@ -265,7 +265,7 @@ fn check(
     let subject = world.checker();
     let item = claim_identity(world.claim(name)).unwrap();
     subject.check_document(
-        world.package.graph().probabilistic_model().claims(),
+        world.package.checked().probabilistic_model().claims(),
         &item,
         bytes,
         limits,
@@ -433,7 +433,7 @@ fn long_run_zero_weight_component() {
     let item = claim_identity(world.claim("Zero")).unwrap();
     assert!(matches!(
         subject.check_document(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &item,
             bytes,
             limits(),
@@ -555,7 +555,7 @@ fn phase_observed_cancellation_uses_the_actual_checker_control() {
     let bytes = produce(&world, "Lower");
     let subject = world.checker();
     let item = claim_identity(world.claim("Lower")).unwrap();
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     for phase in [
         Phase::Admission,
         Phase::Key,
@@ -836,7 +836,7 @@ fn conflicting_long_run_identity_refuses_before_key_enumeration() {
     let mut probe = PhaseProbe::watching();
     assert!(matches!(
         subject.check_long_run_observing(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &item,
             &foreign,
             limits(),
@@ -852,7 +852,7 @@ fn conflicting_long_run_identity_refuses_before_key_enumeration() {
     let mut probe = PhaseProbe::watching();
     let control = subject
         .check_long_run_observing(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &item,
             &bytes,
             limits(),

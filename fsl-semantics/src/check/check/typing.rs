@@ -2045,7 +2045,7 @@ impl<'a> Typer<'a> {
             )?,
             ExprNode::Stutter if self.hyper.is_some() => node(
                 NodeKind::Literal(CheckedLiteral(Value::String(
-                    crate::check::hyper_clause::lowering::STUTTER_TEXT.to_owned(),
+                    filament_checked::model::hyper::STUTTER_TEXT.to_owned(),
                 ))),
                 ValueType::String,
                 &location,

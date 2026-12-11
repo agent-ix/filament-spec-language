@@ -244,7 +244,11 @@ pub(super) fn run(
         ..SubjectSelection::default()
     };
     let binding = subject
-        .binding_with_source_packages(packages, &documents, package.graph().source_packages())
+        .binding_with_source_packages(
+            packages,
+            &documents,
+            package.checker_record().source_packages(),
+        )
         .map_err(|ambiguity| RunCause::SynthesisSnapshot {
             file: initial.to_owned(),
             record: Box::new(ambiguity.admission_record()),
@@ -594,7 +598,7 @@ fn source_failure(
         cause: "evaluation-fault",
         reason: "the checked objective has no admitted source locus".to_owned(),
     };
-    let Some(region) = package.graph().region(location) else {
+    let Some(region) = package.checker_record().region(location) else {
         return broken();
     };
     let Some(source) = intake
@@ -709,7 +713,7 @@ fn render(
     let Some(reported) = reported_plan else {
         return Ok(None);
     };
-    let scope = package.graph().scope();
+    let scope = package.checked().scope();
     let steps = reported
         .steps
         .iter()
@@ -788,7 +792,7 @@ fn method_failure(reason: &str) -> RunCause {
 #[implements("FR-1012-AC-2")]
 fn state_document(
     system: &ModelSystem<'_>,
-    scope: &fsl_semantics::check::Scope,
+    scope: &filament_checked::model::scope::CheckedScopeView,
     state: &ModelSimState,
 ) -> Option<Json> {
     let mut populations = Vec::new();

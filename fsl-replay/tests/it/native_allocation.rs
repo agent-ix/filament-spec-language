@@ -42,8 +42,10 @@ fn original_native_allocation_request_survives_the_outcome_writer() {
     });
     let graph = &checked.graph;
     let function = graph
+        .checked()
+        .functions()
         .function_by_identity(
-            graph
+            &graph
                 .function_identity("huge")
                 .expect("the actual source function identity"),
         )

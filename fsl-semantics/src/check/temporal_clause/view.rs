@@ -300,24 +300,3 @@ pub fn reads_at_activation(clause: &CheckedTemporalClause) -> bool {
     matches!(clause.activation(), Activation::Each { guarded: true })
         || !clause.captures().is_empty()
 }
-
-/// The protocol step identities the clause reads, by protocol control
-/// node and identity field (FSpec FR-828). A step read is legal only in a
-/// temporal clause's own expressions, so the clause's conditions,
-/// aggregate expressions, guard and capture initializers hold every one.
-#[implements("FR-205-AC-17", "FSpec-FR-828-AC-6")]
-pub fn clause_step_reads(node: &CheckedTemporalClauseNode) -> crate::check::ClauseStepReads {
-    let mut reads = crate::check::ClauseStepReads::default();
-    for read in node.step_reads() {
-        reads.protocols.insert(read.protocol);
-        let set = match read.field {
-            filament_checked::node::StepIdentityField::Message => &mut reads.message,
-            filament_checked::node::StepIdentityField::Delivery => &mut reads.delivery,
-            filament_checked::node::StepIdentityField::Effect => &mut reads.effect,
-        };
-        set.insert(filament_checked::model::protocol::ProtocolNodeId::new(
-            read.node.index(),
-        ));
-    }
-    reads
-}

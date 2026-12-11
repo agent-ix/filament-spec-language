@@ -532,7 +532,7 @@ fn an_unavailable_effect_omits_the_whole_member() {
     };
     let emission = emit_package_decoding(
         &checked,
-        |location| checked.graph().region(location),
+        |location| checked.checker_record().region(location),
         &cannot_decode_relationship,
         crate::EmitLimits::fixture(),
     )
@@ -603,7 +603,7 @@ fn each_node_an_effect_names_omits_the_whole_member_when_the_package_lacks_it() 
 
         let emission = emit_package_decoding(
             &checked,
-            |location| checked.graph().region(location),
+            |location| checked.checker_record().region(location),
             &cannot_decode_process,
             crate::EmitLimits::fixture(),
         )
@@ -783,7 +783,7 @@ fn omitted_root_metadata_uses_one_exact_original_allowance_and_cancellation() {
         let (package, _) = compile(&document, &clauses);
         emit_package_nodes(
             &package,
-            |location| package.graph().region(location),
+            |location| package.checker_record().region(location),
             |_| None,
             cancel,
             &decodes,

@@ -37,13 +37,14 @@ pub fn write_verification_plan(plan: &VerificationPlan) -> Result<Vec<u8>, serde
 pub fn emit_verification_plans(
     package: &CheckedPackage,
 ) -> Result<Vec<VerificationPlan>, EmitRefusal> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     if graph
         .verification_plans()
         .iter()
         .flat_map(|plan| &plan.steps)
         .any(|step| {
             graph
+                .checked()
                 .probabilistic_model()
                 .claims()
                 .iter()
@@ -54,18 +55,18 @@ pub fn emit_verification_plans(
         return Err(clock_claim_unnamed());
     }
     Ok(package
-        .graph()
+        .checker_record()
         .verification_plans()
         .iter()
         .enumerate()
         .map(|(plan_index, plan)| {
             let source = package
-                .graph()
+                .checker_record()
                 .verification_plan_source(&plan.name.name)
-                .unwrap_or_else(|| package.graph().source());
+                .unwrap_or_else(|| package.checker_record().source());
             VerificationPlan {
                 format: VERIFICATION_PLAN_FORMAT.into(),
-                package: package.graph().package_name().into(),
+                package: package.checked().package_name().into(),
                 plan: VerificationPlanIdentity {
                     name: plan.name.name.clone(),
                     qualified_name: vec![plan.name.name.clone()],
@@ -93,7 +94,7 @@ pub fn emit_verification_plans(
                         )
                         .expect("S3 accepted this plan claim");
                         let key = package
-                            .graph()
+                            .checker_record()
                             .verification_plan_domain_key(plan_index, step_index)
                             .expect("S3 accepted and resolved this model domain");
                         VerificationPlanNode {
@@ -158,7 +159,7 @@ fn claim_site(
     method: &str,
     source: &fsl_foundation::source::provenance::RawSourceRef,
 ) -> Option<(filament_exact::NodeKey, filament_exact::Origin)> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     if let [qualifier, imported_name] = claim_segments {
         let imported = graph.imported_graph_for_source(source, qualifier)?;
         return claim_site_in_graph(imported, imported_name);
@@ -177,20 +178,21 @@ fn claim_site(
 }
 
 fn claim_site_in_graph(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     name: &str,
 ) -> Option<(filament_exact::NodeKey, filament_exact::Origin)> {
     let split = |key: &filament_semantic_value::provenance::OccurrenceKey| {
         (key.node().clone(), key.origin().clone())
     };
     if let Some(clause) = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|clause| clause.clause().name() == name)
     {
         return Some((clause.identity().clone(), clause.claim().clone()));
     }
-    if let Some(clause) = graph.state_clause(name) {
+    if let Some(clause) = graph.checked().state_clause(name) {
         return Some((clause.identity().clone(), clause.claim().clone()));
     }
     if let Some(site) = graph
@@ -200,19 +202,21 @@ fn claim_site_in_graph(
     {
         return Some((site.identity.clone(), site.claim.clone()));
     }
-    if let Some(callable) = graph.callable(name) {
+    if let Some(callable) = graph.checked().functions().callable(name) {
         return graph
             .occurrences()
             .find(|(node, _, _)| node == callable.identity())
             .map(|(node, origin, _)| (node, origin));
     }
     graph
+        .checked()
         .state_graph_claims()
         .iter()
         .find(|claim| claim.name() == name)
         .and_then(|claim| claim.occurrence())
         .or_else(|| {
             graph
+                .checked()
                 .hyper_clauses()
                 .iter()
                 .find(|clause| clause.name() == name)
@@ -220,6 +224,7 @@ fn claim_site_in_graph(
         })
         .or_else(|| {
             graph
+                .checked()
                 .refinements()
                 .iter()
                 .zip(graph.refinement_facts())
@@ -228,12 +233,12 @@ fn claim_site_in_graph(
         })
         .or_else(|| {
             graph
+                .checked()
                 .probabilistic_model()
                 .claims()
                 .iter()
-                .zip(graph.probabilistic_facts().claims())
-                .find(|(claim, _)| claim.name() == name)
-                .and_then(|(_, facts)| facts.occurrence())
+                .find(|claim| claim.name() == name)
+                .and_then(|claim| claim.occurrence())
         })
         .map(split)
 }

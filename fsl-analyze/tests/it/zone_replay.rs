@@ -226,7 +226,7 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
         post_state: counterexample.prefix[0].post_state.clone(),
         delay: None,
     }];
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let request = world.request();
     for selected in [false, true] {
         let refused = crate::model_intake_support::replay_model_trace(
@@ -936,8 +936,9 @@ fn vacuity_punctuality_and_budgets_settle_as_stated() {
              {{ always (holds(c.late) implies eventually[2 ms, 2 ms] holds(c.retried)) }}\n"
         ),
     );
-    let span = punctual.package.graph().temporal_clause_facts()[0]
-        .unsupported_punctual().expect("a punctual interval");
+    let span = punctual.package.checker_record().temporal_clause_facts()[0]
+        .unsupported_punctual()
+        .expect("a punctual interval");
     let disposed = UnsupportedItem::PunctualInterval { span };
     let record = settle_zone_check::<&'static str>(
         ZoneItem::Unsupported(&disposed),
@@ -1732,7 +1733,7 @@ fn live_clocks_beyond_max_clocks_settle_limit_reached() {
             std::num::NonZeroU64::new(max_clocks).expect("positive"),
         )
         .expect("a timed subject");
-        let node = &world.package.graph().temporal_clauses()[0];
+        let node = &world.package.checked().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("letters");
         fsl_analyze::zone_check::check_timed_model(
             fsl_analyze::zone_check::ZoneCheckRequest {

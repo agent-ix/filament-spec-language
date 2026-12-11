@@ -234,9 +234,11 @@ impl TraceSite for ClauseSite<'_> {
     }
 
     fn locus(&self) -> Option<SourceRegion> {
-        let graph = self.package.graph();
+        let graph = self.package.checker_record();
         graph
-            .occurrence(self.node.identity().clone(), self.node.claim())
+            .checked()
+            .occurrences()
+            .resolve(&self.node.identity().clone(), self.node.claim())
             .and_then(|location| graph.region(location))
     }
 }

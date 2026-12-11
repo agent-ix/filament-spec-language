@@ -42,74 +42,18 @@ const fn allow(item: &'static str, owner: &'static str, sites: usize) -> Allowan
 /// The checker items shipped `fsl-eval` reaches today, by the ticket that
 /// removes each: QSL-4446 moves the data to `filament-checked`, and QSL-4417
 /// gives the package-admission functions their own module.
-const ALLOWED: [Allowance; 44] = [
-    allow("check::SourceCheckedGraph", "QSL-4446", 22),
-    allow("check::ExpressionRecord", "QSL-4446", 5),
-    allow("check::ClauseStepReads", "QSL-4446", 1),
-    allow("check::abstraction::AbstractionKey", "QSL-4446", 3),
-    allow("check::check::EnumBinding", "QSL-4446", 2),
-    allow("check::check::Scope", "QSL-4446", 2),
-    allow("check::evaluator::STUTTER_TEXT", "QSL-4446", 1),
-    allow("check::evaluator::access_ordering", "QSL-4446", 5),
-    allow("check::evaluator::channel_capacity", "QSL-4446", 2),
-    allow("check::evaluator::channel_delivery", "QSL-4446", 1),
-    allow("check::evaluator::channel_overflow", "QSL-4446", 1),
-    allow("check::evaluator::decodable_argument", "QSL-4446", 1),
-    allow(
-        "check::evaluator::fairness_preserving_copy_group",
-        "QSL-4446",
-        2,
-    ),
-    allow(
-        "check::hyper_clause::lowering::operation_text",
-        "QSL-4446",
-        1,
-    ),
-    allow("check::node_key::ApplicationTerm", "QSL-4446", 2),
-    allow("check::node_key::BodyTerm", "QSL-4446", 3),
-    allow("check::node_key::Operator", "QSL-4446", 6),
-    allow(
-        "check::operation_clause::operation_clause_member",
-        "QSL-4446",
-        2,
-    ),
-    allow("check::refusal::PredicateRole", "QSL-4446", 21),
-    allow("check::refusal::TimeUnitCause", "QSL-4446", 3),
-    allow(
-        "check::reward_evaluator::RewardEvaluationFailure",
-        "QSL-4446",
-        3,
-    ),
-    allow("check::reward_evaluator::RewardEvaluator", "QSL-4446", 1),
+const ALLOWED: [Allowance; 16] = [
+    allow("check::abstraction::AbstractionKey", "QSL-4446", 2),
     allow(
         "check::source_facts::hyper::HyperClauseFacts",
         "QSL-4446",
         1,
     ),
-    allow("check::source_facts::hyper::RelationFacts", "QSL-4446", 1),
     allow(
         "check::source_facts::probabilistic::ProbabilisticModelFacts",
         "QSL-4446",
         3,
     ),
-    allow(
-        "check::source_facts::refinement::RefinementFacts",
-        "QSL-4446",
-        1,
-    ),
-    allow("check::state_graph_claim::node_predicates", "QSL-4446", 3),
-    allow(
-        "check::temporal_clause::timed::ModelTimeSource",
-        "QSL-4446",
-        2,
-    ),
-    allow(
-        "check::temporal_clause::view::clause_step_reads",
-        "QSL-4446",
-        1,
-    ),
-    allow("check::terminal::TerminalKeys", "QSL-4446", 2),
-    allow("check::timed_model::timed_by", "QSL-4446", 1),
     allow("check::assemble::refusal::AssemblyRefusal", "QSL-4417", 1),
     allow("check::hyper_clause::package_hyper_clause", "QSL-4417", 2),
     allow(

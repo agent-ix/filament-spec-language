@@ -43,6 +43,7 @@ use filament_contract_model::{
 use crate::wire_id::{StructuralIds, StructuralKeys};
 use filament_checked::model::probabilistic::{CheckedProbabilisticModel, Event, ProbForm};
 use filament_checked::model::refinement::CheckedRefinement;
+use filament_checked::model::semantic_graph::Operator;
 use filament_checked::model::task::{
     Arrival, CheckedScheduleClaim, CheckedTaskSet, CheckedTaskSets, ScheduleClaim,
     SchedulingPolicy, Wcet,
@@ -56,19 +57,19 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 use fsl_foundation::Code;
 use fsl_semantics::check::quantity_spelling;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     AbstractionNodeRefusal, AbstractionNodes, Binding, BindingValue, BodyTerm, DeclaringForm,
     FrameDeletesScoped, FrameModifies, FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole,
-    LeafTerm, LiteralValue, MeasureEntry, MemberTerm, NodeRef, NodeTag, OperationLaw, Operator,
-    Owner, SemanticNode, SuppliesEntry, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
+    LeafTerm, LiteralValue, MeasureEntry, MemberTerm, NodeRef, NodeTag, OperationLaw, Owner,
+    SemanticNode, SuppliesEntry, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
 };
-use fsl_semantics::source::{ClaimFacts, RefinementFacts};
+use fsl_semantics::source::RefinementFacts;
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::value::{
     native_diagnostics_catalog, DefinitionReference, DefinitionRole, HeaderLayer, Member,
     ModelRole, NodeOwner, TemporalRole,
 };
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::string_edge;
 
 pub(crate) use super::TemporalClockSelection;
@@ -106,7 +107,7 @@ impl CheckedPackage {
     #[cfg(feature = "std")]
     #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
     pub fn link_prepared(
-        graph: CheckedGraph,
+        graph: SourceCheckedGraph,
         mut owner: crate::UseEmissionBudget,
     ) -> Result<Self, EmitRefusal> {
         if !owner.prepared_for(&graph) {
@@ -175,7 +176,7 @@ impl CheckedPackage {
     #[cfg(feature = "std")]
     #[implements("FR-640-AC-17")]
     pub fn link_with(
-        graph: CheckedGraph,
+        graph: SourceCheckedGraph,
         imports: Vec<Import>,
         emit: EmitLimits,
     ) -> Result<Self, LinkRefusal> {
@@ -224,6 +225,7 @@ impl CheckedPackage {
             dependencies.insert(import.identity, import.package);
         }
         Ok(Self {
+            selected_rows: graph.selected_rows_handoff(),
             graph: Arc::new(graph),
             source_use_owner: None,
             dependencies,
@@ -241,7 +243,7 @@ impl CheckedPackage {
     #[cfg(feature = "std")]
     #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
     pub fn link_with_prepared(
-        graph: CheckedGraph,
+        graph: SourceCheckedGraph,
         imports: Vec<Import>,
         emit: EmitLimits,
         mut owner: crate::UseEmissionBudget,
@@ -585,7 +587,7 @@ impl OutputMeter {
 /// byte ceiling is charged while the canonical artifact is written, so the
 /// encoder itself has no source offset to report; the package's first
 /// occurrence is the closest available source locus.
-fn locate_output_limit(refusal: EmitRefusal, graph: &CheckedGraph) -> EmitRefusal {
+fn locate_output_limit(refusal: EmitRefusal, graph: &SourceCheckedGraph) -> EmitRefusal {
     let fsl_package_base::EmitRefusal::OutputLimit(limit) = refusal else {
         return refusal;
     };
@@ -914,7 +916,7 @@ enum RecordedLocation<'g> {
 /// One checked node, read for the wire.
 struct Candidate<'g> {
     node: &'g SemanticNode,
-    source_graph: Option<&'g CheckedGraph>,
+    source_graph: Option<&'g SourceCheckedGraph>,
     key: NodeKey,
     id: CheckedNodeId,
     tag: CheckedNodeTag,
@@ -1134,7 +1136,9 @@ impl<'g> Candidate<'g> {
         let mode = match self.source_graph {
             Some(graph) => index
                 .and_then(|index| graph.function_check_mode(index))
-                .or_else(|| reward_function_check_mode(graph.probabilistic_model(), &self.key)),
+                .or_else(|| {
+                    reward_function_check_mode(graph.checked().probabilistic_model(), &self.key)
+                }),
             None => function_modes(index, &self.key),
         }
         .ok_or_else(|| encoding("a function node has no recorded check mode"))?;
@@ -2669,7 +2673,7 @@ fn catalog_selections(
 /// Every occurrence `check` recorded, by node, with its FR-322 role and the
 /// location it was recorded at.
 fn recorded_occurrences(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
 ) -> Result<HashMap<NodeKey, Recorded<'_>>, EmitRefusal> {
     let mut by_node: HashMap<NodeKey, Recorded<'_>> = HashMap::new();
     for (key, origin, location) in graph.occurrences() {
@@ -2694,16 +2698,17 @@ fn recorded_occurrences(
 /// were retained before lowering deduplicated the records.
 #[ix_trace_rs::string_edge]
 fn protocol_correlation_rows(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     source_map: &[CheckedSourceMapEntry],
 ) -> Result<Vec<ProtocolCorrelationRow>, EmitRefusal> {
     let mut rows = Vec::new();
-    for protocol in graph.protocols() {
+    for protocol in graph.checked().protocols() {
         let mut ordinals = BTreeMap::new();
         for clause in protocol.slots().related() {
             let source_ordinal = ordinals.entry(clause.node()).or_insert(0u64);
             let key = graph
+                .checked()
                 .protocol_node_keys(protocol.name())
                 .and_then(|keys| keys.nodes().get(&clause.node()))
                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
@@ -2724,7 +2729,9 @@ fn protocol_correlation_rows(
                 },
             );
             let mut recorded = graph
-                .occurrences_at(&location)
+                .checked()
+                .occurrences()
+                .at(&location)
                 .iter()
                 .filter(|(node, origin)| node == key && origin.role().as_str() == "declaration");
             let (_, origin) = recorded
@@ -2782,7 +2789,7 @@ fn protocol_correlation_rows(
 /// expression location; it never reconstructs a key from a checked id.
 #[cfg(test)]
 fn equality_producer_emission_rows(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     source_map: &[CheckedSourceMapEntry],
 ) -> Result<Vec<EqualityProducerEmissionRow>, EmitRefusal> {
@@ -2797,7 +2804,7 @@ fn equality_producer_emission_rows(
 
 #[implements("FR-940-AC-29", "NFR-141-AC-29")]
 fn equality_producer_emission_rows_excluding(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     source_map: &[CheckedSourceMapEntry],
     omitted_nodes: &HashSet<NodeKey>,
@@ -2965,7 +2972,7 @@ fn enum_member_node_ids(
 }
 
 fn equality_fact_witness_rows(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     wire_nodes: &[CheckedSemanticNodeV2],
     rows: &[EqualityProducerEmissionRow],
@@ -3440,7 +3447,7 @@ fn equality_fact_witness_rows(
 /// the producer rows supply the schedule and occurrence-specific decision.
 #[ix_trace_rs::string_edge]
 fn checked_equality_term_data(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     selected_model_members: &[(
         NodeKey,
@@ -3801,7 +3808,7 @@ fn checked_effective_id(
 /// ordinary types, and need the same producer identity rows.
 #[implements("FSpec-FR-322-AC-480")]
 fn emission_composites(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
 ) -> impl Iterator<Item = &filament_semantic_value::declaration::CompositeDeclaration> {
     let mut seen = BTreeSet::new();
     graph
@@ -3840,7 +3847,7 @@ fn emission_composites(
 /// its emitted SourceOwner nodes carry. The source package keys remain useful
 /// during checking, but they are not available to a package reader.
 fn source_declaration_key_rewrites(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
 ) -> Result<SourceDeclarationKeys, EmitRefusal> {
     fsl_semantics::check::source_declarations_from_graph_with_composites(
         graph,
@@ -3959,7 +3966,7 @@ struct ClockUnionResetProjection {
 
 #[implements("FR-940-AC-29")]
 fn project_clock_union_resets(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     order: &[&Candidate<'_>],
@@ -4361,7 +4368,7 @@ fn project_clock_union_resets(
 /// and occurrence records.
 #[implements("FR-494-AC-1", "FR-569-AC-11")]
 fn checked_dispatch_tables(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     source_map: &[CheckedSourceMapEntry],
     source_keys: &SourceDeclarationKeys,
@@ -4511,7 +4518,7 @@ fn original_omitted_use_keys<'a>(
 )]
 #[implements("FR-383-AC-38", "FR-531-AC-65", "FR-531-AC-68", "FR-940-AC-29")]
 fn checked_term_data(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     selected_model_members: &[(
@@ -4603,20 +4610,16 @@ fn reward_function_check_mode(
 /// ascending structural `NodeRef` order, then occurrence order. Nothing is
 /// read from the claim's name, span or form.
 fn checked_probabilistic_claims(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
 ) -> Result<Vec<filament_contract_model::CheckedProbabilisticClaim>, EmitRefusal> {
-    let claims = graph.probabilistic_model().claims();
+    let claims = graph.checked().probabilistic_model().claims();
     let mut rows = Vec::with_capacity(claims.len());
-    for (index, claim) in claims.iter().enumerate() {
+    for claim in claims {
         let unkeyed = || fsl_package_base::EmitRefusal::UnkeyedProbabilisticClaim {
             claim: claim.name().to_owned(),
         };
-        let occurrence = graph
-            .probabilistic_facts()
-            .claim(index)
-            .and_then(ClaimFacts::occurrence)
-            .ok_or_else(unkeyed)?;
+        let occurrence = claim.occurrence().ok_or_else(unkeyed)?;
         let declaration = producer_node_ids
             .get(occurrence.node())
             .cloned()
@@ -4968,7 +4971,7 @@ fn equality_unit_identity_for_type<'a>(
 /// its regions name.
 #[implements("FSpec-FR-322-AC-137")]
 fn source_map(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     order: &[&Candidate<'_>],
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
 ) -> Result<(Vec<CheckedSourceMapEntry>, BTreeSet<CheckedSourceRef>), EmitRefusal> {
@@ -5106,7 +5109,7 @@ fn inspection_source_map(
 /// row has a sidecar entry at its region, eligible or not (FR-322-AC-129).
 fn refinement_node(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     refinement: &CheckedRefinement,
     facts: &RefinementFacts,
     region: &SourceRegion,
@@ -5338,7 +5341,7 @@ fn encoding(error: impl std::fmt::Display) -> EmitRefusal {
 /// a source object type has no node to write, which wins over a protocol
 /// refusal that would need results to emit.
 fn require_protocol_results_for_refusals(package: &CheckedPackage) -> Result<(), EmitRefusal> {
-    if package.graph().protocol_refusals().is_empty() {
+    if package.checker_record().protocol_refusals().is_empty() {
         Ok(())
     } else {
         Err(fsl_package_base::EmitRefusal::ProtocolResultsRequired)
@@ -5359,7 +5362,7 @@ fn source_emission_cancel(
 fn remembered_within(
     emission: &Emission,
     limits: EmitLimits,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
 ) -> Result<Emission, EmitRefusal> {
     let actual = u64::try_from(
         fsl_package_base::EmittedPackage::bytes(fsl_package_base::Emission::package(emission))
@@ -5390,7 +5393,7 @@ fn emit_checked_protocol_results_impl<'a>(
     probe: &mut dyn EmitProbe,
     source_owner: Option<&mut UseEmissionBudget>,
 ) -> Result<ProtocolEmission<'a>, EmitRefusal> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let (emission, structural_nodes) = match emit_package_nodes(
         package,
         |location| graph.region(location),
@@ -5452,6 +5455,7 @@ fn emit_checked_protocol_results_impl<'a>(
             continue;
         }
         let keys = graph
+            .checked()
             .protocol_node_keys(declaration)
             .ok_or(fsl_package_base::EmitRefusal::ProtocolResultInvariant)?;
         let clause_key = keys
@@ -5523,7 +5527,7 @@ fn emit_checked_for_analysis_impl(
     if let Err(refusal) = require_protocol_results_for_refusals(package) {
         return fsl_package_base::AnalysisEmission::Refused(refusal);
     }
-    let graph = package.graph();
+    let graph = package.checker_record();
     let mut retained = AnalysisGraphCapture::default();
     let result = emit_package_nodes(
         package,
@@ -5730,7 +5734,7 @@ fn claims_by_node(
 
 fn append_schedulability_claims(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     task_sets: &CheckedTaskSets,
     source: &RawSourceRef,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
@@ -5911,7 +5915,7 @@ fn append_schedulability_claims(
                                 .and_then(|key| {
                                     fsl_semantics::model::key::declaring_node_key(
                                         key,
-                                        graph.package_name(),
+                                        graph.checked().package_name(),
                                     )
                                 })
                                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
@@ -5962,7 +5966,7 @@ fn append_schedulability_claims(
                                 .and_then(|key| {
                                     fsl_semantics::model::key::declaring_node_key(
                                         key,
-                                        graph.package_name(),
+                                        graph.checked().package_name(),
                                     )
                                 })
                                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
@@ -6992,7 +6996,7 @@ fn move_model_roots_to_end(
 /// document when the primary body is embedded in one, else the owner itself
 /// (FR-096-AC-1; the node `owner` and the rows must agree).
 fn owner_spelling<'a>(
-    graph: &'a CheckedGraph,
+    graph: &'a SourceCheckedGraph,
     authority: &'a str,
     identity: &'a str,
 ) -> (&'a str, &'a str) {
@@ -7014,7 +7018,7 @@ fn owner_spelling<'a>(
 /// the embedding splits has no original region and refuses.
 #[implements("FR-096-AC-1", "FSpec-FR-322-AC-665")]
 fn map_embedded_body_to_original(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &mut [CheckedSourceMapEntry],
     sources: &mut BTreeSet<CheckedSourceRef>,
@@ -7140,7 +7144,7 @@ fn normalize_model_declaration_occurrences(
 }
 
 /// The `model_root` node for one selection row, under the key the check
-/// derived (`CheckedGraph::model_roots`), the key a refinement over the model
+/// derived (`SourceCheckedGraph::model_roots`), the key a refinement over the model
 /// names.
 fn model_root_node(
     ids: &StructuralIds,
@@ -7196,10 +7200,11 @@ fn literal_type(nodes: &[CheckedSemanticNodeV2], kind: &str) -> Option<CheckedNo
 /// alias to two packages (FR-480 "Selections and imports"), so a time
 /// source names its models through the model node, never the alias.
 pub(crate) fn timed_models_of<'g>(
-    graph: &'g fsl_semantics::CheckedGraph,
+    graph: &'g fsl_semantics::check::SourceCheckedGraph,
     source: &'g fsl_semantics::check::ModelTimeSource,
 ) -> impl Iterator<Item = TimedModelRef<'g>> {
     graph
+        .checked()
         .timed_models()
         .iter()
         .zip(graph.timed_model_facts())
@@ -7531,7 +7536,7 @@ struct Candidates<'g> {
 
 struct InternedNode<'g> {
     node: &'g SemanticNode,
-    graph: &'g CheckedGraph,
+    graph: &'g SourceCheckedGraph,
     /// Local identity used when this dependency node is interned into the
     /// composing graph.
     key: NodeKey,
@@ -7573,7 +7578,7 @@ impl<'g> Candidates<'g> {
 fn candidates_of<'g>(
     ids: &StructuralIds,
     foreign: &ForeignNodes,
-    graph: &'g CheckedGraph,
+    graph: &'g SourceCheckedGraph,
     abstraction: Option<&'g AbstractionNodes>,
     declared_forms: &'g [(SemanticNode, Location)],
     interned: &[InternedNode<'g>],
@@ -7582,6 +7587,7 @@ fn candidates_of<'g>(
     // CW-05 is an original compiler product: keep the presence expression,
     // without publishing its declaration as a separate clause node.
     let unwritten_clauses: HashSet<NodeKey> = graph
+        .checked()
         .state_clauses()
         .iter()
         .filter(|clause| !graph.state_clause_has_package_node(clause))
@@ -7736,10 +7742,10 @@ fn candidates_of<'g>(
 /// (FR-322), so the first emitted node's profile in source order is the one
 /// selected. QSL-1127 adds `compensate` templates to the same trigger.
 fn clock_control_profile(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     nodes: &[CheckedSemanticNodeV2],
 ) -> Option<TemporalProfile> {
-    let awaits = graph.protocols().iter().flat_map(|protocol| {
+    let awaits = graph.checked().protocols().iter().flat_map(|protocol| {
         protocol.awaits().iter().filter_map(move |awaited| {
             let control = protocol.controls().control(awaited.node())?;
             let mut path = vec![protocol.name(), "run"];
@@ -7747,7 +7753,7 @@ fn clock_control_profile(
             Some((path, awaited.profile()?))
         })
     });
-    let compensations = graph.protocols().iter().flat_map(|protocol| {
+    let compensations = graph.checked().protocols().iter().flat_map(|protocol| {
         protocol
             .obligations()
             .compensations()
@@ -7782,10 +7788,11 @@ fn clock_control_profile(
 /// existing lock selection rows; an unused profile alias selects nothing.
 #[implements("FR-940-AC-39", "FR-940-AC-58")]
 fn select_probability_formula_profiles(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     profiles: &mut Vec<filament_contract_model::CheckedSelection>,
 ) -> Result<(), EmitRefusal> {
     let definitions = graph
+        .checked()
         .probabilistic_model()
         .claims()
         .iter()
@@ -7907,7 +7914,7 @@ pub(crate) fn emitted_document_nodes(
 #[implements("FR-530-AC-11")]
 /// FSpec FR-490, FR-491: each guarantee and composition declaration is a
 /// `correspondence` node beside the graph's own.
-fn declared_forms_for_emission(graph: &CheckedGraph) -> Vec<(SemanticNode, Location)> {
+fn declared_forms_for_emission(graph: &SourceCheckedGraph) -> Vec<(SemanticNode, Location)> {
     graph
         .implementation_guarantees()
         .iter()
@@ -7957,7 +7964,7 @@ fn emit_package_nodes(
 ) -> Result<(Emission, Vec<CheckedSemanticNodeV2>), EmitRefusal> {
     let mut local_budget;
     let mut use_budget = if let Some(owner) = source_owner {
-        if !owner.prepared_for(package.graph()) {
+        if !owner.prepared_for(package.checker_record()) {
             return Err(fsl_package_base::EmitRefusal::SourceUseOwnerRequired);
         }
         if !owner.matches_context(limits, cancel) {
@@ -7984,11 +7991,16 @@ fn emit_package_nodes(
     if let Some(refusal) = denied() {
         return Err(refusal);
     }
-    let graph = package.graph();
+    let graph = package.checker_record();
     let source_keys = source_declaration_key_rewrites(graph)?;
     let mut timed_models_by_source: BTreeMap<(String, NodeKey), Vec<TimedModelRef<'_>>> =
         BTreeMap::new();
-    for (model, facts) in graph.timed_models().iter().zip(graph.timed_model_facts()) {
+    for (model, facts) in graph
+        .checked()
+        .timed_models()
+        .iter()
+        .zip(graph.timed_model_facts())
+    {
         timed_models_by_source
             .entry((model.model().to_owned(), model.model_node().clone()))
             .or_default()
@@ -8026,36 +8038,39 @@ fn emit_package_nodes(
         .map(|(_, candidate)| candidate)
         .collect();
     if kept.is_empty()
-        && graph.refinements().is_empty()
+        && graph.checked().refinements().is_empty()
         && graph.inductions().is_empty()
-        && graph.task_sets().claims().is_empty()
+        && graph.checked().task_sets().claims().is_empty()
     {
         return Err(fsl_package_base::EmitRefusal::NothingToEmit { omitted });
     }
     let order = graph_order(&kept);
     let emitted_keys: HashSet<NodeKey> =
         kept.iter().map(|candidate| candidate.key.clone()).collect();
-    let selected_row_drafts = SelectedRowDrafts::of(ids, graph, &emitted_keys);
+    let selected_row_drafts =
+        SelectedRowDrafts::of(ids, graph, package.selected_rows().tuples(), &emitted_keys);
     let (mut source_map, mut sources) = source_map(graph, &order, &regions)?;
     sources.extend(graph.sources().into_iter().map(source_artifact));
-    let wire_nodes = order
-        .iter()
-        .map(
-            |candidate| match denied().or_else(|| fault(&candidate.id)) {
-                Some(refusal) => Err(refusal),
-                None => {
-                    candidate.wire_node(
-                        ids,
-                        &selected_dimension_packages,
-                        &|index, key| match index {
-                            Some(index) => graph.function_check_mode(index),
-                            None => reward_function_check_mode(graph.probabilistic_model(), key),
-                        },
-                    )
-                }
-            },
-        )
-        .collect::<Result<Vec<_>, _>>()?;
+    let wire_nodes =
+        order
+            .iter()
+            .map(
+                |candidate| match denied().or_else(|| fault(&candidate.id)) {
+                    Some(refusal) => Err(refusal),
+                    None => {
+                        candidate.wire_node(ids, &selected_dimension_packages, &|index, key| {
+                            match index {
+                                Some(index) => graph.function_check_mode(index),
+                                None => reward_function_check_mode(
+                                    graph.checked().probabilistic_model(),
+                                    key,
+                                ),
+                            }
+                        })
+                    }
+                },
+            )
+            .collect::<Result<Vec<_>, _>>()?;
     let mut nodes = wire_nodes;
     induction::append(
         ids,
@@ -8095,13 +8110,13 @@ fn emit_package_nodes(
             Some(id) => id,
             None => node_id(
                 ids,
-                fsl_semantics::check::builtin_text_type_key(graph.package_name())
+                fsl_semantics::check::builtin_text_type_key(graph.checked().package_name())
                     .map_err(encoding)?,
             ),
         };
         let rational_type = node_id(
             ids,
-            fsl_semantics::check::builtin_rational_type_key(graph.package_name())
+            fsl_semantics::check::builtin_rational_type_key(graph.checked().package_name())
                 .map_err(encoding)?,
         );
         time_source_nodes::append_time_source_nodes(time_source_nodes::TimeSourceNodeRequest {
@@ -8130,6 +8145,7 @@ fn emit_package_nodes(
     // names that unit's nodes, which S3 does not lower; each is written once,
     // located at the clause that names it.
     for (temporal, facts) in graph
+        .checked()
         .temporal_clauses()
         .iter()
         .zip(graph.temporal_clause_facts())
@@ -8140,7 +8156,9 @@ fn emit_package_nodes(
             continue;
         }
         let location = graph
-            .occurrence(temporal.identity().clone(), temporal.claim())
+            .checked()
+            .occurrences()
+            .resolve(&temporal.identity().clone(), temporal.claim())
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let region = graph
             .region(location)
@@ -8179,7 +8197,7 @@ fn emit_package_nodes(
     let mut schedulability_claim_rows = append_schedulability_claims(
         ids,
         graph,
-        graph.task_sets(),
+        graph.checked().task_sets(),
         graph.source(),
         &mut nodes,
         &mut source_map,
@@ -8475,8 +8493,8 @@ fn emit_package_nodes(
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::SourceRequirementOperand,
     ));
-    let selected_exact_declaration_rows = graph.selected_rows().declarations().to_vec();
-    let selected_exact_field_rows = graph.selected_rows().fields().to_vec();
+    let selected_exact_declaration_rows = package.selected_rows().declarations().to_vec();
+    let selected_exact_field_rows = package.selected_rows().fields().to_vec();
     let TypedGraph {
         semantic_graph,
         document_node_graph,
@@ -8521,38 +8539,37 @@ fn emit_package_nodes(
     drop((declared_forms, source_keys));
     drop(ids_table);
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::FinalEncode));
-    let package =
-        fsl_package_base::internal::emitted_package(graph.package_name(), &lock, |name| {
-            encode_checked_package_v2_with_type_invariant_forms(
-                name,
-                &lock,
-                &semantic_graph,
-                CheckedPackageSourceCorrespondenceRef {
-                    source_map: &source_map,
-                    refinement_step_rows: (!step_rows.is_empty()).then_some(step_rows.as_slice()),
-                },
-                CheckedPackageSidecarsRef {
-                    checked_term_data: checked_term_data.as_ref(),
-                    temporal_bindings: (!temporal_bindings.is_empty())
-                        .then_some(temporal_bindings.as_slice()),
-                    temporal_clause_names: (!temporal_clause_names.is_empty())
-                        .then_some(temporal_clause_names.as_slice()),
-                    claim_names: (!claim_names.is_empty()).then_some(claim_names.as_slice()),
-                    operation_effects: operation_effects.as_deref(),
-                    operation_bodies: operation_body_rows.as_deref(),
-                    schedulability_claims: (!schedulability_claim_rows.is_empty())
-                        .then_some(schedulability_claim_rows.as_slice()),
-                },
-                (!requirement_rows.is_empty()).then_some(requirement_rows.as_slice()),
-                Some(&correlation_rows),
-                (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
-                type_invariant_forms.as_deref(),
-                &capability_report,
-                &diagnostics,
-                fsl_package_base::internal::canonical_limits(limits),
-            )
-            .map_err(fsl_package_base::EmitRefusal::from)
-        })?;
+    let package = fsl_package_base::internal::emitted_package(graph.checked().package_name(), &lock, |name| {
+        encode_checked_package_v2_with_type_invariant_forms(
+            name,
+            &lock,
+            &semantic_graph,
+            CheckedPackageSourceCorrespondenceRef {
+                source_map: &source_map,
+                refinement_step_rows: (!step_rows.is_empty()).then_some(step_rows.as_slice()),
+            },
+            CheckedPackageSidecarsRef {
+                checked_term_data: checked_term_data.as_ref(),
+                temporal_bindings: (!temporal_bindings.is_empty())
+                    .then_some(temporal_bindings.as_slice()),
+                temporal_clause_names: (!temporal_clause_names.is_empty())
+                    .then_some(temporal_clause_names.as_slice()),
+                claim_names: (!claim_names.is_empty()).then_some(claim_names.as_slice()),
+                operation_effects: operation_effects.as_deref(),
+                operation_bodies: operation_body_rows.as_deref(),
+                schedulability_claims: (!schedulability_claim_rows.is_empty())
+                    .then_some(schedulability_claim_rows.as_slice()),
+            },
+            (!requirement_rows.is_empty()).then_some(requirement_rows.as_slice()),
+            Some(&correlation_rows),
+            (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
+            type_invariant_forms.as_deref(),
+            &capability_report,
+            &diagnostics,
+            fsl_package_base::internal::canonical_limits(limits),
+        )
+        .map_err(fsl_package_base::EmitRefusal::from)
+    })?;
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::FinalEncode));
 
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::RetainedPostEncode));
@@ -8788,7 +8805,7 @@ fn agent_ix_selection(role: CheckedSelectionRole, identity: &str) -> CheckedSele
 /// temporal, clock-control, probability, trace-set and assurance profile.
 #[implements("FR-530-AC-11")]
 fn lock_profile_selections(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     order: &[&Candidate<'_>],
     emitted_refinements: &[(&CheckedRefinement, &RefinementFacts)],
     nodes: &[CheckedSemanticNodeV2],
@@ -8858,7 +8875,7 @@ fn lock_profile_selections(
 #[derive(Clone, Copy)]
 struct TimedSourceContext<'a, 'g> {
     ids: &'a StructuralIds,
-    graph: &'a CheckedGraph,
+    graph: &'a SourceCheckedGraph,
     timed_models_by_source: &'a BTreeMap<(String, NodeKey), Vec<TimedModelRef<'g>>>,
     clock_place_nodes: &'a ClockPlaces,
     text_type: &'a CheckedNodeId,
@@ -8877,7 +8894,7 @@ struct TimedGraphParts<'a> {
 /// substitutions the rekeying made.
 fn emit_time_source_models(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     timed_models_by_source: &BTreeMap<(String, NodeKey), Vec<TimedModelRef<'_>>>,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
@@ -8894,12 +8911,14 @@ fn emit_time_source_models(
         Some(id) => id,
         None => node_id(
             ids,
-            fsl_semantics::check::builtin_text_type_key(graph.package_name()).map_err(encoding)?,
+            fsl_semantics::check::builtin_text_type_key(graph.checked().package_name())
+                .map_err(encoding)?,
         ),
     };
     let rational_type = node_id(
         ids,
-        fsl_semantics::check::builtin_rational_type_key(graph.package_name()).map_err(encoding)?,
+        fsl_semantics::check::builtin_rational_type_key(graph.checked().package_name())
+            .map_err(encoding)?,
     );
     for (index, source) in graph.time_sources().iter().enumerate() {
         write_time_source(
@@ -8965,7 +8984,7 @@ fn write_time_source(
         .unwrap_or(&[]);
     let placeholder = |kind: &str| {
         fsl_semantics::check::structural_node_key(
-            graph.package_name(),
+            graph.checked().package_name(),
             vec![PathSegment::Text(format!("timed-pending-{kind}-{index}"))],
             0,
         )
@@ -8981,7 +9000,7 @@ fn write_time_source(
         .filter(|earlier| earlier.model == source.model)
         .count() as u64;
     let root_id = fsl_semantics::check::structural_node_key(
-        graph.package_name(),
+        graph.checked().package_name(),
         vec![PathSegment::Text(format!("timed-pending-root-{index}"))],
         root_ordinal,
     )
@@ -9040,7 +9059,8 @@ fn write_time_source(
     // names it, read back from its emitted node.
     let integer_type = node_id(
         ids,
-        fsl_semantics::check::builtin_integer_type_key(graph.package_name()).map_err(encoding)?,
+        fsl_semantics::check::builtin_integer_type_key(graph.checked().package_name())
+            .map_err(encoding)?,
     );
     model.clock_places = source_timed_models
         .iter()
@@ -9251,11 +9271,16 @@ fn append_refinement_nodes<'g>(
     source_map: &mut Vec<CheckedSourceMapEntry>,
     sources: &mut BTreeSet<CheckedSourceRef>,
 ) -> Result<EmittedRefinements<'g>, EmitRefusal> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let mut emitted_refinements = Vec::new();
     let mut emitted_refinement_ids = HashMap::new();
     let mut step_rows = Vec::new();
-    for (refinement, facts) in graph.refinements().iter().zip(graph.refinement_facts()) {
+    for (refinement, facts) in graph
+        .checked()
+        .refinements()
+        .iter()
+        .zip(graph.refinement_facts())
+    {
         if !facts.v2_emittable() {
             return Err(fsl_package_base::EmitRefusal::RefinementNotEmitted);
         }
@@ -9314,7 +9339,12 @@ struct ResolvedSelectedRows {
 
 impl SelectedRowDrafts {
     /// The drafts of every row whose anchor is an emitted node.
-    fn of(ids: &StructuralIds, graph: &CheckedGraph, emitted_keys: &HashSet<NodeKey>) -> Self {
+    fn of(
+        ids: &StructuralIds,
+        graph: &SourceCheckedGraph,
+        tuples: &[filament_contract_model::SelectedTupleDeclarationRow],
+        emitted_keys: &HashSet<NodeKey>,
+    ) -> Self {
         let operation_members: Vec<(NodeKey, filament_contract_model::SelectedOperationMemberRow)> =
             graph
                 .semantic_graph()
@@ -9343,9 +9373,7 @@ impl SelectedRowDrafts {
                     )
                 })
                 .collect();
-        let tuple_declarations: Vec<filament_contract_model::SelectedTupleDeclarationRow> = graph
-            .selected_rows()
-            .tuples()
+        let tuple_declarations: Vec<filament_contract_model::SelectedTupleDeclarationRow> = tuples
             .iter()
             .filter(|row| emitted_keys.contains(&row.node_key))
             .cloned()
@@ -9476,7 +9504,7 @@ fn plan_omissions<'p>(
     candidates: &Candidates<'_>,
     decodes: &dyn Fn(CheckedNodeTag, &str) -> bool,
 ) -> Result<OmissionPlan<'p>, EmitRefusal> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     // Nodes the emitter writes beside the graph's own: each model root, and
     // each model-owned time unit node a `duration` window is typed by.
     let mut external: HashSet<NodeKey> = graph
@@ -9484,6 +9512,7 @@ fn plan_omissions<'p>(
         .map(|(_, key)| key)
         .chain(
             graph
+                .checked()
                 .temporal_clauses()
                 .iter()
                 .zip(graph.temporal_clause_facts())
@@ -9498,6 +9527,7 @@ fn plan_omissions<'p>(
         .map(|(selection, _)| selection.identity.as_str())
         .collect();
     let mut selected_dimension_packages: BTreeSet<&str> = graph
+        .checked()
         .model_selections()
         .iter()
         .map(|selection| selection.identity.as_str())
@@ -9549,7 +9579,7 @@ fn plan_omissions<'p>(
 /// twice is one row; an emitted declaration whose case node is not emitted
 /// is a writer fault.
 pub(crate) fn source_enum_rows(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
 ) -> Result<
     (
@@ -9647,7 +9677,7 @@ pub(crate) fn source_enum_rows(
 /// but no emitted node reaches has no row; an emitted union whose members or
 /// payload nodes cannot be joined is a writer fault.
 fn source_union_rows(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
 ) -> Result<Vec<filament_contract_model::SelectedSourceUnionRow>, EmitRefusal> {
     use filament_semantic_value::declaration::CompositeShape;
@@ -9712,7 +9742,7 @@ fn source_union_rows(
 /// union whose composite, sealed members or payload nodes cannot be joined is
 /// a writer fault; a union no emitted node names has no row.
 fn model_union_rows(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
 ) -> Result<Vec<filament_contract_model::SelectedModelUnionRow>, EmitRefusal> {
     use filament_contract_model::{
@@ -9794,7 +9824,7 @@ fn model_union_rows(
 /// field types come from the checked declaration; binding names and type
 /// nodes come from the emitted record node; the two are joined by position.
 fn source_record_rows(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
 ) -> Result<Vec<SelectedSourceRecordRow>, EmitRefusal> {
     source_record_rows_over(graph, emitted, emission_composites(graph))
@@ -9807,7 +9837,7 @@ fn source_record_rows(
 /// that cannot be joined are writer faults; a record node that was not
 /// emitted, and a model-owned record, have no row.
 fn source_record_rows_over<'d>(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
     declarations: impl Iterator<Item = &'d filament_semantic_value::declaration::CompositeDeclaration>,
 ) -> Result<Vec<SelectedSourceRecordRow>, EmitRefusal> {
@@ -9889,12 +9919,24 @@ type SourceObjectRows = (
     Vec<Vec<SourceObjectOperationFacts>>,
 );
 
+/// The object type of `graph`'s scope that `declaration` declares.
+fn object_type_declared<'g>(
+    graph: &'g SourceCheckedGraph,
+    declaration: &filament_checked::key::DeclarationKey,
+) -> Result<&'g filament_semantic_value::declaration::ObjectTypeDeclaration, EmitRefusal> {
+    let checked = graph.checked();
+    let mut declared = graph.scope().types().object_types();
+    declared
+        .find(|object_type| checked.object_type_key(&object_type.key()) == Some(declaration))
+        .ok_or(EmitRefusal::SourceMapInvariant)
+}
+
 /// FR-569 "Source-object identity rows": one row for each emitted source
 /// object node, joined to its checked declaration, effective body bindings,
 /// normalized supertypes and populations.
 #[ix_trace_rs::string_edge]
 fn source_object_rows(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
 ) -> Result<SourceObjectRows, EmitRefusal> {
     use filament_contract_model::{SelectedSourceObjectMember, SelectedSourcePopulation};
@@ -9928,7 +9970,7 @@ fn source_object_rows(
         let Some(Owner::Source(owner)) = node.owner() else {
             continue;
         };
-        let Some(declaration) = graph.resolve_declaration(node.key()) else {
+        let Some(declaration) = graph.checked().resolve_declaration(&node.key()) else {
             return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
         };
         let Some(structural_node) = emitted.get(&node.key()) else {
@@ -9943,12 +9985,7 @@ fn source_object_rows(
         let object = *object_records
             .get(declaration)
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-        let object_type = graph
-            .scope()
-            .types()
-            .object_types()
-            .find(|object_type| graph.object_type_key(object_type.key()) == Some(declaration))
-            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+        let object_type = object_type_declared(graph, declaration)?;
         let attributes = graph
             .scope()
             .types()
@@ -9999,7 +10036,8 @@ fn source_object_rows(
                 return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
             }
             let field_owner = graph
-                .object_type_key(attribute.owner())
+                .checked()
+                .object_type_key(&attribute.owner())
                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             let declared = fields_by_owner
                 .get(field_owner)
@@ -10271,7 +10309,7 @@ fn source_object_rows(
 /// operation belongs to a source object type.
 #[implements("FR-390-AC-70")]
 fn source_operation_rows(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
 ) -> Result<Vec<filament_contract_model::SelectedSourceOperationRow>, EmitRefusal> {
     let mut rows = Vec::new();
@@ -10302,7 +10340,7 @@ fn source_operation_rows(
 /// declaration (type) and the lowered tuple node (type node), joined by
 /// ordinal.
 fn source_tuple_rows(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
 ) -> Result<Vec<filament_contract_model::SelectedSourceTupleRow>, EmitRefusal> {
     source_tuple_rows_over(graph, emitted, emission_composites(graph))
@@ -10314,7 +10352,7 @@ fn source_tuple_rows(
 /// owner or declaration, and a position list or type node that cannot be
 /// joined are writer faults; a tuple node that was not emitted has no row.
 fn source_tuple_rows_over<'d>(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
     declarations: impl Iterator<Item = &'d filament_semantic_value::declaration::CompositeDeclaration>,
 ) -> Result<Vec<filament_contract_model::SelectedSourceTupleRow>, EmitRefusal> {
@@ -10452,7 +10490,7 @@ fn tuple_position_rows(
 /// case whose variant is not at its rank, or a case node that was not emitted
 /// is a writer fault.
 fn model_enum_shape_rows(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
 ) -> Result<Vec<SelectedModelEnumShapeRow>, EmitRefusal> {
     let semantic = graph.semantic_graph();
@@ -10511,7 +10549,7 @@ fn model_enum_shape_rows(
 /// pairing it with the checker's collection type and the emitted element
 /// node. A collection whose node is not emitted has no row.
 fn source_collection_rows(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
 ) -> Result<Vec<SelectedSourceCollectionRow>, EmitRefusal> {
     let semantic = graph.semantic_graph();
@@ -10793,7 +10831,7 @@ fn check_selected_definition(
 
 /// The text of the clock argument of the body wrapper of the hyper clause whose
 /// `hyperproperty` node is `hyper` (FR-488 "Clause names and clock bindings").
-pub fn hyper_clock_name<'g>(graph: &'g CheckedGraph, hyper: &NodeKey) -> Option<&'g str> {
+pub fn hyper_clock_name<'g>(graph: &'g SourceCheckedGraph, hyper: &NodeKey) -> Option<&'g str> {
     let wrapper = hyper_wrapper(graph, hyper).ok()?;
     match graph.semantic_graph().node(wrapper)?.body() {
         BodyTerm::Application(application) => match application.arguments.get(1)? {
@@ -10808,7 +10846,7 @@ pub fn hyper_clock_name<'g>(graph: &'g CheckedGraph, hyper: &NodeKey) -> Option<
 }
 
 /// The wrapper node a hyper clause's `body` member references.
-pub fn hyper_wrapper(graph: &CheckedGraph, hyper: &NodeKey) -> Result<NodeKey, EmitRefusal> {
+pub fn hyper_wrapper(graph: &SourceCheckedGraph, hyper: &NodeKey) -> Result<NodeKey, EmitRefusal> {
     let hyper_node = graph
         .semantic_graph()
         .node(hyper.clone())
@@ -10924,7 +10962,7 @@ pub fn clock_configuration_invalid_field(
 /// `generated` occurrence at `generated` (FR-322 "Model-owned members").
 fn write_time_nominal(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     nominal: &fsl_semantics::check::TimeNominalNode,
     generated: &SourceRegion,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
@@ -11083,7 +11121,7 @@ fn claim_bearing(node: &CheckedSemanticNodeV2) -> bool {
 /// region, a node path or the clause body.
 #[ix_trace_rs::string_edge]
 fn claim_name_rows(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     ids: &StructuralIds,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -11092,7 +11130,7 @@ fn claim_name_rows(
 ) -> Result<Vec<filament_contract_model::ClaimNameRow>, EmitRefusal> {
     // Each claim-bearing declaration: its own occurrence, name and span.
     let mut sites: Vec<(OccurrenceKey, &str, fsl_foundation::Span)> = Vec::new();
-    for clause in graph.state_clauses() {
+    for clause in graph.checked().state_clauses() {
         sites.push((
             OccurrenceKey::new(clause.identity().clone(), clause.claim().clone()),
             clause.name(),
@@ -11101,7 +11139,12 @@ fn claim_name_rows(
                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?,
         ));
     }
-    for (refinement, facts) in graph.refinements().iter().zip(graph.refinement_facts()) {
+    for (refinement, facts) in graph
+        .checked()
+        .refinements()
+        .iter()
+        .zip(graph.refinement_facts())
+    {
         let occurrence = facts
             .requirement_occurrence()
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
@@ -11112,6 +11155,7 @@ fn claim_name_rows(
         ));
     }
     for (claim, facts) in graph
+        .checked()
         .state_graph_claims()
         .iter()
         .zip(graph.state_graph_claim_facts())
@@ -11122,17 +11166,16 @@ fn claim_name_rows(
         sites.push((occurrence.clone(), claim.name(), facts.span()));
     }
     for (claim, facts) in graph
+        .checked()
         .probabilistic_model()
         .claims()
         .iter()
         .zip(graph.probabilistic_facts().claims())
     {
-        let occurrence = facts
-            .occurrence()
-            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+        let occurrence = claim.occurrence().ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         sites.push((occurrence.clone(), claim.name(), facts.span()));
     }
-    for (index, claim) in graph.task_sets().claims().iter().enumerate() {
+    for (index, claim) in graph.checked().task_sets().claims().iter().enumerate() {
         // A claim whose task set did not convert has no node.
         if let Some(occurrence) = fsl_semantics::source::schedule_claim_occurrence(claim) {
             let span = graph
@@ -11143,6 +11186,7 @@ fn claim_name_rows(
         }
     }
     for (relation, facts) in graph
+        .checked()
         .step_relations()
         .iter()
         .zip(graph.step_relation_facts())
@@ -11153,10 +11197,13 @@ fn claim_name_rows(
     }
     // FSpec FR-322 "Rows of one declaration": a hyper clause's name is on its
     // `hyperproperty` node; its body wrapper has no name row.
-    for (hyper, facts) in graph.hyper_clauses().iter().zip(graph.hyper_clause_facts()) {
-        let occurrence = hyper
-            .occurrence()
-            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+    for (hyper, facts) in graph
+        .checked()
+        .hyper_clauses()
+        .iter()
+        .zip(graph.hyper_clause_facts())
+    {
+        let occurrence = hyper.occurrence().ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         sites.push((occurrence.clone(), hyper.name(), facts.span()));
     }
     // A finite-trace hyper clause is likewise one `hyperproperty` claim node.
@@ -11172,7 +11219,11 @@ fn claim_name_rows(
     // location, so each carries its name and region.
     let mut located: BTreeMap<Location, Vec<(&str, fsl_foundation::Span)>> = BTreeMap::new();
     for (occurrence, name, span) in &sites {
-        if let Some(location) = graph.occurrence(occurrence.node().clone(), occurrence.origin()) {
+        if let Some(location) = graph
+            .checked()
+            .occurrences()
+            .resolve(&occurrence.node().clone(), occurrence.origin())
+        {
             located
                 .entry(location.clone())
                 .or_default()
@@ -11325,7 +11376,11 @@ fn claim_name_rows(
             }
             let origin =
                 filament_exact::Origin::new(filament_exact::Role::new(role), occurrence.ordinal);
-            let Some(location) = graph.occurrence((*key).clone(), &origin) else {
+            let Some(location) = graph
+                .checked()
+                .occurrences()
+                .resolve(&(*key).clone(), &origin)
+            else {
                 continue;
             };
             if let Some((name, span)) = located.get(location).and_then(|rows| rows.first()) {
@@ -11360,7 +11415,7 @@ fn claim_name_rows(
 /// regions"): the whole declaration's span, under the source of the
 /// occurrence's own `source_map` region.
 fn declaration_region(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     source_map: &[CheckedSourceMapEntry],
     declaration: &CheckedNodeId,
     occurrence: &CheckedOccurrence,
@@ -11408,9 +11463,21 @@ struct WrittenTemporalRows {
     refs: Vec<TemporalClauseRef>,
 }
 
+/// Where `check` recorded the occurrence `origin` of `node`.
+fn recorded_location<'g>(
+    graph: &'g SourceCheckedGraph,
+    node: &NodeKey,
+    origin: &filament_exact::Origin,
+) -> Result<&'g Location, EmitRefusal> {
+    let occurrences = graph.checked().occurrences();
+    occurrences
+        .resolve(node, origin)
+        .ok_or(EmitRefusal::SourceMapInvariant)
+}
+
 #[implements("FR-640-AC-15", "FR-621-AC-31")]
 fn temporal_binding_rows(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     nodes: &[CheckedSemanticNodeV2],
@@ -11452,7 +11519,8 @@ fn temporal_binding_rows(
     let mut keyed_names = Vec::new();
     let mut refs = Vec::new();
     let mut missing = Vec::new();
-    for (position, temporal) in graph.temporal_clauses().iter().enumerate() {
+    let checked = graph.checked();
+    for (position, temporal) in checked.temporal_clauses().iter().enumerate() {
         let clause = temporal.clause();
         let facts = &graph.temporal_clause_facts()[position];
         let profile = clause.profile();
@@ -11503,9 +11571,7 @@ fn temporal_binding_rows(
         {
             continue;
         }
-        let location = graph
-            .occurrence(temporal.identity().clone(), temporal.claim())
-            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+        let location = recorded_location(graph, temporal.identity(), temporal.claim())?;
         let region = graph
             .region(location)
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
@@ -11561,10 +11627,12 @@ fn temporal_binding_rows(
         rows.push(row);
     }
 
-    for (hyper, facts) in graph.hyper_clauses().iter().zip(graph.hyper_clause_facts()) {
-        let occurrence = hyper
-            .occurrence()
-            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+    for (hyper, facts) in checked
+        .hyper_clauses()
+        .iter()
+        .zip(graph.hyper_clause_facts())
+    {
+        let occurrence = hyper.occurrence().ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         // FSpec FR-322 "Temporal clause names": the body wrapper has no name
         // row; the clause is named on its `hyperproperty` node's
         // `claim_names` row.
@@ -11577,9 +11645,7 @@ fn temporal_binding_rows(
         ) {
             continue;
         }
-        let location = graph
-            .occurrence(occurrence.node().clone(), occurrence.origin())
-            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+        let location = recorded_location(graph, occurrence.node(), occurrence.origin())?;
         let region = graph
             .region(location)
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
@@ -11648,12 +11714,8 @@ fn temporal_binding_rows(
             .identity()
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?
             .clone();
-        let occurrence = hyper
-            .occurrence()
-            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-        let location = graph
-            .occurrence(occurrence.node().clone(), occurrence.origin())
-            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+        let occurrence = hyper.occurrence().ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+        let location = recorded_location(graph, occurrence.node(), occurrence.origin())?;
         let region = graph
             .region(location)
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
@@ -11701,9 +11763,9 @@ fn temporal_binding_rows(
     // FSpec FR-464: an `await` control reads a clock, so it gets one binding
     // row at its own declaration locus, alongside temporal clauses and
     // compensation templates.
-    for (protocol, protocol_facts) in graph.protocols().iter().zip(graph.protocol_facts()) {
+    for (protocol, protocol_facts) in checked.protocols().iter().zip(graph.protocol_facts()) {
         let source = graph.source().clone();
-        let Some(keys) = graph.protocol_node_keys(protocol.name()) else {
+        let Some(keys) = checked.protocol_node_keys(protocol.name()) else {
             continue;
         };
         for (await_index, awaited) in protocol.awaits().iter().enumerate() {
@@ -11795,7 +11857,7 @@ fn temporal_binding_rows(
         .collect();
     let key_of_id: BTreeMap<&CheckedNodeId, &NodeKey> =
         emitted_node_ids.iter().map(|(key, id)| (id, key)).collect();
-    for (protocol, protocol_facts) in graph.protocols().iter().zip(graph.protocol_facts()) {
+    for (protocol, protocol_facts) in checked.protocols().iter().zip(graph.protocol_facts()) {
         let source = graph.source().clone();
         for (template_index, template) in protocol.obligations().compensations().iter().enumerate()
         {
@@ -12418,7 +12480,7 @@ impl ForeignNodes {
                 .min(MAX_FOREIGN_WIRE_GRAPH_CACHE_BYTES),
             ..Self::default()
         };
-        if package.graph().compositions().is_empty() {
+        if package.checker_record().compositions().is_empty() {
             return Ok(foreign);
         }
         for identity in package.dependencies().keys() {
@@ -12575,7 +12637,7 @@ fn add_clause_operands(
 #[implements("FSpec-FR-322-AC-137")]
 fn component_operand_requirements(
     package: &CheckedPackage,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
 ) -> Result<BTreeMap<NodeKey, Box<str>>, EmitRefusal> {
     let mut operands = BTreeMap::new();
     for composition in graph.compositions() {
@@ -12605,7 +12667,7 @@ fn component_operand_requirements(
 fn find_in_dependency_closure<'g>(
     package: &'g CheckedPackage,
     key: &NodeKey,
-) -> Option<(&'g CheckedGraph, &'g SemanticNode)> {
+) -> Option<(&'g SourceCheckedGraph, &'g SemanticNode)> {
     // Depth-first pre-order over an explicit stack of the dependency
     // iterators: each dependency's own graph is tried before its closure and
     // before the next sibling, so the first match is the one the recursive
@@ -12618,7 +12680,7 @@ fn find_in_dependency_closure<'g>(
             stack.pop();
             continue;
         };
-        let graph = dependency.graph();
+        let graph = dependency.checker_record();
         if let Some(node) = graph.semantic_graph().node(key.clone()) {
             return Some((graph, node));
         }
@@ -12633,7 +12695,7 @@ fn find_component_operand<'g>(
     package: &'g CheckedPackage,
     preferred_package: &str,
     key: &NodeKey,
-) -> Option<(&'g CheckedGraph, &'g SemanticNode)> {
+) -> Option<(&'g SourceCheckedGraph, &'g SemanticNode)> {
     if let Some((_, dependency)) = package
         .dependencies()
         .iter()
@@ -12665,7 +12727,7 @@ fn component_operand_local_key(
 #[implements("FSpec-FR-322-AC-137")]
 fn interned_component_operands<'g>(
     package: &'g CheckedPackage,
-    graph: &'g CheckedGraph,
+    graph: &'g SourceCheckedGraph,
     abstraction: Option<&'g AbstractionNodes>,
     foreign: &ForeignNodes,
 ) -> Result<Vec<InternedNode<'g>>, EmitRefusal> {
@@ -12676,6 +12738,7 @@ fn interned_component_operands<'g>(
         .chain(graph.model_roots().map(|(_, key)| key))
         .chain(
             graph
+                .checked()
                 .temporal_clauses()
                 .iter()
                 .zip(graph.temporal_clause_facts())
@@ -12771,7 +12834,7 @@ fn interned_component_operands<'g>(
             Ok(InternedNode {
                 node,
                 graph: source_graph,
-                key: component_operand_local_key(graph.package_name(), &key)?,
+                key: component_operand_local_key(graph.checked().package_name(), &key)?,
                 source_key: key,
                 occurrences: std::mem::take(&mut occurrences),
             })
@@ -12795,7 +12858,7 @@ fn collect_dependency_model_selections<'g>(
         if !seen.insert(std::ptr::from_ref(package)) {
             continue;
         }
-        let graph = package.graph();
+        let graph = package.checker_record();
         external.extend(graph.model_roots().map(|(_, key)| key));
         selected.extend(
             graph
@@ -12804,6 +12867,7 @@ fn collect_dependency_model_selections<'g>(
         );
         dimensions.extend(
             graph
+                .checked()
                 .model_selections()
                 .iter()
                 .map(|selection| selection.identity.as_str()),
@@ -13263,7 +13327,7 @@ fn read_index_segments(
 /// FR-467 members. Reader input only; no package byte depends on it.
 fn supply_extension_definitions(
     evidence: &mut CheckedPackageEvidence,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     order: &[&Candidate<'_>],
 ) -> Result<(), EmitRefusal> {
     for (selection, definition) in graph

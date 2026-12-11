@@ -55,7 +55,7 @@ fn the_union_keeps_its_id_and_its_members_their_identities_through_emission_and_
 
     // Each member's identity, checked before emission, is the FR-441 key over
     // the id the I2 read returned.
-    let graph = package.graph();
+    let graph = package.checker_record();
     let types = graph.scope().types();
     let declaration = types
         .composites()
@@ -94,7 +94,14 @@ fn the_union_keeps_its_id_and_its_members_their_identities_through_emission_and_
 fn an_ir_that_cannot_decode_the_union_omits_it_and_every_node_naming_it() {
     let (text, package) = package_from_text(&format!("{SHAPE}{FUNCTIONS}"));
     let regions = |_: &Location| {
-        Some(SourceRegion::new(package.graph().source().clone(), 0, text.len() as u64).unwrap())
+        Some(
+            SourceRegion::new(
+                package.checker_record().source().clone(),
+                0,
+                text.len() as u64,
+            )
+            .unwrap(),
+        )
     };
     let cannot_decode_union = |tag: CheckedNodeTag, form: &str| {
         !(tag == CheckedNodeTag::CompositeType && form == "union")
@@ -108,7 +115,7 @@ fn an_ir_that_cannot_decode_the_union_omits_it_and_every_node_naming_it() {
     )
     .expect("the remaining nodes emit");
 
-    let graph = package.graph().semantic_graph();
+    let graph = package.checker_record().semantic_graph();
     let id_of = |form: &str| -> CheckedNodeId {
         let nodes: Vec<_> = graph
             .nodes()
@@ -189,7 +196,7 @@ fn value_validity_records(
     package: &CheckedPackage,
 ) -> Vec<(&OccurrenceKey, &fsl_semantics::check::RequirementRecord)> {
     package
-        .graph()
+        .checker_record()
         .requirements()
         .iter()
         .filter(|(_, record)| {
@@ -215,7 +222,14 @@ fn records_go_with_their_applications(
 ) -> (CheckedPackage, Emission) {
     let (text, package) = package_from_text(declarations);
     let regions = |_: &Location| {
-        Some(SourceRegion::new(package.graph().source().clone(), 0, text.len() as u64).unwrap())
+        Some(
+            SourceRegion::new(
+                package.checker_record().source().clone(),
+                0,
+                text.len() as u64,
+            )
+            .unwrap(),
+        )
     };
     let decodes = |tag: CheckedNodeTag, form: &str| {
         !(tag == refused.0 && form == refused.1) && CheckedNodeKind::decode(tag, form).is_some()
@@ -234,7 +248,7 @@ fn records_go_with_their_applications(
     let owner_of = |record: &fsl_semantics::check::RequirementRecord| {
         node_id(
             package
-                .graph()
+                .checker_record()
                 .function_identity(record.owner().expect("a value-validity owner"))
                 .expect("the owner is a function"),
         )
@@ -279,7 +293,7 @@ fn records_go_with_their_applications(
     // The omitted nodes the checked graph does not hold are the record
     // nodes, one per record with an omitted owner, each naming that owner.
     let graph_ids: BTreeSet<CheckedNodeId> = package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .nodes()
         .map(|node| node_id(node.key()))
@@ -446,7 +460,7 @@ fn an_omitted_owner_leaves_a_shared_application_with_the_written_owners_record()
     );
     let claim = shared_application(&package);
     let application = node_id(claim.node());
-    let function = |name: &str| node_id(package.graph().function_identity(name).unwrap());
+    let function = |name: &str| node_id(package.checker_record().function_identity(name).unwrap());
     let omitted: Vec<&CheckedNodeId> = emission
         .omitted()
         .iter()
@@ -487,7 +501,7 @@ fn an_omitted_owner_leaves_a_shared_application_with_the_written_owners_record()
     assert_eq!(of_application.len(), 1, "only `b`'s record of `x + 1`");
     assert_eq!(
         key_of(&of_application[0].owner),
-        package.graph().function_identity("b").unwrap()
+        package.checker_record().function_identity("b").unwrap()
     );
     let record = of_application[0];
     assert_eq!(
@@ -756,12 +770,12 @@ fn a_function_naming_an_omitted_node_is_omitted_and_the_other_is_written() {
         "the I2 read exports only the independent function"
     );
 
-    let graph = package.graph().semantic_graph();
+    let graph = package.checker_record().semantic_graph();
     let id_for_key = |key: &NodeKey| node_id(key.clone());
     let foreign_id = id_for_key(&foreign_key);
     let area_id = id_for_key(
         &package
-            .graph()
+            .checker_record()
             .function_identity("area")
             .expect("area exists"),
     );
@@ -794,7 +808,7 @@ fn a_function_naming_an_omitted_node_is_omitted_and_the_other_is_written() {
     );
     let keep_id = id_for_key(
         &package
-            .graph()
+            .checker_record()
             .function_identity("keep")
             .expect("keep exists"),
     );

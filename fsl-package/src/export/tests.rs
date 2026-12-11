@@ -143,7 +143,7 @@ fn config_object() -> AuthoredBinding {
 
 fn refused(package: &CheckedPackage, bindings: &[AuthoredBinding]) -> Vec<AbstractionRefusal> {
     package
-        .graph()
+        .checker_record()
         .check_abstraction(bindings)
         .expect_err("the relation refuses")
 }
@@ -154,12 +154,12 @@ fn sole(refusals: Vec<AbstractionRefusal>) -> AbstractionRefusal {
 }
 
 fn clause_item(package: &CheckedPackage, clause: &str) -> OccurrenceKey {
-    let clause = package.graph().state_clause(clause).expect("the clause");
+    let clause = package.checked().state_clause(clause).expect("the clause");
     OccurrenceKey::new(clause.identity().clone(), clause.claim().clone())
 }
 
 fn frame_item(package: &CheckedPackage) -> OccurrenceKey {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let selection = graph
         .resolve_operation(&name("M"), &name("ConfigVersion"), &name("attemptUpdate"))
         .expect("the operation resolves");
@@ -171,7 +171,7 @@ fn frame_item(package: &CheckedPackage) -> OccurrenceKey {
 
 fn function_item(package: &CheckedPackage) -> OccurrenceKey {
     let mut items = package
-        .graph()
+        .checker_record()
         .requirements()
         .iter()
         .filter(|(_, record)| record.requirements().kind() == Capability::ValueValidity)
@@ -202,7 +202,7 @@ fn operation_key() -> AbstractionKey {
 fn a_relation_checks_into_one_binding_per_key() {
     let package = package(CLAUSES);
     let relation = package
-        .graph()
+        .checker_record()
         .check_abstraction(&[config_object(), population(), attempt_update()])
         .expect("the relation checks");
     assert_eq!(relation.len(), 3);
@@ -225,7 +225,7 @@ fn a_relation_checks_into_one_binding_per_key() {
 fn a_partial_relation_checks() {
     let package = package(CLAUSES);
     let relation = package
-        .graph()
+        .checker_record()
         .check_abstraction(&[config_object()])
         .expect("the partial relation checks");
     assert_eq!(relation.len(), 1);
@@ -325,7 +325,7 @@ fn malformed_parameter_and_field_maps_refuse_malformed_declaration() {
     }
     let inherited = object("Sub", "Sub", &[("f", "f")]);
     let relation = package
-        .graph()
+        .checker_record()
         .check_abstraction(&[inherited])
         .expect("a subtype binds a field its supertype declares");
     let Some(CheckedBinding::Object(bound)) =
@@ -341,7 +341,7 @@ fn malformed_parameter_and_field_maps_refuse_malformed_declaration() {
 fn a_frame_binding_relates_to_its_frame_and_anchor_when_a_clause_names_it() {
     let without = package("invariant Versioned using v on M::ConfigVersion at current { true }\n");
     let relation = without
-        .graph()
+        .checker_record()
         .check_abstraction(&[attempt_update()])
         .expect("a frame no clause names still checks");
     let Some(CheckedBinding::Frame(unnamed)) = relation.get(&operation_key()) else {
@@ -351,17 +351,20 @@ fn a_frame_binding_relates_to_its_frame_and_anchor_when_a_clause_names_it() {
 
     let with = package(CLAUSES);
     let relation = with
-        .graph()
+        .checker_record()
         .check_abstraction(&[attempt_update()])
         .expect("the relation checks");
     let Some(CheckedBinding::Frame(named)) = relation.get(&operation_key()) else {
         panic!("the frame is bound");
     };
     let selection = with
-        .graph()
+        .checker_record()
         .resolve_operation(&name("M"), &name("ConfigVersion"), &name("attemptUpdate"))
         .expect("the operation resolves");
-    let (_, checked) = with.graph().operation_frame(&selection).expect("the frame");
+    let (_, checked) = with
+        .checker_record()
+        .operation_frame(&selection)
+        .expect("the frame");
     let nodes = named.frame_nodes().expect("a clause names the operation");
     assert_eq!(nodes.frame(), checked.frame());
     assert_eq!(nodes.anchor(), checked.anchor());
@@ -381,7 +384,7 @@ fn an_inherited_operations_frame_binds_only_at_its_declaring_type() {
         }
     );
     package
-        .graph()
+        .checker_record()
         .check_abstraction(&[frame("Base", "op", &[])])
         .expect("the declaring type binds the operation");
 }
@@ -445,7 +448,7 @@ fn the_export_refuses_each_item_with_an_unbound_element_and_returns_the_others()
         )
         .expect("a fixture key is a valid structural identity"),
         package
-            .graph()
+            .checked()
             .state_clause("Versioned")
             .expect("the clause")
             .claim()
@@ -631,7 +634,7 @@ fn an_item_that_references_no_element_is_bound_with_no_bindings() {
     let package = package(
         "function addBoth using v(x: Int[0, 9], y: Int[0, 9]): Int[0, 18] pure { x + y }\n",
     );
-    let mut items = package.graph().requirements().keys().cloned();
+    let mut items = package.checker_record().requirements().keys().cloned();
     let (Some(item), None) = (items.next(), items.next()) else {
         panic!("one requirement record");
     };

@@ -285,7 +285,10 @@ fn admit(package: &CheckedPackage, post: [i64; 7]) -> AdmittedObservations {
     .expect("the invocation serializes");
     let snapshots = BTreeMap::from([(pre, pre_bytes), (post_ref, post_bytes)]);
     let invocations = BTreeMap::from([(invocation.clone(), invocation_bytes)]);
-    let checked = package.graph().state_clause("Ticked").expect("the clause");
+    let checked = package
+        .checked()
+        .state_clause("Ticked")
+        .expect("the clause");
     let facts = ClauseFacts {
         identity: checked.identity().clone(),
         kind: checked.kind(),
@@ -298,8 +301,8 @@ fn admit(package: &CheckedPackage, post: [i64; 7]) -> AdmittedObservations {
         named_populations: fsl_semantics::source::state_clause_named_reads(checked),
     };
     admit_observations(
-        package.graph().model_selections(),
-        package.graph().scope().types(),
+        package.checked().model_selections(),
+        package.checked().scope().types(),
         &facts,
         &packages,
         ModelNormalizationLimits::default(),
@@ -344,7 +347,7 @@ fn reads(
         .map(|name| {
             let expression = Expression::field(Expression::deref(Expression::name("g")), *name);
             let checked = package
-                .graph()
+                .checker_record()
                 .check_expression(
                     parameters.clone(),
                     &expression,

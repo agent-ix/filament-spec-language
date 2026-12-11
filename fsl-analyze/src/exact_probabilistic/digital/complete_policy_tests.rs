@@ -24,7 +24,7 @@ fn native_ready_with_bound(
         "delay M::Call::c ~ discrete { 0 ms: 1, 1 ms: 1 };\n",
     );
     let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.graph(), "Law");
+    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Law");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let initial = timed
         .initial()
@@ -295,7 +295,7 @@ fn native_undefined_policy_from(
     with_parent_episode: bool,
 ) -> UndefinedPath {
     let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let initial = timed
         .initial()
@@ -553,7 +553,7 @@ fn complete_tick_policy_retains_merged_factors_in_a_completed_parent_episode() {
 
 fn native_automatic_given_path(world: &crate::timed_world::World) -> UndefinedPath {
     let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let cancel = Cancel::new();
     let mut builder = configured(
@@ -645,7 +645,7 @@ fn automatic_given_first_undefined_post_precedes_its_remaining_due_kernel() {
 fn automatic_given_distribution_keeps_distinct_complete_physical_chains() {
     let world = crate::timed_world::ready_zero_share_world(false, true);
     let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.graph(), "ZeroLaw");
+    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "ZeroLaw");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let cancel = Cancel::new();
     let mut builder = configured(

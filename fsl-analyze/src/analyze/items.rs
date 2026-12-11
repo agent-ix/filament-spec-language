@@ -4,12 +4,11 @@
 //! engine's layer-6 settlement map, or classifies its refusal by FR-281's
 //! "Engine refusals" table.
 
-use filament_checked::model::capability::Capability;
-use filament_checked::model::capability::DeclarationFamily;
+use filament_checked::model::capability::{Capability, DeclarationFamily};
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_semantic_value::catalog::CatalogCode;
-use filament_semantic_value::catalog::CatalogCoded;
+use filament_checked::model::terminal::{TerminalKeys, TerminalMismatch};
+use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem, DEFAULT_MAX_CLOCKS};
@@ -33,7 +32,6 @@ use fsl_replay::{
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::request::{DerivedLimit, DerivedLimits, ItemKind, RequestItem, RequirementItem};
 use fsl_route::Mode;
-use fsl_semantics::check::{TerminalKeys, TerminalMismatch};
 use fsl_semantics::family::UnsupportedItem;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
@@ -1267,7 +1265,7 @@ impl JoinPackage<'_> {
     fn anchors(&self, claim: &OccurrenceKey) -> bool {
         match self {
             Self::Source(package) => package
-                .graph()
+                .checker_record()
                 .model_roots()
                 .any(|(_, root)| OccurrenceKey::generated(root) == *claim),
             Self::Package(selections, _) => selections
@@ -1280,7 +1278,7 @@ impl JoinPackage<'_> {
     /// Each selected model's terminal node key.
     fn terminal_keys(&self) -> TerminalKeys {
         match self {
-            Self::Source(package) => package.graph().terminal_keys(),
+            Self::Source(package) => package.checked().terminal_keys(),
             Self::Package(_, keys) => keys.clone(),
         }
     }

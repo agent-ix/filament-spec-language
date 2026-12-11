@@ -7,6 +7,7 @@
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     AssemblyCause, AssemblyRefusal, CheckCause, PackageDeclarations, SemanticCheckRefusal,
     TypeFormFault,
@@ -14,7 +15,6 @@ use fsl_semantics::check::{
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::SelectedModels;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use crate::relationship_navigation::assert_refusal;
@@ -73,7 +73,7 @@ fn assembly_refusal(extra: &[(&str, &str)], declarations: &str) -> (String, Asse
 fn check_with(
     extra: &[(&str, &str)],
     declarations: &str,
-) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let (_, assembled) = unit(extra, declarations);
     assembled.expect("the unit assembles").check(
         CheckMode::Linked,
@@ -82,12 +82,12 @@ fn check_with(
     )
 }
 
-fn checked(declarations: &str) -> CheckedGraph {
+fn checked(declarations: &str) -> SourceCheckedGraph {
     check_with(&[], declarations).unwrap_or_else(|refusals| panic!("{declarations}: {refusals:?}"))
 }
 
 /// The extents of every `claim` occurrence of the checked graph.
-fn claim_extents(graph: &CheckedGraph) -> Vec<&ClaimExtent> {
+fn claim_extents(graph: &SourceCheckedGraph) -> Vec<&ClaimExtent> {
     graph
         .requirements()
         .iter()
@@ -236,19 +236,15 @@ fn a_bounded_population_is_not_an_unbounded_domain_and_the_clause_is_bounded() {
     let (_, kind) = domains.iter().next().expect("one domain");
     assert_eq!(kind, fsl_foundation::bound::DomainKind::Population);
 
-    let [recorded] = bounded.population_bounds() else {
-        panic!("one bound: {:?}", bounded.population_bounds());
+    let [recorded] = bounded.checked().population_bounds() else {
+        panic!("one bound: {:?}", bounded.checked().population_bounds());
     };
     assert_eq!(
-        (
-            recorded.label(),
-            recorded.model(),
-            recorded.maximum()
-        ),
+        (recorded.label(), recorded.model(), recorded.maximum()),
         ("OrdersBound", "M", 3)
     );
     assert_eq!(recorded.population().as_str(), "orders");
-    assert!(unbounded.population_bounds().is_empty());
+    assert!(unbounded.checked().population_bounds().is_empty());
 }
 
 /// A bound on the one population a clause's context type is a

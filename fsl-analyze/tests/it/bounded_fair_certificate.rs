@@ -32,10 +32,10 @@ fn assert_cancelled<T: std::fmt::Debug>(
 #[trace("TC-1406", "FR-201-AC-50")]
 #[test]
 fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
+    use filament_checked::model::probabilistic::Event;
+    use filament_checked::model::probabilistic::ProbForm;
     use fsl_eval::simulation::model::PredicateReading;
     use fsl_eval::simulation::TransitionSystem;
-    use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
     let source = CLAIM
         .replace(">= 0.95", "<= 0.5")
         .replace("eventually[0,2]", "eventually[0,0]");
@@ -82,7 +82,7 @@ use filament_checked::model::probabilistic::ProbForm;
         panic!("the actual input must evaluate as undefined, not refuse or return false");
     };
     let result = subject.check_document(
-        undefined.package.graph().probabilistic_model().claims(),
+        undefined.package.checked().probabilistic_model().claims(),
         &item,
         &bytes,
         limits(),
@@ -106,7 +106,7 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
     );
     let subject = world.checker();
     let item = claim_identity(world.claim("Likely")).unwrap();
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     for phase in [
         BoundedFairProbabilityPhase::Intake,
         BoundedFairProbabilityPhase::Declaration,
@@ -338,7 +338,7 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
     let item = claim_identity(world.claim("Likely")).unwrap();
     assert!(matches!(
         subject.check_document(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &item,
             &bytes,
             limits(),

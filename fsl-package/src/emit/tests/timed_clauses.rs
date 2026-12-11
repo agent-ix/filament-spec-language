@@ -42,7 +42,10 @@ fn checked(
     body: &str,
 ) -> (
     String,
-    Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>,
+    Result<
+        fsl_semantics::check::SourceCheckedGraph,
+        Vec<fsl_semantics::check::SemanticCheckRefusal>,
+    >,
 ) {
     let packages = fsl_model_intake::package_input([document]).unwrap();
     let unit = clocked_unit(body);
@@ -2312,6 +2315,7 @@ fn a_clock_reference_claim_retains_its_original_contract_after_timed_rekey() {
         )
         .unwrap_or_else(|refusals| panic!("the actual source checks: {refusals:?}"));
     let clause = checked
+        .checked()
         .state_clause("Stored")
         .expect("original source clause");
     let (claim, original) = checked
@@ -2434,6 +2438,7 @@ fn a_mixed_presence_and_data_postcondition_keeps_its_original_clause_node() {
         )
         .unwrap_or_else(|refusals| panic!("the mixed clause checks: {refusals:?}"));
     let original = graph
+        .checked()
         .state_clause("Mixed")
         .expect("the original mixed clause");
     assert!(graph.state_clause_has_package_node(original));

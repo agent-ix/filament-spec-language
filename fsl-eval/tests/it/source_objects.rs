@@ -15,6 +15,7 @@ use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::{CheckedPackage, SlotSelectionFailure, SourceOperationClause};
 use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, ModelPackageInput};
 use fsl_semantics::model::observation::{
@@ -22,7 +23,6 @@ use fsl_semantics::model::observation::{
     ClauseSelectionInput, DocumentProvision, DocumentRef, ObservationLimits, OperationFacts,
     Provisions, SelectedAnchor, SelectedObject,
 };
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
@@ -348,7 +348,7 @@ impl Unit {
         let pending = declarations
             .link_dispatch(ModelNormalizationLimits::default())
             .expect("dispatch links");
-        let graph: CheckedGraph = declarations
+        let graph: SourceCheckedGraph = declarations
             .check(
                 CheckMode::Linked,
                 CheckingLimits::default(),
@@ -483,8 +483,8 @@ impl Unit {
         )
     }
 
-    fn graph(&self) -> &CheckedGraph {
-        self.package.graph()
+    fn graph(&self) -> &SourceCheckedGraph {
+        self.package.checker_record()
     }
 
     fn admit(
@@ -492,7 +492,11 @@ impl Unit {
         name: &str,
         input: ClauseSelectionInput,
     ) -> Result<AdmittedObservations, AdmissionFailure> {
-        let clause = self.graph().state_clause(name).expect("the clause");
+        let clause = self
+            .graph()
+            .checked()
+            .state_clause(name)
+            .expect("the clause");
         let facts = ClauseFacts {
             identity: clause.identity().clone(),
             kind: clause.kind(),
@@ -1164,6 +1168,7 @@ fn a_model_owned_anchor_selects_no_source_operation_clause() {
     let unit = Unit::new(Twin::Model, "");
     let operation = unit
         .graph()
+        .checked()
         .state_clause("Qs")
         .expect("the model operation's precondition")
         .operation()

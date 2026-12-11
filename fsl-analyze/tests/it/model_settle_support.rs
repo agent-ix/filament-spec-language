@@ -284,7 +284,7 @@ pub(crate) fn request<'a>(
     >,
     unit: &[u8],
 ) -> ReplayRequestWire {
-    let source = checked.graph().source();
+    let source = checked.checker_record().source();
     let byte_provision = vec![(
         source.authority().to_owned(),
         source.identity().to_owned(),
@@ -376,7 +376,7 @@ pub(crate) fn protocol_anchor(
     // A package that selects no protocol profile has no clause node: the
     // fixture node is then unknown to the replay, which refuses it.
     let node = package
-        .graph()
+        .checked()
         .protocol_node_keys(protocol)
         .and_then(|keys| keys.clause().cloned())
         .unwrap_or_else(|| crate::fixture_ids::node_key("protocol-clause"));

@@ -696,7 +696,7 @@ fn native_prefix_getters_keep_original_template_record_and_finished_instance() {
     let origin = initial_instances[0];
     let declared = &world
         .package
-        .graph()
+        .checked()
         .protocol("R")
         .expect("original declaration")
         .obligations()
@@ -945,7 +945,7 @@ fn native_prefix_codec_original_records_registration_and_reference_collection() 
         let numeric_index = (0..prefix.len()).find(|&i| prefix.transition(i).is_some_and(|t| t.node() == Some("Main/Numeric"))).expect("matched numeric index");
         assert_eq!(prefix.bound_record_matches(numeric_index, &serde_json::json!({"type":"integer","value":"2"})).expect("actual borrowed Value owner"), Some(true));
         let control = system.recording_control_node(numeric).expect("actual control slot");
-        let key = &world.package.graph().protocol_node_keys("R").expect("checked original keys").nodes()[&control];
+        let key = &world.package.checked().protocol_node_keys("R").expect("checked original keys").nodes()[&control];
         let projected = prefix.node_key_json(key).expect("same-scope shared node projection");
         assert!(projected.is_object());
         assert!(prefix.wire_value_matches(key, &projected).expect("actual shared NodeKey codec"));
@@ -1004,7 +1004,7 @@ fn native_prefix_codec_original_records_registration_and_reference_collection() 
                     system.recording_control_node(transition),
                     world
                         .package
-                        .graph()
+                        .checked()
                         .protocol("R")
                         .expect("R")
                         .finish()
@@ -1299,7 +1299,7 @@ fn native_prefix_reader_node_text_and_plain_output_share_original_controls() {
     let system = original(&world, Some(&allowance), Some(&cancel));
     let keys = world
         .package
-        .graph()
+        .checked()
         .protocol_node_keys("R")
         .expect("actual checked keys");
     let expected = keys
@@ -1613,30 +1613,22 @@ fn native_prefix_supplied_value_reference_resolves_authentic_members_and_rejects
                 &declared,
             ),
             (
-                fsl_semantics::model::key::PopulationKey::decode(
-                    "ix://foreign/cells".to_owned(),
-                ),
+                fsl_semantics::model::key::PopulationKey::decode("ix://foreign/cells".to_owned()),
                 "c",
                 &declared,
             ),
             (
-                fsl_semantics::model::key::PopulationKey::decode(
-                    "ix://test/fill/cells".to_owned(),
-                ),
+                fsl_semantics::model::key::PopulationKey::decode("ix://test/fill/cells".to_owned()),
                 "foreign",
                 &declared,
             ),
             (
-                fsl_semantics::model::key::PopulationKey::decode(
-                    "ix://test/fill/cells".to_owned(),
-                ),
+                fsl_semantics::model::key::PopulationKey::decode("ix://test/fill/cells".to_owned()),
                 "c",
                 &unrelated,
             ),
             (
-                fsl_semantics::model::key::PopulationKey::decode(
-                    "ix://test/fill/idles".to_owned(),
-                ),
+                fsl_semantics::model::key::PopulationKey::decode("ix://test/fill/idles".to_owned()),
                 "c",
                 &declared,
             ),
@@ -1713,7 +1705,7 @@ fn native_prefix_supplied_value_bridge_keeps_original_work_storage_and_cancel() 
                         // denial must happen before constructing supplied Value bytes.
                         let node = world
                             .package
-                            .graph()
+                            .checked()
                             .protocol_node_keys("R")
                             .expect("original keys")
                             .nodes()
@@ -1911,7 +1903,7 @@ fn native_prefix_node_text_source_package_roundtrip_and_original_first_denial() 
             |source, source_budget, package, package_budget, cancel, world, package_key| {
                 let source_key = world
                     .package
-                    .graph()
+                    .checked()
                     .protocol_node_keys("R")
                     .expect("original checked control keys")
                     .nodes()
@@ -1992,7 +1984,7 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                 .expect("actual original model member");
             let checked_keys = world
                 .package
-                .graph()
+                .checked()
                 .protocol_node_keys("R")
                 .expect("original checked control keys");
             let source_key = checked_keys

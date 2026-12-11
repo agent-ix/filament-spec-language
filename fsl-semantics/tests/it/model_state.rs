@@ -61,7 +61,7 @@ fn field(name: &str) -> DeclarationKey {
 
 struct Fixture {
     model: StateModel,
-    graph: fsl_semantics::CheckedGraph,
+    graph: fsl_semantics::check::SourceCheckedGraph,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     header: serde_json::Value,
 }
@@ -93,7 +93,7 @@ fn fixture_with(relationships: serde_json::Value) -> Fixture {
             )
             .expect("check model");
     let model = StateModel::new(
-        graph.model_selections(),
+        graph.checked().model_selections(),
         graph.scope().types(),
         &packages,
         ModelNormalizationLimits::default(),
@@ -370,7 +370,7 @@ fn a_states_observation_matches_the_environment_fr106_admits_from_the_same_docum
     assert!(observation.out_of_range.is_empty());
 
     let (admitted, _usage) = admit_current_snapshot(
-        fixture.graph.model_selections(),
+        fixture.graph.checked().model_selections(),
         fixture.graph.scope().types(),
         &fixture.packages,
         ModelNormalizationLimits::default(),
@@ -381,7 +381,7 @@ fn a_states_observation_matches_the_environment_fr106_admits_from_the_same_docum
     .expect("FR-106 admits the same document");
 
     let (_, universe) = declared_type_universe_for(
-        fixture.graph.model_selections(),
+        fixture.graph.checked().model_selections(),
         &fixture.packages,
         ModelNormalizationLimits::default(),
         &config_version_key(),
@@ -433,7 +433,7 @@ fn a_changed_state_observes_its_changed_field() {
         .observation(&state, label("changed"))
         .expect("observation");
     let (_, universe) = declared_type_universe_for(
-        fixture.graph.model_selections(),
+        fixture.graph.checked().model_selections(),
         &fixture.packages,
         ModelNormalizationLimits::default(),
         &config_version_key(),
@@ -654,7 +654,7 @@ fn a_states_observation_navigates_the_relationships_its_snapshot_listed() {
         .observation(&state, label("state"))
         .expect("observation");
     let (admitted, _) = admit_current_snapshot(
-        fixture.graph.model_selections(),
+        fixture.graph.checked().model_selections(),
         fixture.graph.scope().types(),
         &fixture.packages,
         ModelNormalizationLimits::default(),
@@ -664,7 +664,7 @@ fn a_states_observation_navigates_the_relationships_its_snapshot_listed() {
     )
     .expect("FR-106 admits the same document");
     let (_, universe) = declared_type_universe_for(
-        fixture.graph.model_selections(),
+        fixture.graph.checked().model_selections(),
         &fixture.packages,
         ModelNormalizationLimits::default(),
         &config_version_key(),

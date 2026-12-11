@@ -115,7 +115,7 @@ protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
         let model = world.system();
         let protocol = world
             .package
-            .graph()
+            .checked()
             .protocol("Concurrent")
             .expect("checked on-each protocol");
         let capacities = Capacities::admit(protocol, &[]).expect("original native capacities");
@@ -151,7 +151,7 @@ protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
                 .expect("actual native reference"),
         );
         let protocol = package
-            .graph()
+            .checked()
             .protocol("Concurrent")
             .expect("original protocol");
         let body = &protocol.obligations().captures()[0].initializer();

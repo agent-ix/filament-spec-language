@@ -44,7 +44,7 @@ pub use handoff::RefinementHandoffRefusal;
 
 pub(crate) fn refinement_step_rows(package: &CheckedPackage, key: &NodeKey) -> Option<u64> {
     package
-        .graph()
+        .checker_record()
         .refinement_emitting(key)
         .map(|(refinement, _)| refinement.steps().len())
         .and_then(|rows| u64::try_from(rows).ok())
@@ -399,13 +399,14 @@ impl CheckedClosureHandle {
     /// name declared as another kind, or a refinement with no emitted node.
     pub fn refinement_node_key(&self, name: &str) -> Result<NodeKey, RefinementKeyRefusal> {
         use filament_checked::model::refinement::RefinementEmissionFailure;
-        let graph = self.checked_package().graph();
+        let graph = self.checked_package().checker_record();
         let Some(refinement) = graph
+            .checked()
             .refinements()
             .iter()
             .find(|refinement| refinement.name() == name)
         else {
-            return Err(if graph.state_clause(name).is_some() {
+            return Err(if graph.checked().state_clause(name).is_some() {
                 RefinementKeyRefusal::NotARefinement {
                     name: name.to_owned(),
                 }

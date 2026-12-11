@@ -2,6 +2,10 @@
 //! FR-201's bounded checker adapter starts from an admitted checked model and
 //! reaches it only through the claim binder.
 
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ReachTarget;
 use filament_exact::{Cancel, CancelCause, Integer, NodeKey, Rational};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
@@ -15,10 +19,6 @@ use fsl_replay::{
     ProbabilityDocumentLimits, ProbabilityPackageRequest, ProbabilityProductKey,
     ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySubjectInput,
 };
-use filament_checked::model::probabilistic::Bound;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ReachTarget;
 use ix_trace_rs::trace;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -52,12 +52,13 @@ fn world_with(extra: &str) -> World {
 }
 
 fn claims(world: &World) -> &[CheckedProbabilisticClaim] {
-    world.package().graph().probabilistic_model().claims()
+    world.package().checked().probabilistic_model().claims()
 }
 
 fn claim_refs(world: &World) -> Vec<fsl_replay::ClaimRef<'_>> {
-    let graph = world.package().graph();
+    let graph = world.package().checker_record();
     graph
+        .checked()
         .probabilistic_model()
         .claims()
         .iter()
@@ -67,8 +68,9 @@ fn claim_refs(world: &World) -> Vec<fsl_replay::ClaimRef<'_>> {
 }
 
 fn by_form(world: &World, wanted: impl Fn(&ProbForm) -> bool) -> fsl_replay::ClaimRef<'_> {
-    let graph = world.package().graph();
+    let graph = world.package().checker_record();
     graph
+        .checked()
         .probabilistic_model()
         .claims()
         .iter()
@@ -110,7 +112,7 @@ fn at_most(bound: &Bound) -> Option<&Rational> {
 
 fn node_of(claim: fsl_replay::ClaimRef<'_>) -> NodeKey {
     claim
-        .facts()
+        .claim()
         .occurrence()
         .expect("a checked claim has a package identity")
         .node()
@@ -207,6 +209,24 @@ fn bound_claim_reconstructs_its_graph_and_reports_the_values_member() {
     let rejection = rejected(check(&system, claims(&world), &node_of(claim), &empty));
     assert_eq!(rejection.rule, ProbabilityCertificateRule::Malformed);
     assert_eq!(rejection.at, ProbabilityCertificateLocus::Member("values"));
+}
+
+/// A source-checked subject holds no package claim facts. Replay binds the
+/// claim by the occurrence the checked claim holds, so the absent package
+/// facts are not read as a package with no claims.
+#[trace("TC-636", "FR-400-AC-73")]
+#[test]
+fn source_route_binds_a_claim_without_package_claim_facts() {
+    let world = world_with(LIKELY);
+    let system = ModelSystem::new(world.subject().simulation).expect("model admits");
+    assert!(system.input().package_probabilistic_facts().is_none());
+
+    let (subject, root) = system_and_root(&world);
+    let node = node_of(threshold(&world, at_least, 1, 2));
+    assert!(matches!(
+        check(&subject, claims(&world), &node, &rooted(&root, one())),
+        Ok(ExactProbabilityCertificateCheck::Accepted(_))
+    ));
 }
 
 #[trace("TC-636")]
@@ -635,7 +655,9 @@ fn binder_refuses_unbound_nodes_and_unsupported_forms() {
 
     // A node no claim of the full list carries binds nothing.
     let foreign = node_of(claim_refs(&other)[0]);
-    assert!(claim_refs(&world).into_iter().all(|claim| node_of(claim) != foreign));
+    assert!(claim_refs(&world)
+        .into_iter()
+        .all(|claim| node_of(claim) != foreign));
     assert_eq!(
         check(&system, claims(&world), &foreign, &certificate),
         Err(ExactProbabilityGraphError::ClaimNotBound)

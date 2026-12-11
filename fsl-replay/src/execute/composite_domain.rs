@@ -189,7 +189,7 @@ pub(super) fn derive(
     package: &CheckedPackage,
     limit: u64,
 ) -> Result<Positions, ReplayRefusal> {
-    let types = package.graph().scope().types();
+    let types = package.checked().scope().types();
     let enums = enum_declarations(package);
     let mut found: BTreeMap<DomainKey, Authored> = BTreeMap::new();
     let mut pending: Vec<Pending<'_>> = parameters

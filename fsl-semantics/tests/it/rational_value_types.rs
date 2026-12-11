@@ -7,8 +7,8 @@
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{AggregateTerm, BindingValue, BodyTerm, LeafTerm, MemberTerm, Owner};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -92,7 +92,10 @@ fn document(types: Vec<Value>, extra_constructs: Vec<Value>, fields: &[(&str, &s
     serde_json::to_vec(&value).expect("fixture encoding")
 }
 
-fn assemble(document: &[u8], body: &str) -> Result<CheckedGraph, Vec<(Code, Option<String>)>> {
+fn assemble(
+    document: &[u8],
+    body: &str,
+) -> Result<SourceCheckedGraph, Vec<(Code, Option<String>)>> {
     let declarations = match admit_and_assemble_with_body(document, body) {
         Ok(declarations) => declarations,
         Err(refusal) => {
@@ -632,7 +635,7 @@ fn references_in_node(node: &fsl_semantics::check::SemanticNode) -> Vec<filament
 }
 
 fn assert_rational_carrier_uses_unit(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     unit: &fsl_semantics::check::SemanticNode,
 ) {
     let carriers: Vec<_> = graph

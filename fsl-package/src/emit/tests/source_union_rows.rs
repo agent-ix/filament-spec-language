@@ -128,7 +128,7 @@ fn emitted(declarations: &str) -> (CheckedPackage, Emission, Value) {
 /// The composite declaration `name` of `package`'s type environment.
 fn declaration<'p>(package: &'p CheckedPackage, name: &str) -> &'p CompositeDeclaration {
     package
-        .graph()
+        .checker_record()
         .scope()
         .types()
         .composites()
@@ -287,7 +287,7 @@ fn mutually_recursive_unions_each_get_a_row_under_their_type_handle_and_settled_
     );
     let rows = emission.selected_source_union_rows();
     assert_eq!(rows.len(), 2);
-    let types = package.graph().scope().types();
+    let types = package.checker_record().scope().types();
     for name in ["Left", "Right"] {
         let handle = declaration(&package, name).key();
         let row = rows
@@ -424,12 +424,12 @@ fn guard_inputs(package: &CheckedPackage, emission: &Emission) -> GuardInputs {
         panic!("Shape is a union");
     };
     let node = package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .node(emission.selected_source_union_rows()[0].settled_key.clone())
         .expect("the union node");
     let emitted: HashMap<NodeKey, CheckedNodeId> = package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .nodes()
         .map(|node| (node.key(), node_id(node.key())))

@@ -159,7 +159,7 @@ fn frame_occurrence_region_is_the_first_naming_clauses_operation_reference() {
 
     // A frame occurrence with no region refuses; placing every occurrence
     // emits.
-    let graph = base.package.graph();
+    let graph = base.package.checker_record();
     let frames: Vec<_> = graph
         .semantic_graph()
         .nodes()

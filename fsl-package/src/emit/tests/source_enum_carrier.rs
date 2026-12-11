@@ -52,7 +52,7 @@ fn source_enum_carrier_preserves_original_rows_shapes_order_and_unused_case() {
         ("Level", true, ["LOW", "MID", "HIGH"].as_slice()),
     ] {
         let binding = source
-            .graph()
+            .checker_record()
             .scope()
             .enums()
             .iter()
@@ -123,7 +123,7 @@ fn source_enum_carrier_builds_the_original_runtime_world_from_persisted_rows() {
     assert_eq!(bare.first_unread_node_form(), None);
     let world = bare.world().expect("source enum world");
     let retained = world.clone();
-    for binding in source.graph().scope().enums() {
+    for binding in source.checker_record().scope().enums() {
         let crate::EnumScope::NamedSource { name } = world
             .source_enums()
             .classify_shape(&binding.shape(), &mut ledger)

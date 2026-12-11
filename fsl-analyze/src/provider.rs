@@ -2163,7 +2163,7 @@ pub fn routed_item<'d>(
         registry.register(descriptor.clone()).ok()?;
     }
     let record = fsl_route::request::items_from_requirements(
-        package.graph().requirements(),
+        package.checker_record().requirements(),
         &registry,
         named,
     )
@@ -2174,7 +2174,7 @@ pub fn routed_item<'d>(
     }
     let extent = crate::analyze::document::boolean_value_clause_extent(package, claim)?;
     let result_bound = package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .node(claim.node().clone())?
         .semantic_type()?;
@@ -2226,7 +2226,7 @@ pub(crate) fn routed_contract_item<'d>(
         registry.register(descriptor.clone()).ok()?;
     }
     let record = fsl_route::request::items_from_requirements(
-        package.graph().requirements(),
+        package.checker_record().requirements(),
         &registry,
         named,
     )
@@ -2237,7 +2237,7 @@ pub(crate) fn routed_contract_item<'d>(
     }
     let extent = crate::analyze::document::boolean_value_clause_extent(package, claim)?;
     let result_bound = package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .node(claim.node().clone())?
         .semantic_type()?
@@ -2586,7 +2586,7 @@ pub(crate) fn read_package_with_graph<'p>(
     Result<fsl_package::AdmittedPackageRead<'p>, NotAdmitted>,
     Option<fsl_package_base::EmissionGraph>,
 ) {
-    let Ok(identity) = LibraryName::new(package.graph().package_name()) else {
+    let Ok(identity) = LibraryName::new(package.checked().package_name()) else {
         return (Err(NotAdmitted::Other(None)), None);
     };
     let emission = match emit_selected_for_analysis(package, selections, emit) {
@@ -2878,7 +2878,7 @@ pub(crate) fn finish(
     let declared = match &work.selection {
         ProviderSelection::Composition(target) => match &work.package {
             WorkPackage::Checked(package) => package
-                .graph()
+                .checker_record()
                 .compositions()
                 .iter()
                 .find(|composition| composition.node() == target.claim().node())

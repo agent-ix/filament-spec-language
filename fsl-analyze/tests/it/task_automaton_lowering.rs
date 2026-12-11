@@ -942,7 +942,7 @@ fn an_en6_only_registry_keeps_unnamed_schedule_requests_bounded() {
             &SubjectSelection::default(),
             selections,
             &registry,
-            &[world.package.graph().source().clone()],
+            &[world.package.checker_record().source().clone()],
             &binding,
             &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         );

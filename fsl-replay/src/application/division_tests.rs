@@ -136,7 +136,7 @@ fn division_owner_selection_reaches_public_compile_source_execution_and_strict_r
                 let key = acquired
                     .handle
                     .package
-                    .graph()
+                    .checker_record()
                     .function_identity(name)
                     .expect("actual checked function");
                 let callable = acquired

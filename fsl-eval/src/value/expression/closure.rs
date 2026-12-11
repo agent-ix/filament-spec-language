@@ -29,7 +29,7 @@
 //! `Machine` behind this adapter (retired at S9) is outside it. The
 //! steppable `no_std` evaluator (IR-590, S6) is where AC-8 is exercised.
 
-use fsl_semantics::ExpressionRecord;
+use filament_checked::model::expression::ExpressionRecord;
 use std::collections::BTreeSet;
 use std::marker::PhantomData;
 use std::ops::Deref;
@@ -133,8 +133,8 @@ where
                 continue;
             }
             if package
-                .graph()
-                .evaluator_functions()
+                .checked()
+                .functions()
                 .callable_by_identity(&identity)
                 .is_some()
             {
@@ -158,7 +158,7 @@ where
             parameters,
             arguments,
             environment,
-            self.package.graph().evaluator_scope().types(),
+            self.package.checked().scope().types(),
             meter,
         )
     }
@@ -194,8 +194,8 @@ where
     fn signature(&self, callable: &NodeKey) -> Option<Signature> {
         let package = self.declaring(callable.clone())?;
         let function = package
-            .graph()
-            .evaluator_functions()
+            .checked()
+            .functions()
             .callable_by_identity(callable)?;
         Some(Signature::new(
             function
@@ -211,8 +211,8 @@ where
         let package = self.declaring(callable.clone())?;
         Some(
             package
-                .graph()
-                .evaluator_functions()
+                .checked()
+                .functions()
                 .function_by_identity(callable)?
                 .body()
                 .location()
@@ -234,8 +234,8 @@ where
             return Ok(());
         }
         let function = package
-            .graph()
-            .evaluator_functions()
+            .checked()
+            .functions()
             .callable_by_identity(callable)
             .ok_or_else(|| InputRefusal::UnknownFunction(identity_spelling(callable)))?;
         self.admit(function.parameters(), arguments, environment, meter)
@@ -249,12 +249,7 @@ where
     ) -> Result<(), RequestRefusal> {
         let function = self
             .declaring(callable.clone())
-            .and_then(|package| {
-                package
-                    .graph()
-                    .evaluator_functions()
-                    .callable_by_identity(callable)
-            })
+            .and_then(|package| package.checked().functions().callable_by_identity(callable))
             .ok_or(RequestRefusal::NotAdmitted)?;
         if function.parameters().len() != arguments.len() {
             return Err(RequestRefusal::NotAdmitted);
@@ -262,8 +257,8 @@ where
         let types = self
             .declaring(callable.clone())
             .ok_or(RequestRefusal::NotAdmitted)?
-            .graph()
-            .evaluator_scope()
+            .checked()
+            .scope()
             .types();
         for (parameter, ((_, value_type), argument)) in
             function.parameters().iter().zip(arguments).enumerate()
@@ -374,15 +369,16 @@ where
                 expression,
                 parameters,
             } => {
-                let graph = self.package.graph();
+                let graph = self.package.checked();
                 let evaluator_expression = expression.term();
                 let evaluator_formed_units = evaluator_expression.formed_units();
                 let mut machine = Machine::new(
-                    graph.evaluator_scope(),
+                    graph.scope(),
                     graph,
+                    Some(self.package.clock_declaration_table()),
                     environment,
                     meter,
-                    graph.evaluator_dispatch_tables(),
+                    graph.dispatch_tables(),
                 )
                 .with_session_limits(self.session_limits)
                 .with_live_context(context.clone())

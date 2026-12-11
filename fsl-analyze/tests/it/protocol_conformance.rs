@@ -1142,7 +1142,7 @@ fn a_compiled_handoff_publishes_its_source_provision() {
     write(&request, &handoff_path).expect("the checked handoff is written");
     let handoff = compile(&handoff_path).expect("the handoff compiles in process");
 
-    let unit_source = handoff.checked().graph().source();
+    let unit_source = handoff.checked().checker_record().source();
     let library_source = RawSourceRef::new("local", format!("library:{}", library_path.display()))
         .expect("the library source label is valid");
     assert_eq!(handoff.sources().get(unit_source), Some(source.as_bytes()));

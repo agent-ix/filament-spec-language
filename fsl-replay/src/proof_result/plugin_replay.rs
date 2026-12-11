@@ -142,11 +142,11 @@ impl PluginReplayContext {
             observation,
             source_documents,
         } = invocation;
-        let graph = checked.package().graph();
+        let graph = checked.package().checker_record();
         let functions = (0..)
-            .map_while(|index| graph.function_state(index))
+            .map_while(|index| graph.checked().functions().function_state(index))
             .filter_map(|state| {
-                let callable = graph.callable(state.name())?;
+                let callable = graph.checked().functions().callable(state.name())?;
                 let name = Identifier::new(state.name()).ok();
                 Some((
                     callable.identity().clone(),
@@ -205,7 +205,7 @@ impl PluginReplayContext {
                     let owner = record
                         .owner()
                         .filter(|_| record.requirements().kind() == Capability::ValueValidity)
-                        .filter(|owner| graph.callable(owner).is_some())
+                        .filter(|owner| graph.checked().functions().callable(owner).is_some())
                         .and_then(|owner| Identifier::new(owner).ok());
                     (key.clone(), owner)
                 })

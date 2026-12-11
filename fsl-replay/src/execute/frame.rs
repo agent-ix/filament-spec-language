@@ -17,10 +17,10 @@ use filament_checked::model::operation::CheckedOperationFrame;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentRef, FrameWitness, Provisions};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use super::{
@@ -168,7 +168,7 @@ pub fn replay_frame(
     let compiled = recompile(&request, packages, &limits)?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
-    let graph = compiled.checked.package().graph();
+    let graph = compiled.checked.package().checker_record();
     let (context, operation_frame) = resolve_target(graph, target, &package_name)?;
     check_identities(payload, operation_frame).map_err(ReplayRefusal::FrameIdentity)?;
 
@@ -383,7 +383,7 @@ fn operation_name(operation: &FrameOperation) -> Option<OperationName> {
 /// declaring type is another) is `malformed-declaration`, since the target
 /// names the declaring object.
 pub(crate) fn resolve_target<'g>(
-    graph: &'g CheckedGraph,
+    graph: &'g SourceCheckedGraph,
     target: &FrameOperation,
     package: &LibraryName,
 ) -> Result<(filament_exact::EffectiveId, &'g CheckedOperationFrame), ReplayRefusal> {

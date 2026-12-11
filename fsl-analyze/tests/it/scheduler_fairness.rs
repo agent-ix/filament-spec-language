@@ -188,7 +188,7 @@ impl Chatter {
     }
 
     fn clause(&self) -> &CheckedTemporalClause {
-        self.checked.graph().temporal_clauses()[self.clause_index].clause()
+        self.checked.checked().temporal_clauses()[self.clause_index].clause()
     }
 
     fn item(&self) -> ModelCheckItem<'_> {
@@ -236,7 +236,7 @@ impl Chatter {
             + std::borrow::Borrow<TemporalCounterexample<ProtocolTransition>>,
     {
         let unit = unit_text(&self.body).into_bytes();
-        let node = &self.checked.graph().temporal_clauses()[self.clause_index];
+        let node = &self.checked.checked().temporal_clauses()[self.clause_index];
         let clause_node = node.identity().clone();
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
         let subject = self.subject();
@@ -466,13 +466,13 @@ fn scheduling_adversarial_admits_the_lasso_that_starves_a_branch() {
     let fair = Chatter::with_prefix(BOUNDED, "", EVENTUALLY, &IS_ONE);
     let adversarial_package = adversarial
         .checked
-        .graph()
+        .checked()
         .protocol_node_keys("Chatter")
         .and_then(|keys| keys.clause().clone())
         .expect("emitted protocol clause");
     let fair_package = fair
         .checked
-        .graph()
+        .checked()
         .protocol_node_keys("Chatter")
         .and_then(|keys| keys.clause().clone())
         .expect("emitted protocol clause");
@@ -480,8 +480,8 @@ fn scheduling_adversarial_admits_the_lasso_that_starves_a_branch() {
         adversarial_package, fair_package,
         "distinct package identities"
     );
-    let adversarial_node = &adversarial.checked.graph().temporal_clauses()[0];
-    let fair_node = &fair.checked.graph().temporal_clauses()[1];
+    let adversarial_node = &adversarial.checked.checked().temporal_clauses()[0];
+    let fair_node = &fair.checked.checked().temporal_clauses()[1];
     assert_ne!(adversarial_node.identity(), fair_node.identity());
     assert_ne!(
         OccurrenceKey::new(
@@ -743,7 +743,7 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
     let branch = paired("fair weak whole Chatter::Both::s;");
     let protocol = branch
         .checked
-        .graph()
+        .checked()
         .protocol("Chatter")
         .expect("protocol");
     let parallel = protocol
@@ -785,7 +785,7 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
     let attempt = paired("fair weak each Chatter::Done;");
     let protocol = attempt
         .checked
-        .graph()
+        .checked()
         .protocol("Chatter")
         .expect("protocol");
     let done = protocol
@@ -974,13 +974,13 @@ fn a_compensation_uses_its_finite_temporal_profile() {
     let pay_subject = subject(&checked, &documents, initial.clone(), "Pay", "c");
     let system = sc_system(&pay_subject);
     let mut selections = tcb_01_event_position_selection(&checked);
-    let source = checked.graph().source();
+    let source = checked.checker_record().source();
     selections.extend(
         checked
-            .graph()
+            .checked()
             .protocols()
             .iter()
-            .zip(checked.graph().protocol_facts())
+            .zip(checked.checker_record().protocol_facts())
             .flat_map(|(protocol, facts)| {
                 protocol
                     .obligations()
@@ -1141,7 +1141,7 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
         let package_form = bare
             .temporal_clause_form(&occurrence)
             .expect("package form retains compensation fairness");
-        let source_clause = checked.graph().temporal_clauses()[0].clause();
+        let source_clause = checked.checked().temporal_clauses()[0].clause();
         let expected: Vec<_> = source_clause.protocol_fairness().to_vec();
         let actual: Vec<_> = package_form
             .protocol_fairness
@@ -1240,7 +1240,7 @@ fn liveness_over_an_ra_parallel_is_decided_under_visibility_fairness() {
     let mut subject = chatter.subject();
     let checked = chatter
         .checked
-        .graph()
+        .checked()
         .protocol("Chatter")
         .expect("the protocol");
     subject.memory = ResolvedMemory::resolve(

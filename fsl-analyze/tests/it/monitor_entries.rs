@@ -708,7 +708,7 @@ fn try_root_bytes_with(
         .map(|(id, c)| (id.index(), *c + premises.capacity_delta))
         .collect();
     let root = plan.root_premises();
-    let clause_key = package.graph().temporal_clauses()[0].identity();
+    let clause_key = package.checked().temporal_clauses()[0].identity();
     let wire = MonitorPlanWire {
         clause: &clause_key,
         formula: plan.program().formula(),

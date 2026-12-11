@@ -2325,7 +2325,7 @@ pub(super) fn check(
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    let claim = bind_claim(claims, item, cancel)?;
     if fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         == Some(filament_checked::model::temporal::TemporalProfile::Timed)
     {

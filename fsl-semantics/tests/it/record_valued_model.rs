@@ -21,6 +21,7 @@ use fsl_forms::build_unit;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::{IntakeLimits, SourceIdentity};
 use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::intake::{admit, admit_unit, read_domain_package};
@@ -30,7 +31,6 @@ use fsl_semantics::model::observation::{
     DocumentRef, FrameChange, FrameFacts, FrameVerdict, ObservationLimits, OperationFacts,
     PathStep, Provisions,
 };
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -326,7 +326,9 @@ fn the_type_environment_gives_record_fields_the_record_value_type() {
         .function_identity("previous")
         .expect("the optional model field reader");
     let read = graph
-        .function_by_identity(previous)
+        .checked()
+        .functions()
+        .function_by_identity(&previous)
         .expect("the checked field reader")
         .body();
     assert_eq!(
@@ -466,7 +468,7 @@ fn prohibited_record_forms_refuse_and_a_finite_recursive_record_is_retained() {
 
 struct World {
     declarations: PackageDeclarations,
-    graph: CheckedGraph,
+    graph: SourceCheckedGraph,
     packages: fsl_semantics::model::intake::ModelPackageInput,
 }
 
@@ -535,7 +537,7 @@ impl World {
         let reference = reference("current");
         let provision = BTreeMap::from([(reference.clone(), text.as_bytes().to_vec())]);
         admit_current_snapshot(
-            self.graph.model_selections(),
+            self.graph.checked().model_selections(),
             self.graph.scope().types(),
             &self.packages,
             ModelNormalizationLimits::default(),
@@ -553,7 +555,7 @@ impl World {
     fn address_of(&self, closure: &ObjectClosure) -> FieldValue {
         let account = self.account();
         let universe = population_universe_for(
-            self.graph.model_selections(),
+            self.graph.checked().model_selections(),
             &self.packages,
             ModelNormalizationLimits::default(),
             account.clone(),
@@ -622,7 +624,7 @@ impl World {
             operation: self.operation(operation),
         };
         let admitted = admit_frame_invocation(
-            self.graph.model_selections(),
+            self.graph.checked().model_selections(),
             self.graph.scope().types(),
             &facts,
             &self.packages,

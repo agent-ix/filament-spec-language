@@ -183,8 +183,9 @@ fn certificate(
 
 /// The package's `RingIsQueueTwin` refinement with its facts.
 fn twin_refinement(world: &RingWorld) -> fsl_replay::SourceRefinement<'_> {
-    let graph = world.package().graph();
+    let graph = world.package().checker_record();
     graph
+        .checked()
         .refinements()
         .iter()
         .zip(graph.refinement_facts())

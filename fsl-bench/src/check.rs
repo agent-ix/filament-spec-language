@@ -18,6 +18,7 @@ use fsl_forms::{BinaryOperator, BuiltinType, Expression, FunctionDeclaration, Ty
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{AssemblyLimits, AssemblyRefusal};
 use fsl_semantics::check::{EnumBinding, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -27,7 +28,6 @@ use fsl_semantics::value::enumeration::{
     AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
 };
 use fsl_semantics::value::{NodeOwner, OwnerSelection, OwnerSubject};
-use fsl_semantics::CheckedGraph;
 
 /// One pre-admitted source unit and model selection for measuring type
 /// assembly independently of source parsing and model intake.
@@ -329,7 +329,9 @@ pub fn enum_members(functions: usize, binding: &EnumBinding) -> PackageDeclarati
 }
 
 /// Check `declarations` at the default checking limits (NFR-011).
-pub fn check(declarations: PackageDeclarations) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+pub fn check(
+    declarations: PackageDeclarations,
+) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     declarations.check(
         CheckMode::Linked,
         CheckingLimits::default(),

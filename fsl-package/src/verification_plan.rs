@@ -397,7 +397,7 @@ pub fn validate_verification_plan(
             reason: alloc::format!("unsupported format {:?}", plan.format),
         });
     }
-    let expected = package.graph().package_name();
+    let expected = package.checked().package_name();
     if plan.package != expected {
         return Err(VerificationPlanRefusal::PackageIdentityMismatch {
             expected: expected.into(),

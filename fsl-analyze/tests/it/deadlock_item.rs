@@ -51,12 +51,12 @@ fn derived(terminal: &str) -> (Vec<ItemObligation<Subject>>, Vec<ItemObligation<
         ModelTemporalItem {
             occurrence: &first,
             subject: &subject,
-            package: checked.graph(),
+            package: checked.checker_record(),
         },
         ModelTemporalItem {
             occurrence: &second,
             subject: &subject,
-            package: checked.graph(),
+            package: checked.checker_record(),
         },
     ];
     let authored = items.iter().map(ModelTemporalItem::obligation).collect();
@@ -122,11 +122,11 @@ fn state_graph_items_share_the_subject_deadlock_item() {
     let temporal = [ModelTemporalItem {
         occurrence: &occurrence,
         subject: &subject,
-        package: checked.graph(),
+        package: checked.checker_record(),
     }];
     let state_graph = [ModelStateGraphItem {
         subject: &subject,
-        package: checked.graph(),
+        package: checked.checker_record(),
     }];
 
     let derived = derived_items(&temporal, &[], &state_graph, OVER_M);
@@ -140,7 +140,7 @@ fn state_graph_items_share_the_subject_deadlock_item() {
     };
     let graph_only = [ModelStateGraphItem {
         subject: &graph_only_subject,
-        package: checked.graph(),
+        package: checked.checker_record(),
     }];
     let graph_only_derived = derived_items(&[], &[], &graph_only, OVER_M);
     assert_eq!(
@@ -156,7 +156,7 @@ fn state_graph_items_share_the_subject_deadlock_item() {
     );
     let graph_only = [ModelStateGraphItem {
         subject: &subject,
-        package: opted_out.graph(),
+        package: opted_out.checker_record(),
     }];
     assert!(derived_items(&[], &[], &graph_only, OVER_M).is_empty());
 }

@@ -10,17 +10,17 @@
 //! definedness condition of every atom it reads and of every guard a step
 //! reads.
 
+use filament_checked::model::observation::Observation;
+use filament_checked::node::NodeId;
 use filament_checked::node::{
     Arithmetic, CheckedLiteral, Connective, IntegerDivisionOperator, NodeKind, OrderedKind,
 };
+use filament_checked::CheckedNode;
 use filament_exact::{Integer, OrderingOperator, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_walk::drop_children;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Flow, Fold, Kids};
-use filament_checked::model::observation::Observation;
-use filament_checked::CheckedNode;
-use filament_checked::node::NodeId;
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -823,18 +823,18 @@ mod tests {
     use crate::smt::layout::{StateCopy, StateLayout, StateRef};
     use crate::smt::script::{Comparison, Term};
     use crate::smt::SmtEncodingRefusal;
+    use filament_checked::model::observation::Observation;
+    use filament_checked::node::NodeId;
     use filament_checked::node::{
         Arithmetic, CheckedLiteral, Connective, IntegerDivisionOperator, NodeKind, OrderedKind,
     };
+    use filament_checked::CheckedNode;
     use filament_exact::{Integer, IntegerInterval, OrderingOperator, ValueType};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use filament_semantic_value::declaration::EqualityOperator;
     use fsl_forms::{BinaryOperator, Expression};
     use fsl_package::CheckedPackage;
     use fsl_semantics::check::PackageDeclarations;
-    use filament_checked::model::observation::Observation;
-    use filament_checked::CheckedNode;
-    use filament_checked::node::NodeId;
     use ix_trace_rs::trace;
     use std::ops::Not;
 
@@ -1319,7 +1319,7 @@ mod tests {
         let subject = SymbolicSubject {
             objects: Vec::new(),
             initial: Vec::new(),
-            types: package.graph().evaluator_scope().types(),
+            types: package.checked().scope().types(),
             package,
         };
         let layout = StateLayout::of(&subject).expect("an empty universe has a layout");
@@ -1346,7 +1346,7 @@ mod tests {
     #[test]
     fn the_fold_reads_as_the_recursive_reading_did() {
         let package = package();
-        let graph = package.graph();
+        let graph = package.checked();
         let mut rng = Rng(0x2545_F491_4F6C_DD1D);
         let (mut compared, mut refused, mut unbound, mut restored) = (0, 0, 0, 0);
         for round in 0..4000 {
@@ -1356,7 +1356,7 @@ mod tests {
             } else {
                 int(&mut rng, depth, &mut Vec::new())
             };
-            let Ok(checked) = graph.check_expression(
+            let Ok(checked) = package.checker_record().check_expression(
                 parameters(),
                 &expression,
                 None,
@@ -1435,7 +1435,7 @@ mod tests {
             .spawn(|| {
                 let package = package();
                 let checked = package
-                    .graph()
+                    .checker_record()
                     .check_expression(
                         parameters(),
                         &chain(300),
@@ -1471,7 +1471,7 @@ mod tests {
                     .with_nodes(u64::try_from(8 * DEPTH).unwrap_or(u64::MAX))
                     .with_work_budget(u64::MAX >> 8);
                 let checked = package
-                    .graph()
+                    .checker_record()
                     .check_expression(parameters(), &chain(DEPTH), None, CheckMode::Linked, limits)
                     .expect("the chain checks");
                 let root = checked.term().body().root();

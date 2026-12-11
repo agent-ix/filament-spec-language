@@ -156,7 +156,8 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) identities: Late<Vec<Option<NodeKey>>>,
     pub(in crate::check) lowered_protocol_members:
         Late<BTreeMap<String, crate::check::lowering::AdmittedProtocolMembers>>,
-    pub(in crate::check) model_correspondence: Late<identity::ModelCorrespondence>,
+    pub(in crate::check) model_correspondence:
+        Late<filament_checked::model::correspondence::ModelCorrespondence>,
     pub(in crate::check) operation_frames: Late<Vec<CheckedOperationFrame>>,
     pub(in crate::check) parameter_spans: Late<BTreeMap<(NodeKey, filament_exact::Origin), Span>>,
     pub(in crate::check) semantic_graph: Late<SemanticGraph>,

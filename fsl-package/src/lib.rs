@@ -555,7 +555,7 @@ pub mod test_support {
 /// wire do not resolve. One case per export.
 ///
 /// ```compile_fail,E0599
-/// fn named(graph: fsl_semantics::CheckedGraph) {
+/// fn named(graph: fsl_semantics::check::SourceCheckedGraph) {
 ///     let _ = fsl_package::CheckedPackage::link_with(graph, Vec::new());
 /// }
 /// ```

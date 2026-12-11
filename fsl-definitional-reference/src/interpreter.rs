@@ -10,7 +10,7 @@ use filament_semantic_value::temporal::StateClauseKind;
 
 use filament_checked::CheckedNode;
 use fsl_semantics::check::FrameWrite;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 
 use crate::{ReferenceRefusal, TinyMdp};
 
@@ -57,7 +57,7 @@ pub fn measure_mass_at_most(
 /// Computes the exact probability of a Boolean predicate over one checked
 /// random-parameter support, binding each support value into `parameter_slot`.
 pub fn checked_support_probability(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     random: &filament_checked::model::probabilistic::CheckedRandomParameter,
     parameter_slot: usize,
     locals: &[Value],
@@ -82,7 +82,7 @@ pub fn checked_support_probability(
 /// Computes the exact expected integer or rational reward over one checked
 /// random-parameter support.
 pub fn checked_support_expected_reward(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     random: &filament_checked::model::probabilistic::CheckedRandomParameter,
     parameter_slot: usize,
     locals: &[Value],
@@ -111,7 +111,7 @@ pub fn checked_support_expected_reward(
 /// random parameter. Each support value must lead to exactly one enumerated
 /// post-state under the checked postconditions.
 pub fn checked_random_operation_mdp(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     operation: &str,
     parameter: &str,
     locals: &[Value],
@@ -123,6 +123,7 @@ pub fn checked_random_operation_mdp(
         ));
     }
     let random = graph
+        .checked()
         .probabilistic_model()
         .random_parameters()
         .iter()
@@ -136,6 +137,7 @@ pub fn checked_random_operation_mdp(
         return Err(unsupported("random parameter slot outside checked frame"));
     }
     let clauses: Vec<_> = graph
+        .checked()
         .state_clauses()
         .iter()
         .filter(|clause| {
@@ -225,7 +227,7 @@ impl ReferenceTransitionGraph {
     /// every pre/post state pair. When no postcondition exists, the operation
     /// is interpreted as a stutter; unsupported clause nodes refuse by name.
     pub fn from_operation(
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         operation: &str,
         locals: &[Value],
         states: Vec<ReferenceFiniteState>,
@@ -236,6 +238,7 @@ impl ReferenceTransitionGraph {
             ));
         }
         let clauses: Vec<_> = graph
+            .checked()
             .state_clauses()
             .iter()
             .filter(|clause| {
@@ -323,7 +326,7 @@ impl ReferenceTransitionGraph {
 /// Checks state changes against the admitted operation effect row. The tiny
 /// fragment supports field writes only; object and relationship effects refuse.
 pub(crate) fn operation_frame_allows_transition(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     operation: &str,
     locals: &[Value],
     before: &ReferenceFiniteState,
@@ -419,7 +422,7 @@ impl ReferenceTimedTrace {
     /// an intermediate time.
     pub fn eventually_within(
         &self,
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         predicate: CheckedNode<'_>,
         locals: &[Value],
         origin: &Rational,
@@ -458,7 +461,7 @@ impl ReferenceLasso {
     /// represented infinite trace.
     pub fn eventually(
         &self,
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         predicate: CheckedNode<'_>,
         locals: &[Value],
     ) -> Result<bool, ReferenceRefusal> {
@@ -474,7 +477,7 @@ impl ReferenceLasso {
     /// represented infinite trace.
     pub fn always(
         &self,
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         predicate: CheckedNode<'_>,
         locals: &[Value],
     ) -> Result<bool, ReferenceRefusal> {
@@ -920,7 +923,7 @@ impl ReferenceFiniteState {
 /// integer comparisons, equality, conjunction, negation, and integer addition
 /// or subtraction by a literal. Every other checked node refuses by name.
 pub fn evaluate_boolean(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     expression: CheckedNode<'_>,
     locals: &[Value],
     pre_state: &ReferenceFiniteState,
@@ -938,7 +941,7 @@ pub fn evaluate_boolean(
 pub fn evaluate_finite_value(
     // Kept so the public signature and its workspace callers stay unchanged;
     // the finite fragment reads no graph data.
-    _graph: &CheckedGraph,
+    _graph: &SourceCheckedGraph,
     expression: CheckedNode<'_>,
     locals: &[Value],
     pre_state: &ReferenceFiniteState,

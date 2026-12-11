@@ -145,7 +145,7 @@ impl FixtureDocuments {
             Self::Litmus(_) => "test/litmus",
         };
         subject.roles = checked
-            .graph()
+            .checked()
             .protocol(protocol)
             .expect("actual checked protocol")
             .roles()
@@ -299,7 +299,7 @@ pub(super) fn with_fixture_routes_and_unbound_subject_for(
     documents.set_packages(compiled.packages().clone());
     let protocol_keys = compiled
         .checked()
-        .graph()
+        .checked()
         .protocol_node_keys(protocol)
         .expect("original checked protocol keys");
     let definitions = protocol_keys.compensations();

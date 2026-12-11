@@ -346,7 +346,7 @@ fn d10_units(reverse: bool) -> D10Units {
     .into_value();
     let clause = checked[0]
         .package()
-        .graph()
+        .checked()
         .state_clause("I")
         .expect("D10 precondition exists");
     let clause_node = clause.identity().clone();

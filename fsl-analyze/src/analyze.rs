@@ -4630,7 +4630,7 @@ impl AnalyzeRecord {
                     Err(CounterexampleWireError::Unspelled("value-check scope"))
                 });
             };
-            let scope = package.graph().scope();
+            let scope = package.checked().scope();
             return Some(fsl_replay::assignments_wire_with_enum_members(
                 &found.parameters,
                 found.reproduced.assignment(),

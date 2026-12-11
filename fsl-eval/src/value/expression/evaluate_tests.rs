@@ -137,8 +137,9 @@ mod tests {
             );
             trail.consequents = limits.map(ConsequentObservation::new);
             let (evaluation, trail) = Machine::new(
-                package.graph().evaluator_scope(),
-                package.graph(),
+                package.checked().scope(),
+                package.checked(),
+                Some(package.clock_declaration_table()),
                 &objects,
                 &mut meter,
                 &[],
@@ -218,7 +219,7 @@ mod tests {
         let package = fsl_package::CheckedPackage::link(graph);
         let field = || Expression::field(Expression::deref(Expression::name("self")), "items");
         let checked = package
-            .graph()
+            .checker_record()
             .check_clause_expression(
                 vec![(
                     "self".to_owned(),
@@ -259,7 +260,7 @@ mod tests {
         let objects = |reference, items: Value| {
             ObjectEnvironment::new(
                 ObjectClosure::new(
-                    package.graph().evaluator_scope().types(),
+                    package.checked().scope().types(),
                     [(reference, vec![("items", FieldValue::Present(items))])],
                     &[],
                 )
@@ -279,8 +280,9 @@ mod tests {
             trail.receiver_invocation = context.then(|| identity("i1"));
             let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
             let (result, trail) = Machine::with_pre(
-                package.graph().evaluator_scope(),
-                package.graph(),
+                package.checked().scope(),
+                package.checked(),
+                Some(package.clock_declaration_table()),
                 &post,
                 Some(&pre),
                 Some(&reads),
@@ -537,8 +539,9 @@ mod tests {
     #[test]
     fn all_instances_under_a_protocol_clause_evaluates() {
         let (package, _identity) = population_function_package();
-        let graph = package.graph();
-        let expression = graph
+        let graph = package.checked();
+        let expression = package
+            .checker_record()
             .check_expression(
                 vec![("p".to_owned(), ValueType::Population(Some(3)))],
                 &Expression::all_instances(
@@ -567,13 +570,14 @@ mod tests {
         let arguments = vec![Value::Population(population_id)];
         let evaluator_expression = &expression;
         let evaluation = Machine::with_pre(
-            graph.evaluator_scope(),
+            graph.scope(),
             graph,
+            None,
             &objects,
             None,
             Some(&reads),
             &mut meter,
-            graph.evaluator_dispatch_tables(),
+            graph.dispatch_tables(),
         )
         .run(
             evaluator_expression.term().body().root(),
@@ -597,7 +601,7 @@ mod tests {
         use filament_semantic_value::absence::AbsenceMode;
 
         let (package, _identity) = population_function_package();
-        let graph = package.graph();
+        let graph = package.checked();
         let a = match normalize(
             &domain_package("bundle.qsl174-ac10-seam"),
             ModelNormalizationLimits::UNLIMITED,
@@ -609,7 +613,8 @@ mod tests {
                 .expect("model.A has a type-level effective declaration"),
             other => panic!("expected a completed effective view, got {other:?}"),
         };
-        let expression = graph
+        let expression = package
+            .checker_record()
             .check_expression(
                 vec![
                     ("p".to_owned(), ValueType::Population(Some(3))),
@@ -647,13 +652,14 @@ mod tests {
         let evaluator_expression = &expression;
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let present = Machine::with_pre(
-            graph.evaluator_scope(),
+            graph.scope(),
             graph,
+            None,
             &objects,
             None,
             Some(&reads),
             &mut meter,
-            graph.evaluator_dispatch_tables(),
+            graph.dispatch_tables(),
         )
         .run(
             evaluator_expression.term().body().root(),
@@ -678,13 +684,14 @@ mod tests {
         ];
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let missing = Machine::with_pre(
-            graph.evaluator_scope(),
+            graph.scope(),
             graph,
+            None,
             &objects,
             None,
             Some(&reads),
             &mut meter,
-            graph.evaluator_dispatch_tables(),
+            graph.dispatch_tables(),
         )
         .run(
             evaluator_expression.term().body().root(),
@@ -699,7 +706,8 @@ mod tests {
             other => panic!("expected the ordinary absent-key result, got {other:?}"),
         }
 
-        let undefined_expression = graph
+        let undefined_expression = package
+            .checker_record()
             .check_expression(
                 vec![
                     ("p".to_owned(), ValueType::Population(Some(3))),
@@ -727,13 +735,14 @@ mod tests {
         let evaluator_undefined_expression = &undefined_expression;
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let undefined = Machine::with_pre(
-            graph.evaluator_scope(),
+            graph.scope(),
             graph,
+            None,
             &objects,
             None,
             Some(&reads),
             &mut meter,
-            graph.evaluator_dispatch_tables(),
+            graph.dispatch_tables(),
         )
         .run(
             evaluator_undefined_expression.term().body().root(),
@@ -850,13 +859,14 @@ mod tests {
         ))];
         let evaluator_expression = &expression;
         let evaluation = Machine::with_pre(
-            graph.evaluator_scope(),
-            &graph,
+            graph.checked().scope(),
+            graph.checked(),
+            None,
             &objects,
             None,
             Some(&reads),
             &mut meter,
-            graph.evaluator_dispatch_tables(),
+            graph.checked().dispatch_tables(),
         )
         .run(
             evaluator_expression.term().body().root(),
@@ -971,7 +981,7 @@ mod tests {
         );
         let objects = ObjectEnvironment::new(
             ObjectClosure::new(
-                graph.evaluator_scope().types(),
+                graph.scope().types(),
                 [(
                     reference.clone(),
                     vec![(
@@ -987,13 +997,14 @@ mod tests {
         let arguments = vec![Value::Reference(reference)];
         let evaluator_expression = &expression;
         let evaluation = Machine::with_pre(
-            graph.evaluator_scope(),
-            &graph,
+            graph.checked().scope(),
+            graph.checked(),
+            None,
             &objects,
             None,
             Some(&reads),
             &mut meter,
-            graph.evaluator_dispatch_tables(),
+            graph.checked().dispatch_tables(),
         )
         .run(
             evaluator_expression.term().body().root(),
@@ -1071,8 +1082,9 @@ mod tests {
             identity: "current".to_owned(),
         };
         let mut machine = CheckedMachine::new(
-            package.graph().evaluator_scope(),
-            package.graph(),
+            package.checked().scope(),
+            package.checked(),
+            Some(package.clock_declaration_table()),
             &objects,
             &mut meter,
             &[],
@@ -1210,12 +1222,13 @@ mod tests {
     #[test]
     fn an_unwitnessed_out_of_type_operand_equal_to_a_witnessed_value_still_faults() {
         let (package, _identity) = population_function_package();
-        let graph = package.graph();
+        let graph = package.checked();
         let range = ValueType::Int(
             IntegerInterval::new(Integer::from(0_i64), Integer::from(1000_i64))
                 .expect("a non-empty interval"),
         );
-        let expression = graph
+        let expression = package
+            .checker_record()
             .check_expression(
                 vec![("x".to_owned(), range.clone()), ("y".to_owned(), range)],
                 &Expression::binary(
@@ -1237,13 +1250,14 @@ mod tests {
         let outside = Value::Integer(Integer::from(-1_i64));
         let evaluator_expression = &expression;
         let fault = Machine::with_pre(
-            graph.evaluator_scope(),
+            graph.scope(),
             graph,
+            None,
             &objects,
             None,
             Some(&reads),
             &mut meter,
-            graph.evaluator_dispatch_tables(),
+            graph.dispatch_tables(),
         )
         .run(
             evaluator_expression.term().body().root(),
@@ -1295,7 +1309,7 @@ mod tests {
             |operator| Expression::binary(operator, Expression::name("f"), Expression::name("g"));
         let run = |expression: &Expression| {
             let checked = package
-                .graph()
+                .checker_record()
                 .check_clause_expression(
                     vec![
                         ("f".to_owned(), double.clone()),
@@ -1319,8 +1333,9 @@ mod tests {
                 None,
             );
             let (evaluation, trail) = Machine::new(
-                package.graph().evaluator_scope(),
-                package.graph(),
+                package.checked().scope(),
+                package.checked(),
+                Some(package.clock_declaration_table()),
                 &objects,
                 &mut meter,
                 &[],
@@ -1434,8 +1449,9 @@ mod tests {
                 None,
             );
             let (_, trail) = Machine::new(
-                package.graph().evaluator_scope(),
-                package.graph(),
+                package.checked().scope(),
+                package.checked(),
+                Some(package.clock_declaration_table()),
                 &objects,
                 &mut meter,
                 &[],

@@ -145,7 +145,7 @@ fn a_checked_invariant_refused_condition_reports_the_internal_failure() {
     let (disposition, refused_at) = crate::spine::clause::temporal::observed_disposition(
         observed.stopped,
         observed.result,
-        compiled.package.graph(),
+        compiled.package.checker_record(),
         std::slice::from_ref(&compiled.source),
         &mut meter,
     );

@@ -649,7 +649,7 @@ pub(crate) fn invariant_root(
     clause: InvariantClause<'_>,
 ) -> Result<filament_semantic_value::provenance::OccurrenceKey, ClauseRootRefusal> {
     package
-        .graph()
+        .checked()
         .state_clauses()
         .iter()
         .find(|candidate| {

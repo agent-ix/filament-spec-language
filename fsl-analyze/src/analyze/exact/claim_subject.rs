@@ -147,7 +147,7 @@ fn monitor_context(
     let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
     let occurrence = claim
-        .facts().occurrence()
+        .claim().occurrence()
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
     let binding = match (&claim.over(), binding) {
         (None, None) => Vec::new(),
@@ -236,12 +236,12 @@ mod tests {
     #[test]
     fn identity_is_the_occurrence_node_no_model_and_its_ordinal() {
         let checked = link();
-        let claims = crate::test_claims::claim_refs(checked.package().graph());
+        let claims = crate::test_claims::claim_refs(checked.package().checker_record());
         let [claim] = claims.as_slice() else {
             panic!("one probabilistic claim");
         };
         let claim = *claim;
-        let occurrence = claim.facts().occurrence().expect("an assembled claim");
+        let occurrence = claim.claim().occurrence().expect("an assembled claim");
         let identity = claim_identity(claim).expect("an identity");
         assert_eq!(identity.node(), occurrence.node());
         assert_eq!(identity.model(), None);
@@ -251,7 +251,7 @@ mod tests {
     #[test]
     fn monitor_context_binds_the_over_parameter_to_the_instance_key() {
         let checked = link();
-        let claims = crate::test_claims::claim_refs(checked.package().graph());
+        let claims = crate::test_claims::claim_refs(checked.package().checker_record());
         let [claim] = claims.as_slice() else {
             panic!("one probabilistic claim");
         };
@@ -264,7 +264,7 @@ mod tests {
             .expect("the over parameter node")
             .clone();
         let expected = StateContext {
-            root: ContextRoot::Clause(claim.facts().occurrence().expect("an occurrence").clone()),
+            root: ContextRoot::Clause(claim.claim().occurrence().expect("an occurrence").clone()),
             profile: fsl_semantics::check::temporal_profile_from_identity(
                 claim.profile().identity(),
             )
@@ -283,12 +283,12 @@ mod tests {
     #[test]
     fn unsupported_graph_refusals_name_the_claim_form_and_occurrence() {
         let checked = link();
-        let claim_list = crate::test_claims::claim_refs(checked.package().graph());
+        let claim_list = crate::test_claims::claim_refs(checked.package().checker_record());
         let [claim] = claim_list.as_slice() else {
             panic!("one probabilistic claim");
         };
         let claim = *claim;
-        let occurrence = claim.facts().occurrence().expect("an assembled claim");
+        let occurrence = claim.claim().occurrence().expect("an assembled claim");
         let locus = fsl_replay::claim_locus_wire(occurrence).expect("a wire locus");
         let limits = crate::exact_probabilistic::ExactProbLimits::default();
         let errors = [
@@ -331,12 +331,12 @@ mod tests {
     #[test]
     fn bounded_monitor_translation_refusal_names_the_claim_form_and_occurrence() {
         let checked = link();
-        let claim_list = crate::test_claims::claim_refs(checked.package().graph());
+        let claim_list = crate::test_claims::claim_refs(checked.package().checker_record());
         let [claim] = claim_list.as_slice() else {
             panic!("one probabilistic claim");
         };
         let claim = *claim;
-        let occurrence = claim.facts().occurrence().expect("an assembled claim");
+        let occurrence = claim.claim().occurrence().expect("an assembled claim");
         let locus = fsl_replay::claim_locus_wire(occurrence).expect("a wire locus");
         let meter = fsl_replay::AccountingLimits::default().0;
         let subject = super::super::SubjectLimits {

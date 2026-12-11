@@ -31,9 +31,9 @@ use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::{BinaryOperator, Expression, FunctionDeclaration};
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 /// FR-090: `CheckedPackage::call`/`evaluate` return `Evaluation { outcome:
@@ -217,7 +217,7 @@ fn evaluate_refuses_expression_from_another_checked_graph() {
 /// dependency closure -- every fixture here declares no import, so E4
 /// never has a real dependency to populate (see [`CheckedPackage`]'s own
 /// `dependencies` field doc).
-fn link(graph: CheckedGraph) -> CheckedPackage {
+fn link(graph: SourceCheckedGraph) -> CheckedPackage {
     CheckedPackage::link(graph)
 }
 
@@ -592,7 +592,7 @@ fn h2_a_declaration_not_callable_by_name_is_refused_like_an_undeclared_one() {
         .unwrap(),
     );
     assert!(
-        package.graph().declares_function("internal_guard"),
+        package.checker_record().declares_function("internal_guard"),
         "the package holds the declaration, so H2 is not H1"
     );
     let held = QualifiedName::unqualified("internal_guard").unwrap();

@@ -172,7 +172,7 @@ fn a_single_existential_envelope_is_checked_for_its_kind_and_subject() {
     let world = crate::graph_world::temporal_config_world();
     let occurrence = world
         .package
-        .graph()
+        .checked()
         .hyper_clauses()
         .iter()
         .find(|clause| clause.name() == "HyperProgress")
@@ -358,7 +358,7 @@ fn a_state_graph_envelope_with_another_kind_or_claim_is_refused() {
         .clone();
     let hyper = world
         .package
-        .graph()
+        .checked()
         .hyper_clauses()
         .iter()
         .find(|clause| clause.name() == "HyperProgress")

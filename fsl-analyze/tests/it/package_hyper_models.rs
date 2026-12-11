@@ -111,7 +111,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
         .expect("source oracle before deletion");
     let source = compiled.checked();
-    let source_clause = &source.graph().hyper_clauses()[0];
+    let source_clause = &source.checked().hyper_clauses()[0];
     let source_evaluator_clause = source_clause;
     let models = [
         std::fs::read(ws.path("model.json")).expect("model"),
@@ -194,7 +194,8 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         })
         .collect();
     let source_systems: Vec<_> = source_clause
-        .identity().aliases()
+        .identity()
+        .aliases()
         .iter()
         .map(|alias| {
             ModelSystem::for_hyper_alias(
@@ -279,7 +280,10 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     for left in &reachable[0] {
         for right in &reachable[1] {
             for (index, formula) in package_source_clause.formula().nodes().iter().enumerate() {
-                if !matches!(formula, filament_checked::model::temporal::FormulaNode::Holds { .. }) {
+                if !matches!(
+                    formula,
+                    filament_checked::model::temporal::FormulaNode::Holds { .. }
+                ) {
                     continue;
                 }
                 let atom =
@@ -355,7 +359,6 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause: &package_source_clause,
-            facts: &package_facts,
             evaluator_clause: &clause,
             subjects: subjects
                 .iter()

@@ -73,7 +73,7 @@ pub(super) fn locate(
     let mismatch = |cause: ScalarIdentityMismatch| ReplayRefusal::ScalarIdentity(Box::new(cause));
     let (segment, callable) = lookup(compiled.own(), function)?;
     let package = compiled.checked.package();
-    let graph = package.graph().semantic_graph();
+    let graph = package.checker_record().semantic_graph();
     let semantic = graph.node(node.clone()).ok_or_else(|| {
         mismatch(ScalarIdentityMismatch::Node {
             node: node.clone(),
@@ -103,8 +103,9 @@ pub(super) fn locate(
         })
     };
     let location = package
-        .graph()
-        .occurrence(semantic.key().clone(), occurrence)
+        .checked()
+        .occurrences()
+        .resolve(&semantic.key().clone(), occurrence)
         .filter(|location| match &location.origin {
             BodyOrigin::Body { function, .. } => function == segment.as_str(),
             BodyOrigin::Measure { .. }
@@ -117,8 +118,9 @@ pub(super) fn locate(
         .cloned()
         .ok_or_else(refused)?;
     let state = package
-        .graph()
-        .function_by_identity(callable.identity().clone())
+        .checked()
+        .functions()
+        .function_by_identity(&callable.identity().clone())
         .ok_or_else(|| fault("function-identity-has-a-checked-body"))?;
     let (left, right) = equality_operands(state.body(), &location)
         .ok_or_else(|| fault("claimed-node-has-a-checked-twin"))?;

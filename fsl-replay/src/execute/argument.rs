@@ -123,7 +123,7 @@ impl EnumDeclaration {
 /// ascending UTF-8 byte order of their names.
 pub(super) fn enum_declarations(package: &CheckedPackage) -> Vec<EnumDeclaration> {
     let declared = package
-        .graph()
+        .checker_record()
         .scope()
         .enums()
         .iter()
@@ -132,7 +132,7 @@ pub(super) fn enum_declarations(package: &CheckedPackage) -> Vec<EnumDeclaration
             members: binding.declaration.declaration().members().to_vec(),
         });
     let variant_types = package
-        .graph()
+        .checked()
         .scope()
         .variant_types()
         .iter()
@@ -300,7 +300,7 @@ impl<'a> ReferenceModel<'a> {
         packages: &'a fsl_semantics::model::intake::ModelPackageInput,
         limits: ModelNormalizationLimits,
     ) -> Self {
-        Self::from_selections(package.graph().model_inputs(), packages, limits)
+        Self::from_selections(package.checker_record().model_inputs(), packages, limits)
     }
 
     /// The same reference-universe adapter for a package selected from
@@ -350,7 +350,7 @@ pub(super) fn convert_arguments(
     model: &ReferenceModel<'_>,
 ) -> Result<Converted, Stopped> {
     convert_arguments_from_projection(
-        package.graph().scope().types(),
+        package.checked().scope().types(),
         enum_declarations(package),
         declared,
         values,

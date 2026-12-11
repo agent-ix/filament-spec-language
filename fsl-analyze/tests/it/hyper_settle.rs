@@ -751,7 +751,7 @@ fn routed_hp4_hyper_item_settles_unsupported_requested_capability() {
     let world = crate::graph_world::temporal_config_world();
     let node = world
         .package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .nodes()
         .find(|node| node.semantic_form() == "hyperproperty")

@@ -209,7 +209,7 @@ fn occurrences_in(
     function: &str,
     keep: impl Fn(&fsl_semantics::check::SemanticNode) -> bool,
 ) -> Vec<ScalarOccurrence> {
-    let graph = unit.checked.package().graph();
+    let graph = unit.checked.package().checker_record();
     graph
         .occurrences()
         // A scalar application is an `expression` occurrence; a Boolean
@@ -242,7 +242,11 @@ fn the_application(unit: &Unit, function: &str, operator: ScalarOperator) -> Sca
 
 fn parameter_node(unit: &Unit, function: &str, name: &str) -> NodeKey {
     let package = unit.checked.package();
-    let callable = package.graph().callable(function).expect("declared");
+    let callable = package
+        .checked()
+        .functions()
+        .callable(function)
+        .expect("declared");
     let keys = callable_parameter_keys(package, &callable).expect("parameter nodes");
     let position = callable
         .parameters()
@@ -1008,9 +1012,14 @@ fn node_unit(
         source,
         fsl_model_intake::package_input([document.as_slice()]).unwrap(),
     );
-    let graph = unit.checked.package().graph();
-    let ValueType::Collection(declared) =
-        &graph.callable("shape").expect("declared").parameters()[0].1
+    let graph = unit.checked.package().checker_record();
+    let ValueType::Collection(declared) = &graph
+        .checked()
+        .functions()
+        .callable("shape")
+        .expect("declared")
+        .parameters()[0]
+        .1
     else {
         panic!("s is a collection");
     };

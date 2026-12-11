@@ -751,7 +751,10 @@ pub(super) fn check(
     let ProbForm::LongRunFraction { bound, .. } = &original.form() else {
         return Err(Error::ObjectiveMismatch);
     };
-    let minimum = matches!(bound, filament_checked::model::probabilistic::Bound::AtLeast(_));
+    let minimum = matches!(
+        bound,
+        filament_checked::model::probabilistic::Bound::AtLeast(_)
+    );
     let post = crate::probability_certificate::document::general_long_run::read_with_metadata(
         post,
         budget.limits,
@@ -1387,7 +1390,7 @@ mod tests {
         let system = world.system();
         let claim = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -1405,7 +1408,7 @@ mod tests {
         let system = world.system();
         let original = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -1509,7 +1512,7 @@ mod tests {
         let system = world.system();
         let original = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -1731,7 +1734,7 @@ mod tests {
         let system = world.system();
         let original = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -1884,7 +1887,7 @@ mod tests {
                     values: Vec::new(),
                     components: Vec::new(),
                 },
-                unit: timed.source().unit_node.clone(),
+                unit: timed.source().unit_node().clone(),
                 scale,
                 reading: crate::ProbabilityLimitReading::Liminf,
                 ranking: Vec::new(),
@@ -1983,7 +1986,7 @@ mod tests {
         let system = world.system();
         let original = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -2413,7 +2416,7 @@ mod tests {
         let system = world.system();
         let original = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -2465,7 +2468,7 @@ mod tests {
                 values: Vec::new(),
                 components: Vec::new(),
             },
-            unit: timed.source().unit_node.clone(),
+            unit: timed.source().unit_node().clone(),
             scale: 1,
             reading: crate::ProbabilityLimitReading::Liminf,
             ranking: Vec::new(),

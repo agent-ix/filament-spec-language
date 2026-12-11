@@ -101,7 +101,7 @@ pub(super) fn admit(
     let package = declaring.package;
     admit_from_projection(
         request,
-        package.graph().scope().types(),
+        package.checked().scope().types(),
         &compiled.reference_model(package),
         function,
         references,

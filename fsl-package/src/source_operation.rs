@@ -12,9 +12,9 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::function::FunctionState;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{NodeTag, Owner, SemanticNode, SourceOwner};
 use fsl_semantics::model::domain_package::DomainPackageRecord;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 /// An authored source operation contract clause selected by its checked
@@ -83,7 +83,7 @@ pub(crate) struct DeclaredSourceOperation<'g> {
 impl<'g> DeclaredSourceOperation<'g> {
     /// The owner of the unit that declares the operation's type, or `None`
     /// when the graph holds no source-owned node of that type.
-    pub(crate) fn owner(&self, graph: &'g CheckedGraph) -> Option<&'g SourceOwner> {
+    pub(crate) fn owner(&self, graph: &'g SourceCheckedGraph) -> Option<&'g SourceOwner> {
         match source_node_for_declaration(graph, self.object)?.owner() {
             Some(Owner::Source(owner)) => Some(owner),
             _ => None,
@@ -96,7 +96,7 @@ impl<'g> DeclaredSourceOperation<'g> {
 #[ix_trace_rs::string_edge]
 #[implements("FR-390-AC-70")]
 pub(crate) fn declared_source_operations(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
 ) -> impl Iterator<Item = DeclaredSourceOperation<'_>> {
     graph
         .source_packages()
@@ -126,11 +126,11 @@ pub(crate) fn declared_source_operations(
 /// The source-owned `model`/`object_type` node of `declaration`.
 #[ix_trace_rs::string_edge]
 pub(crate) fn source_node_for_declaration<'a>(
-    graph: &'a CheckedGraph,
+    graph: &'a SourceCheckedGraph,
     declaration: &DeclarationKey,
 ) -> Option<&'a SemanticNode> {
     graph.semantic_graph().nodes().find(|node| {
-        graph.resolve_declaration(node.key()) == Some(declaration)
+        graph.checked().resolve_declaration(&node.key()) == Some(declaration)
             && matches!(node.owner(), Some(Owner::Source(_)))
             && node.node_tag() == NodeTag::Model
             && node.semantic_form() == "object_type"
@@ -165,7 +165,7 @@ impl CheckedPackage {
         anchor: &NodeKey,
         clause: &SourceOperationClause,
     ) -> Result<FunctionState<'_>, SlotSelectionFailure> {
-        let graph = self.graph();
+        let graph = self.checker_record();
         let malformed = || SlotSelectionFailure::MalformedNode(anchor.clone());
         let operation = declared_source_operations(graph)
             .find(|operation| operation.anchor == *anchor)
@@ -203,11 +203,15 @@ impl CheckedPackage {
         if matches.next().is_some() {
             return Err(malformed());
         }
-        graph.function_state(index).ok_or_else(|| {
-            SlotSelectionFailure::Fault(InternalFault::new(
-                "FR-531",
-                "source-operation-clause-function-is-checked",
-            ))
-        })
+        graph
+            .checked()
+            .functions()
+            .function_state(index)
+            .ok_or_else(|| {
+                SlotSelectionFailure::Fault(InternalFault::new(
+                    "FR-531",
+                    "source-operation-clause-function-is-checked",
+                ))
+            })
     }
 }

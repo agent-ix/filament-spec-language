@@ -13,6 +13,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use filament_checked::model::protocol::{
+    CheckedActivation, CheckedLifetime, CheckedOrdering, CheckedProtocol, CheckedTerminalMember,
+};
+use filament_checked::model::semantic_graph::Operator;
 use filament_checked::node::{NodeKind, Visit};
 use filament_checked::CheckedBody;
 use filament_checked::CheckedNode;
@@ -24,8 +28,8 @@ use filament_exact::NodeKey;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
-use fsl_semantics::check::{BodyTerm, LeafTerm, NodeTag, Operator};
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{BodyTerm, LeafTerm, NodeTag};
 use ix_trace_rs::implements;
 
 use super::{checked_occurrence, occurrence_has_role, EmitRefusal};
@@ -51,15 +55,16 @@ pub(super) struct PendingRow<L = CheckedProtocolLocation> {
 /// requires.
 #[implements("FR-1048-AC-4")]
 pub(super) fn checked_protocol_locations(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
 ) -> Result<Vec<CheckedProtocolSemanticLocation>, EmitRefusal> {
     let mut slots = Vec::new();
     let mut roots = HashSet::new();
-    for protocol in graph.protocols() {
+    for protocol in graph.checked().protocols() {
         // A refused protocol writes no node, so none of its slots is
         // emitted (FR-503).
         let emitted = graph
+            .checked()
             .protocol_node_keys(protocol.name())
             .and_then(|keys| keys.clause())
             .is_some_and(|clause| emitted_node_ids.contains_key(clause));
@@ -105,7 +110,7 @@ pub(super) fn checked_protocol_locations(
 
 /// The rows of one slot's walk, appended to `pending` in visit order.
 pub(super) fn slot_rows(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     body: &CheckedBody,
     applications: &HashMap<&Location, Vec<(NodeKey, filament_exact::Origin)>>,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -131,7 +136,7 @@ type WireRow<L> = Option<(String, L)>;
 /// attribute the checker recorded one for, not only of a derefed one.
 #[implements("FR-1048-AC-4")]
 pub(super) fn term_rows<L>(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     root: CheckedNode<'_>,
     applications: &HashMap<&Location, Vec<(NodeKey, filament_exact::Origin)>>,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -348,7 +353,7 @@ fn always_application(node: CheckedNode<'_>) -> bool {
 /// Each `expression` occurrence of an application node located under one of
 /// `origins`, by location, ascending by node and then ordinal.
 pub(super) fn applications_at<'g>(
-    graph: &'g CheckedGraph,
+    graph: &'g SourceCheckedGraph,
     origins: &HashSet<&Origin>,
 ) -> HashMap<&'g Location, Vec<(NodeKey, filament_exact::Origin)>> {
     let mut at: HashMap<&'g Location, Vec<(NodeKey, filament_exact::Origin)>> = HashMap::new();
@@ -378,7 +383,7 @@ pub(super) fn applications_at<'g>(
 /// nodes at other locations too: a lowering that joins its parts through a
 /// binding node (an IEEE ordering binds its operands once) reaches them
 /// only that way.
-fn reachable_operands(graph: &CheckedGraph, key: &NodeKey) -> HashSet<NodeKey> {
+fn reachable_operands(graph: &SourceCheckedGraph, key: &NodeKey) -> HashSet<NodeKey> {
     let mut reached: HashSet<NodeKey> = HashSet::new();
     let mut pending: Vec<NodeKey> = vec![key.clone()];
     while let Some(key) = pending.pop() {
@@ -411,7 +416,7 @@ fn reachable_operands(graph: &CheckedGraph, key: &NodeKey) -> HashSet<NodeKey> {
 /// `deref` and the `project` over it at one position; an implicit coercion
 /// and its operand are two positions at one location.
 fn term_application<'c>(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     node: CheckedNode<'_>,
     candidates: &'c [(NodeKey, filament_exact::Origin)],
     taken: &[&NodeKey],
@@ -537,7 +542,7 @@ fn wire_location(location: &Location) -> Option<(String, CheckedProtocolLocation
 /// Whether `key` names an application node of operator class `class`. The
 /// class is read from the node, never from the key's path: a recursion-group
 /// member's key carries its group's declaration path (FSpec FR-322-AC-274).
-fn has_operator(graph: &CheckedGraph, key: &NodeKey, class: Operator) -> bool {
+fn has_operator(graph: &SourceCheckedGraph, key: &NodeKey, class: Operator) -> bool {
     matches!(
         graph.semantic_graph().node(key.clone()).map(|node| node.body()),
         Some(BodyTerm::Application(application)) if application.operator == class
@@ -611,7 +616,7 @@ protocol Places using p over (call: Reference<C::ConfigVersion>) on each (opened
             &ZeroRewardEvaluator,
         )
         .expect("the protocol checks");
-        let capture = graph.protocols()[0]
+        let capture = graph.checked().protocols()[0]
             .obligations()
             .captures()
             .iter()

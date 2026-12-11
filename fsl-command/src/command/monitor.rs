@@ -32,8 +32,8 @@ use super::limits::{CommandLimits, MonitorPreparationLimits};
 use super::settle::Settle;
 use super::{
     check_sources, intake_with_bytes, request_integer_division, request_with_overrides,
-    require_native_header, wire, RunLimits, FileCounts, NativeResult, RequestOverrides,
-    Result, RunCause, RunError, RunResult,
+    require_native_header, wire, FileCounts, NativeResult, RequestOverrides, Result, RunCause,
+    RunError, RunLimits, RunResult,
 };
 
 /// The format of one event.
@@ -736,7 +736,10 @@ fn read_inputs(
         !matches!(
             target.unit.as_str(),
             "step" | "event" | "sample" | "position"
-        ) && package.graph().time_unit_scale(&target.unit).is_err()
+        ) && package
+            .checker_record()
+            .time_unit_scale(&target.unit)
+            .is_err()
     }) {
         return Err(invalid_target("invalid MonitorTarget"));
     }

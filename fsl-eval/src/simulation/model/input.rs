@@ -52,14 +52,14 @@ use filament_checked::CheckedBody;
 use filament_checked::CheckedNode;
 // Remaining evaluator families are migrated in their own batches; their FSL
 // source adapters stay checker-owned until those projections are wired.
+use filament_checked::model::scope::{CheckedEnumBinding, CheckedVariantType};
 use filament_checked::model::state_clause::CheckedStateClause;
+use filament_checked::model::state_graph::PredicateRole;
 use filament_checked::model::terminal::CheckedTerminalPredicate;
 use filament_checked::model::timed::CheckedClockWritten;
+use filament_checked::model::timed::CheckedTimeSourceRef;
 use filament_checked::model::timed::CheckedTimedModel;
-use fsl_semantics::source::{
-    package_probabilistic_model, EnumBinding, ModelTimeSource, PredicateRole,
-    VariantTypeDeclaration,
-};
+use fsl_semantics::source::package_probabilistic_model;
 use ix_trace_rs::implements;
 
 /// Supplies a fresh meter for each checked clause evaluated by an input.
@@ -210,9 +210,9 @@ pub struct ModelCheckInput<'a> {
     /// The package's type environment.
     pub types: &'a TypeEnvironment,
     /// The package's variant types, which a value's canonical form names.
-    pub variant_types: &'a [VariantTypeDeclaration],
+    pub variant_types: &'a [CheckedVariantType],
     /// The package's enumerations, which a value's canonical form names.
-    pub enums: &'a [EnumBinding],
+    pub enums: &'a [CheckedEnumBinding],
     /// The package's model enumerations read from its rows, which a value's
     /// canonical form names when it holds no `variant_types`.
     pub enum_members: Option<&'a filament_semantic_value::enumeration::EnumMemberIndex>,
@@ -232,14 +232,16 @@ pub struct ModelCheckInput<'a> {
     pub clock_declarations:
         Option<&'a fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
     /// The model time sources (FR-230).
-    pub time_sources: &'a [ModelTimeSource],
+    pub time_sources: &'a [CheckedTimeSourceRef],
     /// The `random`, `reward` and `workload` declarations (FR-185).
     pub probabilistic: &'a CheckedProbabilisticModel,
     /// The admitted claims and region records, with source reward bodies on
     /// the source route. Package claims are projected from admitted nodes;
     /// package reward bodies are read from provider projections instead.
     pub source_probabilistic: Option<&'a SourceProbabilisticModel>,
-    /// The source facts beside `probabilistic`'s claims, in claim order.
+    /// The facts beside the claims of the package route's probabilistic
+    /// model, in claim order; `None` on the source route, whose facts stay
+    /// with [`Self::source`].
     probabilistic_facts: Option<&'a fsl_semantics::source::ProbabilisticModelFacts>,
     /// The state clauses, in the package's order.
     pub state_clauses: Vec<StateClauseEntry>,
@@ -287,8 +289,9 @@ pub type ReferenceBudget = (
 );
 
 impl<'a> ModelCheckInput<'a> {
-    /// The facts beside the claims of the probabilistic model, when the route has one.
-    pub fn probabilistic_facts(
+    /// The facts beside the claims of the package route's probabilistic
+    /// model; `None` on the source route.
+    pub fn package_probabilistic_facts(
         &self,
     ) -> Option<&'a fsl_semantics::source::ProbabilisticModelFacts> {
         self.probabilistic_facts
@@ -342,7 +345,7 @@ impl<'a> ModelCheckInput<'a> {
     /// package's `CheckedGraph`, and the package itself as the evaluator.
     #[implements("FR-940-AC-61")]
     pub fn source(package: &'a CheckedPackage) -> Self {
-        let graph = package.graph();
+        let graph = package.checked();
         let scope = graph.scope();
         Self {
             types: scope.types(),
@@ -351,13 +354,13 @@ impl<'a> ModelCheckInput<'a> {
             enum_members: None,
             operations: scope.operations(),
             model_selections: graph.model_selections(),
-            source_packages: graph.source_packages(),
+            source_packages: package.source_packages(),
             timed_models: graph.timed_models(),
-            clock_declarations: Some(graph.clock_declaration_table()),
+            clock_declarations: Some(package.clock_declaration_table()),
             time_sources: graph.time_sources(),
             probabilistic: graph.probabilistic_model(),
             source_probabilistic: Some(graph.probabilistic_model()),
-            probabilistic_facts: Some(graph.probabilistic_facts()),
+            probabilistic_facts: None,
             state_clauses: graph
                 .state_clauses()
                 .iter()
@@ -445,8 +448,8 @@ impl<'a> ModelCheckInput<'a> {
 
     /// FR-411 "Deadlock-freedom verdict join": each declared terminal's node
     /// key, by its model's selection identity, on either route.
-    pub fn terminal_keys(&self) -> fsl_semantics::source::TerminalKeys {
-        fsl_semantics::source::TerminalKeys::of(
+    pub fn terminal_keys(&self) -> filament_checked::model::terminal::TerminalKeys {
+        filament_checked::model::terminal::TerminalKeys::of(
             self.terminals
                 .as_ref()
                 .map(Vec::as_slice)
@@ -571,7 +574,7 @@ impl<'a> ModelCheckInput<'a> {
     #[implements("FR-940-AC-61")]
     pub fn reference_source_owner(&self) -> Option<&'a CheckedPackage> {
         self.source.filter(|source| {
-            let graph = source.graph();
+            let graph = source.checked();
             let scope = graph.scope();
             self.admitted.is_none()
                 && self.package_owner.is_none()
@@ -581,12 +584,12 @@ impl<'a> ModelCheckInput<'a> {
                 && std::ptr::eq(self.enums, scope.enums())
                 && std::ptr::eq(self.operations, scope.operations())
                 && std::ptr::eq(self.model_selections, graph.model_selections())
-                && std::ptr::eq(self.source_packages, graph.source_packages())
+                && std::ptr::eq(self.source_packages, source.source_packages())
                 && std::ptr::eq(self.timed_models, graph.timed_models())
                 && std::ptr::eq(self.time_sources, graph.time_sources())
                 && self
                     .clock_declarations
-                    .is_some_and(|table| std::ptr::eq(table, graph.clock_declaration_table()))
+                    .is_some_and(|table| std::ptr::eq(table, source.clock_declaration_table()))
                 && std::ptr::addr_eq(self.evaluator, *source as &dyn ModelEvaluator)
         })
     }
@@ -981,7 +984,7 @@ pub struct PackageModelInput<'p> {
     terminals: Vec<fsl_package::BareTerminal>,
     state_clauses: Vec<StateClauseEntry>,
     timed_models: Vec<CheckedTimedModel>,
-    time_sources: Vec<ModelTimeSource>,
+    time_sources: Vec<CheckedTimeSourceRef>,
     /// The package's original clock declaration table, when it reads one.
     clock_declarations:
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
@@ -1390,6 +1393,10 @@ impl<'p> PackageModelInput<'p> {
         world
             .read_dense_model_data(&mut model, &time_sources, &unit_names)
             .map_err(PendingPackageForm::Operations)?;
+        let time_sources = time_sources
+            .iter()
+            .map(|source| source.checked_ref())
+            .collect();
         let rewards = PackageRewards::of(package, world.clone(), &source_probabilistic)?;
         let probabilistic = source_probabilistic.clone();
         // FR-940: the state clauses by their `claim_names` rows (FSpec
@@ -1554,7 +1561,7 @@ impl<'p> PackageModelInput<'p> {
             filament_checked::model::temporal::TemporalProfile::Timed => {
                 let Some(source) = self.time_sources.iter().find(|source| {
                     matches!(&form.over.1, ValueType::Reference(object)
-                        if self.model.direct_dense_model_context(&source.model_node).as_ref() == Some(object))
+                        if self.model.direct_dense_model_context(source.model_node()).as_ref() == Some(object))
                 }) else {
                     return Err(pending("model-time")?);
                 };
@@ -1563,9 +1570,9 @@ impl<'p> PackageModelInput<'p> {
                     self.model.type_environment(),
                     position_limit,
                     fsl_semantics::source::model_time_binding(
-                        source.model.clone(),
-                        source.source.clone(),
-                        source.unit.clone(),
+                        source.model().to_owned(),
+                        source.source().clone(),
+                        source.unit().to_owned(),
                     ),
                 )
             }
@@ -2368,7 +2375,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     fn evaluate_state_graph_predicate(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        role: fsl_semantics::source::PredicateRole,
+        role: filament_checked::model::state_graph::PredicateRole,
         types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         over: Option<ObjectReference>,
@@ -2388,7 +2395,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         model: &StateModel,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        role: fsl_semantics::source::PredicateRole,
+        role: filament_checked::model::state_graph::PredicateRole,
     ) -> Result<BodyReads, FootprintRefusal>;
 
     /// [`Self::evaluate_state_graph_predicate`] for an instance whose key
@@ -2405,7 +2412,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     fn evaluate_state_graph_predicate_at_absent_key(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        role: fsl_semantics::source::PredicateRole,
+        role: filament_checked::model::state_graph::PredicateRole,
         types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         key: ObjectReference,
@@ -3005,13 +3012,11 @@ impl ModelEvaluator for CheckedPackage {
             ..
         } = input;
         let found = self
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
-            .zip(self.graph().probabilistic_facts().claims())
-            .find(|(_, facts)| facts.occurrence() == Some(claim))
-            .map(|(found, _)| found)
+            .find(|found| found.occurrence() == Some(claim))
             .ok_or_else(|| InternalFault::new("FR-940", "probability-claim-resolves"))?;
         let filament_checked::model::probabilistic::ProbForm::Reach {
             target: filament_checked::model::probabilistic::ReachTarget::Eventually(predicate),
@@ -3048,7 +3053,12 @@ impl ModelEvaluator for CheckedPackage {
         _types: &filament_semantic_value::declaration::TypeEnvironment,
         fresh_meter: &mut dyn FnMut() -> Meter,
     ) -> Result<ClauseSetEvaluation, CallFailure> {
-        crate::value::evaluate_clause_set(self, clauses, self.graph().scope().types(), fresh_meter)
+        crate::value::evaluate_clause_set(
+            self,
+            clauses,
+            self.checked().scope().types(),
+            fresh_meter,
+        )
     }
 
     fn evaluate_holds(
@@ -3254,7 +3264,7 @@ impl ModelEvaluator for CheckedPackage {
     ) {
         let mut literals = BTreeSet::new();
         if let Some(node) = self
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| node.identity() == key)
@@ -3270,7 +3280,7 @@ impl ModelEvaluator for CheckedPackage {
                         .map(|(body, slots)| (body.root(), *slots))
                     {
                         super::reference_bindings::collect_literals(
-                            self.graph(),
+                            self.checked(),
                             condition,
                             &mut literals,
                         );
@@ -3279,7 +3289,7 @@ impl ModelEvaluator for CheckedPackage {
             }
             if let Some((guard, _)) = node.guard() {
                 super::reference_bindings::collect_literals(
-                    self.graph(),
+                    self.checked(),
                     guard.root(),
                     &mut literals,
                 );
@@ -3350,7 +3360,7 @@ impl ModelEvaluator for CheckedPackage {
     ) -> Result<super::ReferenceBindings, super::LettersRefusal> {
         super::ReferenceBindings::with_hyper_clause(
             &system.reference_bindings,
-            self.graph(),
+            self.checked(),
             clause,
             &system.model,
             system.types,
@@ -3366,7 +3376,7 @@ impl ModelEvaluator for CheckedPackage {
         clause: &CheckedHyperClause,
     ) -> Result<Vec<(EffectiveId, Vec<u8>)>, super::LettersRefusal> {
         Ok(
-            super::hyper_letters::reference_literals(self.graph(), clause)
+            super::hyper_letters::reference_literals(self.checked(), clause)
                 .into_iter()
                 .map(|literal| (literal.object_type, literal.identity))
                 .collect(),
@@ -3429,14 +3439,14 @@ impl ModelEvaluator for CheckedPackage {
         &self,
         model: &StateModel,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        role: fsl_semantics::source::PredicateRole,
+        role: filament_checked::model::state_graph::PredicateRole,
     ) -> Result<BodyReads, FootprintRefusal> {
         let body =
             source_predicate(self, claim, role).map_err(|_| FootprintRefusal::Unresolved {
                 what: "state-graph predicate",
             })?;
         let reads = derive_atom_reads(
-            self.graph(),
+            self,
             model,
             &(String::new(), ValueType::Boolean),
             body.body(),
@@ -3450,7 +3460,7 @@ impl ModelEvaluator for CheckedPackage {
     fn evaluate_state_graph_predicate(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        role: fsl_semantics::source::PredicateRole,
+        role: filament_checked::model::state_graph::PredicateRole,
         _types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         over: Option<ObjectReference>,
@@ -3464,7 +3474,7 @@ impl ModelEvaluator for CheckedPackage {
     fn evaluate_state_graph_predicate_at_absent_key(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        role: fsl_semantics::source::PredicateRole,
+        role: filament_checked::model::state_graph::PredicateRole,
         _types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         key: ObjectReference,
@@ -3657,28 +3667,28 @@ impl ModelEvaluator for CheckedPackage {
     }
 
     fn state_clause(&self, name: &str) -> Option<&CheckedStateClause> {
-        self.graph().state_clause(name)
+        self.checked().state_clause(name)
     }
 
     fn state_clause_location(
         &self,
         name: &str,
     ) -> Option<filament_semantic_value::location::ExpressionLocation> {
-        self.graph()
+        self.checked()
             .state_clause(name)
             .map(|clause| clause.body().root().location().clone())
     }
 
     fn protocol(&self, name: &str) -> Option<&CheckedProtocol> {
-        self.graph().protocol(name)
+        self.checked().protocol(name)
     }
 
     fn protocol_node_keys(&self, name: &str) -> Option<&CheckedProtocolNodeKeys> {
-        self.graph().protocol_node_keys(name)
+        self.checked().protocol_node_keys(name)
     }
 
     fn own_field_ordinal(&self, owner: &EffectiveId, name: &str) -> Option<usize> {
-        self.graph().own_field_ordinal(owner, name)
+        self.checked().own_field_ordinal(owner, name)
     }
 
     fn selected_footprint(
@@ -3692,7 +3702,7 @@ impl ModelEvaluator for CheckedPackage {
         select: &dyn Fn(NodeKey) -> bool,
     ) -> Result<SymbolicFootprint, FootprintRefusal> {
         derive_selected_footprint_with_reference_literals(
-            self.graph(),
+            self,
             model,
             receiver_type,
             declaring,
@@ -3714,7 +3724,7 @@ impl ModelEvaluator for CheckedPackage {
         select: &dyn Fn(NodeKey) -> bool,
     ) -> Result<SymbolicFootprint, FootprintRefusal> {
         derive_attempt_footprint_fallback_with_reference_literals(
-            self.graph(),
+            self,
             model,
             receiver_type,
             declaring,
@@ -3733,14 +3743,7 @@ impl ModelEvaluator for CheckedPackage {
         operation: &OperationDeclaration,
         arguments: &[(String, EffectiveId)],
     ) -> Result<SymbolicFootprint, FootprintRefusal> {
-        derive_footprint(
-            self.graph(),
-            model,
-            receiver_type,
-            declaring,
-            operation,
-            arguments,
-        )
+        derive_footprint(self, model, receiver_type, declaring, operation, arguments)
     }
 
     fn constraint_reads(
@@ -3750,7 +3753,7 @@ impl ModelEvaluator for CheckedPackage {
     ) -> Option<Result<BodyReads, FootprintRefusal>> {
         let clause = self.state_clause(name)?;
         Some(
-            derive_constraint_reads(self.graph(), model, clause).map(|reads| BodyReads {
+            derive_constraint_reads(self, model, clause).map(|reads| BodyReads {
                 reads,
                 literals: reference_literals_of(clause.body().root()),
             }),
@@ -3781,7 +3784,7 @@ impl ModelEvaluator for CheckedPackage {
         parameters: &[(String, ValueType)],
         body: CheckedNode<'_>,
     ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        derive_slot_reads(self.graph(), model, name, parameters, body)
+        derive_slot_reads(self, model, name, parameters, body)
     }
 
     fn node_reads(
@@ -3791,7 +3794,7 @@ impl ModelEvaluator for CheckedPackage {
         parameters: &[(String, ValueType)],
         body: CheckedNode<'_>,
     ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        derive_node_reads(self.graph(), model, name, parameters, body)
+        derive_node_reads(self, model, name, parameters, body)
     }
 
     fn atom_reads(
@@ -3800,7 +3803,7 @@ impl ModelEvaluator for CheckedPackage {
         over: &(String, ValueType),
         condition: CheckedNode<'_>,
     ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        derive_atom_reads(self.graph(), model, over, condition)
+        derive_atom_reads(self, model, over, condition)
     }
 
     fn guard_reads(
@@ -3809,7 +3812,7 @@ impl ModelEvaluator for CheckedPackage {
         binders: &[(String, ValueType)],
         condition: CheckedNode<'_>,
     ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        derive_guard_reads(self.graph(), model, binders, condition)
+        derive_guard_reads(self, model, binders, condition)
     }
 }
 
@@ -4410,7 +4413,7 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         model: &StateModel,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        role: fsl_semantics::source::PredicateRole,
+        role: filament_checked::model::state_graph::PredicateRole,
     ) -> Result<BodyReads, FootprintRefusal> {
         let unresolved = || FootprintRefusal::Unresolved {
             what: "state-graph predicate",
@@ -4432,7 +4435,7 @@ impl ModelEvaluator for BarePackage<'_> {
     fn evaluate_state_graph_predicate(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        role: fsl_semantics::source::PredicateRole,
+        role: filament_checked::model::state_graph::PredicateRole,
         types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         over: Option<ObjectReference>,
@@ -4451,7 +4454,7 @@ impl ModelEvaluator for BarePackage<'_> {
     fn evaluate_state_graph_predicate_at_absent_key(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        role: fsl_semantics::source::PredicateRole,
+        role: filament_checked::model::state_graph::PredicateRole,
         types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         key: ObjectReference,
@@ -5169,16 +5172,16 @@ fn package_footprint(
 fn source_predicate<'p>(
     package: &'p CheckedPackage,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
-    role: fsl_semantics::source::PredicateRole,
+    role: filament_checked::model::state_graph::PredicateRole,
 ) -> Result<&'p filament_checked::model::state_graph::CheckedPredicateBody, InternalFault> {
     let fault = |cause: &'static str| InternalFault::new("FR-940", cause);
     let claim = package
-        .graph()
+        .checked()
         .state_graph_claims()
         .iter()
         .find(|held| held.occurrence() == Some(claim))
         .ok_or_else(|| fault("state-graph-claim-is-in-the-package"))?;
-    let (from, target) = fsl_semantics::source::node_predicates(claim.form());
+    let (from, target) = claim.form().node_predicates();
     let predicate = match role {
         PredicateRole::From => from,
         PredicateRole::Target => Some(target),

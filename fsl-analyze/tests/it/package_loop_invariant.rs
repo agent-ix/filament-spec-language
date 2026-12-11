@@ -204,11 +204,11 @@ fn literal_loop_invariant_source_evaluator_has_no_charges() {
         let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
             .expect("actual producer handoff compiles");
         let checked = compiled.checked();
-        let graph = checked.graph();
+        let graph = checked.checker_record();
         let mut documents = crate::fill::documents();
         let selected = documents.start("s0", &[("c", 0)]);
         let (objects, _) = admit_trace_snapshot(
-            graph.model_selections(),
+            graph.checked().model_selections(),
             graph.scope().types(),
             compiled.packages(),
             ModelNormalizationLimits::default(),
@@ -218,7 +218,7 @@ fn literal_loop_invariant_source_evaluator_has_no_charges() {
             &[],
         )
         .expect("snapshot admits");
-        let proof = graph.protocol("P").expect("P").slots().repeats()[0]
+        let proof = graph.checked().protocol("P").expect("P").slots().repeats()[0]
             .loop_proof()
             .expect("proof");
         let mut meter = Meter::new(ScalarLimits {

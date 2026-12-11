@@ -629,7 +629,9 @@ pub(super) fn dispatch(
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
-    if let filament_checked::model::probabilistic::ProbScheduler::Workload(workload) = &original.scheduler() {
+    if let filament_checked::model::probabilistic::ProbScheduler::Workload(workload) =
+        &original.scheduler()
+    {
         return super::workload::dispatch(graph, key, current, choices, workload, source, budget);
     }
     for choice in choices {
@@ -1936,7 +1938,7 @@ mod tests {
         let system = world.system();
         let claim = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
