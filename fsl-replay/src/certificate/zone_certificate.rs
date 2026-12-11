@@ -150,6 +150,8 @@ use crate::refinement::{
 use crate::timed::{clock_constraints, follow_carries};
 
 #[cfg(test)]
+mod byte_pin_tests;
+#[cfg(test)]
 mod obligation_tests;
 #[cfg(test)]
 mod owned_operation_tests;

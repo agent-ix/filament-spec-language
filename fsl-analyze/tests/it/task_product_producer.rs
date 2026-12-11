@@ -683,6 +683,37 @@ fn the_engine_certificate_is_accepted_by_the_checker_from_its_json() {
     }
 }
 
+/// FR-418-AC-11: the JSON the engine's certificate is written as, by digest.
+#[trace("FSpec-FR-418-AC-11")]
+#[test]
+fn the_engine_certificate_wire_bytes_are_pinned() {
+    use sha2::{Digest, Sha256};
+    let digests: Vec<String> = SETS
+        .iter()
+        .map(|(name, claim)| {
+            let world = set(name);
+            let (_, certificate) =
+                engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
+            let wire = certificate.to_wire(json!({})).expect("a wire").to_string();
+            let digest: String = Sha256::digest(wire.as_bytes())
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            format!("{claim} {} {digest}", wire.len())
+        })
+        .collect();
+    assert_eq!(
+        digests,
+        [
+            "SFp 20107 fc7e6144f309353f53187ab40841869924e8352b2b6bd915289be5381b7899e3",
+            "SEdf 20107 fc7e6144f309353f53187ab40841869924e8352b2b6bd915289be5381b7899e3",
+            "EEdf 124107 b5d00098bf8fb717ceeabb6101257001421b258a8e1c03e1ebdbea09cba3a99c",
+            "QFp 147316 fc83fe60517883c8267022ae24609fc89066b474da74683762dd763fa62ecaf1",
+            "QEdf 147999 acde8058d4569d9820e03686243efbc5501df7453fe8e65c058c9a057c726cee",
+        ]
+    );
+}
+
 fn tampered(
     world: &World,
     claim: &str,
