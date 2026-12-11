@@ -53,6 +53,8 @@ use super::profile::{unsupported_construct_for_profile, Profile};
 
 /// The analyzer identity a realizability key carries (PA-15).
 pub const ANALYZER: &str = "fsl-analyze::protocol_analysis";
+// The protocol identity version is independent of the crate release version.
+const ANALYZER_VERSION: &str = "0.3.0";
 
 /// A realizability request (PA-5). Key members are optional so that the key
 /// builder names the first absent one (PA-13).
@@ -568,7 +570,7 @@ fn admit<'a>(
         bounds: request.bounds,
         analyzer: Some(AnalyzerIdentity {
             identity: ANALYZER.to_owned(),
-            version: env!("CARGO_PKG_VERSION").to_owned(),
+            version: ANALYZER_VERSION.to_owned(),
         }),
     })?;
     let ProtocolAnalysisKey::Realizability(held) = &key else {

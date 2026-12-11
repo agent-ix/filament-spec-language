@@ -942,6 +942,43 @@ fn the_history_values_are_keyed_by_object_then_field() {
     );
 }
 
+/// FR-138-AC-7 (TC-543): the key is, for each value in object-then-field
+/// order, the population's package and node, the object key, the field and
+/// the value's canonical bytes, each behind its big-endian `u64` length.
+#[trace("TC-543", "FR-138-AC-7")]
+#[test]
+fn the_history_key_frames_each_value_by_length() {
+    let unit = Unit::registers(&["r", "s"], &["r", "s"], Shape::Lifecycle);
+    let text = LIFE.replace(
+        "step Impl::Register::write",
+        "history Impl::Register.writes : Int[0, 1] = 0 { on Impl::Register::write : pre(self.writes); }\nstep Impl::Register::write",
+    );
+    let world = unit.world(&text);
+    let system = world.concrete_system(UNLIMITED);
+    let pre = registers(&world, &[("r", 1), ("s", 0)]);
+    let history = initial_history(&world.refinement(), &system, &pre);
+
+    let mut expected = Vec::new();
+    let mut framed = 0;
+    for (object, field, value) in history.iter() {
+        let value = system.value_key(value).expect("a canonical value");
+        for part in [
+            object.population.package.as_bytes(),
+            object.population.node.as_bytes(),
+            object.key.as_bytes(),
+            field.as_bytes(),
+            value.as_slice(),
+        ] {
+            expected.extend_from_slice(&(part.len() as u64).to_be_bytes());
+            expected.extend_from_slice(part);
+        }
+        framed += 1;
+    }
+
+    assert_eq!(framed, 4);
+    assert_eq!(history.key(&system).expect("a key"), expected);
+}
+
 /// FR-138-AC-2 (TC-543): an invariant of another type that reads a field it
 /// does not declare, whose name a history field has, refuses `missing-name`;
 /// one that reads an undeclared name no history field has refuses

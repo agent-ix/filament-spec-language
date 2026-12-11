@@ -43,6 +43,7 @@ use serde::{Serialize, Serializer};
 use std::collections::BTreeSet;
 
 pub(crate) mod assumption_witness;
+pub(crate) mod axes;
 mod basis_wire;
 pub(crate) mod certificate_locus;
 pub(crate) mod certificate_refusals;

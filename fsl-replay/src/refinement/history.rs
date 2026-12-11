@@ -17,6 +17,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod vocabulary;
+pub use vocabulary::HistoryValues;
+
 use super::read::RefinementRead;
 use filament_checked::model::refinement::CheckedHistoryRow;
 use filament_exact::{ObjectReference, Value};
@@ -31,85 +34,33 @@ use super::map::{
     Outcomes, BROKEN_INVARIANT,
 };
 
-/// The value of each history field of each object of a concrete state
-/// (FR-138 `HistoryValues`), sorted by object key and field.
-#[derive(Clone, Debug, Default)]
-pub struct HistoryValues {
-    /// The native history values, by object and field.
-    pub entries: BTreeMap<(ObjectKey, String), Value>,
-}
-
-impl HistoryValues {
-    /// The value of `field` of `object`, when it has one.
-    pub fn get(&self, object: &ObjectKey, field: &str) -> Option<&Value> {
-        self.entries.get(&(object.clone(), field.to_owned()))
-    }
-
-    /// Every value with its object and field, in key order.
-    pub fn iter(&self) -> impl Iterator<Item = (&ObjectKey, &str, &Value)> {
-        self.entries
-            .iter()
-            .map(|((object, field), value)| (object, field.as_str(), value))
-    }
-
-    /// The canonical bytes that key these values in a product state
-    /// (FR-142): each object, field and typed canonical value, in key order.
-    ///
-    /// # Errors
-    ///
-    /// [`fsl_eval::simulation::EncodingRefusal`] when a value has no typed
-    /// canonical form.
-    pub fn key(
-        &self,
-        system: &ModelSystem<'_>,
-    ) -> Result<Vec<u8>, fsl_eval::simulation::EncodingRefusal> {
-        let mut bytes = Vec::new();
-        for ((object, field), value) in &self.entries {
-            for part in [
-                object.population.package.as_bytes(),
-                object.population.node.as_bytes(),
-                object.key.as_bytes(),
-                field.as_bytes(),
-                &system.value_key(value)?,
-            ] {
-                bytes.extend_from_slice(
-                    &u64::try_from(part.len()).unwrap_or(u64::MAX).to_be_bytes(),
-                );
-                bytes.extend_from_slice(part);
-            }
-        }
-        Ok(bytes)
-    }
-
-    /// These values as a row reads them beside the observation of `state`:
-    /// by the reference of the object that holds each.
-    ///
-    /// # Errors
-    ///
-    /// The fault code when a value names an object `state` does not hold.
-    pub(super) fn environment(
-        &self,
-        system: &ModelSystem<'_>,
-        state: &ModelState,
-    ) -> Result<
-        BTreeMap<(ObjectReference, String), Value>,
-        filament_semantic_value::catalog::CatalogCode,
-    > {
-        self.entries
-            .iter()
-            .map(|((object, field), value)| {
-                let held = state
-                    .populations
-                    .get(&object.population)
-                    .and_then(|objects| objects.get(object.key.as_str()))
-                    .ok_or(BROKEN_INVARIANT)?;
-                let reference = system
-                    .object_reference(&held.type_identity, &object.key)
-                    .map_err(|_| BROKEN_INVARIANT)?;
-                Ok(((reference, field.clone()), value.clone()))
-            })
-            .collect()
-    }
+/// These values as a row reads them beside the observation of `state`:
+/// by the reference of the object that holds each.
+///
+/// # Errors
+///
+/// The fault code when a value names an object `state` does not hold.
+pub(super) fn environment(
+    history: &HistoryValues,
+    system: &ModelSystem<'_>,
+    state: &ModelState,
+) -> Result<BTreeMap<(ObjectReference, String), Value>, filament_semantic_value::catalog::CatalogCode>
+{
+    history
+        .entries
+        .iter()
+        .map(|((object, field), value)| {
+            let held = state
+                .populations
+                .get(&object.population)
+                .and_then(|objects| objects.get(object.key.as_str()))
+                .ok_or(BROKEN_INVARIANT)?;
+            let reference = system
+                .object_reference(&held.type_identity, &object.key)
+                .map_err(|_| BROKEN_INVARIANT)?;
+            Ok(((reference, field.clone()), value.clone()))
+        })
+        .collect()
 }
 
 /// The history values `state` starts with: every object of a type with a
@@ -245,17 +196,13 @@ pub(super) fn advance(
     let observed_pre = system
         .observe_with_history(
             pre,
-            history
-                .environment(system, pre)
-                .map_err(MappingFailure::Fault)?,
+            environment(history, system, pre).map_err(MappingFailure::Fault)?,
         )
         .map_err(fault)?;
     let observed_post = system
         .observe_with_history(
             post.state(),
-            values
-                .environment(system, post.state())
-                .map_err(MappingFailure::Fault)?,
+            environment(&values, system, post.state()).map_err(MappingFailure::Fault)?,
         )
         .map_err(fault)?;
     let mut bindings = vec![Value::Reference(resolved.receiver.clone())];

@@ -35,7 +35,7 @@ items = "spec/architecture/replay-split-items.toml"
 [ratchet]
 upward = 4
 sideways = 0
-scc_modules = 25
+scc_modules = 24
 items_upward = 102
 items_sideways = 0
 
@@ -45,7 +45,7 @@ package = "fsl-replay-base"
 rank = 0
 # FrameOperation is target-owned; witness re-exports its existing public path.
 paths = [
-    "axes", "bounds", "fault", "heavy_test", "id_text", "identity",
+    "bounds", "fault", "heavy_test", "id_text", "identity",
     "limits", "proof_result", "reference_budget", "result", "result::identity_admission",
     "written_operation",
     "shared_wire", "solver_status", "supplied_limits", "target", "test_clock_reference",
@@ -57,7 +57,9 @@ paths = [
     "model_check::hyper_counterexample", "model_check::hyper_outcome",
     "model_check::hyper_smt_outcome", "model_check::identity", "model_check::item",
     "model_check::limits", "model_check::outcome", "model_check::state_graph",
-    "model_check::subject_identity", "statistical::claim", "statistical::verdict",
+    "model_check::subject_identity", "model_check::graph_settle::vocabulary",
+    "model_check::settle::vocabulary",
+    "statistical::claim", "statistical::verdict",
     "statistical::settle::vocabulary",
     "outcome::call_record", "outcome::call_site_refusal", "outcome::counterexample",
     "outcome::front_end_refusal", "outcome::diagnostic", "outcome::front_end_values",
@@ -124,9 +126,16 @@ paths = [
     # the mapping rules and read interfaces stay at the certificate rank.
     "refinement::map::vocabulary", "refinement::read::vocabulary",
     "refinement::protocol_system::vocabulary",
-    # The plan data that holds no rule; the plan step and the rule interface
-    # stay at the planner rank.
+    # The probability document's ceilings and refusals, the refuting chain and
+    # the statistical run's results; codecs and checkers stay above.
+    "probability_certificate::timed_chain::vocabulary",
+    "statistical::vocabulary", "statistical::witness::vocabulary",
+    # The plan domain and other data that hold no rule; the plan step and rule
+    # interface stay at the planner rank.
     "plan_certificate::types::vocabulary",
+    # Plan-reader refusals are plain data; checked plan-reading behavior stays
+    # at the planner rank.
+    "plan_certificate::reader::vocabulary",
     # FR-418's stored task-product values; certificate construction and
     # checking stay at the certificate rank.
     "certificate::task_product::vocabulary",
@@ -141,11 +150,19 @@ paths = [
     # target selection and the rules stay at their ranks.
     "instance_records::vocabulary", "value_check::vocabulary",
     "value_check::domain_walk", "not_digitisable::vocabulary",
+    # The refinement position, history, step-verdict and simulation
+    # certificate data; the step checks and the checker stay at certificate
+    # rank.
+    "refinement::failure::vocabulary", "refinement::step::vocabulary",
+    "refinement::history::vocabulary", "certificate::simulation::vocabulary",
     # A task-product key is plain data; its checker stays at certificate rank.
     "certificate::task_product::key",
     # The probability document's ceilings, timed route and form, and workload
     # refusal causes; the codec and checker stay at the certificate rank.
     "probability_certificate::document::vocabulary",
+    # The activation phase, the digital product key's members and the monitor
+    # member they hold; the key codec and checker stay at certificate rank.
+    "probability_certificate::vocabulary", "probability_certificate::monitor_member",
 ]
 
 [[crates]]

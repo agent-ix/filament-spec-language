@@ -18,11 +18,13 @@
 
 pub use crate::proof_result::verdict_label::Truth;
 pub(crate) use crate::proof_result::verdict_label::{CertificateChecker, Execution, ResultLabel};
+mod vocabulary;
 use fsl_foundation::{
     budget::{OutputAdmission, OutputAdmissionFailure},
     BackendId, RequestIndex,
 };
 use ix_trace_rs::implements;
+pub(super) use vocabulary::Row;
 
 use filament_exact::{Cancel, Value, ValueType};
 
@@ -1617,20 +1619,6 @@ fn stopped_record<T: SubjectTransition>(
         exploration,
         checker: None,
     }
-}
-
-/// One row of an EN-1 settlement map: the terminal value with its label,
-/// basis, execution and truth, and the limit a stopped row names. FR-127's
-/// map and FR-169's build their records from it, so the two settle each
-/// shared row alike.
-pub(super) struct Row {
-    pub(super) canonical_refusal: Option<fsl_eval::simulation::EncodingRefusal>,
-    pub(super) value: TerminalValue,
-    pub(super) label: ResultLabel,
-    pub(super) basis: SettlementBasis,
-    pub(super) execution: Execution,
-    pub(super) truth: Truth,
-    pub(super) limit_reached: Option<ReachedLimit>,
 }
 
 impl Row {

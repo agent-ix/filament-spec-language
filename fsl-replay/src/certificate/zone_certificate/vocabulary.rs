@@ -5,10 +5,12 @@
 
 use std::fmt;
 
-use filament_exact::Integer;
+use filament_exact::{Integer, NodeKey};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::PlaceConstraint;
 
+use crate::certificate::simulation::vocabulary::CertifiedPosition;
+use crate::refinement::failure::vocabulary::Taken;
 use crate::task_transition::TaskTransitionTemplate;
 
 /// FR-712's state-graph certificate extension.
@@ -338,4 +340,22 @@ pub struct LuBounds<W = Integer> {
     pub lower: Vec<Option<W>>,
     /// `U`: the constants each clock is compared with from above.
     pub upper: Vec<Option<W>>,
+}
+
+/// FR-244's refinement part: the reachability part is read over the
+/// refinement product, each node's `automaton_state` an index into
+/// `positions`, or `positions.len()` for a node of the locked region.
+///
+/// The concrete initial states' nodes are the certificate's own
+/// `ZoneCertificate::initials` (FSpec FR-418): the part lists no
+/// `initials` of its own.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RefinementPart {
+    /// FSpec FR-418 `refinement_node`: the refinement node's id.
+    pub refinement_node: NodeKey,
+    /// The product positions, FR-149's type.
+    pub positions: Vec<CertifiedPosition>,
+    /// What `check_step` took on each edge, one per entry of `edges` in
+    /// order; `None` for an edge into or inside the locked region.
+    pub taken: Vec<Option<Taken>>,
 }
