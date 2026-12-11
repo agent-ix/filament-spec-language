@@ -43009,7 +43009,7 @@ origin	fsl-replay	method	proof_result::cross_check::SmtCrossCheckTool::name
 origin	fsl-replay	method	proof_result::cross_check::TerminalRecord::cross_check
 baseline	fsl-replay	method	proof_result::cross_check_vocabulary::TerminalRecord::cross_check	replaces	fsl-replay	method	proof_result::cross_check::TerminalRecord::cross_check
 origin	fsl-replay	method	proof_result::cross_check::TerminalRecord::cross_check_warning
-baseline	fsl-replay	method	proof_result::cross_check::TerminalRecord::cross_check_warning
+baseline	fsl-replay	method	proof_result::recorded_warning::TerminalRecord::cross_check_warning	replaces	fsl-replay	method	proof_result::cross_check::TerminalRecord::cross_check_warning
 origin	fsl-replay	method	proof_result::cross_check::TerminalRecord::from_smt_settlement
 baseline	fsl-replay	method	proof_result::cross_check::TerminalRecord::from_smt_settlement
 origin	fsl-replay	method	proof_result::cross_check::TerminalRecord::with_cross_check
