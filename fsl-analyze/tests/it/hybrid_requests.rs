@@ -22,6 +22,7 @@ use filament_exact::{Integer, Rational, ScalarLimits};
 use fsl_analyze::analyze::Engine;
 use fsl_analyze::provider::{HybridAnswer, HybridProvider, HybridSolveRequest, HybridVerdict};
 use fsl_foundation::SourceIdentity;
+use fsl_replay::settle::replay_result_function_json;
 use fsl_replay::{ExactReplay, HybridReplayMeter};
 use fsl_semantics::check::ModeIndex;
 use ix_trace_rs::trace;
@@ -1122,8 +1123,7 @@ fn a_witness_refuted_hybrid_item_replays_with_validated_witness() {
         )
         .expect("the Grow counterexample settles as a row");
         serde_json::from_str(
-            &result
-                .to_function_json(Some(&mut output_owner))
+            &replay_result_function_json(&result, Some(&mut output_owner))
                 .expect("the row serializes"),
         )
         .expect("the row is JSON")
@@ -1205,8 +1205,7 @@ fn a_refuted_hybrid_item_replays_through_fr_098() {
         filament_semantic_value::catalog::Category::Success
     );
     let wire: Value = serde_json::from_str(
-        &result
-            .to_function_json(Some(&mut output_owner))
+        &replay_result_function_json(&result, Some(&mut output_owner))
             .expect("the hybrid result serializes"),
     )
     .expect("the result row is JSON");
@@ -1232,8 +1231,7 @@ fn a_refuted_hybrid_item_replays_through_fr_098() {
     )
     .expect("a valid trace that does not violate TooSlow settles as a row");
     let non_reproducing_wire: Value = serde_json::from_str(
-        &non_reproducing
-            .to_function_json(Some(&mut output_owner))
+        &replay_result_function_json(&non_reproducing, Some(&mut output_owner))
             .expect("the inconclusive hybrid result serializes"),
     )
     .expect("the result row is JSON");
@@ -1949,8 +1947,7 @@ fn exact_replay_decides_activation_state_claims() {
     )
     .expect("the hybrid counterexample replays");
     let wire: Value = serde_json::from_str(
-        &result
-            .to_function_json(Some(&mut output_owner))
+        &replay_result_function_json(&result, Some(&mut output_owner))
             .expect("the hybrid result serializes"),
     )
     .expect("the result row is JSON");
@@ -2147,8 +2144,7 @@ fn exact_replay_settles_before_any_witness_and_a_bad_witness_refuses() {
         let result = replay(wire, fsl_replay::ReplayLimits::default())
             .expect("the request settles as a row");
         serde_json::from_str(
-            &result
-                .to_function_json(Some(&mut output_owner))
+            &replay_result_function_json(&result, Some(&mut output_owner))
                 .expect("the row serializes"),
         )
         .expect("the row is JSON")

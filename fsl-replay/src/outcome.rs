@@ -6564,8 +6564,7 @@ impl OutcomeDocument {
     pub fn from_replay(result: &Result<ReplayResult, ReplayRefusal>) -> Self {
         match result {
             Ok(arm) => {
-                let row = arm
-                    .to_function_json(None)
+                let row = crate::settle::replay_result_function_json(&arm, None)
                     .and_then(|row| serde_json::from_str(&row).map_err(Into::into));
                 Self::from_replay_row(arm, 0, row)
             }
@@ -10574,8 +10573,10 @@ mod tests {
             charges,
         );
         let replay = ReplayResult::Input(arm);
-        let row: Value = serde_json::from_str(&replay.to_function_json(None).expect("a row"))
-            .expect("the row is JSON");
+        let row: Value = serde_json::from_str(
+            &crate::settle::replay_result_function_json(&replay, None).expect("a row"),
+        )
+        .expect("the row is JSON");
         assert_eq!(
             result_value_of(&OutcomeDocument::from_replay(&Ok(replay))),
             json!({"kind": "replayed", "results": [row]})

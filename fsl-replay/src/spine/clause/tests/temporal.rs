@@ -7,6 +7,7 @@
 //! Each clause below is the spec's, with `Counters::Counter` for the model
 //! alias and `noop` for the fairness operation.
 
+use crate::settle::replay_result_function_json;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_foundation::diagnostic::Code;
@@ -1270,8 +1271,7 @@ fn observed_temporal_replay_retains_short_incomplete_and_mismatched_values() {
         replayed.undefined_locus().map(|locus| locus.index())
     );
     let charges = replayed.charges();
-    let row = replay
-        .to_function_json(None)
+    let row = replay_result_function_json(&replay, None)
         .expect("the undefined-evaluation parity row serializes");
     let row: serde_json::Value = serde_json::from_str(&row).expect("the result row is JSON");
     assert_eq!(

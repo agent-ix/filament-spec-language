@@ -75,7 +75,7 @@ use ix_trace_rs::implements;
 mod handoff_supply_tests;
 pub(crate) mod identity;
 mod letters;
-mod native_wire;
+pub(crate) mod native_wire;
 mod task_product;
 mod timed;
 mod undefined;

@@ -45,6 +45,8 @@ use super::accounting;
 use super::timed_item::{certificate_limits, with_stated, zone_limits};
 use super::{AnalyzeItem, EngineReport, Refusal};
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
+use fsl_replay::ZoneCertificateScope;
+
 /// What the symbolic pass and the checker made of a closed task-product search.
 #[derive(Debug)]
 pub struct TaskProof {

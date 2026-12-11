@@ -13,6 +13,7 @@ mod runtime_authority_packet;
 #[path = "qualification_adapters/runtime_query_packet.rs"]
 mod runtime_query_packet;
 
+use fsl_replay::settle::replay_result_function_json;
 use std::cell::Cell;
 use std::ffi::OsString;
 use std::fs;
@@ -172,10 +173,14 @@ fn replay_source_strict_success_parity(
         )
     })
     .expect("strict replay succeeds with an identical repeat");
-    let source: Value =
-        serde_json::from_str(&source.to_function_json(Some(&mut source_owner)).unwrap()).unwrap();
-    let strict: Value =
-        serde_json::from_str(&strict.to_function_json(Some(&mut strict_owner)).unwrap()).unwrap();
+    let source: Value = serde_json::from_str(
+        &replay_result_function_json(&source, Some(&mut source_owner)).unwrap(),
+    )
+    .unwrap();
+    let strict: Value = serde_json::from_str(
+        &replay_result_function_json(&strict, Some(&mut strict_owner)).unwrap(),
+    )
+    .unwrap();
     assert_eq!(source, strict);
 }
 
@@ -1799,7 +1804,8 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
         );
     }
     let row: Value =
-        serde_json::from_str(&native.to_function_json(Some(&mut owner)).unwrap()).unwrap();
+        serde_json::from_str(&replay_result_function_json(&native, Some(&mut owner)).unwrap())
+            .unwrap();
     fixture.value["vectors"][0]["expected"] =
         json!({"disposition":"value", "value":{"results":[row]}});
     fixture.expected_output = Some(
@@ -1870,12 +1876,14 @@ fn replay_strict_checked_package_matches_source_parameterized_nullary_and_refusa
             )
         })
         .expect("strict checked-package replay completes");
-        let source: Value =
-            serde_json::from_str(&source.to_function_json(Some(&mut source_owner)).unwrap())
-                .unwrap();
-        let strict: Value =
-            serde_json::from_str(&strict.to_function_json(Some(&mut strict_owner)).unwrap())
-                .unwrap();
+        let source: Value = serde_json::from_str(
+            &replay_result_function_json(&source, Some(&mut source_owner)).unwrap(),
+        )
+        .unwrap();
+        let strict: Value = serde_json::from_str(
+            &replay_result_function_json(&strict, Some(&mut strict_owner)).unwrap(),
+        )
+        .unwrap();
         assert_eq!(source, strict);
     };
     compare_routes(wire.clone());
@@ -2720,7 +2728,8 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_zero_evaluation_charge
         filament_semantic_value::supplied_stop::SuppliedPhase::Admission
     );
     let expected: Value =
-        serde_json::from_str(&native.to_function_json(Some(&mut owner)).unwrap()).unwrap();
+        serde_json::from_str(&replay_result_function_json(&native, Some(&mut owner)).unwrap())
+            .unwrap();
     let mismatch = report(&fixture.execute(&[]));
     assert_eq!(
         mismatch["capabilities"][0]["outcome"], "incomplete",
@@ -2932,7 +2941,8 @@ fn use_witness(fixture: &mut Fixture) -> fsl_replay::ReplayResult {
     wire["source"] = json!({"kind":"witness", "invocation":invocation, "transcript":transcript});
     fs::write(path, serde_json::to_vec(&wire).unwrap()).unwrap();
     let row: Value =
-        serde_json::from_str(&result.to_function_json(Some(&mut owner)).unwrap()).unwrap();
+        serde_json::from_str(&replay_result_function_json(&result, Some(&mut owner)).unwrap())
+            .unwrap();
     fixture.value["vectors"][0]["expected"] =
         json!({"disposition":"value", "value":{"results":[row]}});
     result

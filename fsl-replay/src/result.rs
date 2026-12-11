@@ -36,7 +36,7 @@ use crate::model_check::counterexample::ObservedTemporalKind;
 
 mod cause_codec;
 pub(crate) mod identity_admission;
-mod wire;
+pub(crate) mod wire;
 use crate::identity::TracePosition;
 pub(crate) use cause_codec::{validate_state_element, DecisiveWire};
 pub use cause_codec::{CauseCodecError, IncompleteProjectionNativeFailure};

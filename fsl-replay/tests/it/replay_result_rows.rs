@@ -17,6 +17,7 @@ use fsl_package::protocol_view::PortRef;
 use fsl_replay::protocol_analysis::{
     ProtocolReplayResult, ProtocolReplaySettlement, WalkDisagreement,
 };
+use fsl_replay::settle::replay_result_function_json;
 use fsl_replay::{
     EvaluatedValue, GraphReplayResult, GraphReplaySettlement, InputArmResult, ModelCheckLimit,
     ObservedTemporalKind, ObservedTemporalResult, ReachedLimit, ReplayResult, ReplayResultVerdict,
@@ -47,8 +48,7 @@ fn row(result: &ReplayResult) -> Value {
         work_units: 10_000,
         output_bytes: 65_536,
     });
-    let text = result
-        .to_function_json(Some(&mut output_owner))
+    let text = replay_result_function_json(&result, Some(&mut output_owner))
         .expect("every replay-result arm writes its row under the output owner");
     assert!(output_owner.output_bytes() > 0);
     serde_json::from_str(&text).expect("the row is JSON")

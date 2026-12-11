@@ -347,6 +347,7 @@ pub use certificate::task_product::{
     TaskTimeProgress, TaskTransitionTemplateWire,
 };
 pub use certificate::zone::{LuBounds, Zone, ZoneError};
+pub use certificate::zone_certificate::retention::ZoneCertificateScope;
 #[cfg(feature = "test-support")]
 pub use certificate::zone_certificate::AbstractPackageProvision;
 pub use certificate::zone_certificate::{
@@ -536,6 +537,7 @@ pub use model_check::refinement_settle::{
     settle_refinement_safety_with_assumption_replay, settle_refinement_with_assumption_replay,
     RefinementHalfValue, RefinementRecord, RetainedRefinementTraceSettlement,
 };
+pub use model_check::replay::native_wire::SeparatingWitnessRecordWire;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use model_check::replay::replay_timed_counterexample;
