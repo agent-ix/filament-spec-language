@@ -2617,7 +2617,7 @@ pub(super) fn check(
             let binding = claim_binding(system, claim)?.map(|binding| binding.reference);
             token.initial_values = Some(CheckedInitialValues {
                 bindings: vec![binding; coverage.len()],
-                instances: vec![None; coverage.len()],
+                instances: Some(vec![None; coverage.len()]),
                 values: coverage,
             });
         }

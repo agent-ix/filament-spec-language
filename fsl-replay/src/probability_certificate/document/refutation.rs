@@ -537,7 +537,7 @@ pub(in crate::probability_certificate) enum SubsystemRefutationCheck {
 /// counterexample-role certificate over it. `scheduler` is the
 /// counterexample's deterministic memoryless rows; it is empty under a
 /// workload.
-#[implements("FR-203-AC-32")]
+#[implements("FR-203-AC-32", "FR-202-AC-49")]
 #[allow(clippy::too_many_arguments)]
 pub(in crate::probability_certificate) fn check(
     system: &ModelSystem<'_>,
@@ -546,6 +546,7 @@ pub(in crate::probability_certificate) fn check(
     bytes: &[u8],
     scheduler: &[(ProbabilityProductKey, crate::ProductAction)],
     witness_binding: Option<&ObjectReference>,
+    witness_root: &ProbabilityProductKey,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
@@ -556,7 +557,7 @@ pub(in crate::probability_certificate) fn check(
     if &decoded.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let subject = subject(SubjectInput {
+    let mut subject = subject(SubjectInput {
         system,
         claims,
         item,
@@ -569,6 +570,7 @@ pub(in crate::probability_certificate) fn check(
     if decoded.base != subject.base {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
+    root_at(&mut subject.graph, witness_root)?;
     if subject.workload && !scheduler.is_empty() {
         return Ok(SubsystemRefutationCheck::SchedulerRefused);
     }
@@ -773,6 +775,22 @@ pub(in crate::probability_certificate) fn check(
     }
     poll(cancel)?;
     Ok(SubsystemRefutationCheck::Accepted)
+}
+
+/// Root `graph` at the one initial state a witness names (FR-202): its chain,
+/// scheduler walk and threshold comparison all start there, so no other
+/// initial state's value can carry the refutation.
+#[implements("FR-202-AC-49")]
+pub(super) fn root_at(
+    graph: &mut CheckerGraph,
+    root: &ProbabilityProductKey,
+) -> Result<(), ProbabilityDocumentError> {
+    if !graph.initial_states.contains(root) {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    graph.initial = root.clone();
+    graph.initial_states = vec![root.clone()];
+    Ok(())
 }
 
 /// The states the chain reaches from the initial state, each with its chosen
@@ -1012,7 +1030,7 @@ pub(super) fn scheduled_choices(
     let mut pending = VecDeque::new();
     for initial in initials {
         let root = key_of(&initial, meter, storage)?;
-        if seen.insert(root.clone()) {
+        if graph.initial_states.contains(&root) && seen.insert(root.clone()) {
             pending.push_back((root, initial));
         }
     }
@@ -1161,7 +1179,7 @@ pub(super) fn randomized_scheduled_choices(
     let mut pending = VecDeque::new();
     for initial in initials {
         let root = key_of(&initial, meter, storage)?;
-        if seen.insert(root.clone()) {
+        if graph.initial_states.contains(&root) && seen.insert(root.clone()) {
             pending.push_back((root, initial));
         }
     }

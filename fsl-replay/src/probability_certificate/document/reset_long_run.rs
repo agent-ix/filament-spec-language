@@ -3280,7 +3280,7 @@ pub(super) fn check(
     Ok(ExactProbabilityCertificateCheck::Accepted(
         ExactProbabilityAcceptance {
             initial_values: Some(CheckedInitialValues {
-                instances: vec![None; coverage.len()],
+                instances: Some(vec![None; coverage.len()]),
                 values: coverage,
                 bindings,
             }),

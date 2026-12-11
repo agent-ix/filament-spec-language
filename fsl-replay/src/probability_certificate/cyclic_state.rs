@@ -154,7 +154,7 @@ pub(super) fn certificate_graph(
 
     stage(Stage::Classification)?;
     let mut classified: BTreeMap<ProbabilityProductKey, CheckerState> = BTreeMap::new();
-    let mut pending = VecDeque::from([original.initial.clone()]);
+    let mut pending = VecDeque::from(original.initial_states.clone());
     while let Some(key) = pending.pop_front() {
         visit(cancel, meter)?;
         if classified.contains_key(&key) {
@@ -237,8 +237,9 @@ pub(super) fn certificate_graph(
 
     stage(Stage::Certificate)?;
     let initial = original.initial.clone();
+    let initial_states = std::mem::take(&mut original.initial_states);
     let mut states = BTreeMap::new();
-    let mut pending = VecDeque::from([initial.clone()]);
+    let mut pending = VecDeque::from(initial_states.clone());
     while let Some(key) = pending.pop_front() {
         visit(cancel, meter)?;
         if states.contains_key(&key) {
@@ -269,7 +270,7 @@ pub(super) fn certificate_graph(
         states.insert(key, state);
     }
     let mut graph = CheckerGraph {
-        initial_states: vec![initial.clone()],
+        initial_states,
         initial,
         states,
         scheduler_actions: Default::default(),
