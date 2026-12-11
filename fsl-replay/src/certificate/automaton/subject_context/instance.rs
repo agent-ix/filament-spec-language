@@ -41,6 +41,15 @@ pub(crate) struct LivenessTranslation {
     pub(crate) keys: BuchiKeys,
 }
 
+/// Settings that determine how a checked clause is translated for one subject.
+pub(crate) struct TranslationOptions {
+    pub(crate) subject_kind: SubjectKind,
+    pub(crate) max_automaton_states: u64,
+    pub(crate) identity: IdentityLimits,
+    pub(crate) capture_read: bool,
+    pub(crate) each_activate: bool,
+}
+
 impl Translation {
     /// Resolve a carried native key before it participates in membership.
     #[implements("FR-338-AC-25")]
@@ -71,13 +80,16 @@ pub(crate) fn instances_for(
     over_parameter: Option<&NodeKey>,
     input: &ModelCheckInput<'_>,
     system: &ModelSystem<'_>,
-    subject_kind: SubjectKind,
-    max_automaton_states: u64,
-    identity: IdentityLimits,
+    options: TranslationOptions,
     cancel: &Cancel,
-    capture_read: bool,
-    each_activate: bool,
 ) -> Result<Vec<(Option<ModelInstance>, Translation)>, ItemRefusal> {
+    let TranslationOptions {
+        subject_kind,
+        max_automaton_states,
+        identity,
+        capture_read,
+        each_activate,
+    } = options;
     let derived = |translation| vec![(None, Translation::Safety(translation))];
     match item {
         CheckItem::DeadlockFreedom => Ok(derived(
