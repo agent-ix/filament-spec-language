@@ -444,6 +444,7 @@ fn test_of<'p>(
 ///
 /// [`SampledWitnessRefusal::UnknownTest`] when the provenance records no
 /// test of the witness's index.
+#[implements("FR-193-AC-3")]
 pub fn sampled_witness_counterexample(
     witness: &SampledWitness,
     provenance: &StatisticalProvenance,

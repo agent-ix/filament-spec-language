@@ -172,6 +172,7 @@ impl RealizabilityCounterexample {
 ///
 /// # Errors
 /// Returns an error when a native member has no canonical wire spelling.
+#[implements("FR-286-AC-35")]
 pub fn projection_counterexample_wire(
     found: &ProjectionCounterexample,
 ) -> Result<Value, CounterexampleWireError> {

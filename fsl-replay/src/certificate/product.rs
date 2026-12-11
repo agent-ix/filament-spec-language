@@ -51,6 +51,7 @@ pub trait ProductClosureRelationBytes {
 }
 
 impl ProductClosureRelationBytes for ProductClosureCertificate {
+    #[implements("FR-163-AC-10")]
     fn relation_bytes(&self) -> Result<Vec<u8>, ProductClosureRefusal> {
         #[derive(serde::Serialize)]
         struct RelationCertificate<'a> {
