@@ -34221,7 +34221,7 @@ baseline	fsl-replay	enum	certificate::task_product::key::TaskJobPhase
 origin	fsl-replay	enum	certificate::task_product::key::TaskProductKeyRefusal
 origin	fsl-replay	enum	certificate::task_product::wire::TaskProductReferenceError
 origin	fsl-replay	enum	certificate::task_product::wire::TaskProductShapeReason
-baseline	fsl-replay	enum	certificate::task_product::wire::TaskProductShapeReason
+baseline	fsl-replay	enum	task_transition::TaskProductShapeReason	replaces	fsl-replay	enum	certificate::task_product::wire::TaskProductShapeReason
 origin	fsl-replay	enum	certificate::zone::Coverage
 baseline	fsl-replay	enum	certificate::zone::Coverage
 origin	fsl-replay	enum	certificate::zone::TargetShape
@@ -34488,7 +34488,7 @@ baseline	fsl-replay	enum	planner::step_for_step::StepForStep
 origin	fsl-replay	enum	planner::transfer::TransferPremiseValue
 baseline	fsl-replay	enum	planner::transfer::TransferPremiseValue
 origin	fsl-replay	enum	probability_certificate::ProbabilityCertificatePart
-baseline	fsl-replay	enum	probability_certificate::ProbabilityCertificatePart
+baseline	fsl-replay	enum	exact_probabilistic::ProbabilityCertificatePart	replaces	fsl-replay	enum	probability_certificate::ProbabilityCertificatePart
 origin	fsl-replay	enum	probability_certificate::document::ProbabilityConditional
 baseline	fsl-replay	enum	probability_certificate::document::ProbabilityConditional
 origin	fsl-replay	enum	probability_certificate::document::ProbabilityDocumentError
@@ -34548,7 +34548,7 @@ origin	fsl-replay	enum	probability_certificate::timed_chain::ChainRefusal
 baseline	fsl-replay	enum	probability_certificate::timed_chain::ChainRefusal
 origin	fsl-replay	enum	probability_certificate::witness::ProbabilisticSchedulerChoice
 origin	fsl-replay	enum	probability_certificate::witness::ProbabilityWitnessError
-baseline	fsl-replay	enum	probability_certificate::witness::ProbabilityWitnessError
+baseline	fsl-replay	enum	exact_probabilistic::ProbabilityWitnessError	replaces	fsl-replay	enum	probability_certificate::witness::ProbabilityWitnessError
 origin	fsl-replay	enum	probability_certificate::witness::ProbabilityWitnessReplay
 baseline	fsl-replay	enum	probability_certificate::witness::ProbabilityWitnessReplay
 origin	fsl-replay	enum	probability_certificate_wire::ProbabilityCertificateWireError
@@ -34825,7 +34825,6 @@ baseline	fsl-replay	enum	spine::bind::OperandSource
 origin	fsl-replay	enum	spine::call::CallOutcome
 baseline	fsl-replay	enum	spine::call::CallOutcome
 origin	fsl-replay	enum	spine::call::CallRefusal
-baseline	fsl-replay	enum	spine::call::CallRefusal
 origin	fsl-replay	enum	spine::call::CallValue
 baseline	fsl-replay	enum	spine::call::CallValue
 origin	fsl-replay	enum	spine::call::RunRefusal
@@ -35304,15 +35303,15 @@ baseline	fsl-replay	field	certificate::plan::checker::PlanCertificateCheckReques
 origin	fsl-replay	field	certificate::plan::checker::PlanCertificateCheckRequest::transport
 baseline	fsl-replay	field	certificate::plan::checker::PlanCertificateCheckRequest::transport
 origin	fsl-replay	field	certificate::product::ProductClosureCertificate::closure
-baseline	fsl-replay	field	certificate::product::ProductClosureCertificate::closure
+baseline	fsl-replay	field	model_check::outcome::ProductClosureCertificate::closure	replaces	fsl-replay	field	certificate::product::ProductClosureCertificate::closure
 origin	fsl-replay	field	certificate::product::ProductClosureCertificate::components
-baseline	fsl-replay	field	certificate::product::ProductClosureCertificate::components
+baseline	fsl-replay	field	model_check::outcome::ProductClosureCertificate::components	replaces	fsl-replay	field	certificate::product::ProductClosureCertificate::components
 origin	fsl-replay	field	certificate::product::ProductClosureCertificate::form
-baseline	fsl-replay	field	certificate::product::ProductClosureCertificate::form
+baseline	fsl-replay	field	model_check::outcome::ProductClosureCertificate::form	replaces	fsl-replay	field	certificate::product::ProductClosureCertificate::form
 origin	fsl-replay	field	certificate::product::ProductClosureCertificate::instance
-baseline	fsl-replay	field	certificate::product::ProductClosureCertificate::instance
+baseline	fsl-replay	field	model_check::outcome::ProductClosureCertificate::instance	replaces	fsl-replay	field	certificate::product::ProductClosureCertificate::instance
 origin	fsl-replay	field	certificate::product::ProductClosureCertificate::reduction
-baseline	fsl-replay	field	certificate::product::ProductClosureCertificate::reduction
+baseline	fsl-replay	field	model_check::outcome::ProductClosureCertificate::reduction	replaces	fsl-replay	field	certificate::product::ProductClosureCertificate::reduction
 origin	fsl-replay	field	certificate::product::ProductClosureRequest::meter
 baseline	fsl-replay	field	certificate::product::ProductClosureRequest::meter
 origin	fsl-replay	field	certificate::product::ProductClosureRequest::subject
@@ -35334,27 +35333,27 @@ baseline	fsl-replay	field	certificate::product::ProductEvidence::reduction
 origin	fsl-replay	field	certificate::product::ProductEvidence::systems
 baseline	fsl-replay	field	certificate::product::ProductEvidence::systems
 origin	fsl-replay	field	certificate::product::ProductStateKey::0
-baseline	fsl-replay	field	certificate::product::ProductStateKey::0
+baseline	fsl-replay	field	model_check::outcome::ProductStateKey::0	replaces	fsl-replay	field	certificate::product::ProductStateKey::0
 origin	fsl-replay	field	certificate::product::relation::HyperExecutionEdges::execution
-baseline	fsl-replay	field	certificate::product::relation::HyperExecutionEdges::execution
+baseline	fsl-replay	field	model_check::outcome::HyperExecutionEdges::execution	replaces	fsl-replay	field	certificate::product::relation::HyperExecutionEdges::execution
 origin	fsl-replay	field	certificate::product::relation::HyperExecutionEdges::transitions
-baseline	fsl-replay	field	certificate::product::relation::HyperExecutionEdges::transitions
+baseline	fsl-replay	field	model_check::outcome::HyperExecutionEdges::transitions	replaces	fsl-replay	field	certificate::product::relation::HyperExecutionEdges::transitions
 origin	fsl-replay	field	certificate::product::relation::HyperSubjectClosure::alias
-baseline	fsl-replay	field	certificate::product::relation::HyperSubjectClosure::alias
+baseline	fsl-replay	field	model_check::outcome::HyperSubjectClosure::alias	replaces	fsl-replay	field	certificate::product::relation::HyperSubjectClosure::alias
 origin	fsl-replay	field	certificate::product::relation::HyperSubjectClosure::executions
-baseline	fsl-replay	field	certificate::product::relation::HyperSubjectClosure::executions
+baseline	fsl-replay	field	model_check::outcome::HyperSubjectClosure::executions	replaces	fsl-replay	field	certificate::product::relation::HyperSubjectClosure::executions
 origin	fsl-replay	field	certificate::product::relation::HyperSubjectClosure::states
-baseline	fsl-replay	field	certificate::product::relation::HyperSubjectClosure::states
+baseline	fsl-replay	field	model_check::outcome::HyperSubjectClosure::states	replaces	fsl-replay	field	certificate::product::relation::HyperSubjectClosure::states
 origin	fsl-replay	field	certificate::product::relation::HyperTransitionEdge::post_state
-baseline	fsl-replay	field	certificate::product::relation::HyperTransitionEdge::post_state
+baseline	fsl-replay	field	model_check::outcome::HyperTransitionEdge::post_state	replaces	fsl-replay	field	certificate::product::relation::HyperTransitionEdge::post_state
 origin	fsl-replay	field	certificate::product::relation::HyperTransitionEdge::pre_state
-baseline	fsl-replay	field	certificate::product::relation::HyperTransitionEdge::pre_state
+baseline	fsl-replay	field	model_check::outcome::HyperTransitionEdge::pre_state	replaces	fsl-replay	field	certificate::product::relation::HyperTransitionEdge::pre_state
 origin	fsl-replay	field	certificate::product::relation::HyperTransitionEdge::result
-baseline	fsl-replay	field	certificate::product::relation::HyperTransitionEdge::result
+baseline	fsl-replay	field	model_check::outcome::HyperTransitionEdge::result	replaces	fsl-replay	field	certificate::product::relation::HyperTransitionEdge::result
 origin	fsl-replay	field	certificate::product::relation::HyperTransitionEdge::transition
-baseline	fsl-replay	field	certificate::product::relation::HyperTransitionEdge::transition
+baseline	fsl-replay	field	model_check::outcome::HyperTransitionEdge::transition	replaces	fsl-replay	field	certificate::product::relation::HyperTransitionEdge::transition
 origin	fsl-replay	field	certificate::product::relation::HyperTransitionTuple::transitions
-baseline	fsl-replay	field	certificate::product::relation::HyperTransitionTuple::transitions
+baseline	fsl-replay	field	model_check::outcome::HyperTransitionTuple::transitions	replaces	fsl-replay	field	certificate::product::relation::HyperTransitionTuple::transitions
 origin	fsl-replay	field	certificate::product::relation::HyperTupleStop::count
 baseline	fsl-replay	field	certificate::product::relation::HyperTupleStop::count
 origin	fsl-replay	field	certificate::product::relation::HyperTupleStop::first_unpaid
@@ -35571,9 +35570,9 @@ baseline	fsl-replay	field	certificate::task_product::key::TaskSchedulerControl::
 origin	fsl-replay	field	certificate::task_product::key::TaskSchedulerControl::queue
 baseline	fsl-replay	field	certificate::task_product::key::TaskSchedulerControl::queue
 origin	fsl-replay	field	certificate::task_product::wire::TaskProductShapeRefusal::pointer
-baseline	fsl-replay	field	certificate::task_product::wire::TaskProductShapeRefusal::pointer
+baseline	fsl-replay	field	task_transition::TaskProductShapeRefusal::pointer	replaces	fsl-replay	field	certificate::task_product::wire::TaskProductShapeRefusal::pointer
 origin	fsl-replay	field	certificate::task_product::wire::TaskProductShapeRefusal::reason
-baseline	fsl-replay	field	certificate::task_product::wire::TaskProductShapeRefusal::reason
+baseline	fsl-replay	field	task_transition::TaskProductShapeRefusal::reason	replaces	fsl-replay	field	certificate::task_product::wire::TaskProductShapeRefusal::reason
 origin	fsl-replay	field	certificate::zone::DiagonalPredicate::left
 baseline	fsl-replay	field	certificate::zone::DiagonalPredicate::left
 origin	fsl-replay	field	certificate::zone::DiagonalPredicate::right
@@ -36529,15 +36528,15 @@ baseline	fsl-replay	field	model_check::hyper_smt_query::HyperQuery::product
 origin	fsl-replay	field	model_check::hyper_smt_query::HyperQuery::script
 baseline	fsl-replay	field	model_check::hyper_smt_query::HyperQuery::script
 origin	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::clause
-baseline	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::clause
+baseline	fsl-replay	field	model_check::hyper_smt_outcome::HyperQueryRequest::clause	replaces	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::clause
 origin	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::encoding
-baseline	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::encoding
+baseline	fsl-replay	field	model_check::hyper_smt_outcome::HyperQueryRequest::encoding	replaces	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::encoding
 origin	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::instance
-baseline	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::instance
+baseline	fsl-replay	field	model_check::hyper_smt_outcome::HyperQueryRequest::instance	replaces	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::instance
 origin	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::meter
-baseline	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::meter
+baseline	fsl-replay	field	model_check::hyper_smt_outcome::HyperQueryRequest::meter	replaces	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::meter
 origin	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::subjects
-baseline	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::subjects
+baseline	fsl-replay	field	model_check::hyper_smt_outcome::HyperQueryRequest::subjects	replaces	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::subjects
 origin	fsl-replay	field	model_check::item::Instance::binding
 baseline	fsl-replay	field	model_check::item::Instance::binding
 origin	fsl-replay	field	model_check::item::Instance::translation
@@ -37412,9 +37411,9 @@ baseline	fsl-replay	field	probability_certificate::ExactProbabilityValue::state
 origin	fsl-replay	field	probability_certificate::ExactProbabilityValue::value
 baseline	fsl-replay	field	probability_certificate::ExactProbabilityValue::value
 origin	fsl-replay	field	probability_certificate::ProbabilityCertificateRejection::at
-baseline	fsl-replay	field	probability_certificate::ProbabilityCertificateRejection::at
+baseline	fsl-replay	field	exact_probabilistic::ProbabilityCertificateRejection::at	replaces	fsl-replay	field	probability_certificate::ProbabilityCertificateRejection::at
 origin	fsl-replay	field	probability_certificate::ProbabilityCertificateRejection::rule
-baseline	fsl-replay	field	probability_certificate::ProbabilityCertificateRejection::rule
+baseline	fsl-replay	field	exact_probabilistic::ProbabilityCertificateRejection::rule	replaces	fsl-replay	field	probability_certificate::ProbabilityCertificateRejection::rule
 origin	fsl-replay	field	probability_certificate::document::ProbabilityCertificateDocument::cyclic_dtmc
 baseline	fsl-replay	field	probability_certificate::document::ProbabilityCertificateDocument::cyclic_dtmc
 origin	fsl-replay	field	probability_certificate::document::ProbabilityCertificateDocument::event
@@ -38761,13 +38760,11 @@ baseline	fsl-replay	field	spine::call::CallArgument::parameter
 origin	fsl-replay	field	spine::call::CallArgument::value
 baseline	fsl-replay	field	spine::call::CallArgument::value
 origin	fsl-replay	field	spine::call::CallIncomplete::location
-baseline	fsl-replay	field	spine::call::CallIncomplete::location
+baseline	fsl-replay	field	outcome::call_record::CallIncomplete::location	replaces	fsl-replay	field	spine::call::CallIncomplete::location
 origin	fsl-replay	field	spine::call::CallIncomplete::record
-baseline	fsl-replay	field	spine::call::CallIncomplete::record
+baseline	fsl-replay	field	outcome::call_record::CallIncomplete::record	replaces	fsl-replay	field	spine::call::CallIncomplete::record
 origin	fsl-replay	field	spine::call::CallLocus::file
-baseline	fsl-replay	field	spine::call::CallLocus::file
 origin	fsl-replay	field	spine::call::CallLocus::span
-baseline	fsl-replay	field	spine::call::CallLocus::span
 origin	fsl-replay	field	spine::call::CallSnapshot::admission_limits
 baseline	fsl-replay	field	spine::call::CallSnapshot::admission_limits
 origin	fsl-replay	field	spine::call::CallSnapshot::limits
@@ -41719,13 +41716,13 @@ baseline	fsl-replay	method	model_check::hyper_settle::SettledHyperCheck::record
 origin	fsl-replay	method	model_check::hyper_smt_outcome::SmtMethod::as_str
 baseline	fsl-replay	method	model_check::hyper_smt_outcome::SmtMethod::as_str
 origin	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::clause
-baseline	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::clause
+baseline	fsl-replay	method	model_check::hyper_smt_outcome::HyperProductIdentity::clause	replaces	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::clause
 origin	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::instance
-baseline	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::instance
+baseline	fsl-replay	method	model_check::hyper_smt_outcome::HyperProductIdentity::instance	replaces	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::instance
 origin	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::of
-baseline	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::of
+baseline	fsl-replay	method	model_check::hyper_smt_outcome::HyperProductIdentity::of	replaces	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::of
 origin	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::subjects
-baseline	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::subjects
+baseline	fsl-replay	method	model_check::hyper_smt_outcome::HyperProductIdentity::subjects	replaces	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::subjects
 origin	fsl-replay	method	model_check::identity::ClauseHyperIdentity::occurrence
 baseline	fsl-replay	method	model_check::identity::ClauseHyperIdentity::occurrence
 origin	fsl-replay	method	model_check::identity::ClauseHyperIdentity::resolve
@@ -41868,7 +41865,7 @@ baseline	fsl-replay	method	model_check::state_graph::GraphEvidenceEnvelope::run_
 origin	fsl-replay	method	model_check::state_graph::GraphEvidenceEnvelope::subject_obligation
 baseline	fsl-replay	method	model_check::state_graph::GraphEvidenceEnvelope::subject_obligation
 origin	fsl-replay	method	model_check::state_graph::GraphEvidenceEnvelope::zone_certificate
-baseline	fsl-replay	method	model_check::state_graph::GraphEvidenceEnvelope::zone_certificate
+baseline	fsl-replay	method	certificate::zone_certificate::retention::GraphEvidenceEnvelope::zone_certificate	replaces	fsl-replay	method	model_check::state_graph::GraphEvidenceEnvelope::zone_certificate
 origin	fsl-replay	method	model_check::state_graph::GraphUndefined::has_cause
 baseline	fsl-replay	method	model_check::state_graph::GraphUndefined::has_cause
 origin	fsl-replay	method	model_check::state_graph::RunEnd::try_into_shared
@@ -42666,7 +42663,7 @@ baseline	fsl-replay	method	probability_certificate::ExactProbabilityAcceptance::
 origin	fsl-replay	method	probability_certificate::ExactProbabilityAcceptance::value
 baseline	fsl-replay	method	probability_certificate::ExactProbabilityAcceptance::value
 origin	fsl-replay	method	probability_certificate::ProbabilityCertificatePart::as_str
-baseline	fsl-replay	method	probability_certificate::ProbabilityCertificatePart::as_str
+baseline	fsl-replay	method	exact_probabilistic::ProbabilityCertificatePart::as_str	replaces	fsl-replay	method	probability_certificate::ProbabilityCertificatePart::as_str
 origin	fsl-replay	method	probability_certificate::ProbabilityProductKey::for_formula_state
 baseline	fsl-replay	method	probability_certificate::ProbabilityProductKey::for_formula_state
 origin	fsl-replay	method	probability_certificate::ProbabilityProductKey::for_formula_state_with_budget
@@ -43290,7 +43287,7 @@ baseline	fsl-replay	method	reference_codec::output::ReferenceScope::retain_outpu
 origin	fsl-replay	method	reference_codec::output::ReferenceScope::retain_transition
 baseline	fsl-replay	method	reference_codec::output::ReferenceScope::retain_transition
 origin	fsl-replay	method	reference_codec::output::ReferenceScope::retain_zone_certificate
-baseline	fsl-replay	method	reference_codec::output::ReferenceScope::retain_zone_certificate
+baseline	fsl-replay	method	certificate::zone_certificate::retention::ReferenceScope::retain_zone_certificate	replaces	fsl-replay	method	reference_codec::output::ReferenceScope::retain_zone_certificate
 origin	fsl-replay	method	refinement::clock_rows::InvariantReading::of
 baseline	fsl-replay	method	refinement::clock_rows::InvariantReading::of
 origin	fsl-replay	method	refinement::failure::ProtocolPathRef::endpoint
@@ -43828,17 +43825,17 @@ baseline	fsl-replay	method	spine::bind::BoundScalarOperands::values
 origin	fsl-replay	method	spine::call::Call::new
 baseline	fsl-replay	method	spine::call::Call::new
 origin	fsl-replay	method	spine::call::CallIncomplete::counter
-baseline	fsl-replay	method	spine::call::CallIncomplete::counter
+baseline	fsl-replay	method	outcome::call_record::CallIncomplete::counter	replaces	fsl-replay	method	spine::call::CallIncomplete::counter
 origin	fsl-replay	method	spine::call::CallIncomplete::limits_field
-baseline	fsl-replay	method	spine::call::CallIncomplete::limits_field
+baseline	fsl-replay	method	outcome::call_record::CallIncomplete::limits_field	replaces	fsl-replay	method	spine::call::CallIncomplete::limits_field
 origin	fsl-replay	method	spine::call::CallIncomplete::setting
-baseline	fsl-replay	method	spine::call::CallIncomplete::setting
+baseline	fsl-replay	method	outcome::call_record::CallIncomplete::setting	replaces	fsl-replay	method	spine::call::CallIncomplete::setting
 origin	fsl-replay	method	spine::call::CallIncomplete::setting_name
-baseline	fsl-replay	method	spine::call::CallIncomplete::setting_name
+baseline	fsl-replay	method	outcome::call_record::CallIncomplete::setting_name	replaces	fsl-replay	method	spine::call::CallIncomplete::setting_name
 origin	fsl-replay	method	spine::call::CallOutcome::category
 baseline	fsl-replay	method	spine::call::CallOutcome::category
 origin	fsl-replay	method	spine::call::CallRefusal::category
-baseline	fsl-replay	method	spine::call::CallRefusal::category
+baseline	fsl-replay	method	outcome::call_record::CallRefusal::category	replaces	fsl-replay	method	spine::call::CallRefusal::category
 origin	fsl-replay	method	spine::call::CallValue::form
 baseline	fsl-replay	method	spine::call::CallValue::form
 origin	fsl-replay	method	spine::call::RunRefusal::cancel_cause
@@ -53053,13 +53050,13 @@ baseline	fsl-replay	struct	certificate::plan::checker::PlanCertificateBinding
 origin	fsl-replay	struct	certificate::plan::checker::PlanCertificateCheckRequest
 baseline	fsl-replay	struct	certificate::plan::checker::PlanCertificateCheckRequest
 origin	fsl-replay	struct	certificate::product::relation::HyperExecutionEdges
-baseline	fsl-replay	struct	certificate::product::relation::HyperExecutionEdges
+baseline	fsl-replay	struct	model_check::outcome::HyperExecutionEdges	replaces	fsl-replay	struct	certificate::product::relation::HyperExecutionEdges
 origin	fsl-replay	struct	certificate::product::relation::HyperSubjectClosure
-baseline	fsl-replay	struct	certificate::product::relation::HyperSubjectClosure
+baseline	fsl-replay	struct	model_check::outcome::HyperSubjectClosure	replaces	fsl-replay	struct	certificate::product::relation::HyperSubjectClosure
 origin	fsl-replay	struct	certificate::product::relation::HyperTransitionEdge
-baseline	fsl-replay	struct	certificate::product::relation::HyperTransitionEdge
+baseline	fsl-replay	struct	model_check::outcome::HyperTransitionEdge	replaces	fsl-replay	struct	certificate::product::relation::HyperTransitionEdge
 origin	fsl-replay	struct	certificate::product::relation::HyperTransitionTuple
-baseline	fsl-replay	struct	certificate::product::relation::HyperTransitionTuple
+baseline	fsl-replay	struct	model_check::outcome::HyperTransitionTuple	replaces	fsl-replay	struct	certificate::product::relation::HyperTransitionTuple
 origin	fsl-replay	struct	certificate::product::relation::HyperTupleStop
 baseline	fsl-replay	struct	certificate::product::relation::HyperTupleStop
 origin	fsl-replay	struct	certificate::resources::CheckerResources
@@ -53077,7 +53074,7 @@ baseline	fsl-replay	struct	certificate::task_product::key::TaskPendingBudgetChan
 origin	fsl-replay	struct	certificate::task_product::key::TaskSchedulerControl
 baseline	fsl-replay	struct	certificate::task_product::key::TaskSchedulerControl
 origin	fsl-replay	struct	certificate::task_product::wire::TaskProductShapeRefusal
-baseline	fsl-replay	struct	certificate::task_product::wire::TaskProductShapeRefusal
+baseline	fsl-replay	struct	task_transition::TaskProductShapeRefusal	replaces	fsl-replay	struct	certificate::task_product::wire::TaskProductShapeRefusal
 origin	fsl-replay	struct	certificate::task_product::wire::TaskProductWireError
 origin	fsl-replay	struct	certificate::zone::DiagonalPredicate
 baseline	fsl-replay	struct	certificate::zone::DiagonalPredicate
@@ -53246,11 +53243,11 @@ baseline	fsl-replay	struct	model_check::hyper_settle::UsedLimit
 origin	fsl-replay	struct	model_check::hyper_smt_outcome::HyperSmtOutcome
 baseline	fsl-replay	struct	model_check::hyper_smt_outcome::HyperSmtOutcome
 origin	fsl-replay	struct	model_check::hyper_smt_query::HyperProductIdentity
-baseline	fsl-replay	struct	model_check::hyper_smt_query::HyperProductIdentity
+baseline	fsl-replay	struct	model_check::hyper_smt_outcome::HyperProductIdentity	replaces	fsl-replay	struct	model_check::hyper_smt_query::HyperProductIdentity
 origin	fsl-replay	struct	model_check::hyper_smt_query::HyperQuery
 baseline	fsl-replay	struct	model_check::hyper_smt_query::HyperQuery
 origin	fsl-replay	struct	model_check::hyper_smt_query::HyperQueryRequest
-baseline	fsl-replay	struct	model_check::hyper_smt_query::HyperQueryRequest
+baseline	fsl-replay	struct	model_check::hyper_smt_outcome::HyperQueryRequest	replaces	fsl-replay	struct	model_check::hyper_smt_query::HyperQueryRequest
 origin	fsl-replay	struct	model_check::identity::ClauseHyperIdentity
 baseline	fsl-replay	struct	model_check::identity::ClauseHyperIdentity
 origin	fsl-replay	struct	model_check::identity::StateGraphIdentity
@@ -53876,9 +53873,7 @@ baseline	fsl-replay	struct	spine::call::Call
 origin	fsl-replay	struct	spine::call::CallArgument
 baseline	fsl-replay	struct	spine::call::CallArgument
 origin	fsl-replay	struct	spine::call::CallIncomplete
-baseline	fsl-replay	struct	spine::call::CallIncomplete
 origin	fsl-replay	struct	spine::call::CallLocus
-baseline	fsl-replay	struct	spine::call::CallLocus
 origin	fsl-replay	struct	spine::call::CallSnapshot
 baseline	fsl-replay	struct	spine::call::CallSnapshot
 origin	fsl-replay	struct	spine::call::RunRequest
@@ -55004,17 +54999,17 @@ origin	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceE
 origin	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceError::Shape
 origin	fsl-replay	variant	certificate::task_product::wire::TaskProductReferenceError::Wire
 origin	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::Inconsistent
-baseline	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::Inconsistent
+baseline	fsl-replay	variant	task_transition::TaskProductShapeReason::Inconsistent	replaces	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::Inconsistent
 origin	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::Missing
-baseline	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::Missing
+baseline	fsl-replay	variant	task_transition::TaskProductShapeReason::Missing	replaces	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::Missing
 origin	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::NotCanonical
-baseline	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::NotCanonical
+baseline	fsl-replay	variant	task_transition::TaskProductShapeReason::NotCanonical	replaces	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::NotCanonical
 origin	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::UnknownMember
-baseline	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::UnknownMember
+baseline	fsl-replay	variant	task_transition::TaskProductShapeReason::UnknownMember	replaces	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::UnknownMember
 origin	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::UnknownVariant
-baseline	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::UnknownVariant
+baseline	fsl-replay	variant	task_transition::TaskProductShapeReason::UnknownVariant	replaces	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::UnknownVariant
 origin	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::WrongKind
-baseline	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::WrongKind
+baseline	fsl-replay	variant	task_transition::TaskProductShapeReason::WrongKind	replaces	fsl-replay	variant	certificate::task_product::wire::TaskProductShapeReason::WrongKind
 origin	fsl-replay	variant	certificate::zone::Coverage::Covered
 baseline	fsl-replay	variant	certificate::zone::Coverage::Covered
 origin	fsl-replay	variant	certificate::zone::Coverage::Exhausted
@@ -56750,13 +56745,13 @@ baseline	fsl-replay	variant	planner::transfer::TransferPremiseValue::Proved
 origin	fsl-replay	variant	probability_certificate::ProbabilityBoundSide::AtLeast
 origin	fsl-replay	variant	probability_certificate::ProbabilityBoundSide::AtMost
 origin	fsl-replay	variant	probability_certificate::ProbabilityCertificatePart::Denominator
-baseline	fsl-replay	variant	probability_certificate::ProbabilityCertificatePart::Denominator
+baseline	fsl-replay	variant	exact_probabilistic::ProbabilityCertificatePart::Denominator	replaces	fsl-replay	variant	probability_certificate::ProbabilityCertificatePart::Denominator
 origin	fsl-replay	variant	probability_certificate::ProbabilityCertificatePart::Numerator
-baseline	fsl-replay	variant	probability_certificate::ProbabilityCertificatePart::Numerator
+baseline	fsl-replay	variant	exact_probabilistic::ProbabilityCertificatePart::Numerator	replaces	fsl-replay	variant	probability_certificate::ProbabilityCertificatePart::Numerator
 origin	fsl-replay	variant	probability_certificate::ProbabilityCertificatePart::Post
-baseline	fsl-replay	variant	probability_certificate::ProbabilityCertificatePart::Post
+baseline	fsl-replay	variant	exact_probabilistic::ProbabilityCertificatePart::Post	replaces	fsl-replay	variant	probability_certificate::ProbabilityCertificatePart::Post
 origin	fsl-replay	variant	probability_certificate::ProbabilityCertificatePart::Reset
-baseline	fsl-replay	variant	probability_certificate::ProbabilityCertificatePart::Reset
+baseline	fsl-replay	variant	exact_probabilistic::ProbabilityCertificatePart::Reset	replaces	fsl-replay	variant	probability_certificate::ProbabilityCertificatePart::Reset
 origin	fsl-replay	variant	probability_certificate::document::ProbabilityConditional::Optimum
 baseline	fsl-replay	variant	probability_certificate::document::ProbabilityConditional::Optimum
 origin	fsl-replay	variant	probability_certificate::document::ProbabilityConditional::Ratio
@@ -57066,17 +57061,17 @@ baseline	fsl-replay	variant	probability_certificate::timed_chain::ChainRefusal::
 origin	fsl-replay	variant	probability_certificate::witness::ProbabilisticSchedulerChoice::Deterministic
 origin	fsl-replay	variant	probability_certificate::witness::ProbabilisticSchedulerChoice::Randomized
 origin	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::Build
-baseline	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::Build
+baseline	fsl-replay	variant	exact_probabilistic::ProbabilityWitnessError::Build	replaces	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::Build
 origin	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::CertificateRejected
-baseline	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::CertificateRejected
+baseline	fsl-replay	variant	exact_probabilistic::ProbabilityWitnessError::CertificateRejected	replaces	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::CertificateRejected
 origin	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::Graph
-baseline	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::Graph
+baseline	fsl-replay	variant	exact_probabilistic::ProbabilityWitnessError::Graph	replaces	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::Graph
 origin	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::Limit
-baseline	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::Limit
+baseline	fsl-replay	variant	exact_probabilistic::ProbabilityWitnessError::Limit	replaces	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::Limit
 origin	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::Refused
-baseline	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::Refused
+baseline	fsl-replay	variant	exact_probabilistic::ProbabilityWitnessError::Refused	replaces	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::Refused
 origin	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::Subject
-baseline	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::Subject
+baseline	fsl-replay	variant	exact_probabilistic::ProbabilityWitnessError::Subject	replaces	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::Subject
 origin	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessReplay::Parity
 baseline	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessReplay::Parity
 origin	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessReplay::Reproduced
@@ -58490,9 +58485,7 @@ baseline	fsl-replay	variant	spine::call::CallOutcome::RelationshipLimit
 origin	fsl-replay	variant	spine::call::CallOutcome::Undefined
 baseline	fsl-replay	variant	spine::call::CallOutcome::Undefined
 origin	fsl-replay	variant	spine::call::CallRefusal::Family
-baseline	fsl-replay	variant	spine::call::CallRefusal::Family
 origin	fsl-replay	variant	spine::call::CallRefusal::Record
-baseline	fsl-replay	variant	spine::call::CallRefusal::Record
 origin	fsl-replay	variant	spine::call::CallValue::Boolean
 baseline	fsl-replay	variant	spine::call::CallValue::Boolean
 origin	fsl-replay	variant	spine::call::CallValue::Integer

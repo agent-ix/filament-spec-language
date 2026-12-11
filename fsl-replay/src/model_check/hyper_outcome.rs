@@ -90,7 +90,7 @@ pub enum HyperOutcome {
     /// (V-1), with each binding's FR-163 certificate.
     Holds {
         /// Each object binding's independently checkable closed product.
-        certificates: Vec<crate::ProductClosureCertificate>,
+        certificates: Vec<crate::model_check::outcome::ProductClosureCertificate>,
         /// The run's counts.
         stats: RunStats,
     },
@@ -100,7 +100,7 @@ pub enum HyperOutcome {
     /// stays uncertified. Closed finite tuples use FR-173's complete scope.
     HoldsReduced {
         /// Each object binding's independently checkable reduced product.
-        certificates: Vec<crate::ProductClosureCertificate>,
+        certificates: Vec<crate::model_check::outcome::ProductClosureCertificate>,
         /// Whether completeness is over the infinite product or a quotient of
         /// closed finite executions (FR-173).
         scope: HyperReducedScope,

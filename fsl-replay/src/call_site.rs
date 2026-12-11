@@ -33,7 +33,6 @@ use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 
-use crate::outcome::OutcomeDiagnostic;
 use crate::proof_result::{DeclineCode, ProofRefusalCause, TerminalValue};
 use crate::spine::{self, CompileRefusal, DependencyInput, DependencyInputRefusal, OperationName};
 use crate::{FrameOperation, SourceRegion};
@@ -1207,20 +1206,6 @@ fn identifier(name: &str, invariant: &'static str) -> Result<Identifier, Box<Cal
             "replay", invariant,
         )))
     })
-}
-
-impl OutcomeDiagnostic {
-    /// The diagnostic of a refused call site: its catalog code and cause, the
-    /// kind of a missing selection and the refusal's message.
-    pub fn from_call_site_refusal(refusal: &CallSiteRefusal) -> Self {
-        Self::new(
-            refusal.cause(),
-            refusal.code().as_str(),
-            None,
-            refusal.to_string(),
-        )
-        .with_selection(refusal.selection())
-    }
 }
 
 /// FR-121's call-site-refusal row, for a refusal before any backend run: the

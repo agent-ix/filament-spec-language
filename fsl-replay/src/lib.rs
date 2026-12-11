@@ -162,6 +162,7 @@ pub use task_transition::TaskTransitionTemplate;
 mod monitor_plan;
 mod not_digitisable;
 mod object_environment;
+mod object_reference_witness;
 pub mod outcome;
 
 /// FR-286: the typed refusal pairs produced by replay and its spine.
@@ -317,7 +318,7 @@ pub use build_inventory::{
     build_inventory, Advertisement, Application, BuildInventory, Consumer, Family, Profile,
 };
 pub use call_replay_context::{
-    run_with_replay_context, CallReplayContext, PackageId, ReplayContextRun, ReplayRunToken,
+    run_with_replay_context, CallReplayContext, ReplayContextRun, ReplayRunToken,
     RunWithReplayContext,
 };
 pub use call_requirements::{
@@ -441,9 +442,8 @@ pub use execute::refusal::causes::{
 pub use execute::ParseCounts;
 pub use execute::{
     parity_obligation, replay, replay_composite_parity, replay_operator_parity,
-    replay_value_parity, settle_verified_shadow, BoundEntries, Domain,
-    ParityArgument, ParityPreimage, ReplayJob, ReplayRefusal, ReplayRoute, ValueParityReport,
-    ValueParityResult,
+    replay_value_parity, settle_verified_shadow, BoundEntries, Domain, ParityArgument,
+    ParityPreimage, ReplayJob, ReplayRefusal, ReplayRoute, ValueParityReport, ValueParityResult,
 };
 pub use fsl_foundation::{InvalidQualifiedName, QualifiedName};
 pub use hybrid::{
@@ -471,6 +471,7 @@ pub use hybrid_replay::{
     Rejection as HybridCertificateRejection, Root, TermLocus, TraceBefore, TraceFault, TraceJump,
     TraceRefusal, TraceState, Tri as HybridTri, UndefinedCause, UndefinedInstant, UndefinedPackage,
 };
+pub use identity::PackageId;
 pub use identity::{DeclaredDomain, DefinitionSourceRef, ProfileSelection, TracePosition};
 pub use limits::spine_limits::LimitAboveReader;
 pub use limits::{
@@ -516,10 +517,10 @@ pub use model_check::hyper_settle::{
     settle_model_relation_check, settle_package_hyper_check, HyperRecord, HyperSettleRefusal,
     LimitOrigin, ProductMember, SettledHyperCheck, UsedLimit,
 };
-pub use model_check::hyper_smt_outcome::{HyperSmtOutcome, HyperSmtResult, SmtMethod};
-pub use model_check::hyper_smt_query::{
-    encode_hyper_query, HyperProductIdentity, HyperQuery, HyperQueryRequest,
+pub use model_check::hyper_smt_outcome::{
+    HyperProductIdentity, HyperQueryRequest, HyperSmtOutcome, HyperSmtResult, SmtMethod,
 };
+pub use model_check::hyper_smt_query::{encode_hyper_query, HyperQuery};
 pub use proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
 pub use settle::exact_probabilistic::settle_exact_prob_build_issue;
 pub use spine::EmittedUnit;
@@ -571,17 +572,17 @@ pub use model_check::replay::{
     project_native_protocol_output, read_native_protocol_node_key, read_native_protocol_step_owned,
     replay_checked_source_model_trace, replay_model_subject, replay_model_subject_from_package,
     replay_model_trace, replay_model_trace_from_package,
-    replay_model_trace_with_temporal_selections, replay_model_wire, ModelSubjectReplayEvidence,
-    ModelTraceEvidence,
+    replay_model_trace_with_temporal_selections, replay_model_wire,
     replay_protocol_model_subject_from_package,
     replay_protocol_model_subject_with_temporal_selections,
     replay_protocol_trace_from_model_subject, replay_protocol_trace_from_model_subject_package,
     replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
     replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix,
     BehaviourValuationEnd, BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar,
-    HandoffSupply, ModelTraceEnd, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun,
-    ModelTraceSettlement, ModelTraceValue, NativeProtocolPrefixView, ProtocolTraceEnd,
-    ProtocolTraceRun, ProtocolTraceSubject, StrongFairnessHint,
+    HandoffSupply, ModelSubjectReplayEvidence, ModelTraceEnd, ModelTraceEvidence,
+    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun, ModelTraceSettlement,
+    ModelTraceValue, NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun,
+    ProtocolTraceSubject, StrongFairnessHint,
 };
 pub use model_check::settle::{
     settle_model_check, settle_model_check_over_stutter_closure, settle_protocol_check,
@@ -781,25 +782,26 @@ pub use proof_result::plugin_read::{
     read_plugin_hybrid_counterexample_over, read_plugin_inconclusive_cause,
     read_plugin_inconclusive_cause_over,
 };
+pub use proof_result::plugin_replay::{
+    PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal,
+};
 pub use proof_result::scalar_agreement::ScalarAgreement;
-pub use proof_result::warning_retention::RecordWarning;
 pub use proof_result::settlement::HyperTerminalRetentionError;
+pub use proof_result::warning_retention::RecordWarning;
 pub use proof_result::{
     read_backend_provider_envelope, read_backend_provider_envelope_with_diagnostics,
     read_plugin_cause_kind, AppliedReduction, BackendProviderSource, BoundsExploration,
     BoundsMethod, Certification, CertificationPolicy, CrossCheckRefused, DeclineCode,
     EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum,
-    FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound,
-    MemoryBound, MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused,
-    PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal, PluginResultRefusal,
-    PremiseOutcome, ProofBasis,
-    ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal, Proviso, RecordWarnings,
-    RecordedWarning, RecordedWarningView, ReportedInconclusiveCause, RetainedUncertifiedProof,
-    RetainedWarningSource, SettlementBasis, SharedCertificateLocus, SpillStorageFailure,
-    StaleIdentity, StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal,
-    SymmetryBrokenCause, SymmetryRefusal, TerminalRecord, TerminalRecordParts,
-    TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason, UnavailabilityCause,
-    ValueCheckUnsupported, ValueFault, WeakAccessFailure,
+    FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
+    MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused, PluginResultRefusal,
+    PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal,
+    Proviso, RecordWarnings, RecordedWarning, RecordedWarningView, ReportedInconclusiveCause,
+    RetainedUncertifiedProof, RetainedWarningSource, SettlementBasis, SharedCertificateLocus,
+    SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
+    StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord,
+    TerminalRecordParts, TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason,
+    UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure,
 };
 // The inputs `call_site` takes and the typed operation name it and FR-115
 // select by. They are defined in `spine` because the spine compile reads
@@ -844,14 +846,15 @@ pub use spine::{
     Call, CallArgument, CallIncomplete, CallLocus, CallOutcome, CallRefusal, CallValue,
     ClauseRunStage, CompileRefusal, NestedRefusal, RunRefusal, RunRequest, SpineLimits,
 };
+pub use spine::clause::ClauseRunReport;
 // FR-535: the bounded `native-run-result/2` consumer boundary, so CG reads and
 // writes the exact result bytes without naming `spine` (ADR-011 FB-05).
 pub use spine::{
     read_native_run_result_bounded, same_clause_run_disposition, temporal_disposition_json,
     write_clause_run_result, CallLocation, CallLocusRecord, CallOrigin, ClauseDisposition,
-    ClauseRunRecord, ClauseRunReport, ClauseRunUsage, CommandErrorRecord, ConsequentSourceEvents,
-    NativeRunLimits, NativeRunOutcome, NativeRunReadError, NativeRunResult, NativeRunResultError,
-    RefusalLocus, RunBinding, RunSpan, SourceRef, TemporalRecord,
+    ClauseRunRecord, ClauseRunUsage, CommandErrorRecord, ConsequentSourceEvents, NativeRunLimits,
+    NativeRunOutcome, NativeRunReadError, NativeRunResult, NativeRunResultError, RefusalLocus,
+    RunBinding, RunSpan, SourceRef, TemporalRecord,
 };
 // The input refusal a `ReplayRefusal::Input` and a value-parity
 // `ValueParityResult::RefusedInput` carry.
@@ -878,11 +881,11 @@ pub use fsl_foundation::bound::{
 };
 pub use fsl_semantics::model::accounting::ModelNormalizationLimits;
 pub use object_environment::{
-    object_reference_witness, read_object_environment, write_object_environment, EnvironmentLabels,
-    EnvironmentModel, EnvironmentObject, EnvironmentPopulation, ObjectEnvironmentDocument,
-    ObjectEnvironmentRef, ObjectEnvironmentRefusal, ObjectEnvironmentWriteError,
-    ObjectReferenceError,
+    read_object_environment, write_object_environment, EnvironmentLabels, EnvironmentModel,
+    EnvironmentObject, EnvironmentPopulation, ObjectEnvironmentDocument, ObjectEnvironmentRef,
+    ObjectEnvironmentRefusal, ObjectEnvironmentWriteError,
 };
+pub use object_reference_witness::{object_reference_witness, ObjectReferenceError};
 pub use request::{
     ByteProvision, DependencyEntry, DependencyEntryWire, InvocationIdentityCause,
     PackageMemberCause, ReplayPackage, ReplayPackageAdmissionRefusal, ReplayRequest,

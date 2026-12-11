@@ -9,11 +9,12 @@ use ix_trace_rs::trace;
 fn findings(files: &[(&str, &str)]) -> Vec<(String, usize)> {
     let root = tempfile::tempdir().expect("a temporary tree");
     for (path, text) in files {
-        let path = root.path().join("fsl-semantics/src").join(path);
+        let path = root.path().join("fsl-semantics-check/src").join(path);
         std::fs::create_dir_all(path.parent().expect("a parent")).expect("the directory");
         std::fs::write(path, text).expect("the source");
     }
-    std::fs::create_dir_all(root.path().join("fsl-semantics/src/check")).expect("check");
+    std::fs::create_dir_all(root.path().join("fsl-semantics-check/src/check")).expect("check");
+    std::fs::create_dir_all(root.path().join("fsl-semantics/src")).expect("facade");
     std::fs::create_dir_all(root.path().join("fsl-semantics-library/src")).expect("library");
     scan(root.path())
         .expect("the tree scans")
@@ -46,7 +47,7 @@ fn only_the_ratified_items_are_named_in_the_checker() {
     ] {
         assert_eq!(
             findings(&[("check/a.rs", refused)]),
-            [("fsl-semantics/src/check/a.rs".to_owned(), 1)],
+            [("fsl-semantics-check/src/check/a.rs".to_owned(), 1)],
             "{refused}"
         );
     }
@@ -68,7 +69,7 @@ fn a_re_export_outside_the_checker_is_refused() {
     ] {
         assert_eq!(
             findings(&[("model/a.rs", refused)]),
-            [("fsl-semantics/src/model/a.rs".to_owned(), 1)],
+            [("fsl-semantics-check/src/model/a.rs".to_owned(), 1)],
             "{refused}"
         );
     }

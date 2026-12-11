@@ -118,11 +118,12 @@ use crate::proof_result::{
 use crate::result::{DisagreementCause, ReplayResult};
 use crate::shared_wire::bound::verdict::Decision;
 use crate::shared_wire::{LocatedReason, StateLocus, TransitionIdentity};
+use crate::spine::clause::ClauseRunReport;
 use crate::spine::{
     cancelled_diagnostic, classify_clause_run, fault_diagnostic, front_end_failure_report,
-    item_record, CallOutcome, CallRefusal, CheckedUnit, ClauseDisposition, ClauseRunReport,
-    CompileRefusal, EmittedUnit, FrontEndFailure, ParsedUnitSource, ReasonWire, RunRefusal,
-    TemporalUndefinedCause, TemporalVerdict,
+    item_record, CallOutcome, CallRefusal, CheckedUnit, ClauseDisposition, CompileRefusal,
+    EmittedUnit, FrontEndFailure, ParsedUnitSource, ReasonWire, RunRefusal, TemporalUndefinedCause,
+    TemporalVerdict,
 };
 use crate::statistical::verdict::StatisticalVerdict;
 use crate::ReplayRefusal;

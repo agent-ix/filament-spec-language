@@ -16,12 +16,13 @@ use fsl_foundation::{Code, Setting, SyntaxLimit};
 use fsl_package::ImportViewRefusal;
 use fsl_semantics::check::{AssemblyCause, CheckCause, RefinementCause};
 use fsl_semantics::model::intake::UnitIntakeCause;
-use fsl_semantics::model::observation::AdmissionFailure;
 
 use super::{
-    CallIncomplete, CallOutcome, CallRefusal, CallValue, ClauseDisposition, ClauseRunReport,
-    ClauseRunStage, CompileRefusal, ImportRefusal,
+    CallIncomplete, CallOutcome, CallRefusal, CallValue, ClauseRunStage, CompileRefusal,
+    ImportRefusal,
 };
+
+mod clause_report;
 
 /// The refinement class of one gate observation (ADR-017 RF-2).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -571,86 +572,17 @@ pub struct RunClassification {
     pub classification: Classification,
 }
 
-/// FR-342: classify a clause-run report's disposition once, keeping its
-/// stage beside the class.
-pub fn classify_clause_run(report: &ClauseRunReport) -> RunClassification {
-    RunClassification {
-        stage: report.disposition.stage(),
-        classification: classify_disposition(&report.disposition),
-    }
+/// A clause run [`classify_clause_run`] reads. The clause rank implements it
+/// for its report.
+pub trait ClassifiableClauseRun {
+    /// This run's classification and the stage it settled at.
+    fn run_classification(&self) -> RunClassification;
 }
 
-fn classify_disposition(disposition: &ClauseDisposition) -> Classification {
-    use RefinementClass::{Absent, Incomplete, Refused, ToolFailure};
-    let one = |class, code, cause| Classification::new(class, vec![RefusalCause::new(code, cause)]);
-    match disposition {
-        ClauseDisposition::Compile(refusal) => classify_refusal(refusal),
-        ClauseDisposition::UnknownLanguage { .. } => one(ToolFailure, Code::UnknownLanguage, None),
-        ClauseDisposition::ExtractionClauseCount { .. } => {
-            one(ToolFailure, Code::ExtractionClauseCount, None)
-        }
-        ClauseDisposition::MissingName { .. } => {
-            one(Absent, Code::MissingDeclaration, Some("missing-name"))
-        }
-        ClauseDisposition::NotAPredicate { .. } => {
-            one(Refused, Code::IllTyped, Some("type-mismatch"))
-        }
-        ClauseDisposition::PackageAdmission(failure) => {
-            let (class, admission) = match failure.as_ref() {
-                filament_eval::CallAdmissionFailure::Refused(record) => (Refused, record),
-                filament_eval::CallAdmissionFailure::Incomplete(record) => (Incomplete, record),
-            };
-            one(
-                class,
-                Code::from_code(admission.record.catalog.code()).unwrap_or(Code::RuntimeInvariant),
-                Some(admission.record.catalog.cause()),
-            )
-        }
-        ClauseDisposition::Admit(failure) => match failure {
-            AdmissionFailure::Refused(record) => one(
-                Refused,
-                Code::from_code(record.catalog.code()).unwrap_or(Code::RuntimeInvariant),
-                Some(record.catalog.cause()),
-            ),
-            AdmissionFailure::Incomplete(record) => one(
-                Incomplete,
-                Code::from_code(record.catalog.code()).unwrap_or(Code::RuntimeInvariant),
-                Some(record.catalog.cause()),
-            ),
-            AdmissionFailure::Fault(_) => one(ToolFailure, Code::RuntimeInvariant, None),
-        },
-        ClauseDisposition::SnapshotAdmission { failure, .. } => match failure {
-            AdmissionFailure::Refused(record) => one(
-                Refused,
-                Code::from_code(record.catalog.code()).unwrap_or(Code::RuntimeInvariant),
-                Some(record.catalog.cause()),
-            ),
-            AdmissionFailure::Incomplete(record) => one(
-                Incomplete,
-                Code::from_code(record.catalog.code()).unwrap_or(Code::RuntimeInvariant),
-                Some(record.catalog.cause()),
-            ),
-            AdmissionFailure::Fault(_) => one(ToolFailure, Code::RuntimeInvariant, None),
-        },
-        ClauseDisposition::ArgumentRefusal(refusal) => one(Refused, refusal.code(), None),
-        ClauseDisposition::Evaluate(outcome) => classify_outcome(outcome),
-        ClauseDisposition::FrameViolation(witness) => {
-            one(Refused, witness.code, Some(witness.cause))
-        }
-        ClauseDisposition::OperationContractViolation(_) => {
-            Classification::new(Refused, Vec::new())
-        }
-        ClauseDisposition::EvaluateFault(_) => one(ToolFailure, Code::RuntimeInvariant, None),
-        // A refinement check runs state clauses and functions; it selects no
-        // temporal clause, so a temporal disposition is a broken invariant.
-        ClauseDisposition::UseSource { .. }
-        | ClauseDisposition::ConsumingSlot { .. }
-        | ClauseDisposition::Temporal(_)
-        | ClauseDisposition::TemporalRefusal(_)
-        | ClauseDisposition::TraceRefused(_)
-        | ClauseDisposition::ProgressContradiction(_)
-        | ClauseDisposition::TemporalValuation(_) => one(ToolFailure, Code::RuntimeInvariant, None),
-    }
+/// FR-342: classify a clause-run report's disposition once, keeping its
+/// stage beside the class.
+pub fn classify_clause_run<R: ClassifiableClauseRun>(report: &R) -> RunClassification {
+    report.run_classification()
 }
 
 fn classify_outcome(outcome: &CallOutcome) -> Classification {

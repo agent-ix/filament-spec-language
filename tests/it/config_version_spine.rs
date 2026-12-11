@@ -65,7 +65,7 @@ fn expected(case: Case) -> Expected {
 /// FR-108-AC-1: `report.disposition` against `expected(case)` -- stage,
 /// category, truth and exit code, all through the disposition's own typed
 /// accessors (`report.disposition.category().exit_code()`'s "one total match, no `_` arm").
-fn assert_expected(case: Case, report: &fsl_replay::spine::ClauseRunReport) {
+fn assert_expected(case: Case, report: &fsl_replay::ClauseRunReport) {
     let disposition = &report.disposition;
     match expected(case) {
         Expected::Success => {
@@ -197,7 +197,7 @@ fn maybe_disposition_code(disposition: &ClauseDisposition) -> Option<Code> {
     }
 }
 
-fn run_case(directory: &Path, case: Case) -> fsl_replay::spine::ClauseRunReport {
+fn run_case(directory: &Path, case: Case) -> fsl_replay::ClauseRunReport {
     std::fs::create_dir_all(directory).unwrap();
     let request = build(directory, case);
     run_clause(request).expect("a well-formed FR-108 request always reports")

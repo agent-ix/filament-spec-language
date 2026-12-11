@@ -15,6 +15,7 @@
 use filament_exact::{EffectiveId, OriginalDeclarationKey};
 use filament_semantic_value::bound::DomainKey;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
+use ix_trace_rs::implements;
 use serde_json::{Map, Value as Json};
 
 /// The wire shape a [`DefinitionSourceRef`] decodes from: `(authority,
@@ -252,6 +253,57 @@ pub(crate) fn read_effective_chain(form: &Json) -> Result<EffectiveId, FormDefec
 /// its `null` of an empty chain.
 pub(crate) fn is_effective_form(form: &Json) -> bool {
     !form.is_null() && read_effective_chain(form).is_ok()
+}
+
+/// A checked package's identity and document-type contract version,
+/// independent of its contents. `version` is the wire's fixed
+/// `contract_version` tag, not a source-package revision.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct PackageId {
+    identity: Box<str>,
+    version: Box<str>,
+}
+
+impl PackageId {
+    #[implements("FR-404-AC-1", "FR-404-AC-5")]
+    pub(crate) fn from_checked_package(package: &fsl_package::CheckedPackage) -> Self {
+        Self::from_identity(package.checked().package_name())
+    }
+
+    #[implements("FR-404-AC-1", "FR-404-AC-5")]
+    pub(crate) fn from_identity(identity: &str) -> Self {
+        Self {
+            identity: identity.into(),
+            version: fsl_package::CHECKED_PACKAGE_V2.into(),
+        }
+    }
+
+    #[implements("FR-404-AC-2", "FR-404-AC-5")]
+    pub(crate) fn from_package_members(identity: String, version: String) -> Self {
+        Self {
+            identity: identity.into_boxed_str(),
+            version: version.into_boxed_str(),
+        }
+    }
+
+    /// The checked package's library identity.
+    #[implements("FR-404-AC-1", "FR-404-AC-5")]
+    pub fn identity(&self) -> &str {
+        &self.identity
+    }
+
+    /// The checked-package document-type tag (`contract_version`), not a
+    /// source-package revision.
+    #[implements("FR-404-AC-1", "FR-404-AC-5")]
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+}
+
+impl std::fmt::Display for PackageId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}@{}", self.identity, self.version)
+    }
 }
 
 #[cfg(test)]

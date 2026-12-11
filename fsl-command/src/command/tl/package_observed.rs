@@ -15,10 +15,11 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{PackageModelInput, PendingClauseForm, PendingPackageForm};
 use fsl_package::BarePackage;
 use fsl_replay::spine::{
-    read_clause_selection, ClauseDisposition, ClauseRunReport, ClauseRunSelection,
-    ObservedValuation, PackageBehaviours, PackageSampledRequest, SuppliedObservation, TraceInput,
+    read_clause_selection, ClauseDisposition, ClauseRunSelection, ObservedValuation,
+    PackageBehaviours, PackageSampledRequest, SuppliedObservation, TraceInput,
 };
 use fsl_replay::BehaviourValuations;
+use fsl_replay::ClauseRunReport;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::DocumentProvision;

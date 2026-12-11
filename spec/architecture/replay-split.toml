@@ -27,10 +27,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 30
+upward = 20
 sideways = 0
-scc_modules = 33
-items_upward = 148
+scc_modules = 32
+items_upward = 134
 items_sideways = 0
 
 [[crates]]
@@ -69,9 +69,9 @@ name = "spine"
 package = "fsl-replay-spine"
 rank = 1
 paths = [
-    "admitted", "application", "backends", "build_inventory", "call_replay_context",
+    "admitted", "application", "backends", "build_inventory",
     "call_requirements", "call_site", "compile", "execute::scalar_site::walk",
-    "object_environment", "replay_model_input", "request", "scalar::operator",
+    "object_environment", "object_reference_witness", "replay_model_input", "request", "scalar::operator",
     "source_inventory", "spine", "spine_eval_api",
 ]
 
@@ -107,7 +107,10 @@ paths = [
 name = "clause"
 package = "fsl-replay-clause"
 rank = 4
-paths = ["clause_evaluation", "spine::clause"]
+paths = [
+    "clause_evaluation", "spine::clause", "spine::native_result::clause_report",
+    "spine::refinement::clause_report",
+]
 
 [[crates]]
 name = "settle"
@@ -118,7 +121,7 @@ paths = [
     "model_check::hyper_settle", "model_check::refinement_settle", "model_check::settle",
     "model_check::step_safety", "model_check::step_settle",
     "outcome::accounting", "outcome::engine", "proof_result::cross_check", "proof_result::plugin",
-    "proof_result::plugin_replay", "proof_result::settlement",
+    "proof_result::plugin_replay", "proof_result::settlement", "call_replay_context",
     "result::wire", "settle",
 ]
 

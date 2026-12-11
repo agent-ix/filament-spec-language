@@ -3,9 +3,9 @@
 //! package and the claim the run drove.
 
 use super::*;
+use crate::spine::clause::ClauseRunReport;
 use crate::spine::{
-    read_native_run_result, write_clause_run_result, ClauseRunReport, NativeRunReadError,
-    NativeRunResult,
+    read_native_run_result, write_clause_run_result, NativeRunReadError, NativeRunResult,
 };
 use serde_json::{json, Value as Json};
 

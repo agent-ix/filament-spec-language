@@ -81,7 +81,7 @@ pub enum ExistentialOutcome {
 #[derive(Debug)]
 pub struct ExistentialInstanceOutcome {
     /// The complete positive product of a fully explored witnessed outcome.
-    pub certificate: Option<crate::ProductClosureCertificate>,
+    pub certificate: Option<crate::model_check::outcome::ProductClosureCertificate>,
     /// The instance: each object parameter of the clause and the key it is
     /// bound to, in parameter order.
     pub instance: Vec<(String, String)>,

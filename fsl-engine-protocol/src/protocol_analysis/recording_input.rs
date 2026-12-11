@@ -1082,7 +1082,7 @@ impl<'a> Protocol<'a> {
 
 /// Prepay the recording facade's owned rows and text on the original invocation.
 #[implements("FR-990-AC-12")]
-fn admit_package_metadata(
+pub(super) fn admit_package_metadata(
     input: &ModelCheckInput<'_>,
     form: &protocol_view::ProtocolExecutionView<'_>,
 ) -> Result<(), RecordingRefusal> {

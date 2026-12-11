@@ -6,10 +6,11 @@
 
 use super::frame::{frame_input, object, run};
 use super::*;
+use crate::spine::clause::ClauseRunReport;
 use crate::spine::ImportRefusal;
 use crate::spine::{
-    classify_clause_run, classify_compile, classify_refusal, ClauseRunReport, CompileRefusal,
-    ReachedLimit, RefinementClass, RefusalCause, RunRefusal, SuppliedLibrary,
+    classify_clause_run, classify_compile, classify_refusal, CompileRefusal, ReachedLimit,
+    RefinementClass, RefusalCause, RunRefusal, SuppliedLibrary,
 };
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::location::{

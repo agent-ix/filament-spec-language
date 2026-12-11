@@ -203,7 +203,7 @@ fn causal_relation_is_the_only_derivation_over_checked_package_nodes() {
         &Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("the workspace root")
-            .join("fsl-semantics/src/check/protocol_clause/graph.rs"),
+            .join("fsl-semantics-check/src/check/protocol_clause/graph.rs"),
     );
     assert!(
         checker.contains("CheckedControlTree"),

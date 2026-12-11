@@ -1119,7 +1119,7 @@ impl<'ast> syn::visit::Visit<'ast> for CstEdges {
 #[test]
 fn the_assembler_reads_no_cst() {
     use syn::visit::Visit as _;
-    assert!(module_path!().starts_with("fsl_semantics::check::assemble"));
+    assert!(module_path!().starts_with("fsl_semantics_check::check::assemble"));
     for (name, source) in [
         ("assemble.rs", include_str!("../assemble.rs")),
         ("assemble/units.rs", include_str!("units.rs")),

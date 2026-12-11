@@ -57,7 +57,6 @@ use fsl_semantics::model::intake::{UnitIntakeCause, UnitIntakeRefusal};
 use fsl_semantics::model::refusal::MemberPath;
 use ix_trace_rs::implements;
 
-pub(crate) mod analysis_key;
 mod clocks;
 mod run_vocabulary;
 pub use run_vocabulary::{
@@ -256,9 +255,10 @@ mod run_value;
 #[cfg(test)]
 pub(crate) use call::tests::bounded_record_fixture;
 pub use call::{
-    run, Call, CallArgument, CallIncomplete, CallLocus, CallOutcome, CallRefusal, CallSnapshot,
-    CallValue, RunRefusal, RunRequest, WireArgument, DEFAULT_LIVE_OCCURRENCES,
+    run, Call, CallArgument, CallOutcome, CallSnapshot, CallValue, RunRefusal, RunRequest,
+    WireArgument, DEFAULT_LIVE_OCCURRENCES,
 };
+pub use crate::outcome::call_record::{CallIncomplete, CallLocus, CallRefusal};
 #[cfg(test)]
 pub(crate) use call::{run_compiled, CallSources};
 pub(crate) use call::{run_reading, run_reading_with_policy, CallEmissionPolicy};
@@ -301,7 +301,6 @@ pub use trace_input::{
     TraceBinding, TraceInput,
 };
 pub(crate) mod clause;
-mod refusal_diagnostic;
 mod refusal_types;
 pub use clause::{
     admit_progress, assertion_json, assertion_of, authenticate_emission,
@@ -316,8 +315,8 @@ pub use clause::{
     AdmittedPosition, AdmittedValue, Advance, AuthenticatedTemporalSelection,
     AuthenticationFailure, CarriedClauseLimits, ClauseDisposition, ClauseMark, ClauseOpen,
     ClauseProgress, ClauseRefusal, ClauseRun, ClauseRunBatchOutcome, ClauseRunBatchRefusal,
-    ClauseRunRefusal, ClauseRunReport, ClauseRunUsage, ClauseState, ClauseTraceKind,
-    ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentEventRefusal,
+    ClauseRunRefusal, ClauseRunUsage, ClauseState, ClauseTraceKind, ConsequentContext,
+    ConsequentContextKind, ConsequentContextRef, ConsequentEventRefusal,
     ConsequentObservationLimits, ConsequentSourceEvent, ConsequentSourceEvents, ConsequentState,
     CorrectionRecord, FiniteWindowPremises, FiniteWindowReport, FiniteWindowReportView,
     FiniteWindowSupport, LateEntry, PackageAuthentication, PackageBehaviours,

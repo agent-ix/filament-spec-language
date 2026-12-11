@@ -54,6 +54,8 @@ use std::process::{Command, Stdio};
 
 use ix_trace_rs::string_edge;
 
+mod facade;
+
 use crate::error::{Error, Result};
 use crate::feature_scope::{
     decide, settle, skipped, Decision, KeepReason, Resolution, TreeFeatures, Verdict,
@@ -300,6 +302,8 @@ const WORKSPACE_EMPTY: &[EmptySuite] = &[
         kind: SuiteKind::Doctests,
         reason: NO_DOC_EXAMPLE,
     },
+    facade::TESTS,
+    facade::DOCTESTS,
 ];
 
 /// The root library's doctests sit in the `checked-handoff` feature, so the
@@ -318,7 +322,7 @@ const FSL_CST_DOCTESTS_EMPTY: &[EmptySuite] = &[EmptySuite {
 }];
 
 /// The `cargo test` invocations of `make ci`, one lane each. The two `-p`
-/// lanes declare nothing: every suite they run has tests.
+/// lanes declare only the suites that have no test by construction.
 pub const LANES: &[Lane] = &[
     Lane {
         name: "default-workspace",
@@ -328,7 +332,7 @@ pub const LANES: &[Lane] = &[
     Lane {
         name: "default-fsl-semantics",
         empty: &[],
-        extra: &[],
+        extra: &[facade::TESTS, facade::DOCTESTS],
     },
     Lane {
         name: "default-fsl-cst",
@@ -1241,7 +1245,11 @@ fn validate_lane_selection(lane: &Lane, cargo_args: &[OsString]) -> Result<()> {
             matches!(selection.packages, Packages::Workspace { ref excluded } if excluded.is_empty())
         }
         LaneKind::DefaultFslSemantics => {
-            selection.packages == Packages::Named(vec!["fsl-semantics".to_owned()])
+            selection.packages
+                == Packages::Named(vec![
+                    "fsl-semantics".to_owned(),
+                    "fsl-semantics-check".to_owned(),
+                ])
         }
         LaneKind::DefaultFslCst => {
             selection.packages == Packages::Named(vec!["fsl-cst".to_owned()])
@@ -3562,7 +3570,13 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             ("default-workspace", &["--locked", "--workspace"][..]),
             (
                 "default-fsl-semantics",
-                &["--locked", "-p", "fsl-semantics"][..],
+                &[
+                    "--locked",
+                    "-p",
+                    "fsl-semantics",
+                    "-p",
+                    "fsl-semantics-check",
+                ][..],
             ),
             ("default-fsl-cst", &["--locked", "-p", "fsl-cst"][..]),
             (
@@ -3583,7 +3597,10 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
                 .expect("Makefile");
         for (lane, arguments) in [
             ("default-workspace", "--locked --workspace"),
-            ("default-fsl-semantics", "--locked -p fsl-semantics"),
+            (
+                "default-fsl-semantics",
+                "--locked -p fsl-semantics -p fsl-semantics-check",
+            ),
             ("default-fsl-cst", "--locked -p fsl-cst"),
             (
                 "all-features-workspace",

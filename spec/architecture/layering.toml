@@ -483,23 +483,76 @@ exact_normal = [
 ]
 
 [[packages]]
-name = "fsl-semantics"
+name = "fsl-semantics-check"
 layer = "3"
 core = true
 normal = [
+    "filament-checked",
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
     "filament-walk",
     "fsl-forms",
     "fsl-foundation",
+    "fsl-semantics-library",
     "fsl-semantics-model",
     "fsl-semantics-value",
-    "fsl-semantics-library",
     "filament-canonical",
 ]
-dev = ["filament-specification-qualification", "fsl-cst", "fsl-proptest-policy"]
+dev = ["fsl-cst"]
 build = []
+exact_normal = [
+    "filament-checked",
+    "filament-contract-model",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-forms",
+    "fsl-foundation",
+    "fsl-semantics-library",
+    "fsl-semantics-model",
+    "fsl-semantics-value",
+    "filament-canonical",
+    "ix-trace-rs",
+    "serde_json",
+    "thiserror",
+    "unicode-ident",
+    "unicode-normalization",
+]
+
+[[packages]]
+name = "fsl-semantics"
+layer = "3"
+core = true
+# ADR-041: the facade names its four member crates and nothing else.
+normal = [
+    "fsl-semantics-check",
+    "fsl-semantics-library",
+    "fsl-semantics-model",
+    "fsl-semantics-value",
+]
+dev = [
+    "filament-canonical",
+    "filament-checked",
+    "filament-contract-model",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-specification-qualification",
+    "filament-walk",
+    "fsl-cst",
+    "fsl-forms",
+    "fsl-foundation",
+    "fsl-proptest-policy",
+]
+build = []
+exact_normal = [
+    "allocation-counter",
+    "fsl-semantics-check",
+    "fsl-semantics-library",
+    "fsl-semantics-model",
+    "fsl-semantics-value",
+    "ix-trace-rs",
+]
 
 [[packages]]
 name = "fsl-model-intake"
@@ -642,7 +695,7 @@ sideways = 0
 [[module_rules]]
 name = "fsl-replay"
 plan = "spec/architecture/replay-split.toml"
-upward = 30
+upward = 20
 sideways = 5
 
 [[module_rules]]

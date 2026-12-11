@@ -86,8 +86,8 @@ seven rules:
 | T12-D | Fsl | **RETIRED (the `PopulationId` constructors it guarded no longer exist).** | none | none |
 | T12-E | Fsl | **RETIRED (the witness minter and `verify_binding` are deleted; a package is identified by `LibraryName`).** | none | none |
 | T12-F | Fsl | **RETIRED (the `NodeKey::decode_admitted` decoder it guarded no longer exists).** | none | none |
-| T12-G | Fsl | The checked-term constructors: every function of the `filament_checked::construct` module (ADR-011 FB-14, [FR-400](FR-400-separate-checked-terms-from-the-checker.md)), compiled only under the `construct` feature that only `fsl-semantics` enables | `fsl-semantics`' `check` and every descendant module; `value::definition` for the `AdmittedIntegerDivision` constructor | the `construct` module's source in the resolved `filament-checked` checkout |
-| T12-H | Fsl | Any item whose defining module is `fsl_semantics::check` or a descendant, named by any `fsl_semantics` path, other than the two FB-14 family marker types `ValueFunctionFamily` and `ProtocolClauseFamily` and the package-admission allowlist, with the other findings listed under T12-H below (ADR-011 FB-14, [FR-400](FR-400-separate-checked-terms-from-the-checker.md)) | every module of `fsl-eval/src` that is shipped code; none other | `fsl-eval/src/lib.rs` |
+| T12-G | Fsl | The checked-term constructors: every function of the `filament_checked::construct` module (ADR-011 FB-14, [FR-400](FR-400-separate-checked-terms-from-the-checker.md)), compiled only under the `construct` feature that only `fsl-semantics-check` enables | `fsl-semantics-check`'s `check` and every descendant module; `value::definition` for the `AdmittedIntegerDivision` constructor | the `construct` module's source in the resolved `filament-checked` checkout |
+| T12-H | Fsl | Any item whose defining module is `fsl_semantics_check::check` or a descendant, named by any `fsl_semantics` or `fsl_semantics_check` path, other than the two FB-14 family marker types `ValueFunctionFamily` and `ProtocolClauseFamily` and the package-admission allowlist, with the other findings listed under T12-H below (ADR-011 FB-14, [FR-400](FR-400-separate-checked-terms-from-the-checker.md)) | every module of `fsl-eval/src` that is shipped code; none other | `fsl-eval/src/lib.rs` |
 
 A rule's call patterns SHALL include every textual spelling that references
 the protected item. T12-G's pattern is any path through `filament_checked::construct`, as a `use`
@@ -100,7 +100,7 @@ module counts as a reference.
 `fsl-eval` code by the module that defines the item it reaches, as
 [FR-400](FR-400-separate-checked-terms-from-the-checker.md) states for the
 import-direction check, and the `api-surface` rule T12-H also refuses the
-literal `fsl_semantics::check` path. T12-H SHALL report:
+literal `fsl_semantics::check` and `fsl_semantics_check::check` paths. T12-H SHALL report:
 
 1. an item defined in `check` or a descendant that is neither a family marker
    nor on the allowlist;

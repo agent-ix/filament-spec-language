@@ -469,7 +469,9 @@ pub enum ReplaySource {
     ModelTrace,
     /// A protocol analysis counterexample, re-walked against the checked
     /// graph (ADR-036 PA-20). It has no generic replay target.
-    ProtocolAnalysis(std::sync::Arc<crate::protocol_analysis::ProtocolAnalysisEvidence>),
+    ProtocolAnalysis(
+        std::sync::Arc<crate::proof_result::protocol_evidence::ProtocolAnalysisEvidence>,
+    ),
 }
 
 impl ReplaySource {

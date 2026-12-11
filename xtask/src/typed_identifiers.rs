@@ -221,6 +221,7 @@ fn check_workspace(workspace: &Path) -> Result<Vec<String>> {
         "fsl-package/src",
         "fsl-semantics/src",
         "fsl-semantics-library/src",
+        "fsl-semantics-check/src",
         "fsl-replay/src",
         "fsl-eval/src",
         "fsl-jit/src",
@@ -279,7 +280,7 @@ const POPULATION_ORIGIN_POSITIONS: &[&str] = &[
     "fsl-eval/src/temporal/evidence/request.rs::struct::EvidenceRef::population (field)",
     "fsl-eval/src/value/expression/causes.rs::struct::OnlyNotOneCause::population (field)",
     "fsl-qualification/src/matrix.rs::struct::MonitorInput::population (field)",
-    "fsl-semantics/src/check/refinement.rs::enum::RefinementCause::variant::PopulationBound::population (field)",
+    "fsl-semantics-check/src/check/refinement.rs::enum::RefinementCause::variant::PopulationBound::population (field)",
 ];
 
 fn origin_positions(family: &str) -> &'static [&'static str] {

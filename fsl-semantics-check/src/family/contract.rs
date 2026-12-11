@@ -255,7 +255,7 @@ impl<'a, D> CheckContext<'a, D> {
 ///
 /// ```
 /// use fsl_foundation::diagnostic::Staged;
-/// use fsl_semantics::family::{CheckContext, CheckOutcome, FamilyContract};
+/// use fsl_semantics_check::family::{CheckContext, CheckOutcome, FamilyContract};
 ///
 /// struct Complete;
 /// impl FamilyContract for Complete {
@@ -280,7 +280,7 @@ impl<'a, D> CheckContext<'a, D> {
 ///
 /// ```compile_fail,E0046
 /// use fsl_foundation::diagnostic::Staged;
-/// use fsl_semantics::family::{CheckContext, CheckOutcome, FamilyContract};
+/// use fsl_semantics_check::family::{CheckContext, CheckOutcome, FamilyContract};
 ///
 /// struct NoRequirements;
 /// impl FamilyContract for NoRequirements {
@@ -303,7 +303,7 @@ impl<'a, D> CheckContext<'a, D> {
 ///
 /// ```compile_fail,E0050
 /// use fsl_foundation::diagnostic::Staged;
-/// use fsl_semantics::family::{CheckOutcome, FamilyContract};
+/// use fsl_semantics_check::family::{CheckOutcome, FamilyContract};
 ///
 /// struct NoTypingContext;
 /// impl FamilyContract for NoTypingContext {

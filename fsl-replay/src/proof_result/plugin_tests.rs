@@ -17,6 +17,7 @@ use super::plugin_read::{
     read_plugin_assignments, read_plugin_basis, read_plugin_certification,
     read_plugin_inconclusive_cause,
 };
+use super::plugin_replay::{PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal};
 use super::*;
 use crate::bounds::ReplayLimits;
 use crate::execute::{process_provider_obligation, BoundEntries};
