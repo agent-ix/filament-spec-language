@@ -76,6 +76,9 @@ paths = [
     # Plain subject records shared with engines; checker builders remain at
     # certificate rank.
     "certificate::subject::vocabulary",
+    # The closure check's rejection/result records are shared with engines;
+    # the checker and request handling remain at certificate rank.
+    "certificate::closure::vocabulary",
     # Data-only region clock vocabulary shared with the exact-probability
     # engine; the RegionKey encoder and validation remain at certificate rank.
     "probability_certificate::region_key::types",
