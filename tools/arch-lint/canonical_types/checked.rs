@@ -47,7 +47,13 @@ pub(super) struct Allowed {
     pub(super) expires: Option<(i64, u32, u32)>,
 }
 
-pub(super) const ALLOWED: [Allowed; 34] = [
+pub(super) const ALLOWED: [Allowed; 35] = [
+    Allowed {
+        file: "fsl-engine-zone/src/zone_check.rs",
+        name: "Bound",
+        reason: "the zone matrix bound of `dbm`, exported by the zone engine; confirmed another concept, QSL-4412",
+        expires: None,
+    },
     Allowed {
         file: "fsl-semantics/src/model.rs",
         name: "DispatchTable",

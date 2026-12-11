@@ -2006,7 +2006,7 @@ mod tests {
             (
                 "Member",
                 "ClosedOrderMember",
-                "fsl-analyze/src/model_check/hyper/closed/reduction.rs",
+                "fsl-engine-explicit/src/model_check/hyper/closed/reduction.rs",
             ),
             (
                 "Member",
