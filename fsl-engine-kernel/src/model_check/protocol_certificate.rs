@@ -5,7 +5,10 @@
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{ModelSubject, ProtocolSubject};
-use fsl_package_base::TemporalClockSelection;
+use fsl_package::EmitRequest;
+use fsl_package_base::{
+    AnalysisEmission, ClosureProvision, PackageProvision, TemporalClockSelection,
+};
 use fsl_replay::ModelCheckItem;
 use ix_trace_rs::implements;
 
@@ -27,6 +30,19 @@ pub fn protocol_certificate_request<'a>(
         _ => None,
     };
     let item = check_item(&item, claim.or(source_claim.as_ref()))?.into_owned();
+    let package_provision = if let Some(package) = subject.model.simulation.source_package() {
+        let limits = subject.model.simulation.emit;
+        let request = EmitRequest::new(limits).selections(temporal_clock_selections);
+        let emission = fsl_package::emit(package, &request.analysis());
+        let closure = if matches!(&emission, AnalysisEmission::Complete(_)) {
+            fsl_package::provide_closure(package, limits).ok()?
+        } else {
+            ClosureProvision::default()
+        };
+        Some(PackageProvision::new(emission, closure))
+    } else {
+        None
+    };
     Some(fsl_replay::ProtocolCertificateRequest {
         subject: fsl_replay::ProtocolCheckSubject {
             model: crate::engine_kernel::subject::checked_model_subject(&subject.model)?,
@@ -37,6 +53,7 @@ pub fn protocol_certificate_request<'a>(
             memory: subject.memory,
         },
         temporal_clock_selections,
+        package_provision,
         item,
         max_store_buffer,
         max_messages,
