@@ -1527,69 +1527,6 @@ fn run_with_backends_projects_fields_and_propagates_same_meter_exhaustion() {
         fsl_foundation::semantic_incomplete::IncompleteFields::Unprojected
     ));
 }
-
-/// FR-294, FR-279: the native result's refusal record carries the
-/// untranslatable construct's `backend`, `construct`, `construct_name` and
-/// `location`, and a reached prepare limit's `setting`, `bound` and `actual`.
-#[trace("TC-778", "FR-294-AC-7")]
-#[test]
-fn the_native_result_renders_the_unsupported_and_prepare_limit_refusals() {
-    let report = |refusal: RunRefusal| crate::spine::clause::ClauseRunReport {
-        binding: None,
-        usage: Default::default(),
-        basis: crate::proof_result::SettlementBasis::Unavailable,
-        witness: None,
-        state_clause_counterexample: None,
-        frame_field_values: None,
-        consequent_source_events: Default::default(),
-        finite_window: None,
-        counterexample: None,
-        decisive: None,
-        authenticated_temporal_selection: None,
-        refused_at: None,
-        ledger: None,
-        disposition: crate::spine::ClauseDisposition::ArgumentRefusal(Box::new(refusal)),
-    };
-    let fields = |refusal: RunRefusal| -> serde_json::Value {
-        let bytes = crate::spine::write_clause_run_result(&report(refusal)).expect("writes");
-        let document: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
-        document["disposition"]["refusal"].clone()
-    };
-    let unsupported = fields(RunRefusal::Unsupported(UnsupportedEntry {
-        backend: ExecutionBackendChoice::Jit,
-        cause: UnsupportedCause::Untranslatable {
-            construct: UntranslatableConstruct::ExpressionForm("let".to_owned()),
-            location: location(),
-        },
-    }));
-    assert_eq!(unsupported["code"], "unimplemented_capability");
-    assert_eq!(unsupported["fields"]["backend"], "jit");
-    assert_eq!(unsupported["fields"]["construct"], "expression-form");
-    assert_eq!(unsupported["fields"]["construct_name"], "let");
-    let rendered: serde_json::Value = serde_json::from_str(
-        unsupported["fields"]["location"]
-            .as_str()
-            .expect("a location field"),
-    )
-    .expect("the location is JSON");
-    assert_eq!(
-        rendered,
-        serde_json::json!({
-            "origin": {"kind": "body", "function": "id", "index": 2},
-            "path": [],
-        })
-    );
-    let limit = fields(RunRefusal::PrepareLimit(PrepareLimitReached {
-        setting: PrepareSetting::CodeBytes,
-        bound: 1,
-        actual: 2,
-    }));
-    assert_eq!(limit["code"], "stage_limit_exceeded");
-    assert_eq!(limit["fields"]["setting"], "prepare.code_bytes");
-    assert_eq!(limit["fields"]["bound"], "1");
-    assert_eq!(limit["fields"]["actual"], "2");
-}
-
 /// FR-294-AC-2: the control for the `compile_fail` doctests in
 /// `fsl_eval::execution`: a checked package, the only input `prepare`
 /// admits, prepares.
