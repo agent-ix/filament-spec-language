@@ -253,11 +253,17 @@ fn conformance_publication_has_these_exact_bytes() {
         .with_prefixes(Arc::new(vec![prefix]));
     assert_eq!(
         text(&|| serde_json::to_string(raw_output.as_ref())),
-        "PIN_RAW"
+        r#"{"obligations":[{"attempt_outcomes":[{"observation":4,"outcome":"successful"}],"obligation":{"kind":"compensation","node":"Pay::Refund"},"verdict":"satisfied","basis":"observed","witness":[1,4,5]}],"closure":{"state":"open","premises":[],"producer":"recording"},"recording":{"authority":"test","identity":"recording"}}"#
     );
-    assert_eq!(text(&|| serde_json::to_string(&shared)), "PIN_SHARED");
+    assert_eq!(
+        text(&|| serde_json::to_string(&shared)),
+        r#"{"obligations":[{"attempt_outcomes":[{"observation":4,"outcome":"successful"}],"obligation":{"kind":"compensation","node":"Pay::Refund"},"verdict":"satisfied","basis":"observed","witness":[1,4,5]}],"closure":{"state":"open","premises":[],"producer":"recording"},"global":{"label":"proved","basis":"closed-scope","complete":true},"instance_recovery":[{"instance":{"authority":"test/runtime","kind":"workflow-instance","identity":[0,255,128]},"outcome":"recovered"}],"recording":{"authority":"test","identity":"recording"},"prefixes":[{"instance_recovery":[{"instance":{"authority":"test/runtime","kind":"workflow-instance","identity":[0,255,128]},"outcome":"recovered"}],"observations":6,"label":"proved","obligations":[{"attempt_outcomes":[{"observation":4,"outcome":"successful"}],"obligation":{"kind":"compensation","node":"Pay::Refund"},"verdict":"satisfied","basis":"observed","witness":[1,4,5]}]}]}"#
+    );
     shared.withhold_proofs();
-    assert_eq!(text(&|| serde_json::to_string(&shared)), "PIN_WITHHELD");
+    assert_eq!(
+        text(&|| serde_json::to_string(&shared)),
+        r#"{"obligations":[{"attempt_outcomes":[{"observation":4,"outcome":"successful"}],"obligation":{"kind":"compensation","node":"Pay::Refund"},"verdict":"satisfied","basis":"observed","witness":[1,4,5]}],"closure":{"state":"open","premises":[],"producer":"recording"},"global":{"label":"inconclusive","basis":"unsettled","complete":false,"cause":"proof-not-certified"},"instance_recovery":[{"instance":{"authority":"test/runtime","kind":"workflow-instance","identity":[0,255,128]},"outcome":"recovered"}],"recording":{"authority":"test","identity":"recording"},"prefixes":[{"instance_recovery":[{"instance":{"authority":"test/runtime","kind":"workflow-instance","identity":[0,255,128]},"outcome":"recovered"}],"observations":6,"label":"inconclusive","obligations":[{"attempt_outcomes":[{"observation":4,"outcome":"successful"}],"obligation":{"kind":"compensation","node":"Pay::Refund"},"verdict":"satisfied","basis":"observed","witness":[1,4,5]}]}]}"#
+    );
 
     let mut ordinary = Arc::try_unwrap(raw()).expect("the fixture owns its rows");
     ordinary.global = Some(global);
@@ -280,10 +286,13 @@ fn conformance_publication_has_these_exact_bytes() {
         diagnostic: None,
         instance_recovery: None,
     }]);
-    assert_eq!(text(&|| serde_json::to_string(&ordinary)), "PIN_ORDINARY");
+    assert_eq!(
+        text(&|| serde_json::to_string(&ordinary)),
+        r#"{"obligations":[{"attempt_outcomes":[{"observation":4,"outcome":"successful"}],"obligation":{"kind":"compensation","node":"Pay::Refund"},"verdict":"satisfied","basis":"observed","witness":[1,4,5]}],"closure":{"state":"open","premises":[],"producer":"recording"},"global":{"label":"proved","basis":"closed-scope","complete":true},"instance_recovery":[{"instance":{"authority":"test/runtime","kind":"workflow-instance","identity":[0,255,128]},"outcome":"recovered"}],"max_messages":{"value":4,"reached":true},"projections":[{"role":"R","label":"proved"}],"recording":{"authority":"test","identity":"recording"},"replay":{"reproduced":true},"prefixes":[{"observations":6,"label":"proved","obligations":[]}]}"#
+    );
     ordinary.withhold_proofs();
     assert_eq!(
         text(&|| serde_json::to_string(&ordinary)),
-        "PIN_ORDINARY_WITHHELD"
+        r#"{"obligations":[{"attempt_outcomes":[{"observation":4,"outcome":"successful"}],"obligation":{"kind":"compensation","node":"Pay::Refund"},"verdict":"satisfied","basis":"observed","witness":[1,4,5]}],"closure":{"state":"open","premises":[],"producer":"recording"},"global":{"label":"inconclusive","basis":"unsettled","complete":false,"cause":"proof-not-certified"},"instance_recovery":[{"instance":{"authority":"test/runtime","kind":"workflow-instance","identity":[0,255,128]},"outcome":"recovered"}],"max_messages":{"value":4,"reached":true},"projections":[{"role":"R","label":"inconclusive"}],"recording":{"authority":"test","identity":"recording"},"replay":{"reproduced":true},"prefixes":[{"observations":6,"label":"inconclusive","obligations":[]}]}"#
     );
 }

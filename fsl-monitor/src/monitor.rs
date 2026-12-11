@@ -1529,20 +1529,20 @@ mod tests {
                 position: 3,
                 failure: Box::new(record()),
             }),
-            "PIN_ADMISSION"
+            r#"{"artifacts":[],"category":"refusal","diagnostics":[{"cause":"invalid-value","code":"invalid_runtime_input","details":{"member":"trace"},"locus":null,"message":"trace position 3: admission refused: invalid_runtime_input/invalid-value (member=trace)"}],"format":"filament-outcome/1","items":[],"last_stage":"S6a","operation":"monitor","result":null}"#
         );
         assert_eq!(
             bytes(MonitorRefusal::ClauseRefused {
                 clause: "c".to_owned(),
                 failure: Box::new(AdmissionFailure::Fault(fault())),
             }),
-            "PIN_CLAUSE"
+            r#"{"artifacts":[],"category":"internal-failure","diagnostics":[{"cause":"established-invariant-broken","code":"runtime_invariant","details":null,"locus":null,"message":"clause `c`: internal fault in admission: test: a-broken-invariant"}],"format":"filament-outcome/1","items":[],"last_stage":"S6a","operation":"monitor","result":null}"#
         );
         assert_eq!(
             bytes(MonitorRefusal::State {
                 failure: Box::new(refused()),
             }),
-            "PIN_STATE"
+            r#"{"artifacts":[],"category":"refusal","diagnostics":[{"cause":"invalid-value","code":"invalid_runtime_input","details":null,"locus":null,"message":"the checkpoint does not fit the package and request"}],"format":"filament-outcome/1","items":[],"last_stage":"S6a","operation":"monitor","result":null}"#
         );
     }
 }
