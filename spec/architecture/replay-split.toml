@@ -36,7 +36,7 @@ items = "spec/architecture/replay-split-items.toml"
 upward = 4
 sideways = 0
 scc_modules = 22
-items_upward = 102
+items_upward = 101
 items_sideways = 0
 
 [[crates]]
@@ -60,6 +60,7 @@ paths = [
     "model_check::subject_identity", "model_check::graph_settle::vocabulary",
     "model_check::hyper_replay::subject::vocabulary",
     "model_check::finite_hyper_replay::data::vocabulary",
+    "model_check::finite_hyper_replay::vocabulary",
     "model_check::settle::vocabulary",
     "statistical::claim", "statistical::verdict",
     "statistical::settle::vocabulary",
