@@ -440,7 +440,9 @@ channel lookups stay above as free functions; the stored-field getters stay
 beside `ArenaNames` at base rank. The product checks stay above. The new
 `protocol_analysis/arena/vocabulary.rs` falls under `protocol_analysis/**`
 (out of scope) and `certificate/product/vocabulary.rs` is checker code
-(`certificate/**`).
+(`certificate/**`). The refinement step view resolves its control and
+channel names independently from the base getters, without calling the
+arena's deciding lookups.
 
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at

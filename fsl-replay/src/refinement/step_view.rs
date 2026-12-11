@@ -163,8 +163,11 @@ fn step(
     let node = match (transition.kind(), transition.node()) {
         (StepKind::Finish, _) => Some(names.finish().clone()),
         (_, Some(path)) => Some(
-            crate::protocol_analysis::arena::node(names, path)
-                .map_err(|_| unnamed(path))?
+            names
+                .control_members()
+                .get(path.rsplit('/').next().unwrap_or(path))
+                .and_then(Option::as_ref)
+                .ok_or_else(|| unnamed(path))?
                 .clone(),
         ),
         (_, None) => None,
@@ -176,8 +179,11 @@ fn step(
     };
     let channel = match channel {
         Some(qualified) => Some(
-            crate::protocol_analysis::arena::channel_node(names, qualified)
-                .map_err(|_| unnamed(qualified))?
+            names
+                .channel_members()
+                .get(qualified.rsplit("::").next().unwrap_or(qualified))
+                .and_then(Option::as_ref)
+                .ok_or_else(|| unnamed(qualified))?
                 .clone(),
         ),
         None => None,
