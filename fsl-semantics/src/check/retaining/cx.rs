@@ -76,7 +76,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) self_time_sources: Late<Vec<ModelTimeSource>>,
     pub(in crate::check) self_unit_alias_names: Late<BTreeSet<String>>,
     pub(in crate::check) self_verification_plans: Late<Vec<VerificationPlanForm>>,
-    pub(in crate::check) unit_refusals: Late<Vec<SemanticCheckRefusal>>,
+    pub(in crate::check) unit_refusals: Late<std::sync::Arc<Vec<SemanticCheckRefusal>>>,
     pub(in crate::check) checked_syntheses: Late<Vec<CheckedSynthesis>>,
     pub(in crate::check) clause_declaration_spans:
         Late<BTreeMap<usize, (Span, Option<RawSourceRef>)>>,
@@ -408,7 +408,7 @@ impl<'a> Cx<'a> {
         &mut self,
         protocols: RecordedProtocols,
         clauses: RecordedClauses,
-        unit_refusals: Vec<SemanticCheckRefusal>,
+        unit_refusals: std::sync::Arc<Vec<SemanticCheckRefusal>>,
     ) {
         let RecordedProtocols {
             checked_protocols,
