@@ -1046,6 +1046,16 @@ type PendingTree = (
     bool,
 );
 
+struct SymbolicNodeInput<'a> {
+    cell: LawCell,
+    frame: &'a Frame,
+    before: &'a [law_cell::Age],
+    remaining: &'a [Schedule],
+    initial: bool,
+    pending: Vec<PendingTree>,
+    inventory: &'a [PhysicalChoice],
+}
+
 #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 fn fork_pending(
     pending: &[PendingTree],
@@ -1166,13 +1176,15 @@ pub(super) fn ordered_trees_with(
                 continue;
             }
             symbolic_node(
-                cell,
-                &frame,
-                &before,
-                &remaining,
-                initial,
-                pending,
-                inventory,
+                SymbolicNodeInput {
+                    cell,
+                    frame: &frame,
+                    before: &before,
+                    remaining: &remaining,
+                    initial,
+                    pending,
+                    inventory,
+                },
                 scheduler,
                 source,
                 &mut symbolic_branches,
@@ -1598,36 +1610,29 @@ fn symbolic_choices<'a, Post: std::borrow::Borrow<GuardedStep>>(
     "FR-204-AC-45"
 )]
 fn symbolic_node(
-    cell: LawCell,
-    frame: &Frame,
-    before: &[law_cell::Age],
-    remaining: &[Schedule],
-    initial: bool,
-    pending: Vec<PendingTree>,
-    inventory: &[PhysicalChoice],
+    node: SymbolicNodeInput<'_>,
     scheduler: &filament_checked::model::probabilistic::ProbScheduler,
     source: &super::SourceContext<'_, '_, '_>,
     result: &mut Vec<(LawCell, Vec<PendingTree>)>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
-    let pre_live = budget.live_places(source.timed, &frame.state)?;
-    if initial {
+    let pre_live = budget.live_places(source.timed, &node.frame.state)?;
+    if node.initial {
+        let templates = node.inventory;
         return symbolic_node_with_templates(
-            cell, frame, before, remaining, initial, pending, inventory, inventory, &pre_live,
-            scheduler, source, result, budget,
+            node, templates, &pre_live, scheduler, source, result, budget,
         );
     }
-    let expansion = super::physical_expansion(frame, source.timed, budget)?;
+    let expansion = super::physical_expansion(node.frame, source.timed, budget)?;
     let templates = super::physical_templates_with(
-        frame,
+        node.frame,
         &expansion.steps,
         source.timed,
         budget,
         |step, _| Ok(step),
     )?;
     symbolic_node_with_templates(
-        cell, frame, before, remaining, initial, pending, inventory, &templates, &pre_live,
-        scheduler, source, result, budget,
+        node, &templates, &pre_live, scheduler, source, result, budget,
     )
 }
 
@@ -1640,13 +1645,7 @@ fn symbolic_node(
     "FSpec-FR-725-AC-20"
 )]
 fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
-    cell: LawCell,
-    frame: &Frame,
-    before: &[law_cell::Age],
-    remaining: &[Schedule],
-    initial: bool,
-    pending: Vec<PendingTree>,
-    inventory: &[PhysicalChoice],
+    node: SymbolicNodeInput<'_>,
     templates: &[PhysicalChoice<Post>],
     pre_live: &[bool],
     scheduler: &filament_checked::model::probabilistic::ProbScheduler,
@@ -1654,6 +1653,15 @@ fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
     result: &mut Vec<(LawCell, Vec<PendingTree>)>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
+    let SymbolicNodeInput {
+        cell,
+        frame,
+        before,
+        remaining,
+        initial,
+        pending,
+        inventory,
+    } = node;
     use filament_checked::model::probabilistic::ProbScheduler;
     let workload = match scheduler {
         ProbScheduler::Every => None,
