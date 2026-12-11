@@ -71,10 +71,6 @@ pub use finite_window::{
     WindowCharge, WindowClock, WindowEvaluation, WindowEvaluationView, WindowProgress, WindowState,
     WindowUnit, WindowVerdict,
 };
-pub(crate) use fsl_foundation::progress::{
-    ContradictedDimension, LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure,
-    ProgressCompleteness, ProgressContradiction, ProgressValue,
-};
 pub use input::TemporalTrace;
 pub use ledger::{
     CoveredPositionsLimitReached, LedgerEntry, LedgerRefusal, ProgressLedger,

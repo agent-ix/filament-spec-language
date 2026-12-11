@@ -22,10 +22,12 @@ use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
 use crate::result::CauseCodecError;
 use crate::spine::{
+    ProgressLimitReached, ProgressRefusal, TemporalIndeterminateReason, TemporalPositionRefusal,
+    TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict, TemporalWindowRefusal,
+};
+use fsl_foundation::progress::{
     ContradictedDimension, ObservedPosition, ProgressClosure, ProgressCompleteness,
-    ProgressContradiction, ProgressLimitReached, ProgressRefusal, TemporalIndeterminateReason,
-    TemporalPositionRefusal, TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict,
-    TemporalWindowRefusal,
+    ProgressContradiction,
 };
 use fsl_eval::temporal::ObservedLocus;
 use fsl_eval::temporal::TemporalOutcome;

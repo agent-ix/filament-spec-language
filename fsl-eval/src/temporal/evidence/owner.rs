@@ -1625,7 +1625,7 @@ mod tests {
     fn optional_activation_histories_classify_empty_scopes_and_instance_captures() {
         use super::activation::{ActivationCapture, ActivationInstance};
         use crate::temporal::evidence::{TriggerEvidence, TriggerRecord, TriggerScope};
-        use crate::temporal::ProgressClosure;
+        use fsl_foundation::progress::ProgressClosure;
         use filament_observation::authority::activation::{
             ActivationState, EvidenceState, ExecutionState,
         };

@@ -85,9 +85,10 @@ use super::run_vocabulary::OperationContractViolation;
 use super::temporal_verdict::FiniteWindowAssessment;
 use super::{
     ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
-    NativeConstructionFailure, ProgressContradiction, ProgressLedger, ProgressRefusal,
-    TemporalIndeterminateReason, TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict,
+    NativeConstructionFailure, ProgressLedger, ProgressRefusal, TemporalIndeterminateReason,
+    TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict,
 };
+use fsl_foundation::progress::ProgressContradiction;
 use super::{
     ClauseRunStage, CompileRefusal, DependencyInput, OperationName, RequestClocks, SpineLimits,
 };

@@ -2418,7 +2418,7 @@ mod tests {
         use super::super::activation::{ActivationDisposition, ExecutionDisposition};
         use super::super::trigger::{TriggerEvidence, TriggerRecord, TriggerScope};
         use super::{empty_scope_outcome, instance_is_active, state_disposition};
-        use crate::temporal::ProgressClosure;
+        use fsl_foundation::progress::ProgressClosure;
         use filament_observation::authority::activation::{ActivationState, EvidenceState};
         let scope = |evidence| TriggerScope {
             closure: ProgressClosure::Closed,
