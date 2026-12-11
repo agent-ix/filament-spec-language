@@ -4221,7 +4221,7 @@ fn function_result_type_locus(
     None
 }
 
-include!("clause_type_spelling.rs");
+include!("../clause_type_spelling.rs");
 
 #[cfg(test)]
 pub(crate) mod tests;
