@@ -233,7 +233,7 @@ pub(super) const B12: &[&str] = &[
     "fsl_replay::outcome::counterexample::state_key_wire",
     "fsl_replay::outcome::counterexample::task_source_transition_wire",
     "fsl_replay::outcome::OutcomeDocumentRead",
-    "fsl_replay::outcome::OutcomeReadError",
+    "fsl_replay::outcome::recording_vocabulary::OutcomeReadError",
     "fsl_replay::probability_certificate::document::ProbabilityDocumentError",
     "fsl_replay::probability_certificate::document::ProbabilityDocumentPathSegment",
     "fsl_replay::probability_certificate::document::ProbabilityDocumentWireLocus",

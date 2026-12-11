@@ -70,6 +70,7 @@ pub use retention::RetainedUncertifiedProof;
 pub(crate) mod native_prefix_refusal;
 pub(crate) mod proof_certificate;
 pub(crate) mod protocol_causes;
+pub(crate) mod recorded_warning;
 pub(crate) mod refinement_values;
 pub(crate) mod scalar_agreement;
 pub(crate) mod settlement;
@@ -82,7 +83,7 @@ pub(crate) use warning_retention::RecordWarning;
 pub use warning_retention::{RecordWarnings, RetainedLoadBufferingWarning, RetainedWarningSource};
 mod tool_failure;
 mod wire_members;
-pub use cross_check::{RecordedWarning, RecordedWarningView};
+pub use recorded_warning::{RecordedWarning, RecordedWarningView};
 pub use cross_check_vocabulary::CrossCheckRefused;
 pub(crate) use cross_check_vocabulary::{
     CrossCheck, CrossCheckRefusal, CrossCheckRun, CrossCheckVerdict, SmtCrossCheckTool,

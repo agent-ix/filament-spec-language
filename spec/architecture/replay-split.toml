@@ -27,10 +27,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 35
+upward = 33
 sideways = 0
 scc_modules = 34
-items_upward = 155
+items_upward = 152
 items_sideways = 0
 
 [[crates]]
@@ -54,6 +54,8 @@ paths = [
     "outcome::hint", "outcome::label", "outcome::locus", "outcome::recording_header",
     "outcome::schema", "outcome::spine_stage", "outcome::statistical_wire",
     "outcome::unspelled", "outcome::wire_values",
+    "outcome::accounting", "outcome::attempt_outcome", "outcome::engine",
+    "outcome::recording_vocabulary",
     # The `outcome` re-exports of those modules: a `Type::member` path written
     # through the re-export is matched by name.
     "outcome::CounterexampleWireError", "outcome::ItemLabel", "outcome::OutcomeDiagnostic",
@@ -61,6 +63,10 @@ paths = [
     "outcome::StateGraphInstance", "outcome::Stop", "outcome::TaskTransitionWire",
     "outcome::TemporalCounterexampleReadRefusal", "outcome::UnspelledMember",
     "outcome::WireLocus", "outcome::statistical_verdict_wire",
+    "outcome::ConformanceAttemptOutcomeOutput", "outcome::ConformanceClosureOutput",
+    "outcome::ConformanceInstanceRecoveryOutput", "outcome::ConformanceObligationOutput",
+    "outcome::ConformanceRecordingIdentity", "outcome::ConformanceRecoveryOutcome",
+    "outcome::OutcomeReadError", "outcome::RecordingResultCause",
 ]
 
 [[crates]]
@@ -116,9 +122,9 @@ paths = [
     "model_check::existential_settle", "model_check::graph_settle",
     "model_check::hyper_settle", "model_check::refinement_settle", "model_check::settle",
     "model_check::step_safety", "model_check::step_settle",
-    "outcome::accounting", "outcome::engine", "proof_result::cross_check", "proof_result::plugin",
+    "proof_result::cross_check", "proof_result::plugin",
     "proof_result::plugin_replay", "proof_result::settlement",
-    "result::wire", "settle",
+    "outcome::recording_accounting", "result::wire", "settle",
 ]
 
 [[crates]]

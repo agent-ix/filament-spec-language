@@ -15,6 +15,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::shared_wire::fairness::DeclarationKeyWire;
 use filament_checked::key::DeclarationKey;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::LocatedSpan;
@@ -738,32 +739,6 @@ impl From<&DocumentRef> for DocumentRefWire {
         Self {
             authority: value.authority.clone(),
             identity: value.identity.clone(),
-        }
-    }
-}
-
-/// A declaration key, its package and node.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct DeclarationKeyWire {
-    pub package: String,
-    pub node: String,
-}
-
-impl DeclarationKeyWire {
-    pub(super) fn typed(&self) -> DeclarationKey {
-        DeclarationKey {
-            package: self.package.clone(),
-            node: self.node.clone(),
-        }
-    }
-}
-
-impl From<&DeclarationKey> for DeclarationKeyWire {
-    fn from(value: &DeclarationKey) -> Self {
-        Self {
-            package: value.package.clone(),
-            node: value.node.clone(),
         }
     }
 }
