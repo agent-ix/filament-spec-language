@@ -241,6 +241,12 @@ pub(super) const ALLOWED: [Allowed; 35] = [
         expires: None,
     },
     Allowed {
+        file: "fsl-semantics/src/check.rs",
+        name: "QuantifierKind",
+        reason: "the facade's named re-export of the check crate's entry above; confirmed another layer, QSL-4412",
+        expires: None,
+    },
+    Allowed {
         file: "fsl-replay/src/lib.rs",
         name: "AdmittedIntegerDivision",
         reason: "the replay facade names a provider type for backends (ADR-011 FB-05); FSL never declared it at this path, QSL-4412",
