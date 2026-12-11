@@ -8,6 +8,7 @@ use fsl_forms::Accumulation;
 
 use super::*;
 use crate::check::check::EnumBinding;
+use crate::check::test_support::debug_text;
 use crate::check::Obligation;
 use crate::value::definition::{admit_ieee_profile, DefinitionRole};
 use filament_exact::IllTypedCause;
@@ -901,7 +902,7 @@ fn rational_literals_are_one_literal_node_through_check() {
 
 /// The result of checking `rational(n, d)` where a `Rational[-1, 1; 1, 2]`
 /// is expected: the one literal node's body, or the causes it refused with.
-fn rational_literal_outcome(numerator: i64, denominator: i64) -> Result<Json, Vec<CheckCause>> {
+fn rational_literal_outcome(numerator: i64, denominator: i64) -> Result<Json, Vec<String>> {
     let literal = function(
         "lit",
         &[],
@@ -920,7 +921,10 @@ fn rational_literal_outcome(numerator: i64, denominator: i64) -> Result<Json, Ve
             assert_eq!(literals.len(), 1, "{numerator}/{denominator}");
             Ok(literals[0]["body"].clone())
         }
-        Err(refusals) => Err(refusals.into_iter().map(|refusal| *refusal.cause).collect()),
+        Err(refusals) => Err(refusals
+            .into_iter()
+            .map(|refusal| debug_text(&*refusal.cause))
+            .collect()),
     }
 }
 
@@ -975,7 +979,7 @@ fn zero_denominators_and_out_of_range_literals_refuse_with_distinct_causes() {
     ] {
         assert_eq!(
             rational_literal_outcome(numerator, denominator),
-            Err(vec![CheckCause::Unproved(obligation)]),
+            Err(vec![debug_text(&CheckCause::Unproved(obligation))]),
             "rational({numerator},{denominator})"
         );
     }
@@ -1014,19 +1018,19 @@ fn rational_literal_normalization_exhausting_the_bits_limit_is_a_stage_limit() {
         )
     };
     let exhausted = |actual: u128| {
-        CheckCause::ResourceExhausted(Box::new(StageLimitCause {
+        debug_text(&CheckCause::ResourceExhausted(Box::new(StageLimitCause {
             stage: CheckingStage::Typing,
             kind: CheckingLimitKind::RationalBits,
             limit: 64,
             actual,
             region: None,
-        }))
+        })))
     };
     let causes = |numerator, denominator| {
         outcome(numerator, denominator)
             .expect_err("the normalization exceeds the limit")
             .into_iter()
-            .map(|refusal| *refusal.cause)
+            .map(|refusal| debug_text(&*refusal.cause))
             .collect::<Vec<_>>()
     };
     assert_eq!(
@@ -1043,7 +1047,7 @@ fn rational_literal_normalization_exhausting_the_bits_limit_is_a_stage_limit() {
     // A zero denominator is refused before the limit is consulted (AC-2).
     assert_eq!(
         causes(power(64), Integer::from(0_i64)),
-        [CheckCause::Unproved(Obligation::Nonzero)],
+        [debug_text(&CheckCause::Unproved(Obligation::Nonzero))],
         "zero denominator before the limit"
     );
     // Just inside: 2^63 / 2^63 has 64-bit parts and normalizes to 1/1.
@@ -1062,12 +1066,14 @@ fn a_rational_literal_never_picks_its_own_domain() {
         checked
             .expect_err("the literal picks no domain")
             .into_iter()
-            .map(|refusal| *refusal.cause)
+            .map(|refusal| debug_text(&*refusal.cause))
             .collect::<Vec<_>>()
     };
     assert_eq!(
         refused(&[], binary(BinaryOperator::Equal, half(), half())),
-        [CheckCause::IllTyped(IllTypedCause::AmbiguousLiteral)]
+        [debug_text(&CheckCause::IllTyped(
+            IllTypedCause::AmbiguousLiteral
+        ))]
     );
     // Ambiguous expected types: two literals, however combined, name no one
     // rational domain between them, so none is chosen for either.
@@ -1082,7 +1088,9 @@ fn a_rational_literal_never_picks_its_own_domain() {
     ] {
         assert_eq!(
             refused(&[], body),
-            [CheckCause::IllTyped(IllTypedCause::AmbiguousLiteral)]
+            [debug_text(&CheckCause::IllTyped(
+                IllTypedCause::AmbiguousLiteral
+            ))]
         );
     }
     let fraction = rational_form(["-9", "9", "1", "9"]);
@@ -1091,14 +1099,18 @@ fn a_rational_literal_never_picks_its_own_domain() {
             &[("p", fraction)],
             binary(BinaryOperator::Equal, name_expr("p"), integer_expr(1))
         ),
-        [CheckCause::IllTyped(IllTypedCause::TypeMismatch)]
+        [debug_text(&CheckCause::IllTyped(
+            IllTypedCause::TypeMismatch
+        ))]
     );
     assert_eq!(
         refused(
             &[("i", int_form(-9, 9))],
             binary(BinaryOperator::Equal, name_expr("i"), half())
         ),
-        [CheckCause::IllTyped(IllTypedCause::TypeMismatch)]
+        [debug_text(&CheckCause::IllTyped(
+            IllTypedCause::TypeMismatch
+        ))]
     );
 }
 

@@ -2,8 +2,8 @@
 //! The package-bound boundary between native and backend reference identities.
 
 use crate::shared_wire::{identity_digits, identity_octets, TransitionIdentity};
+use crate::task_transition::TaskTransitionTemplate;
 use crate::written_operation::{OperationIdentities, WrittenOperation};
-use crate::TaskTransitionTemplate;
 use filament_exact::{
     Cancel, EffectiveId, IdentityCopyError, Integer, IntegerDecimalBudget, ObjectId,
     ObjectReference,
@@ -461,7 +461,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
     #[implements("FR-277-AC-14")]
     pub fn encode_task_template(
         &mut self,
-        template: &crate::TaskTransitionTemplate,
+        template: &TaskTransitionTemplate,
     ) -> Result<Value, ReferenceCodecError> {
         self.carrier(|references| references.encode_task_template_in(template))
     }
@@ -469,7 +469,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
     #[implements("FR-277-AC-14")]
     fn encode_task_template_in(
         &mut self,
-        template: &crate::TaskTransitionTemplate,
+        template: &TaskTransitionTemplate,
     ) -> Result<Value, ReferenceCodecError> {
         let mut out = Map::new();
         for (name, text) in [
@@ -521,7 +521,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
     pub fn restore_task_template(
         &mut self,
         value: &Value,
-    ) -> Result<crate::TaskTransitionTemplate, ReferenceCodecError> {
+    ) -> Result<TaskTransitionTemplate, ReferenceCodecError> {
         let fields: &[&str] = if value.get("priority").is_some() {
             &[
                 "type",
@@ -586,7 +586,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
         } else {
             Some(self.restore_task_at("source_transition", &map["source_transition"])?)
         };
-        Ok(crate::TaskTransitionTemplate {
+        Ok(TaskTransitionTemplate {
             action,
             task_set,
             task,

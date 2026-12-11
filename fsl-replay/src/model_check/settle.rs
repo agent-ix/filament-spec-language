@@ -39,7 +39,8 @@ use crate::certificate::smt::{
 };
 use crate::execute::ReplayRefusal;
 use crate::model_check::counterexample::TemporalCounterexample;
-use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits, ReachedLimit};
+use crate::limits::model_check_limits::ModelCheckLimits;
+use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::outcome::{MemoryCause, ModelCheckOutcome, ReductionCause, RunStats};
 use crate::model_check::replay::{
     no_value_cause, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement,

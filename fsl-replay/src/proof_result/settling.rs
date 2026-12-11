@@ -80,7 +80,9 @@ use super::{
     warning_retention, CatalogCode, CrossCheckRun, InconclusiveCause, RecordWarnings,
     RetainedWarningSource, TerminalRecord, TerminalValue,
 };
-use crate::{ExactProbabilityCertificate, RecordedDiagnosticStream, ReplayResult};
+use crate::exact_probabilistic::ExactProbabilityCertificate;
+use crate::result::ReplayResult;
+use crate::shared_wire::diagnostic::RecordedDiagnosticStream;
 use fsl_foundation::budget::VerdictCancellation;
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;

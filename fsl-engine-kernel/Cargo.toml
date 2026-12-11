@@ -35,6 +35,7 @@ default = []
 test-support = []
 
 [dev-dependencies]
+fsl-replay = { path = "../fsl-replay", features = ["test-support"] }
 fsl-cst = { path = "../fsl-cst" }
 fsl-forms = { path = "../fsl-forms" }
 fsl-model-intake = { path = "../fsl-model-intake" }

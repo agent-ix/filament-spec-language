@@ -26,7 +26,7 @@ use crate::timed_refinement::{
 };
 use crate::timed_world::{document, refining, renamed_package, wire_field, Refining, DENSE};
 
-type Certificate = ZoneCertificate<ItemObligation<&'static str>>;
+type Certificate = fsl_replay::StoredZoneCertificate<ItemObligation<&'static str>>;
 
 /// The request limits every test here runs under: a few MiB of zones.
 const LIMITS: ZoneCheckLimits = ZoneCheckLimits {
@@ -114,7 +114,7 @@ fn checked(world: &Refining, certificate: &Certificate) -> ZoneCertificateVerdic
     check_zone_certificate(
         request(world),
         &obligation(world),
-        certificate,
+        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
         CertificateCheckLimits::default(),
         &Cancel::new(),
     )
@@ -1006,10 +1006,9 @@ fn timed_hidden_a_landing_lock_is_judged_after_the_delay() {
     node.automaton_state = reserved;
     // The undelayed landing zone: x at most 2.
     let two = Integer::from_big(forged.scale.as_big() + forged.scale.as_big());
-    forged.nodes[landed]
-        .zone
-        .constrain(1, 0, &two, false)
-        .expect("a clock");
+    crate::timed_world::edit_zone(&mut forged.nodes[landed].zone, |zone| {
+        zone.constrain(1, 0, &two, false).expect("a clock");
+    });
     assert!(
         matches!(
             checked(&failing, &forged),

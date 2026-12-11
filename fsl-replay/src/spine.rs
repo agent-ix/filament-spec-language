@@ -45,6 +45,7 @@ pub use fsl_package::{
 use fsl_semantics::library::LibraryName;
 
 mod clocks;
+pub(crate) mod compile;
 mod run_vocabulary;
 pub use run_vocabulary::{
     ClauseRunStage, OperationName, PackageAtomAttributionFailure, DEFAULT_MODEL_MAX_CANDIDATES,
@@ -649,6 +650,9 @@ impl crate::outcome::OutcomeDiagnostic {
 
 #[cfg(test)]
 mod dependency_tests;
+
+#[cfg(test)]
+mod call_location_fixture;
 
 #[cfg(test)]
 mod forms_message_tests;

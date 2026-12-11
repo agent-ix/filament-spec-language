@@ -254,7 +254,7 @@ pub(super) fn protocol_clause_item<'a>(
     };
     let loop_repeat = match form.item_kind {
         ItemKind::LoopInvariant | ItemKind::LoopTermination => {
-            if claim.origin().role().as_str() != "declaration" || claim.origin().ordinal() != 0 {
+            if claim.origin().role().as_str() != "declaration" {
                 return None;
             }
             let repeat = package

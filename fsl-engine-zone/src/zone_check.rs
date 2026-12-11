@@ -7,8 +7,9 @@
 //! [`scale_constants`]. [`check_timed_model`] is its search (FR-239), with
 //! FR-240's liveness phase on a symbolic product, and counterexamples,
 //! finite or lassos, concretised to exact delays (FR-241). A proof
-//! carries `fsl_replay`'s [`fsl_replay::ZoneCertificate`] (FR-244), which
-//! the core checks with its own code (FR-245). [`check_timed_refinement`]
+//! carries `fsl_replay`'s [`fsl_replay::StoredZoneCertificate`] (FR-244), which
+//! the core reads with `read_stored_certificate` and checks with its own code
+//! (FR-245). [`check_timed_refinement`]
 //! decides the safety half of a refinement whose concrete model is timed
 //! on the same search, with FR-142's discrete product (FSpec FR-430).
 
@@ -30,12 +31,12 @@ mod task_product;
 mod task_symbolic;
 mod time_lock;
 
-pub use refine::{check_timed_refinement_retaining_systems, TimedRefinementRun};
 pub use refine::{
     check_free_delay_refinement, check_timed_refinement, TimedLivenessHalf, TimedLivenessOutcome,
     TimedRefinementOutcome, TimedRefinementRefusal, TimedRefinementRequest, TimedRefinementStop,
     TimedRefinementUndecided, TimedSafetyOutcome,
 };
+pub use refine::{check_timed_refinement_retaining_systems, TimedRefinementRun};
 pub mod manifest;
 pub use dbm::{Bound, Dbm, DbmError};
 pub use scale::{scale_constants, ScaledConstants};
@@ -49,8 +50,7 @@ pub use state_graph::{
     decide_timed_state_graph, decide_timed_state_graph_with_constraint, TimedStateGraphDecision,
 };
 pub use task_certificate::{
-    no_release_task_product_certificate, read_back_unchanged, read_back_unchanged_with_source,
-    task_product_certificate, TaskCertificateRefusal,
+    no_release_task_product_certificate, task_product_certificate, TaskCertificateRefusal,
 };
 pub use task_product::{
     check_task_product, check_task_product_with_cancel, TaskProductSearchFrontier,

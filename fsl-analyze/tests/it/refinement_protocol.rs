@@ -4034,7 +4034,7 @@ fn a_failed_compensation_attempt_takes_no_abstract_operation_class() {
             .expect("both constraints name declared operations");
     let takes: Vec<bool> = classes
         .iter()
-        .map(|class| class.is_taken_by(&taken))
+        .map(|class| fsl_replay::refinement::abstract_class_is_taken_by(class, &taken))
         .collect();
     assert_eq!(takes, [true, false], "add, then inc");
 }

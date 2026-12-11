@@ -35,7 +35,7 @@ items = "spec/architecture/replay-split-items.toml"
 [ratchet]
 upward = 4
 sideways = 0
-scc_modules = 22
+scc_modules = 20
 items_upward = 101
 items_sideways = 0
 
@@ -108,9 +108,10 @@ paths = [
     # numbers it holds. The rest of `hybrid_replay` is the certificate rank.
     "hybrid_replay::counterexample", "hybrid_replay::locus", "hybrid_replay::poly",
     "hybrid_replay::real", "hybrid_replay::stack", "hybrid_replay::trace",
-    # The protocol, subject and candidate data of a refinement. The rest of
-    # `refinement` is the certificate rank, except `refinement::step_view` and
-    # `refinement::protocol_witness`.
+    # The protocol, subject, candidate and abstract fairness class data of a
+    # refinement. Fairness decisions remain independently implemented by the
+    # checker and engines. The rest of `refinement` is the certificate rank,
+    # except `refinement::step_view` and `refinement::protocol_witness`.
     "refinement::vocabulary",
     # The stored data of the operation-contract arm. The rest of
     # `contract_check` is the certificate rank.
@@ -152,9 +153,10 @@ paths = [
     # Model-trace subject, settlement, value and result records consumed by
     # the protocol engine; replay behavior remains at certificate rank.
     "model_check::replay::vocabulary",
-    # The FR-621 fold's values, the value-check domains and verdicts with the
-    # domain's owned operations, and the `not_digitisable` member; the fold,
-    # target selection and the rules stay at their ranks.
+    # The FR-621 fold's values, the value-check domains, verdicts and
+    # `ReproducedViolation` evidence token with the domain's owned operations,
+    # and the `not_digitisable` member; the fold, target selection and rules
+    # stay at their ranks.
     "instance_records::vocabulary", "value_check::vocabulary",
     "value_check::domain_walk", "not_digitisable::vocabulary",
     # The refinement position, history, step-verdict and simulation
@@ -178,7 +180,7 @@ package = "fsl-replay-spine"
 rank = 1
 paths = [
     "admitted", "application", "backends", "build_inventory",
-    "compile", "execute::scalar_site::walk",
+    "execute::scalar_site::walk",
     "object_environment", "object_reference_witness", "replay_model_input", "request", "scalar::operator",
     "source_inventory", "spine", "spine_eval_api", "request::call_requirements", "request::call_site",
 ]

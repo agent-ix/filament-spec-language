@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use filament_exact::Cancel;
 use fsl_analyze::analyze::document::{
-    resolve_items, settle_prove_run, with_admitted_analyze, with_admitted_package_analyze,
+    resolve_items_with_protocol_ordinals, settle_prove_run, with_admitted_analyze, with_admitted_package_analyze,
     with_admitted_package_prove, AdmittedAnalyze, AnalyzeDocumentError, AnalyzeRun,
     AnalyzeSelection, ItemSelection, Negotiate, PackageRun, PackageRunError, ResolvedItem,
     SettledRun, SubjectSelection,
@@ -2608,7 +2608,7 @@ enum AdmittedAttempt<R> {
     Settled(Result<R>),
     /// The package has no complete read-back or its forms do not cover the
     /// request: the source settlement runs, with `visit` untouched.
-    Fallback,
+    Fallback(std::collections::BTreeMap<filament_exact::NodeKey, Option<u64>>),
 }
 
 /// FR-940-AC-65: relation, refinement, universal hyper, exact probabilistic,
@@ -2637,8 +2637,9 @@ fn settle_over_admitted_package<R>(
         routed.limits,
         settle.cancel,
     ) else {
-        return AdmittedAttempt::Fallback;
+        return AdmittedAttempt::Fallback(std::collections::BTreeMap::new());
     };
+    let protocol_ordinals = source_protocol_control_ordinals(package, &read);
     let mut budget = routed.limits.read.native_join_budget();
     let supply = match fsl_package::source_supply(&read, &mut budget) {
         Ok(supply) => supply,
@@ -2655,7 +2656,7 @@ fn settle_over_admitted_package<R>(
     // The package program refuses a loop proof it cannot project as a finished
     // item, where the source settlement runs it: that request keeps the source.
     match package_loop_proofs_unreadable(&bare, routed.items.as_deref()) {
-        Ok(true) => return AdmittedAttempt::Fallback,
+        Ok(true) => return AdmittedAttempt::Fallback(protocol_ordinals),
         Ok(false) => {}
         Err(cause) => return AdmittedAttempt::Settled(Err(cause)),
     }
@@ -2699,9 +2700,98 @@ fn settle_over_admitted_package<R>(
     });
     match settled {
         Ok(value) => AdmittedAttempt::Settled(Ok(value)),
-        Err(failure) if admitted_forms_do_not_cover(&failure) => AdmittedAttempt::Fallback,
+        Err(failure) if admitted_forms_do_not_cover(&failure) => {
+            AdmittedAttempt::Fallback(protocol_ordinals)
+        }
         Err(failure) => AdmittedAttempt::Settled(Err(package_run_cause(failure, &name))),
     }
+}
+
+/// Build the source-keyed ordinal map from the exact admitted package that
+/// the package route attempted. Its control ids include templates and
+/// structural branch/case declarations omitted from the compact source ids.
+#[implements("FR-1048-AC-4")]
+fn source_protocol_control_ordinals(
+    package: &fsl_package::CheckedPackage,
+    read: &fsl_package::AdmittedPackageRead<'_>,
+) -> std::collections::BTreeMap<filament_exact::NodeKey, Option<u64>> {
+    use fsl_package::AnalysisView;
+
+    let view = fsl_package::BarePackage::new(read.admitted());
+    let mut ordinals = std::collections::BTreeMap::new();
+    for name in package.protocol_order() {
+        let Ok(Some(execution)) = view.protocol_execution_named(name) else {
+            continue;
+        };
+        let Some(source_protocol) = package.checked().protocol(name) else {
+            continue;
+        };
+        let Some(source_keys) = package
+            .checker_record()
+            .checked()
+            .protocol_node_keys(name)
+        else {
+            continue;
+        };
+        for control in execution.controls {
+            let admitted_key = view.node_key(&control.node.node_id);
+            let source_control = admitted_key
+                .as_ref()
+                .and_then(|admitted_key| {
+                    source_keys
+                        .nodes()
+                        .iter()
+                        .find_map(|(id, key)| (key == admitted_key).then_some(id))
+                        .and_then(|id| {
+                            source_protocol
+                                .controls()
+                                .controls()
+                                .iter()
+                                .find(|candidate| candidate.node() == *id)
+                        })
+                })
+                .or_else(|| {
+                    let mut matches = source_protocol
+                        .controls()
+                        .controls()
+                        .iter()
+                        .filter(|candidate| {
+                            candidate
+                                .path()
+                                .iter()
+                                .map(String::as_str)
+                                .eq(control.path.iter().map(String::as_str))
+                        });
+                    let unique = matches.next()?;
+                    matches.next().is_none().then_some(unique)
+                });
+            let Some(source_control) = source_control else {
+                // Preserve an explicit ambiguity marker for matching source
+                // controls. The resolver must refuse instead of substituting
+                // a compact source ordinal for an unknown emitted identity.
+                for candidate in source_protocol.controls().controls().iter().filter(|candidate| {
+                    candidate
+                        .path()
+                        .iter()
+                        .map(String::as_str)
+                        .eq(control.path.iter().map(String::as_str))
+                }) {
+                    if let Some(key) = source_keys.nodes().get(&candidate.node()) {
+                        ordinals.entry(key.clone()).or_insert(None);
+                    }
+                }
+                continue;
+            };
+            let Some(key) = source_keys.nodes().get(&source_control.node()) else {
+                continue;
+            };
+            let Ok(ordinal) = u64::try_from(control.id.index()) else {
+                continue;
+            };
+            ordinals.insert(key.clone(), Some(ordinal));
+        }
+    }
+    ordinals
 }
 
 #[implements("FR-620-AC-18")]
@@ -2727,6 +2817,9 @@ fn with_settled_items<'u, R>(
 ) -> Result<R> {
     let started = std::time::Instant::now();
     let mut visit = Some(visit);
+    let mut protocol_ordinals = std::collections::BTreeMap::new();
+    let mut package_route_attempted = false;
+    let source_loops = source_has_loop_proofs(package, &routed.subject);
     if let (Some(catalog), fsl_replay::Operation::Analyze) = (catalog, operation) {
         if selects_only_admitted_families(
             package,
@@ -2737,6 +2830,7 @@ fn with_settled_items<'u, R>(
                 .is_some_and(filament_semantic_value::value_path::InvocationDocumentRef::is_named),
         ) || selects_only_timed_claims(package, routed.items.as_deref())
         {
+            package_route_attempted = true;
             let deadline = routed.deadline_ms.map(Duration::from_millis);
             let attempt = with_deadline(settle.cancel, deadline, || {
                 settle_over_admitted_package(
@@ -2745,8 +2839,19 @@ fn with_settled_items<'u, R>(
             });
             match attempt {
                 AdmittedAttempt::Settled(outcome) => return outcome,
-                AdmittedAttempt::Fallback => {}
+                AdmittedAttempt::Fallback(ordinals) => protocol_ordinals = ordinals,
             }
+        }
+    }
+    if !package_route_attempted && source_loops {
+        if let Some(read) = super::settle::admitted_read_of(
+            package,
+            selections,
+            packages,
+            routed.limits,
+            settle.cancel,
+        ) {
+            protocol_ordinals = source_protocol_control_ordinals(package, &read);
         }
     }
     let visit = visit.expect("the visitor is unspent until a settlement takes it");
@@ -2784,7 +2889,7 @@ fn with_settled_items<'u, R>(
             pointer: None,
             message: ambiguity.to_string(),
         })?;
-    let resolved = resolve_items(
+    let resolved = resolve_items_with_protocol_ordinals(
         package,
         &routed.subject,
         routed.items.as_deref(),
@@ -2792,6 +2897,7 @@ fn with_settled_items<'u, R>(
         &labels,
         &binding,
         &routed.limits,
+        &protocol_ordinals,
     );
     routed
         .limits
@@ -2876,6 +2982,23 @@ fn with_settled_items<'u, R>(
         )
     })
     .map_err(document_cause)
+}
+
+fn source_has_loop_proofs(
+    package: &fsl_package::CheckedPackage,
+    subject: &SubjectSelection,
+) -> bool {
+    subject
+        .protocol
+        .as_ref()
+        .and_then(|selection| package.checked().protocol(&selection.protocol))
+        .is_some_and(|protocol| {
+            protocol
+                .slots()
+                .repeats()
+                .iter()
+                .any(|repeat| repeat.loop_proof().is_some())
+        })
 }
 
 #[implements("FR-620-AC-21")]

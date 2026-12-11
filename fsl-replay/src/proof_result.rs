@@ -10,13 +10,16 @@
 use fsl_semantics::check::NegotiationOutcome;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
+use crate::exact_probabilistic::ExactProbabilityCertificate;
 use crate::hybrid::SolverMethod;
-use crate::hybrid_replay::ReplayRecord;
 use crate::model_check::limits::ModelCheckLimit;
 use crate::model_check::state_graph::{StateGraphPropertyForm, WitnessSource};
+use crate::product_action::ProbabilityProductKey;
 use crate::proof_result::certificate_locus::CertificateLocus;
 use crate::proof_result::certificate_rule::CertificateRule;
 use crate::proof_result::claim_forms::ClosedFormAnalysis;
+use crate::proof_result::closed_form_outcome::ClosedFormOutcome;
+use crate::proof_result::hybrid_record::ReplayRecord;
 use crate::proof_result::hybrid_trace::HybridTrace;
 use crate::proof_result::native_prefix_refusal::{
     admit_recording_read_charge, NativeProtocolPrefixRefusal,
@@ -24,8 +27,10 @@ use crate::proof_result::native_prefix_refusal::{
 use crate::proof_result::refinement_values::RetainedRefinementReplayParity;
 use crate::proof_result::scalar_agreement::ScalarAgreement;
 use crate::proof_result::solver_basis::{BoundDimension, SolverHorizon};
+use crate::reference_codec::{ReferenceOutput, ReferenceOutputError};
 use crate::result::{DisagreementCause, ReplayResult, WitnessSettlement};
 use crate::shared_wire::bound::verdict::Decision;
+use crate::shared_wire::diagnostic::{DiagnosticReadError, RecordedDiagnosticStream};
 use crate::statistical::verdict::StatisticalVerdict;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::hyper::HyperUnsupported;
@@ -33,8 +38,10 @@ use filament_contract_model::Std001Code;
 use filament_exact::{CancelCause, Integer, NodeKey, ObjectReference, Rational};
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
+use filament_semantic_value::value_path::RuntimeValuePath;
 use fsl_eval::simulation::{Permutation, SymmetryClass};
 use fsl_eval::temporal::TemporalOutcome;
+use fsl_foundation::budget::DiagnosticReadContext;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::{BackendId, ReductionKind, RequestIndex};
 use fsl_semantics::family::UnsupportedItem;
@@ -919,7 +926,7 @@ pub enum NotStochasticState {
     /// FR-254's canonical timed model-state key.
     Model(fsl_eval::simulation::StateKey),
     /// FR-203-AC-17's canonical EN-5 digital product key.
-    Product(crate::ProbabilityProductKey),
+    Product(ProbabilityProductKey),
 }
 
 /// One wire failure in FR-220's `WeakAccessShape.failures` list.
@@ -1263,7 +1270,7 @@ pub enum InconclusiveCause {
         /// The setting that raises the bound.
         setting: &'static str,
         /// The original numeric byte bound and full attempted input size.
-        exceeded: crate::BoundExceeded,
+        exceeded: BoundExceeded,
     },
     /// A replay re-read stopped at a stage limit other than
     /// `replay.input_bytes` (an `i2.*` reader or native-join limit): the
@@ -1941,7 +1948,7 @@ impl TerminalValue {
 ///
 /// filament:canonical
 #[derive(Debug)]
-pub struct TerminalRecord<D = crate::RecordedDiagnosticStream> {
+pub struct TerminalRecord<D = RecordedDiagnosticStream> {
     request_index: RequestIndex,
     /// The producing backend, present when this record was settled from a
     /// replay result through the public constructor.  Legacy provider-side
@@ -1960,13 +1967,13 @@ pub struct TerminalRecord<D = crate::RecordedDiagnosticStream> {
     verdict_cancellation: Option<fsl_foundation::budget::VerdictCancellation>,
     replay: Option<ReplayResult>,
     protocol_analysis_key: Option<crate::proof_result::protocol_key::ProtocolAnalysisKey>,
-    protocol_analysis_root: Option<crate::RuntimeValuePath>,
+    protocol_analysis_root: Option<RuntimeValuePath>,
     /// The one diagnostic a `failed` record carries, when its settlement
     /// names one (FR-192: an internal failure's
     /// `runtime_invariant`/`established-invariant-broken`, or an expansion
     /// stop's own cause).
     diagnostic: Option<CatalogCode>,
-    exact_certificate: Option<Box<crate::ExactProbabilityCertificate>>,
+    exact_certificate: Option<Box<ExactProbabilityCertificate>>,
     exact_certificate_document: Option<Box<[u8]>>,
     /// The other side's document of a `ValueBounds` proof (FR-1042).
     exact_counterpart_document: Option<Box<[u8]>>,
@@ -1983,15 +1990,15 @@ pub struct TerminalRecord<D = crate::RecordedDiagnosticStream> {
     recording_document_diagnostics: Option<crate::outcome::RecordingDocumentDiagnostics>,
     /// Backend spelling retained while the actual reference runtime was live.
     /// The original native cause remains in `value` for settlement and replay.
-    backend_transition: Option<crate::ReferenceOutput>,
-    backend_verdict: Option<crate::ReferenceOutput>,
-    backend_basis: Option<crate::ReferenceOutput>,
+    backend_transition: Option<ReferenceOutput>,
+    backend_verdict: Option<ReferenceOutput>,
+    backend_basis: Option<ReferenceOutput>,
 }
 
 /// The non-value fields of a terminal record, moved out without copying its
 /// diagnostic, warning, replay, or certificate owners.
 #[derive(Debug)]
-pub struct TerminalRecordParts<D = crate::RecordedDiagnosticStream> {
+pub struct TerminalRecordParts<D = RecordedDiagnosticStream> {
     request_index: RequestIndex,
     backend: Option<BackendId>,
     cross_check: Option<CrossCheckRun>,
@@ -2000,19 +2007,19 @@ pub struct TerminalRecordParts<D = crate::RecordedDiagnosticStream> {
     verdict_cancellation: Option<fsl_foundation::budget::VerdictCancellation>,
     replay: Option<ReplayResult>,
     protocol_analysis_key: Option<crate::proof_result::protocol_key::ProtocolAnalysisKey>,
-    protocol_analysis_root: Option<crate::RuntimeValuePath>,
+    protocol_analysis_root: Option<RuntimeValuePath>,
     diagnostic: Option<CatalogCode>,
     recording_diagnostic: Option<crate::outcome::RecordingDiagnostic>,
     recording_document_diagnostics: Option<crate::outcome::RecordingDocumentDiagnostics>,
-    exact_certificate: Option<Box<crate::ExactProbabilityCertificate>>,
+    exact_certificate: Option<Box<ExactProbabilityCertificate>>,
     exact_certificate_document: Option<Box<[u8]>>,
     exact_counterpart_document: Option<Box<[u8]>>,
     disposition_detail: Option<serde_json::Map<String, serde_json::Value>>,
     disposed: bool,
     diagnostic_detail: Option<serde_json::Map<String, serde_json::Value>>,
-    backend_transition: Option<crate::ReferenceOutput>,
-    backend_verdict: Option<crate::ReferenceOutput>,
-    backend_basis: Option<crate::ReferenceOutput>,
+    backend_transition: Option<ReferenceOutput>,
+    backend_verdict: Option<ReferenceOutput>,
+    backend_basis: Option<ReferenceOutput>,
 }
 
 impl<D> TerminalRecordParts<D> {
@@ -2283,45 +2290,45 @@ impl TerminalRecord {
     /// Retain the backend transition spelling of the original native cause.
     #[must_use]
     #[implements("FR-940-AC-61")]
-    pub fn with_backend_transition(mut self, transition: crate::ReferenceOutput) -> Self {
+    pub fn with_backend_transition(mut self, transition: ReferenceOutput) -> Self {
         self.backend_transition = Some(transition);
         self
     }
 
     /// The backend spelling prepared against the cause's actual runtime.
-    pub fn backend_transition(&self) -> Option<&crate::ReferenceOutput> {
+    pub fn backend_transition(&self) -> Option<&ReferenceOutput> {
         self.backend_transition.as_ref()
     }
 
     /// Retain the complete backend verdict prepared by the original runtime.
     #[must_use]
-    pub fn with_backend_verdict(mut self, verdict: crate::ReferenceOutput) -> Self {
+    pub fn with_backend_verdict(mut self, verdict: ReferenceOutput) -> Self {
         self.backend_verdict = Some(verdict);
         self
     }
 
     /// Borrow the complete backend verdict without rebuilding its references.
-    pub fn backend_verdict(&self) -> Option<&crate::ReferenceOutput> {
+    pub fn backend_verdict(&self) -> Option<&ReferenceOutput> {
         self.backend_verdict.as_ref()
     }
 
     /// Retain the complete basis spelling prepared against its actual runtime.
     #[must_use]
     #[implements("FR-940-AC-61", "FR-277-AC-14")]
-    pub fn with_backend_basis(mut self, basis: crate::ReferenceOutput) -> Self {
+    pub fn with_backend_basis(mut self, basis: ReferenceOutput) -> Self {
         self.backend_basis = Some(basis);
         self
     }
 
     /// Borrow the backend basis without changing the native proof value.
-    pub fn backend_basis(&self) -> Option<&crate::ReferenceOutput> {
+    pub fn backend_basis(&self) -> Option<&ReferenceOutput> {
         self.backend_basis.as_ref()
     }
 
     /// Preserve a backend output refusal's existing catalog diagnostic and
     /// member pointer beside the settlement that classified its typed cause.
     #[must_use]
-    pub fn with_reference_output_error(mut self, error: &crate::ReferenceOutputError) -> Self {
+    pub fn with_reference_output_error(mut self, error: &ReferenceOutputError) -> Self {
         self.diagnostic = Some(error.catalog_code());
         self.diagnostic_detail = Some(serde_json::Map::from_iter([(
             "pointer".to_owned(),
@@ -2509,7 +2516,7 @@ impl TerminalRecord {
         backend: BackendId,
         value: TerminalValue,
         key: Option<crate::proof_result::protocol_key::ProtocolAnalysisKey>,
-        root: Option<crate::RuntimeValuePath>,
+        root: Option<RuntimeValuePath>,
     ) -> Self {
         let mut record = Self::with_backend(request_index, backend, value);
         record.protocol_analysis_key = key;
@@ -3065,10 +3072,10 @@ impl TerminalRecord {
         request_index: RequestIndex,
         backend: BackendId,
         value: TerminalValue,
-        outcome: &crate::ClosedFormOutcome,
+        outcome: &ClosedFormOutcome,
     ) -> Result<Self, TerminalRecordRefusal> {
         if matches!(value.native_value(), TerminalValue::Refuted)
-            && !matches!(outcome, crate::ClosedFormOutcome::Miss(_))
+            && !matches!(outcome, ClosedFormOutcome::Miss(_))
         {
             return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
         }
@@ -3288,12 +3295,12 @@ impl TerminalRecord {
     }
 
     /// The assessed root retained from the original decisive protocol witness.
-    pub fn protocol_analysis_root(&self) -> Option<&crate::RuntimeValuePath> {
+    pub fn protocol_analysis_root(&self) -> Option<&RuntimeValuePath> {
         self.protocol_analysis_root.as_ref()
     }
 
     /// The certificate accepted for this exact probabilistic proof, if any.
-    pub fn exact_certificate(&self) -> Option<&crate::ExactProbabilityCertificate> {
+    pub fn exact_certificate(&self) -> Option<&ExactProbabilityCertificate> {
         self.exact_certificate.as_deref()
     }
 
@@ -3380,7 +3387,7 @@ impl TerminalRecord {
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
     pub(crate) fn with_load_buffering_diagnostics(
         mut self,
-        stream: crate::RecordedDiagnosticStream,
+        stream: RecordedDiagnosticStream,
     ) -> Self {
         self.load_buffering_diagnostics = Some(stream);
         self
@@ -3733,7 +3740,7 @@ pub enum ProofResultRefusal {
     BoundExceeded(#[from] BoundExceeded),
     /// The caller did not supply or contradicted diagnostic route/grant facts.
     #[error(transparent)]
-    Diagnostics(#[from] crate::DiagnosticReadError),
+    Diagnostics(#[from] DiagnosticReadError),
     /// Borrowed identity traversal needs more metadata than the admitted input.
     #[error("diagnostic traversal storage {required} exceeds input admission {bound}")]
     DiagnosticTraversalStorage {
@@ -3862,7 +3869,7 @@ pub fn read_backend_provider_envelope(
 pub fn read_backend_provider_envelope_with_diagnostics<'a>(
     source: &'a BackendProviderSource,
     limits: ReplayLimits,
-    context: &crate::DiagnosticReadContext<'_>,
+    context: &DiagnosticReadContext<'_>,
 ) -> Result<Vec<ProofResultEnvelope<'a>>, ProofResultRefusal> {
     read_backend_provider_envelope_in_context(source, limits, Some(context))
 }
@@ -3871,7 +3878,7 @@ pub fn read_backend_provider_envelope_with_diagnostics<'a>(
 fn read_backend_provider_envelope_in_context<'a>(
     source: &'a BackendProviderSource,
     limits: ReplayLimits,
-    context: Option<&crate::DiagnosticReadContext<'_>>,
+    context: Option<&DiagnosticReadContext<'_>>,
 ) -> Result<Vec<ProofResultEnvelope<'a>>, ProofResultRefusal> {
     // The bound check happens strictly first: nothing below this point
     // touches `source.items` until it has passed.
@@ -3897,18 +3904,14 @@ fn read_backend_provider_envelope_in_context<'a>(
                     .iter()
                     .any(|prior| prior.request_index == record.request_index)
                 {
-                    return Err(
-                        crate::DiagnosticReadError::ItemContext(record.request_index).into(),
-                    );
+                    return Err(DiagnosticReadError::ItemContext(record.request_index).into());
                 }
                 if !context
                     .items
                     .iter()
                     .any(|item| item.request_index == record.request_index)
                 {
-                    return Err(
-                        crate::DiagnosticReadError::ItemContext(record.request_index).into(),
-                    );
+                    return Err(DiagnosticReadError::ItemContext(record.request_index).into());
                 }
             }
             validate_provider_diagnostic_context(context, |index| {
@@ -3932,7 +3935,7 @@ fn read_backend_provider_envelope_in_context<'a>(
             .iter()
             .any(|record| record.load_buffering_diagnostics.is_some()) =>
         {
-            return Err(crate::DiagnosticReadError::ContextRequired.into())
+            return Err(DiagnosticReadError::ContextRequired.into())
         }
         None => {}
     }
@@ -3962,54 +3965,42 @@ fn read_backend_provider_envelope_in_context<'a>(
 }
 
 fn validate_provider_diagnostic_context<'a>(
-    context: &crate::DiagnosticReadContext<'_>,
-    mut record: impl FnMut(
-        crate::RequestIndex,
-    ) -> Option<(Option<&'a crate::RecordedDiagnosticStream>, bool)>,
-) -> Result<(), crate::DiagnosticReadError> {
+    context: &DiagnosticReadContext<'_>,
+    mut record: impl FnMut(RequestIndex) -> Option<(Option<&'a RecordedDiagnosticStream>, bool)>,
+) -> Result<(), DiagnosticReadError> {
     let mut previous: Option<(u64, u64)> = None;
     for (position, item) in context.items.iter().enumerate() {
         if context.items[..position]
             .iter()
             .any(|prior| prior.request_index == item.request_index)
         {
-            return Err(crate::DiagnosticReadError::ItemContext(item.request_index));
+            return Err(DiagnosticReadError::ItemContext(item.request_index));
         }
         let (stream, legacy_pairs) = record(item.request_index)
-            .ok_or(crate::DiagnosticReadError::ItemContext(item.request_index))?;
+            .ok_or(DiagnosticReadError::ItemContext(item.request_index))?;
         let required = item.applicable && !item.disposition_settled;
         if required && context.grant.is_none() {
-            return Err(crate::DiagnosticReadError::GrantRequired);
+            return Err(DiagnosticReadError::GrantRequired);
         }
         match (stream, required, context.grant) {
             (None, true, _) => {
-                return Err(crate::DiagnosticReadError::MissingStream(
-                    item.request_index,
-                ));
+                return Err(DiagnosticReadError::MissingStream(item.request_index));
             }
             (Some(_), false, _) | (Some(_), _, None) => {
-                return Err(crate::DiagnosticReadError::InapplicableStream(
-                    item.request_index,
-                ));
+                return Err(DiagnosticReadError::InapplicableStream(item.request_index));
             }
             (Some(stream), true, Some(grant)) => {
                 if legacy_pairs {
-                    return Err(crate::DiagnosticReadError::DuplicatedPairs(
-                        item.request_index,
-                    ));
+                    return Err(DiagnosticReadError::DuplicatedPairs(item.request_index));
                 }
                 if !stream.usage_within(grant) {
-                    return Err(crate::DiagnosticReadError::UsageExceeded(
-                        item.request_index,
-                    ));
+                    return Err(DiagnosticReadError::UsageExceeded(item.request_index));
                 }
                 let usage = stream.usage();
                 if previous.is_some_and(|previous| {
                     usage.work_units < previous.0 || usage.retained_bytes < previous.1
                 }) {
-                    return Err(crate::DiagnosticReadError::UsageDecreased(
-                        item.request_index,
-                    ));
+                    return Err(DiagnosticReadError::UsageDecreased(item.request_index));
                 }
                 previous = Some((usage.work_units, usage.retained_bytes));
             }

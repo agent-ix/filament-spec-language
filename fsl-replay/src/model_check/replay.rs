@@ -82,7 +82,6 @@ mod undefined;
 use crate::proof_result::native_prefix_refusal::{
     NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
 };
-pub(crate) use native_wire::project_native_protocol_effective_text;
 pub use native_wire::{
     clone_recording_read_json, materialize_recording_read_json,
     materialize_recording_read_json_with_ordinary_items, project_native_protocol_node_text,
@@ -109,8 +108,6 @@ use crate::model_check::counterexample::{
     ClosureStutter, CounterexampleKind, Lasso, StepSite, TemporalCounterexample,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use crate::model_check::hyper_counterexample::HyperUndefined;
-use crate::model_check::limits::ReachedLimit;
 use crate::model_check::race_replay::reproduces;
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::result::{DisagreementCause, ReplayResultVerdict};
@@ -119,7 +116,8 @@ use crate::witness::{FamilyPayload, WitnessEnvelope};
 
 mod vocabulary;
 pub use vocabulary::{
-    ModelTraceReplayResult, ModelTraceSettlement, ModelTraceValue, ProtocolTraceSubject,
+    HandoffSupply, ModelTraceReplayResult, ModelTraceSettlement, ModelTraceValue, ProtocolTraceEnd,
+    ProtocolTraceRun, ProtocolTraceSubject,
 };
 
 /// What forbids a delay in a timed counterexample (FR-231 "Delay").
@@ -816,21 +814,6 @@ pub fn replay_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
         replay_limits,
         cancel,
     )
-}
-
-/// The FR-517 handoff files a package-route replay reads beside the package
-/// bytes (FR-850 "Admission"): the identity rows and, when the handoff holds
-/// them, the equality rows.
-#[derive(Clone, Copy, Debug)]
-pub struct HandoffSupply<'s> {
-    /// The retained unique dependency artifacts in admission order, with each owner's witnesses.
-    pub dependencies: &'s [fsl_package::DependencyArtifact],
-    /// The bytes of `identities.json`.
-    pub identities: &'s [u8],
-    /// The bytes of `equality.json`, when present.
-    pub equality: Option<&'s [u8]>,
-    /// Request-owned definition catalog used for strict package admission.
-    pub definition_catalog: &'s fsl_semantics::library::bundle::DefinitionCatalog,
 }
 
 impl HandoffSupply<'_> {
@@ -3976,28 +3959,6 @@ pub enum BehaviourValuationEnd {
     /// The work budget ran out; the traces read so far are kept.
     Meter(filament_exact::Incomplete),
     /// An expansion stopped; the traces read so far are kept.
-    Stopped(ExpansionStop),
-}
-
-/// FR-941: the evaluator's reading of one required clause over a replayed
-/// protocol behaviour.
-#[derive(Debug)]
-pub struct ProtocolTraceRun {
-    /// What the FR-327 evaluator (FR-328 for a finite prefix) returned.
-    pub outcome: Result<TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
-    /// The position and locus of the first undefined letter the evaluator
-    /// read, when it read one.
-    pub undefined: Option<(u64, UndefinedLocus)>,
-    /// The number of replayed positions.
-    pub positions: usize,
-}
-
-/// How [`crate::evaluate_protocol_trace`] ended.
-#[derive(Debug)]
-pub enum ProtocolTraceEnd {
-    /// The behaviour was re-executed and the clause evaluated.
-    Evaluated(Box<ProtocolTraceRun>),
-    /// An expansion stopped before the behaviour was replayed.
     Stopped(ExpansionStop),
 }
 

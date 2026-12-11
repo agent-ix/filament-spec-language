@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The value-check arm's domains, assignments and verdicts (ADR-039 rank 0).
-//! Target selection and evaluation stay in the parent module; the owned
-//! operations of `ParameterDomain` are in `value_check::domain_walk`.
+//! The value-check arm's domains, assignments, verdicts and replay evidence
+//! (ADR-039 rank 0). Target selection and evaluation stay in the parent
+//! module; the owned operations of `ParameterDomain` are in
+//! `value_check::domain_walk`.
 
 use filament_exact::{IntegerInterval, Value};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -59,6 +60,15 @@ pub struct Violation {
     /// `Some` when the goal had no value there (FSpec FR-484 "Clause and
     /// function application"); `None` when it was defined and false.
     pub undefined: Option<UndefinedAt>,
+}
+
+/// A violation the native replay reproduced: the only evidence of a
+/// `refuted` arm outcome.
+#[derive(Clone, Debug)]
+pub struct ReproducedViolation {
+    pub(super) assignment: Assignment,
+    pub(super) violation: Violation,
+    pub(super) package_wire: Option<Result<serde_json::Value, crate::CounterexampleWireError>>,
 }
 
 /// What evaluating one assignment showed.

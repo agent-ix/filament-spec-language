@@ -7477,8 +7477,9 @@ mod holds_float_tests {
                 }
                 assert_eq!((depth, at), (100_000, &ValueType::Boolean));
                 assert_eq!(
-                    clock_reference_as_leaf(&plain, &location),
-                    Ok(plain.clone())
+                    clock_reference_as_leaf(&plain, &location)
+                        .expect("a plain type passes through the rewrite"),
+                    plain
                 );
             })
             .expect("the thread spawns")

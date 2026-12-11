@@ -30,7 +30,8 @@ pub(crate) mod verdict;
 mod vocabulary;
 mod witness;
 
-pub use claim::{ClaimForm, TimedSampling, VerdictBound};
+pub use claim::{ClaimForm, VerdictBound};
+pub use crate::limits::statistical_limits::TimedSampling;
 pub use result_reader::{
     read_statistical_verdict, verify_statistical_result_bound, StatisticalBoundReadError,
     StatisticalVerdictRead, StatisticalVerdictReadError,

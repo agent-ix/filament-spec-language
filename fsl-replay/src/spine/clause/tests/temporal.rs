@@ -6369,7 +6369,7 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
     let checked = check_closure(
         &request,
         &ClosureCertificate { states: Vec::new() },
-        &crate::model_check::limits::ModelCheckLimits::default(),
+        &crate::ModelCheckLimits::default(),
         &filament_exact::Cancel::new(),
     );
     assert!(
@@ -6453,7 +6453,7 @@ fn closure_path_reemits_in(library: &str) {
         smt_encoding: fsl_eval::smt::SmtEncodingLimits::default(),
     };
     let certificate = ClosureCertificate { states: Vec::new() };
-    let limits = crate::model_check::limits::ModelCheckLimits::default();
+    let limits = crate::ModelCheckLimits::default();
     let cancel = filament_exact::Cancel::new();
     let with = check_closure(&request(&selections), &certificate, &limits, &cancel);
     assert!(
