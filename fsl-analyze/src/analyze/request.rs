@@ -738,8 +738,8 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .cloned()
         .unwrap_or_else(|| {
             fsl_eval::simulation::model::SharedReferenceBudget::new(
-                reference_budget.0.clone(),
-                reference_budget.1,
+                reference_budget.clone(),
+                reference_identity,
             )
         });
     analysis.model = analysis
