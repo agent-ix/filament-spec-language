@@ -48,653 +48,593 @@ note = "certificate -> engine; re-export, leaves with the facade at extraction"
 [[item]]
 item = "spine::clause::AuthenticatedTemporalSelection"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::check_clause_admitted"
-class = "move-down"
-held_by = ["#4555"]
-note = "engine -> clause, spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::check_frame"
-class = "move-down"
-held_by = ["#4555"]
-note = "engine -> clause, spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::clause_state::AdmittedPosition"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::clause_state::AdmittedValue"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::clause_state::Advance"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::clause_state::assertion_json"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::clause_state::assertion_of"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::clause_state::CLAUSE_STATE_FORMAT"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::clause_state::CarriedClauseLimits"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::clause_state::ClauseMark"
 class = "invert"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::clause_state::ClauseOpen"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::clause_state::refusal::ClauseRefusal"
 class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> clause, spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::clause_state::ClauseState"
 class = "invert"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::clause_state::ClauseTraceKind"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::clause_state::incomplete_json"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::clause_state::incomplete_of"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::clause_state::pending_report"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::clause_state::progress::ClauseProgress"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::ClauseCheck"
-class = "move-down"
-held_by = ["#4555"]
-note = "engine -> clause, spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ClauseDisposition"
 class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> clause, spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction; also used by native_result Disposition::of (ADR-039)"
 
 [[item]]
 item = "spine::clause::ClauseRunBatchOutcome"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ClauseRunBatchRefusal"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ClauseRunRefusal"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ClauseRunUsage"
 class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> clause, spine -> clause"
-
-[[item]]
-item = "spine::clause::CompiledRun"
-class = "move-down"
-held_by = ["#4555"]
-note = "engine -> clause, spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ConsequentContext"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ConsequentContextKind"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ConsequentContextRef"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ConsequentEventRefusal"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ConsequentObservationLimits"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ConsequentSourceEvent"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ConsequentSourceEvents"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ConsequentState"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::correction::CorrectionRecord"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::correction::settle_correction"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::correction::settle_run_correction"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::FrameCheck"
-class = "move-down"
-held_by = ["#4555"]
-note = "engine -> clause, spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::model_trace::PackageBehaviours"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::model_trace::run_package_behaviours"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::package_authentication::authenticate_emission"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::package_authentication::AuthenticationFailure"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::package_authentication::PackageAuthentication"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::package_authentication::PackagesStage"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::package_state::package_function_claim_refusal"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::package_state::package_function_claim_report"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::package_state::package_function_claim_snapshot_refusal"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::package_state::PackageStateClauseRequest"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::package_state::run_package_state_clause"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ProgramBatchCallOutcome"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ProgramBatchItemResult"
 class = "invert"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ProgramBatchOutcome"
 class = "invert"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ProgramBatchRefusal"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ProgramBatchSelection"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ProgramCompilationRequest"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::run_bare_value_invariants"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::run_clause_batch"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::run_clause"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ClauseRun"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::run_program_batch"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::run_temporal_behaviours"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::run_temporal_valuation"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::run_value_invariants"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::RunBinding"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::FiniteWindowReportView"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::SharedFiniteWindowReport"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal_batch_exit_code"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal_batch_outcome"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::admit_progress"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::AdmittedLate"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::authenticate_package_trace"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::clause_trace_binding"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::disposition_report"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::FiniteWindowPremises"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::FiniteWindowReport"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::FiniteWindowSupport"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::LateEntry"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::name_clause_atom"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::package_selection::PackageSelectionNotRead"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::package_selection::PackageSnapshotRequest"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::package_selection::run_package_snapshots"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::PackageSampledRequest"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::PackageTemporalRequest"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::render_clause_atom"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::RenderedClauseAtom"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::run_package_sampled"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::run_package_temporal"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::TemporalBounds"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::run_package_valuation"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::temporal::TemporalAuthentication"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::TemporalValuation"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::trace_refusal::profile_reads"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::trace_refusal::TraceRefusal"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::trace_subject::PackageTraceSubjectRequest"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::trace_subject::run_package_trace_subject"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::trace_subject::run_trace_subject_clause"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::trace_subject::TraceSubjectClauseRequest"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ValueInvariantsBatchFailure"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ValueInvariantsBatchOutcome"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::clause::ValueInvariantsBatchRequest"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
-item = "spine::protocol_proof::ProtocolProofCause"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine"
-
-[[item]]
-item = "spine::protocol_proof::ProtocolProofCorrespondence"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine"
-
-[[item]]
-item = "spine::protocol_proof::ProtocolProofDisposition"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine"
-
-[[item]]
-item = "spine::protocol_proof::ProtocolProofRequest"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine"
-
-[[item]]
-item = "spine::protocol_proof::ProtocolProofResult"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine"
+held_by = []
+note = "spine -> clause; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::protocol_structure::arena_names"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine; function or constant, body not checked"
+held_by = []
+note = "spine -> engine; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::protocol_structure::ProtocolReplayRefusal"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine"
+held_by = []
+note = "spine -> engine; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::protocol_structure::replay_protocol_analysis"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine; function or constant, body not checked"
+held_by = []
+note = "spine -> engine; re-export, leaves with the facade at extraction"
 
 [[item]]
 item = "spine::protocol_structure::StructureError"
 class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine"
+held_by = []
+note = "spine -> engine; re-export, leaves with the facade at extraction"

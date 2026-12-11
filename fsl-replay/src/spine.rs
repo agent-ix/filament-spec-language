@@ -373,8 +373,6 @@ pub use request::{
     ObjectReferenceWire, ObservationLimitsWire, OrderKeyWire, ProgressWire, RelationWire,
     SuppliedObservation, TemporalTraceParts, TimestampedParts,
 };
-// FR-116: FR-115's frame run, shared with the frame replay (`crate::execute`).
-pub(crate) use clause::{check_clause_admitted, check_frame, ClauseCheck, CompiledRun, FrameCheck};
 // FR-268: the separation check settles a stopped evaluation through
 // FR-100's outcome mapping.
 pub(crate) use crate::outcome::label::kernel_undefined_reason;
@@ -1348,3 +1346,10 @@ mod tests {
         assert!(refusal.region().is_none());
     }
 }
+
+#[cfg(test)]
+mod located_reason_tests;
+#[cfg(test)]
+mod reference_codec_output_tests;
+#[cfg(test)]
+pub(crate) mod reference_codec_tests;

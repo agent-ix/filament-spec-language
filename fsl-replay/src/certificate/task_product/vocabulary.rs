@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The plain data of FSpec FR-418's task-product certificate member, which the
-//! zone engine writes and the certificate checker reads. Nothing here derives
-//! or accepts a row.
+//! Plain FR-418 task-product certificate values shared across replay ranks.
 
 use filament_exact::{Integer, Rational};
 
@@ -149,6 +147,17 @@ impl TaskClosureEvidence {
     }
 }
 
+/// The structured `time_progress` member of FR-418's task-product schema.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TaskTimeProgress {
+    /// The selected finite closure rule.
+    pub method: TaskClosureMethod,
+    /// The claimed number of simultaneously live job slots.
+    pub live_job_cap: u64,
+    /// The closure witness the reader must recompute.
+    pub closure: TaskClosureEvidence,
+}
+
 /// FR-418's typed task-product certificate member.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TaskProductCertificate {
@@ -164,20 +173,4 @@ pub struct TaskProductCertificate {
     pub subtractions: Vec<TaskSubtraction>,
     /// The closure method and declared live-job cap, which FR-418 recomputes.
     pub time_progress: TaskTimeProgress,
-}
-
-impl TaskProductCertificate {
-    /// FSpec FR-415/FR-418's bounded-subtraction abstraction discriminator.
-    pub const ABSTRACTION: &'static str = "bounded-subtraction-diagonal/v1";
-}
-
-/// The structured `time_progress` member of FR-418's task-product schema.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TaskTimeProgress {
-    /// The selected finite closure rule.
-    pub method: TaskClosureMethod,
-    /// The claimed number of simultaneously live job slots.
-    pub live_job_cap: u64,
-    /// The closure witness the reader must recompute.
-    pub closure: TaskClosureEvidence,
 }

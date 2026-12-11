@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Box and native-source custody at the hyper terminal retention boundary.
 
-use super::*;
+use super::super::*;
 use crate::model_check::hyper_outcome::BoundCovers;
 use crate::model_check::hyper_settle::{LimitOrigin, UsedLimit};
 use crate::model_check::limits::ReachedLimit;

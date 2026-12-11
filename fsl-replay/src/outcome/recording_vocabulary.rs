@@ -129,7 +129,7 @@ pub struct ConformanceClosureOutput {
 pub enum OutcomeReadError {
     /// A new diagnostic stream lacks or contradicts actual caller context.
     #[error(transparent)]
-    Diagnostics(#[from] crate::DiagnosticReadError),
+    Diagnostics(#[from] crate::shared_wire::DiagnosticReadError),
     /// A closed recording subtree violates its result contract.
     #[error("invalid_result/{cause} at {pointer}")]
     Recording {

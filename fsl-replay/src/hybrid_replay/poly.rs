@@ -513,7 +513,7 @@ impl Poly {
 mod deep_tests {
     use ix_trace_rs::trace;
 
-    use super::super::deep::{on_stack, TIGHT_STACK};
+    use super::super::stack::{on_stack, TIGHT_STACK};
     use super::*;
 
     /// TC-902: the roots `2^-1000` and `2^-999` of `(x - 2^-1000)(x - 2^-999)`, a thousand

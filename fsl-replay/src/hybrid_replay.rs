@@ -33,6 +33,8 @@ mod rat_func;
 mod real;
 mod section;
 mod signal;
+#[cfg(test)]
+pub(crate) mod stack;
 mod static_replay;
 mod trace;
 

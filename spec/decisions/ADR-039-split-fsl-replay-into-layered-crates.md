@@ -48,7 +48,7 @@ first:
 
 | Rank | Crate | Holds |
 | --- | --- | --- |
-| 0 | `fsl-replay-base` | The envelopes: result, witness, proof-result, request-independent limits and identity types, wire shapes; `target::FrameOperation` is owned here and re-exported by `witness`; the hybrid counterexample, its codec and the exact real numbers it holds (`hybrid_replay::{counterexample, locus, poly, real, trace}`) |
+| 0 | `fsl-replay-base` | The envelopes: result, witness, proof-result, request-independent limits and identity types, wire shapes, and shared canonical model-key admission (`product_action::key_scope`); `target::FrameOperation` is owned here and re-exported by `witness`; the hybrid counterexample, its codec and the exact real numbers it holds (`hybrid_replay::{counterexample, locus, poly, real, trace}`) |
 | 1 | `fsl-replay-spine` | Compile and request admission, the spine stages, call sites, object environments, object-reference witness construction and generic emitted-unit lifecycle |
 | 2 | `fsl-replay-certificate-check` | The independent certificate checkers: `certificate`, `hybrid`, `hybrid_replay` except its base modules, `probability_certificate*` |
 | 3 | `fsl-replay-engine` | The producers: `execute`, `model_check`, `refinement`, `composite`, `statistical`, `protocol_analysis`, `scalar` and the other analyses; the compile entries (`compile_entry`), which return the recompile's `ReplayRefusal` |
@@ -155,6 +155,12 @@ Accepted with these three cuts, taken from ADR-040 and ADR-043:
    items they name move to the base crate or are inverted (criterion 1).
 3. The certified item carries the emitted package, so that
    `zone_certificate.rs` stops calling `emit_checked` (QSL-4442, QSL-4425).
+
+The `pub use clause::{..}` and `pub use protocol_structure::{..}` statements
+of `spine.rs` are treated like the two `refinement.rs` lines of cut 1: they are
+facade re-exports, still counted, until the `fsl-replay-spine` extraction
+(QSL-4421, slice F). In that change they are removed or become the crate's real
+root items. The count does not rise and no new name appears before slice F.
 
 ### Criteria for placing a boundary
 
@@ -323,6 +329,15 @@ the certificate crate. `plan_certificate::types::vocabulary` holds the plan
 data that holds no rule and stays FR-1051 producer code. `PlanStep`,
 `RetainedPlanSemanticIncomplete`, and `PlanView` and `RuleStop` which hold
 them, do not move: their constructors guard what they retain.
+
+**Value-check, instance and digitisation data below the engines.** The
+values of the FR-621 instance fold, the value-check domains, assignments and
+verdicts (with the owned operations of `ParameterDomain`), the
+`not_digitisable` member with its strict reading, and the task-product key are
+base data. The fold, record selection, target selection, `ReproducedViolation`
+and the digitisation rules stay above. `NotDigitisable::of_state_graph` is an
+inherent method on a base type; it becomes a free function when the crates are
+extracted.
 
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at

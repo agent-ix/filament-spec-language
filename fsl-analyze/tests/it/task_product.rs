@@ -13,7 +13,8 @@ use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
 use fsl_replay::{
-    task_temporal_wire, CounterexampleKind, Lasso, ModelStep, TemporalCounterexample,
+    task_temporal_wire, CounterexampleKind, Lasso, ModelStep, TaskQueueBound,
+    TemporalCounterexample,
 };
 use ix_trace_rs::trace;
 
@@ -1130,7 +1131,7 @@ fn task_product_lowering_preserves_each_period_and_deadline() {
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
 
-    let rows = fsl_analyze::task_admission::product::queue_bounds(product.plan().task_set)
+    let rows = TaskQueueBound::from_evaluator_task_set(product.plan().task_set)
         .expect("checked tasks fit the FR-418 queue schema");
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].task, "alpha");
