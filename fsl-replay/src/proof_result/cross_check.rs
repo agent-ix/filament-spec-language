@@ -3,7 +3,7 @@
 //! cross-check, row for row with FSpec FR-349's cross-check table. The
 //! backend runs both solvers; this module settles what they reported.
 
-use super::cross_check_vocabulary::tool_name;
+use super::cross_check_vocabulary::{tool_name, CrossCheckRefused};
 use super::cross_check_vocabulary::{
     CrossCheck, CrossCheckRefusal, CrossCheckRun, CrossCheckVerdict, SmtCrossCheckTool,
 };
@@ -166,17 +166,6 @@ impl<'a> RecordedWarningView<TransitionIdentity<'a>> {
             }
         }
     }
-}
-
-/// A cross-check [`TerminalRecord::with_cross_check`] refused, with the
-/// record it was offered beside, unchanged.
-#[derive(Debug, thiserror::Error)]
-#[error("{refusal}")]
-pub struct CrossCheckRefused {
-    /// Why the cross-check could not be settled.
-    pub refusal: CrossCheckRefusal,
-    /// The record as it was before the refusal.
-    pub record: TerminalRecord,
 }
 
 impl TerminalRecord {

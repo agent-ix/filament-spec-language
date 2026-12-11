@@ -853,7 +853,7 @@ pub(super) fn decisive_over(
         }
     }
     let term = context.project_holds(atom.atom.index())?;
-    let stop = crate::witness::decisive_package_stop(term.projection(), &evaluation)
+    let stop = crate::model_check::decisive_package_stop(term.projection(), &evaluation)
         .map_err(|internal| Box::new(ClauseDisposition::EvaluateFault(internal)))?;
     let decisive = match stop {
         Some(report) => crate::TemporalDecisive::from_stop(report),

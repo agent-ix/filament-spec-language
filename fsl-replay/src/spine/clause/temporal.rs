@@ -3458,7 +3458,7 @@ pub(super) fn decisive_over(
         .get(&source_atom.index())
         .map(|(body, slots)| (body.root(), *slots))
         .ok_or_else(|| fault("decisive-atom-has-a-condition"))?;
-    let stop = crate::witness::decisive_stop(condition, &evaluation)
+    let stop = crate::model_check::decisive_stop(condition, &evaluation)
         .map_err(|internal| Box::new(ClauseDisposition::EvaluateFault(internal)))?;
     let decisive = match stop {
         Some(report) => crate::TemporalDecisive::from_stop(report),
