@@ -6,6 +6,7 @@ use filament_exact::Value;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
 use fsl_package::{AnalysisView, CheckedPackage};
+use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
 use super::{
