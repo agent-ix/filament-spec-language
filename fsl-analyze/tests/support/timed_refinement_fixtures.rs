@@ -126,8 +126,14 @@ pub(crate) fn abstract_package_provision(
     package: &fsl_package::CheckedPackage,
 ) -> fsl_replay::AbstractPackageProvision {
     let limits = fsl_package::EmitLimits::fixture();
-    let emission = fsl_package::emit(package, &fsl_package::EmitRequest::new(limits))
-        .expect("the abstract package emits");
+    let selections =
+        fsl_replay::spine::RequestClocks::model_selections(package).unwrap_or_default();
+    let provision =
+        fsl_package::provide_package(package, &selections, limits, &filament_exact::Cancel::new())
+            .expect("the abstract package provision is complete");
+    let fsl_package_base::AnalysisEmission::Complete(emission) = provision.emission else {
+        panic!("the abstract package provision emits the package")
+    };
     fsl_replay::AbstractPackageProvision {
         package: emission.package().clone(),
         artifact_identity: emission.artifact_identity().clone(),
