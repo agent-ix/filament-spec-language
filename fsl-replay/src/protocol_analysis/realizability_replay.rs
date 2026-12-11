@@ -16,7 +16,8 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::budget::OutputAdmission;
 use ix_trace_rs::implements;
 
-use super::arena::{finding_value, Arena, ArenaError, FindingValue, Seen};
+use super::arena::vocabulary::FindingValue;
+use super::arena::{finding_value, Arena, ArenaError, Seen};
 use super::{
     AssessedRoot, Play, PlayStep, ProtocolAnalysisKey, RealizabilityCounterexample, StrategyAction,
 };
@@ -218,6 +219,7 @@ fn walk(
 /// environment step is always forced (no table filters it), a role step only
 /// where every move is that same step (PA-18: no role can delay it or
 /// reorder around it).
+#[implements("FR-573-AC-2", "FR-573-AC-3")]
 fn walk_from(
     arena: &Arena<'_, '_>,
     mut state: ProtocolState<Sc>,
@@ -240,7 +242,7 @@ fn walk_from(
         if transition != step.transition {
             return Ok(Err(RealizabilityDisagreement::StepNotSuccessor { at }));
         }
-        let identity = |held: &Option<super::arena::RoleStep>| {
+        let identity = |held: &Option<super::arena::vocabulary::RoleStep>| {
             held.as_ref().map(|held| (held.role, held.action.clone()))
         };
         let taken = identity(&classified[step.successor]);

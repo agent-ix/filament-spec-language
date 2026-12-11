@@ -435,6 +435,29 @@ parents' FR-1051 classes: `certificate/closure/vocabulary.rs`,
 `contract_check/vocabulary.rs` and `model_check/replay/vocabulary.rs` are
 checker code (`certificate/**`, `contract_check/**`, `model_check/replay/**`).
 
+**Arena and product evidence below the engines (QSL-4419).** `ArenaNames`,
+`RoleStep` and `FindingValue` of a protocol arena, and `ProductEvidence` with
+`HyperProductMember` of a hyper product certificate, are base data. The arena
+builder, the `arena_names_from_parts` constructor and the deciding node and
+channel lookups stay above as free functions; the stored-field getters stay
+beside `ArenaNames` at base rank. The product checks stay above. The new
+`protocol_analysis/arena/vocabulary.rs` falls under `protocol_analysis/**`
+(out of scope) and `certificate/product/vocabulary.rs` is checker code
+(`certificate/**`). The refinement step view resolves its control and
+channel names independently from the base getters, without calling the
+arena's deciding lookups.
+`ArenaNames` keeps its fields private. Its base-owned `from_members` only
+stores the maps, roles and nodes computed above; it derives no name,
+ambiguity, ordering or endpoint. The new `from_members` and `end_members`
+stay crate-private until the base/engine split: at that cut they widen to
+the replay engine under criterion 3, so it can assemble and borrow the data
+without field access across crates. The already-public stored-field
+getters keep their visibility. Arena consumers name the canonical public
+`protocol_analysis::arena::vocabulary` module; the arena parent retains no
+old type-path re-exports. The product types are exported directly from their
+defining vocabulary at the root facade; the product parent retains no
+intermediate type re-exports.
+
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at
 extraction (criterion 3); until then no visibility changes and no `widened`

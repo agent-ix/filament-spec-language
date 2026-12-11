@@ -311,13 +311,13 @@ pub use certificate::closure::{
     check_protocol_components, CertificateRejection, CertificateRequest, ClosureRefusal,
     ProtocolCertificateRequest, TemporalCertificateCheck,
 };
+pub use certificate::product::vocabulary::{HyperProductMember, ProductEvidence};
 pub use certificate::product::{
     check_model_relation_closure, check_package_hyper_closure, check_product_closure,
-    product_state_key, HyperExecutionEdges, HyperProductMember, HyperSubjectClosure,
-    HyperTransitionEdge, HyperTransitionTuple, HyperTupleStop, ModelRelationClosureRequest,
-    PackageHyperClosureRequest, ProductClosure, ProductClosureCertificate, ProductClosureCheck,
-    ProductClosureRefusal, ProductClosureRelationBytes, ProductClosureRequest, ProductEvidence,
-    ProductStateKey,
+    product_state_key, HyperExecutionEdges, HyperSubjectClosure, HyperTransitionEdge,
+    HyperTransitionTuple, HyperTupleStop, ModelRelationClosureRequest, PackageHyperClosureRequest,
+    ProductClosure, ProductClosureCertificate, ProductClosureCheck, ProductClosureRefusal,
+    ProductClosureRelationBytes, ProductClosureRequest, ProductStateKey,
 };
 pub use certificate::resources::CheckerResources;
 pub use certificate::settlement::ModelCheckSettlementError;
