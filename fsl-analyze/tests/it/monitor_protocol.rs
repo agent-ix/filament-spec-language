@@ -21,14 +21,9 @@ mod litmus;
 mod units;
 
 mod hidden_choice_source;
-mod monitor;
-mod monitor_aggregate_rendering;
 mod monitor_authority;
 mod monitor_entries;
-mod monitor_incremental;
-mod monitor_inputs;
 mod monitor_plan;
-mod monitor_plan_vectors;
 mod monitor_root;
 mod provider_request_seam;
 #[allow(dead_code, reason = "this split target uses only the answer fixture")]

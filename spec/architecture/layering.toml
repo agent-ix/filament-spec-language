@@ -549,6 +549,7 @@ core = false
 normal = [
     "fsl-engine-kernel",
     "fsl-engine-plan",
+    "fsl-monitor",
     "fsl-model-intake",
     "filament-contract-model",
     "filament-eval",
@@ -658,6 +659,56 @@ exact_normal = [
     "fsl-semantics",
     "ix-trace-rs",
     "thiserror",
+]
+
+[[packages]]
+name = "fsl-monitor"
+layer = "A"
+core = false
+normal = [
+    "filament-canonical",
+    "filament-checked",
+    "filament-exact",
+    "filament-observation",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-engine-kernel",
+    "fsl-eval",
+    "fsl-foundation",
+    "fsl-package",
+    "fsl-replay",
+    "fsl-semantics",
+]
+build = []
+exact_normal = [
+    "filament-canonical",
+    "filament-checked",
+    "filament-exact",
+    "filament-observation",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-engine-kernel",
+    "fsl-eval",
+    "fsl-foundation",
+    "fsl-package",
+    "fsl-replay",
+    "fsl-semantics",
+    "ix-trace-rs",
+    "num-bigint",
+    "num-integer",
+    "num-traits",
+    "serde",
+    "serde_json",
+    "thiserror",
+]
+dev = [
+    "filament-contract-model",
+    "filament-specification-qualification",
+    "fsl-cst",
+    "fsl-forms",
+    "fsl-model-intake",
+    "fsl-package",
+    "fsl-semantics",
 ]
 
 [[packages]]

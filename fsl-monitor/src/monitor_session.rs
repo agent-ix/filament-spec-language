@@ -367,7 +367,6 @@ fn reading_of(report: &ClauseRunReport, horizon: u64) -> DecidingReading {
                 fsl_replay::spine::FiniteWindowReportView::Shared(window) => window
                     .evaluation
                     .support_positions()
-                    .into_iter()
                     .map(|(position, _)| position)
                     .min(),
             }),
@@ -768,7 +767,7 @@ impl<'a> MonitorSession<'a> {
                         .formula()
                         .nodes()
                         .get(atom),
-                    Some(FormulaNode::Holds { .. } | FormulaNode::Aggregate { .. })
+                    Some(FormulaNode::Holds | FormulaNode::Aggregate)
                 ) {
                     return Err(observation("missing", "invalid-value"));
                 }
@@ -1535,7 +1534,7 @@ impl<'a> MonitorSession<'a> {
             .temporal_clauses()
             .iter()
             .map(|node| {
-                node_key_to_text(&node.identity())
+                node_key_to_text(node.identity())
                     .map(Json::String)
                     .map_err(|_| state_fault("clause-identity-has-text"))
             })
