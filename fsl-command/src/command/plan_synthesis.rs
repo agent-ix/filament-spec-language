@@ -466,16 +466,15 @@ fn run_hybrid_plan(
         .map(|milliseconds| Duration::from_millis(milliseconds).saturating_sub(started.elapsed()))
         .map(|remaining| u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX));
     let execution = fsl_analyze::hybrid_plan_adapter::execute_hybrid_plan(
-        fsl_analyze::hybrid_plan_adapter::HybridPlanRequest {
+        fsl_analyze::hybrid_plan_adapter::HybridPlanRequest::new(
             package,
             checked,
+            (wire, synthesis_node),
             engines,
             cancel,
-            wire,
-            synthesis_node,
             grid,
             deadline_ms,
-        },
+        ),
     )
     .map_err(|failure| match failure {
         fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::Invariant(message) => {

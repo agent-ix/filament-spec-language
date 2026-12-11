@@ -540,22 +540,40 @@ pub(crate) fn lowering_record(
 
 /// The selected package clause and the valuation it is lowered over.
 pub struct PackageClauseLowering<'a> {
-    /// The admitted package.
-    pub bare: &'a fsl_package::BarePackage<'a>,
-    /// The selected temporal clause.
-    pub name: &'a str,
-    /// The temporal profile of the lowering.
-    pub profile: TemporalProfile,
-    /// The observed positions, when valued.
-    pub positions: Option<&'a ObservedValuation>,
-    /// The behaviour valuations, when supplied.
-    pub behaviours: Option<&'a fsl_replay::BehaviourValuations>,
-    /// The correspondence target the request names.
-    pub named: Option<TlTarget>,
-    /// The atom mapping.
-    pub mapping: &'a AtomMapping,
-    /// The trace form.
-    pub form: TraceForm,
+    bare: &'a fsl_package::BarePackage<'a>,
+    name: &'a str,
+    profile: TemporalProfile,
+    positions: Option<&'a ObservedValuation>,
+    behaviours: Option<&'a fsl_replay::BehaviourValuations>,
+    named: Option<TlTarget>,
+    mapping: &'a AtomMapping,
+    form: TraceForm,
+}
+
+impl<'a> PackageClauseLowering<'a> {
+    /// The clause of the package, its valuation and the lowering choices.
+    pub fn new(
+        (bare, name): (&'a fsl_package::BarePackage<'a>, &'a str),
+        profile: TemporalProfile,
+        (positions, behaviours): (
+            Option<&'a ObservedValuation>,
+            Option<&'a fsl_replay::BehaviourValuations>,
+        ),
+        named: Option<TlTarget>,
+        mapping: &'a AtomMapping,
+        form: TraceForm,
+    ) -> Self {
+        Self {
+            bare,
+            name,
+            profile,
+            positions,
+            behaviours,
+            named,
+            mapping,
+            form,
+        }
+    }
 }
 
 /// Convert a checked package's selected temporal clause and lower it using

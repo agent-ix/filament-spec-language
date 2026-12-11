@@ -185,30 +185,78 @@ struct CandidatePathState {
     mode: usize,
 }
 
-/// The checked model and request bounds a hybrid candidate search reads.
+/// The authored and checked hybrid model a candidate search walks.
+pub struct CandidateAuthority<'a> {
+    source: &'a str,
+    model: &'a HybridForm,
+    checked_model: &'a CheckedHybridModel,
+    checked_graph: &'a fsl_semantics::CheckedGraph,
+    synthesis: &'a CheckedHybridSynthesis,
+}
+
+impl<'a> CandidateAuthority<'a> {
+    /// Bind the source text and model to their checked forms.
+    pub fn new(
+        source: &'a str,
+        model: &'a HybridForm,
+        checked_model: &'a CheckedHybridModel,
+        checked_graph: &'a fsl_semantics::CheckedGraph,
+        synthesis: &'a CheckedHybridSynthesis,
+    ) -> Self {
+        Self {
+            source,
+            model,
+            checked_model,
+            checked_graph,
+            synthesis,
+        }
+    }
+}
+
+/// The plan lengths and dwell grid a candidate search enumerates.
+pub struct PlanBounds<'a> {
+    minimum: u64,
+    maximum: u64,
+    grid: &'a filament_exact::Rational,
+}
+
+impl<'a> PlanBounds<'a> {
+    /// The length range and dwell grid step.
+    pub fn new(minimum: u64, maximum: u64, grid: &'a filament_exact::Rational) -> Self {
+        Self {
+            minimum,
+            maximum,
+            grid,
+        }
+    }
+}
+
+/// One hybrid candidate search.
 pub struct CandidateSearchRequest<'a> {
-    /// The authored source text.
-    pub source: &'a str,
-    /// The authored hybrid model.
-    pub model: &'a HybridForm,
-    /// The checked form of the model.
-    pub checked_model: &'a CheckedHybridModel,
-    /// The checked graph holding the model.
-    pub checked_graph: &'a fsl_semantics::CheckedGraph,
-    /// The checked synthesis request.
-    pub synthesis: &'a CheckedHybridSynthesis,
-    /// The least plan length.
-    pub minimum: u64,
-    /// The greatest plan length.
-    pub maximum: u64,
-    /// The dwell grid step.
-    pub grid: &'a filament_exact::Rational,
-    /// The search limits.
-    pub limits: &'a PlanSearchLimits,
-    /// The remaining deadline in milliseconds.
-    pub deadline_ms: Option<u64>,
-    /// The cancellation signal of this run.
-    pub cancel: &'a filament_exact::Cancel,
+    authority: CandidateAuthority<'a>,
+    bounds: PlanBounds<'a>,
+    limits: &'a PlanSearchLimits,
+    deadline_ms: Option<u64>,
+    cancel: &'a filament_exact::Cancel,
+}
+
+impl<'a> CandidateSearchRequest<'a> {
+    /// The model, its bounds and the run it is searched in.
+    pub fn new(
+        authority: CandidateAuthority<'a>,
+        bounds: PlanBounds<'a>,
+        limits: &'a PlanSearchLimits,
+        deadline_ms: Option<u64>,
+        cancel: &'a filament_exact::Cancel,
+    ) -> Self {
+        Self {
+            authority,
+            bounds,
+            limits,
+            deadline_ms,
+            cancel,
+        }
+    }
 }
 
 /// Enumerate source-derived paths and dwell assignments, returning the first
@@ -224,18 +272,24 @@ pub fn search_candidates<T, E>(
     ) -> Result<Option<T>, E>,
 ) -> Result<HybridCandidateSearch<T>, E> {
     let CandidateSearchRequest {
+        authority,
+        bounds,
+        limits,
+        deadline_ms,
+        cancel,
+    } = request;
+    let CandidateAuthority {
         source,
         model,
         checked_model,
         checked_graph,
         synthesis,
+    } = authority;
+    let PlanBounds {
         minimum,
         maximum,
         grid,
-        limits,
-        deadline_ms,
-        cancel,
-    } = request;
+    } = bounds;
     let mut meter = CandidateMeter::new(limits, deadline_ms);
     let Some(initial) = initial_entries(source, model).and_then(|entries| {
         let [(mode, _)] = entries.as_slice() else {
@@ -429,32 +483,85 @@ pub fn admit_candidate(
     Ok(())
 }
 
-/// One compiled final-mode candidate and the authorities that validate it.
+/// One compiled candidate package and what reading it needs.
+pub struct CandidatePackage<'a> {
+    graph: &'a fsl_semantics::CheckedGraph,
+    package_bytes: &'a [u8],
+    model_documents: &'a fsl_semantics::model::intake::ModelPackageInput,
+    read_limits: fsl_package::V2ReadLimits,
+}
+
+impl<'a> CandidatePackage<'a> {
+    /// The checked graph, emitted bytes, model documents and read limits.
+    pub fn new(
+        graph: &'a fsl_semantics::CheckedGraph,
+        package_bytes: &'a [u8],
+        model_documents: &'a fsl_semantics::model::intake::ModelPackageInput,
+        read_limits: fsl_package::V2ReadLimits,
+    ) -> Self {
+        Self {
+            graph,
+            package_bytes,
+            model_documents,
+            read_limits,
+        }
+    }
+}
+
+/// The candidate schedule and the claim that validates it.
+pub struct CandidateSubject<'a> {
+    synthesis: &'a fsl_semantics::check::CheckedHybridSynthesis,
+    authored_model: &'a HybridForm,
+    schedule: &'a [crate::hybrid_plan_rendering::ScheduledTransition],
+    goal: &'a HybridPlanGoal,
+    claim_name: &'a str,
+}
+
+impl<'a> CandidateSubject<'a> {
+    /// The authored synthesis facts and the generated claim.
+    pub fn new(
+        synthesis: &'a fsl_semantics::check::CheckedHybridSynthesis,
+        authored_model: &'a HybridForm,
+        schedule: &'a [crate::hybrid_plan_rendering::ScheduledTransition],
+        goal: &'a HybridPlanGoal,
+        claim_name: &'a str,
+    ) -> Self {
+        Self {
+            synthesis,
+            authored_model,
+            schedule,
+            goal,
+            claim_name,
+        }
+    }
+}
+
+/// One final-mode candidate validation.
 pub struct FinalModeCandidateRequest<'a> {
-    /// The checked graph of the candidate package.
-    pub graph: &'a fsl_semantics::CheckedGraph,
-    /// The emitted candidate package.
-    pub package_bytes: &'a [u8],
-    /// The model documents the package imports.
-    pub model_documents: &'a fsl_semantics::model::intake::ModelPackageInput,
-    /// The package read limits.
-    pub read_limits: fsl_package::V2ReadLimits,
-    /// The checked synthesis request.
-    pub synthesis: &'a fsl_semantics::check::CheckedHybridSynthesis,
-    /// The authored hybrid model.
-    pub authored_model: &'a HybridForm,
-    /// The candidate transition schedule.
-    pub schedule: &'a [crate::hybrid_plan_rendering::ScheduledTransition],
-    /// The goal the candidate must reach.
-    pub goal: &'a HybridPlanGoal,
-    /// The generated claim to settle.
-    pub claim_name: &'a str,
-    /// The registered engines.
-    pub engines: &'a crate::analyze::Engines,
-    /// The cancellation signal of this run.
-    pub cancel: &'a filament_exact::Cancel,
-    /// The remaining deadline in milliseconds.
-    pub remaining_deadline_ms: Option<u64>,
+    package: CandidatePackage<'a>,
+    subject: CandidateSubject<'a>,
+    engines: &'a crate::analyze::Engines,
+    cancel: &'a filament_exact::Cancel,
+    remaining_deadline_ms: Option<u64>,
+}
+
+impl<'a> FinalModeCandidateRequest<'a> {
+    /// The candidate and the run it is validated in.
+    pub fn new(
+        package: CandidatePackage<'a>,
+        subject: CandidateSubject<'a>,
+        engines: &'a crate::analyze::Engines,
+        cancel: &'a filament_exact::Cancel,
+        remaining_deadline_ms: Option<u64>,
+    ) -> Self {
+        Self {
+            package,
+            subject,
+            engines,
+            cancel,
+            remaining_deadline_ms,
+        }
+    }
 }
 
 /// Independently admit and ask the registered provider to validate a
@@ -464,19 +571,25 @@ pub fn validate_final_mode_candidate(
     request: FinalModeCandidateRequest<'_>,
 ) -> Result<FinalModeCandidateValidation, HybridCandidateValidationFailure> {
     let FinalModeCandidateRequest {
+        package,
+        subject,
+        engines,
+        cancel,
+        remaining_deadline_ms,
+    } = request;
+    let CandidatePackage {
         graph,
         package_bytes,
         model_documents,
         read_limits,
+    } = package;
+    let CandidateSubject {
         synthesis,
         authored_model,
         schedule,
         goal,
         claim_name,
-        engines,
-        cancel,
-        remaining_deadline_ms,
-    } = request;
+    } = subject;
     admit_candidate(package_bytes, model_documents, read_limits)
         .map_err(|_| HybridCandidateValidationFailure::Admission)?;
     let Some(model) = graph.hybrid_models().get(synthesis.model().get()) else {
@@ -666,22 +779,41 @@ pub enum HybridPlanExecutionFailure {
 
 /// A checked hybrid synthesis and the run it is executed in.
 pub struct HybridPlanRequest<'a> {
-    /// The checked package.
-    pub package: &'a fsl_package::CheckedPackage,
-    /// The checked synthesis.
-    pub checked: &'a CheckedSynthesis,
-    /// The registered engines.
-    pub engines: &'a crate::analyze::Engines,
-    /// The cancellation signal of this run.
-    pub cancel: &'a filament_exact::Cancel,
-    /// The wire identities of the package graph.
-    pub wire: &'a fsl_package::wire_id::WireGraph,
-    /// The synthesis declaration node.
-    pub synthesis_node: &'a filament_exact::NodeKey,
-    /// The dwell grid step.
-    pub grid: &'a Rational,
-    /// The remaining deadline in milliseconds.
-    pub deadline_ms: Option<u64>,
+    package: &'a fsl_package::CheckedPackage,
+    checked: &'a CheckedSynthesis,
+    wire: &'a fsl_package::wire_id::WireGraph,
+    synthesis_node: &'a filament_exact::NodeKey,
+    engines: &'a crate::analyze::Engines,
+    cancel: &'a filament_exact::Cancel,
+    grid: &'a Rational,
+    deadline_ms: Option<u64>,
+}
+
+impl<'a> HybridPlanRequest<'a> {
+    /// The checked synthesis, its wire location and the run limits.
+    pub fn new(
+        package: &'a fsl_package::CheckedPackage,
+        checked: &'a CheckedSynthesis,
+        (wire, synthesis_node): (
+            &'a fsl_package::wire_id::WireGraph,
+            &'a filament_exact::NodeKey,
+        ),
+        engines: &'a crate::analyze::Engines,
+        cancel: &'a filament_exact::Cancel,
+        grid: &'a Rational,
+        deadline_ms: Option<u64>,
+    ) -> Self {
+        Self {
+            package,
+            checked,
+            wire,
+            synthesis_node,
+            engines,
+            cancel,
+            grid,
+            deadline_ms,
+        }
+    }
 }
 
 /// Run the checked hybrid-plan adapter and return a typed plan result.

@@ -459,7 +459,7 @@ fn run_digital(
         Ok(timed) => timed,
         Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
     };
-    if let Err(refusal) = digital_state_graph_precheck(read, &timed) {
+    if let Some(refusal) = digital_state_graph_precheck(read, &timed) {
         return EngineReport::Refused(refusal);
     }
     let initial_count = match timed.initial() {
@@ -770,23 +770,19 @@ fn run_digital(
     super::reference_output::graph(&system, combined_report(read, fold), cancel)
 }
 
-#[expect(
-    clippy::result_large_err,
-    reason = "the native graph refusals stay inline: a native construction stop can carry the failed allocation request"
-)]
 fn digital_state_graph_precheck(
     read: &Run<'_, '_>,
     timed: &TimedSystem<'_, '_>,
-) -> Result<(), Refusal> {
+) -> Option<Refusal> {
     if let Some(refusal) = digital_closed_refusal(timed) {
-        return Err(refusal);
+        return Some(refusal);
     }
     // FR-243: `always possible` and `unique path` quantify over timed states
     // the integer-clock reading does not visit.
     match digitisation_decline(DigitalItem::StateGraph(read.claim, read.claim_span())) {
-        Ok(None) => Ok(()),
-        Ok(Some(declined)) => Err(super::digital_item::not_digitisable(declined)),
-        Err(_) => Err(Refusal::Failed(super::items::BROKEN)),
+        Ok(None) => None,
+        Ok(Some(declined)) => Some(super::digital_item::not_digitisable(declined)),
+        Err(_) => Some(Refusal::Failed(super::items::BROKEN)),
     }
 }
 

@@ -2954,7 +2954,6 @@ baseline	fsl-analyze	function	plan_adapter::admit_plan_model
 origin	fsl-analyze	function	plan_adapter::check_plan_policy_populations
 baseline	fsl-analyze	function	plan_adapter::check_plan_policy_populations
 origin	fsl-analyze	function	plan_adapter::search_plan
-baseline	fsl-analyze	function	plan_adapter::search_plan
 origin	fsl-analyze	function	plan_adapter::select_plan_policies
 baseline	fsl-analyze	function	plan_adapter::select_plan_policies
 origin	fsl-analyze	function	protocol_analysis::conformance::replay_counterexample
@@ -3590,7 +3589,6 @@ baseline	fsl-analyze	method	monitor_session::MonitorState::as_bytes
 origin	fsl-analyze	method	plan::PlanStatus::satisfies_requires
 baseline	fsl-analyze	method	plan::PlanStatus::satisfies_requires
 origin	fsl-analyze	method	plan_adapter::PlanAdapterInput::new
-baseline	fsl-analyze	method	plan_adapter::PlanAdapterInput::new
 origin	fsl-analyze	method	plan_adapter::PlanObjective::direction
 baseline	fsl-analyze	method	plan_adapter::PlanObjective::direction
 origin	fsl-analyze	method	plan_adapter::PlanObjective::expression
@@ -4893,7 +4891,6 @@ baseline	fsl-analyze	struct	monitor_root::progress::PlanAuthorityValidationCaps
 origin	fsl-analyze	struct	plan::PlanConsumers
 baseline	fsl-analyze	struct	plan::PlanConsumers
 origin	fsl-analyze	struct	plan_adapter::PlanAdapterInput
-baseline	fsl-analyze	struct	plan_adapter::PlanAdapterInput
 origin	fsl-analyze	struct	protocol_analysis::conformance::ConformanceReplayRefusal
 baseline	fsl-analyze	struct	protocol_analysis::conformance::ConformanceReplayRefusal
 origin	fsl-analyze	struct	protocol_analysis::finite_replay::ClaimReport
