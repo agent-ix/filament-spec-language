@@ -34,18 +34,6 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
 
 [[item]]
-item = "hybrid_replay::HybridCounterexample"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "hybrid_replay::trace::HybridWireRefusal"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> certificate"
-
-[[item]]
 item = "model_check::settle::ResultLabel"
 class = "move-down"
 held_by = ["#4555", "#4939"]

@@ -555,14 +555,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 pub(super) const CODEC: &[(&str, &str)] = &[
     (
         "fsl_replay::exact_probabilistic::ProbabilitySubsystemCertificate::from_canonical_bytes",
-        "C-1",
+        "C-2",
     ),
     (
-        "fsl_replay::proof_result::failed_step::EvaluationOutcome::of_undetermined",
-        "C-1",
-    ),
-    (
-        "fsl_replay::proof_result::failed_step::UndeterminedStep::new",
+        "fsl_replay::proof_result::failed_step::UndeterminedStep::from_parts",
         "C-2",
     ),
     (
@@ -669,7 +665,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::outcome::counterexample::write_temporal", "C-1"),
     ("fsl_replay::outcome::counterexample::write_protocol_temporal", "C-1"),
     ("fsl_replay::outcome::counterexample::binding_wire", "C-1"),
-    ("fsl_replay::hybrid_replay::HybridCounterexample::from_wire", "C-1"),
+    ("fsl_replay::hybrid_replay::counterexample::HybridCounterexample::from_wire", "C-1"),
     ("fsl_replay::shared_wire::transition::protocol_transition_wire", "C-1"),
     ("fsl_replay::shared_wire::transition::protocol_send_record_wire", "C-1"),
     (

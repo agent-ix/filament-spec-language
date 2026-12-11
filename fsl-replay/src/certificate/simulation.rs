@@ -39,7 +39,9 @@ use filament_checked::model::refinement::CheckedRefinement;
 use filament_exact::{Cancel, LimitKind};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::PackageModelInput;
-use fsl_eval::simulation::model::{check_model_bounds, ModelFinding, ModelSimState, ModelSystem};
+use fsl_eval::simulation::model::{
+    check_model_bounds, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem,
+};
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{TransitionSystem, BOUND_POSITIONS};
 use fsl_package::CheckedPackage;
@@ -56,6 +58,7 @@ pub use crate::proof_result::failed_step::{
     EvaluationOutcome, FailedStep, IncompleteLimit, UndeterminedStep,
 };
 use crate::refinement::failure::{StepVerdict, Taken, Undetermined};
+use crate::refinement::map::EvalFailure;
 use crate::refinement::package::PackageRefinement;
 use crate::refinement::subject::SubjectRefusal;
 use crate::refinement::{
@@ -153,7 +156,44 @@ pub struct SimulationCertificate {
     pub successors: Vec<Vec<CertifiedEdge>>,
 }
 
+impl IncompleteLimit {
+    fn of(limit: LimitKind) -> Self {
+        match limit {
+            LimitKind::WorkUnits => Self::EvaluationMeter,
+            other => Self::Counter(other),
+        }
+    }
+}
+
 impl EvaluationOutcome {
+    /// The outcome of `cause`: a mapping read's evaluation, or a successor
+    /// set that could not be decided.
+    pub(crate) fn of_undetermined(cause: &Undetermined) -> Self {
+        match cause {
+            Undetermined::Mapping(mapping) => Self::of_mapping(&mapping.cause),
+            Undetermined::UndecidedSuccessor
+            | Undetermined::ProtocolAssumptionNotEstablished(_) => Self::Refused,
+        }
+    }
+
+    /// The outcome of a mapping read's `cause`.
+    fn of_mapping(cause: &EvalFailure) -> Self {
+        match cause {
+            EvalFailure::Evaluation(outcome) => Self::of_clause(outcome),
+            EvalFailure::UnmappedType(_) | EvalFailure::OutOfType => Self::Refused,
+        }
+    }
+
+    /// The outcome of a contract clause's evaluation.
+    fn of_clause(outcome: &ClauseOutcome) -> Self {
+        match outcome {
+            ClauseOutcome::Incomplete(incomplete) => {
+                Self::Incomplete(IncompleteLimit::of(incomplete.limit_kind))
+            }
+            _ => Self::Refused,
+        }
+    }
+
     /// The accounting counter an incomplete evaluation exhausted.
     pub fn meter_counter(self) -> Option<LimitKind> {
         match self {
@@ -161,6 +201,14 @@ impl EvaluationOutcome {
             Self::Incomplete(IncompleteLimit::Counter(counter)) => Some(counter),
             Self::Refused => None,
         }
+    }
+}
+
+impl UndeterminedStep {
+    /// The step of `cause`.
+    pub fn new(cause: Undetermined) -> Self {
+        let evaluation = EvaluationOutcome::of_undetermined(&cause);
+        Self::from_parts(cause, evaluation)
     }
 }
 
