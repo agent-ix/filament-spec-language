@@ -375,8 +375,7 @@ pub use task_product::{
     TaskProductDerivedStep, TaskProductJob, TaskProductModeSwitch, TaskProductMoveRefusal,
     TaskProductPlan, TaskProductPlanRefusal, TaskProductRelease, TaskProductReplayRefusal,
     TaskProductSourceStep, TaskProductState, TaskProductStateKeyRefusal, TaskProductSystem,
-    TaskProductTask, TaskProductTrace, TaskProductTraceStep, TaskProductTransition,
-    TaskTransitionAction, TaskTransitionIdentity,
+    TaskProductTask, TaskProductTrace, TaskProductTraceStep,
 };
 pub use terminal::{TerminalClass, TerminalModel};
 pub use timed::admission::{
