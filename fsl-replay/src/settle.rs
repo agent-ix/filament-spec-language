@@ -6,6 +6,7 @@ use ix_trace_rs::implements;
 pub use crate::proof_result::cross_check::TerminalRecordCrossCheck;
 pub use crate::proof_result::plugin::plugin_counterexample_record;
 pub use crate::proof_result::settlement::{ProofBasisSettlement, TerminalRecordSettlement};
+pub use crate::result::wire::replay::replay_result_function_json;
 pub use crate::statistical::settle::{
     settle_statistical, settle_statistical_refusal, UnsettledRefusal,
 };

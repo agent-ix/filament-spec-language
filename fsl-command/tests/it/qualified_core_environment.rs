@@ -13,6 +13,7 @@ use fsl_eval::execution::{
 use fsl_foundation::QualifiedName;
 use fsl_foundation::SourceIdentity;
 use fsl_inspect::{inspect_package, render_view, InspectLimits, RenderForm, RenderSources};
+use fsl_replay::settle::replay_result_function_json;
 use fsl_replay::spine::{self, default_accounting, ParseRequest, SpineLimits};
 use fsl_replay::{
     DependencyInput, Identifier, InvocationDocumentRef, QualifiedName as ReplayQualifiedName,
@@ -226,8 +227,7 @@ fn replay_outcome() -> JsonValue {
     ))
     .expect("the fixture counterexample replays");
     serde_json::from_str(
-        &replayed
-            .to_function_json(Some(&mut output_owner))
+        &replay_result_function_json(&replayed, Some(&mut output_owner))
             .expect("the replay result serializes"),
     )
     .expect("the replay result is JSON")
