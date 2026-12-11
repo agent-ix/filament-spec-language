@@ -193,11 +193,12 @@ fn metadata_amounts(
         })
         .sum::<u128>()
         + form.name.len() as u128;
-    MetadataAmounts {
+    let amounts = MetadataAmounts {
         work_before_rows: controls + 1,
         rows,
         storage: rows + text,
-    }
+    };
+    amounts
 }
 
 fn recording_metadata_refusal(
@@ -235,6 +236,11 @@ fn package_metadata_baseline_charges_exact_work_and_storage_before_storage_denia
         |_| {},
         |input| {
             let amounts = metadata_amounts(input, "Flow");
+            assert_eq!(
+                (amounts.work_before_rows, amounts.rows, amounts.storage),
+                (7, 104, 306),
+                "Flow metadata amounts"
+            );
 
             let probe = RecordingAllowanceProbe::new(
                 u64::try_from(amounts.work_before_rows + amounts.rows).unwrap(),
@@ -283,6 +289,44 @@ fn package_metadata_baseline_charges_exact_work_and_storage_before_storage_denia
 }
 
 #[test]
+#[trace("FR-990-AC-12", "FR-991-AC-4")]
+fn package_metadata_admits_exact_successful_totals() {
+    let body = flow();
+    let case = crate::protocol_system::Case::new(&body, &[0]);
+    both_case_with_probe(
+        &case,
+        "Flow",
+        &duplicate_delivery_recording(),
+        |_| {},
+        |input| {
+            let amounts = metadata_amounts(input, "Flow");
+            assert_eq!(
+                (amounts.work_before_rows, amounts.rows, amounts.storage),
+                (7, 104, 306),
+                "Flow metadata amounts"
+            );
+            let probe = RecordingAllowanceProbe::new(
+                u64::try_from(amounts.work_before_rows + amounts.rows).unwrap(),
+                u64::try_from(amounts.storage).unwrap(),
+            );
+            probe
+                .admit_metadata(input, "Flow")
+                .expect("the exact metadata charges fit their bounds");
+            let snapshot = probe.snapshot();
+            assert_eq!(
+                snapshot.work_consumed as u128,
+                amounts.work_before_rows + amounts.rows
+            );
+            assert_eq!(snapshot.work_remaining, 0);
+            assert_eq!(snapshot.storage_consumed as u128, amounts.storage);
+            assert_eq!(snapshot.storage_remaining, 0);
+            assert_eq!(snapshot.first_denial, None);
+            assert_eq!(snapshot.first_denial_locus, None);
+        },
+    );
+}
+
+#[test]
 #[trace("FR-990-AC-12", "FR-991-AC-4", "FR-531-AC-30")]
 fn package_metadata_work_denial_preserves_admitted_prefix() {
     use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocusSource};
@@ -297,6 +341,11 @@ fn package_metadata_work_denial_preserves_admitted_prefix() {
         |_| {},
         |input| {
             let amounts = metadata_amounts(input, "Flow");
+            assert_eq!(
+                (amounts.work_before_rows, amounts.rows, amounts.storage),
+                (7, 104, 306),
+                "Flow metadata amounts"
+            );
             let probe = RecordingAllowanceProbe::new(
                 u64::try_from(amounts.work_before_rows + amounts.rows - 1).unwrap(),
                 1_000_000,
@@ -348,7 +397,7 @@ fn repeat_metadata_charges_continue_precharged_allowance() {
 
     let body = flow().replace(
         "send Placed via Order as (placed: Ack) { true };",
-        "repeat Loop by Buyer visible () while { true } sequence Body { send Placed via Order as (placed: Ack) { true }; }",
+        "repeat Loop by Buyer visible () while { true } sequence Body { event Tick by Buyer as (tick: Boolean) { true }; } send Placed via Order as (placed: Ack) { true };",
     );
     let case = crate::protocol_system::Case::new(&body, &[0]);
     both_case_with_probe(
@@ -358,8 +407,25 @@ fn repeat_metadata_charges_continue_precharged_allowance() {
         |_| {},
         |input| {
             let amounts = metadata_amounts(input, "Flow");
-            let prior_work = 7;
-            let prior_storage = 9;
+            assert_eq!(
+                (amounts.work_before_rows, amounts.rows, amounts.storage),
+                (10, 174, 484),
+                "Loop metadata amounts"
+            );
+            let form = input.evaluator.package_protocol("Flow").unwrap();
+            assert_eq!(
+                form.controls
+                    .iter()
+                    .filter(|control| {
+                        control.operation == fsl_package::protocol_view::ControlOperation::Repeat
+                    })
+                    .count(),
+                1,
+                "Loop contains exactly one admitted repeat control"
+            );
+            drop(form);
+            let prior_work = 7_u128;
+            let prior_storage = 9_u128;
             let probe = RecordingAllowanceProbe::new(
                 u64::try_from(prior_work + amounts.work_before_rows + amounts.rows).unwrap(),
                 u64::try_from(prior_storage + amounts.storage - 1).unwrap(),
@@ -382,7 +448,7 @@ fn repeat_metadata_charges_continue_precharged_allowance() {
                 prior_work + amounts.work_before_rows + amounts.rows
             );
             assert_eq!(snapshot.work_remaining, 0);
-            assert_eq!(snapshot.storage_consumed, prior_storage);
+            assert_eq!(snapshot.storage_consumed as u128, prior_storage);
             assert_eq!(snapshot.storage_remaining as u128, amounts.storage - 1);
             let denied = snapshot.first_denial.unwrap();
             assert_eq!(denied.kind, NativeJoinChargeKind::Storage);

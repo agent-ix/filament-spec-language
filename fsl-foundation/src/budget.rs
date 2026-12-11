@@ -345,6 +345,8 @@ mod tests {
         assert_eq!(budget.bound(work) - budget.consumed(work), 4);
     }
 
+    // A seeded prior total is the same shared-accounting count in AC-28, so
+    // its initial state must already fit the bound before another part charges.
     #[trace("FR-255-AC-28")]
     #[test]
     fn seeded_i2_consumption_must_fit_its_configured_bound() {

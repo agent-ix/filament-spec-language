@@ -502,6 +502,26 @@ impl RecordingAllowanceProbe {
         )
     }
 
+    /// Admit only the package metadata charge through the production metadata
+    /// path, for exact-bound test observations.
+    ///
+    /// # Errors
+    /// Returns the production metadata refusal unchanged.
+    pub fn admit_metadata(
+        &self,
+        input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+        name: &str,
+    ) -> Result<(), RecordingRefusal> {
+        let input = self.attach(input.clone());
+        let form = input.evaluator.package_protocol(name).ok_or_else(|| {
+            RecordingRefusal::fault(
+                "recording-package-original-budget",
+                "metadata test input has no admitted protocol form",
+            )
+        })?;
+        super::recording_input::admit_package_metadata(&input, &form)
+    }
+
     /// Charge the same raw recording allowance used by recording callbacks.
     ///
     /// # Errors
@@ -605,11 +625,7 @@ impl RecordingRefusal {
         self.safe_output.take()
     }
 
-    pub fn new(
-        cause: &'static str,
-        detail: impl Into<String>,
-        position: Option<usize>,
-    ) -> Self {
+    pub fn new(cause: &'static str, detail: impl Into<String>, position: Option<usize>) -> Self {
         Self {
             cause,
             detail: detail.into(),
@@ -8128,8 +8144,14 @@ mod tests {
         };
         probe.charge(NativeJoinChargeKind::Work, 4, locus).unwrap();
         let before_denial = probe.snapshot();
+        assert_eq!(
+            (before_denial.work_bound, before_denial.storage_bound),
+            (11, 17)
+        );
         assert_eq!(before_denial.work_consumed, 4);
         assert_eq!(before_denial.work_remaining, 7);
+        assert_eq!(before_denial.storage_consumed, 0);
+        assert_eq!(before_denial.storage_remaining, 17);
 
         let attempted = u128::from(u64::MAX) + 23;
         let refusal = probe
@@ -8142,6 +8164,8 @@ mod tests {
         assert_eq!(snapshot.first_denial_locus, Some(locus));
         assert_eq!(snapshot.work_consumed, 4);
         assert_eq!(snapshot.work_remaining, 7);
+        assert_eq!(snapshot.storage_consumed, 0);
+        assert_eq!(snapshot.storage_remaining, 17);
 
         let later = probe
             .charge(
