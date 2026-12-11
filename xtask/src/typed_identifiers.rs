@@ -220,6 +220,7 @@ fn check_workspace(workspace: &Path) -> Result<Vec<String>> {
         "fsl-foundation/src",
         "fsl-package/src",
         "fsl-semantics/src",
+        "fsl-semantics-library/src",
         "fsl-replay/src",
         "fsl-eval/src",
         "fsl-jit/src",
