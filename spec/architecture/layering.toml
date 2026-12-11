@@ -719,7 +719,13 @@ normal = [
     "fsl-route",
     "fsl-semantics",
 ]
-dev = ["fsl-package"]
+dev = [
+    "fsl-cst",
+    "fsl-forms",
+    "fsl-model-intake",
+    "fsl-package",
+    "fsl-semantics",
+]
 build = []
 exact_normal = [
     "filament-canonical",

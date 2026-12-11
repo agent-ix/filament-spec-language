@@ -33,9 +33,13 @@ test-support = ["fsl-engine-kernel/test-support", "fsl-eval/test-support", "fsl-
 
 [dev-dependencies]
 filament-exact = { workspace = true, features = ["test-support"] }
+fsl-cst = { path = "../fsl-cst" }
 fsl-eval = { path = "../fsl-eval", features = ["test-support"] }
+fsl-forms = { path = "../fsl-forms" }
+fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-replay = { path = "../fsl-replay", features = ["test-support"] }
 fsl-package = { path = "../fsl-package" }
+fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 
 [lints.rust]
 unsafe_code = "forbid"
