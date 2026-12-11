@@ -4,8 +4,8 @@
 use crate::contract_check::{ContractCheckUnsupported, ContractForm, ReproducedContractViolation};
 use crate::contract_check::{ContractCounterexample, ReadDocument};
 use crate::outcome::engine::ContractOutcome;
-use crate::{IncompleteCause, InconclusiveCause, ModelCheckLimit, TerminalRecord};
 use crate::proof_result::settling::refuted_record;
+use crate::{IncompleteCause, InconclusiveCause, ModelCheckLimit, TerminalRecord};
 use fsl_eval::simulation::ExpansionLimit;
 use fsl_foundation::{BackendId, RequestIndex};
 

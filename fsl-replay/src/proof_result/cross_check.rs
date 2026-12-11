@@ -252,13 +252,17 @@ mod shared_value_tests {
                 panic!("the fixture must exercise admitted shared native storage");
             };
             let prefix = (owner.work_units(), owner.output_bytes());
-            let record =
-                settled_record(RequestIndex::new(7), BackendId::new("cvc5"), value, SettledEvidence::default())
-                    .with_cross_check(CrossCheckRun::Ran(CrossCheck {
-                        tool: "z3".into(),
-                        verdict,
-                    }))
-                    .unwrap();
+            let record = settled_record(
+                RequestIndex::new(7),
+                BackendId::new("cvc5"),
+                value,
+                SettledEvidence::default(),
+            )
+            .with_cross_check(CrossCheckRun::Ran(CrossCheck {
+                tool: "z3".into(),
+                verdict,
+            }))
+            .unwrap();
             let TerminalValue::Shared(actual) = storage_value(&record) else {
                 panic!("replay parity must keep the original retained storage");
             };
@@ -378,13 +382,17 @@ mod shared_value_tests {
             let original = Arc::new(native);
             let value = TerminalValue::Shared(Arc::clone(&original));
             let prefix = (owner.work_units(), owner.output_bytes());
-            let record =
-                settled_record(RequestIndex::new(9), BackendId::new("cvc5"), value, SettledEvidence::default())
-                    .with_cross_check(CrossCheckRun::Ran(CrossCheck {
-                        tool: "z3".into(),
-                        verdict,
-                    }))
-                    .unwrap();
+            let record = settled_record(
+                RequestIndex::new(9),
+                BackendId::new("cvc5"),
+                value,
+                SettledEvidence::default(),
+            )
+            .with_cross_check(CrossCheckRun::Ran(CrossCheck {
+                tool: "z3".into(),
+                verdict,
+            }))
+            .unwrap();
             let TerminalValue::Shared(actual) = storage_value(&record) else {
                 panic!("certificate rejection must keep the original retained storage");
             };
@@ -438,13 +446,17 @@ mod proof_view_tests {
                 Some(ProofBasis::BoundedComplete { depth: 5 })
             ));
             let prefix = (owner.work_units(), owner.output_bytes());
-            let record =
-                settled_record(RequestIndex::new(7), BackendId::new("cvc5"), value, SettledEvidence::default())
-                    .with_cross_check(CrossCheckRun::Ran(CrossCheck {
-                        tool: "z3".into(),
-                        verdict,
-                    }))
-                    .unwrap();
+            let record = settled_record(
+                RequestIndex::new(7),
+                BackendId::new("cvc5"),
+                value,
+                SettledEvidence::default(),
+            )
+            .with_cross_check(CrossCheckRun::Ran(CrossCheck {
+                tool: "z3".into(),
+                verdict,
+            }))
+            .unwrap();
             assert_eq!(record.request_index(), RequestIndex::new(7));
             assert_eq!(record.backend(), Some(&BackendId::new("cvc5")));
             if verdict == CrossCheckVerdict::Proved {
