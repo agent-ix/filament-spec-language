@@ -66,6 +66,9 @@ paths = [
     # Plain subject records shared with engines; checker builders remain at
     # certificate rank.
     "certificate::subject::vocabulary",
+    # Data-only region clock vocabulary shared with the exact-probability
+    # engine; the RegionKey encoder and validation remain at certificate rank.
+    "probability_certificate::region_key::types",
     # The `outcome` re-exports of those modules: a `Type::member` path written
     # through the re-export is matched by name.
     "outcome::CounterexampleWireError", "outcome::ItemLabel", "outcome::OutcomeDiagnostic",
