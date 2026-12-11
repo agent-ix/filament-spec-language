@@ -151,7 +151,7 @@ enum Exhausted {
 /// FSpec FR-492 `limits.max_work`: slot reads, pool comparisons, SCC groups,
 /// local rounds and checked fixed-point results.
 struct Meter<'a> {
-    context: Option<&'a super::accounting::Context>,
+    context: Option<&'a super::accounting::AccountingContext>,
     spent: u64,
     max: u64,
 }

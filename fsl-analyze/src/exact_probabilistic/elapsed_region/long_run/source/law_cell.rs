@@ -136,8 +136,7 @@ fn reserve_relation(
 /// not establish that a legal proposal exists for each loser.
 #[implements("FR-196-AC-29", "FR-204-AC-45")]
 pub(super) fn strict<'s>(
-    ready: &Geometry,
-    fire_geometry: &Geometry,
+    (ready, fire_geometry): (&Geometry, &Geometry),
     racers: impl Clone + ExactSizeIterator<Item = &'s Schedule>,
     proposals: &[Proposal<'_>],
     given: &[(Schedule, u64)],

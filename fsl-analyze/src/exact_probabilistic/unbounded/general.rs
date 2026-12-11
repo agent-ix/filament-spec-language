@@ -98,8 +98,7 @@ pub(crate) fn decide_general_delay_long_run_mdp(
                     weight: FractionWeight::Elapsed,
                     objective,
                 },
-                limits,
-                cancel,
+                SolveControl { limits, cancel },
                 meter,
                 None,
             )?;

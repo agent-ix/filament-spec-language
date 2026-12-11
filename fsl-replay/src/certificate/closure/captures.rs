@@ -44,6 +44,21 @@ enum CaptureScope {
     Unscoped,
 }
 
+struct CaptureStepInput<'a, State> {
+    state: &'a State,
+    position: Option<&'a StepPosition>,
+    counting: CaptureCounting,
+    initial: bool,
+}
+
+struct CaptureLaneInput<'a, State> {
+    state: &'a State,
+    position: Option<&'a StepPosition>,
+    counting: CaptureCounting,
+    activation: CaptureActivation,
+    scope: CaptureScope,
+}
+
 struct Pending<S: SubjectSystem> {
     state: S::State,
     at: ProductStateRef,
@@ -92,10 +107,12 @@ impl<S: ClauseConstraints> Check<'_, S> {
                 &mut monitor,
                 binding,
                 &[],
-                state,
-                position.as_ref(),
-                true,
-                true,
+                CaptureStepInput {
+                    state,
+                    position: position.as_ref(),
+                    counting: CaptureCounting::Counted,
+                    initial: true,
+                },
             )?;
             if let Some(pending) = self.reach_captures(
                 keys,
@@ -135,10 +152,12 @@ impl<S: ClauseConstraints> Check<'_, S> {
                     &mut monitor,
                     binding,
                     &pending.lanes,
-                    &pending.state,
-                    position.as_ref(),
-                    true,
-                    false,
+                    CaptureStepInput {
+                        state: &pending.state,
+                        position: position.as_ref(),
+                        counting: CaptureCounting::Counted,
+                        initial: false,
+                    },
                 )?;
                 if let Some(next) = self.reach_captures(
                     keys,
@@ -164,10 +183,16 @@ impl<S: ClauseConstraints> Check<'_, S> {
                     &mut monitor,
                     binding,
                     &pending.lanes,
-                    &state,
-                    position.as_ref(),
-                    counted,
-                    false,
+                    CaptureStepInput {
+                        state: &state,
+                        position: position.as_ref(),
+                        counting: if counted {
+                            CaptureCounting::Counted
+                        } else {
+                            CaptureCounting::Uncounted
+                        },
+                        initial: false,
+                    },
                 )?;
                 if owing && !counted && self.captures_owe(&monitor, &lanes)? {
                     let key = self.capture_key(keys, &monitor, *letters, &lanes)?;
@@ -264,11 +289,14 @@ impl<S: ClauseConstraints> Check<'_, S> {
         monitor: &mut Monitor<PropertyAutomaton>,
         binding: &fsl_eval::model_subject::ModelInstance,
         previous: &[Lane],
-        state: &S::State,
-        position: Option<&StepPosition>,
-        counted: bool,
-        initial: bool,
+        input: CaptureStepInput<'_, S::State>,
     ) -> Step<Vec<Lane>> {
+        let CaptureStepInput {
+            state,
+            position,
+            counting,
+            initial,
+        } = input;
         let ModelCheckItem::Clause { letters, clause } = self.item else {
             return Err(fault("a-capture-monitor-has-a-clause").into());
         };
@@ -301,18 +329,16 @@ impl<S: ClauseConstraints> Check<'_, S> {
                     monitor,
                     binding,
                     lane,
-                    state,
-                    position,
-                    if counted {
-                        CaptureCounting::Counted
-                    } else {
-                        CaptureCounting::Uncounted
-                    },
-                    CaptureActivation::NotActivated,
-                    if scoped {
-                        CaptureScope::Scoped
-                    } else {
-                        CaptureScope::Unscoped
+                    CaptureLaneInput {
+                        state,
+                        position,
+                        counting,
+                        activation: CaptureActivation::NotActivated,
+                        scope: if scoped {
+                            CaptureScope::Scoped
+                        } else {
+                            CaptureScope::Unscoped
+                        },
                     },
                 )?);
             }
@@ -377,18 +403,16 @@ impl<S: ClauseConstraints> Check<'_, S> {
                 monitor,
                 binding,
                 &lane,
-                state,
-                position,
-                if counted {
-                    CaptureCounting::Counted
-                } else {
-                    CaptureCounting::Uncounted
-                },
-                CaptureActivation::Activated,
-                if scoped {
-                    CaptureScope::Scoped
-                } else {
-                    CaptureScope::Unscoped
+                CaptureLaneInput {
+                    state,
+                    position,
+                    counting,
+                    activation: CaptureActivation::Activated,
+                    scope: if scoped {
+                        CaptureScope::Scoped
+                    } else {
+                        CaptureScope::Unscoped
+                    },
                 },
             )?);
         }
@@ -403,12 +427,15 @@ impl<S: ClauseConstraints> Check<'_, S> {
         monitor: &mut Monitor<PropertyAutomaton>,
         binding: &fsl_eval::model_subject::ModelInstance,
         lane: &Lane,
-        state: &S::State,
-        position: Option<&StepPosition>,
-        counting: CaptureCounting,
-        activation: CaptureActivation,
-        scope: CaptureScope,
+        input: CaptureLaneInput<'_, S::State>,
     ) -> Step<Lane> {
+        let CaptureLaneInput {
+            state,
+            position,
+            counting,
+            activation,
+            scope,
+        } = input;
         let ModelCheckItem::Clause { letters, .. } = self.item else {
             return Err(fault("a-capture-monitor-has-a-clause").into());
         };

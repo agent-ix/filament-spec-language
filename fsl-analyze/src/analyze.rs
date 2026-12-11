@@ -1695,9 +1695,7 @@ impl GraphUnavailable {
 
 impl DocumentGraphs {
     /// The graph of the package whose emission is `bytes`.
-    pub fn of_bytes(
-        bytes: &[u8],
-    ) -> Result<fsl_package::wire_id::WireGraph, GraphUnavailable> {
+    pub fn of_bytes(bytes: &[u8]) -> Result<fsl_package::wire_id::WireGraph, GraphUnavailable> {
         fsl_package::wire_id::WireGraph::read_package_bytes(bytes)
             .map_err(|error| GraphUnavailable::Unreadable(error.to_string()))
     }
@@ -3980,13 +3978,8 @@ fn unsupported_kind(kind: Capability) -> DispositionDiagnostic {
 pub(crate) struct RecordingReportOwner {
     pub(crate) withheld_global: Option<serde_json::Value>,
     pub(crate) withheld_prefix_label: Option<serde_json::Value>,
-    pub(crate) counterexample_owner: Option<(
-        Vec<usize>,
-        Option<usize>,
-        filament_exact::NodeKey,
-        fsl_replay::SeparatingWitnessRecord,
-        serde_json::Value,
-    )>,
+    pub(crate) counterexample_owner:
+        Option<crate::protocol_analysis::recording::RecordingCounterexampleOwner>,
     pub(crate) native_counterexample: Option<Box<serde_json::Value>>,
     pub(crate) counterexample_wire: Option<(serde_json::Value, BackendId)>,
     pub(crate) native_prefixes:
@@ -4030,13 +4023,7 @@ impl RecordingReportOwner {
 /// Only engine settlement constructs this owner; candidate JSON supplies no facts.
 #[derive(Debug)]
 pub struct RecordingSettlement {
-    counterexample_owner: Option<(
-        Vec<usize>,
-        Option<usize>,
-        filament_exact::NodeKey,
-        fsl_replay::SeparatingWitnessRecord,
-        serde_json::Value,
-    )>,
+    counterexample_owner: Option<crate::protocol_analysis::recording::RecordingCounterexampleOwner>,
     native_prefixes:
         Option<Vec<std::sync::Arc<crate::protocol_analysis::recording::RecordingAssessment>>>,
     preparation_refusal: Option<crate::protocol_analysis::recording::RecordingRefusal>,
@@ -5813,19 +5800,25 @@ const fn model_record_charge<T: fsl_eval::simulation::SubjectTransition>() -> us
     >()
 }
 
+/// A retained model terminal record beside the record it was settled from.
+type RetainedModelRecord<T> = (
+    TerminalRecord,
+    Box<ModelCheckRecord<T, ProtocolDiagnosticSource>>,
+);
+
+/// The cancellation an item obeys and the output allowance it spends.
+pub(crate) struct ItemControl<'a> {
+    pub(crate) cancel: &'a filament_exact::Cancel,
+    pub(crate) output_owner: &'a mut fsl_foundation::budget::OutputAdmission,
+}
+
 #[implements("FR-226-AC-6", "FR-226-AC-16")]
 fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
     model: Box<ModelCheckRecord<T>>,
     index: RequestIndex,
     backend: BackendId,
     owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<
-    (
-        TerminalRecord,
-        Box<ModelCheckRecord<T, ProtocolDiagnosticSource>>,
-    ),
-    NativeModelRetention<T>,
-> {
+) -> Result<RetainedModelRecord<T>, NativeModelRetention<T>> {
     // Preserve the canonical evidence-validation precedence over materialization.
     if matches!(model.value.native_value(), TerminalValue::Refuted)
         && model.counterexample.is_none()
