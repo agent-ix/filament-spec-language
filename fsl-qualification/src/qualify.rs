@@ -263,13 +263,13 @@ fn lifecycle_matrix_part(cells: &[MatrixCell]) -> PartReport {
 /// The `parity` part (FR-563, FR-567) over the corpus already preflighted by
 /// this qualification run.
 pub(crate) fn parity_part(corpus: &Path) -> Result<PartReport> {
-    parity_part_with_backends(&[], corpus)
+    parity_part_with_backends(&[], &ParityInputs::new(corpus))
 }
 
 /// Run the parity part with exactly the backends supplied by the host.
 pub(crate) fn parity_part_with_backends(
     backends: &[BackendEntry<'_>],
-    corpus: &Path,
+    inputs: &ParityInputs,
 ) -> Result<PartReport> {
     if backends.is_empty() {
         return Ok(PartReport {
@@ -278,10 +278,9 @@ pub(crate) fn parity_part_with_backends(
             failures: Vec::new(),
         });
     }
-    let inputs = ParityInputs::new(corpus);
     let report = run_parity(
         backends,
-        &inputs,
+        inputs,
         &ParityLimits::default(),
         &filament_exact::Cancel::new(),
     )
@@ -463,9 +462,10 @@ fn execute_configured(
     #[cfg(not(feature = "test-support"))]
     let replacement = None;
     let run_parity = |corpus: &Path| {
+        #[cfg_attr(not(feature = "test-support"), allow(unused_mut))]
+        let mut parity_inputs = ParityInputs::new(corpus);
         #[cfg(feature = "test-support")]
         {
-            let mut parity_inputs = ParityInputs::new(corpus);
             if let Some(count) = inputs.parity_count {
                 parity_inputs.count = count;
             }
@@ -477,7 +477,7 @@ fn execute_configured(
                 );
             }
         }
-        parity_part_with_backends(backends, corpus)
+        parity_part_with_backends(backends, &parity_inputs)
     };
     run(replacement, Some(&run_parity))
 }
