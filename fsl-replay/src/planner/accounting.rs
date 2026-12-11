@@ -9,15 +9,18 @@ use fsl_eval::simulation::model::ReferenceBudget;
 
 use super::RequestRefusal;
 
+/// The original operation's cumulative accounting and cancellation context
+/// for a bound settlement request.
 #[derive(Clone, Debug)]
-pub(super) struct Context {
+pub struct AccountingContext {
     pub(super) original: ReferenceBudget,
     pub(super) cancel: Cancel,
 }
 
-impl Context {
+impl AccountingContext {
+    /// Retain the original operation's accounting ledger and cancellation handle.
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
-    pub(super) fn new(original: &ReferenceBudget, cancel: &Cancel) -> Self {
+    pub fn new(original: &ReferenceBudget, cancel: &Cancel) -> Self {
         Self {
             original: original.clone(),
             cancel: cancel.clone(),
@@ -90,7 +93,7 @@ impl Context {
         form: &'static str,
     ) -> Result<(), RequestRefusal> {
         struct Meter<'a> {
-            context: &'a Context,
+            context: &'a AccountingContext,
             form: &'static str,
             bytes: u64,
             failure: Option<RequestRefusal>,
@@ -127,7 +130,7 @@ impl Context {
     }
 }
 
-impl Context {
+impl AccountingContext {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn graph_error(
         error: fsl_package::wire_id::WireGraphError,
@@ -204,7 +207,7 @@ impl Context {
     }
 }
 
-impl Context {
+impl AccountingContext {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn component_key(
         &self,
