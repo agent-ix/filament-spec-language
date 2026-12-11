@@ -85,6 +85,7 @@ paths = [
     "protocol_analysis::recording_input", "protocol_analysis::recording_request",
     "protocol_analysis::recording_workflow_bindings",
     "protocol_analysis::step_view", "protocol_analysis::subject",
+    "protocol_analysis::finite_replay",
 ]
 
 [[crates]]
@@ -111,7 +112,7 @@ paths = [
     # ADR-040 D-6: the protocol module root is the facade over the engine
     # files above and these adapter files.
     "protocol_analysis", "protocol_analysis::item",
-    "protocol_analysis::conformance", "protocol_analysis::finite_replay",
+    "protocol_analysis::conformance",
     # `model_check::smt` reads the claim item and settles the solver's
     # proof, so it is an adapter file.
     "model_check::smt",
