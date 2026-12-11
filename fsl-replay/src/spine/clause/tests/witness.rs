@@ -1869,18 +1869,9 @@ fn evaluate(
 /// FR-265's derivation of `clause` over `snapshot`, self `self_key`.
 fn derive(unit: &Unit, clause: &str, snapshot: Snapshot, self_key: &str) -> Option<Derived> {
     let (_, evaluation, _) = evaluate(unit, clause, snapshot, self_key, 1_000_000);
-    let declaration = unit
-        .compiled
-        .package
-        .checked()
-        .state_clause(clause)
-        .unwrap();
-    derive_separating_witness(
-        unit.compiled.package.checker_record(),
-        declaration,
-        &evaluation,
-    )
-    .expect("the derivation completes")
+    let declaration = unit.state_clause(clause);
+    let record = unit.compiled.package.checker_record();
+    derive_separating_witness(record, declaration, &evaluation).expect("the derivation completes")
 }
 
 /// The occurrence key of the node `operator` lowers to at `path` in
@@ -2070,14 +2061,8 @@ fn tc_740_a_satisfied_exists_or_negated_forall_derives_a_decisive_witness() {
         &mut comparison_owner,
     );
     let (_, evaluation, _) = evaluate(&unit, "EqualsAll", Snapshot::High, "mid", 1_000_000);
-    let forall = unit
-        .compiled
-        .package
-        .checked()
-        .state_clause("EqualsAll")
-        .unwrap();
-    let filament_checked::node::NodeKind::Equality(_, _, left, _) = forall.body().root().kind()
-    else {
+    let forall = unit.state_clause("EqualsAll");
+    let NodeKind::Equality(_, _, left, _) = forall.body().root().kind() else {
         panic!("EqualsAll's body is an equality");
     };
     assert!(
@@ -2384,20 +2369,10 @@ fn tc_740_no_boolean_derives_no_basis() {
         evaluation.evaluation.outcome,
         FamilyOutcome::Evaluated(Outcome::Incomplete(_))
     ));
-    let declaration = unit
-        .compiled
-        .package
-        .checked()
-        .state_clause("AllBelow")
-        .unwrap();
+    let declaration = unit.state_clause("AllBelow");
+    let record = unit.compiled.package.checker_record();
     assert_derived_fields(
-        (derive_separating_witness(
-            unit.compiled.package.checker_record(),
-            declaration,
-            &evaluation,
-        )
-        .unwrap())
-        .as_ref(),
+        (derive_separating_witness(record, declaration, &evaluation).unwrap()).as_ref(),
         (None).as_ref(),
         &mut comparison_owner,
     );
@@ -2877,12 +2852,7 @@ fn replay_case_with_observation(
         documents,
         target.clone(),
     );
-    let declaration = unit
-        .compiled
-        .package
-        .checked()
-        .state_clause(clause)
-        .unwrap();
+    let declaration = unit.state_clause(clause);
     let node = declaration.identity().clone();
     let payload = StateClauseCounterexample {
         observation,

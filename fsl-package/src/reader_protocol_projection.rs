@@ -8002,6 +8002,26 @@ fn reader_body_walk_node(kind: Option<CheckedNodeKind>) -> bool {
 
 #[cfg(test)]
 mod order_tests {
+    /// One event-position clock selection per temporal clause of `checked`.
+    fn event_clocks(
+        checked: &crate::CheckedPackage,
+        authority: &str,
+    ) -> Vec<crate::emit::TemporalClockSelection> {
+        let record = checked.checker_record();
+        let clauses = checked.checked().temporal_clauses().iter();
+        clauses
+            .map(|clause| {
+                crate::emit::TemporalClockSelection::new(
+                    record.source().clone(),
+                    crate::emit::tests::temporal_span(record, clause),
+                    filament_contract_model::ClockConfiguration::EventPosition {
+                        sequence_authority: authority.into(),
+                    },
+                )
+            })
+            .collect()
+    }
+
     use super::*;
     use crate::bare::IdentityWitnessRefusal;
     use filament_exact::PathSegment;
@@ -8032,20 +8052,7 @@ mod order_tests {
              temporal A using t over (c: Counter) clock \"events\" on origin { holds( c.ok ) and holds(c.ok) }\n\
              temporal B using t over (c: Counter) clock \"events\" on origin { holds(c.ok) and holds( c.ok ) }\n",
         );
-        let selections = checked
-            .checked()
-            .temporal_clauses()
-            .iter()
-            .map(|clause| {
-                crate::emit::TemporalClockSelection::new(
-                    checked.checker_record().source().clone(),
-                    crate::emit::tests::temporal_span(checked.checker_record(), clause),
-                    filament_contract_model::ClockConfiguration::EventPosition {
-                        sequence_authority: "sequence".into(),
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
+        let selections = event_clocks(&checked, "sequence");
         let emission = checked
             .original_source_operation()
             .unwrap()
@@ -8215,20 +8222,7 @@ record Counter { ok: Boolean; }
 temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok then c.ok else false) }
 "#,
         );
-        let selections = checked
-            .checked()
-            .temporal_clauses()
-            .iter()
-            .map(|clause| {
-                crate::emit::TemporalClockSelection::new(
-                    checked.checker_record().source().clone(),
-                    crate::emit::tests::temporal_span(checked.checker_record(), clause),
-                    filament_contract_model::ClockConfiguration::EventPosition {
-                        sequence_authority: "sequence".into(),
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
+        let selections = event_clocks(&checked, "sequence");
         let emission = checked
             .original_source_operation()
             .unwrap()
@@ -8378,20 +8372,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         )
         .unwrap();
         let checked = crate::CheckedPackage::link_prepared(graph, owner).unwrap();
-        let clocks = checked
-            .checked()
-            .temporal_clauses()
-            .iter()
-            .map(|temporal| {
-                crate::emit::TemporalClockSelection::new(
-                    checked.checker_record().source().clone(),
-                    crate::emit::tests::temporal_span(checked.checker_record(), temporal),
-                    filament_contract_model::ClockConfiguration::EventPosition {
-                        sequence_authority: "population-sequence".into(),
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
+        let clocks = event_clocks(&checked, "population-sequence");
         let emission = checked
             .original_source_operation()
             .unwrap()

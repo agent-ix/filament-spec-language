@@ -303,9 +303,7 @@ pub(super) fn check(
         (filament_checked::model::probabilistic::ProbScheduler::Every, Bound::AtMost(_)) => {
             ProbabilityObjective::Maximum
         }
-        (filament_checked::model::probabilistic::ProbScheduler::Workload(_), _) => {
-            ProbabilityObjective::Workload
-        }
+        (ProbScheduler::Workload(_), _) => ProbabilityObjective::Workload,
     };
     let workload_claim = matches!(
         claim.scheduler(),

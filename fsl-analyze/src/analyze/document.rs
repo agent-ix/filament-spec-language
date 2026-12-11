@@ -2632,6 +2632,34 @@ fn resolve_one(
     resolve_one_at_occurrence(package, subject, index, selection, registry, binding, None)
 }
 
+/// The state-graph claim `name`, when its claim is a use of `node`.
+fn named_state_graph<'p>(
+    package: &'p CheckedPackage,
+    name: &str,
+    node: &filament_exact::NodeKey,
+) -> Option<&'p filament_checked::model::state_graph::CheckedStateGraphClaim> {
+    package
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == name)
+        .filter(|claim| claim.occurrence().is_some_and(|found| found.node() == node))
+}
+
+/// The checked protocol whose clause node is `node`.
+fn protocol_of_clause<'p>(
+    package: &'p CheckedPackage,
+    node: &filament_exact::NodeKey,
+) -> Option<&'p filament_checked::model::protocol::CheckedProtocol> {
+    let checked = package.checked();
+    checked.protocols().iter().find(|protocol| {
+        checked
+            .protocol_node_keys(protocol.name())
+            .and_then(|keys| keys.clause())
+            == Some(node)
+    })
+}
+
 #[implements("FR-940-AC-54")]
 #[implements("FR-940-AC-55")]
 #[implements("FR-940-AC-57")]
@@ -2706,16 +2734,7 @@ fn resolve_one_at_occurrence(
         return resolve_derived(package, subject, index, selection, registry, binding, name)
             .unwrap_or_else(|| unknown_claim(index, name));
     };
-    let state_graph = package
-        .checked()
-        .state_graph_claims()
-        .iter()
-        .find(|claim| claim.name() == name)
-        .filter(|claim| {
-            claim
-                .occurrence()
-                .is_some_and(|found| found.node() == &node)
-        });
+    let state_graph = named_state_graph(package, name, &node);
     let named = selection.backend.as_deref().map(BackendId::new);
     let records = requirement_items(package, registry, named.as_ref());
     // FR-940 "Claim occurrence ordinals": an authored temporal clause is its
@@ -2869,13 +2888,7 @@ fn resolve_one_at_occurrence(
         .as_ref()
         .and_then(|temporal| temporal.item_kind)
         .map_or(ItemKind::Formula, |item_kind| item_kind.kind());
-    let protocol_claim = package.checked().protocols().iter().any(|protocol| {
-        package
-            .checked()
-            .protocol_node_keys(&protocol.name())
-            .and_then(|keys| keys.clause())
-            == Some(claim.node())
-    });
+    let protocol_claim = protocol_of_clause(package, claim.node()).is_some();
     let protocol_deadlock = protocol_claim
         && kind == Capability::GlobalConformance
         && item_kind == ItemKind::DeadlockFreedom;
@@ -3045,13 +3058,7 @@ fn resolve_one_at_occurrence(
         || protocol_analysis_kind
         || protocol_global_kind
     {
-        let owner = package.checked().protocols().iter().find(|protocol| {
-            package
-                .checked()
-                .protocol_node_keys(&protocol.name())
-                .and_then(|keys| keys.clause())
-                == Some(claim.node())
-        });
+        let owner = protocol_of_clause(package, claim.node());
         match (owner, own_subject.protocol.as_ref()) {
             (Some(owner), Some(selected)) if selected.protocol == owner.name() => {
                 match selected.binding(package, &own_subject.memory) {

@@ -15,7 +15,10 @@ use filament_contract_model::{
 use filament_exact::{NodeKey, PathSegment};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::SourceCheckedGraph;
-use fsl_semantics::check::{NodeTag, RequirementRecord};
+use fsl_semantics::check::{
+    builtin_boolean_type_key, builtin_integer_type_key, builtin_string_type_key, NodeTag,
+    RequirementRecord,
+};
 use fsl_semantics::family::ClaimExtent;
 use ix_trace_rs::implements;
 
@@ -615,13 +618,11 @@ pub(super) fn append(
     };
     let integer = node_id(
         ids,
-        fsl_semantics::check::builtin_integer_type_key(graph.checked().package_name())
-            .map_err(encoding)?,
+        builtin_integer_type_key(graph.checked().package_name()).map_err(encoding)?,
     );
     let boolean = node_id(
         ids,
-        fsl_semantics::check::builtin_boolean_type_key(graph.checked().package_name())
-            .map_err(encoding)?,
+        builtin_boolean_type_key(graph.checked().package_name()).map_err(encoding)?,
     );
     let mut types_written = false;
     let mut operation_types_written = false;
@@ -630,8 +631,7 @@ pub(super) fn append(
     let mut owners = HashMap::<String, (NodeKey, CheckedNodeId)>::new();
     let text = node_id(
         ids,
-        fsl_semantics::check::builtin_string_type_key(graph.checked().package_name())
-            .map_err(encoding)?,
+        builtin_string_type_key(graph.checked().package_name()).map_err(encoding)?,
     );
     // FSpec FR-825 permits the original state-clause claim or operation
     // frame, never an expression to which timed lowering rewrote its key.

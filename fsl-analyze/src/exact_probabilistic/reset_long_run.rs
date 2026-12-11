@@ -6,6 +6,7 @@
 //! The replay crate reconstructs the same relation independently.
 
 use filament_checked::model::timed::CheckedClockWritten;
+use filament_checked::model::timed::ClockPlaceStep;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -517,11 +518,7 @@ pub(crate) fn source(
     // Literal full-reset evidence keeps its original complete-clock scan.
     if !result.full_resets
         && timed.model().clocks().iter().any(|clock| {
-            clock.presence_bit()
-                || !matches!(
-                    clock.path(),
-                    [filament_checked::model::timed::ClockPlaceStep::Field(_)]
-                )
+            clock.presence_bit() || !matches!(clock.path(), [ClockPlaceStep::Field(_)])
         })
     {
         return Err(BuildError::OutsideStage);

@@ -23,6 +23,9 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::source::AbstractionKey;
 use serde::{Deserialize, Serialize};
 
+mod graph_reads;
+use graph_reads::{frame_by_anchor, function_name, operation_anchor, state_clause_of};
+
 use crate::simulation::order::Expanded;
 use crate::simulation::{
     expansion::{ExpansionLimit, ExpansionStop},
@@ -695,15 +698,7 @@ pub fn run_model_based_test(
             .iter()
             .find(|clause| Some(clause.identity()) == clause_node.as_ref())
             .map(|clause| clause.claim().clone());
-        contract.operation_anchor = package
-            .checked()
-            .operation_frames()
-            .iter()
-            .find(|frame| {
-                frame.operation().declaring() == declaring
-                    && frame.operation().declaration().name() == name
-            })
-            .map(|frame| frame.anchor());
+        contract.operation_anchor = operation_anchor(package.checked(), declaring, name);
     }
     Ok(record)
 }
@@ -1351,28 +1346,6 @@ fn scalar_limit(limits: &filament_exact::ScalarLimits, kind: filament_exact::Lim
     }
 }
 
-/// The state clause of `graph` whose identity is `identity`.
-fn state_clause_of<'g>(
-    graph: &'g filament_checked::CheckedGraph,
-    identity: &NodeKey,
-) -> Option<&'g filament_checked::model::state_clause::CheckedStateClause> {
-    graph
-        .state_clauses()
-        .iter()
-        .find(|clause| clause.identity() == identity)
-}
-
-/// The operation frame of `graph` whose anchor node is `anchor`.
-fn frame_by_anchor<'g>(
-    graph: &'g filament_checked::CheckedGraph,
-    anchor: &NodeKey,
-) -> Option<&'g filament_checked::model::operation::CheckedOperationFrame> {
-    graph
-        .operation_frames()
-        .iter()
-        .find(|frame| frame.anchor() == *anchor)
-}
-
 /// The checked name of the clause or value function `identity` selects.
 fn clause_name(system: &ModelSystem<'_>, identity: &NodeKey) -> Option<String> {
     let graph = system.source_package()?.checked();
@@ -1880,12 +1853,8 @@ fn run_model_based_value_function_entry(
         .ok_or_else(|| ModelBasedTestError::InvalidClause {
             clause: format!("{identity:?}"),
         })?;
-    let name = package
-        .checked()
-        .functions()
-        .function_by_identity(identity)
-        .map(|function| function.name().to_owned())
-        .ok_or_else(|| ModelBasedTestError::InvalidClause {
+    let name =
+        function_name(package, identity).ok_or_else(|| ModelBasedTestError::InvalidClause {
             clause: format!("{identity:?}"),
         })?;
     let requires_value_bits = function
@@ -1991,12 +1960,8 @@ fn run_model_based_value_function(
     run_limits: ModelBasedRunLimits,
     admission: &dyn RootAdmission,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
-    let name = package
-        .checked()
-        .functions()
-        .function_by_identity(identity)
-        .map(|function| function.name().to_owned())
-        .ok_or_else(|| ModelBasedTestError::InvalidClause {
+    let name =
+        function_name(package, identity).ok_or_else(|| ModelBasedTestError::InvalidClause {
             clause: format!("{identity:?}"),
         })?;
     let qualified_name = QualifiedName::unqualified(name.clone()).map_err(|_| {

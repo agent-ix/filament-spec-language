@@ -18,7 +18,7 @@ use ix_trace_rs::trace;
 mod alias_identity;
 mod parameters;
 
-use parameters::{clause_context, first_parameter};
+use parameters::{callable_of, clause_context, first_parameter};
 
 use super::{
     admit_types_with, model_field, model_operation, model_value_type, AssemblyCause, AssemblyError,
@@ -5020,10 +5020,7 @@ fn a_second_alias_names_every_package_type_as_the_first_alias_does() {
          pure { h = c }",
     );
     let parameters = |name: &str| -> Vec<ValueType> {
-        checked
-            .checked()
-            .functions()
-            .callable(name)
+        callable_of(&checked, name)
             .unwrap_or_else(|| panic!("{name} is checked"))
             .parameters()
             .iter()
@@ -5173,10 +5170,7 @@ fn a_unit_record_keeps_its_bare_name_apart_from_both_alias_spellings() {
          function local using s(r: ConfigVersion, c: History::ConfigVersion, \
          d: Config::ConfigVersion): Boolean pure { r.versionNumber >= 0 and c = d }",
     );
-    let parameters: Vec<ValueType> = checked
-        .checked()
-        .functions()
-        .callable("local")
+    let parameters: Vec<ValueType> = callable_of(&checked, "local")
         .expect("local is checked")
         .parameters()
         .iter()
@@ -5274,10 +5268,7 @@ fn two_units_name_one_package_through_their_own_aliases() {
     )
     .unwrap_or_else(|refusals| panic!("both units check: {refusals:?}"));
     let parameters = |name: &str| -> Vec<ValueType> {
-        checked
-            .checked()
-            .functions()
-            .callable(name)
+        callable_of(&checked, name)
             .unwrap_or_else(|| panic!("{name} is checked"))
             .parameters()
             .iter()
@@ -5382,10 +5373,7 @@ fn one_alias_two_units_bind_to_two_packages_names_each_units_own_package() {
     .unwrap_or_else(|refusals| panic!("both units check: {refusals:?}"));
     let a = first_parameter(&checked, "fa");
     let b = first_parameter(&checked, "fb");
-    let m = checked
-        .checked()
-        .functions()
-        .callable("fa")
+    let m = callable_of(&checked, "fa")
         .expect("fa is checked")
         .parameters()[1]
         .1

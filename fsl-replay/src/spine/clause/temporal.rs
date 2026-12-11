@@ -2235,6 +2235,18 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
     run_temporal_meter(run, request, &mut meter)
 }
 
+/// The temporal clause of `package` declared as `name`.
+fn temporal_clause_named<'p>(
+    package: &'p fsl_package::CheckedPackage,
+    name: &str,
+) -> Option<&'p filament_checked::model::temporal::CheckedTemporalClauseNode> {
+    package
+        .checked()
+        .temporal_clauses()
+        .iter()
+        .find(|node| node.clause().name() == name)
+}
+
 /// Evaluate with the caller's meter, shared with carried-state work.
 #[implements(
     "FR-330-AC-18",
@@ -2295,12 +2307,7 @@ fn run_temporal_meter(
     let early = |disposition| report(disposition, ClauseRunUsage::default(), None);
 
     let graph = run.package.checker_record();
-    let Some(node) = graph
-        .checked()
-        .temporal_clauses()
-        .iter()
-        .find(|node| node.clause().name() == name)
-    else {
+    let Some(node) = temporal_clause_named(run.package, name) else {
         return early(ClauseDisposition::MissingName {
             name: name.to_owned(),
         });

@@ -34,3 +34,11 @@ pub(super) fn clause_context(
             .clone(),
     )
 }
+
+/// The callable function `name` of `graph`.
+pub(super) fn callable_of<'g>(
+    graph: &'g crate::check::SourceCheckedGraph,
+    name: &str,
+) -> Option<filament_checked::model::function::CallableFunction<'g>> {
+    graph.checked().functions().callable(name)
+}

@@ -10497,6 +10497,18 @@ type SourceObjectRows = (
     Vec<Vec<SourceObjectOperationFacts>>,
 );
 
+/// The object type of `graph`'s scope that `declaration` declares.
+fn object_type_declared<'g>(
+    graph: &'g SourceCheckedGraph,
+    declaration: &filament_checked::key::DeclarationKey,
+) -> Result<&'g filament_semantic_value::declaration::ObjectTypeDeclaration, EmitRefusal> {
+    let checked = graph.checked();
+    let mut declared = graph.scope().types().object_types();
+    declared
+        .find(|object_type| checked.object_type_key(&object_type.key()) == Some(declaration))
+        .ok_or(EmitRefusal::SourceMapInvariant)
+}
+
 /// FR-569 "Source-object identity rows": one row for each emitted source
 /// object node, joined to its checked declaration, effective body bindings,
 /// normalized supertypes and populations.
@@ -10551,14 +10563,7 @@ fn source_object_rows(
         let object = *object_records
             .get(declaration)
             .ok_or(EmitRefusal::SourceMapInvariant)?;
-        let object_type = graph
-            .scope()
-            .types()
-            .object_types()
-            .find(|object_type| {
-                graph.checked().object_type_key(&object_type.key()) == Some(declaration)
-            })
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+        let object_type = object_type_declared(graph, declaration)?;
         let attributes = graph
             .scope()
             .types()
@@ -12022,6 +12027,18 @@ struct WrittenTemporalRows {
     refs: Vec<TemporalClauseRef>,
 }
 
+/// Where `check` recorded the occurrence `origin` of `node`.
+fn recorded_location<'g>(
+    graph: &'g SourceCheckedGraph,
+    node: &NodeKey,
+    origin: &filament_exact::Origin,
+) -> Result<&'g Location, EmitRefusal> {
+    let occurrences = graph.checked().occurrences();
+    occurrences
+        .resolve(node, origin)
+        .ok_or(EmitRefusal::SourceMapInvariant)
+}
+
 #[implements("FR-640-AC-15", "FR-621-AC-31")]
 fn temporal_binding_rows(
     graph: &SourceCheckedGraph,
@@ -12062,7 +12079,8 @@ fn temporal_binding_rows(
     let mut keyed_names = Vec::new();
     let mut refs = Vec::new();
     let mut missing = Vec::new();
-    for (position, temporal) in graph.checked().temporal_clauses().iter().enumerate() {
+    let checked = graph.checked();
+    for (position, temporal) in checked.temporal_clauses().iter().enumerate() {
         let clause = temporal.clause();
         let facts = &graph.temporal_clause_facts()[position];
         let profile = clause.profile();
@@ -12111,11 +12129,7 @@ fn temporal_binding_rows(
         {
             continue;
         }
-        let location = graph
-            .checked()
-            .occurrences()
-            .resolve(&temporal.identity().clone(), temporal.claim())
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+        let location = recorded_location(graph, temporal.identity(), temporal.claim())?;
         let region = graph
             .region(location)
             .ok_or(EmitRefusal::SourceMapInvariant)?;
@@ -12169,8 +12183,7 @@ fn temporal_binding_rows(
         rows.push(row);
     }
 
-    for (hyper, facts) in graph
-        .checked()
+    for (hyper, facts) in checked
         .hyper_clauses()
         .iter()
         .zip(graph.hyper_clause_facts())
@@ -12188,11 +12201,7 @@ fn temporal_binding_rows(
         ) {
             continue;
         }
-        let location = graph
-            .checked()
-            .occurrences()
-            .resolve(&occurrence.node().clone(), occurrence.origin())
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+        let location = recorded_location(graph, occurrence.node(), occurrence.origin())?;
         let region = graph
             .region(location)
             .ok_or(EmitRefusal::SourceMapInvariant)?;
@@ -12260,11 +12269,7 @@ fn temporal_binding_rows(
             .ok_or(EmitRefusal::SourceMapInvariant)?
             .clone();
         let occurrence = hyper.occurrence().ok_or(EmitRefusal::SourceMapInvariant)?;
-        let location = graph
-            .checked()
-            .occurrences()
-            .resolve(&occurrence.node().clone(), occurrence.origin())
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+        let location = recorded_location(graph, occurrence.node(), occurrence.origin())?;
         let region = graph
             .region(location)
             .ok_or(EmitRefusal::SourceMapInvariant)?;
@@ -12310,14 +12315,9 @@ fn temporal_binding_rows(
     // FSpec FR-464: an `await` control reads a clock, so it gets one binding
     // row at its own declaration locus, alongside temporal clauses and
     // compensation templates.
-    for (protocol, protocol_facts) in graph
-        .checked()
-        .protocols()
-        .iter()
-        .zip(graph.protocol_facts())
-    {
+    for (protocol, protocol_facts) in checked.protocols().iter().zip(graph.protocol_facts()) {
         let source = graph.source().clone();
-        let Some(keys) = graph.checked().protocol_node_keys(protocol.name()) else {
+        let Some(keys) = checked.protocol_node_keys(protocol.name()) else {
             continue;
         };
         for (await_index, awaited) in protocol.awaits().iter().enumerate() {
@@ -12407,12 +12407,7 @@ fn temporal_binding_rows(
         .collect();
     let key_of_id: BTreeMap<&CheckedNodeId, &NodeKey> =
         emitted_node_ids.iter().map(|(key, id)| (id, key)).collect();
-    for (protocol, protocol_facts) in graph
-        .checked()
-        .protocols()
-        .iter()
-        .zip(graph.protocol_facts())
-    {
+    for (protocol, protocol_facts) in checked.protocols().iter().zip(graph.protocol_facts()) {
         let source = graph.source().clone();
         for (template_index, template) in protocol.obligations().compensations().iter().enumerate()
         {

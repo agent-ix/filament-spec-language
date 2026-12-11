@@ -4,13 +4,11 @@
 //! engine's layer-6 settlement map, or classifies its refusal by FR-281's
 //! "Engine refusals" table.
 
-use filament_checked::model::capability::Capability;
-use filament_checked::model::capability::DeclarationFamily;
+use filament_checked::model::capability::{Capability, DeclarationFamily};
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::terminal::{TerminalKeys, TerminalMismatch};
-use filament_semantic_value::catalog::CatalogCode;
-use filament_semantic_value::catalog::CatalogCoded;
+use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem, DEFAULT_MAX_CLOCKS};
