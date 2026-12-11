@@ -555,7 +555,7 @@ fn timed_safety<S: Clone>(
 fn checked_form<S: Clone>(
     certificate: &StoredZoneCertificate<ItemObligation<S>>,
 ) -> Result<ZoneCertificate<ItemObligation<S>>, ZoneSettleRefusal> {
-    read_stored_certificate(certificate.clone())
+    read_stored_certificate(certificate)
         .map_err(|_| ZoneCheckRefusal::Fault("zone-certificate-shape").into())
 }
 

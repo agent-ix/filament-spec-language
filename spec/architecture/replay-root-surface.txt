@@ -259,6 +259,7 @@ use DigitalDeadlineKey
 use DigitalGraphEdge
 use DigitalGraphLimit
 use DigitalProductKeyInput
+use DigitalProductKeyRead
 use DigitalStateGraph
 use DigitalTail
 use DisagreementCause
@@ -868,6 +869,7 @@ use STEP_INDUCTION_DEPTH
 use SafetyOutcome
 use SafetyUndecided
 use ScalarAgreement
+use ScalarAgreementView
 use ScalarClaim
 use ScalarIdentityMismatch
 use ScalarLimits
@@ -1012,6 +1014,7 @@ use TaskSetRefusal
 use TaskSubtraction
 use TaskTimeProgress
 use TaskTransitionTemplate
+use TaskTransitionTemplateWire
 use TemporalCertificateCheck
 use TemporalCounterexample
 use TemporalCounterexampleReadRefusal
@@ -1191,6 +1194,7 @@ use graph_evidence_wire_for_parameters
 use graph_undefined_occurrence
 use hybrid_locus_site
 use hybrid_locus_wire
+use hybrid_plugin_proof_record
 use hyper_counterexample_wire
 use incomplete_fields_json
 use is_digital_timed_key

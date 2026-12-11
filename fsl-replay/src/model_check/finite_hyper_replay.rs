@@ -4,38 +4,20 @@
 use filament_eval::FamilyOutcome;
 use filament_exact::{Cancel, FieldValue, Integer, Meter, Outcome, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
-use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::hyper::FiniteFalseTuple;
 use fsl_semantics::check::{CheckedFiniteHyperClause, QuantifierKind};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 use serde_json::Value as Json;
 
-use crate::certificate::subject::SubjectBinding;
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::replay::ModelTraceRefusal;
 
 pub(crate) mod checked_body;
 mod data;
 pub use data::{PopulationDocument, PopulationTrace};
-
-/// Original inputs of one finite hyper claim. Semantic readings come only
-/// from the selected occurrence in this checked owner.
-pub struct FiniteHyperReplayRequest<'p, 'r> {
-    /// Original checked source owner.
-    pub source: &'p fsl_package::CheckedPackage,
-    /// Complete authored claim occurrence.
-    pub claim: OccurrenceKey,
-    /// Original native document provision and bindings.
-    pub binding: SubjectBinding<'p>,
-    /// Original population document selection.
-    pub traces: DocumentRef,
-    /// Original scalar limits for the cumulative replay-stage meter.
-    pub accounting: filament_exact::ScalarLimits,
-    /// Original invocation cancellation handle.
-    pub cancel: &'r Cancel,
-}
+mod vocabulary;
+pub use vocabulary::FiniteHyperReplayRequest;
 
 /// A native replay refusal or an exact scalar accounting stop.
 #[derive(Debug, thiserror::Error)]

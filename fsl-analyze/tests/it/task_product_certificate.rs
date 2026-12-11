@@ -59,7 +59,7 @@ pub(crate) type Stored = fsl_replay::StoredZoneCertificate<OccurrenceKey>;
 
 /// The checker's reading of a stored certificate.
 pub(crate) fn checked(stored: Stored) -> Certificate {
-    fsl_replay::read_stored_certificate(stored).expect("a matrix")
+    fsl_replay::read_stored_certificate(&stored).expect("a matrix")
 }
 
 pub(crate) fn claim_of<'a>(

@@ -794,24 +794,22 @@ impl GlobalStructure {
         self.merge_inner(role, choice, cases, max_depth, calls, Some(cancel))
     }
 
+    #[implements("FR-890-AC-2")]
     fn merge_inner(
         &self,
         role: &CheckedNodeId,
-        choice: &GlobalEvent,
+        decision: &GlobalEvent,
         cases: [&CheckedNodeId; 2],
         max_depth: u64,
         calls: &mut u64,
         cancel: Option<&Cancel>,
     ) -> Result<BranchMerge, CancelCause> {
-        let Some(event) = self.event(&choice.at) else {
-            return Ok(BranchMerge::Cut);
-        };
-        if !matches!(&event.kind, GlobalEventKind::Choice { .. }) {
+        if self.decision_point(&decision.at).is_none() {
             return Ok(BranchMerge::Cut);
         }
         let (Some(lefts), Some(rights)) = (
-            self.case_variants(role, &event.at, cases[0], max_depth),
-            self.case_variants(role, &event.at, cases[1], max_depth),
+            self.case_variants(role, &decision.at, cases[0], max_depth),
+            self.case_variants(role, &decision.at, cases[1], max_depth),
         ) else {
             return Ok(BranchMerge::Cut);
         };

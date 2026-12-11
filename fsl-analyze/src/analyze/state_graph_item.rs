@@ -1521,7 +1521,7 @@ fn run_timed(
             Ok(certificate) => certificate,
             Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
         };
-        let Ok(certificate) = fsl_replay::read_stored_certificate(stored.clone()) else {
+        let Ok(certificate) = fsl_replay::read_stored_certificate(&stored) else {
             return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
         };
         let Some(subject) = fsl_replay::checked_subject(&simulation, Vec::new()) else {

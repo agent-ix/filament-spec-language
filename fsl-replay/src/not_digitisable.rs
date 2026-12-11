@@ -12,7 +12,7 @@ use fsl_semantics::source::TimedSite;
 use ix_trace_rs::implements;
 
 mod vocabulary;
-pub use vocabulary::{NotDigitisable, NotDigitisableRule, SpanStartAfterEnd};
+pub use vocabulary::{NotDigitisable, NotDigitisableRule};
 
 /// The first strict constraint excluded by the digital closed-subject theorem,
 /// in the core's guard, family and invariant order. Timing admission handles a

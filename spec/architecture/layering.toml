@@ -242,10 +242,8 @@ normal = [
     "fsl-route",
     "fsl-semantics",
     "fsl-source",
-    "tl-mltl",
-    "tl-syntax",
 ]
-dev = ["filament-observation"]
+dev = ["filament-observation", "tl-mltl", "tl-syntax"]
 build = []
 
 [[packages]]

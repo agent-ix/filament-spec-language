@@ -1011,10 +1011,13 @@ fn liveness_expands_each_model_key_once() {
         smt_run: Default::default(),
         reductions: Default::default(),
     };
-    let probe = fsl_analyze::model_check::ModelCheckProbe::default();
-    let outcome =
-        fsl_analyze::model_check::check_model_with_probe_counters(request, &Cancel::new(), &probe)
-            .expect("checked");
+    let probe = fsl_engine_explicit::model_check::ModelCheckProbe::default();
+    let outcome = fsl_engine_explicit::model_check::check_model_with_probe_counters(
+        request,
+        &Cancel::new(),
+        &probe,
+    )
+    .expect("checked");
     assert!(
         matches!(outcome, ModelCheckOutcome::Holds { .. }),
         "{outcome:?}"

@@ -86,9 +86,9 @@ mod identity;
 mod retention;
 pub(crate) mod vocabulary;
 mod wire;
-pub use wire::ZoneCertificateWire;
 pub(crate) use crate::limits::CertificateCheckLimits;
 pub(crate) use crate::reference_codec::{ZoneCertificateReferenceError, ZoneCertificateWireError};
+pub use wire::ZoneCertificateWire;
 mod product;
 mod state_graph;
 pub use task_check::{
@@ -204,51 +204,39 @@ pub type ZoneCertificate<O, Z = Zone> = vocabulary::ZoneCertificate<O, Z>;
 ///
 /// [`ZoneError::MatrixShape`] when a node's matrix is not its dimension
 /// squared, which [`StoredZone::new`] never builds.
-pub fn read_stored_certificate<O>(
-    certificate: StoredZoneCertificate<O>,
+pub fn read_stored_certificate<O: Clone>(
+    certificate: &StoredZoneCertificate<O>,
 ) -> Result<ZoneCertificate<O>, ZoneError> {
-    let StoredZoneCertificate {
-        obligation,
-        scale,
-        lu_bounds,
-        nodes,
-        edges,
-        initials,
-        components,
-        non_zeno,
-        divergence,
-        admitted,
-        state_graph,
-        refinement,
-        task_product,
-    } = certificate;
-    let nodes = nodes
-        .into_iter()
+    let nodes = certificate
+        .nodes
+        .iter()
         .map(|node| {
-            let dim = node.zone.dim();
             Ok(CertNode {
-                state_key: node.state_key,
+                state_key: node.state_key.clone(),
                 automaton_state: node.automaton_state,
-                zone: Zone::from_stored_bounds(dim, node.zone.into_bounds())?,
+                zone: Zone::from_stored_bounds(
+                    node.zone.dim(),
+                    node.zone.bounds().iter().cloned(),
+                )?,
                 locked: node.locked,
-                product: node.product,
+                product: node.product.clone(),
             })
         })
         .collect::<Result<Vec<_>, ZoneError>>()?;
     Ok(ZoneCertificate {
-        obligation,
-        scale,
-        lu_bounds,
+        obligation: certificate.obligation.clone(),
+        scale: certificate.scale.clone(),
+        lu_bounds: certificate.lu_bounds.clone(),
         nodes,
-        edges,
-        initials,
-        components,
-        non_zeno,
-        divergence,
-        admitted,
-        state_graph,
-        refinement,
-        task_product,
+        edges: certificate.edges.clone(),
+        initials: certificate.initials.clone(),
+        components: certificate.components.clone(),
+        non_zeno: certificate.non_zeno.clone(),
+        divergence: certificate.divergence.clone(),
+        admitted: certificate.admitted.clone(),
+        state_graph: certificate.state_graph.clone(),
+        refinement: certificate.refinement.clone(),
+        task_product: certificate.task_product.clone(),
     })
 }
 

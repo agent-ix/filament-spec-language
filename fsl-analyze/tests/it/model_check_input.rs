@@ -798,7 +798,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
                 },
             },
             &valid.obligation,
-            &fsl_replay::read_stored_certificate(valid.clone()).expect("a matrix"),
+            &fsl_replay::read_stored_certificate(&valid).expect("a matrix"),
             fsl_replay::CertificateCheckLimits::default(),
             &Cancel::new()
         )
@@ -839,7 +839,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
                 },
             },
             &valid.obligation,
-            &fsl_replay::read_stored_certificate(valid.clone()).expect("a matrix"),
+            &fsl_replay::read_stored_certificate(&valid).expect("a matrix"),
             fsl_replay::CertificateCheckLimits::default(),
             &Cancel::new(),
         )

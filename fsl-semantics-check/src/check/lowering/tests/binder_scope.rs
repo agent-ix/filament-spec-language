@@ -10,6 +10,7 @@ use filament_semantic_value::checking::CheckMode;
 use fsl_forms::Accumulation;
 
 use super::*;
+use crate::check::test_support::debug_text;
 use crate::check::Obligation;
 
 fn integer() -> TypeForm {
@@ -166,7 +167,8 @@ fn a_binder_read_after_its_body_is_a_missing_name() {
         assert!(
             refusals
                 .iter()
-                .any(|refusal| refusal.cause.as_ref() == &CheckCause::MissingName(name.to_owned())),
+                .any(|refusal| debug_text(refusal.cause.as_ref())
+                    == debug_text(&CheckCause::MissingName(name.to_owned()))),
             "{binder:?} then `{name}`: {refusals:?}"
         );
     }
@@ -238,9 +240,9 @@ fn an_obligation_in_one_branch_is_walked() {
         assert_eq!(
             refusals
                 .iter()
-                .map(|refusal| refusal.cause.as_ref())
+                .map(|refusal| debug_text(refusal.cause.as_ref()))
                 .collect::<Vec<_>>(),
-            [&CheckCause::Unproved(Obligation::Presence)]
+            [debug_text(&CheckCause::Unproved(Obligation::Presence))]
         );
     }
     let guarded = branch(

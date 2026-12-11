@@ -255,6 +255,25 @@ pub(crate) fn package_with_mode(document: &[u8], body: &str, mode: CheckMode) ->
     CheckedPackage::link(graph)
 }
 
+/// [`package`] linked from a prepared source owner, as a source compile
+/// leaves it: it emits only within a source operation.
+pub(crate) fn owned_package(document: &[u8], body: &str) -> CheckedPackage {
+    let mut owner = fsl_package::UseEmissionBudget::new(
+        fsl_package::EmitLimits::fixture(),
+        &filament_exact::Cancel::new(),
+    );
+    let graph = owner
+        .check_source(
+            declarations(document, body),
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+            false,
+        )
+        .unwrap_or_else(|refusal| panic!("{body}: the unit checks: {refusal:?}"));
+    fsl_package::link_prepared(graph, owner).expect("the original source owner links")
+}
+
 /// [`package`] of [`unit_text_with_profiles`]'s unit.
 pub(crate) fn package_with_profiles(document: &[u8], profiles: &str, body: &str) -> CheckedPackage {
     let text = unit_text_with_profiles(PACKAGE, profiles, body);

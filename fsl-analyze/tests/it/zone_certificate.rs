@@ -136,7 +136,7 @@ fn an_unclosed_zone_does_not_change_the_obligation_or_limit_outcome() {
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &other,
-        &fsl_replay::read_stored_certificate(forged.clone()).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&forged).expect("a matrix"),
         CertificateCheckLimits::default(),
         &Cancel::new(),
     )
@@ -334,7 +334,7 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
             },
         },
         &certificate.obligation,
-        &fsl_replay::read_stored_certificate(certificate.clone()).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
         CertificateCheckLimits::default(),
         &Cancel::new(),
     );
@@ -479,7 +479,7 @@ fn identity_and_budgets_are_checked_first() {
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &other,
-        &fsl_replay::read_stored_certificate(certificate.clone()).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
         CertificateCheckLimits::default(),
         &Cancel::new(),
     )
@@ -1185,7 +1185,7 @@ fn an_identity_mismatch_names_both_identities() {
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &certificate.obligation,
-        &fsl_replay::read_stored_certificate(certificate.clone()).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
         CertificateCheckLimits::default(),
         &Cancel::new(),
     )

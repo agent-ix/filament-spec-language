@@ -7,7 +7,7 @@
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
-use crate::proof_result::{SettlementBasis, TerminalValue};
+use super::{SettlementBasis, TerminalValue};
 
 /// Whether the obligation was activated (FR-516 `activation`).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]

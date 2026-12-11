@@ -95,7 +95,7 @@ fn f2_obligation_named_for_another_clause_is_rejected() {
                 },
             },
             &certificate.obligation,
-            &fsl_replay::read_stored_certificate(certificate.clone()).expect("a matrix"),
+            &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
             CertificateCheckLimits::default(),
             &Cancel::new(),
         )

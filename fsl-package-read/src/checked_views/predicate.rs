@@ -43,7 +43,7 @@ pub struct PredicateSelection {
 /// A view cannot be built outside this module:
 ///
 /// ```compile_fail,E0451
-/// use fsl_package::checked_views::CheckedPredicateView;
+/// use fsl_package_read::checked_views::CheckedPredicateView;
 /// fn construct(package: &filament_contract_model::CheckedPackageV2) -> CheckedPredicateView<'_> {
 ///     CheckedPredicateView { package }
 /// }
@@ -54,37 +54,37 @@ pub struct PredicateSelection {
 /// alone; the control call shows the same shape compiles with a real accessor.
 ///
 /// ```
-/// fn call(view: &fsl_package::checked_views::CheckedPredicateView<'_>) {
+/// fn call(view: &fsl_package_read::checked_views::CheckedPredicateView<'_>) {
 ///     let _ = (view.declaration(), view.leaf(), view.kind(), view.binders());
 /// }
 /// ```
 ///
 /// ```compile_fail,E0599
-/// fn call(view: &fsl_package::checked_views::CheckedPredicateView<'_>) {
+/// fn call(view: &fsl_package_read::checked_views::CheckedPredicateView<'_>) {
 ///     let _ = view.digest();
 /// }
 /// ```
 ///
 /// ```compile_fail,E0599
-/// fn call(view: &fsl_package::checked_views::CheckedPredicateView<'_>) {
+/// fn call(view: &fsl_package_read::checked_views::CheckedPredicateView<'_>) {
 ///     let _ = view.bytes();
 /// }
 /// ```
 ///
 /// ```compile_fail,E0599
-/// fn call(view: &fsl_package::checked_views::CheckedPredicateView<'_>) {
+/// fn call(view: &fsl_package_read::checked_views::CheckedPredicateView<'_>) {
 ///     let _ = view.identity();
 /// }
 /// ```
 ///
 /// ```compile_fail,E0599
-/// fn call(view: &fsl_package::checked_views::CheckedPredicateView<'_>) {
+/// fn call(view: &fsl_package_read::checked_views::CheckedPredicateView<'_>) {
 ///     let _ = view.package_digest();
 /// }
 /// ```
 ///
 /// ```compile_fail,E0599
-/// fn call(view: &fsl_package::checked_views::CheckedPredicateView<'_>) {
+/// fn call(view: &fsl_package_read::checked_views::CheckedPredicateView<'_>) {
 ///     let _ = view.evaluate(|_| true);
 /// }
 /// ```

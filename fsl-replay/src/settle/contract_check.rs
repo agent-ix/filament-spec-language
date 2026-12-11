@@ -19,16 +19,14 @@ type ContractOutcomeInput = ContractOutcome<
     filament_exact::ScalarLimits,
 >;
 
-impl TerminalRecord {
-    /// FSpec FR-483: a `refuted` record whose `contract-counterexample` the
-    /// native replay reproduced. The token is the only evidence accepted.
-    pub(crate) fn refuted_by_contract(
-        request_index: RequestIndex,
-        backend: BackendId,
-        _reproduced: &crate::contract_check::ReproducedContractViolation,
-    ) -> Self {
-        Self::with_backend(request_index, backend, TerminalValue::Refuted)
-    }
+/// FSpec FR-483: a `refuted` record whose `contract-counterexample` the
+/// native replay reproduced. The token is the only evidence accepted.
+fn refuted_by_contract(
+    request_index: RequestIndex,
+    backend: BackendId,
+    _reproduced: &crate::contract_check::ReproducedContractViolation,
+) -> TerminalRecord {
+    TerminalRecord::with_backend(request_index, backend, TerminalValue::Refuted)
 }
 
 /// Settle one operation-contract outcome as its FR-331 terminal record.
@@ -49,7 +47,7 @@ pub(super) fn settle_contract_outcome(
     match outcome {
         ContractOutcome::Proved { .. } => (TerminalRecord::exhaustive(index, backend), None),
         ContractOutcome::Refuted(reproduced, wire) => (
-            TerminalRecord::refuted_by_contract(index, backend, &reproduced),
+            refuted_by_contract(index, backend, &reproduced),
             Some((reproduced.counterexample().clone(), *wire)),
         ),
         ContractOutcome::ReplayParity => (

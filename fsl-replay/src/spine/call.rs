@@ -20,7 +20,7 @@
 use std::collections::BTreeMap;
 
 use crate::backends::ExecutionSupply;
-use crate::compile::CompileUnit;
+use crate::spine::compile::CompileUnit;
 pub(super) use crate::outcome::call_record::{CallIncomplete, CallLocus, CallRefusal};
 use crate::outcome::label::kernel_undefined_reason;
 use filament_eval::{FamilyOutcome, FamilyResult, SessionLimits};

@@ -20,8 +20,8 @@ use fsl_eval::simulation::model::TimedSystem;
 use fsl_replay::check_zone_certificate;
 use fsl_replay::CertificateCheckLimits;
 use fsl_replay::CertifiedItem;
-use fsl_replay::TemporalCounterexample;
 use fsl_replay::StoredZoneCertificate;
+use fsl_replay::TemporalCounterexample;
 use fsl_replay::ZoneCertificateRefusal;
 use fsl_replay::ZoneCertificateRequest;
 use fsl_replay::ZoneCertificateVerdict;
@@ -336,7 +336,7 @@ pub(crate) trait Checkable {
 
 impl Checkable for Certificate {
     fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<&'static str>> {
-        fsl_replay::read_stored_certificate(self.clone()).expect("a matrix")
+        fsl_replay::read_stored_certificate(&self).expect("a matrix")
     }
 }
 

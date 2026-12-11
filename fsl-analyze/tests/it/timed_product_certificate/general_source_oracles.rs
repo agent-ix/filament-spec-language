@@ -5,6 +5,7 @@ use super::*;
 use filament_semantic_value::fairness::FairnessKind;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSystem, TimedState, TimedSystem};
+use fsl_replay::DigitalProductKeyRead as _;
 
 mod source_domains;
 mod workload;

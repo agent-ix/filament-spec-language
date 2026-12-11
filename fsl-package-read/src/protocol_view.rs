@@ -14,33 +14,33 @@
 //! The control: the names the module does export resolve.
 //!
 //! ```
-//! use fsl_package::protocol_view::{ControlOperation, Delivery, ViewRefusal};
+//! use fsl_package_read::protocol_view::{ControlOperation, Delivery, ViewRefusal};
 //! ```
 //!
 //! ```compile_fail,E0432
-//! use fsl_package::protocol_view::ExportRef;
+//! use fsl_package_read::protocol_view::ExportRef;
 //! ```
 //!
 //! ```compile_fail,E0432
-//! use fsl_package::protocol_view::ArtifactKind;
+//! use fsl_package_read::protocol_view::ArtifactKind;
 //! ```
 //!
 //! ```compile_fail,E0432
-//! use fsl_package::protocol_view::Revision;
+//! use fsl_package_read::protocol_view::Revision;
 //! ```
 //!
 //! ```compile_fail,E0432
-//! use fsl_package::protocol_view::Language;
+//! use fsl_package_read::protocol_view::Language;
 //! ```
 //!
 //! ```compile_fail,E0432
-//! use fsl_package::protocol_view::Definition;
+//! use fsl_package_read::protocol_view::Definition;
 //! ```
 //!
 //! A window binding has no view (FR-519-AC-13): it is an evaluation input.
 //!
 //! ```compile_fail,E0432
-//! use fsl_package::protocol_view::Window;
+//! use fsl_package_read::protocol_view::Window;
 //! ```
 //!
 //! A read answers [`ViewRefusal`] when the package lacks a member the node

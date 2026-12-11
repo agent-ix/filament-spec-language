@@ -7,8 +7,9 @@
 //! [`scale_constants`]. [`check_timed_model`] is its search (FR-239), with
 //! FR-240's liveness phase on a symbolic product, and counterexamples,
 //! finite or lassos, concretised to exact delays (FR-241). A proof
-//! carries `fsl_replay`'s [`fsl_replay::ZoneCertificate`] (FR-244), which
-//! the core checks with its own code (FR-245). [`check_timed_refinement`]
+//! carries `fsl_replay`'s [`fsl_replay::StoredZoneCertificate`] (FR-244), which
+//! the core reads with `read_stored_certificate` and checks with its own code
+//! (FR-245). [`check_timed_refinement`]
 //! decides the safety half of a refinement whose concrete model is timed
 //! on the same search, with FR-142's discrete product (FSpec FR-430).
 

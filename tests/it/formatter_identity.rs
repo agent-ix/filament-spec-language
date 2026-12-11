@@ -2278,7 +2278,7 @@ fn checker_family_authored_units_keep_format_identity() {
 #[trace("TC-885", "FR-003-AC-9")]
 #[test]
 fn call_site_authored_units_keep_format_identity() {
-    let fixture = include_str!("../../fsl-replay/src/call_site.rs");
+    let fixture = include_str!("../../fsl-replay/src/request/call_site.rs");
     for constant in ["UNIT", "PREDICATE_UNIT"] {
         plain_fixture(&source_literal(fixture, constant));
     }

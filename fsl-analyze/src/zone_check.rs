@@ -60,7 +60,7 @@ fn read_back(
     claim: &OccurrenceKey,
     source: Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>>,
 ) -> Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)> {
-    let checked = read_stored_certificate(built.clone()).ok()?;
+    let checked = read_stored_certificate(&built).ok()?;
     let wire = match source {
         Some(source) => checked.to_wire_with_source(identity.clone(), source),
         None => checked.to_wire(identity.clone()),
