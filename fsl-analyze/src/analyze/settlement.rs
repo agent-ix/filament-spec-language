@@ -10,6 +10,7 @@ use crate::value_check::{ValueCounterexample, ValueOutcome, ValueReport};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::NotSimulated;
 use fsl_replay::contract_check::ContractCounterexample;
+use fsl_replay::settle::zone_check::ZoneSettleRefusal;
 use fsl_replay::settle::{settle_contract_outcome, settle_value_outcome};
 use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::{
@@ -17,6 +18,22 @@ use fsl_replay::{
     UnavailabilityCause,
 };
 use ix_trace_rs::implements;
+
+use super::{AnalyzeRefusal, Refusal};
+
+/// The FR-281 "Engine refusals" row of an EN-6 settlement refusal.
+#[implements("FSpec-FR-331-AC-87")]
+pub(super) fn zone_settle_refusal(refusal: ZoneSettleRefusal) -> Result<Refusal, AnalyzeRefusal> {
+    match refusal {
+        ZoneSettleRefusal::ReplayMaterialization(original) => {
+            Err(AnalyzeRefusal::ReplayMaterialization(original))
+        }
+        ZoneSettleRefusal::CertificateRetention { rejection, failure } => {
+            Err(AnalyzeRefusal::CertificateRetention { rejection, failure })
+        }
+        ZoneSettleRefusal::Check(refusal) => super::items::zone_refusal(refusal),
+    }
+}
 
 /// Settle a product build refusal. A request refusal has no terminal record;
 /// every run stop or settled build failure has an FR-331 result.

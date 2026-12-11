@@ -734,7 +734,8 @@ mod tests {
                 &mut owner,
             )
             .expect_err("source-key refusal retains its original native data");
-            let ZoneSettleRefusal::Check(ZoneCheckRefusal::SourceKey { original, code }) = refusal else {
+            let ZoneSettleRefusal::Check(ZoneCheckRefusal::SourceKey { original, code }) = refusal
+            else {
                 panic!("source-key refusal must keep its typed source: {refusal:?}");
             };
             assert_eq!(code, expected_code);
