@@ -86,7 +86,7 @@ use super::graph::{admit_candidate, drive_fifo, CandidateAdmission};
 use super::initial::{admit_initial, Refused};
 use super::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
 use super::{refusal::fault, FingerprintOptions, ModelCheckRefusal};
-use crate::engine_kernel::subject::published_item_budget;
+use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
 use fsl_foundation::budget::Budget;
 use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 
@@ -250,7 +250,8 @@ pub fn check_refinement(
 
 /// Preserve actual native search setup and key-input events through every refinement exit.
 #[implements("FR-621-AC-37")]
-pub(crate) fn check_refinement_with_accounting(
+#[doc(hidden)]
+pub fn check_refinement_with_accounting(
     request: RefinementCheckRequest<'_>,
     cancel: &Cancel,
     accounting: &mut Result<ItemAccounting, AccountingError>,
@@ -411,7 +412,7 @@ fn check_opened(
     check_model_bounds(&concrete, BOUND_POSITIONS).map_err(not_simulated)?;
     check_model_bounds(&abstract_system, BOUND_POSITIONS).map_err(not_simulated)?;
     if let Some(accounting) = accounting.as_deref_mut() {
-        crate::analyze::accounting::update(accounting, |core| {
+        fsl_engine_kernel::analyze::accounting::update(accounting, |core| {
             if let Some(options) = request.fingerprint {
                 core.add_fingerprint_key_inputs(options.bits.get(), &options.seed.bytes(), 0)?;
             }
@@ -2789,7 +2790,7 @@ impl Run<'_, '_> {
         let identity = if let Some(options) = self.fingerprint {
             self.fingerprint_key_inputs = self.fingerprint_key_inputs.saturating_add(1);
             if let Some(accounting) = self.accounting.as_deref_mut() {
-                crate::analyze::accounting::update(accounting, |core| {
+                fsl_engine_kernel::analyze::accounting::update(accounting, |core| {
                     core.add_fingerprint_key_inputs(options.bits.get(), &options.seed.bytes(), 1)
                 });
             }
@@ -4027,6 +4028,18 @@ fn candidate_identity_relation<'a>(
     relation
 }
 
+/// The checker's class key of the producer's class `class`.
+fn class_key(class: fsl_eval::simulation::protocol::ProtocolClass) -> fsl_replay::ProtocolClassKey {
+    use fsl_eval::simulation::protocol::ProtocolClass;
+    match class {
+        ProtocolClass::Whole => fsl_replay::ProtocolClassKey::Whole,
+        ProtocolClass::Application(transition) => {
+            fsl_replay::ProtocolClassKey::Application(transition)
+        }
+        ProtocolClass::Thread(thread) => fsl_replay::ProtocolClassKey::Thread(thread),
+    }
+}
+
 #[cfg(test)]
 #[path = "../../../tests/support/refinement_cas.rs"]
 mod cas_fixture;
@@ -4103,16 +4116,4 @@ mod tests {
     include!("refine_tests/second_phase_fault.rs");
 
     include!("refine_tests/failing_compensation.rs");
-}
-
-/// The checker's class key of the producer's class `class`.
-fn class_key(class: fsl_eval::simulation::protocol::ProtocolClass) -> fsl_replay::ProtocolClassKey {
-    use fsl_eval::simulation::protocol::ProtocolClass;
-    match class {
-        ProtocolClass::Whole => fsl_replay::ProtocolClassKey::Whole,
-        ProtocolClass::Application(transition) => {
-            fsl_replay::ProtocolClassKey::Application(transition)
-        }
-        ProtocolClass::Thread(thread) => fsl_replay::ProtocolClassKey::Thread(thread),
-    }
 }

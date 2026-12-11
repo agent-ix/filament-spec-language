@@ -790,13 +790,12 @@ mod tests {
             Some("SourceCheckedGraph"),
             "try_map_unit_refusals",
         ),
-        // S3 (QSL-4184): the last stage of `check_retaining_protocols`, split
-        // out of it; it assembles the one graph that entry point returns and
-        // is `pub(super)` to the checker module.
+        // S3: the Assembly stage of `check_retaining_protocols`; it builds the
+        // one graph that entry point returns and is `pub(in crate::check)`.
         (
-            "fsl-semantics/src/check/retaining.rs",
+            "fsl-semantics/src/check/retaining/assembly.rs",
             None,
-            "stage_assemble_graph",
+            "assemble",
         ),
         // S3 (QSL-4167): the source-use-budget entry. It charges the budget,
         // then delegates to `check_with_protocol_continuation_and_cancel` or

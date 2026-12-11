@@ -124,7 +124,7 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 
 pub mod analyze;
 pub use fsl_engine_kernel::claim_family;
-pub mod contract_check;
+pub use fsl_engine_arms::contract_check;
 pub(crate) use fsl_engine_kernel::engine_kernel;
 pub mod exact_probabilistic;
 pub(crate) use fsl_engine_kernel::extent_failure;
@@ -152,7 +152,7 @@ pub mod tie_rule;
 pub mod tl_adapter;
 pub mod tl_lowering_result;
 pub mod transfer_adapter;
-pub mod value_check;
+pub use fsl_engine_arms::value_check;
 pub mod zone_check;
 
 #[cfg(test)]

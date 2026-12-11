@@ -23,7 +23,8 @@ use fsl_replay::{NotDigitisable, NotDigitisableRule};
 use ix_trace_rs::implements;
 
 /// One item the digital-clock route is asked to decide.
-pub(crate) enum DigitalItem<'a, 's, 'm> {
+#[doc(hidden)]
+pub enum DigitalItem<'a, 's, 'm> {
     /// A temporal claim over its timed subject.
     Temporal {
         subject: &'a TimedSystem<'s, 'm>,
@@ -37,7 +38,8 @@ pub(crate) enum DigitalItem<'a, 's, 'm> {
 /// An invariant the digitisation reading found broken.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("{}", self.invariant())]
-pub(crate) enum DigitalInvariant {
+#[doc(hidden)]
+pub enum DigitalInvariant {
     /// Digital-admission-table.
     AdmissionTable,
     /// Digital-formula-node.
@@ -78,7 +80,8 @@ impl DigitalInvariant {
 /// The part to name keeps no source span, so no decline can be written and
 /// the item must not be decided.
 #[implements("FR-243-AC-5", "FR-243-AC-6", "FR-243-AC-7")]
-pub(crate) fn digitisation_decline(
+#[doc(hidden)]
+pub fn digitisation_decline(
     item: DigitalItem<'_, '_, '_>,
 ) -> Result<Option<NotDigitisable>, DigitalInvariant> {
     const NO_SPAN: DigitalInvariant = DigitalInvariant::SourceSpan;
@@ -208,7 +211,9 @@ pub(crate) fn digitisation_decline(
     // (f): a disabled constrained operation can be a strict clock region the
     // integer grid misses.
     let fair = !clause.fairness().is_empty() || !clause.protocol_fairness().is_empty();
-    if fair && !crate::exact_probabilistic::model_constraints::model_constraints(subject).is_empty()
+    if fair
+        && !fsl_engine_kernel::exact_probabilistic::model_constraints::model_constraints(subject)
+            .is_empty()
     {
         return Ok(Some(NotDigitisable {
             rule: NotDigitisableRule::FairnessOverClockConstraint,

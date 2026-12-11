@@ -143,7 +143,8 @@ pub fn check_single_existential(
 }
 
 #[implements("FR-621-AC-37")]
-pub(crate) fn check_single_existential_capturing(
+#[doc(hidden)]
+pub fn check_single_existential_capturing(
     request: SingleExistentialRequest<'_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,

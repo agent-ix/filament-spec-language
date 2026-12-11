@@ -73,7 +73,7 @@ use std::num::NonZeroUsize;
 use super::digitisable::{digitisation_decline, DigitalItem};
 use super::fair_walk::{fairness_constraints, FairModel};
 use super::instance_end::{instance_end, End};
-use crate::exact_probabilistic::digital_grid;
+use fsl_engine_kernel::exact_probabilistic::digital_grid;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::CheckedInterval;
@@ -316,7 +316,7 @@ fn strict_element(
         &fsl_semantics::source::TimedModelFacts,
     ),
 ) -> Option<Strict> {
-    let constraint = crate::exact_probabilistic::model_constraints::model_constraint_sites(
+    let constraint = fsl_engine_kernel::exact_probabilistic::model_constraints::model_constraint_sites(
         timed.model(),
         model_facts,
     )
@@ -477,7 +477,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     ) -> Result<Self, DigitalRefusal> {
         let timed = request.subject;
         let mut model_constants: Vec<Rational> =
-            crate::exact_probabilistic::model_constraints::model_constraints(timed)
+            fsl_engine_kernel::exact_probabilistic::model_constraints::model_constraints(timed)
                 .into_iter()
                 .map(|constraint| constraint.bound().clone())
                 .collect();

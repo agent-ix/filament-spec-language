@@ -23,6 +23,8 @@ use ix_trace_rs::implements;
 
 type Requirements = std::collections::HashMap<OccurrenceKey, claims::RequirementRecord>;
 
+type StateFacts = BTreeMap<source_facts::StateClauseKey, source_facts::StateClauseFacts>;
+
 /// The populations each operation's contract clauses range over.
 type ContractPopulations =
     BTreeMap<(EffectiveId, String), std::collections::BTreeSet<PopulationDomain>>;
@@ -34,6 +36,8 @@ type ClausePopulations = BTreeMap<NodeKey, std::collections::BTreeSet<Population
 pub(in crate::check) struct Records {
     pub(in crate::check) requirements: Requirements,
     pub(in crate::check) state_clauses: Vec<CheckedStateClause>,
+    /// The FSL facts of each state clause.
+    pub(in crate::check) state_clause_facts: StateFacts,
     pub(in crate::check) temporal_clauses:
         Vec<filament_checked::model::temporal::CheckedTemporalClauseNode>,
     pub(in crate::check) temporal_clause_facts: Vec<source_facts::TemporalClauseFacts>,
@@ -52,6 +56,8 @@ pub(in crate::check) struct Records {
 pub(in crate::check) struct RecordedClauses {
     pub(in crate::check) operation_clauses:
         Vec<filament_checked::model::operation_clause::CheckedOperationClause>,
+    pub(in crate::check) operation_clause_facts:
+        BTreeMap<source_facts::OperationClauseKey, source_facts::OperationClauseFacts>,
     pub(in crate::check) type_invariants: Vec<type_invariant::TypeInvariantDraft>,
     pub(in crate::check) terminals: Vec<terminal::TerminalDraft>,
     pub(in crate::check) timed_models: Vec<timed_model::TimedModelDraft>,
@@ -113,6 +119,7 @@ struct Reading<'a> {
 /// The state clauses published, with the populations they range over.
 struct StateClauses {
     state_clauses: Vec<CheckedStateClause>,
+    facts: StateFacts,
     populations: Populations,
 }
 
@@ -154,6 +161,7 @@ pub(in crate::check) fn check(
         state_clause_forms,
         state_clause_names: _,
         operation_clauses,
+        operation_clause_facts,
         type_invariants,
         type_invariant_carried: _,
         mut terminals,
@@ -225,6 +233,7 @@ pub(in crate::check) fn check(
     })?;
     let StateClauses {
         state_clauses,
+        facts: state_clause_facts,
         populations,
     } = publish_state_clauses(
         &reading,
@@ -330,6 +339,7 @@ pub(in crate::check) fn check(
         records: Records {
             requirements,
             state_clauses,
+            state_clause_facts,
             temporal_clauses,
             temporal_clause_facts,
             hyper_nodes,
@@ -342,6 +352,7 @@ pub(in crate::check) fn check(
         },
         clauses: RecordedClauses {
             operation_clauses,
+            operation_clause_facts,
             type_invariants,
             terminals,
             timed_models,
@@ -387,6 +398,7 @@ fn publish_state_clauses(
     // ... and the populations each clause ranges over, by its node, which
     // a hypothesis adds to every record.
     let mut clause_populations = ClausePopulations::new();
+    let mut facts = StateFacts::new();
     // FR-104 "Requirements": one `operation-contract` record per clause,
     // keyed by its `claim` occurrence, and one per frame of an operation
     // a `pre` or `post` clause names, keyed by the frame node's own
@@ -471,8 +483,8 @@ fn publish_state_clauses(
                 typed.has_result,
                 typed.bounds,
             );
-            scope.facts.set_state_clause_facts(
-                &checked,
+            facts.insert(
+                (checked.identity().clone(), checked.claim().clone()),
                 source_facts::StateClauseFacts {
                     spans: form.spans,
                     presence_only: form.presence_only_postcondition,
@@ -483,6 +495,7 @@ fn publish_state_clauses(
         .collect::<Result<Vec<_>, Vec<SemanticCheckRefusal>>>()?;
     Ok(StateClauses {
         state_clauses,
+        facts,
         populations: Populations {
             contract: contract_populations,
             clause: clause_populations,
