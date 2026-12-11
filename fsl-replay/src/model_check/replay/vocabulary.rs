@@ -10,6 +10,9 @@ use crate::shared_wire::fairness::StrongFairnessHint;
 use filament_checked::model::terminal::TerminalKeys;
 use fsl_eval::model_subject::{CapacityBinding, ModelInstance, RoleBinding};
 use fsl_eval::simulation::protocol::ResolvedMemory;
+use crate::model_check::counterexample::UndefinedLocus;
+use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::temporal::TemporalOutcome;
 
 /// FR-217's subject members beside FR-098's: the model subject's, the
 /// protocol clause and its bindings (ADR-027 PS-1).
@@ -94,4 +97,41 @@ pub struct ModelTraceReplayResult {
     /// the replay's terminal classes were read under (FR-411
     /// "Deadlock-freedom verdict join").
     pub terminals: TerminalKeys,
+}
+
+/// The FR-517 handoff files a package-route replay reads beside the package
+/// bytes (FR-850 "Admission"): the identity rows and, when the handoff holds
+/// them, the equality rows.
+#[derive(Clone, Copy, Debug)]
+pub struct HandoffSupply<'s> {
+    /// The retained unique dependency artifacts in admission order, with each owner's witnesses.
+    pub dependencies: &'s [fsl_package::DependencyArtifact],
+    /// The bytes of `identities.json`.
+    pub identities: &'s [u8],
+    /// The bytes of `equality.json`, when present.
+    pub equality: Option<&'s [u8]>,
+    /// Request-owned definition catalog used for strict package admission.
+    pub definition_catalog: &'s fsl_semantics::library::bundle::DefinitionCatalog,
+}
+
+/// FR-941: the evaluator's reading of one required clause over a replayed
+/// protocol behaviour.
+#[derive(Debug)]
+pub struct ProtocolTraceRun {
+    /// What the FR-327 evaluator (FR-328 for a finite prefix) returned.
+    pub outcome: Result<TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
+    /// The position and locus of the first undefined letter the evaluator
+    /// read, when it read one.
+    pub undefined: Option<(u64, UndefinedLocus)>,
+    /// The number of replayed positions.
+    pub positions: usize,
+}
+
+/// How [`crate::evaluate_protocol_trace`] ended.
+#[derive(Debug)]
+pub enum ProtocolTraceEnd {
+    /// The behaviour was re-executed and the clause evaluated.
+    Evaluated(Box<ProtocolTraceRun>),
+    /// An expansion stopped before the behaviour was replayed.
+    Stopped(ExpansionStop),
 }

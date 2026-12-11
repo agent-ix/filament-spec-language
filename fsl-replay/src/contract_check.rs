@@ -59,7 +59,7 @@ pub use vocabulary::{
     ContractCounterexampleDocument, ContractCounterexampleTag, ContractExecution,
     ContractExecutionDocument, ContractObligation, ContractOperationIdentity, ContractRefusal,
     ContractReplayRequest, ContractSelection, ContractSubject, DocumentArgument, DocumentLocus,
-    DocumentOccurrence,
+    DocumentOccurrence, ReadDocument, ReproducedContractViolation,
 };
 
 use fsl_eval::simulation::model::{ContractExecutionSource, ContractStateError};
@@ -413,32 +413,11 @@ type GoalReading = Result<Option<Failing>, ()>;
 /// none.
 type Failing = (Option<UndefinedCause>, ObjectReference);
 
-/// A violation the native replay reproduced: the only evidence of a
-/// `refuted` arm outcome.
-#[derive(Clone, Debug)]
-pub struct ReproducedContractViolation {
-    counterexample: ContractCounterexample,
-}
-
 impl ReproducedContractViolation {
     /// The reproduced counterexample.
     pub fn counterexample(&self) -> &ContractCounterexample {
         &self.counterexample
     }
-}
-
-/// What reading a received `contract-counterexample` document gave (FSpec
-/// FR-485 "Replay").
-#[derive(Clone, Debug)]
-pub enum ReadDocument {
-    /// The replay reproduced it.
-    Reproduced(Box<ReproducedContractViolation>),
-    /// The replay did not reproduce it; the strict reader's refusal of one of
-    /// its state records, when it gave one.
-    NotReproduced(Option<state_read::StateRecordRefusal>),
-    /// It is bound and this reader holds no implementation engine:
-    /// `inconclusive` `replay-refused`, never `refuted`.
-    ReplayRefused,
 }
 
 impl ReadDocument {
