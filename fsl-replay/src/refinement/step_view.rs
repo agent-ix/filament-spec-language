@@ -18,12 +18,13 @@ use std::collections::{BTreeMap, VecDeque};
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::{ModelFinding, ModelSystem, TerminalClass};
 use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTransition, StepKind};
+use ix_trace_rs::implements;
 
 use super::protocol_system::AbstractProtocolSystem;
 use super::vocabulary::{
     ProtocolStep, ProtocolStepView, ProtocolSteps, StateIndex, StepViewRefusal, UnsteppedConstruct,
 };
-use crate::protocol_analysis::arena::ArenaNames;
+use crate::protocol_analysis::arena::vocabulary::ArenaNames;
 
 /// FR-578: the step view over the protocol subject `subject`, whose clause's
 /// steps resolve to the linked package's nodes through `names`
@@ -149,6 +150,7 @@ fn undetermined(finding: &ModelFinding) -> bool {
     }
 }
 
+#[implements("FR-578-AC-1", "FR-578-AC-7")]
 fn step(
     system: &AbstractProtocolSystem<'_>,
     names: &ArenaNames,
@@ -160,7 +162,14 @@ fn step(
     // A `finish` step names the clause's `finish` member, not a control.
     let node = match (transition.kind(), transition.node()) {
         (StepKind::Finish, _) => Some(names.finish().clone()),
-        (_, Some(path)) => Some(names.node(path).map_err(|_| unnamed(path))?.clone()),
+        (_, Some(path)) => Some(
+            names
+                .control_members()
+                .get(path.rsplit('/').next().unwrap_or(path))
+                .and_then(Option::as_ref)
+                .ok_or_else(|| unnamed(path))?
+                .clone(),
+        ),
         (_, None) => None,
     };
     let channel = match transition.kind() {
@@ -171,8 +180,10 @@ fn step(
     let channel = match channel {
         Some(qualified) => Some(
             names
-                .channel_node(qualified)
-                .map_err(|_| unnamed(qualified))?
+                .channel_members()
+                .get(qualified.rsplit("::").next().unwrap_or(qualified))
+                .and_then(Option::as_ref)
+                .ok_or_else(|| unnamed(qualified))?
                 .clone(),
         ),
         None => None,

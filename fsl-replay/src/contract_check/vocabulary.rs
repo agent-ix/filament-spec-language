@@ -20,8 +20,8 @@ use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::model::state::ModelState;
 use serde::{Deserialize, Serialize};
 
+use crate::certificate::subject::CheckedSubject;
 use crate::proof_result::claim_forms::{ContractCheckUnsupported, ContractForm};
-use crate::CheckedSubject;
 
 /// The checked package and native subject bindings for an operation-contract
 /// claim. Replay derives its selected clause and model systems from these inputs.

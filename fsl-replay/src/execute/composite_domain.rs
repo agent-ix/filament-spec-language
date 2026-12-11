@@ -113,7 +113,7 @@ struct Position {
 
 /// The derived positions of a claim's parameter operands, in
 /// [`DomainKey`] order.
-pub(super) struct Positions(BTreeMap<DomainKey, Position>);
+pub(crate) struct Positions(BTreeMap<DomainKey, Position>);
 
 /// One pending type position of the walk.
 struct Pending<'t> {
@@ -184,7 +184,7 @@ fn indexes(path: &Path) -> Vec<u32> {
 
 /// Derive the positions of `parameters`, each a node id and its declared
 /// type (FR-358 step 3), visiting at most `limit` type positions.
-pub(super) fn derive(
+pub(crate) fn derive(
     parameters: &[(NodeKey, &ValueType)],
     package: &CheckedPackage,
     limit: u64,
@@ -350,7 +350,7 @@ fn child<'t>(
 impl Positions {
     /// FR-358 step 4: each position's declared bound, the request's
     /// `DeclaredDomain` for its key where the request carries one.
-    pub(super) fn declare(&mut self, requested: &[DeclaredDomain]) -> Result<(), ReplayRefusal> {
+    pub(crate) fn declare(&mut self, requested: &[DeclaredDomain]) -> Result<(), ReplayRefusal> {
         let mut seen = BTreeSet::new();
         for declared in requested {
             let key = declared.domain().clone();
@@ -392,7 +392,7 @@ impl Positions {
     /// one on a key, one of the wrong kind and a `Variants` bound naming a
     /// variant its enum does not admit. The returned bounds are the harness's,
     /// by key.
-    pub(super) fn harness<'b>(
+    pub(crate) fn harness<'b>(
         &self,
         bounds: &'b [ProofBound],
     ) -> Result<BTreeMap<&'b DomainKey, &'b FiniteBound>, ReplayRefusal> {
@@ -436,7 +436,7 @@ impl Positions {
     /// reaches its declared bound. A position with no harness bound, an
     /// unbounded one and a whole-domain leaf are never covered; no position
     /// at all is covered vacuously.
-    pub(super) fn covered(&self, harness: &BTreeMap<&DomainKey, &FiniteBound>) -> bool {
+    pub(crate) fn covered(&self, harness: &BTreeMap<&DomainKey, &FiniteBound>) -> bool {
         self.0.iter().all(|(key, position)| {
             harness
                 .get(key)
