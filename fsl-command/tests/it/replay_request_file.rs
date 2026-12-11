@@ -434,7 +434,10 @@ fn a_replay_outcome_carries_and_renders_its_results() {
     .expect("replays");
     let rows = result.value.as_value()["results"].clone();
     let outcome = result.outcome.expect("an outcome document");
-    let document: Value = serde_json::from_slice(&outcome.to_bytes().expect("serializes")).unwrap();
+    let document: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&outcome).expect("serializes"),
+    )
+    .unwrap();
     assert_eq!(document["result"]["kind"], "replayed", "{document}");
     assert_eq!(document["result"]["results"], rows, "{document}");
 }
@@ -459,7 +462,10 @@ fn a_replay_package_member_refusal_uses_the_request_document_locus() {
     ))
     .expect_err("a request package without its name refuses");
     let outcome = error.outcome_document(fsl_replay::Operation::Replay);
-    let document: Value = serde_json::from_slice(&outcome.to_bytes().unwrap()).unwrap();
+    let document: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap(),
+    )
+    .unwrap();
     let locus = &document["diagnostics"][0]["locus"];
     assert_eq!(locus["kind"], "document", "{document}");
     assert!(locus["path"].is_null(), "{document}");
@@ -474,7 +480,10 @@ fn a_replay_package_member_refusal_uses_the_request_document_locus() {
     ))
     .expect_err("an absent request refuses");
     let outcome = error.outcome_document(fsl_replay::Operation::Replay);
-    let document: Value = serde_json::from_slice(&outcome.to_bytes().unwrap()).unwrap();
+    let document: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap(),
+    )
+    .unwrap();
     assert!(document["diagnostics"][0]["locus"].is_null(), "{document}");
 }
 
@@ -621,7 +630,10 @@ fn replay_with_limits_applies_the_callers_settings() {
     let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &stage)
         .expect_err("one token cannot recompile the program");
     let outcome = error.outcome_document(fsl_replay::Operation::Replay);
-    let document: Value = serde_json::from_slice(&outcome.to_bytes().unwrap()).unwrap();
+    let document: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap(),
+    )
+    .unwrap();
     let diagnostic = &document["diagnostics"][0];
     assert_eq!(diagnostic["code"], "stage_limit_exceeded", "{document}");
     assert_eq!(diagnostic["cause"], "token-count-exceeded", "{document}");
@@ -643,7 +655,10 @@ fn replay_with_limits_applies_the_callers_settings() {
     let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &emit)
         .expect_err("one byte cannot hold the recompiled package");
     let outcome = error.outcome_document(fsl_replay::Operation::Replay);
-    let document: Value = serde_json::from_slice(&outcome.to_bytes().unwrap()).unwrap();
+    let document: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap(),
+    )
+    .unwrap();
     let diagnostic = &document["diagnostics"][0];
     assert_eq!(diagnostic["code"], "stage_limit_exceeded", "{document}");
     assert!(

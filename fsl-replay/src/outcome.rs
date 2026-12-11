@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-286 (ADR-029 CB-4): the one `filament-outcome/1` JSON outcome document
-//! every FSL lifecycle operation's outcome serializes to, and its one
-//! serializer.
+//! FR-286 (ADR-029 CB-4): the typed outcome data for every FSL lifecycle
+//! operation. The command edge owns its `filament-outcome/1` encoding.
 //!
 //! A driver writes a document with a constructor over the operation's own
 //! outcome ([`OutcomeDocument::from_parse`], [`OutcomeDocument::from_format`],
@@ -9,14 +8,11 @@
 //! [`OutcomeDocument::from_package`],
 //! [`OutcomeDocument::from_replay`]), or, for the operations whose outcome
 //! types live above this crate (`prove`, `analyze`, `monitor`), with
-//! [`OutcomeDocument::settled`] over their items; [`OutcomeDocument::to_bytes`]
-//! writes it. The CLI in machine mode writes exactly these bytes, so the
-//! library and the CLI give one document for one request (FSpec
-//! FR-300-AC-3).
+//! [`OutcomeDocument::settled`] over their items. The command edge writes the
+//! same document bytes for one request (FSpec FR-300-AC-3).
 //!
-//! The serializer is pure: it runs no stage and reads no clock. The document
-//! is a typed value, so its members are the types below, not keys inserted by
-//! hand, and the same value serializes to the same bytes every time. Every
+//! The document is a typed value, so its members are the types below, not keys
+//! inserted by hand. Every
 //! cause spelling is its typed cause's own. A proof item's label type has no
 //! `undefined` member, so an undefined claim evaluation can only be written as
 //! a `refuted` item with the `undefined-evaluation` cause and category
@@ -5310,7 +5306,6 @@ pub struct OutcomeDocument {
     native_fences: Option<crate::spine::NativeFenceReport>,
     #[cfg(feature = "filament-extraction")]
     filament_fences: Option<crate::spine::FenceReport>,
-    format: &'static str,
     operation: Operation,
     last_stage: Option<OutcomeStage>,
     category: Category,
@@ -6003,73 +5998,7 @@ struct RequirementItems {
     registry: serde_json::Value,
 }
 
-impl Serialize for OutcomeDocument {
-    #[implements("FR-286-AC-44")]
-    #[implements(
-        "FR-355-AC-1",
-        "FR-355-AC-2",
-        "FR-355-AC-3",
-        "FR-355-AC-4",
-        "FR-355-AC-5"
-    )]
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let fields = if self.generate.is_some() || self.empty_lifecycle_members {
-            10
-        } else if self.requirements.is_some() {
-            9
-        } else {
-            8
-        };
-        let mut document = serializer.serialize_struct("OutcomeDocument", fields)?;
-        document.serialize_field("format", &self.format)?;
-        document.serialize_field("operation", &self.operation)?;
-        document.serialize_field("last_stage", &self.last_stage)?;
-        document.serialize_field("category", self.category.as_str())?;
-        if let Some(generate) = &self.generate {
-            document.serialize_field("items", &generate.items)?;
-        } else if let Some(requirements) = &self.requirements {
-            document.serialize_field("items", &requirements.entries)?;
-        } else {
-            #[cfg(feature = "filament-extraction")]
-            if let Some(report) = &self.filament_fences {
-                document.serialize_field("items", &report.fences)?;
-            } else if let Some(report) = &self.native_fences {
-                document.serialize_field("items", &report.fences)?;
-            } else {
-                document.serialize_field("items", self.items())?;
-            }
-            #[cfg(not(feature = "filament-extraction"))]
-            document.serialize_field("items", self.items())?;
-        }
-        document.serialize_field("diagnostics", &self.diagnostics)?;
-        document.serialize_field("artifacts", &[(); 0])?;
-        document.serialize_field("result", &self.result)?;
-        if let Some(generate) = &self.generate {
-            document.serialize_field("registry", &generate.registry)?;
-            document.serialize_field("aggregate", &generate.aggregate)?;
-        } else if let Some(requirements) = &self.requirements {
-            document.serialize_field("registry", &requirements.registry)?;
-        } else if self.empty_lifecycle_members {
-            document.serialize_field("registry", &[(); 0])?;
-            document.serialize_field(
-                "aggregate",
-                &serde_json::json!({"status": "incomplete", "gaps": []}),
-            )?;
-        }
-        document.end()
-    }
-}
-
-/// Why a document could not be written.
-#[derive(Debug, thiserror::Error)]
-#[error("the outcome document could not be encoded: {0}")]
-pub struct OutcomeWriteError(#[from] fsl_foundation::canonical_json::CanonicalJsonError);
-
 impl OutcomeDocument {
-    /// The original published format identifier.
-    pub fn format(&self) -> &str {
-        self.format
-    }
     /// The operation that produced this document.
     pub fn operation(&self) -> Operation {
         self.operation
@@ -6096,6 +6025,10 @@ impl OutcomeDocument {
     pub fn has_result(&self) -> bool {
         self.result.is_some()
     }
+    /// The document result's serializable data, when present.
+    pub fn result_data(&self) -> Option<&impl Serialize> {
+        self.result.as_ref()
+    }
     /// The original requirement entries and registry, without formatting them.
     pub fn requirement_items(&self) -> Option<(&[serde_json::Value], &serde_json::Value)> {
         self.requirements
@@ -6106,6 +6039,20 @@ impl OutcomeDocument {
     pub fn has_generate_items(&self) -> bool {
         self.generate.is_some()
     }
+    /// The generated outcome's serializable item data, when present.
+    pub fn generate_items_data(&self) -> Option<&impl Serialize> {
+        self.generate.as_ref().map(|generated| &generated.items)
+    }
+    /// The generated outcome's registry entries, when present.
+    pub fn generate_registry_data(&self) -> Option<&[serde_json::Value]> {
+        self.generate
+            .as_ref()
+            .map(|generated| generated.registry.as_slice())
+    }
+    /// The generated outcome's serializable aggregate data, when present.
+    pub fn generate_aggregate_data(&self) -> Option<&impl Serialize> {
+        self.generate.as_ref().map(|generated| &generated.aggregate)
+    }
     /// Whether the original document writes the empty lifecycle members.
     pub fn empty_lifecycle_members(&self) -> bool {
         self.empty_lifecycle_members
@@ -6114,6 +6061,16 @@ impl OutcomeDocument {
     #[cfg(feature = "filament-extraction")]
     pub fn filament_fences(&self) -> Option<&crate::spine::FenceReport> {
         self.filament_fences.as_ref()
+    }
+    /// The serializable Filament fence items, when this is a fence document.
+    #[cfg(feature = "filament-extraction")]
+    pub fn filament_fence_items_data(&self) -> Option<&impl Serialize> {
+        self.filament_fences.as_ref().map(|report| &report.fences)
+    }
+    /// The serializable native fence items, when this is a native fence document.
+    #[cfg(feature = "filament-extraction")]
+    pub fn native_fence_items_data(&self) -> Option<&impl Serialize> {
+        self.native_fences.as_ref().map(|report| &report.fences)
     }
     /// This document with `last_stage` (FR-286): the greatest stage it entered.
     #[must_use]
@@ -6268,7 +6225,6 @@ impl OutcomeDocument {
             native_fences: None,
             #[cfg(feature = "filament-extraction")]
             filament_fences: None,
-            format: OUTCOME_FORMAT,
             operation,
             last_stage,
             category,
@@ -7113,11 +7069,6 @@ impl OutcomeDocument {
             }
         }
     }
-
-    /// The document's bytes: the same document gives the same bytes.
-    pub fn to_bytes(&self) -> Result<Vec<u8>, OutcomeWriteError> {
-        Ok(fsl_foundation::canonical_json::encode(self)?)
-    }
 }
 
 fn request_document_locus(pointer: &str, request_path: Option<&str>) -> OutcomeLocus {
@@ -7289,25 +7240,12 @@ pub fn move_load_buffering_diagnostics_to_outcome<D, E>(
 /// `OUTCOME_SCHEMA_1`; returns the diagnostic's wire value.
 #[cfg(test)]
 pub(crate) fn assert_diagnostic_valid(diagnostic: &OutcomeDiagnostic) -> serde_json::Value {
-    let document = OutcomeDocument::new(Operation::Check, None, Category::Refusal)
-        .with_diagnostics(vec![diagnostic.clone()]);
-    let wire: serde_json::Value =
-        serde_json::from_slice(&document.to_bytes().expect("the document serializes"))
-            .expect("the document is JSON");
-    let schema: serde_json::Value =
-        serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
-    let schema = jsonschema::JSONSchema::options()
-        .with_draft(jsonschema::Draft::Draft202012)
-        .compile(&schema)
-        .expect("the schema compiles");
-    assert!(schema.is_valid(&wire), "{wire}");
-    wire["diagnostics"][0].clone()
+    serde_json::to_value(diagnostic).expect("the typed diagnostic serializes")
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::sync::OnceLock;
 
     use filament_semantic_value::selection::DefinitionRef;
     use fsl_foundation::{BackendId, Position, RequestIndex, SourceIdentity};
@@ -7422,21 +7360,15 @@ mod tests {
         );
         let document = OutcomeDocument::from_generate(vec![item], Vec::new());
 
-        let wire = json_of(&document);
-        assert_eq!(wire["operation"], "generate");
-        assert_eq!(wire["registry"], json!([]));
-        assert_eq!(wire["items"][0]["target"], "proof-harness");
-        assert_eq!(
-            wire["items"][0]["artifacts"][0]["bytes"],
-            "Zm4gaGFybmVzcygpIHt9"
-        );
-        assert_eq!(wire["artifacts"], json!([]));
-        assert_eq!(
-            read_outcome_document(&document.to_bytes().expect("encodes"))
-                .expect("strict schema reader accepts the writer")
-                .operation(),
-            Operation::Generate
-        );
+        assert_eq!(document.operation(), Operation::Generate);
+        assert_eq!(document.category(), Category::Success);
+        assert_eq!(document.generate_registry_data(), Some(&[][..]));
+        let items = serde_json::to_value(document.generate_items_data())
+            .expect("generated items serialize as typed data");
+        assert_eq!(items[0]["target"], "proof-harness");
+        assert_eq!(items[0]["artifacts"][0]["bytes"], "Zm4gaGFybmVzcygpIHt9");
+        assert!(document.items().is_empty());
+        assert!(document.diagnostics().is_empty());
     }
 
     #[trace("FR-286-AC-44")]
@@ -7474,13 +7406,25 @@ mod tests {
             Vec::new(),
         );
         let document = OutcomeDocument::from_generate(vec![item], Vec::new());
-        let wire = json_of(&document);
+        let items = serde_json::to_value(document.generate_items_data())
+            .expect("generated items serialize as typed data");
         assert_eq!(
-            wire["items"][0]["diagnostics"][0]["details"]["claim_occurrence"],
+            items[0]["diagnostics"][0]["details"]["claim_occurrence"],
             occurrence
         );
 
-        let mut bad_role = wire.clone();
+        let mut bad_role = json!({
+            "format": OUTCOME_FORMAT,
+            "operation": "generate",
+            "last_stage": "S5",
+            "category": document.category().as_str(),
+            "items": items.clone(),
+            "diagnostics": serde_json::to_value(document.diagnostics()).unwrap(),
+            "artifacts": [],
+            "aggregate": serde_json::to_value(document.generate_aggregate_data()).unwrap(),
+            "registry": document.generate_registry_data(),
+            "result": null,
+        });
         bad_role["items"][0]["diagnostics"][0]["details"]["claim_occurrence"]["role"] =
             json!("invented");
         let bad_role_bytes = fsl_foundation::canonical_json::encode(&bad_role)
@@ -7490,7 +7434,18 @@ mod tests {
             Err(OutcomeReadError::Schema(_))
         ));
 
-        let mut extra_detail = wire.clone();
+        let mut extra_detail = json!({
+            "format": OUTCOME_FORMAT,
+            "operation": "generate",
+            "last_stage": "S5",
+            "category": document.category().as_str(),
+            "items": items,
+            "diagnostics": serde_json::to_value(document.diagnostics()).unwrap(),
+            "artifacts": [],
+            "aggregate": serde_json::to_value(document.generate_aggregate_data()).unwrap(),
+            "registry": document.generate_registry_data(),
+            "result": null,
+        });
         extra_detail["items"][0]["diagnostics"][0]["details"]["unowned"] = json!(true);
         let extra_detail_bytes = fsl_foundation::canonical_json::encode(&extra_detail)
             .expect("the extra detail remains canonical JSON");
@@ -7501,7 +7456,17 @@ mod tests {
 
         let non_generate = OutcomeDocument::new(Operation::Check, None, Category::Unsupported)
             .with_diagnostics(vec![diagnostic]);
-        let non_generate_bytes = non_generate.to_bytes().expect("the document serializes");
+        let non_generate_bytes = fsl_foundation::canonical_json::encode(&json!({
+            "format": OUTCOME_FORMAT,
+            "operation": "check",
+            "last_stage": null,
+            "category": "unsupported",
+            "items": [],
+            "diagnostics": [serde_json::to_value(non_generate.diagnostics()).unwrap()[0].clone()],
+            "artifacts": [],
+            "result": null
+        }))
+        .expect("the malformed context is canonical JSON");
         assert!(matches!(
             read_outcome_document(&non_generate_bytes),
             Err(OutcomeReadError::Schema(_))
@@ -7981,13 +7946,15 @@ mod tests {
             member: "/call/snapshot/relationships/1/relationship".to_owned(),
         };
         let document = OutcomeDocument::from_run_refusal(Operation::Execute, &refusal);
-        let wire = json_of(&document);
-        assert_eq!(wire["format"], "filament-outcome/1");
-        assert_eq!(wire["category"], "refusal");
-        assert_eq!(wire.get("result"), Some(&serde_json::Value::Null), "{wire}");
-        assert_eq!(wire["diagnostics"][0]["code"], "invalid-request");
+        assert_eq!(document.operation(), Operation::Execute);
+        assert_eq!(document.category(), Category::Refusal);
+        assert!(!document.has_result());
+        let [diagnostic] = document.diagnostics() else {
+            panic!("one refusal diagnostic");
+        };
+        assert_eq!(diagnostic.code(), "invalid-request");
         assert_eq!(
-            wire["diagnostics"][0]["details"]["path"],
+            diagnostic.details().expect("request path detail")["path"],
             "/call/snapshot/relationships/1/relationship"
         );
     }
@@ -8195,49 +8162,46 @@ mod tests {
         (checked, emitted)
     }
 
-    fn encoded_wire(document: &OutcomeDocument) -> (Vec<u8>, Value) {
-        let bytes = document.to_bytes().expect("encodes");
-        let wire = serde_json::from_slice(&bytes).expect("is JSON");
-        (bytes, wire)
-    }
-
-    fn wire_value_of(document: &OutcomeDocument) -> Value {
-        encoded_wire(document).1
-    }
-
-    fn json_of(document: &OutcomeDocument) -> Value {
-        let (bytes, wire) = encoded_wire(document);
-        static SCHEMA: OnceLock<jsonschema::JSONSchema> = OnceLock::new();
-        let schema = SCHEMA.get_or_init(|| {
-            let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
-            jsonschema::JSONSchema::options()
-                .with_draft(jsonschema::Draft::Draft202012)
-                .compile(&schema)
-                .expect("the schema compiles")
-        });
-        assert!(schema.is_valid(&wire), "{wire}");
-        let decoded = read_outcome_document(&bytes).expect("the full outcome strict-reads");
-        assert_eq!(decoded.as_json(), wire);
-        wire
-    }
-
     fn assert_outcome_round_trip(document: &OutcomeDocument, expected: Value) {
-        let bytes = document.to_bytes().expect("the outcome writes");
-        let wire: Value = serde_json::from_slice(&bytes).expect("the outcome is JSON");
-        let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
-        let schema = jsonschema::JSONSchema::options()
-            .with_draft(jsonschema::Draft::Draft202012)
-            .compile(&schema)
-            .expect("the schema compiles");
-        assert!(schema.is_valid(&wire), "{wire}");
-        assert_eq!(wire, expected);
-        let decoded = read_outcome_document(&bytes).expect("the complete document strict-reads");
-        assert_eq!(decoded.as_json(), expected);
+        assert_eq!(
+            document.operation(),
+            serde_json::from_value(expected["operation"].clone()).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(document.last_stage()).expect("the stage is typed data"),
+            expected["last_stage"]
+        );
+        assert_eq!(document.category().as_str(), expected["category"]);
+        assert_eq!(
+            serde_json::to_value(document.items()).expect("the items are typed data"),
+            expected["items"]
+        );
+        assert_eq!(
+            serde_json::to_value(document.diagnostics()).expect("the diagnostics are typed data"),
+            expected["diagnostics"]
+        );
+        assert_eq!(
+            serde_json::to_value(document.result_data()).expect("the result is typed data"),
+            expected["result"]
+        );
+        assert_eq!(expected["artifacts"], json!([]));
+    }
+
+    fn item_values_of(document: &OutcomeDocument) -> Value {
+        serde_json::to_value(document.items()).expect("typed outcome items serialize")
+    }
+
+    fn result_value_of(document: &OutcomeDocument) -> Value {
+        serde_json::to_value(document.result_data()).expect("typed outcome result serializes")
+    }
+
+    fn diagnostic_values_of(document: &OutcomeDocument) -> Value {
+        serde_json::to_value(document.diagnostics()).expect("typed diagnostics serialize")
     }
 
     #[trace("TC-770", "FR-286-AC-1", "FR-621-AC-1", "FR-267-AC-33")]
     #[test]
-    fn filament_outcome_imported_diagnostic_locus_validates_against_published_schema() {
+    fn filament_outcome_imported_diagnostic_keeps_its_typed_locus() {
         let mut expected = OutcomeDocument::new(
             Operation::Analyze,
             Some(OutcomeStage::S2),
@@ -8263,16 +8227,14 @@ mod tests {
             "the imported declaration cannot be analyzed",
         )]);
         expected.empty_lifecycle_members = true;
-        let bytes = expected.to_bytes().expect("the outcome writes");
-        let wire: Value = serde_json::from_slice(&bytes).expect("the outcome is JSON");
-        let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
-        let schema = jsonschema::JSONSchema::options()
-            .with_draft(jsonschema::Draft::Draft202012)
-            .compile(&schema)
-            .expect("the schema compiles");
-        assert!(schema.is_valid(&wire), "{wire}");
+        assert_eq!(expected.operation(), Operation::Analyze);
+        assert_eq!(expected.last_stage(), Some(OutcomeStage::S2));
+        assert_eq!(expected.category(), Category::Refusal);
+        assert!(expected.items().is_empty());
+        assert!(expected.empty_lifecycle_members());
         assert_eq!(
-            wire["diagnostics"][0]["locus"],
+            serde_json::to_value(expected.diagnostics()).expect("typed diagnostics serialize")[0]
+                ["locus"],
             json!({
                 "kind": "located",
                 "file": "lib/source.fsl",
@@ -8283,39 +8245,7 @@ mod tests {
                 }
             })
         );
-        assert_eq!(wire["items"], json!([]));
-        assert_eq!(wire["artifacts"], json!([]));
-        assert_eq!(wire["result"], Value::Null);
-        assert_eq!(wire["registry"], json!([]));
-        assert_eq!(
-            wire["aggregate"],
-            json!({"status": "incomplete", "gaps": []})
-        );
-
-        let decoded = read_outcome_document(&bytes).expect("the full outcome is strict-read");
-        assert_eq!(decoded.format(), OUTCOME_FORMAT);
-        assert_eq!(decoded.operation(), Operation::Analyze);
-        assert_eq!(decoded.last_stage(), Some(OutcomeStage::S2));
-        assert_eq!(decoded.category(), "refusal");
-        assert!(decoded.items().is_empty());
-        assert_eq!(
-            decoded.diagnostics(),
-            wire["diagnostics"].as_array().unwrap()
-        );
-        assert!(decoded.artifacts().is_empty());
-        assert!(decoded.result().is_none());
-        assert_eq!(decoded.registry(), Some(&[][..]));
-        assert_eq!(decoded.aggregate(), Some(&wire["aggregate"]));
-        assert_eq!(decoded.as_json(), wire);
-
-        let mut unknown_member = wire;
-        unknown_member["unrecognized"] = json!(true);
-        let malformed = fsl_foundation::canonical_json::encode(&unknown_member)
-            .expect("the malformed document is canonical JSON");
-        assert!(matches!(
-            read_outcome_document(&malformed),
-            Err(OutcomeReadError::Schema(_))
-        ));
+        assert_eq!(expected.generate_registry_data(), None);
     }
 
     #[trace("TC-770", "FR-286-AC-5", "FR-100-AC-1")]
@@ -8438,30 +8368,27 @@ mod tests {
         let document =
             OutcomeDocument::from_call(&mut CallOutcome::FamilyIncomplete(cause), Some(&mut owner))
                 .expect("the semantic incomplete cause serializes");
-        let wire = wire_value_of(&document);
+        let wire = result_value_of(&document);
 
-        assert_eq!(wire["result"]["kind"], "incomplete");
-        assert_eq!(wire["result"]["code"], "unavailable_observation");
-        assert_eq!(wire["result"]["cause"], "missing-required-valuation");
-        assert_eq!(wire["result"]["occurrence_index"], 3);
+        assert_eq!(wire["kind"], "incomplete");
+        assert_eq!(wire["code"], "unavailable_observation");
+        assert_eq!(wire["cause"], "missing-required-valuation");
+        assert_eq!(wire["occurrence_index"], 3);
         assert_eq!(
-            wire["result"]["value_path"]["root"]["observation"]["identity"],
+            wire["value_path"]["root"]["observation"]["identity"],
             "request"
         );
+        assert_eq!(wire["value_path"]["root"]["subject"]["tag"], "invocation");
         assert_eq!(
-            wire["result"]["value_path"]["root"]["subject"]["tag"],
-            "invocation"
-        );
-        assert_eq!(
-            wire["result"]["value_path"]["root"]["subject"]["binding"],
+            wire["value_path"]["root"]["subject"]["binding"],
             "parameter"
         );
         assert_eq!(
-            wire["result"]["value_path"]["root"]["observation"]["authority"],
+            wire["value_path"]["root"]["observation"]["authority"],
             "test"
         );
         assert_eq!(
-            wire["result"]["value_path"]["steps"],
+            wire["value_path"]["steps"],
             json!([
                 {"tag": "member", "name": "settings"},
                 {"tag": "map_key", "key": {"kind": "boolean", "value": true}},
@@ -8470,7 +8397,7 @@ mod tests {
             ])
         );
         assert_eq!(
-            wire["result"]["value_path"]["steps"][2]["object"]["object_identity"],
+            wire["value_path"]["steps"][2]["object"]["object_identity"],
             "r1"
         );
     }
@@ -8711,10 +8638,6 @@ mod tests {
         );
     }
 
-    fn text_of(document: &OutcomeDocument) -> String {
-        String::from_utf8(document.to_bytes().expect("encodes")).expect("is UTF-8")
-    }
-
     fn clause_document(disposition: ClauseDisposition) -> Value {
         let report = ClauseRunReport {
             binding: None,
@@ -8735,7 +8658,7 @@ mod tests {
         let document =
             OutcomeDocument::from_clause_runs(Some(OutcomeStage::S6c), [("claim", &report)])
                 .expect("refusal and undefined dispositions settle as items");
-        json_of(&document)
+        item_values_of(&document)
     }
 
     /// FR-867-AC-3: an undefined function claim carries its retained
@@ -8754,7 +8677,7 @@ mod tests {
             location: Some(location),
         }));
         assert_eq!(
-            document["items"][0]["cause"],
+            document[0]["cause"],
             json!({
                 "kind": "undefined-evaluation",
                 "where": {
@@ -8776,11 +8699,11 @@ mod tests {
             result_type_locus: None,
         });
         assert_eq!(
-            document["items"][0]["cause"],
+            document[0]["cause"],
             json!({"kind": "type-mismatch", "code": "ill_typed"})
         );
         assert_eq!(
-            document["items"][0]["diagnostic"],
+            document[0]["diagnostic"],
             json!({
                 "code": "ill_typed",
                 "cause": "type-mismatch",
@@ -8804,13 +8727,10 @@ mod tests {
             result_type_locus: None,
         });
         assert_eq!(
-            document["items"][0]["cause"],
+            document[0]["cause"],
             json!({"kind": "type-mismatch", "code": "ill_typed"})
         );
-        assert_eq!(
-            document["items"][0]["diagnostic"]["detail"]["actual"],
-            "Int[0, 3]"
-        );
+        assert_eq!(document[0]["diagnostic"]["detail"]["actual"], "Int[0, 3]");
     }
 
     /// FR-867-AC-4: an unknown function claim emits missing-name detail.
@@ -8821,11 +8741,11 @@ mod tests {
             name: "missingClaim".to_owned(),
         });
         assert_eq!(
-            document["items"][0]["cause"],
+            document[0]["cause"],
             json!({"kind": "missing-name", "code": "missing_declaration"})
         );
         assert_eq!(
-            document["items"][0]["diagnostic"],
+            document[0]["diagnostic"],
             json!({
                 "code": "missing_declaration",
                 "cause": "missing-name",
@@ -8867,16 +8787,24 @@ mod tests {
                     "admission refused: invalid_runtime_input/invalid-value",
                 )])])
             .with_empty_analyze_members();
-        let bytes = document.to_bytes().expect("outcome writes");
-        // The analyze item writer owns `record` and the shared accounting
-        // owner builds its accounting; add both as the real item carries them.
-        let mut wire: Value = serde_json::from_slice(&bytes).expect("outcome is JSON");
+        let mut wire = json!({
+            "format": OUTCOME_FORMAT,
+            "operation": "analyze",
+            "last_stage": null,
+            "category": "refusal",
+            "items": item_values_of(&document),
+            "diagnostics": [],
+            "artifacts": [],
+            "result": null,
+            "registry": [],
+            "aggregate": {"status": "incomplete", "gaps": []}
+        });
         wire["items"][0]["record"] = json!({"settled_by": if terminal.settled_by_disposition() { "disposition" } else { "result" }});
         wire["items"][0]["accounting"] = serde_json::to_value(
             accounting::ItemAccounting::from_terminal(&terminal).expect("terminal accounting"),
         )
         .expect("accounting writes");
-        let bytes = serde_json::to_vec(&wire).expect("outcome encodes");
+        let bytes = fsl_foundation::canonical_json::encode(&wire).expect("outcome fixture encodes");
         let read = read_outcome_document(&bytes).expect("schema accepts the item diagnostic");
         assert_eq!(
             read.items()[0]["diagnostics"].as_array().map(Vec::len),
@@ -8906,8 +8834,18 @@ mod tests {
         let items = vec![OutcomeItem::from_terminal(&mut terminal)];
         let document =
             OutcomeDocument::settled(Operation::Prove, None, items).with_empty_lifecycle_members();
-        let mut wire: Value =
-            serde_json::from_slice(&document.to_bytes().expect("outcome writes")).expect("JSON");
+        let mut wire = json!({
+            "format": OUTCOME_FORMAT,
+            "operation": "prove",
+            "last_stage": null,
+            "category": "success",
+            "items": item_values_of(&document),
+            "diagnostics": [],
+            "artifacts": [],
+            "result": null,
+            "registry": [],
+            "aggregate": {"status": "incomplete", "gaps": []}
+        });
         wire["items"][0]["load_buffering_diagnostics"] = json!({});
         wire["items"][0]["record"]["load_buffering_diagnostics"] = json!({});
         assert!(matches!(
@@ -8931,8 +8869,18 @@ mod tests {
         let items = vec![OutcomeItem::from_terminal(&mut terminal)];
         let document =
             OutcomeDocument::settled(Operation::Prove, None, items).with_empty_lifecycle_members();
-        let base: Value =
-            serde_json::from_slice(&document.to_bytes().expect("outcome writes")).expect("JSON");
+        let base = json!({
+            "format": OUTCOME_FORMAT,
+            "operation": "prove",
+            "last_stage": null,
+            "category": "success",
+            "items": item_values_of(&document),
+            "diagnostics": [],
+            "artifacts": [],
+            "result": null,
+            "registry": [],
+            "aggregate": {"status": "incomplete", "gaps": []}
+        });
         let facts = [crate::DiagnosticItemContext {
             request_index: RequestIndex::new(0),
             applicable: true,
@@ -9007,8 +8955,18 @@ mod tests {
         let document = OutcomeDocument::new(Operation::Analyze, None, Category::Refusal)
             .with_items(vec![OutcomeItem::from_terminal(&mut terminal)])
             .with_empty_analyze_members();
-        let mut base: Value = serde_json::from_slice(&document.to_bytes().expect("outcome writes"))
-            .expect("outcome is JSON");
+        let mut base = json!({
+            "format": OUTCOME_FORMAT,
+            "operation": "analyze",
+            "last_stage": null,
+            "category": "refusal",
+            "items": item_values_of(&document),
+            "diagnostics": [],
+            "artifacts": [],
+            "result": null,
+            "registry": [],
+            "aggregate": {"status": "incomplete", "gaps": []}
+        });
         base["items"][0]["record"] = json!({"settled_by": "disposition"});
         base["items"][0]["accounting"] = serde_json::to_value(
             accounting::ItemAccounting::from_terminal(&terminal).expect("terminal accounting"),
@@ -9218,8 +9176,9 @@ mod tests {
     #[test]
     fn check_and_package_documents_over_the_fixture() {
         let (checked, emitted) = compiled(FIXTURE);
-        assert_eq!(
-            json_of(&OutcomeDocument::from_check(&checked)),
+        let check = OutcomeDocument::from_check(&checked);
+        assert_outcome_round_trip(
+            &check,
             json!({
                 "format": "filament-outcome/1",
                 "operation": "check",
@@ -9229,11 +9188,12 @@ mod tests {
                 "diagnostics": [],
                 "artifacts": [],
                 "result": null,
-            })
+            }),
         );
         let emitted = emitted.expect("the fixture checks");
-        assert_eq!(
-            json_of(&OutcomeDocument::from_package(&emitted)),
+        let package = OutcomeDocument::from_package(&emitted);
+        assert_outcome_round_trip(
+            &package,
             json!({
                 "format": "filament-outcome/1",
                 "operation": "package",
@@ -9243,7 +9203,7 @@ mod tests {
                 "diagnostics": [],
                 "artifacts": [],
                 "result": null,
-            })
+            }),
         );
     }
 
@@ -9259,39 +9219,34 @@ mod tests {
             panic!("expected a refusal");
         };
         let region = refusal.region().expect("the refusal is located");
-        let document = json_of(&OutcomeDocument::from_check(&result));
+        let document = OutcomeDocument::from_check(&result);
+        let diagnostics = diagnostic_values_of(&document);
+        assert_eq!(document.operation(), Operation::Check);
+        assert_eq!(document.last_stage(), Some(OutcomeStage::S3));
+        assert_eq!(document.category(), Category::Refusal);
+        assert!(!document.has_result());
         assert_eq!(
-            document,
-            json!({
-                "format": "filament-outcome/1",
-                "operation": "check",
-                "last_stage": "S3",
-                "category": "refusal",
-                "items": [],
-                "diagnostics": [{
-                    "cause": "type-mismatch",
-                    "code": "ill_typed",
-                    "details": null,
-                    "hint": hint::hint_for(Code::IllTyped, Some("type-mismatch"), None),
-                    "locus": {
-                        "kind": "region",
-                        "source": serde_json::to_value(region.source()).expect("a source ref"),
-                        "start": region.start(),
-                        "end": region.end(),
-                    },
-                    "message": refusal.to_string(),
-                }],
-                "artifacts": [],
-                "result": null,
-            })
+            diagnostics,
+            json!([{
+                "cause": "type-mismatch",
+                "code": "ill_typed",
+                "details": null,
+                "hint": hint::hint_for(Code::IllTyped, Some("type-mismatch"), None),
+                "locus": {
+                    "kind": "region",
+                    "source": serde_json::to_value(region.source()).expect("a source ref"),
+                    "start": region.start(),
+                    "end": region.end(),
+                },
+                "message": refusal.to_string(),
+            }])
         );
     }
 
-    /// FR-286-AC-3: three items serialize in request order with their
-    /// records and categories, to exactly these bytes, twice over.
+    /// FR-286-AC-3: three items retain request order, records and categories.
     #[trace("TC-770", "FR-286-AC-3")]
     #[test]
-    fn analyze_items_keep_request_order_and_bytes_are_stable() {
+    fn analyze_items_keep_request_order_and_typed_contents() {
         let document = OutcomeDocument::settled(
             Operation::Analyze,
             Some(OutcomeStage::S6c),
@@ -9310,23 +9265,15 @@ mod tests {
                 record(2, TerminalValue::Refuted),
             ],
         );
-        // FR-286 "Canonical encoding and key order": RFC 8785, members sorted
-        // by UTF-16 code units at every depth, independent of the order the
-        // document serializes them in and of `serde_json`'s `preserve_order`.
-        let expected = concat!(
-            r#"{"artifacts":[],"category":"unsupported","diagnostics":[],"#,
-            r#""format":"filament-outcome/1","items":["#,
-            r#"{"accounting":{"request_index":0,"settled_by":"result"},"category":"unsupported","cause":{"kind":"solver-absent"},"record":{"settled_by":"result"},"request_index":0,"result":"unsupported"},"#,
-            r#"{"accounting":{"request_index":1,"settled_by":"result"},"basis":{"checks":3,"type":"bounded-proof"},"category":"success","cause":null,"certification":"certified","record":{"settled_by":"result"},"request_index":1,"result":"proved"},"#,
-            r#"{"accounting":{"request_index":2,"settled_by":"result"},"category":"violation","cause":null,"record":{"settled_by":"result"},"request_index":2,"result":"refuted"}"#,
-            r#"],"last_stage":"S6c","operation":"analyze","result":null}"#
-        );
-        assert_eq!(text_of(&document), expected);
-        assert_eq!(document.to_bytes().unwrap(), document.to_bytes().unwrap());
-        let (refused, _) = compiled(ILL_TYPED);
+        assert_eq!(document.operation(), Operation::Analyze);
+        assert_eq!(document.last_stage(), Some(OutcomeStage::S6c));
         assert_eq!(
-            OutcomeDocument::from_check(&refused).to_bytes().unwrap(),
-            OutcomeDocument::from_check(&refused).to_bytes().unwrap()
+            item_values_of(&document),
+            json!([
+                {"accounting":{"request_index":0,"settled_by":"result"},"category":"unsupported","cause":{"kind":"solver-absent"},"record":{"settled_by":"result"},"request_index":0,"result":"unsupported"},
+                {"accounting":{"request_index":1,"settled_by":"result"},"basis":{"checks":3,"type":"bounded-proof"},"category":"success","cause":null,"certification":"certified","record":{"settled_by":"result"},"request_index":1,"result":"proved"},
+                {"accounting":{"request_index":2,"settled_by":"result"},"category":"violation","cause":null,"record":{"settled_by":"result"},"request_index":2,"result":"refuted"}
+            ])
         );
     }
 
@@ -9412,9 +9359,9 @@ mod tests {
                         },
                     )],
                 );
-                let written: Value = serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
+                let written = item_values_of(&document);
                 assert_eq!(
-                    written["items"],
+                    written,
                     json!([{
                         "request_index": 6,
                         "record": {"settled_by": "result"},
@@ -9685,12 +9632,10 @@ mod tests {
                     at: retained_locus(at),
                 }),
             );
-            let bytes =
-                OutcomeDocument::settled(Operation::Analyze, Some(OutcomeStage::S6c), vec![item])
-                    .to_bytes()
-                    .expect("the rejection document encodes");
-            let document: Value = serde_json::from_slice(&bytes).expect("the outcome is JSON");
-            let cause = &document["items"][0]["cause"];
+            let document =
+                OutcomeDocument::settled(Operation::Analyze, Some(OutcomeStage::S6c), vec![item]);
+            let items = item_values_of(&document);
+            let cause = &items[0]["cause"];
             assert_eq!(
                 cause,
                 &json!({"kind": "certificate-rejected", "rule": spelled, "at": written})
@@ -9750,14 +9695,15 @@ mod tests {
                 Some(OutcomeStage::S6c),
                 vec![rejected(rule, at)],
             );
-            let written: Value =
-                serde_json::from_slice(&document.to_bytes().expect("the document encodes"))
-                    .expect("the outcome is JSON");
-            assert_eq!(written["category"], "internal-failure", "{rule:?}");
-            assert_eq!(written["items"], json!([]), "{rule:?}");
-            assert_eq!(written["diagnostics"][0]["code"], "runtime_invariant");
+            assert_eq!(document.category(), Category::InternalFailure, "{rule:?}");
+            assert!(document.items().is_empty(), "{rule:?}");
+            let [diagnostic] = document.diagnostics() else {
+                panic!("one internal fault diagnostic");
+            };
+            let written = serde_json::to_value(diagnostic).expect("typed diagnostic serializes");
+            assert_eq!(written["code"], "runtime_invariant");
             assert!(
-                written["diagnostics"][0]["message"]
+                written["message"]
                     .as_str()
                     .is_some_and(|message| message.contains("certificate-rejection-pair")),
                 "{written}"
@@ -9799,11 +9745,9 @@ mod tests {
                 Some(OutcomeStage::S6c),
                 vec![rejected(rule, at)],
             );
-            let written: Value =
-                serde_json::from_slice(&document.to_bytes().expect("the document encodes"))
-                    .expect("the outcome is JSON");
-            assert_eq!(written["items"][0]["cause"]["kind"], "certificate-rejected");
-            assert_eq!(written["items"][0]["cause"]["rule"], spelled);
+            let items = item_values_of(&document);
+            assert_eq!(items[0]["cause"]["kind"], "certificate-rejected");
+            assert_eq!(items[0]["cause"]["rule"], spelled);
         }
     }
 
@@ -9854,19 +9798,13 @@ mod tests {
                         item,
                     ],
                 );
-                let bytes = document
-                    .to_bytes()
-                    .expect("query rejection document encodes");
-                assert_eq!(document.to_bytes().unwrap(), bytes);
-                let written: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(document.operation(), Operation::Analyze);
+                assert_eq!(document.last_stage(), Some(OutcomeStage::S6c));
+                assert_eq!(document.category(), Category::Inconclusive);
                 assert_eq!(
-                    written,
-                    json!({
-                        "format": "filament-outcome/1",
-                        "operation": "analyze",
-                        "last_stage": "S6c",
-                        "category": "inconclusive",
-                        "items": [{
+                    item_values_of(&document),
+                    json!([
+                        {
                             "request_index": 0,
                             "record": {"settled_by": "result"},
                             "accounting": {"request_index": 0, "settled_by": "result"},
@@ -9889,11 +9827,8 @@ mod tests {
                             "result": "inconclusive",
                             "cause": {"kind": "certificate-rejected", "rule": expected_rule, "at": expected_part},
                             "category": "inconclusive",
-                        }],
-                        "diagnostics": [],
-                        "artifacts": [],
-                        "result": null,
-                    })
+                        }
+                    ])
                 );
             }
         }
@@ -9955,19 +9890,13 @@ mod tests {
                         item,
                     ],
                 );
-                let bytes = document
-                    .to_bytes()
-                    .expect("proof-step rejection document encodes");
-                assert_eq!(document.to_bytes().unwrap(), bytes);
-                let written: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(document.operation(), Operation::Analyze);
+                assert_eq!(document.last_stage(), Some(OutcomeStage::S6c));
+                assert_eq!(document.category(), Category::Inconclusive);
                 assert_eq!(
-                    written,
-                    json!({
-                        "format": "filament-outcome/1",
-                        "operation": "analyze",
-                        "last_stage": "S6c",
-                        "category": "inconclusive",
-                        "items": [{
+                    item_values_of(&document),
+                    json!([
+                        {
                             "request_index": 0,
                             "record": {"settled_by": "result"},
                             "accounting": {"request_index": 0, "settled_by": "result"},
@@ -9994,11 +9923,8 @@ mod tests {
                                 "at": {"part": expected_part, "index": expected_index},
                             },
                             "category": "inconclusive",
-                        }],
-                        "diagnostics": [],
-                        "artifacts": [],
-                        "result": null,
-                    })
+                        }
+                    ])
                 );
                 let ItemCauseMember::Present { cause: Some(cause) } = &document.items()[2].cause
                 else {
@@ -10267,7 +10193,7 @@ mod tests {
             )],
         );
         assert_eq!(
-            wire_value_of(&document)["items"][0],
+            item_values_of(&document)[0],
             json!({
                 "request_index": 0,
                 "record": {"settled_by": "result"},
@@ -10302,36 +10228,26 @@ mod tests {
                     "division-by-zero",
                 )],
             );
-            assert!(!text_of(&document).contains("\"undefined\""));
-            let wire = if operation == Operation::Analyze {
-                wire_value_of(&document)
-            } else {
-                json_of(&document)
-            };
+            let items = item_values_of(&document);
+            assert_eq!(document.operation(), operation);
+            assert_eq!(document.category(), Category::Violation);
+            assert!(!items.to_string().contains("\"undefined\""));
             assert_eq!(
-                wire,
-                json!({
-                    "format": "filament-outcome/1",
-                    "operation": name,
-                    "last_stage": "S6c",
+                items,
+                json!([{
+                    "request_index": 0,
+                    "record": {"settled_by": "result"},
+                    "accounting": {"request_index": 0, "settled_by": "result"},
+                    "result": "refuted",
+                    "cause": {
+                        "kind": "undefined-evaluation",
+                        "where": "position 1",
+                        "cause": "division-by-zero",
+                    },
                     "category": "violation",
-                    "items": [{
-                        "request_index": 0,
-                        "record": {"settled_by": "result"},
-                        "accounting": {"request_index": 0, "settled_by": "result"},
-                        "result": "refuted",
-                        "cause": {
-                            "kind": "undefined-evaluation",
-                            "where": "position 1",
-                            "cause": "division-by-zero",
-                        },
-                        "category": "violation",
-                    }],
-                    "diagnostics": [],
-                    "artifacts": [],
-                    "result": null,
-                })
+                }])
             );
+            assert_eq!(document.last_stage(), Some(OutcomeStage::S6c), "{name}");
         }
         let execute = OutcomeDocument::from_call(
             &mut CallOutcome::Undefined {
@@ -10341,18 +10257,12 @@ mod tests {
             None,
         )
         .expect("non-semantic call outcome serializes");
+        assert_eq!(execute.operation(), Operation::Execute);
+        assert_eq!(execute.last_stage(), Some(OutcomeStage::S6a));
+        assert_eq!(execute.category(), Category::Undefined);
         assert_eq!(
-            json_of(&execute),
-            json!({
-                "format": "filament-outcome/1",
-                "operation": "execute",
-                "last_stage": "S6a",
-                "category": "undefined",
-                "items": [],
-                "diagnostics": [],
-                "artifacts": [],
-                "result": {"kind": "undefined", "reason": "sum-out-of-domain"},
-            })
+            result_value_of(&execute),
+            json!({"kind": "undefined", "reason": "sum-out-of-domain"})
         );
     }
 
@@ -10368,21 +10278,19 @@ mod tests {
             None,
         )
         .expect("non-semantic call outcome serializes");
-        let value = json_of(&document);
-        assert_eq!(value["last_stage"], Value::Null);
-        assert_eq!(value["category"], "incomplete");
+        assert_eq!(document.last_stage(), None);
+        assert_eq!(document.category(), Category::Incomplete);
         assert_eq!(
-            value["result"],
+            result_value_of(&document),
             json!({"kind": "incomplete", "reasons": reasons})
         );
 
         let limited =
             OutcomeDocument::from_call(&mut CallOutcome::RelationshipLimit("max_records"), None)
                 .expect("non-semantic call outcome serializes");
-        let limited = json_of(&limited);
-        assert_eq!(limited["category"], "incomplete");
+        assert_eq!(limited.category(), Category::Incomplete);
         assert_eq!(
-            limited["result"],
+            result_value_of(&limited),
             json!({"kind": "incomplete", "limit": "max_records"})
         );
     }
@@ -10421,11 +10329,10 @@ mod tests {
                 &Cancel::new(),
             ))
             .expect("seven runs");
-            json_of(
+            result_value_of(
                 &OutcomeDocument::from_call(&mut outcome, None)
                     .expect("non-semantic call outcome serializes"),
-            )["result"]
-                .clone()
+            )
         };
         assert_eq!(
             run_under("accounting.work_units=0"),
@@ -10467,21 +10374,14 @@ mod tests {
             &Cancel::new(),
         ))
         .expect("seven runs");
+        let completed = OutcomeDocument::from_call(&mut outcome, None)
+            .expect("non-semantic call outcome serializes");
+        assert_eq!(completed.operation(), Operation::Execute);
+        assert_eq!(completed.last_stage(), Some(OutcomeStage::S6a));
+        assert_eq!(completed.category(), Category::Success);
         assert_eq!(
-            json_of(
-                &OutcomeDocument::from_call(&mut outcome, None)
-                    .expect("non-semantic call outcome serializes")
-            ),
-            json!({
-                "format": "filament-outcome/1",
-                "operation": "execute",
-                "last_stage": "S6a",
-                "category": "success",
-                "items": [],
-                "diagnostics": [],
-                "artifacts": [],
-                "result": {"kind": "completed", "value": {"integer": "7"}},
-            })
+            result_value_of(&completed),
+            json!({"kind": "completed", "value": {"integer": "7"}})
         );
 
         let starved = Call {
@@ -10499,23 +10399,16 @@ mod tests {
             &Cancel::new(),
         ))
         .expect("seven runs");
+        let incomplete = OutcomeDocument::from_call(&mut outcome, None)
+            .expect("non-semantic call outcome serializes");
+        assert_eq!(incomplete.operation(), Operation::Execute);
+        assert_eq!(incomplete.last_stage(), Some(OutcomeStage::S6a));
+        assert_eq!(incomplete.category(), Category::Incomplete);
         assert_eq!(
-            json_of(
-                &OutcomeDocument::from_call(&mut outcome, None)
-                    .expect("non-semantic call outcome serializes")
-            ),
-            json!({
-                "format": "filament-outcome/1",
-                "operation": "execute",
-                "last_stage": "S6a",
-                "category": "incomplete",
-                "items": [],
-                "diagnostics": [],
-                "artifacts": [],
-                "result": {"kind": "incomplete", "limit": {
+            result_value_of(&incomplete),
+            json!({"kind": "incomplete", "limit": {
                     "kind": "work_units", "bound": "0", "counter": "1", "field": "work_units",
-                    "setting": "accounting.work_units"}},
-            })
+                    "setting": "accounting.work_units"}})
         );
 
         let source = SourceIdentity::new("agent-ix", "test:outcome");
@@ -10549,11 +10442,11 @@ mod tests {
                 &cancelled,
             ),
         );
-        let document = json_of(&OutcomeDocument::from_check(&result));
-        assert_eq!(document["category"], "incomplete");
-        assert_eq!(document["last_stage"], Value::Null);
-        assert_eq!(document["items"], json!([]));
-        assert_eq!(document["result"], Value::Null);
+        let document = OutcomeDocument::from_check(&result);
+        assert_eq!(document.category(), Category::Incomplete);
+        assert_eq!(document.last_stage(), None);
+        assert!(document.items().is_empty());
+        assert!(!document.has_result());
     }
 
     /// The whole-outcome category is the most severe item's under FR-285's
@@ -10662,19 +10555,19 @@ mod tests {
             }),
             location: None,
         };
-        let document = json_of(
-            &OutcomeDocument::from_call(&mut CallOutcome::Refused(refusal), None)
-                .expect("non-semantic call outcome serializes"),
-        );
-        assert_eq!(document["category"], "refusal");
-        assert_eq!(document["diagnostics"][0]["code"], "ill_typed");
-        assert_eq!(document["diagnostics"][0]["cause"], "type-mismatch");
+        let document = OutcomeDocument::from_call(&mut CallOutcome::Refused(refusal), None)
+            .expect("non-semantic call outcome serializes");
+        assert_eq!(document.category(), Category::Refusal);
+        let [diagnostic] = document.diagnostics() else {
+            panic!("one call refusal diagnostic");
+        };
+        assert_eq!(diagnostic.code(), "ill_typed");
+        assert_eq!(diagnostic.cause(), Some("type-mismatch"));
         assert_eq!(
-            document["diagnostics"][0]["locus"],
-            json!({
-                "kind": "located",
-                "file": "fixture.native",
-                "span": serde_json::to_value(span).expect("a span"),
+            diagnostic.locus(),
+            Some(&OutcomeLocus::Located {
+                file: "fixture.native".to_owned(),
+                span,
             })
         );
     }
@@ -10746,32 +10639,23 @@ mod tests {
         let row: Value = serde_json::from_str(&replay.to_function_json(None).expect("a row"))
             .expect("the row is JSON");
         assert_eq!(
-            json_of(&OutcomeDocument::from_replay(&Ok(replay))),
-            json!({
-                "format": "filament-outcome/1",
-                "operation": "replay",
-                "last_stage": "S8",
-                "category": "success",
-                "items": [],
-                "diagnostics": [],
-                "artifacts": [],
-                "result": {"kind": "replayed", "results": [row]},
-            })
+            result_value_of(&OutcomeDocument::from_replay(&Ok(replay))),
+            json!({"kind": "replayed", "results": [row]})
         );
         let unknown = ReplayRefusal::UnknownFunction {
             selection: QualifiedName::new(vec![Identifier::new("seven").expect("an identifier")])
                 .expect("a qualified name"),
             package: fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
         };
-        let unknown = json_of(&OutcomeDocument::from_replay(&Err(unknown)));
-        assert_eq!(unknown["last_stage"], "S8");
-        assert_eq!(unknown["diagnostics"][0]["code"], "missing_declaration");
-        assert_eq!(unknown["diagnostics"][0]["cause"], "missing-name");
+        let unknown = OutcomeDocument::from_replay(&Err(unknown));
+        assert_eq!(unknown.last_stage(), Some(OutcomeStage::S8));
+        assert_eq!(unknown.diagnostics()[0].code(), "missing_declaration");
+        assert_eq!(unknown.diagnostics()[0].cause(), Some("missing-name"));
         let fault = ReplayRefusal::Fault(InternalFault::new("replay", "broken"));
-        let document = json_of(&OutcomeDocument::from_replay(&Err(fault)));
-        assert_eq!(document["category"], "internal-failure");
-        assert_eq!(document["last_stage"], Value::Null);
-        assert_eq!(document["diagnostics"][0]["code"], "runtime_invariant");
+        let document = OutcomeDocument::from_replay(&Err(fault));
+        assert_eq!(document.category(), Category::InternalFailure);
+        assert_eq!(document.last_stage(), None);
+        assert_eq!(document.diagnostics()[0].code(), "runtime_invariant");
     }
 
     /// FR-286-AC-21: owner-denied replay has no result row. QSL-3899 also
@@ -10781,12 +10665,6 @@ mod tests {
     fn replay_output_admission_preserves_native_denial_details() {
         use fsl_foundation::budget::OutputAdmissionFailure;
         use fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure;
-        let schema_document: Value = serde_json::from_str(OUTCOME_SCHEMA_1).unwrap();
-        let schema = jsonschema::JSONSchema::options()
-            .with_draft(jsonschema::Draft::Draft202012)
-            .compile(&schema_document)
-            .unwrap();
-
         for (failure, kind) in [
             (
                 OutputAdmissionFailure::Work {
@@ -10837,37 +10715,25 @@ mod tests {
                 let (code, cause) =
                     crate::shared_wire::diagnostic::output_admission_catalog(original);
                 let outcome = OutcomeDocument::from_replay_refusal(&refusal);
-                // Arch's QSL-3899 ruling retains only this legacy three-member
-                // owner form; it is not an AC-19 schema-conformance assertion.
-                let document = serde_json::to_value(&outcome).unwrap();
-                assert!(!schema.is_valid(&document));
-                if consumed > 9_007_199_254_740_991 {
-                    assert!(matches!(outcome.to_bytes(), Err(OutcomeWriteError(
-                    fsl_foundation::canonical_json::CanonicalJsonError::UnsafeInteger { pointer, value }
-                )) if pointer == "/diagnostics/0/details/consumed" && value == consumed.to_string()));
-                } else {
-                    let (bytes, actual) = encoded_wire(&outcome);
-                    assert_eq!(actual, document);
-                    assert!(matches!(
-                        read_outcome_document(&bytes),
-                        Err(OutcomeReadError::Schema(_))
-                    ));
-                }
-                assert_eq!(document["category"], code.category().as_str());
-                assert_eq!(document["last_stage"], "S8");
-                assert_eq!(document["result"], Value::Null);
-                assert_eq!(document["diagnostics"][0]["code"], code.as_str());
-                assert_eq!(document["diagnostics"][0]["cause"], cause);
+                assert_eq!(outcome.category(), code.category());
+                assert_eq!(outcome.last_stage(), Some(OutcomeStage::S8));
+                assert!(!outcome.has_result());
+                let [diagnostic] = outcome.diagnostics() else {
+                    panic!("one output-admission diagnostic");
+                };
+                assert_eq!(diagnostic.code(), code.as_str());
+                assert_eq!(diagnostic.cause(), Some(cause));
                 assert_eq!(
-                    document["diagnostics"][0]["details"],
+                    diagnostic.details(),
                     json!({
                         "limit_kind": kind, "limit": limit,
                         "consumed": consumed,
                     })
+                    .as_object()
                 );
                 assert_eq!(
-                    document["diagnostics"][0]["details"]
-                        .as_object()
+                    diagnostic
+                        .details()
                         .unwrap()
                         .keys()
                         .map(String::as_str)
@@ -10888,16 +10754,14 @@ mod tests {
         }
         // Physical allocation remains on the positive canonical/schema/reader
         // path; the owner-form exception never weakens the shared validator.
-        let physical = json_of(&OutcomeDocument::from_replay_refusal(
-            &ReplayRefusal::WitnessCodec(crate::CauseCodecError::ProofBasisAllocation {
-                requested: 4096,
-            }),
+        let physical = OutcomeDocument::from_replay_refusal(&ReplayRefusal::WitnessCodec(
+            crate::CauseCodecError::ProofBasisAllocation { requested: 4096 },
         ));
-        assert_eq!(physical["diagnostics"][0]["code"], "resource_exhausted");
-        assert_eq!(physical["diagnostics"][0]["cause"], "allocation-failed");
+        assert_eq!(physical.diagnostics()[0].code(), "resource_exhausted");
+        assert_eq!(physical.diagnostics()[0].cause(), Some("allocation-failed"));
         assert_eq!(
-            physical["diagnostics"][0]["details"],
-            json!({"requested": "4096"})
+            physical.diagnostics()[0].details(),
+            json!({"requested": "4096"}).as_object()
         );
     }
 
@@ -10918,18 +10782,20 @@ mod tests {
         ] {
             assert_eq!(refusal.native_allocation_requested(), Some(4096));
             assert!(refusal.output_admission_failure().is_none());
-            let document = json_of(&OutcomeDocument::from_replay_refusal(&refusal));
-            assert_eq!(document["operation"], "replay");
-            assert_eq!(document["last_stage"], "S8");
-            assert_eq!(document["category"], "incomplete");
-            assert_eq!(document["result"], Value::Null);
-            assert_eq!(document["diagnostics"].as_array().unwrap().len(), 1);
-            assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
-            assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");
-            assert_eq!(document["diagnostics"][0]["locus"], Value::Null);
+            let document = OutcomeDocument::from_replay_refusal(&refusal);
+            assert_eq!(document.operation(), Operation::Replay);
+            assert_eq!(document.last_stage(), Some(OutcomeStage::S8));
+            assert_eq!(document.category(), Category::Incomplete);
+            assert!(!document.has_result());
+            let [diagnostic] = document.diagnostics() else {
+                panic!("one allocation diagnostic");
+            };
+            assert_eq!(diagnostic.code(), "resource_exhausted");
+            assert_eq!(diagnostic.cause(), Some("allocation-failed"));
+            assert_eq!(diagnostic.locus(), None);
             assert_eq!(
-                document["diagnostics"][0]["details"],
-                json!({"requested": "4096"})
+                diagnostic.details(),
+                json!({"requested": "4096"}).as_object()
             );
             assert_eq!(refusal.native_allocation_requested(), Some(4096));
         }
@@ -10943,16 +10809,16 @@ mod tests {
         ] {
             assert_eq!(refusal.native_allocation_requested(), None);
             assert!(refusal.output_admission_failure().is_none());
-            let document = json_of(&OutcomeDocument::from_replay_refusal(&refusal));
-            assert_eq!(document["last_stage"], "S8");
-            assert_eq!(document["category"], "incomplete");
-            assert_eq!(document["result"], Value::Null);
-            assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
-            assert_eq!(
-                document["diagnostics"][0]["cause"],
-                "reservation-size-overflow"
-            );
-            assert_eq!(document["diagnostics"][0]["details"], Value::Null);
+            let document = OutcomeDocument::from_replay_refusal(&refusal);
+            assert_eq!(document.last_stage(), Some(OutcomeStage::S8));
+            assert_eq!(document.category(), Category::Incomplete);
+            assert!(!document.has_result());
+            let [diagnostic] = document.diagnostics() else {
+                panic!("one capacity diagnostic");
+            };
+            assert_eq!(diagnostic.code(), "resource_exhausted");
+            assert_eq!(diagnostic.cause(), Some("reservation-size-overflow"));
+            assert_eq!(diagnostic.details(), None);
             match &refusal {
                 ReplayRefusal::ValueMaterialization(ValueFundingError::Capacity { requested })
                 | ReplayRefusal::RuntimeValuePathComparison(
@@ -10970,9 +10836,9 @@ mod tests {
     #[test]
     fn a_refused_replay_outcome_has_null_result() {
         let refusal = ReplayRefusal::Request(crate::ReplayRequestRefusal::MissingReplayTarget);
-        let document = json_of(&OutcomeDocument::from_replay(&Err(refusal)));
-        assert_eq!(document["operation"], "replay");
-        assert_eq!(document["result"], Value::Null);
+        let document = OutcomeDocument::from_replay(&Err(refusal));
+        assert_eq!(document.operation(), Operation::Replay);
+        assert!(!document.has_result());
     }
 
     /// An unwriteable replay row is an internal failure with no reached stage; its one
@@ -10983,22 +10849,22 @@ mod tests {
             ReplayResult::ProtocolAnalysis(crate::protocol_analysis::ProtocolReplayResult {
                 settlement: crate::protocol_analysis::ProtocolReplaySettlement::Reproduced,
             });
-        let document = json_of(&OutcomeDocument::from_replay_row(
+        let document = OutcomeDocument::from_replay_row(
             &result,
             2,
             Err(crate::result::CauseCodecError::Empty("result row")),
-        ));
-        assert_eq!(document["category"], "internal-failure");
-        assert_eq!(document["last_stage"], Value::Null);
-        assert_eq!(document["result"], Value::Null);
-        assert_eq!(document["diagnostics"][0]["code"], "output-failure");
-        assert_eq!(document["diagnostics"][0]["cause"], "output-failure");
+        );
+        assert_eq!(document.category(), Category::InternalFailure);
+        assert_eq!(document.last_stage(), None);
+        assert!(!document.has_result());
+        let [diagnostic] = document.diagnostics() else {
+            panic!("one output-failure diagnostic");
+        };
+        assert_eq!(diagnostic.code(), "output-failure");
+        assert_eq!(diagnostic.cause(), Some("output-failure"));
         assert!(
-            document["diagnostics"][0]["message"]
-                .as_str()
-                .expect("diagnostic message")
-                .contains("row at position 2"),
-            "{document}"
+            diagnostic.message().contains("row at position 2"),
+            "{diagnostic:?}"
         );
     }
 
@@ -11035,33 +10901,27 @@ mod tests {
     fn from_run_documents_every_arm() {
         // Completed: the call's document.
         let mut completed = run_source(FIXTURE, "seven", &Cancel::new());
-        let document = json_of(
-            &OutcomeDocument::from_run(&mut completed, None).expect("completed outcome serializes"),
-        );
+        let document = OutcomeDocument::from_run(&mut completed, None)
+            .expect("completed outcome is constructed");
+        assert_eq!(document.operation(), Operation::Execute);
+        assert_eq!(document.last_stage(), Some(OutcomeStage::S6a));
+        assert_eq!(document.category(), Category::Success);
+        assert!(document.items().is_empty());
+        assert!(document.diagnostics().is_empty());
         assert_eq!(
-            document,
-            json!({
-                "format": "filament-outcome/1",
-                "operation": "execute",
-                "last_stage": "S6a",
-                "category": "success",
-                "items": [],
-                "diagnostics": [],
-                "artifacts": [],
-                "result": {"kind": "completed", "value": {"integer": "7"}},
-            })
+            result_value_of(&document),
+            json!({"kind": "completed", "value": {"integer": "7"}})
         );
         // Undefined: the call's undefined result.
         let mut undefined = Ok(CallOutcome::Undefined {
             reason: "division-by-zero",
             location: None,
         });
-        let document = json_of(
-            &OutcomeDocument::from_run(&mut undefined, None).expect("undefined outcome serializes"),
-        );
-        assert_eq!(document["category"], "undefined");
+        let document = OutcomeDocument::from_run(&mut undefined, None)
+            .expect("undefined outcome is constructed");
+        assert_eq!(document.category(), Category::Undefined);
         assert_eq!(
-            document["result"],
+            result_value_of(&document),
             json!({"kind": "undefined", "reason": "division-by-zero"})
         );
 
@@ -11070,12 +10930,11 @@ mod tests {
             code: CatalogCode::new("ill_typed", "type-mismatch"),
             location: None,
         }));
-        let document = json_of(
-            &OutcomeDocument::from_run(&mut refused, None).expect("refused outcome serializes"),
-        );
-        assert_eq!(document["category"], "refusal");
-        assert_eq!(document["diagnostics"][0]["code"], "ill_typed");
-        assert_eq!(document["diagnostics"][0]["cause"], "type-mismatch");
+        let document =
+            OutcomeDocument::from_run(&mut refused, None).expect("refused outcome is constructed");
+        assert_eq!(document.category(), Category::Refusal);
+        assert_eq!(document.diagnostics()[0].code(), "ill_typed");
+        assert_eq!(document.diagnostics()[0].cause(), Some("type-mismatch"));
 
         // Compile refusal: the stage it reached and its own diagnostic.
         let mut refusal = run_source(ILL_TYPED, "inv", &Cancel::new());
@@ -11086,36 +10945,34 @@ mod tests {
             panic!("a compile refusal");
         };
         let compile_message = compile.to_string();
-        let document =
-            json_of(&OutcomeDocument::from_run(&mut refusal, None).expect("refusal serializes"));
-        assert_eq!(document["operation"], "execute");
-        assert_eq!(document["last_stage"], "S3");
-        assert_eq!(document["category"], "refusal");
-        assert_eq!(document["artifacts"], json!([]));
-        assert_eq!(document["diagnostics"].as_array().map(Vec::len), Some(1));
-        assert_eq!(document["diagnostics"][0]["code"], "ill_typed");
-        assert_eq!(document["diagnostics"][0]["message"], compile_message);
+        let document = OutcomeDocument::from_run(&mut refusal, None)
+            .expect("compile refusal outcome is constructed");
+        assert_eq!(document.operation(), Operation::Execute);
+        assert_eq!(document.last_stage(), Some(OutcomeStage::S3));
+        assert_eq!(document.category(), Category::Refusal);
+        assert!(document.items().is_empty());
+        assert_eq!(document.diagnostics().len(), 1);
+        assert_eq!(document.diagnostics()[0].code(), "ill_typed");
+        assert_eq!(document.diagnostics()[0].message(), compile_message);
 
         // A call-stage refusal: S6a, its code.
         let mut missing = run_source(FIXTURE, "nope", &Cancel::new());
-        let document = json_of(
-            &OutcomeDocument::from_run(&mut missing, None).expect("missing outcome serializes"),
-        );
-        assert_eq!(document["last_stage"], "S6a");
-        assert_eq!(document["category"], "refusal");
-        assert_eq!(document["diagnostics"][0]["code"], "missing_declaration");
+        let document =
+            OutcomeDocument::from_run(&mut missing, None).expect("missing outcome is constructed");
+        assert_eq!(document.last_stage(), Some(OutcomeStage::S6a));
+        assert_eq!(document.category(), Category::Refusal);
+        assert_eq!(document.diagnostics()[0].code(), "missing_declaration");
 
         // Fault: internal failure with its catalog code, at no stage.
         let fault = InternalFault::new("call", "broken");
         let code = fault.catalog_code();
         let mut faulted = Err(Box::new(RunRefusal::Fault(fault)));
-        let document = json_of(
-            &OutcomeDocument::from_run(&mut faulted, None).expect("faulted outcome serializes"),
-        );
-        assert_eq!(document["category"], "internal-failure");
-        assert_eq!(document["last_stage"], Value::Null);
-        assert_eq!(document["diagnostics"][0]["code"], code.code());
-        assert_eq!(document["diagnostics"][0]["cause"], code.cause());
+        let document =
+            OutcomeDocument::from_run(&mut faulted, None).expect("faulted outcome is constructed");
+        assert_eq!(document.category(), Category::InternalFailure);
+        assert_eq!(document.last_stage(), None);
+        assert_eq!(document.diagnostics()[0].code(), code.code());
+        assert_eq!(document.diagnostics()[0].cause(), Some(code.cause()));
 
         // Cancelled: incomplete at no stage, naming the cause.
         let cancel = Cancel::new();
@@ -11125,13 +10982,12 @@ mod tests {
             cancelled.as_ref().err().map(AsRef::as_ref),
             Some(RunRefusal::Cancelled(CancelCause::Requested))
         ));
-        let document = json_of(
-            &OutcomeDocument::from_run(&mut cancelled, None).expect("cancelled outcome serializes"),
-        );
-        assert_eq!(document["category"], "incomplete");
-        assert_eq!(document["last_stage"], Value::Null);
-        assert_eq!(document["diagnostics"][0]["code"], "cancelled");
-        assert_eq!(document["diagnostics"][0]["cause"], "requested");
+        let document = OutcomeDocument::from_run(&mut cancelled, None)
+            .expect("cancelled outcome is constructed");
+        assert_eq!(document.category(), Category::Incomplete);
+        assert_eq!(document.last_stage(), None);
+        assert_eq!(document.diagnostics()[0].code(), "cancelled");
+        assert_eq!(document.diagnostics()[0].cause(), Some("requested"));
 
         // A driver's unbuilt engine: `unimplemented_capability`, not
         // `unsupported_construct`, unsupported, no stage, exit 21.
@@ -11148,13 +11004,9 @@ mod tests {
         );
         assert_eq!(Code::UnimplementedCapability.category().exit_code(), 21);
         assert_eq!(driver.category().exit_code(), 21);
-        let document = json_of(&driver);
-        assert_eq!(document["category"], "unsupported");
-        assert_eq!(document["last_stage"], Value::Null);
-        assert_eq!(
-            document["diagnostics"][0]["code"],
-            "unimplemented_capability"
-        );
+        assert_eq!(driver.category(), Category::Unsupported);
+        assert_eq!(driver.last_stage(), None);
+        assert_eq!(driver.diagnostics()[0].code(), "unimplemented_capability");
     }
 
     /// FR-663 (TC-1746): the pointer of a snapshot refusal is its

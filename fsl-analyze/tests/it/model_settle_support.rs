@@ -54,7 +54,10 @@ pub(crate) fn assert_allocation_outcome(
             serde_json::json!(requested.to_string())
         )]))
     );
-    let document = serde_json::to_value(document).unwrap();
+    let document: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         document["items"][0]["diagnostic"]["cause"],
         "allocation-failed"

@@ -60,7 +60,8 @@ fn state_rule_accounting_cause_names_counter_bound_and_setting_like_call_and_tem
     });
     let call = crate::OutcomeDocument::from_call(&mut call_outcome, None)
         .expect("non-semantic call outcome serializes");
-    let call: serde_json::Value = serde_json::to_value(call).expect("call outcome serializes");
+    let call: serde_json::Value =
+        serde_json::to_value(call.result_data()).expect("typed call result serializes");
 
     let mut temporal = state_rule_report(1_000_000);
     temporal.disposition = ClauseDisposition::Temporal(TemporalVerdict::Incomplete(record));

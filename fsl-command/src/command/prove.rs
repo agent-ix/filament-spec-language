@@ -181,7 +181,7 @@ mod tests {
             crate::Sources::default(),
         );
         let document = error.outcome_document(fsl_replay::Operation::Prove);
-        let bytes = fsl_foundation::canonical_json::encode(&document).unwrap();
+        let bytes = crate::outcome_format::outcome_document_bytes(&document).unwrap();
         let read = read_outcome_document(&bytes).expect("the prove refusal matches the schema");
         assert_eq!(read.operation(), fsl_replay::Operation::Prove);
         assert!(read

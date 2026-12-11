@@ -11,9 +11,7 @@
 //! stamps 0, 2, 5 and trace **B** is 0, 1, 0.
 
 use super::*;
-use crate::spine::{
-    FiniteWindowSupport, TemporalIndeterminateReason, TemporalTraceRefusal,
-};
+use crate::spine::{FiniteWindowSupport, TemporalIndeterminateReason, TemporalTraceRefusal};
 use fsl_foundation::progress::ProgressCompleteness;
 
 const STAMPS: [u64; 3] = [0, 2, 5];

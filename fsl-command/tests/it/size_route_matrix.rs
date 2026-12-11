@@ -233,8 +233,11 @@ fn assert_observation_values_refusal(
     let error = outcome.expect_err("a value count over the bound refuses the document");
     assert_eq!(error.category().exit_code(), 22);
     let document = error.outcome_document(fsl_replay::Operation::Analyze);
-    let value: Value = serde_json::from_slice(&document.to_bytes().expect("outcome serializes"))
-        .expect("outcome is JSON");
+    let value: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document)
+            .expect("outcome serializes"),
+    )
+    .expect("outcome is JSON");
     assert_eq!(value["category"], "incomplete");
     assert_eq!(value["items"], json!([]));
     assert_eq!(value["last_stage"], "S4");
@@ -270,9 +273,11 @@ fn assert_analyze_request_exact_and_one_byte_over(path: &Path) {
     let error = analyze_with_request_bound(path, request_bytes)
         .expect_err("one byte above the request limit refuses before the item");
     let document = error.outcome_document(fsl_replay::Operation::Analyze);
-    let value: Value =
-        serde_json::from_slice(&document.to_bytes().expect("incomplete outcome serializes"))
-            .expect("incomplete outcome is JSON");
+    let value: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document)
+            .expect("incomplete outcome serializes"),
+    )
+    .expect("incomplete outcome is JSON");
     assert_eq!(error.category().exit_code(), 22);
     assert_eq!(value["category"], "incomplete");
     assert_eq!(value["diagnostics"][0]["code"], "resource_exhausted");
@@ -448,8 +453,7 @@ fn analyze_admits_one_hundred_thousand_observation_values_at_their_bound() {
         .expect_err("one request byte over remains a whole-document refusal");
     let document = error.outcome_document(fsl_replay::Operation::Analyze);
     let value: Value = serde_json::from_slice(
-        &document
-            .to_bytes()
+        &fsl_command::outcome_format::outcome_document_bytes(&document)
             .expect("request-limit outcome serializes"),
     )
     .expect("request-limit outcome is JSON");

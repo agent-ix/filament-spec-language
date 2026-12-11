@@ -837,7 +837,10 @@ mod tests {
         };
         let document = refusal.document();
         assert_eq!(document.category().exit_code(), 22);
-        let value = serde_json::to_value(document).unwrap();
+        let value: Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
+        )
+        .unwrap();
         assert_eq!(value["last_stage"], Value::Null);
         assert_eq!(value["diagnostics"][0]["code"], "resource_exhausted");
         assert_eq!(value["diagnostics"][0]["cause"], "allocation-failed");
@@ -896,7 +899,10 @@ mod tests {
         ));
         let outcome = fsl_replay::OutcomeDocument::from_replay_refusal(&replay);
         assert_eq!(outcome.category().exit_code(), 22);
-        let value = serde_json::to_value(outcome).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap(),
+        )
+        .unwrap();
         assert_eq!(
             value["diagnostics"][0]["details"],
             serde_json::json!({"requested": "421"})

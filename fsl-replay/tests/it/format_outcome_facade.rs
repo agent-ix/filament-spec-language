@@ -26,28 +26,6 @@ fn parsed(text: &str) -> ParsedSource {
     .expect("the source reaches a CST")
 }
 
-fn document_json(document: &OutcomeDocument) -> Value {
-    let bytes = document.to_bytes().expect("the document encodes");
-    assert_eq!(
-        bytes,
-        document.to_bytes().expect("encoding is deterministic")
-    );
-    serde_json::from_slice(&bytes).expect("the document is JSON")
-}
-
-fn expected(category: &str, diagnostics: Value) -> Value {
-    json!({
-        "format": "filament-outcome/1",
-        "operation": "format",
-        "last_stage": "S2",
-        "category": category,
-        "items": [],
-        "diagnostics": diagnostics,
-        "artifacts": [],
-        "result": null
-    })
-}
-
 fn diagnostic_json(diagnostic: &CompleteDiagnostic) -> Value {
     let locus = diagnostic.region.as_ref().map(|region| {
         json!({
@@ -75,7 +53,7 @@ fn diagnostic_json(diagnostic: &CompleteDiagnostic) -> Value {
 fn assert_refusal(
     result: &Result<Staged<String>, FormatRefusal>,
     category: Category,
-    wire_category: &str,
+    _wire_category: &str,
     exit: u8,
 ) {
     let diagnostic = result
@@ -92,9 +70,12 @@ fn assert_refusal(
     let document = OutcomeDocument::from_format(result);
     assert_eq!(document.category(), category);
     assert_eq!(document.category().exit_code(), exit);
+    assert_eq!(document.last_stage(), Some(fsl_replay::OutcomeStage::S2));
+    assert_eq!(document.operation(), fsl_replay::Operation::Format);
+    assert_eq!(document.diagnostics().len(), 1);
     assert_eq!(
-        document_json(&document),
-        expected(wire_category, json!([diagnostic_json(diagnostic)]))
+        serde_json::to_value(document.diagnostics()).expect("typed diagnostics project"),
+        json!([diagnostic_json(diagnostic)])
     );
     assert_eq!(result.as_ref().unwrap_err().diagnostic(), &before);
 }
@@ -135,12 +116,10 @@ fn a_driver_serializes_format_success_at_s2() {
     let document = OutcomeDocument::from_format(&result);
     assert_eq!(document.category(), Category::Success);
     assert_eq!(document.category().exit_code(), 0);
-    let mut json = document_json(&document);
-    assert_eq!(json.as_object().unwrap().len(), 8);
-    // `result` carries the formatted text (FR-286-AC-16,
-    // `format_json_result_carries_text`); every other member is as below.
-    json["result"] = Value::Null;
-    assert_eq!(json, expected("success", json!([])));
+    assert_eq!(document.last_stage(), Some(fsl_replay::OutcomeStage::S2));
+    assert_eq!(document.operation(), fsl_replay::Operation::Format);
+    assert!(document.items().is_empty());
+    assert!(document.diagnostics().is_empty());
     let borrowed_text = output.clone();
     assert_eq!(result.unwrap().into_value(), borrowed_text);
 }
@@ -252,21 +231,13 @@ fn a_driver_serializes_a_constructed_format_invariant_failure() {
     let document = OutcomeDocument::from_format(&result);
     assert_eq!(document.category(), Category::InternalFailure);
     assert_eq!(document.category().exit_code(), 30);
-    let json = document_json(&document);
-    assert_eq!(json["last_stage"], Value::Null);
-    assert_eq!(json.as_object().unwrap().len(), 8);
+    assert_eq!(document.last_stage(), None);
+    assert_eq!(document.operation(), fsl_replay::Operation::Format);
+    assert!(document.result_data().is_none());
+    assert!(document.items().is_empty());
     assert_eq!(
-        json,
-        json!({
-            "format": "filament-outcome/1",
-            "operation": "format",
-            "last_stage": null,
-            "category": "internal-failure",
-            "items": [],
-            "diagnostics": [diagnostic_json(&original)],
-            "artifacts": [],
-            "result": null
-        })
+        serde_json::to_value(document.diagnostics()).expect("typed diagnostics project"),
+        json!([diagnostic_json(&original)])
     );
     assert_eq!(result.as_ref().unwrap_err().diagnostic(), &original);
 }
@@ -287,12 +258,13 @@ fn format_json_result_carries_text() {
     let document = OutcomeDocument::from_format(&result);
     assert_eq!(document.category().exit_code(), 0);
     assert_eq!(
-        document_json(&document)["result"],
+        serde_json::to_value(document.result_data().expect("formatted result"))
+            .expect("typed result projects"),
         json!({"kind": "formatted", "text": text})
     );
     let again = format_with_limits(&parsed(&text), limits).map(Staged::new);
-    assert_eq!(
-        document_json(&OutcomeDocument::from_format(&again))["result"]["text"],
-        json!(text)
-    );
+    let again = OutcomeDocument::from_format(&again);
+    let value = serde_json::to_value(again.result_data().expect("formatted result"))
+        .expect("typed result projects");
+    assert_eq!(value["text"], json!(text));
 }

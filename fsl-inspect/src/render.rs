@@ -278,8 +278,8 @@ fn render_outcome_observed(
     let mut writer = Writer::new(limits, cancel, observe);
     match form {
         RenderForm::Json => writer.try_unit(|| {
-            let bytes = document
-                .to_bytes()
+            let projection = outcome_document_projection(document)?;
+            let bytes = fsl_foundation::canonical_json::encode(&projection)
                 .map_err(|_| fault("outcome JSON serialization failed"))?;
             String::from_utf8(bytes).map_err(|_| fault("outcome JSON is not UTF-8"))
         })?,
@@ -414,12 +414,11 @@ fn outcome_text(
             return Err(fault("outcome loci do not align with its diagnostics"));
         }
     }
-    let wire: serde_json::Value = serde_json::from_slice(
-        &document
-            .to_bytes()
-            .map_err(|_| fault("outcome JSON serialization failed"))?,
-    )
-    .map_err(|_| fault("outcome JSON is not valid"))?;
+    let projection = outcome_document_projection(document)?;
+    let bytes = fsl_foundation::canonical_json::encode(&projection)
+        .map_err(|_| fault("outcome JSON serialization failed"))?;
+    let wire: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|_| fault("outcome JSON is not valid"))?;
     let operation = wire
         .get("operation")
         .and_then(serde_json::Value::as_str)
@@ -644,6 +643,74 @@ fn outcome_text(
         writer.unit(|| format!("result: {kind}{suffix}\n"))?;
     }
     Ok(())
+}
+
+/// Project plain replay outcome data into the inspection edge's ordered JSON shape.
+fn outcome_document_projection(
+    document: &OutcomeDocument,
+) -> Result<OutcomeDocumentProjection, Failure> {
+    let items = if let Some(items) = document.generate_items_data() {
+        serde_json::value::to_raw_value(items)
+    } else if let Some((items, _)) = document.requirement_items() {
+        serde_json::value::to_raw_value(items)
+    } else {
+        #[cfg(feature = "filament-extraction")]
+        if let Some(items) = document.filament_fence_items_data() {
+            serde_json::value::to_raw_value(items)
+        } else if let Some(items) = document.native_fence_items_data() {
+            serde_json::value::to_raw_value(items)
+        } else {
+            serde_json::value::to_raw_value(document.items())
+        }
+        #[cfg(not(feature = "filament-extraction"))]
+        {
+            serde_json::value::to_raw_value(document.items())
+        }
+    }
+    .map_err(|_| fault("outcome JSON serialization failed"))?;
+    let diagnostics = serde_json::value::to_raw_value(document.diagnostics())
+        .map_err(|_| fault("outcome JSON serialization failed"))?;
+    let result = serde_json::value::to_raw_value(&document.result_data())
+        .map_err(|_| fault("outcome JSON serialization failed"))?;
+    let (registry, aggregate) = if let Some((_, registry)) = document.requirement_items() {
+        (Some(serde_json::value::to_raw_value(registry)), None)
+    } else if let Some(registry) = document.generate_registry_data() {
+        (
+            Some(serde_json::value::to_raw_value(registry)),
+            Some(serde_json::value::to_raw_value(
+                document
+                    .generate_aggregate_data()
+                    .ok_or_else(|| fault("generated outcome has no aggregate"))?,
+            )),
+        )
+    } else if document.empty_lifecycle_members() {
+        (
+            Some(serde_json::value::to_raw_value(&[(); 0])),
+            Some(serde_json::value::to_raw_value(
+                &serde_json::json!({ "status": "incomplete", "gaps": [] }),
+            )),
+        )
+    } else {
+        (None, None)
+    };
+    let registry = registry
+        .transpose()
+        .map_err(|_| fault("outcome JSON serialization failed"))?;
+    let aggregate = aggregate
+        .transpose()
+        .map_err(|_| fault("outcome JSON serialization failed"))?;
+    Ok(OutcomeDocumentProjection {
+        format: fsl_replay::OUTCOME_FORMAT,
+        operation: document.operation(),
+        last_stage: document.last_stage(),
+        category: document.category().as_str(),
+        items,
+        diagnostics,
+        artifacts: [],
+        result,
+        registry,
+        aggregate,
+    })
 }
 
 #[cfg(feature = "filament-extraction")]
@@ -979,8 +1046,24 @@ struct RegionJson<'a> {
 
 #[derive(Serialize)]
 struct OutcomeJson<'a> {
-    document: &'a OutcomeDocument,
+    document: OutcomeDocumentProjection,
     loci: Vec<LocusJson<'a>>,
+}
+
+#[derive(Serialize)]
+struct OutcomeDocumentProjection {
+    format: &'static str,
+    operation: fsl_replay::Operation,
+    last_stage: Option<fsl_replay::OutcomeStage>,
+    category: &'static str,
+    items: Box<serde_json::value::RawValue>,
+    diagnostics: Box<serde_json::value::RawValue>,
+    artifacts: [(); 0],
+    result: Box<serde_json::value::RawValue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    registry: Option<Box<serde_json::value::RawValue>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    aggregate: Option<Box<serde_json::value::RawValue>>,
 }
 
 #[derive(Serialize)]
@@ -1170,7 +1253,7 @@ where
                 .collect(),
         }),
         View::Outcome(outcome) => JsonViewBody::Outcome(OutcomeJson {
-            document: outcome.document,
+            document: outcome_document_projection(outcome.document)?,
             loci: outcome
                 .loci
                 .iter()
@@ -1803,6 +1886,18 @@ mod tests {
         .to_owned()
     }
 
+    fn json_of(document: &OutcomeDocument) -> serde_json::Value {
+        let rendered = render_outcome(
+            document,
+            RenderForm::Json,
+            &RenderSources::from_sources([]),
+            RenderLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("outcome JSON renders");
+        serde_json::from_slice(rendered.value().bytes()).expect("outcome JSON parses")
+    }
+
     #[cfg(feature = "filament-extraction")]
     fn native_fence(
         document: &fsl_foundation::source::SourceIdentity,
@@ -2146,7 +2241,7 @@ mod tests {
         .expect("outcome JSON renders");
         assert_eq!(
             rendered.value().bytes(),
-            document.to_bytes().expect("document serializes")
+            br#"{"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/1","items":[],"last_stage":null,"operation":"analyze","result":null}"#
         );
     }
 
@@ -2177,10 +2272,12 @@ mod tests {
             .to_vec()
         };
         assert_eq!(json(&with_a), json(&with_b));
-        assert_eq!(
-            json(&with_a),
-            document.to_bytes().expect("document serializes")
-        );
+        let wire: serde_json::Value =
+            serde_json::from_slice(&json(&with_a)).expect("outcome projection is JSON");
+        assert_eq!(wire["format"], "filament-outcome/1");
+        assert_eq!(wire["operation"], "analyze");
+        assert_eq!(wire["category"], "refusal");
+        assert_eq!(wire["diagnostics"][0]["message"], "m");
     }
 
     /// The JSON of every AC-1 to AC-3 outcome and view is pinned to exact
@@ -2505,7 +2602,10 @@ mod tests {
 
     fn two_node_model_check_graph() -> (
         Vec<fsl_analyze::model_check::GraphNode>,
-        std::collections::BTreeMap<fsl_analyze::model_check::StateGraphNodeIndex, fsl_replay::OpenCause>,
+        std::collections::BTreeMap<
+            fsl_analyze::model_check::StateGraphNodeIndex,
+            fsl_replay::OpenCause,
+        >,
         fsl_replay::RunEnd,
     ) {
         let node = |key: &[u8], depth| fsl_analyze::model_check::GraphNode {

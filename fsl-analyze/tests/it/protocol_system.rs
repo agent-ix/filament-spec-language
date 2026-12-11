@@ -383,7 +383,10 @@ fn assert_source_provision_refusal(
         filament_semantic_value::catalog::Category::InternalFailure
     );
     assert_eq!(document.last_stage(), Some(OutcomeStage::S6c));
-    assert_eq!(document.to_bytes().expect("canonical outcome"), expected);
+    assert_eq!(
+        fsl_command::outcome_format::outcome_document_bytes(&document).expect("canonical outcome"),
+        expected
+    );
 }
 
 /// A root emission refusal stays at the old missing-provision boundary.
@@ -474,7 +477,8 @@ fn non_clause_provision_errors_preserve_main_baseline() {
         let item = OutcomeItem::from_terminal(&mut terminal);
         let document =
             OutcomeDocument::settled(Operation::Analyze, Some(OutcomeStage::S6c), vec![item]);
-        let bytes = document.to_bytes().expect("canonical outcome");
+        let bytes = fsl_command::outcome_format::outcome_document_bytes(&document)
+            .expect("canonical outcome");
         (label, document.category(), document.last_stage(), bytes)
     };
 

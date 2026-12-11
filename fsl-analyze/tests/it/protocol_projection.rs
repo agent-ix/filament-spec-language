@@ -1942,8 +1942,10 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
             }
         }
         let document = analyze_document(&mut terminals, &found, &mut output_admission).unwrap();
-        let wire: serde_json::Value =
-            serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
+        let wire: serde_json::Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
+        )
+        .unwrap();
         assert_eq!(wire["items"][0]["result"], "refuted");
         assert_eq!(
             wire["last_stage"],

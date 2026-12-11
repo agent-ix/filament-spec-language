@@ -140,7 +140,7 @@ fn evaluate_source(
 
 /// Reuse this module's config-version package, source and snapshot fixture when
 /// another integration test needs the `ParentOrder` violation document.
-pub(super) fn parent_order_violation_document_bytes(child_version: i64) -> Vec<u8> {
+pub(super) fn parent_order_violation_document(child_version: i64) -> fsl_replay::OutcomeDocument {
     use fsl_replay::spine::{run_clause, ClauseRunRequest, ClauseRunSelection, ClauseRunSource};
     use fsl_replay::{OutcomeDocument, OutcomeStage};
     use fsl_semantics::model::observation::{
@@ -194,7 +194,7 @@ pub(super) fn parent_order_violation_document_bytes(child_version: i64) -> Vec<u
     let document =
         OutcomeDocument::from_clause_runs(Some(OutcomeStage::S6a), [("ParentOrder", &report)])
             .expect("a violation settles as an outcome item");
-    document.to_bytes().expect("encodes")
+    document
 }
 
 #[trace("TC-1274", "FR-491-AC-1")]

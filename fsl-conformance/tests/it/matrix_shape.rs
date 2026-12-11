@@ -133,7 +133,15 @@ fn source_labels_are_explicit_and_independent_of_file_names() {
     else {
         panic!("the authored check refusal remains a document");
     };
-    assert_eq!(first_document.format(), second_document.format());
+    let first_bytes = fsl_command::outcome_format::outcome_document_bytes(first_document)
+        .expect("first outcome serializes");
+    let second_bytes = fsl_command::outcome_format::outcome_document_bytes(second_document)
+        .expect("second outcome serializes");
+    let first_json: serde_json::Value =
+        serde_json::from_slice(&first_bytes).expect("first outcome JSON");
+    let second_json: serde_json::Value =
+        serde_json::from_slice(&second_bytes).expect("second outcome JSON");
+    assert_eq!(first_json["format"], second_json["format"]);
     assert_eq!(first_document.operation(), second_document.operation());
     assert_eq!(first_document.last_stage(), second_document.last_stage());
     assert_eq!(first_document.category(), second_document.category());

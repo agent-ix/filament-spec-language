@@ -20,26 +20,15 @@ fn identity() -> SourceIdentity {
     SourceIdentity::new("agent-ix", "test:parse-outcome")
 }
 
-fn document_json(document: &OutcomeDocument) -> Value {
-    let bytes = document.to_bytes().expect("the document encodes");
-    assert_eq!(
-        bytes,
-        document.to_bytes().expect("encoding is deterministic")
-    );
-    serde_json::from_slice(&bytes).expect("the document is JSON")
+fn diagnostics_json(document: &OutcomeDocument) -> Value {
+    serde_json::to_value(document.diagnostics()).expect("typed diagnostics project")
 }
 
-fn expected(stage: Value, category: &str, diagnostics: Value) -> Value {
-    json!({
-        "format": "filament-outcome/1",
-        "operation": "parse",
-        "last_stage": stage,
-        "category": category,
-        "items": [],
-        "diagnostics": diagnostics,
-        "artifacts": [],
-        "result": null
-    })
+fn result_json(document: &OutcomeDocument) -> Value {
+    document
+        .result_data()
+        .map(|result| serde_json::to_value(result).expect("typed result projects"))
+        .unwrap_or(Value::Null)
 }
 
 fn diagnostic(refusal: &CompileRefusal) -> Value {
@@ -105,8 +94,7 @@ fn a_driver_serializes_parse_success_at_s2_without_artifacts() {
     assert_eq!(document.category(), Category::Success);
     assert_eq!(document.category().exit_code(), 0);
     let syntax = parsed.value().syntax();
-    let mut wanted = expected(json!("S2"), "success", json!([]));
-    wanted["result"] = parsed_report(&fsl_replay::spine::ParseReport {
+    let wanted = parsed_report(&fsl_replay::spine::ParseReport {
         source: syntax.source().reference().clone(),
         path: "unit.native".to_owned(),
         bytes: FIXTURE.len(),
@@ -115,7 +103,10 @@ fn a_driver_serializes_parse_success_at_s2_without_artifacts() {
         nodes: syntax.cst().nodes().len(),
         work_units: parsed.work().s1,
     });
-    assert_eq!(document_json(&document), wanted);
+    assert_eq!(document.operation(), fsl_replay::Operation::Parse);
+    assert_eq!(document.last_stage(), Some(fsl_replay::OutcomeStage::S2));
+    assert_eq!(document.diagnostics().len(), 0);
+    assert_eq!(result_json(&document), wanted);
 }
 
 /// Both S1 syntax refusal and an unselected extension retain the actual
@@ -130,22 +121,18 @@ fn a_driver_serializes_parse_refusals_with_the_original_locus() {
             "function f using v(: Boolean pure { true }",
             "invalid_syntax",
             SpineStage::Source,
-            "S1",
             Category::Refusal,
-            "refusal",
             20,
         ),
         (
             "retention Audit { subject: \"audit\", days: 30 }",
             "unsupported_construct",
             SpineStage::Source,
-            "S1",
             Category::Unsupported,
-            "unsupported",
             21,
         ),
     ];
-    for (declaration, code, stage, wire_stage, category, wire_category, exit) in cases {
+    for (declaration, code, stage, category, exit) in cases {
         let text = format!("{HEADER}{declaration}\n");
         let result = parse(
             &ParseRequest {
@@ -172,19 +159,19 @@ fn a_driver_serializes_parse_refusals_with_the_original_locus() {
         let document = OutcomeDocument::from_parse(&result);
         assert_eq!(document.category(), category);
         assert_eq!(document.category().exit_code(), exit);
-        let mut wanted = expected(
-            json!(wire_stage),
-            wire_category,
-            json!([diagnostic(refusal)]),
-        );
+        assert_eq!(document.last_stage(), Some(fsl_replay::OutcomeStage::S1));
+        let wanted = json!([diagnostic(refusal)]);
         if let Some(report) = report {
             assert_eq!(report.bytes, text.len());
             assert_eq!(report.source.authority(), source.authority.as_str());
             assert_eq!(report.source.identity(), source.identity.as_str());
             assert_eq!(report.path, "unit.native");
-            wanted["result"] = parsed_report(report);
+            assert_eq!(result_json(&document), parsed_report(report));
+        } else {
+            assert_eq!(result_json(&document), Value::Null);
         }
-        assert_eq!(document_json(&document), wanted);
+        assert_eq!(document.operation(), fsl_replay::Operation::Parse);
+        assert_eq!(diagnostics_json(&document), wanted);
     }
 }
 
@@ -262,9 +249,10 @@ fn a_driver_serializes_each_reached_parse_limit() {
         let document = OutcomeDocument::from_parse(&result);
         assert_eq!(document.category(), Category::Incomplete);
         assert_eq!(document.category().exit_code(), 22);
+        assert_eq!(document.last_stage(), Some(fsl_replay::OutcomeStage::S1));
         assert_eq!(
-            document_json(&document),
-            expected(json!("S1"), "incomplete", json!([expected_diagnostic])),
+            diagnostics_json(&document),
+            json!([expected_diagnostic]),
             "{field}"
         );
     }
@@ -295,19 +283,16 @@ fn a_driver_serializes_requested_and_deadline_parse_cancellation() {
         let document = OutcomeDocument::from_parse(&result);
         assert_eq!(document.category(), Category::Incomplete);
         assert_eq!(document.category().exit_code(), 22);
+        assert_eq!(document.last_stage(), None);
         assert_eq!(
-            document_json(&document),
-            expected(
-                Value::Null,
-                "incomplete",
-                json!([{
-                    "cause": wire_cause,
-                    "code": "cancelled",
-                    "locus": null,
-                    "details": null,
-                    "message": "the operation was cancelled"
-                }])
-            )
+            diagnostics_json(&document),
+            json!([{
+                "cause": wire_cause,
+                "code": "cancelled",
+                "locus": null,
+                "details": null,
+                "message": "the operation was cancelled"
+            }])
         );
     }
 }
@@ -321,18 +306,15 @@ fn a_driver_serializes_a_constructed_parse_fault_at_no_stage() {
     let document = OutcomeDocument::from_parse(&Err(StageFailure::Fault(fault.clone())));
     assert_eq!(document.category(), Category::InternalFailure);
     assert_eq!(document.category().exit_code(), 30);
+    assert_eq!(document.last_stage(), None);
     assert_eq!(
-        document_json(&document),
-        expected(
-            Value::Null,
-            "internal-failure",
-            json!([{
-                "cause": fault.catalog_code().cause(),
-                "code": fault.catalog_code().code(),
-                "locus": null,
-                "details": null,
-                "message": "internal invariant constructed-test-invariant broken in S2"
-            }])
-        )
+        diagnostics_json(&document),
+        json!([{
+            "cause": fault.catalog_code().cause(),
+            "code": fault.catalog_code().code(),
+            "locus": null,
+            "details": null,
+            "message": "internal invariant constructed-test-invariant broken in S2"
+        }])
     );
 }

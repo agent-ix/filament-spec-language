@@ -893,8 +893,13 @@ fn refusal_diagnostic(document: &Value) -> Value {
     }) else {
         panic!("the request is refused");
     };
-    let serialized: Value = serde_json::to_value(error.outcome_document(Operation::Execute))
-        .expect("the document serializes");
+    let serialized: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &error.outcome_document(Operation::Execute),
+        )
+        .expect("the document writes"),
+    )
+    .expect("the document serializes");
     crate::cli_contract::assert_outcome_schema(&serialized);
     assert_eq!(serialized["category"], "refusal", "{serialized}");
     assert_eq!(error.category().exit_code(), 20);

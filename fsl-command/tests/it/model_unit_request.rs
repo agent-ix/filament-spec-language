@@ -171,10 +171,10 @@ fn original_effective_identity_reaches_native_requests() {
         .err()
         .expect("sibling redefiners expose no executable view");
     let outcome: Value = serde_json::from_slice(
-        &error
-            .outcome_document(Operation::Package)
-            .to_bytes()
-            .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &error.outcome_document(Operation::Package),
+        )
+        .unwrap(),
     )
     .unwrap();
     assert_eq!(error.category().exit_code(), 20, "{outcome}");
@@ -745,7 +745,10 @@ fn refusal(error: &command::RunError) -> Value {
 }
 
 fn check_document(outcome: &command::CheckOutcome) -> Value {
-    serde_json::from_slice(&outcome.document().to_bytes().unwrap()).unwrap()
+    serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(outcome.document()).unwrap(),
+    )
+    .unwrap()
 }
 
 fn write_route_request(directory: &Path, name: &str, format: &str, request: Value) -> PathBuf {
@@ -790,9 +793,7 @@ fn assert_selected_model_format_refusal(
     reason: &str,
 ) {
     let outcome: Value = serde_json::from_slice(
-        &error
-            .outcome_document(operation)
-            .to_bytes()
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document(operation))
             .expect("model format refusal outcome serializes"),
     )
     .expect("model format refusal outcome is JSON");
@@ -915,10 +916,10 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
         .expect("Ghost refuses");
     let ghost = refusal(&ghost_error);
     let ghost_outcome: Value = serde_json::from_slice(
-        &ghost_error
-            .outcome_document(Operation::Package)
-            .to_bytes()
-            .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &ghost_error.outcome_document(Operation::Package),
+        )
+        .unwrap(),
     )
     .unwrap();
     assert_eq!(ghost["code"], "missing_declaration", "{ghost}");
@@ -943,10 +944,10 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
         "{not_a_unit}"
     );
     let not_a_unit_outcome: Value = serde_json::from_slice(
-        &not_a_unit_error
-            .outcome_document(Operation::Package)
-            .to_bytes()
-            .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &not_a_unit_error.outcome_document(Operation::Package),
+        )
+        .unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -972,10 +973,10 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
     let malformed = refusal(&malformed_error);
     assert_eq!(malformed["code"], "invalid_model_binding", "{malformed}");
     let malformed_outcome: Value = serde_json::from_slice(
-        &malformed_error
-            .outcome_document(Operation::Package)
-            .to_bytes()
-            .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &malformed_error.outcome_document(Operation::Package),
+        )
+        .unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -1172,10 +1173,10 @@ fn analyze_duplicate_domain_packages_keep_the_typed_conflict_refusal() {
         .err()
         .expect("duplicate selected package identities refuse");
     let outcome: Value = serde_json::from_slice(
-        &error
-            .outcome_document(Operation::Analyze)
-            .to_bytes()
-            .expect("typed package conflict outcome serializes"),
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &error.outcome_document(Operation::Analyze),
+        )
+        .expect("typed package conflict outcome serializes"),
     )
     .expect("typed package conflict outcome is JSON");
     assert_eq!(outcome["last_stage"], "I1", "{outcome}");
@@ -1217,8 +1218,10 @@ fn a_compile_request_over_a_model_unit_writes_its_document() {
         .bytes()
         .to_vec();
     assert_eq!(outcome.package_bytes(), expected.as_slice());
-    let outcome_document: Value =
-        serde_json::from_slice(&outcome.document().to_bytes().unwrap()).unwrap();
+    let outcome_document: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(outcome.document()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(outcome_document["last_stage"], "I1");
     assert_eq!(outcome_document["artifacts"], json!([]));
     assert_eq!(

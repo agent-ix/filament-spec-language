@@ -423,16 +423,8 @@ fn a_library_without_a_direct_import_refuses_unknown_import() {
             filament_semantic_value::catalog::Category::Refusal,
         )
         .with_diagnostics(vec![one]);
-        let wire: serde_json::Value =
-            serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
-        let schema: serde_json::Value =
-            serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1).unwrap();
-        let schema = jsonschema::JSONSchema::options()
-            .with_draft(jsonschema::Draft::Draft202012)
-            .compile(&schema)
-            .unwrap();
-        assert!(schema.is_valid(&wire), "{wire}");
-        let diagnostic = wire["diagnostics"][0].clone();
+        let diagnostic =
+            serde_json::to_value(&document.diagnostics()[0]).expect("typed diagnostic projects");
         assert_eq!(diagnostic["code"], "missing_import", "{diagnostic}");
         assert_eq!(diagnostic["cause"], "missing-selection", "{diagnostic}");
         assert_eq!(
@@ -441,8 +433,7 @@ fn a_library_without_a_direct_import_refuses_unknown_import() {
         );
         assert_eq!(
             diagnostic["hint"],
-            "Call a function of a library that the unit imports directly, or add the import.",
-            "{diagnostic}"
+            "Call a function of a library that the unit imports directly, or add the import."
         );
         assert!(matches!(
             (TerminalValue::from(&*refusal)).native_value(),
