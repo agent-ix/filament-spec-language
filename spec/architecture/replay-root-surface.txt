@@ -520,8 +520,10 @@ use ModelPackageInput
 use ModelPath
 use ModelRelationClosureRequest
 use ModelStep
+use ModelSubjectReplayEvidence
 use ModelSubjectTarget
 use ModelTraceEnd
+use ModelTraceEvidence
 use ModelTraceRefusal
 use ModelTraceReplayResult
 use ModelTraceRun
