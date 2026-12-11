@@ -834,14 +834,22 @@ fn bind_source_identities(
     offered: &RawSourceRef,
     identities: impl IntoIterator<Item = Result<RawSourceRef, ()>>,
 ) -> Result<(), crate::model_check::identity::PackageProvisionBindingRefusal> {
-    let mut found = false;
+    let mut admitted_identity: Option<RawSourceRef> = None;
     for identity in identities {
         let identity = identity.map_err(|_| {
             crate::model_check::identity::PackageProvisionBindingRefusal::ArtifactIdentity
         })?;
-        found |= &identity == offered;
+        if admitted_identity
+            .as_ref()
+            .is_some_and(|admitted| admitted != &identity)
+        {
+            return Err(
+                crate::model_check::identity::PackageProvisionBindingRefusal::ArtifactIdentity,
+            );
+        }
+        admitted_identity = Some(identity);
     }
-    if found {
+    if admitted_identity.as_ref() == Some(offered) {
         Ok(())
     } else {
         Err(crate::model_check::identity::PackageProvisionBindingRefusal::ArtifactIdentity)
