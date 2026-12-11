@@ -74,6 +74,9 @@ paths = [
     # Plain subject records shared with engines; checker builders remain at
     # certificate rank.
     "certificate::subject::vocabulary",
+    # Plain task-product certificate data; the checked-task-set derivation
+    # stays at certificate rank.
+    "certificate::task_product::vocabulary",
     # The `outcome` re-exports of those modules: a `Type::member` path written
     # through the re-export is matched by name.
     "outcome::CounterexampleWireError", "outcome::ItemLabel", "outcome::OutcomeDiagnostic",

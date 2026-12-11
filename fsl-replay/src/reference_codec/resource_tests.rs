@@ -64,7 +64,7 @@ fn product(rows: usize) -> crate::TaskProductCertificate {
         work_upper: Rational::from_integer(Integer::from(2_i64)),
         max_jobs: 1,
     };
-    crate::TaskProductCertificate::closed_no_release_product(vec![row; rows]).unwrap()
+    crate::certificate::task_product::closed_no_release_product(vec![row; rows]).unwrap()
 }
 
 fn certificate(product: Option<crate::TaskProductCertificate>) -> crate::ZoneCertificate<()> {

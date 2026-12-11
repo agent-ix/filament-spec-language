@@ -4236,7 +4236,7 @@ mod tests {
                 priority: Some(1),
             };
             let rational = || Rational::from_integer(Integer::one());
-            let product = crate::TaskProductCertificate::closed_no_release_product(vec![
+            let product = crate::certificate::task_product::closed_no_release_product(vec![
                 crate::TaskQueueBound {
                     task_set: template.task_set.clone(),
                     task: template.task.clone(),
