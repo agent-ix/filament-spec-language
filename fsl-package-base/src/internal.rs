@@ -221,6 +221,11 @@ pub fn temporal_clause_ref_fields(
     (&clause.declaration, clause.occurrence)
 }
 
+/// Read the source-graph position of one emitted temporal clause reference.
+pub fn temporal_clause_ref_position(clause: &crate::TemporalClauseRef) -> usize {
+    clause.clause
+}
+
 /// Read the source-record row data required by the identity reader.
 pub fn source_record_fields(
     row: &crate::SelectedSourceRecordRow,

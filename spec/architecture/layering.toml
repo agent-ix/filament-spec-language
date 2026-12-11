@@ -578,6 +578,7 @@ normal = [
     "filament-walk",
     "fsl-foundation",
     "fsl-package",
+    "fsl-package-base",
     "fsl-semantics",
     "filament-canonical",
 ]
@@ -591,6 +592,7 @@ exact_normal = [
     "filament-walk",
     "fsl-foundation",
     "fsl-package",
+    "fsl-package-base",
     "fsl-semantics",
     "ix-trace-rs",
     "filament-canonical",
