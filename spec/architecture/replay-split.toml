@@ -58,6 +58,7 @@ paths = [
     "model_check::hyper_smt_outcome", "model_check::identity", "model_check::item",
     "model_check::limits", "model_check::outcome", "model_check::state_graph",
     "model_check::subject_identity", "model_check::graph_settle::vocabulary",
+    "model_check::settle::vocabulary",
     "statistical::claim", "statistical::verdict",
     "statistical::settle::vocabulary",
     "outcome::call_record", "outcome::call_site_refusal", "outcome::counterexample",
