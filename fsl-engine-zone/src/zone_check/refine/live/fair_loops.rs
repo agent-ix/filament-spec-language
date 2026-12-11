@@ -20,20 +20,20 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::model_check::refinement_kernel::AbstractClass;
+use fsl_engine_kernel::model_check::refinement_kernel::AbstractClass;
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{EdgeLabel, Identity, Vertex};
 use fsl_replay::{CandidateStep, TemporalCounterexample};
 
 use super::{Decided, FairScope, Live};
-use crate::model_check::fair_summary::{
+use fsl_engine_kernel::model_check::fair_summary::{
     candidate_steps_relation, candidate_stutter_relation, compose_candidate_relations,
     compose_fair_labels, concrete_label_is_fair, idempotent_has_fair_candidate,
     insert_relation_label, insert_walk_summary, neutral_label, CandidateEnables, CandidateRelation,
     FairLabel, FairMark, WalkSummary,
 };
-use crate::model_check::fair_walk::FairModel;
+use fsl_engine_kernel::model_check::fair_walk::FairModel;
 use crate::zone_check::refine::Product;
 use crate::zone_check::search::{Halt, Run, ZoneCheckRefusal};
 use fsl_replay::Taken;

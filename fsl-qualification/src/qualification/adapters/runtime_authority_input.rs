@@ -6,7 +6,7 @@ use filament_exact::{Integer, Origin, Rational, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::monitor_root::{emit_plan_root, PlanRoot, PlanRootRefusal, PlanRootRequest};
 use fsl_foundation::{node_wire::WireNodeId, SourceIdentity};
-use fsl_package::number::ExactRational;
+use fsl_package_base::number::ExactRational;
 use fsl_replay::{
     spine::SpineLimits, Cancel, MonitorSubject, MonitorTarget, TimingObligationSettings,
 };

@@ -179,7 +179,7 @@ fn invalid_target(reason: impl Into<String>) -> RunCause {
     }
 }
 
-fn exact_rational(value: fsl_package::number::ExactRational) -> filament_exact::Rational {
+fn exact_rational(value: fsl_package_base::number::ExactRational) -> filament_exact::Rational {
     filament_exact::Rational::new(
         filament_exact::Integer::from(value.numerator()),
         filament_exact::Integer::from(value.denominator()),
@@ -425,7 +425,7 @@ fn severity_exit(codes: impl Iterator<Item = u8>) -> u8 {
 enum Record {
     Observation(Box<Observed>),
     Progress(fsl_replay::spine::ProgressAssertion),
-    Through(fsl_package::number::ExactRational),
+    Through(fsl_package_base::number::ExactRational),
     Checkpoint(String),
     End,
 }
@@ -445,7 +445,7 @@ enum Position {
 fn timed_record_number(
     value: &Value,
     member: &str,
-) -> std::result::Result<fsl_package::number::ExactRational, LocatedReason> {
+) -> std::result::Result<fsl_package_base::number::ExactRational, LocatedReason> {
     let refuse = |reason: &str| LocatedReason::new(member, reason);
     let text = value
         .as_str()

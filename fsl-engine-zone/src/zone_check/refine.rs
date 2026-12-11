@@ -50,7 +50,7 @@
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::model_check::refinement_kernel::{
+use fsl_engine_kernel::model_check::refinement_kernel::{
     check_initial, check_step, open_systems, physical_clock_block_count, RefinementSystems,
 };
 use filament_exact::{Cancel, Rational};
@@ -160,15 +160,18 @@ fn timed_subject_refusal(refusal: TimedSubjectRefusal) -> TimedRefinementRefusal
 }
 
 /// The native outcome and the two actual runtimes that produced it.
-pub(crate) struct TimedRefinementRun<'a, S> {
-    pub(crate) outcome: TimedRefinementOutcome<S>,
-    pub(crate) concrete: ModelSystem<'a>,
-    pub(crate) abstract_system: ModelSystem<'a>,
+pub struct TimedRefinementRun<'a, S> {
+    /// The engine's verdict or refusal.
+    pub outcome: TimedRefinementOutcome<S>,
+    /// The concrete system admitted for the comparison.
+    pub concrete: ModelSystem<'a>,
+    /// The abstract system admitted for the comparison.
+    pub abstract_system: ModelSystem<'a>,
 }
 
 /// Keep original runtime authority through the immediate output adapter.
 #[implements("FR-940-AC-61")]
-pub(crate) fn check_timed_refinement_retaining_systems<'a, S>(
+pub fn check_timed_refinement_retaining_systems<'a, S>(
     request: TimedRefinementRequest<'a, S>,
     cancel: &Cancel,
 ) -> Result<TimedRefinementRun<'a, S>, TimedRefinementRefusal> {

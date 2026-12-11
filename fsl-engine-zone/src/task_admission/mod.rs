@@ -3,4 +3,4 @@
 
 pub(crate) mod key;
 pub mod product;
-pub(crate) mod schedule;
+pub mod schedule;

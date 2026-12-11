@@ -548,7 +548,7 @@ fn enumerate(
     let mut emission = Emission {
         meter: &mut meter,
         written: 0,
-        limit: limits.emit.output_bytes,
+        limit: fsl_package_base::internal::emit_limit_values(&limits.emit).0,
     };
     let mut traces = Vec::new();
     let mut reported: Vec<(usize, usize, usize)> = Vec::new();
@@ -814,7 +814,7 @@ fn sample(
     let mut emission = Emission {
         meter: &mut meter,
         written: 0,
-        limit: limits.emit.output_bytes,
+        limit: fsl_package_base::internal::emit_limit_values(&limits.emit).0,
     };
     let limit = settings.max_state_key_bytes();
     let mut oversized = false;

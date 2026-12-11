@@ -3137,10 +3137,11 @@ fn locate_dependency_clock_refusal(
             || region
                 .as_ref()
                 .is_some_and(|region| !package.is_program_source(region.source()));
+        let (cause, clock) = fsl_package_base::internal::clock_selection_refusal_fields(&selection);
         let unused_dependency_row =
-            selection.cause == fsl_package_base::ClockSelectionCause::UnusedClockSelection;
+            *cause == fsl_package_base::ClockSelectionCause::UnusedClockSelection;
         (dependency_locus || unused_dependency_row)
-            .then(|| package.dependency_clock_pointer(&selection.clock, selection.cause))
+            .then(|| package.dependency_clock_pointer(clock, *cause))
             .flatten()
     });
     match fsl_replay_clock {

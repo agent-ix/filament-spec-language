@@ -41,8 +41,9 @@ use crate::composite::{
     NativeParityObservation, Refinement, VerifiedShadow, VerifiedShadowReport,
     VerifiedShadowResult,
 };
+use crate::proof_result::scalar_agreement::ScalarAgreement;
 use crate::request::{ReplayRequest, ReplayRequestWire};
-use crate::scalar::{OperandIdentity, OperandRefusal, ScalarAgreement, ScalarClaim, ScalarOutcome};
+use crate::scalar::{OperandIdentity, OperandRefusal, ScalarClaim, ScalarOutcome};
 use crate::target::ReplayEntry;
 use crate::witness::WitnessValue;
 

@@ -7,7 +7,7 @@ use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::{
     read_import_view, resolve_clause_root, AdmittedPackages, AnalysisEmission,
-    EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection, V2ReadLimits,
+    EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection,
 };
 use fsl_package_base::EmissionGraph;
 use fsl_semantics::library::LibraryName;
@@ -103,10 +103,7 @@ pub(crate) fn over_for_run(
         library.clone(),
         simulation.packages,
         &mut admitted,
-        V2ReadLimits {
-            storage: 0,
-            ..simulation.emit.read_limits()
-        },
+        simulation.emit.read_limits().with_storage(0),
         simulation.emit,
     )
     .map_err(|error| match error {

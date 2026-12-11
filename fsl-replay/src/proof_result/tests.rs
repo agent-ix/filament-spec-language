@@ -935,6 +935,24 @@ fn agreement() -> ScalarAgreement {
     ScalarAgreement::new(function_claim(Vec::new()), ScalarOutcome::OutOfRange)
 }
 
+/// FR-357-AC-10: a copy of the cause names the claim and the outcome, and
+/// is measured and printed as the original is.
+#[trace("TC-904", "FR-357-AC-10")]
+#[test]
+fn tc_904_a_copied_agreement_names_its_claim_and_outcome() {
+    let original = agreement();
+    let copy = original.clone();
+    assert!(matches!(copy.claim(), Some(ScalarClaim::Function(_))));
+    assert_eq!(copy.outcome(), Some(&ScalarOutcome::OutOfRange));
+    assert_eq!(copy.measured_bytes(), original.measured_bytes());
+    let printed = format!("{copy:?}");
+    assert!(
+        printed.starts_with("ScalarAgreement { claim: Function("),
+        "{printed}"
+    );
+    assert!(printed.ends_with("outcome: OutOfRange }"), "{printed}");
+}
+
 fn parity_cause() -> DisagreementCause {
     DisagreementCause::Verdicts {
         proved: ReplayResultVerdict::from_category(Category::Violation),

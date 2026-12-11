@@ -768,6 +768,7 @@ impl ProbabilisticParts {
         let mut model =
             StateModel::new_retaining(model_inputs, world.types(), packages, normalization)
                 .map_err(PendingPackageForm::Model)?;
+        fsl_semantics::check::retain_model_population_domains(&mut model);
         let declared = package
             .supply()
             .and_then(|supply| supply.equality)
@@ -1555,7 +1556,7 @@ impl<'p> PackageModelInput<'p> {
             return Err(pending("profile")?);
         }
         if let ValueType::Reference(object) = &form.over.1 {
-            form.populations = fsl_semantics::check::overlapping_populations(&self.model, object.clone());
+            form.populations = self.model.overlapping_populations(object.clone());
         }
         let source = match form.profile {
             filament_checked::model::temporal::TemporalProfile::Timed => {
@@ -1628,7 +1629,7 @@ impl<'p> PackageModelInput<'p> {
                 .map_err(PendingClauseForm::Read)?
         };
         if let ValueType::Reference(object) = &form.over.1 {
-            form.populations = fsl_semantics::check::overlapping_populations(&self.model, object.clone());
+            form.populations = self.model.overlapping_populations(object.clone());
         }
         let source =
             fsl_semantics::source::package_run_clause(form, self.world.types(), position_limit)
@@ -1772,7 +1773,8 @@ impl<'p> PackageModelInput<'p> {
         // A domain package population declares no maximum, and the
         // package route reads no authored bound, as for a temporal clause's
         // populations.
-        fsl_semantics::check::covering_population(&self.model, entry.context.clone())
+        self.model
+            .covering_population(entry.context.clone())
             .ok()??;
         kinds.push(fsl_foundation::bound::DomainKind::Population);
         Some(kinds)

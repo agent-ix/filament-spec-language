@@ -35,6 +35,7 @@ filament-semantic-value = { workspace = true }
 filament-eval = { workspace = true }
 fsl-eval = { path = "../fsl-eval" }
 fsl-package = { path = "../fsl-package" }
+fsl-package-base = { path = "../fsl-package-base" }
 filament-contract-model = { workspace = true }
 filament-observation = { workspace = true }
 # FR-064: `xtask string-edge` calls the one standalone scanner with FSL's roots.

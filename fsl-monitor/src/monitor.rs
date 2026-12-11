@@ -316,7 +316,7 @@ pub struct DecidingReading {
     /// The position at which the reading reports its verdict, if it names one.
     pub position: Option<u64>,
     /// The timed completeness boundary that decided this reading, if any.
-    pub through: Option<fsl_package::number::ExactRational>,
+    pub through: Option<fsl_package_base::number::ExactRational>,
 }
 
 /// How a settled clause settled (FR-643 "MonitorSettlement"): the report stays
@@ -528,11 +528,13 @@ impl MonitorRefusal {
                 refusal.record.catalog,
                 "the supplied progress contradicts the retained ledger".to_owned(),
             ),
-            Self::State { failure } => fsl_engine_kernel::engine_kernel::refusal_document::refusal_document(
-                Operation::Monitor,
-                failure,
-                "the checkpoint does not fit the package and request".to_owned(),
-            ),
+            Self::State { failure } => {
+                fsl_engine_kernel::engine_kernel::refusal_document::refusal_document(
+                    Operation::Monitor,
+                    failure,
+                    "the checkpoint does not fit the package and request".to_owned(),
+                )
+            }
         }
     }
 }

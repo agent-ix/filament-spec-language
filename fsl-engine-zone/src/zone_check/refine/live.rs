@@ -24,7 +24,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::model_check::refinement_kernel::{
+use fsl_engine_kernel::model_check::refinement_kernel::{
     abstract_classes, candidate_lasso_has_fair_run,
     candidate_lasso_has_fair_run_with_recurring_edge, check_step, physical_clock_block_count,
     AbstractClass,
@@ -54,8 +54,8 @@ use super::super::concretise::ClockTransform;
 use super::{
     Judgement, Product, TimedRefinementStop, TimedRefinementUndecided, TimedSafetyOutcome,
 };
-use crate::model_check::fair_summary::FairScope;
-use crate::model_check::fair_walk::{fairness_constraints, FairModel};
+use fsl_engine_kernel::model_check::fair_summary::FairScope;
+use fsl_engine_kernel::model_check::fair_walk::{fairness_constraints, FairModel};
 use crate::zone_check::concretise::{concretise, Stage, Target};
 use crate::zone_check::liveness::{next_cell, CellAtom, Cells, Sign};
 use crate::zone_check::search::{
@@ -408,7 +408,7 @@ impl Product<'_, '_> {
         for (index, initial) in run.timed.initial()?.iter().enumerate() {
             run.poll()?;
             let state = initial.discrete().clone();
-            let verdict = crate::model_check::refinement_kernel::check_initial(
+            let verdict = fsl_engine_kernel::model_check::refinement_kernel::check_initial(
                 &self.refinement,
                 concrete,
                 self.abstract_system,
@@ -1493,10 +1493,12 @@ impl Product<'_, '_> {
                     .position(|held| held == transition)
                     .map(|index| Identity::new(widen(index)))
                     .ok_or_else(|| {
-                        crate::model_check::refusal::ModelCheckRefusal::Fault(InternalFault::new(
-                            "zone-check",
-                            "a-constrained-transition-is-numbered",
-                        ))
+                        fsl_engine_kernel::model_check::refusal::ModelCheckRefusal::Fault(
+                            InternalFault::new(
+                                "zone-check",
+                                "a-constrained-transition-is-numbered",
+                            ),
+                        )
                     })
             },
         )

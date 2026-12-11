@@ -11,6 +11,7 @@
 //! settles a `Refuted` result: that stays with a `Boolean` predicate that is
 //! false at the bindings ([`super::replay`]).
 
+use crate::proof_result::scalar_agreement::ScalarAgreement;
 use filament_eval::FamilyOutcome;
 use filament_exact::{Cancel, Incomplete, Meter, ScalarLimits};
 use filament_semantic_value::call::InputRefusal;
@@ -32,9 +33,7 @@ use crate::call_site::value_identity::{
 };
 use crate::proof_result::{IncompleteCause, InconclusiveCause, TerminalValue};
 use crate::request::{ReplayRequest, ReplayRequestWire};
-use crate::scalar::{
-    evaluated, Evaluated, ScalarAgreement, ScalarClaim, ScalarOutcome, ValueClaim, ValueIdentity,
-};
+use crate::scalar::{evaluated, Evaluated, ScalarClaim, ScalarOutcome, ValueClaim, ValueIdentity};
 use crate::target::ReplayEntry;
 use fsl_foundation::QualifiedName;
 

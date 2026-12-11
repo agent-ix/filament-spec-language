@@ -83,7 +83,10 @@ pub(super) fn execute(
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: request.accounting_limits.work_units,
-            output_bytes: limits.spine.package.emit().output_bytes,
+            output_bytes: fsl_package_base::internal::emit_limit_values(
+                &limits.spine.package.emit(),
+            )
+            .0,
         },
     );
     let result = fsl_replay::replay(fsl_replay::ReplayJob::new(

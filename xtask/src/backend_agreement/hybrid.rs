@@ -103,7 +103,10 @@ pub(super) fn recheck_hybrid(item: &Item<'_>, record: &CandidateRecord) -> Reche
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: item.limits.accounting.0.work_units,
-            output_bytes: item.limits.spine.package.emit().output_bytes,
+            output_bytes: fsl_package_base::internal::emit_limit_values(
+                &item.limits.spine.package.emit(),
+            )
+            .0,
         },
     );
     match HybridSettlement::from_provider_certified(

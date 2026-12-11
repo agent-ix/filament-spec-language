@@ -22,8 +22,8 @@ use fsl_foundation::diagnostic::{Code, LimitExceeded, StageFailure};
 use fsl_foundation::node_wire::node_key_to_text;
 use fsl_foundation::serde_object::Object;
 use fsl_foundation::setting::Setting;
-use fsl_package::number::ExactRational;
 use fsl_package::CheckedPackage;
+use fsl_package_base::number::ExactRational;
 use fsl_replay::spine::{
     assertion_json, assertion_of, authenticate_emission, authenticate_package_trace,
     incomplete_json, incomplete_of, pending_report, read_ledger, write_ledger, AdmittedPosition,
@@ -147,7 +147,7 @@ impl MonitorStamp {
     ///
     /// # Errors
     /// A noncanonical, unreduced or out-of-domain protocol number.
-    pub fn timed(text: &str) -> Result<Self, fsl_package::number::NumberError> {
+    pub fn timed(text: &str) -> Result<Self, fsl_package_base::number::NumberError> {
         let (numerator, denominator) = text.split_once('/').unwrap_or((text, "1"));
         let value = ExactRational::from_decimals(numerator, denominator)?;
         Ok(Self::Exact(value))
