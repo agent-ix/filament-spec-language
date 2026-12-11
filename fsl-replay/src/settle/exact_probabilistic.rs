@@ -4,42 +4,13 @@
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_eval::simulation::ExpansionLimit;
-use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
 use crate::exact_probabilistic::{ExactProbBuildIssue, ExactProbBuildRecord};
 use crate::model_check::limits::{meter_bound, ModelCheckLimit};
-use crate::proof_result::{
-    IncompleteCause, InconclusiveCause, TerminalRecord, TerminalValue, UnavailabilityCause,
-};
+use crate::proof_result::{IncompleteCause, InconclusiveCause, TerminalValue, UnavailabilityCause};
 use crate::statistical::SubjectLimits;
-
-impl ExactProbBuildRecord {
-    /// Build this non-refuted EN-5 result's terminal record.
-    #[implements("FSpec-FR-331-AC-74", "FR-203-AC-2")]
-    pub fn into_terminal(self, request_index: RequestIndex, backend: BackendId) -> TerminalRecord {
-        let record = match (self.value, self.diagnostic) {
-            (TerminalValue::Incomplete(cause), None) => {
-                TerminalRecord::incomplete(request_index, backend, cause)
-            }
-            (TerminalValue::Inconclusive(cause), None) => {
-                TerminalRecord::inconclusive(request_index, backend, cause)
-            }
-            (TerminalValue::Unsupported(cause), None) => {
-                TerminalRecord::unsupported(request_index, backend, cause)
-            }
-            (TerminalValue::Failed, Some(diagnostic)) => {
-                TerminalRecord::failed_with(request_index, backend, diagnostic)
-            }
-            _ => unreachable!("an exact build issue has a non-refuted terminal value"),
-        };
-        match self.backend_transition {
-            Some(transition) => record.with_backend_transition(transition),
-            None => record,
-        }
-    }
-}
 
 /// FR-203's exhaustive map for FR-196's build stops and predicate refusals.
 /// # Errors
@@ -223,9 +194,11 @@ fn predicate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::proof_result::TerminalRecord;
     use filament_exact::{CancelCause, Integer, IntegerInterval, ScalarLimits};
     use fsl_eval::simulation::model::ExpansionLimits;
     use fsl_eval::simulation::ExpansionStop;
+    use fsl_foundation::{BackendId, RequestIndex};
     use ix_trace_rs::trace;
 
     #[trace("FR-090-AC-27", "FR-203-AC-2")]

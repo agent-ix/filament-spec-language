@@ -4,6 +4,7 @@
 //! by [`crate::replay_request::read`], and the replay is `fsl_replay::replay`
 //! (FR-098).
 
+use fsl_replay::settle::replay_result_function_json;
 use std::path::Path;
 
 use fsl_foundation::serde_object::Object;
@@ -160,13 +161,14 @@ pub(super) fn run_bytes(
     ));
     match result {
         Ok(result) => {
-            let row = result
-                .to_function_json(Some(&mut output_owner))
-                .map_err(|error| RunCause::ReplayOutput {
-                    outcome: Box::new(fsl_replay::OutcomeDocument::from_replay_output_failure(
-                        0, &error,
-                    )),
-                    error: Box::pin(error),
+            let row =
+                replay_result_function_json(&result, Some(&mut output_owner)).map_err(|error| {
+                    RunCause::ReplayOutput {
+                        outcome: Box::new(fsl_replay::OutcomeDocument::from_replay_output_failure(
+                            0, &error,
+                        )),
+                        error: Box::pin(error),
+                    }
                 })?;
             let row: Value = serde_json::from_str(&row).map_err(RunCause::Output)?;
             let outcome = fsl_replay::OutcomeDocument::from_replay_with_row(&result, row.clone());
