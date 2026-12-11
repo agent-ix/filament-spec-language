@@ -31,12 +31,13 @@ use fsl_foundation::witness::SeparationStep;
 use fsl_package::CheckedPackage;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
-use crate::hybrid_replay::HybridCounterexample;
+use crate::hybrid_replay::counterexample::HybridCounterexample;
 use crate::model_check::counterexample::ObservedTemporalKind;
+use crate::proof_result::hybrid_record::{ExactRecord, ReplayRecord, StaticReplay};
 
 mod cause_codec;
 pub(crate) mod identity_admission;
-mod wire;
+pub(crate) mod wire;
 use crate::identity::TracePosition;
 pub(crate) use cause_codec::{validate_state_element, DecisiveWire};
 pub use cause_codec::{CauseCodecError, IncompleteProjectionNativeFailure};
@@ -1504,17 +1505,17 @@ impl HybridReplayResult {
     }
 }
 
-fn static_replay_bytes(replay: &crate::StaticReplay) -> usize {
+fn static_replay_bytes(replay: &StaticReplay) -> usize {
     match replay {
-        crate::StaticReplay::Consistent => 0,
-        crate::StaticReplay::Inconsistent { at, .. } => at.to_string().len(),
+        StaticReplay::Consistent => 0,
+        StaticReplay::Inconsistent { at, .. } => at.to_string().len(),
     }
 }
 
-fn exact_replay_bytes(replay: &crate::ExactRecord) -> usize {
+fn exact_replay_bytes(replay: &ExactRecord) -> usize {
     match replay {
-        crate::ExactRecord::NotExact => 0,
-        crate::ExactRecord::NotReproduced { at, .. } => at.to_string().len(),
+        ExactRecord::NotExact => 0,
+        ExactRecord::NotReproduced { at, .. } => at.to_string().len(),
     }
 }
 
@@ -1526,21 +1527,21 @@ pub enum HybridReplaySettlement {
         /// Static and exact checks, including the reproduced counterexample.
         replay: HybridReplayRecord,
         /// The replayed counterexample (its kind is the replay's own).
-        counterexample: Box<crate::HybridCounterexample>,
+        counterexample: Box<HybridCounterexample>,
     },
     /// Exact replay could not decide the trace, and its `validated-witness`
     /// was accepted (FSpec FR-652): the violation is established by exact
     /// interval enclosure.
     ReproducedWithValidatedWitness {
         /// Static and exact replay results; the exact check was `not-exact`.
-        replay: crate::ReplayRecord,
+        replay: ReplayRecord,
     },
     /// The trace was admitted but did not reproduce the claimed violation.
     Inconclusive {
         /// Static and exact replay results.
-        replay: crate::ReplayRecord,
+        replay: ReplayRecord,
         /// The request's counterexample and exact-replay disagreement.
-        disagreement: crate::result::HybridTraceDisagreement,
+        disagreement: HybridTraceDisagreement,
     },
     /// Replay exhausted the request's `work_units` budget.
     Incomplete {
@@ -1553,7 +1554,7 @@ pub enum HybridReplaySettlement {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HybridReplayRecord {
     /// The static replay outcome.
-    pub static_outcome: crate::StaticReplay,
+    pub static_outcome: StaticReplay,
     /// The exact replay reproduced the trace.
     pub exact_reproduced: bool,
 }

@@ -24,26 +24,28 @@ use filament_semantic_value::supplied_stop::{
 };
 use fsl_semantics::model::intake::ModelPackageInput;
 
-use super::argument::{self, Stopped};
-use super::composite_domain::derive;
-use super::composite_site::{locate, Operand, Site};
-use super::parity_identity::{
+use super::{
+    CompositeParityReport, CompositeParityResult, IncompleteStage, VerifiedShadowReport,
+    VerifiedShadowResult,
+};
+use crate::bounds::ReplayLimits;
+use crate::execute::argument::{self, Stopped};
+use crate::execute::composite_domain::derive;
+use crate::execute::composite_site::{locate, Operand, Site};
+use crate::execute::parity_identity::{
     parity_obligation, BoundEntries, Domain, ParityArgument, ParityPreimage,
 };
-use super::refusal::fault;
-use super::scalar_site::operand_identities;
-use super::ScalarIdentityMismatch;
-use super::{consumed, function_target, recompile, request_limits, Recompiled, ReplayRefusal};
-use crate::bounds::ReplayLimits;
-use crate::composite::{
-    CompositeEvidence, CompositeIdentity, CompositeParityClaim, CompositeParityReport,
-    CompositeParityResult, EqualityOutcome, FalsifiedParity, IncompleteStage,
-    NativeParityObservation, Refinement, VerifiedShadow, VerifiedShadowReport,
-    VerifiedShadowResult,
+use crate::execute::refusal::fault;
+use crate::execute::scalar_site::operand_identities;
+use crate::execute::ScalarIdentityMismatch;
+use crate::execute::{
+    consumed, function_target, recompile, request_limits, Recompiled, ReplayRefusal,
 };
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::scalar::{
-    scalar_agreement, OperandIdentity, OperandRefusal, ScalarClaim, ScalarOutcome,
+    scalar_agreement, CompositeEvidence, CompositeIdentity, CompositeParityClaim, EqualityOutcome,
+    FalsifiedParity, NativeParityObservation, OperandIdentity, OperandRefusal, Refinement,
+    ScalarClaim, ScalarOutcome, VerifiedShadow,
 };
 use crate::target::ReplayEntry;
 use crate::witness::WitnessValue;
@@ -123,7 +125,7 @@ fn distinct_parameters(site: &Site) -> Vec<(NodeKey, &filament_exact::ValueType)
 /// a literal's has no free position) and recomputed through [`parity_obligation`];
 /// an identity that differs from the request's, or a preimage the encoder
 /// refuses, refuses `ScalarIdentity` and never yields an identity.
-pub(super) fn identity_tie(
+pub(crate) fn identity_tie(
     request: &ReplayRequest,
     compiled: &Recompiled,
     site: &Site,
@@ -145,7 +147,7 @@ pub(super) fn identity_tie(
 
 /// The O-09 parity preimage of `claim` at `site`, after the membership
 /// checks against the recompiled package.
-pub(super) fn parity_preimage(
+pub(crate) fn parity_preimage(
     compiled: &Recompiled,
     site: &Site,
     claim: &CompositeParityClaim,
@@ -360,7 +362,7 @@ fn admit(prepared: &Prepared, operands: &[WitnessValue; 2]) -> Result<Admission,
             std::slice::from_ref(witness),
             &limits,
             &mut run,
-            &super::argument::reference_model(&prepared.compiled, package),
+            &argument::reference_model(&prepared.compiled, package),
         ) {
             Ok(converted) => converted,
             Err(Stopped::Refusal(refusal)) => match *refusal {

@@ -68,14 +68,13 @@ use fsl_semantics::model::observation::{
 use std::collections::BTreeSet;
 
 use crate::request::call_site::value_identity::{callable_parameter_keys, declaration_occurrence};
-mod argument;
+pub(crate) mod argument;
 mod object_environment;
 
-mod composite_domain;
-mod composite_parity;
-mod composite_site;
+pub(crate) mod composite_domain;
+pub(crate) mod composite_site;
 mod operator_parity;
-mod parity_identity;
+pub(crate) mod parity_identity;
 pub(crate) mod recompile;
 #[cfg(test)]
 pub(crate) use recompile::spine_run_count;
@@ -98,7 +97,6 @@ pub(crate) use refusal::{
     Unresolved,
 };
 pub(crate) mod scalar_site;
-pub use composite_parity::{replay_composite_parity, settle_verified_shadow};
 pub use operator_parity::replay_operator_parity;
 
 mod value_parity;

@@ -1888,6 +1888,7 @@ dependencies = [
  "filament-contract-model",
  "filament-exact",
  "filament-semantic-value",
+ "filament-specification-qualification",
  "filament-walk",
  "fsl-forms",
  "fsl-foundation",

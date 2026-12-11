@@ -631,16 +631,6 @@ pub fn execute_plan_with<T, E>(
         cancel,
         fault,
     } = input;
-    let checker_binding = fsl_replay::PlanCertificateBinding {
-        packages: model.packages,
-        normalization: model.normalization,
-        snapshots: model.snapshots,
-        initial: model.initial.clone(),
-        universes: model.universes.clone(),
-        expansion: model.expansion,
-        observation: model.observation,
-        emit: model.emit,
-    };
     let system =
         admit_plan_model(package, synthesis, model).map_err(PlanRenderFailure::analysis)?;
     let policies = select_plan_policies(package, synthesis, lengths, policy_names).map_err(
@@ -660,9 +650,7 @@ pub fn execute_plan_with<T, E>(
     let mut checker = plan_search::CheckedPackagePlanCertificateChecker::new(
         package,
         synthesis,
-        checker_binding,
         policies.clone(),
-        scalar_limits,
     );
     system.cancel_plan_with(cancel);
     let (rules, result) = search_plan(

@@ -35,9 +35,8 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_package::protocol_view::ViewRefusal;
-use fsl_replay::protocol_analysis::arena::{
-    self, Arena, ArenaError, ArenaNames, FindingValue, RoleStep, Seen,
-};
+use fsl_replay::protocol_analysis::arena::vocabulary::{ArenaNames, FindingValue, RoleStep};
+use fsl_replay::protocol_analysis::arena::{self, Arena, ArenaError, Seen};
 use fsl_replay::protocol_analysis::{
     protocol_premises_from_view, replay_realizability_counterexample, AnalysisOutcome,
     AnalyzerIdentity, AssessedRoot, AssessedRootDraft, BoundsDraft, BranchDefeat, Closure,

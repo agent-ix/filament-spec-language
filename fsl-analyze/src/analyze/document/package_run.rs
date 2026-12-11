@@ -68,6 +68,7 @@ mod resolution_helpers;
 #[cfg(feature = "test-support")]
 pub use operation_contract::simulation_extents;
 pub use operation_contract::OperationContractFact;
+pub(crate) use operation_contract::PackageSimulationInput;
 use resolution_helpers::{declaration_pending_family, protocol_parallel_name};
 mod probability;
 mod schedule;

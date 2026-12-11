@@ -18,7 +18,7 @@ use crate::{
 };
 use crate::{Certification, Execution};
 use filament_exact::Cancel;
-use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_route::deadlock::ItemObligation;
 use fsl_semantics::family::UnsupportedItem;
 use ix_trace_rs::implements;
@@ -28,6 +28,26 @@ use crate::outcome::engine::zone::{
     TimedRefinementUndecided, TimedSafetyOutcome, ZoneCheckLimit, ZoneCheckOutcome,
     ZoneCheckRefusal, ZoneReduction, ZoneStop, ZoneUndecided,
 };
+
+/// Why settling an EN-6 outcome refuses: the engine's own refusal, or a
+/// refusal of the settlement's replay or certificate retention.
+#[derive(Debug, thiserror::Error)]
+pub enum ZoneSettleRefusal {
+    /// The engine's refusal, carried through.
+    #[error(transparent)]
+    Check(#[from] ZoneCheckRefusal),
+    /// Replay materialization stopped with its original native output or reservation refusal.
+    #[error(transparent)]
+    ReplayMaterialization(Box<ReplayRefusal>),
+    /// The request owner refused retaining the original rejected certificate locus.
+    #[error("zone certificate rejection retention refused: {failure:?}")]
+    CertificateRetention {
+        /// The original rule and typed locus, returned unchanged on admission denial.
+        rejection: CertificateRejection,
+        /// The cumulative request owner's original denial.
+        failure: OutputAdmissionFailure,
+    },
+}
 
 /// The settlement method of an EN-6 record (FR-235).
 pub(crate) const ZONE_CERTIFIED: &str = "zone-certified";
@@ -168,7 +188,7 @@ impl ZoneCheckRecord {
 ///   and a reduction EN-6 does not apply is `UnsupportedReduction`;
 /// - FR-160: a symmetry-reduced `Holds` is `Proved{Reduced, Uncertified}`,
 ///   and `SymmetryBroken` is `Inconclusive`.
-#[implements("FSpec-FR-331-AC-87")]
+#[implements("FR-235-AC-1", "FR-235-AC-2", "FR-235-AC-3")]
 pub fn settle_zone_check<S: Clone>(
     item: ZoneItem<'_, S>,
     output_owner: &mut OutputAdmission,
@@ -180,7 +200,7 @@ pub fn settle_zone_check<S: Clone>(
         &TemporalCounterexample,
         &mut OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
-) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
+) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
     let outcome = match item {
         ZoneItem::Unsupported(disposed) => {
             return Ok(ZoneCheckRecord::row(
@@ -358,12 +378,12 @@ pub fn stop_cause(cause: ZoneStop, cancel: &Cancel) -> Option<IncompleteCause> {
 
 /// FR-235's rows for a `Holds` by what FR-245's checker returned for its
 /// certificate: `Proved{ZoneCertified, Certified}` only when it accepts.
-#[implements("FSpec-FR-331-AC-87")]
+#[implements("FR-235-AC-2")]
 fn certified<O>(
     checked: Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>>,
     non_zeno: Option<NonZeno>,
     output_owner: &mut OutputAdmission,
-) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
+) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
     let mut record = match checked {
         Ok(ZoneCertificateVerdict::Accepted) => ZoneCheckRecord::row(
             TerminalValue::Proved {
@@ -379,7 +399,7 @@ fn certified<O>(
             let at = match crate::SharedCertificateLocus::try_new(at, output_owner) {
                 Ok(at) => at,
                 Err((at, failure)) => {
-                    return Err(ZoneCheckRefusal::CertificateRetention {
+                    return Err(ZoneSettleRefusal::CertificateRetention {
                         rejection: CertificateRejection { rule, at },
                         failure,
                     });
@@ -392,10 +412,10 @@ fn certified<O>(
             let code = refusal.code();
             match refusal {
                 ZoneCertificateRefusal::SourceKey(original) => {
-                    return Err(ZoneCheckRefusal::SourceKey { original, code })
+                    return Err(ZoneCheckRefusal::SourceKey { original, code }.into())
                 }
                 ZoneCertificateRefusal::NativeConstruction(stop) => {
-                    return Err(ZoneCheckRefusal::NativeConstruction(stop));
+                    return Err(ZoneCheckRefusal::NativeConstruction(stop).into());
                 }
                 ZoneCertificateRefusal::ObligationMismatch { .. }
                 | ZoneCertificateRefusal::IdentityMismatch { .. }
@@ -451,7 +471,7 @@ fn certified<O>(
 /// (ADR-020 CT-4); a `Violated` one is `refuted` only through `replay` of its
 /// lasso; an `Unsupported` one is V-8 with its cause (ADR-020 AX-5); and
 /// otherwise it takes the safety half's rows.
-#[implements("FSpec-FR-331-AC-87")]
+#[implements("FR-430-AC-8", "FR-144-AC-4")]
 pub fn settle_timed_refinement<S: Clone>(
     outcome: &TimedRefinementOutcome<S>,
     output_owner: &mut OutputAdmission,
@@ -463,7 +483,7 @@ pub fn settle_timed_refinement<S: Clone>(
         &TemporalCounterexample,
         &mut OutputAdmission,
     ) -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
+) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
     let liveness = match (&outcome.safety, &outcome.liveness) {
         (TimedSafetyOutcome::Holds { certificate, .. }, Some(liveness)) => {
             let safety = certified(check(&checked_form(certificate)?), None, output_owner)?;
@@ -499,13 +519,14 @@ pub fn settle_timed_refinement<S: Clone>(
         // The item layer reports a refused liveness half as its refusal; a
         // settlement that reaches here proves nothing.
         TimedLivenessHalf::Refused(ZoneCheckRefusal::NativeConstruction(stop)) => {
-            return Err(ZoneCheckRefusal::NativeConstruction(*stop));
+            return Err(ZoneCheckRefusal::NativeConstruction(*stop).into());
         }
         TimedLivenessHalf::Refused(_) => ZoneCheckRecord::failed(),
     })
 }
 
 /// The safety half's record, by FR-144's rows over EN-6's causes.
+#[implements("FR-430-AC-8")]
 fn timed_safety<S: Clone>(
     outcome: &TimedSafetyOutcome<S>,
     output_owner: &mut OutputAdmission,
@@ -517,7 +538,7 @@ fn timed_safety<S: Clone>(
         &TemporalCounterexample,
         &mut OutputAdmission,
     ) -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
+) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
     Ok(match outcome {
         TimedSafetyOutcome::Holds { certificate, .. } => {
             return certified(check(&checked_form(certificate)?), None, output_owner)
@@ -534,13 +555,14 @@ fn timed_safety<S: Clone>(
 /// The checker's reading of the certificate an engine stored.
 fn checked_form<S: Clone>(
     certificate: &StoredZoneCertificate<ItemObligation<S>>,
-) -> Result<ZoneCertificate<ItemObligation<S>>, ZoneCheckRefusal> {
-    read_stored_certificate(&certificate)
-        .map_err(|_| ZoneCheckRefusal::Fault("zone-certificate-shape"))
+) -> Result<ZoneCertificate<ItemObligation<S>>, ZoneSettleRefusal> {
+    read_stored_certificate(certificate)
+        .map_err(|_| ZoneCheckRefusal::Fault("zone-certificate-shape").into())
 }
 
 /// A half's counterexample: `refuted`, `decisive-counterexample`, only when
 /// `replay` (FR-145 over FR-241's delays) reproduces it.
+#[implements("FR-144-AC-4")]
 fn violated(
     counterexample: &TemporalCounterexample,
     replay: impl FnOnce(
@@ -548,7 +570,7 @@ fn violated(
         &mut OutputAdmission,
     ) -> Result<RefinementTraceSettlement, ReplayRefusal>,
     output_owner: &mut OutputAdmission,
-) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
+) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
     Ok(match replay(counterexample, output_owner) {
         Ok(RefinementTraceSettlement::Reproduced { .. }) => ZoneCheckRecord {
             counterexample: Some(counterexample.clone()),
@@ -575,14 +597,16 @@ fn violated(
     })
 }
 
-fn replay_refusal(refusal: ReplayRefusal) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
+#[implements("FR-235-AC-3", "FR-144-AC-4")]
+fn replay_refusal(refusal: ReplayRefusal) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
     if is_replay_materialization_failure(&refusal) {
-        return Err(ZoneCheckRefusal::ReplayMaterialization(Box::new(refusal)));
+        return Err(ZoneSettleRefusal::ReplayMaterialization(Box::new(refusal)));
     }
     if let Some(requested) = refusal.native_allocation_requested() {
         return Err(ZoneCheckRefusal::NativeConstruction(
             fsl_eval::simulation::ExpansionStop::allocation(requested),
-        ));
+        )
+        .into());
     }
     Ok(match TerminalValue::from(&refusal) {
         TerminalValue::Inconclusive(cause) => ZoneCheckRecord::inconclusive(cause),
@@ -628,10 +652,8 @@ mod tests {
     use super::*;
     use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
     use fsl_replay::{CertificateLocus, CertificateRule};
-    use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-128-AC-20")]
     fn replay_materialization_denial_keeps_its_native_owner_failure() {
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 0,
@@ -644,7 +666,7 @@ mod tests {
         };
         let refusal = replay_refusal(ReplayRefusal::OutputAdmission(original))
             .expect_err("replay materialization cannot become an inconclusive verdict");
-        let ZoneCheckRefusal::ReplayMaterialization(original) = refusal else {
+        let ZoneSettleRefusal::ReplayMaterialization(original) = refusal else {
             panic!("the original replay failure must reach the request boundary");
         };
         let original = *original;
@@ -672,7 +694,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-286-AC-43")]
     fn source_key_refusals_keep_native_categories_and_original_payloads() {
         use filament_semantic_value::semantic_node::IdentityRefusal;
         use fsl_eval::simulation::model::ModelKeyError;
@@ -713,7 +734,8 @@ mod tests {
                 &mut owner,
             )
             .expect_err("source-key refusal retains its original native data");
-            let ZoneCheckRefusal::SourceKey { original, code } = refusal else {
+            let ZoneSettleRefusal::Check(ZoneCheckRefusal::SourceKey { original, code }) = refusal
+            else {
                 panic!("source-key refusal must keep its typed source: {refusal:?}");
             };
             assert_eq!(code, expected_code);
@@ -741,7 +763,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("FSpec-FR-331-AC-87")]
     fn certificate_locus_retention_denial_returns_the_original_rejection() {
         let key = fsl_eval::simulation::StateKey::from_canonical_bytes(b"{\"state\":7}".to_vec());
         let original_bytes = key.as_bytes().as_ptr();
@@ -758,7 +779,7 @@ mod tests {
             &mut owner,
         )
         .expect_err("the actual output owner denies retaining this locus");
-        let ZoneCheckRefusal::CertificateRetention { rejection, failure } = refusal else {
+        let ZoneSettleRefusal::CertificateRetention { rejection, failure } = refusal else {
             panic!("the original rejection accompanies its admission denial: {refusal:?}");
         };
         assert_eq!(rejection.rule, CertificateRule::ShapeMismatch);

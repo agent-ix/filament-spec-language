@@ -52,7 +52,7 @@ use crate::spine::unit_bound_defect;
 use crate::witness::{QuantityMagnitude, WitnessSlot, WitnessValue};
 
 /// The meter a conversion builds values under: no counter limits it.
-pub(super) const UNLIMITED: ScalarLimits = ScalarLimits {
+pub(crate) const UNLIMITED: ScalarLimits = ScalarLimits {
     integer_bits: u64::MAX,
     decimal_digits: u64::MAX,
     scale_expansion: u64::MAX,
@@ -68,7 +68,7 @@ pub(super) const UNLIMITED: ScalarLimits = ScalarLimits {
 
 /// Why a conversion stopped.
 #[derive(Debug)]
-pub(super) enum Stopped {
+pub(crate) enum Stopped {
     /// The value is refused input, or a broken invariant.
     Refusal(Box<ReplayRefusal>),
     /// A supplied-value conversion phase stopped before any call (FR-277).
@@ -95,9 +95,9 @@ impl From<Box<SuppliedStop>> for Stopped {
 
 /// The converted arguments.
 #[derive(Debug)]
-pub(super) struct Converted {
+pub(crate) struct Converted {
     /// One kernel value per argument, in parameter order.
-    pub(super) values: Vec<Value>,
+    pub(crate) values: Vec<Value>,
     /// Every reference the arguments hold, as `(parameter position,
     /// reference)`, in parameter order and, within an argument, in the
     /// conversion's walk order.
@@ -349,7 +349,7 @@ impl<'a> ReferenceModel<'a> {
 
 /// `values[i]` as a kernel value of `declared[i]`, for every parameter, under
 /// the run's cumulative conversion budget H and its original handle.
-pub(super) fn convert_arguments(
+pub(crate) fn convert_arguments(
     package: &CheckedPackage,
     declared: &[ValueType],
     values: &[WitnessValue],

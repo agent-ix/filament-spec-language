@@ -27,7 +27,7 @@ use crate::request::call_site::value_identity::callable_parameter_keys;
 use fsl_foundation::QualifiedName;
 
 /// One operand of the claimed equality.
-pub(super) enum Operand {
+pub(crate) enum Operand {
     /// A reference to a parameter of the enclosing function.
     Parameter {
         /// The parameter's node id.
@@ -47,7 +47,7 @@ pub(super) enum Operand {
 impl Operand {
     /// The operand's declared type: a parameter's declared type, or a
     /// literal's checked type.
-    pub(super) fn value_type(&self) -> &ValueType {
+    pub(crate) fn value_type(&self) -> &ValueType {
         match self {
             Self::Parameter { value_type, .. } | Self::Literal { value_type, .. } => value_type,
         }
@@ -55,14 +55,14 @@ impl Operand {
 }
 
 /// The claimed node: its occurrence key and its two operands.
-pub(super) struct Site {
-    pub(super) occurrence: OccurrenceKey,
-    pub(super) operands: [Operand; 2],
+pub(crate) struct Site {
+    pub(crate) occurrence: OccurrenceKey,
+    pub(crate) operands: [Operand; 2],
 }
 
 /// Locate the equality `operator` at `node` in the body of `function`
 /// (FR-358 step 2) and read its operands (step 3).
-pub(super) fn locate(
+pub(crate) fn locate(
     compiled: &Recompiled,
     function: &QualifiedName,
     node: &NodeKey,

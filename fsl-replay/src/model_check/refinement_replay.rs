@@ -38,6 +38,7 @@ use ix_trace_rs::implements;
 
 use crate::certificate::protocol_fairness::class_of;
 use crate::certificate::simulation::CertifiedEdge;
+use crate::certificate::timed_explore::{explore, widen, Closure};
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus,
@@ -50,7 +51,8 @@ use crate::model_check::replay::{
 use crate::proof_result::refinement_values::RefinementTraceSettlement;
 use crate::refinement::ReplayStop;
 use crate::refinement::{
-    abstract_classes, candidate_edge_target_ordinal, candidate_lasso_has_fair_run, check_initial,
+    abstract_class_is_enabled_in, abstract_class_is_taken_by, abstract_classes,
+    candidate_edge_target_ordinal, candidate_lasso_has_fair_run, check_initial,
     check_protocol_initial, check_protocol_state_relations, check_protocol_step, check_step,
     check_step_for_model, initial_history, loop_segments, map_state, row_clock_step, step_history,
     stop_verdict, AssumptionSide, AssumptionTarget, CandidateFairHop, CandidateFairState,
@@ -62,7 +64,6 @@ use crate::refinement::{
     with_replay_systems, with_replay_systems_accounted, RefinementRead, RefinementReplayRequest,
 };
 use crate::result::DisagreementCause;
-use crate::certificate::timed_explore::{explore, widen, Closure};
 
 type TimedPosition = (usize, Vec<u8>, Vec<ModelTransition>);
 
@@ -2245,8 +2246,10 @@ fn replay_lasso(
         let classes = abstract_classes(&systems.abstract_system, &abstract_fairness, &identities)
             .map_err(ReplayRefusal::Fault)?;
         classes.iter().any(|class| {
-            if class.constraint() != index
-                || loop_taken.iter().any(|taken| class.is_taken_by(taken))
+            if class.constraint != index
+                || loop_taken
+                    .iter()
+                    .any(|taken| abstract_class_is_taken_by(class, taken))
             {
                 return false;
             }
@@ -2254,8 +2257,12 @@ fn replay_lasso(
                 return false;
             };
             match constraint.kind() {
-                FairnessKind::Weak => enabled.iter().all(|here| class.is_enabled_in(here)),
-                FairnessKind::Strong => enabled.iter().any(|here| class.is_enabled_in(here)),
+                FairnessKind::Weak => enabled
+                    .iter()
+                    .all(|here| abstract_class_is_enabled_in(class, here)),
+                FairnessKind::Strong => enabled
+                    .iter()
+                    .any(|here| abstract_class_is_enabled_in(class, here)),
             }
         })
     };
@@ -3159,14 +3166,22 @@ mod tests {
                     .chain(row.5.iter().filter_map(|hop| hop.1.as_ref()))
             })
             .collect();
-        assert!(applied.iter().any(|taken| add.covers(taken)), "{applied:?}");
         assert!(
-            !applied.iter().any(|taken| inc.covers(taken)),
+            applied
+                .iter()
+                .any(|taken| crate::refinement::abstract_class_covers(add, taken)),
             "{applied:?}"
         );
-        assert!(rows
+        assert!(
+            !applied
+                .iter()
+                .any(|taken| crate::refinement::abstract_class_covers(inc, taken)),
+            "{applied:?}"
+        );
+        assert!(rows.iter().any(|row| row
+            .5
             .iter()
-            .any(|row| row.5.iter().any(|hop| inc.is_enabled_in(&hop.0))));
+            .any(|hop| { crate::refinement::abstract_class_is_enabled_in(inc, &hop.0) })));
     }
 
     /// An `any` closure can carry its first internal edge only in the shared
@@ -3252,18 +3267,22 @@ mod tests {
                     .transitions
                     .first()
                     .and_then(|transition| transition.applied_application())
-                    .is_some_and(|transition| add.covers(transition))
+                    .is_some_and(|transition| {
+                        crate::refinement::abstract_class_covers(add, transition)
+                    })
             })
             .expect("the concrete add has a protocol path");
         let expected_first = path.seed.transitions[0].clone();
         let expected_candidate = path.seed.candidates[0].clone();
         let expected_key = path.seed.candidate_keys[0].clone();
-        assert!(add.covers(
+        assert!(crate::refinement::abstract_class_covers(
+            add,
             expected_first
                 .applied_application()
                 .expect("the expected path first takes add")
         ));
-        assert!(!inc.covers(
+        assert!(!crate::refinement::abstract_class_covers(
+            inc,
             expected_first
                 .applied_application()
                 .expect("the expected path first takes add")
@@ -3298,10 +3317,9 @@ mod tests {
             rows.iter().any(|row| {
                 row.1 == path_ref.seed.start_key
                     && row.3 == path_ref.endpoint_key()
-                    && row
-                        .2
-                        .as_ref()
-                        .is_some_and(|transition| add.covers(transition))
+                    && row.2.as_ref().is_some_and(|transition| {
+                        crate::refinement::abstract_class_covers(add, transition)
+                    })
             }),
             "replay counts the expected add application in the first-taken slot"
         );
