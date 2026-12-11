@@ -151,7 +151,15 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                         scope.enums(),
                     )
                 }
-                (None, Some(simulation)) => simulation.typed_value_json(value),
+                (None, Some(simulation)) => {
+                    let input = simulation.world.refinement_input();
+                    fsl_eval::simulation::model::typed_value_json(
+                        value,
+                        input.types,
+                        input.variant_types,
+                        input.enums,
+                    )
+                }
                 (None, None) => None,
             };
             encoded.ok_or(Unspelled("contract value"))
@@ -371,7 +379,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                 let refinement = self
                     .simulation
                     .ok_or_else(|| Stop::Fault(fault("simulation-input-exists")))?
-                    .refinement();
+                    .refinement;
                 match (row, case) {
                     (None, ContractCase::Initial(index, state)) => {
                         self.simulation_initial(refinement, *index, state)
@@ -792,7 +800,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         let mut evaluated = Evaluated::default();
         let operation = self
             .simulation
-            .and_then(|simulation| simulation.operation(source))
+            .and_then(|simulation| simulation.operations.get(source).cloned().flatten())
             .ok_or_else(|| Stop::Fault(fault("a-simulation-row-is-an-operation-row")))?;
         match self.premises(state, |_| true)? {
             Some(true) => {}

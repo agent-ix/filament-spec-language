@@ -9,10 +9,9 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ModelRelationDescriptor, PackageModelInput};
 use fsl_package::{AnalysisView, BarePackage, PackageModelRelationForm};
 use fsl_replay::contract_check::{
-    ContractClaim, ContractForm, ContractOperationIdentity, ContractSelection,
-    ContractSimulationInput, ContractSubject,
+    ContractClaim, ContractForm, ContractSelection, ContractSimulationData, ContractSubject,
 };
-use fsl_replay::{OpenArgumentRows, PackageRefinement, RefinementRead, RefinementWorld};
+use fsl_replay::{OpenArgumentRows, PackageRefinement};
 
 mod fact;
 mod simulation;
@@ -36,7 +35,7 @@ pub(super) enum PackageOperationContractInput<'a> {
     NotStepSimulatable(ContractClaim),
     Simulation {
         claim: Result<ContractClaim, ContractSelection>,
-        simulation: Box<dyn ContractSimulationInput + 'a>,
+        simulation: Box<PackageSimulationInput<'a, 'a>>,
         extent: ExtentClassification,
     },
 }
@@ -48,41 +47,16 @@ pub(crate) struct PackageSimulationInput<'r, 'p> {
     abstract_initial: Vec<DocumentRef>,
 }
 
-impl ContractSimulationInput for PackageSimulationInput<'_, '_> {
+impl<'r, 'p> PackageSimulationInput<'r, 'p> {
     #[implements("FR-940-AC-54")]
-    fn refinement(&self) -> &dyn RefinementRead {
-        &self.refinement
-    }
-
-    #[implements("FR-940-AC-54")]
-    fn proof_eligible(&self) -> bool {
-        true
-    }
-
-    #[implements("FR-940-AC-54")]
-    fn operation(&self, row: usize) -> Option<ContractOperationIdentity> {
-        self.facts.operations.get(row).cloned()
-    }
-
-    #[implements("FR-940-AC-54")]
-    fn world(&self) -> &dyn RefinementWorld {
-        self.input
-    }
-
-    #[implements("FR-940-AC-54")]
-    fn abstract_initial(&self) -> &[DocumentRef] {
-        &self.abstract_initial
-    }
-
-    #[implements("FR-940-AC-54")]
-    fn typed_value_json(&self, value: &filament_exact::Value) -> Option<serde_json::Value> {
-        let input = self.input.input();
-        fsl_eval::simulation::model::typed_value_json(
-            value,
-            input.types,
-            input.variant_types,
-            input.enums,
-        )
+    pub(crate) fn data(&self) -> ContractSimulationData<'_> {
+        ContractSimulationData {
+            refinement: &self.refinement,
+            proof_eligible: true,
+            world: self.input,
+            operations: &self.facts.operations,
+            abstract_initial: &self.abstract_initial,
+        }
     }
 }
 
@@ -200,7 +174,7 @@ impl<'a> PackageOperationContractInput<'a> {
         self,
     ) -> (
         Result<ContractClaim, ContractSelection>,
-        Option<Box<dyn ContractSimulationInput + 'a>>,
+        Option<Box<PackageSimulationInput<'a, 'a>>>,
     ) {
         match self {
             Self::Relation {
@@ -273,7 +247,7 @@ impl<'a> PackageOperationContractInput<'a> {
             .ok_or(OperationContractFact::GeneratedRefinementExtent)?;
         let extent = ExtentClassification::of(extent);
         let claim = package_simulation_claim(occurrence);
-        let simulation: Box<dyn ContractSimulationInput + 'a> = Box::new(PackageSimulationInput {
+        let simulation = Box::new(PackageSimulationInput {
             refinement,
             facts,
             input,

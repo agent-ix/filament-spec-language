@@ -12,7 +12,7 @@ use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_eval::simulation::ExpansionLimit;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
-use fsl_replay::contract_check::{ContractClaim, ContractSelection, ContractSimulationInput};
+use fsl_replay::contract_check::{ContractClaim, ContractSelection};
 use fsl_replay::{Cancel, DeclineCode, ModelCheckLimit, ProofRefusalCause};
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
@@ -130,7 +130,7 @@ pub(crate) fn package_simulation_item<'a>(
     index: RequestIndex,
     claim: OccurrenceKey,
     selection: Result<ContractClaim, ContractSelection>,
-    simulation: Box<dyn ContractSimulationInput + 'a>,
+    simulation: Box<crate::analyze::document::PackageSimulationInput<'a, 'a>>,
     subject: ModelSimulationRequest<'a>,
     max_cases: Option<NonZeroU64>,
 ) -> AnalyzeItem<'a> {
@@ -158,11 +158,12 @@ pub(crate) fn package_simulation_item<'a>(
                         .catalog_code(),
                 ));
             }
+            let simulation_data = simulation.data();
             check_item(
                 index,
                 ContractRequest {
                     package: None,
-                    input: Some(ContractInput::Simulation(&*simulation)),
+                    input: Some(ContractInput::Simulation(&simulation_data)),
                     claim: selected,
                     subject,
                     abstract_subject: None,
