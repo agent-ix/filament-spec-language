@@ -293,14 +293,13 @@ pub struct RefinementIdentity {
 }
 
 /// The abstract side's byte evidence and source identity for a zone
-/// refinement. The reader checks the source identity against admitted bytes
-/// before the checker opens the package.
+/// refinement. The identity is accepted only when the admitted package's
+/// lock and source map both contain it.
 #[derive(Clone)]
 pub struct AbstractPackageProvision {
     /// The canonical package bytes supplied by the producer.
     pub package: EmittedPackage,
-    /// The source identity used for reader diagnostics, checked against the
-    /// admitted package's source map.
+    /// The source identity used for reader diagnostics.
     pub artifact_identity: RawSourceRef,
 }
 
@@ -820,6 +819,11 @@ fn bind_refinement_artifact_identity(
 ) -> Result<(), crate::model_check::identity::PackageProvisionBindingRefusal> {
     bind_source_identities(
         offered,
+        package
+            .lock()
+            .sources
+            .iter()
+            .map(|source| RawSourceRef::new(&source.authority, &source.identity).map_err(|_| ())),
         package.source_map().iter().flat_map(|entry| {
             entry.regions.iter().map(|region| {
                 RawSourceRef::new(&*region.source.authority, &*region.source.identity)
@@ -832,24 +836,22 @@ fn bind_refinement_artifact_identity(
 #[implements("FR-1051-AC-4")]
 fn bind_source_identities(
     offered: &RawSourceRef,
-    identities: impl IntoIterator<Item = Result<RawSourceRef, ()>>,
+    package_sources: impl IntoIterator<Item = Result<RawSourceRef, ()>>,
+    source_map_identities: impl IntoIterator<Item = Result<RawSourceRef, ()>>,
 ) -> Result<(), crate::model_check::identity::PackageProvisionBindingRefusal> {
-    let mut admitted_identity: Option<RawSourceRef> = None;
-    for identity in identities {
-        let identity = identity.map_err(|_| {
-            crate::model_check::identity::PackageProvisionBindingRefusal::ArtifactIdentity
-        })?;
-        if admitted_identity
-            .as_ref()
-            .is_some_and(|admitted| admitted != &identity)
-        {
-            return Err(
-                crate::model_check::identity::PackageProvisionBindingRefusal::ArtifactIdentity,
-            );
+    let contains_identity = |identities: &mut dyn Iterator<Item = Result<RawSourceRef, ()>>| {
+        let mut found = false;
+        for identity in identities {
+            let identity = identity.map_err(|_| {
+                crate::model_check::identity::PackageProvisionBindingRefusal::ArtifactIdentity
+            })?;
+            found |= &identity == offered;
         }
-        admitted_identity = Some(identity);
-    }
-    if admitted_identity.as_ref() == Some(offered) {
+        Ok::<_, crate::model_check::identity::PackageProvisionBindingRefusal>(found)
+    };
+    let in_lock = contains_identity(&mut package_sources.into_iter())?;
+    let in_source_map = contains_identity(&mut source_map_identities.into_iter())?;
+    if in_lock && in_source_map {
         Ok(())
     } else {
         Err(crate::model_check::identity::PackageProvisionBindingRefusal::ArtifactIdentity)
