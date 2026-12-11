@@ -385,12 +385,15 @@ functions when the crates are extracted.
 
 **Refinement mapping data below the engines (QSL-4419).** The values state mapping
 returns, the borrowed views of the original mapping rows and the protocol
-system's memory-model variant are base data. The mapping and lifting rules, the
-read interfaces and `AbstractProtocolSystem` stay above. `MappingTarget` borrows
-the `MappingExpression` interface and `ReplayTransitions` takes its default
-from the spine, so neither moves yet. The three `vocabulary` files of
-`refinement::{map, read, protocol_system}` stay under `refinement/**` and stay
-FR-1051 checker code.
+system's memory-model variant are base data. The sealed native read interfaces
+and `MappingTarget`, which borrows the data-only `MappingExpression` interface,
+also belong to base in `refinement::read::vocabulary`, with their stored-data
+implementations. Mapping and lifting rules, expression evaluation, input
+construction, subject selection and `AbstractProtocolSystem` stay above.
+`ReplayTransitions` takes its default from the spine and stays above. The
+`vocabulary` files of `refinement::{map, read, protocol_system}`, including the
+read vocabulary's native projection children, stay under `refinement/**` and
+remain FR-1051 checker code.
 
 **Probability document ceilings below the engines (QSL-4421).**
 `probability_certificate::document::vocabulary` holds
