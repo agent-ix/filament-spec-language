@@ -148,6 +148,7 @@ normal = [
     "fsl-eval",
     "fsl-foundation",
     "fsl-package",
+    "fsl-package-base",
     "fsl-replay",
     "fsl-semantics",
 ]
