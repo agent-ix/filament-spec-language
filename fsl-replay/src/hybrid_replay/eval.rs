@@ -12,9 +12,11 @@ use filament_exact::Rational;
 use fsl_semantics::check::{ArithmeticOp, CompareOp, LogicOp};
 use ix_trace_rs::implements;
 
-use super::expand::{Exp, RangeRole, TermLocus};
-use super::poly::{Poly, RatFunc};
+use super::counterexample::TermLocus;
+use super::expand::{Exp, RangeRole};
+use super::poly::Poly;
 use super::poly2::{Poly2, RatFunc2};
+use super::rat_func::RatFunc;
 use super::real::ExactReal;
 use super::{ExactGap, HybridReplayRefusal, UndefinedCause};
 
