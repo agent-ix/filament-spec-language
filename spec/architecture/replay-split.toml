@@ -131,6 +131,8 @@ rank = 2
 paths = [
     "certificate", "hybrid", "hybrid_replay", "probability_certificate",
     "probability_certificate_wire", "probability_certificate_tests", "smt",
+    "probability_certificate::region_key::claim_clock_cap",
+    "probability_certificate::region_key::claim_clock_place",
     "certificate::timed_explore", "proof_result::plugin_read",
     "refinement", "contract_check", "not_digitisable",
     "execute::recompile", "execute::refusal",

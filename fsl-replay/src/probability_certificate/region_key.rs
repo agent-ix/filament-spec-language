@@ -26,21 +26,19 @@ use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
 mod types;
 pub use types::{ClaimClock, ClockPlace, Corner, RegionClock};
 
-impl ClaimClock {
-    fn cap(self) -> Option<u64> {
-        match self {
-            Self::Commit { bound, .. } => bound.checked_add(1),
-            Self::Deadline { limit, .. } => limit.checked_add(1),
-            Self::Elapsed { window, .. } => window.checked_add(1),
-        }
+fn claim_clock_cap(claim: ClaimClock) -> Option<u64> {
+    match claim {
+        ClaimClock::Commit { bound, .. } => bound.checked_add(1),
+        ClaimClock::Deadline { limit, .. } => limit.checked_add(1),
+        ClaimClock::Elapsed { window, .. } => window.checked_add(1),
     }
+}
 
-    fn place(self) -> Option<ClockPlace> {
-        match self {
-            Self::Commit { place, .. } => Some(place),
-            Self::Deadline { place, .. } => Some(place),
-            Self::Elapsed { place, .. } => place,
-        }
+fn claim_clock_place(claim: ClaimClock) -> Option<ClockPlace> {
+    match claim {
+        ClaimClock::Commit { place, .. } => Some(place),
+        ClaimClock::Deadline { place, .. } => Some(place),
+        ClaimClock::Elapsed { place, .. } => place,
     }
 }
 
@@ -157,11 +155,8 @@ fn validate_geometry(
         return Err(invalid);
     }
     for claim in claims {
-        let cap = claim.cap().ok_or(invalid)?;
-        if claim
-            .place()
-            .is_some_and(|place| !place_is_valid(place, cap))
-        {
+        let cap = claim_clock_cap(*claim).ok_or(invalid)?;
+        if claim_clock_place(*claim).is_some_and(|place| !place_is_valid(place, cap)) {
             return Err(invalid);
         }
     }
@@ -169,7 +164,7 @@ fn validate_geometry(
         clocks
             .iter()
             .map(|(_, place)| Some(*place))
-            .chain(claims.iter().map(|claim| claim.place()))
+            .chain(claims.iter().map(|claim| claim_clock_place(*claim)))
     };
     let class = |place| match place {
         Some(ClockPlace::Open { class, .. }) => Some(class),
@@ -197,7 +192,7 @@ fn validate_geometry(
             clocks
                 .iter()
                 .map(|(cap, _)| Some(*cap))
-                .chain(claims.iter().map(|claim| claim.cap())),
+                .chain(claims.iter().map(|claim| claim_clock_cap(*claim))),
         ) {
             let limit = cap
                 .and_then(|cap| cap.checked_mul(corner.ticks_per_unit))
@@ -866,8 +861,8 @@ impl Encode for RegionEvents<'_> {
                 };
                 writer.string(tag)?;
                 decimal(bound, writer)?;
-                let cap = claim.cap().ok_or_else(malformed)?;
-                match claim.place() {
+                let cap = claim_clock_cap(claim).ok_or_else(malformed)?;
+                match claim_clock_place(claim) {
                     Some(place) => {
                         let (integer, class) = place_counts(place, cap);
                         decimal(integer, writer)?;
