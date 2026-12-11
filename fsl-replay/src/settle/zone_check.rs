@@ -526,6 +526,7 @@ pub fn settle_timed_refinement<S: Clone>(
 }
 
 /// The safety half's record, by FR-144's rows over EN-6's causes.
+#[implements("FSpec-FR-331-AC-87")]
 fn timed_safety<S: Clone>(
     outcome: &TimedSafetyOutcome<S>,
     output_owner: &mut OutputAdmission,
@@ -561,6 +562,7 @@ fn checked_form<S: Clone>(
 
 /// A half's counterexample: `refuted`, `decisive-counterexample`, only when
 /// `replay` (FR-145 over FR-241's delays) reproduces it.
+#[implements("FSpec-FR-331-AC-87")]
 fn violated(
     counterexample: &TemporalCounterexample,
     replay: impl FnOnce(
@@ -595,6 +597,7 @@ fn violated(
     })
 }
 
+#[implements("FSpec-FR-331-AC-87")]
 fn replay_refusal(refusal: ReplayRefusal) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
     if is_replay_materialization_failure(&refusal) {
         return Err(ZoneSettleRefusal::ReplayMaterialization(Box::new(refusal)));
