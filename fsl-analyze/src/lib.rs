@@ -126,7 +126,7 @@ pub mod analyze;
 pub use fsl_engine_kernel::claim_family;
 pub use fsl_engine_arms::contract_check;
 pub(crate) use fsl_engine_kernel::engine_kernel;
-pub mod exact_probabilistic;
+pub use fsl_engine_probabilistic::exact_probabilistic;
 pub(crate) use fsl_engine_kernel::extent_failure;
 pub mod model_check;
 #[cfg(test)]
