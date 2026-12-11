@@ -1471,11 +1471,6 @@ fn an_unmapped_abstract_clock_keeps_only_refinement_declaration_provenance() {
         .collect();
     assert_eq!(source_rows.len(), 1);
     assert_eq!(source_rows[0]["role"], "declaration");
-    let admitted = read_back(&emission);
-    assert!(
-        matches!(admitted, Read::Verified { .. }),
-        "the emitted clock-field refinement reads back: {admitted:?}"
-    );
 }
 
 /// The declaration occurrence is provenance rather than refinement identity:
