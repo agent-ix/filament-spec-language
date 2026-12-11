@@ -56182,11 +56182,9 @@ baseline	fsl-replay	variant	outcome::engine::zone::TimedLivenessHalf::Refused
 origin	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::CarriedClocks
 baseline	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::CarriedClocks
 origin	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::CertificateRetention
-baseline	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::CertificateRetention
 origin	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::HiddenCandidateClockBlocks
 baseline	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::HiddenCandidateClockBlocks
 origin	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::ReplayMaterialization
-baseline	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::ReplayMaterialization
 origin	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::SourceKey
 baseline	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::SourceKey
 origin	fsl-replay	variant	outcome::engine::zone::ZoneCheckRefusal::TimedAbstractLivenessTickSource
