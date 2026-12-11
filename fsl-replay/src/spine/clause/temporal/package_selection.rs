@@ -897,3 +897,22 @@ pub(super) fn retain_decisive_use(
         }
     }
 }
+
+#[cfg(test)]
+mod located_reason_tests {
+    use super::PackageSelectionNotRead;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("TC-3306", "FR-1067-AC-6")]
+    fn a_package_selection_refusal_keeps_its_member_and_reason() {
+        let PackageSelectionNotRead::Selection(located) = PackageSelectionNotRead::selection(
+            "clause.selection.trace",
+            "a model trace is required",
+        ) else {
+            panic!("a selection refusal");
+        };
+        assert_eq!(located.at, "clause.selection.trace");
+        assert_eq!(located.reason, "a model trace is required");
+    }
+}

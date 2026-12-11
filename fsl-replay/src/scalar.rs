@@ -722,3 +722,6 @@ fn as_value(outcome: Outcome<Integer>) -> Outcome<Value> {
         Outcome::Incomplete(incomplete) => Outcome::Incomplete(incomplete),
     }
 }
+
+#[cfg(test)]
+mod terminal_record_tests;

@@ -91,7 +91,7 @@ paths = [
     # The hybrid counterexample vocabulary, its codec and the exact real
     # numbers it holds. The rest of `hybrid_replay` is the certificate rank.
     "hybrid_replay::counterexample", "hybrid_replay::locus", "hybrid_replay::poly",
-    "hybrid_replay::real", "hybrid_replay::trace",
+    "hybrid_replay::real", "hybrid_replay::stack", "hybrid_replay::trace",
     # The protocol, subject and candidate data of a refinement. The rest of
     # `refinement` is the certificate rank, except `refinement::step_view` and
     # `refinement::protocol_witness`.

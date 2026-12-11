@@ -1073,3 +1073,6 @@ mod tests {
         assert_eq!(wire["contract_version"], "filament.checked-package/v2");
     }
 }
+
+#[cfg(test)]
+mod terminal_record_tests;

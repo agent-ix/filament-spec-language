@@ -11128,3 +11128,6 @@ mod tests {
 
 #[cfg(test)]
 mod shared_recording_publication_tests;
+
+#[cfg(test)]
+mod record_wire_tests;
