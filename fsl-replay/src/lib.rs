@@ -348,7 +348,8 @@ pub use certificate::product::{
     product_state_key, HyperExecutionEdges, HyperProductMember, HyperSubjectClosure,
     HyperTransitionEdge, HyperTransitionTuple, HyperTupleStop, ModelRelationClosureRequest,
     PackageHyperClosureRequest, ProductClosure, ProductClosureCertificate, ProductClosureCheck,
-    ProductClosureRefusal, ProductClosureRequest, ProductEvidence, ProductStateKey,
+    ProductClosureRefusal, ProductClosureRelationBytes, ProductClosureRequest, ProductEvidence,
+    ProductStateKey,
 };
 pub use certificate::resources::CheckerResources;
 pub use certificate::settlement::ModelCheckSettlementError;

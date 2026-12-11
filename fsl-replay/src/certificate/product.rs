@@ -41,12 +41,17 @@ impl CertificateState for ProductStateKey {
     }
 }
 
-impl ProductClosureCertificate {
+/// The HP-1 serialization of a [`ProductClosureCertificate`].
+pub trait ProductClosureRelationBytes {
     /// Serialize an HP-1 certificate as RFC 8785 JSON, without granting a verdict.
     ///
     /// # Errors
     /// Refuses a non-HP-1 certificate or an unencodable labelled edge.
-    pub fn relation_bytes(&self) -> Result<Vec<u8>, ProductClosureRefusal> {
+    fn relation_bytes(&self) -> Result<Vec<u8>, ProductClosureRefusal>;
+}
+
+impl ProductClosureRelationBytes for ProductClosureCertificate {
+    fn relation_bytes(&self) -> Result<Vec<u8>, ProductClosureRefusal> {
         #[derive(serde::Serialize)]
         struct RelationCertificate<'a> {
             form: &'static str,

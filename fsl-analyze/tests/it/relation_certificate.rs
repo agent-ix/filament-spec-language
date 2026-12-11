@@ -12,8 +12,8 @@ use fsl_package::CheckedPackage;
 use fsl_replay::{
     check_product_closure, settle_hyper_check, CertificateLocus, CertificateRule, Certification,
     HyperOutcome, HyperSubjectClosure, IncompleteCause, ModelCheckLimit, ModelCheckLimits,
-    ProductClosure, ProductClosureCertificate, ProductClosureCheck, ProductClosureRequest,
-    ProofBasis, RunStats, TerminalValue,
+    ProductClosure, ProductClosureCertificate, ProductClosureCheck, ProductClosureRelationBytes,
+    ProductClosureRequest, ProofBasis, RunStats, TerminalValue,
 };
 
 use fsl_semantics::model::intake::ModelPackageInput;

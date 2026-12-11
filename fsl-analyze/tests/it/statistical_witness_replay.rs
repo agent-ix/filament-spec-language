@@ -16,9 +16,9 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::simulation::{sample_probabilistic, SampledDisagreement};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::statistical::{
-    replay_sampled_witness, SampledParity, SampledWitness, SampledWitnessRefusal,
-    SampledWitnessReplay, StatisticalLimits, StatisticalMethod, StatisticalOutcome,
-    StatisticalVerdict, WitnessReplay, WitnessValue,
+    replay_sampled_witness, sampled_witness_counterexample, SampledParity, SampledWitness,
+    SampledWitnessRefusal, SampledWitnessReplay, StatisticalLimits, StatisticalMethod,
+    StatisticalOutcome, StatisticalVerdict, WitnessReplay, WitnessValue,
 };
 use fsl_replay::{CounterexampleKind, UndefinedLocus};
 use ix_trace_rs::trace;
@@ -271,8 +271,7 @@ fn a_witness_is_the_counterexample_of_the_qualitative_claim() {
     assert_eq!(verdict.witnesses.len(), 1);
     let witness = &verdict.witnesses[0];
     assert_eq!(witness.value, WitnessValue::Event(true));
-    let counterexample = witness
-        .counterexample(&verdict.provenance)
+    let counterexample = sampled_witness_counterexample(&witness, &verdict.provenance)
         .expect("the provenance places the witness");
     let test = &verdict.provenance.tests[0];
     assert_eq!(counterexample.initial_state, 0);
@@ -293,7 +292,7 @@ fn a_witness_is_the_counterexample_of_the_qualitative_claim() {
         ..witness.clone()
     };
     assert!(matches!(
-        unknown.counterexample(&verdict.provenance),
+        sampled_witness_counterexample(&unknown, &verdict.provenance),
         Err(SampledWitnessRefusal::UnknownTest { test: 9 })
     ));
 
@@ -306,8 +305,7 @@ fn a_witness_is_the_counterexample_of_the_qualitative_claim() {
         .witnesses
         .first()
         .expect("the undefined witness");
-    let counterexample = undefined
-        .counterexample(&coin_verdict.provenance)
+    let counterexample = sampled_witness_counterexample(&undefined, &coin_verdict.provenance)
         .expect("the provenance places the witness");
     let WitnessValue::Undefined(evaluation) = &undefined.value else {
         panic!("undefined");
@@ -389,8 +387,7 @@ fn a_measure_witness_converts_to_a_formula_counterexample() {
     let verdict = decide(&world, "Two", StatisticalMethod::Okamoto, 1);
     let witness = &verdict.witnesses[0];
     assert!(matches!(witness.value, WitnessValue::Measure(_)));
-    let counterexample = witness
-        .counterexample(&verdict.provenance)
+    let counterexample = sampled_witness_counterexample(&witness, &verdict.provenance)
         .expect("the provenance places the witness");
     assert_eq!(counterexample.kind, CounterexampleKind::Formula);
     assert_eq!(counterexample.prefix.len(), witness.steps.len());

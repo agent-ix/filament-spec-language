@@ -11,7 +11,9 @@ use filament_contract_model::CheckedPackageV2;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::protocol::ProtocolRefusal;
 use fsl_foundation::{BackendId, Code, RequestIndex};
-use fsl_replay::protocol_analysis::{AnalysisOutcome, ProtocolAnalysisCounterexample};
+use fsl_replay::protocol_analysis::{
+    projection_counterexample_wire, AnalysisOutcome, ProtocolAnalysisCounterexample,
+};
 use fsl_replay::spine::{ProtocolAnalysisRecord, ProtocolAnalysisSettlement, ProtocolRecordError};
 use fsl_replay::{DeclineCode, IncompleteCause, ProofRefusalCause, TerminalRecord};
 use fsl_route::Mode;
@@ -466,7 +468,7 @@ impl ProtocolAnalysisArtifact {
     ) -> Option<Result<serde_json::Value, fsl_replay::CounterexampleWireError>> {
         match self {
             Self::Projection(result) => match &result.outcome {
-                AnalysisOutcome::Refuted(found) => Some(found.to_wire()),
+                AnalysisOutcome::Refuted(found) => Some(projection_counterexample_wire(found)),
                 _ => None,
             },
             Self::Realizability(result) => match &result.outcome {

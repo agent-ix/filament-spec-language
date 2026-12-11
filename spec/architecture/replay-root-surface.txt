@@ -715,6 +715,7 @@ use ProductClosure
 use ProductClosureCertificate
 use ProductClosureCheck
 use ProductClosureRefusal
+use ProductClosureRelationBytes
 use ProductClosureRequest
 use ProductEvidence
 use ProductKeyMembershipProbe
