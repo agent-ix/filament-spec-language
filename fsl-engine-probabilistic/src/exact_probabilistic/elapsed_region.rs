@@ -1429,7 +1429,7 @@ fn is_entry(key: &ProbKey) -> bool {
         })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-support"))]
 mod source_admission_tests {
     use super::*;
     use crate::exact_probabilistic::{

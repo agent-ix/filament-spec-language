@@ -10162,7 +10162,7 @@ mod constraint_tests;
 #[cfg(test)]
 mod window_shape_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-support"))]
 mod observer_tests;
 #[cfg(test)]
 mod source_prefix_tests;
