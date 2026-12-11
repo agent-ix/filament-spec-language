@@ -412,12 +412,6 @@ held_by = ["#4555"]
 note = "spine -> clause"
 
 [[item]]
-item = "spine::clause::ClauseRunReport"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "spine -> clause"
-
-[[item]]
 item = "spine::clause::ClauseRunUsage"
 class = "move-down"
 held_by = ["#4555"]
@@ -482,12 +476,6 @@ item = "spine::clause::correction::CorrectionRecord"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause"
-
-[[item]]
-item = "spine::clause::correction::run_correction"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
 
 [[item]]
 item = "spine::clause::correction::settle_correction"

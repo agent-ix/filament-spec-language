@@ -10,10 +10,10 @@ use filament_semantic_value::value_path::ValuePathSubject;
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
-    run_clause, ClauseDisposition, ClauseRunReport, ClauseRunRequest, ClauseRunSelection,
-    ClauseRunSource, ClauseRunStage, DependencyInput, OverObject, SpineLimits, TemporalVerdict,
-    TraceInput,
+    run_clause, ClauseDisposition, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
+    ClauseRunStage, DependencyInput, OverObject, SpineLimits, TemporalVerdict, TraceInput,
 };
+use fsl_replay::ClauseRunReport;
 use fsl_replay::{CounterexampleKind, ModelCheckLimit, TemporalCounterexample};
 use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::trace;

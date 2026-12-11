@@ -17,9 +17,8 @@ use super::receiver_frames::{counter, fixture, snapshot, unit_and_packages};
 use super::*;
 use crate::execute::{run_spine_with_temporal_selections_and_execution_points, SpineUnit};
 use crate::proof_result::SettlementBasis;
-use crate::spine::{
-    ClauseRunReport, OverObject, TemporalTraceRefusal, TemporalVerdict, TraceInput,
-};
+use crate::spine::clause::ClauseRunReport;
+use crate::spine::{OverObject, TemporalTraceRefusal, TemporalVerdict, TraceInput};
 use crate::ReplayRequestWire;
 use filament_exact::Identifier;
 use std::collections::BTreeMap;

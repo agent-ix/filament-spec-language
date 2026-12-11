@@ -248,6 +248,18 @@ functions in the higher crate.
 | `ZoneCertificate`, `CertEdge`, `CertNode` | `model_check::state_graph`, `reference_codec::output` | Open. Inversion (the envelope holds the certificate behind a base trait the checker implements) compiles, but `GraphEvidenceEnvelope::with_zone_certificate`, which the producer calls, is then written outside the type's module and the public-surface inventory counts it as new and unused |
 | `ProbabilityProductKey` | `product_action`, `proof_result` | Open. `from_canonical_bytes` is a checker codec entry in the FR-1051 lists; below the checker it needs a new trusted-base record |
 
+**Clause run report readers below clause rank.** `native_result` and
+`refinement` are spine modules whose public entries take a `ClauseRunReport`.
+Each declares a trait (`NativeClauseRun`, `ClauseItemSource`,
+`ClassifiableClauseRun`) and its `clause_report` child, which
+`replay-split.toml` gives to the clause rank, implements it for the report.
+The traits are in private modules, so no other crate can name or implement
+them. `fsl_replay::ClauseRunReport` is the report's public path. At extraction
+the traits are widened to the clause crate (criterion 3) and the two child
+files move into it, which needs the wire types they build to be widened too.
+`ClauseDisposition`'s own projections (`Disposition::of`) are still written in
+`native_result`.
+
 ### Known tool limits
 
 - A widened method or field counts as called when any method call or field
