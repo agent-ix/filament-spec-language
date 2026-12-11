@@ -28,7 +28,7 @@ use fsl_eval::temporal::AtomReading;
 use fsl_semantics::model::key::PopulationKey;
 use ix_trace_rs::implements;
 
-use crate::certificate::subject::{subject_input, SubjectPackage};
+use crate::certificate::subject::SubjectPackage;
 use crate::model_check::finite_hyper_replay::checked_body;
 
 /// Why the atoms of a clause cannot be read over its systems.
@@ -322,6 +322,7 @@ impl fsl_eval::hyper::HyperLetters for ReplayLetters<'_, '_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::certificate::subject::subject_input;
     use crate::spine::{self, ComposedUnit};
     use filament_exact::{LimitKind, ValueType};
     use fsl_eval::simulation::model::{

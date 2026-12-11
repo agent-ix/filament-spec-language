@@ -33,7 +33,6 @@ use vocabulary::HyperProductMember;
 
 use super::closure::{CertificateRejection, TemporalCertificateCheck};
 use super::scc::{check_partition, CertificateState, ProductGraph};
-use super::subject::CheckedSubject;
 use super::{CertificateLocus, CertificateRule};
 use crate::{IncompleteCause, ModelCheckLimit, ModelCheckLimits};
 
