@@ -2,7 +2,6 @@
 //! FSpec FR-418's task-product certificate member.
 
 use filament_exact::{Integer, NonZeroInteger, Rational};
-use filament_semantic_value::model_transition::ModelTransition;
 
 mod key;
 mod wire;
@@ -11,7 +10,7 @@ pub(crate) use crate::proof_result::certificate_refusals::{
     TaskProductKeyRefusal, TaskProductWireError,
 };
 pub(crate) use crate::reference_codec::TaskProductReferenceError;
-pub(crate) use crate::task_transition::{action_name, ACTIONS};
+pub(crate) use crate::task_transition::{action_name, TaskTransitionTemplate, ACTIONS};
 pub use key::{
     TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskPendingBudgetChange, TaskSchedulerControl,
 };
@@ -180,30 +179,6 @@ pub struct TaskDiagonalConstraint {
     pub right: String,
     /// The scaled integer constant.
     pub constant: Integer,
-}
-
-/// The finite identity used on task-product certificate edges and
-/// bounded-subtraction rows (FSpec FR-418). Exact job occurrence and
-/// generation remain on [`super::super::TaskTransitionIdentity`] in replay.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TaskTransitionTemplate {
-    /// The scheduler action.
-    pub action: super::super::TaskTransitionAction,
-    /// The task-set name.
-    pub task_set: String,
-    /// The task name.
-    pub task: String,
-    /// Canonical rank among this task's live jobs.
-    pub job_rank: u64,
-    /// The finite slot bound to `job_rank`.
-    pub slot: u64,
-    /// The source release operation identity.
-    pub release: ModelTransition,
-    /// The source operation enabling this task action, absent for autonomous
-    /// scheduler actions.
-    pub source_transition: Option<ModelTransition>,
-    /// The declared priority, omitted for tasks without one.
-    pub priority: Option<u64>,
 }
 
 /// One bounded-subtraction update in the exact finite abstraction.

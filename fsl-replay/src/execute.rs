@@ -25,126 +25,33 @@ use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
 use filament_exact::{Cancel, LimitKind, Meter, NodeKey, Outcome, ScalarLimits, Value, ValueType};
 use filament_semantic_value::call::InputRefusal;
-use filament_semantic_value::catalog::CatalogCoded;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
-use filament_semantic_value::supplied_stop::{SuppliedCause, SuppliedFailure, SuppliedRun};
+use filament_semantic_value::supplied_stop::{SuppliedFailure, SuppliedRun};
 use filament_semantic_value::value_path::{
     InvocationBinding, InvocationIdentity, RuntimeValuePath, ValuePathSubject,
 };
-use fsl_eval::temporal::{evaluate_observed, TemporalPosition, TemporalRefusal, TemporalTrace};
-use fsl_eval::value::{
-    input_refusal_code, supplied_stop_cause, supplied_stop_code, CheckedPackageEvaluation,
-};
-use fsl_foundation::{Code, SourceIdentity};
-use fsl_package::CheckedPackage;
+use fsl_eval::temporal::{evaluate_observed, TemporalPosition, TemporalTrace};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::Code;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::value::environment_stage::{membership_failure_cause, membership_failure_code};
 use ix_trace_rs::implements;
 
-#[implements("FR-630-AC-13")]
-fn refinement_package_catalog(
-    refusal: &fsl_eval::simulation::model::PendingPackageForm,
-) -> (Code, Option<&'static str>) {
-    use fsl_eval::simulation::model::PendingPackageForm as Input;
-    use fsl_package::{BareSelectionFailure as Selection, SlotSelectionFailure as Slot};
-    match refusal {
-        Input::World(Selection::NativeJoin(failure))
-        | Input::Reward(Selection::NativeJoin(failure)) => failure.limit().map_or(
-            (Code::RuntimeInvariant, Some("established-invariant-broken")),
-            |limit| {
-                (
-                    Code::from_code(limit.catalog_code().code()).unwrap_or(Code::RuntimeInvariant),
-                    Some(limit.catalog_code().cause()),
-                )
-            },
-        ),
-        Input::Model(AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record)) => (
-            Code::from_code(record.catalog.code()).unwrap_or(Code::RuntimeInvariant),
-            Some(record.catalog.cause()),
-        ),
-        Input::Model(AdmissionFailure::Fault(_)) => {
-            (Code::RuntimeInvariant, Some("established-invariant-broken"))
-        }
-        Input::Operations(refusal) => {
-            let Some(catalog) = refusal
-                .errors()
-                .first()
-                .map(|error| error.cause.catalog_code())
-            else {
-                return (Code::RuntimeInvariant, Some("established-invariant-broken"));
-            };
-            (
-                Code::from_code(catalog.code()).unwrap_or(Code::RuntimeInvariant),
-                Some(catalog.cause()),
-            )
-        }
-        Input::World(
-            Selection::Unsupported(view)
-            | Selection::FunctionParameterType { view, .. }
-            | Selection::FunctionResultType { view, .. },
-        )
-        | Input::Reward(
-            Selection::Unsupported(view)
-            | Selection::FunctionParameterType { view, .. }
-            | Selection::FunctionResultType { view, .. },
-        ) => {
-            let (code, cause) = view.catalog();
-            (
-                Code::from_code(code).unwrap_or(Code::RuntimeInvariant),
-                Some(cause),
-            )
-        }
-        Input::World(Selection::Identity(_) | Selection::Equality(_))
-        | Input::Reward(Selection::Identity(_) | Selection::Equality(_)) => {
-            (Code::UnknownRequiredFeature, Some("unsupported-feature"))
-        }
-        Input::World(Selection::Slot(Slot::Fault(fault)))
-        | Input::Reward(Selection::Slot(Slot::Fault(fault))) => {
-            let catalog = fault.catalog_code();
-            (
-                Code::from_code(catalog.code()).unwrap_or(Code::RuntimeInvariant),
-                Some(catalog.cause()),
-            )
-        }
-        Input::World(Selection::Slot(
-            Slot::MissingNode(_) | Slot::MalformedNode(_) | Slot::MissingMember { .. },
-        ))
-        | Input::Reward(Selection::Slot(
-            Slot::MissingNode(_) | Slot::MalformedNode(_) | Slot::MissingMember { .. },
-        )) => (Code::InvalidRuntimeInput, Some("invalid-value")),
-        Input::Form { .. }
-        | Input::MultipleTimedPreconditions { .. }
-        | Input::MultipleTimedPostconditions { .. }
-        | Input::Probabilistic(_) => (Code::UnsupportedConstruct, Some("not-yet-implemented")),
-        Input::SourceModel(_) | Input::ProbabilisticNodes(_) => {
-            (Code::RuntimeInvariant, Some("established-invariant-broken"))
-        }
-    }
-}
-
-use crate::bounds::{BoundExceeded, ReplayLimits};
+use crate::bounds::ReplayLimits;
 use crate::hybrid_replay::{
     exact_replay, static_replay, ExactGap, ExactRecord, ExactReplay, HybridCounterexample,
     HybridCounterexampleKind, HybridReplayMeter, HybridReplayRefusal, ReplayRecord,
 };
-use crate::identity::DefinitionSourceRef;
 
 use crate::limits::CallerLimits;
-use crate::outcome::hint::MissingSelection;
-use crate::request::StageLimits;
-use crate::request::{ReplayPackage, ReplayRequest, ReplayRequestRefusal, ReplayRequestWire};
+use crate::request::{ReplayRequest, ReplayRequestRefusal, ReplayRequestWire};
 use crate::result::{
     EvaluatedValue, HybridReplayRecord, HybridReplayResult, HybridReplaySettlement, InputArmResult,
     ObservedTemporalResult, ReplayResult, ReplayResultVerdict, WitnessArmResult, WitnessCheck,
 };
-use crate::shared_wire::diagnostic::output_admission_catalog;
 use crate::shared_wire::LocatedReason;
-use crate::spine::{
-    self, CompileRefusal, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary,
-};
 use crate::target::{ReplayEntry, ReplayTarget, TargetMember};
 use crate::witness::{
     EnvelopeSource, ReplaySource, WitnessBinding, WitnessValue, WitnessValueType,
@@ -154,38 +61,47 @@ use filament_exact::Identifier;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::QualifiedName;
 
-use fsl_foundation::Setting;
 use fsl_package_base::ObligationIdentity;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, population_universe_for, AdmissionFailure, DocumentRef,
 };
-use std::borrow::Cow;
 use std::collections::BTreeSet;
-use std::mem::size_of;
 
 use crate::call_site::value_identity::{callable_parameter_keys, declaration_occurrence};
-use crate::limits::spine_limits::LimitAboveReader;
 mod argument;
-mod object_environment;
-pub use object_environment::{ObjectEnvironmentFailure, Unresolved};
 pub(crate) mod frame;
-pub use frame::{replay_frame, FrameIdentityMismatch, FrameReplayResult};
+mod object_environment;
+pub use frame::{replay_frame, FrameReplayResult};
 
 mod composite_domain;
 mod composite_parity;
 mod composite_site;
 mod operator_parity;
 mod parity_identity;
-mod refusal;
+pub(crate) mod recompile;
+#[cfg(test)]
+pub(crate) use recompile::spine_run_count;
+pub(crate) use recompile::{
+    recompile, request_limits, run_spine_with_temporal_selections_and_execution_points, Declaring,
+    Recompiled, SpineUnit,
+};
+use recompile::{
+    recompile_with_temporal_selections_and_counter, NoopParseCallCounter, ParseCallCounter,
+};
+pub(crate) mod refusal;
 pub(crate) use parity_identity::process_provider_obligation;
 pub use parity_identity::{
     parity_obligation, BoundEntries, Domain, ParityArgument, ParityPreimage,
 };
 pub use refusal::ReplayRefusal;
+pub(crate) use refusal::{
+    ClauseIdentityMismatch, FrameIdentityMismatch, MalformedOperationReason,
+    ObjectEnvironmentFailure, PackageReadRefusal, ParityBoundRefusal, ScalarIdentityMismatch,
+    Unresolved,
+};
 pub(crate) mod scalar_site;
-pub use composite_domain::ParityBoundRefusal;
 pub use composite_parity::{replay_composite_parity, settle_verified_shadow};
-pub use operator_parity::{replay_operator_parity, ScalarIdentityMismatch};
+pub use operator_parity::replay_operator_parity;
 
 mod value_parity;
 pub use value_parity::{replay_value_parity, ValueParityReport, ValueParityResult};
@@ -195,36 +111,9 @@ pub(crate) use state_clause::{
     clone_witness_with_funding, prepare_state_clause, separating_records_equal_with_funding,
     separation_refusal,
 };
-pub use state_clause::{replay_state_clause, ClauseIdentityMismatch, StateClauseReplayResult};
+pub use state_clause::{replay_state_clause, StateClauseReplayResult};
 #[cfg(test)]
 pub(crate) use state_clause::{separate, settle_separation, stopped_reason, SeparationOutcome};
-
-/// Why a `frame_operation` object is not the operation's declaring object
-/// (FR-116, FSpec FR-323).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum MalformedOperationReason {
-    /// The object names a declaration that is no operation owner (not an
-    /// object type, a process or a state machine: a value type, an enum, a
-    /// record). The variant keeps its name from before processes and state
-    /// machines were owners.
-    #[error("the object names a declaration that cannot declare operations")]
-    NotAnObjectType,
-    /// The object only inherits the operation; the target names the
-    /// declaring object.
-    #[error("the object only inherits the operation")]
-    OnlyInherited,
-}
-
-/// Why the replay's read of the run's package bytes refused (FR-940).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum PackageReadRefusal {
-    /// The bytes are not a readable package document.
-    #[error("invalid_package: the bytes are not a readable package document")]
-    Malformed,
-    /// The read could not allocate the bytes it retains.
-    #[error("resource_exhausted: the read could not allocate the package bytes")]
-    Allocation,
-}
 
 /// FR-531 producer-side handoff mapping for identity-row admission.
 #[implements("FR-531-AC-61")]
@@ -275,555 +164,6 @@ fn producer_native_join_refusal(
         },
         None => refusal::fault(invariant),
     }
-}
-
-impl ReplayRefusal {
-    /// Return the original output-owner refusal, including one retained by a
-    /// protocol witness cause codec.
-    #[implements("FR-286-AC-21")]
-    pub fn output_admission_failure(
-        &self,
-    ) -> Option<&fsl_foundation::budget::OutputAdmissionFailure> {
-        match self {
-            Self::OutputAdmission(failure) | Self::CertificateRetention { failure, .. } => {
-                Some(failure)
-            }
-            Self::RuntimeValuePathComparison(
-                fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::Admission(
-                    failure,
-                ),
-            ) => Some(failure),
-            Self::RuntimeValuePathComparison(
-                fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::ValueFunding(
-                    filament_exact::ValueFundingError::Policy(failure),
-                ),
-            ) => Some(failure),
-            Self::ValueMaterialization(filament_exact::ValueFundingError::Policy(failure)) => {
-                Some(failure)
-            }
-            Self::WitnessCodec(error) => error.output_admission_failure(),
-            _ => None,
-        }
-    }
-
-    /// Borrow the original native or codec physical allocation request.
-    /// Output-owner denials retain their separate typed payloads.
-    #[implements("FR-286-AC-43")]
-    pub(crate) fn native_allocation_requested(&self) -> Option<usize> {
-        match self {
-            Self::RuntimeValuePathComparison(
-                fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::ValueFunding(
-                    filament_exact::ValueFundingError::Allocation { requested },
-                ),
-            )
-            | Self::ReplayMaterializationHostAllocationFailed { requested } => Some(*requested),
-            Self::WitnessCodec(error) => error.native_allocation_requested(),
-            Self::ValueMaterialization(filament_exact::ValueFundingError::Allocation {
-                requested,
-            }) => Some(*requested),
-            Self::Admission(failure) => failure.allocation_requested(),
-            Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(outcome)) => outcome
-                .allocation_stop()
-                .and_then(|stop| stop.allocation_requested),
-            Self::ModelTrace(refusal) => match refusal.as_ref() {
-                crate::model_check::replay::ModelTraceRefusal::NotSimulated(refusal) => {
-                    refusal.allocation_requested()
-                }
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    /// The catalog code of this refusal: the request's, the recompile
-    /// stage's or S6a admission's own where one refused, and the executor's
-    /// otherwise.
-    #[implements("FR-531-AC-69")]
-    #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub fn code(&self) -> Code {
-        match self {
-            Self::FamilyIncomplete(cause) => {
-                Code::from_code(&cause.code).unwrap_or(Code::RuntimeInvariant)
-            }
-            Self::ConsumingUse { failure, .. } => {
-                Code::from_code(failure.catalog_code().code()).unwrap_or(Code::RuntimeInvariant)
-            }
-            Self::Request(refusal) => refusal.code(),
-            Self::Package(refusal) => refusal.code(),
-            Self::PackageWithIdentity { refusal, .. } => refusal.code(),
-            Self::PackageEvidence(refusal) => refusal.code(),
-            Self::LimitAboveReader(_) => Code::InvalidRequest,
-            Self::RuntimeValuePathComparison(failure) => {
-                runtime_value_path_comparison_catalog(failure).0
-            }
-            Self::ValueMaterialization(failure) => value_materialization_catalog(failure).0,
-            Self::WitnessCodec(error) => error.catalog().0,
-            Self::CertificateRetention { failure, .. } => output_admission_catalog(failure).0,
-            Self::OutputAdmission(failure) => output_admission_catalog(failure).0,
-            Self::ReplayMaterializationHostAllocationFailed { .. } => {
-                replay_materialization_catalog(ReplayMaterializationFailure::HostAllocation).0
-            }
-            Self::ReplayMaterializationReservationSizeOverflow => {
-                replay_materialization_catalog(
-                    ReplayMaterializationFailure::ReservationSizeOverflow,
-                )
-                .0
-            }
-            Self::SourceCount(_) => Code::InvalidRequest,
-            Self::PackageSources(_) => Code::InvalidPackage,
-            Self::PackageRead(PackageReadRefusal::Malformed) => Code::InvalidPackage,
-            Self::PackageRead(PackageReadRefusal::Allocation) => Code::ResourceExhausted,
-            Self::CatalogPackage(refusal) => refusal.code,
-            Self::CatalogUnavailable(_) => Code::RuntimeInvariant,
-            Self::HostAllocationFailed(_) => Code::RuntimeInvariant,
-            Self::DependencySources { .. } => Code::InvalidPackage,
-            Self::InvalidPackageName(_) => Code::InvalidRequest,
-            Self::Recompile { refusal, .. } => refusal.code(),
-            Self::RecompileWithProtocolResults { refusal, .. }
-            | Self::RefinementInternals { refusal, .. } => refusal.code(),
-            Self::DomainPackages(refusal) => refusal.code,
-            Self::DependencySelections(_) => Code::InvalidPackage,
-            Self::DependencyInput(refusal) => refusal.code(),
-            Self::UnknownFunction { .. }
-            | Self::UnknownOperation { .. }
-            | Self::ClaimOccurrence { .. } => Code::MissingDeclaration,
-            Self::UnknownOwner { .. } => Code::MissingImport,
-            Self::NotImportable { .. } => Code::IllTyped,
-            Self::ImportedFunctionTarget { .. } => Code::InvalidRuntimeInput,
-            Self::MissingFairnessPremise { .. } => Code::UnsupportedProjection,
-            Self::ObservedTemporalMismatch { .. } => Code::StaleDependency,
-            Self::ModelGraphMismatch { .. } => Code::StaleDependency,
-            Self::ModelGraphEvidence { .. } => Code::InvalidRuntimeInput,
-            Self::ObservedTemporalInput(_) => Code::InvalidRuntimeInput,
-            Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(_)) => {
-                Code::ResourceExhausted
-            }
-            Self::ObservedTemporalRefusal(TemporalRefusal::Encoding(error)) => match error {
-                fsl_eval::simulation::EncodingRefusal::Limit(_) => Code::StageLimitExceeded,
-                fsl_eval::simulation::EncodingRefusal::Allocation { .. } => Code::ResourceExhausted,
-                fsl_eval::simulation::EncodingRefusal::NoEncoding(_) => Code::InvalidRuntimeInput,
-            },
-            Self::ObservedTemporalRefusal(TemporalRefusal::Fault(_)) => Code::RuntimeInvariant,
-            Self::ObservedTemporalRefusal(_) => Code::InvalidRuntimeInput,
-            Self::WrongReplayTarget { .. } => Code::InvalidRuntimeInput,
-            Self::WrongObservedTemporalTarget { .. } | Self::WrongObservedTemporalSource => {
-                Code::InvalidRuntimeInput
-            }
-            Self::WrongModelGraphEntry
-            | Self::WrongModelGraphSource
-            | Self::WrongProtocolAnalysisEntry => Code::InvalidRuntimeInput,
-            Self::MalformedOperationTarget { .. } => Code::InvalidModelBinding,
-            Self::AmbiguousOperation { .. } => Code::AmbiguousDeclaration,
-            Self::FrameIdentity(_)
-            | Self::ClauseIdentity(_)
-            | Self::ScalarIdentity(_)
-            | Self::TargetMismatch { .. } => Code::StaleDependency,
-            Self::UnknownClause { .. } | Self::UnknownRefinement { .. } => Code::MissingDeclaration,
-            Self::RefinementSubject(refusal) => {
-                use crate::refinement::{
-                    ProtocolSystemsRefusal as Open, SubjectRefusal as Subject,
-                };
-                match &**refusal {
-                    Open::Subject(Subject::Admission(failure)) => match &**failure {
-                        AdmissionFailure::Refused(record)
-                        | AdmissionFailure::Incomplete(record) => {
-                            Code::from_code(record.catalog.code()).unwrap_or(Code::RuntimeInvariant)
-                        }
-                        AdmissionFailure::Fault(_) => Code::RuntimeInvariant,
-                    },
-                    Open::Subject(Subject::Stopped(stop)) => {
-                        Code::from_code(stop.cause.code()).unwrap_or(Code::RuntimeInvariant)
-                    }
-                    Open::Subject(Subject::InitialStateLimit(_)) => Code::ResourceExhausted,
-                    Open::Subject(Subject::ProtocolSubject | Subject::ProtocolAbstractSide) => {
-                        Code::UnsupportedConstruct
-                    }
-                    Open::Subject(Subject::NoModels | Subject::NoUniverse) => {
-                        Code::InvalidModelBinding
-                    }
-                    Open::Subject(Subject::InitialEncoding) => Code::RuntimeInvariant,
-                    Open::Subject(Subject::InitialConstruction(refusal)) => refusal.code(),
-                    Open::Capacity(refusal) => refusal.code(),
-                    Open::Protocol(refusal) => refusal.code(),
-                    Open::Package(refusal) => refinement_package_catalog(refusal).0,
-                    Open::BudgetUnavailable => Code::RuntimeInvariant,
-                    Open::UnboundCapacity(_) => Code::InvalidRuntimeInput,
-                }
-            }
-            Self::UnusedObjectEnvironment | Self::UnusedProfileSelections { .. } => {
-                Code::InvalidRuntimeInput
-            }
-            Self::ForeignReference { .. } => Code::ForeignReference,
-            Self::UnitBound { defect, .. } => defect.code,
-            Self::ObjectEnvironment(failure) => failure.code(),
-            Self::ParityBound(refusal) => refusal.code(),
-            Self::WrongObservation { .. } => Code::WrongSnapshot,
-            Self::Admission(
-                AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),
-            ) => Code::from_code(record.catalog.code()).unwrap_or(Code::RuntimeInvariant),
-            Self::Admission(AdmissionFailure::Fault(_)) => Code::RuntimeInvariant,
-            Self::UnfairLasso { .. }
-            | Self::UnknownParameter(_)
-            | Self::DuplicateArgument(_)
-            | Self::UnboundParameter(_)
-            | Self::Witness { .. }
-            | Self::NotAPredicate { .. }
-            | Self::NotAValueFunction { .. } => Code::InvalidRuntimeInput,
-            Self::Input(refusal) => input_refusal_code(refusal),
-            Self::NativePayload { .. } => Code::InvalidRuntimeInput,
-            Self::Storage { failure, .. } => membership_failure_code(failure),
-            Self::Supplied(stop) => supplied_stop_code(stop),
-            Self::UnsupportedHelper(_) => Code::UnsupportedConstruct,
-            Self::Cancelled(_) => Code::Cancelled,
-            Self::ModelTrace(refusal) => refusal.code(),
-            Self::HybridTrace(_) => Code::InvalidRuntimeInput,
-            Self::HybridCertificate(_) => Code::InvalidRuntimeInput,
-            Self::Fault(_) => Code::RuntimeInvariant,
-        }
-    }
-
-    /// FR-286 "Missing selections": the kind of thing a
-    /// `missing_import`/`missing-selection` refusal says is missing, `None`
-    /// for every other refusal.
-    pub fn selection(&self) -> Option<MissingSelection> {
-        match self {
-            Self::Request(ReplayRequestRefusal::IncompleteByteProvision { .. }) => {
-                Some(MissingSelection::ByteProvision)
-            }
-            Self::Package(refusal) | Self::PackageWithIdentity { refusal, .. }
-                if refusal.code() == Code::MissingImport =>
-            {
-                Some(MissingSelection::PackageReference)
-            }
-            Self::Recompile { refusal, .. }
-            | Self::RecompileWithProtocolResults { refusal, .. }
-            | Self::RefinementInternals { refusal, .. } => refusal.selection(),
-            Self::DomainPackages(refusal) => MissingSelection::of_model_refusal(refusal),
-            Self::UnknownOwner { .. } => Some(MissingSelection::FunctionOwner),
-            _ => None,
-        }
-    }
-
-    /// The catalog cause tag under [`Self::code`], where the refusing stage
-    /// or request check names one.
-    #[implements("FR-531-AC-69")]
-    #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub fn cause(&self) -> Option<&str> {
-        match self {
-            Self::FamilyIncomplete(cause) => Some(&cause.cause),
-            Self::ConsumingUse { failure, .. } => Some(failure.catalog_cause()),
-            Self::Request(refusal) => refusal.cause(),
-            Self::Package(refusal) | Self::PackageWithIdentity { refusal, .. } => {
-                if refusal.code() == Code::MissingImport {
-                    Some("missing-selection")
-                } else {
-                    refusal.cause()
-                }
-            }
-            Self::PackageEvidence(_) => None,
-            Self::Recompile { refusal, .. } => refusal.cause(),
-            Self::RecompileWithProtocolResults { refusal, .. }
-            | Self::RefinementInternals { refusal, .. } => refusal.cause(),
-            Self::DomainPackages(refusal) => Some(refusal.cause.as_str()),
-            Self::DependencySelections(_) => Some("invalid-value"),
-            Self::PackageSources(_) => Some("invalid-value"),
-            Self::PackageRead(_) | Self::HostAllocationFailed(_) => None,
-            Self::CatalogUnavailable(_) => Some("operation-catalog-unavailable"),
-            Self::CatalogPackage(refusal) => refusal.reader_cause(),
-            Self::DependencySources { .. } => Some("invalid-value"),
-            Self::DependencyInput(refusal) => refusal.cause(),
-            Self::UnknownFunction { .. }
-            | Self::UnknownOperation { .. }
-            | Self::ClaimOccurrence { .. }
-            | Self::UnknownClause { .. }
-            | Self::UnknownRefinement { .. } => Some("missing-name"),
-            Self::RefinementSubject(refusal) => {
-                use crate::refinement::{
-                    ProtocolSystemsRefusal as Open, SubjectRefusal as Subject,
-                };
-                match &**refusal {
-                    Open::Subject(Subject::Admission(failure)) => match &**failure {
-                        AdmissionFailure::Refused(record)
-                        | AdmissionFailure::Incomplete(record) => Some(record.catalog.cause()),
-                        AdmissionFailure::Fault(_) => None,
-                    },
-                    Open::Subject(Subject::Stopped(stop)) => Some(stop.cause.cause()),
-                    Open::Subject(Subject::InitialStateLimit(_)) => {
-                        Some("insufficient-next-charge")
-                    }
-                    Open::Subject(Subject::ProtocolSubject | Subject::ProtocolAbstractSide) => {
-                        Some("not-yet-implemented")
-                    }
-                    Open::Subject(Subject::NoModels | Subject::NoUniverse) => Some("invalid-value"),
-                    Open::Subject(Subject::InitialEncoding) | Open::UnboundCapacity(_) => None,
-                    Open::Subject(Subject::InitialConstruction(refusal)) => Some(refusal.cause()),
-                    Open::Capacity(refusal) => Some(refusal.cause()),
-                    Open::Protocol(refusal) => Some(refusal.cause()),
-                    Open::Package(refusal) => refinement_package_catalog(refusal).1,
-                    Open::BudgetUnavailable => Some("established-invariant-broken"),
-                }
-            }
-            Self::UnknownOwner { .. } => Some("missing-selection"),
-            Self::NotImportable { .. } => Some("operator-ineligible"),
-            Self::ImportedFunctionTarget { .. } => Some("unknown-member"),
-            Self::MissingFairnessPremise { .. } => Some("missing-fairness-premise"),
-            Self::ObservedTemporalMismatch { .. } => Some("content-mismatch"),
-            Self::ModelGraphMismatch { .. } => Some("content-mismatch"),
-            Self::ModelGraphEvidence { .. } => Some("invalid-value"),
-            Self::ObservedTemporalInput(_) => Some("invalid-value"),
-            Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(_)) => {
-                Some("allocation-failed")
-            }
-            Self::ObservedTemporalRefusal(TemporalRefusal::Encoding(error)) => Some(match error {
-                fsl_eval::simulation::EncodingRefusal::Limit(_) => "input-bytes-exceeded",
-                fsl_eval::simulation::EncodingRefusal::Allocation { .. } => "allocation-failed",
-                fsl_eval::simulation::EncodingRefusal::NoEncoding(_) => "invalid-value",
-            }),
-            Self::ObservedTemporalRefusal(TemporalRefusal::Fault(_)) => None,
-            Self::ObservedTemporalRefusal(_) => Some("invalid-value"),
-            Self::FrameIdentity(_)
-            | Self::ClauseIdentity(_)
-            | Self::ScalarIdentity(_)
-            | Self::TargetMismatch { .. } => Some("content-mismatch"),
-            Self::WrongReplayTarget { .. } => Some("unknown-member"),
-            Self::WrongObservedTemporalTarget { .. } => Some("unknown-member"),
-            Self::WrongObservedTemporalSource => Some("invalid-value"),
-            Self::WrongModelGraphEntry
-            | Self::WrongModelGraphSource
-            | Self::WrongProtocolAnalysisEntry => Some("invalid-value"),
-            Self::MalformedOperationTarget { .. } => Some("malformed-declaration"),
-            Self::AmbiguousOperation { .. } => Some("ambiguous-name"),
-            Self::WrongObservation { .. } => Some("wrong-observation"),
-            Self::ModelTrace(refusal) => Some(refusal.cause()),
-            Self::HybridTrace(_) => Some("invalid-value"),
-            Self::HybridCertificate(refusal) => Some(refusal.code.as_str()),
-            Self::UnusedObjectEnvironment | Self::UnusedProfileSelections { .. } => {
-                Some("unknown-member")
-            }
-            Self::ForeignReference { .. } => Some("foreign-universe"),
-            Self::UnitBound { defect, .. } => Some(defect.cause),
-            Self::ObjectEnvironment(failure) => failure.cause(),
-            Self::Input(refusal) => Some(refusal.cause()),
-            Self::NativePayload { .. } | Self::UnfairLasso { .. } => Some("invalid-value"),
-            Self::Storage { failure, .. } => membership_failure_cause(failure),
-            Self::Supplied(stop) => supplied_stop_cause(stop),
-            Self::Admission(
-                AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),
-            ) => Some(record.catalog.cause()),
-            Self::LimitAboveReader(_)
-            | Self::SourceCount(_)
-            | Self::InvalidPackageName(_)
-            | Self::Admission(AdmissionFailure::Fault(_))
-            | Self::UnknownParameter(_)
-            | Self::DuplicateArgument(_)
-            | Self::UnboundParameter(_)
-            | Self::Witness { .. }
-            | Self::NotAPredicate { .. }
-            | Self::NotAValueFunction { .. }
-            | Self::ParityBound(_)
-            | Self::UnsupportedHelper(_)
-            | Self::Cancelled(_)
-            | Self::Fault(_) => None,
-            Self::RuntimeValuePathComparison(failure) => {
-                Some(runtime_value_path_comparison_catalog(failure).1)
-            }
-            Self::ValueMaterialization(failure) => Some(value_materialization_catalog(failure).1),
-            Self::WitnessCodec(error) => Some(error.catalog().1),
-            Self::CertificateRetention { failure, .. } => Some(output_admission_catalog(failure).1),
-            Self::OutputAdmission(failure) => Some(output_admission_catalog(failure).1),
-            Self::ReplayMaterializationHostAllocationFailed { .. } => {
-                Some(replay_materialization_catalog(ReplayMaterializationFailure::HostAllocation).1)
-            }
-            Self::ReplayMaterializationReservationSizeOverflow => Some(
-                replay_materialization_catalog(
-                    ReplayMaterializationFailure::ReservationSizeOverflow,
-                )
-                .1,
-            ),
-        }
-    }
-
-    /// Per-protocol results retained by a compile-stage refusal, when the
-    /// stage could attribute the result to protocol declarations.
-    pub fn protocol_results(&self) -> Option<&[spine::ProtocolResult]> {
-        match self {
-            Self::RecompileWithProtocolResults {
-                protocol_results, ..
-            } => Some(protocol_results),
-            Self::RefinementInternals {
-                protocol_results, ..
-            } => protocol_results.as_deref(),
-            _ => None,
-        }
-    }
-
-    /// The RFC 6901 pointer of a refusal that names a request or observed
-    /// counterexample member. The member names are the wire's, so this is a
-    /// string edge.
-    #[ix_trace_rs::string_edge]
-    #[implements("FR-531-AC-69")]
-    pub fn pointer(&self) -> Option<Cow<'static, str>> {
-        match self {
-            Self::ConsumingUse { .. } => Some(Cow::Borrowed("/checked_term_data/use_locations")),
-            Self::Recompile {
-                pointer: Some(pointer),
-                ..
-            } => Some(Cow::Owned(pointer.clone())),
-            Self::Recompile { .. } => None,
-            Self::RecompileWithProtocolResults {
-                pointer: Some(pointer),
-                ..
-            } => Some(Cow::Owned(pointer.clone())),
-            Self::Request(refusal) => refusal
-                .pointer()
-                .map(|pointer| Cow::Owned(pointer.to_owned())),
-            Self::HostAllocationFailed(_) => None,
-            Self::Package(crate::ReplayPackageAdmissionRefusal::HostAllocationFailed(_))
-            | Self::PackageWithIdentity {
-                refusal: crate::ReplayPackageAdmissionRefusal::HostAllocationFailed(_),
-                ..
-            } => None,
-            Self::Package(refusal) => Some(Cow::Owned(refusal.pointer())),
-            Self::PackageWithIdentity { refusal, .. } => Some(Cow::Owned(refusal.pointer())),
-            Self::ModelTrace(refusal) => match refusal.as_ref() {
-                crate::model_check::replay::ModelTraceRefusal::NativeWire { pointer } => {
-                    Some(Cow::Owned(pointer.clone()))
-                }
-                _ => None,
-            },
-            Self::RefinementInternals { pointer, .. } => Some(Cow::Owned(pointer.clone())),
-            Self::WrongReplayTarget { target, .. } => target
-                .member()
-                .ok()
-                .map(|member| Cow::Borrowed(member.pointer())),
-            Self::HybridTrace(refusal) => Some(Cow::Owned(refusal.pointer.to_string())),
-            Self::HybridCertificate(refusal) => Some(Cow::Owned(refusal.pointer.clone())),
-            Self::WrongObservedTemporalTarget { .. } => {
-                Some(Cow::Borrowed("/replay/observed_counterexample"))
-            }
-            Self::WrongObservedTemporalSource => Some(Cow::Borrowed("/replay/source")),
-            Self::WrongModelGraphEntry
-            | Self::WrongModelGraphSource
-            | Self::WrongProtocolAnalysisEntry => Some(Cow::Borrowed("/replay/source")),
-            Self::ObservedTemporalMismatch { member } => Some(match *member {
-                "clause_node" => Cow::Borrowed("/replay/observed_counterexample/clause_node"),
-                "occurrence_key" => Cow::Borrowed("/replay/observed_counterexample/occurrence_key"),
-                "fairness" => Cow::Borrowed("/replay/observed_counterexample/fairness"),
-                "interval" => Cow::Borrowed("/replay/observed_counterexample/interval"),
-                "profile_selections" => Cow::Borrowed("/replay/profile_selections"),
-                "obligation_identity" => Cow::Borrowed("/replay/obligation_identity"),
-                _ => Cow::Borrowed("/replay/source"),
-            }),
-            Self::ModelGraphMismatch { member } => Some(match *member {
-                "claim_identity" | "clause_node" => {
-                    Cow::Borrowed("/replay/source/model_graph/clause_node")
-                }
-                "occurrence_key" => Cow::Borrowed("/replay/source/model_graph/occurrence_key"),
-                "profile_selections" => Cow::Borrowed("/replay/profile_selections"),
-                "declared_domains" => Cow::Borrowed("/replay/declared_domains"),
-                "undefined_locus" => {
-                    Cow::Borrowed("/replay/source/model_graph/undefined/where/locus")
-                }
-                _ => Cow::Borrowed("/replay/obligation_identity"),
-            }),
-            Self::ModelGraphEvidence { pointer } => Some(Cow::Owned(format!(
-                "/replay/source/model_graph/evidence{pointer}"
-            ))),
-            Self::ObservedTemporalInput(located) => Some(Cow::Owned(located.at.clone())),
-            Self::PackageSources(_) => Some(Cow::Borrowed("/package/lock/sources")),
-            Self::CatalogPackage(refusal) => refusal
-                .pointer
-                .as_deref()
-                .map(|pointer| Cow::Owned(pointer.to_owned())),
-            Self::CatalogUnavailable(_) => None,
-            Self::DependencySelections(_) => Some(Cow::Borrowed("/dependencies")),
-            Self::DependencySources { index, .. } => {
-                Some(Cow::Owned(format!("/dependencies/{index}/sources")))
-            }
-            _ => None,
-        }
-    }
-
-    /// The input refusal this refusal carries, whether it stopped before
-    /// any phase budget or inside the supplied-value conversion or
-    /// admission phase: the original kind and parameter either way.
-    pub fn input_refusal(&self) -> Option<&InputRefusal> {
-        if let Self::Input(refusal) = self {
-            return Some(refusal);
-        }
-        if let Self::Supplied(stop) = self {
-            if let SuppliedCause::Input { refusal, .. } = &stop.cause {
-                return Some(refusal);
-            }
-        }
-        None
-    }
-}
-
-fn runtime_value_path_comparison_catalog(
-    failure: &fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure,
-) -> (Code, &'static str) {
-    use fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure as CompareFailure;
-
-    match failure {
-        CompareFailure::Admission(failure) => output_admission_catalog(failure),
-        CompareFailure::ValueFunding(failure) => value_materialization_catalog(failure),
-        CompareFailure::IncomparableMapKey => (Code::InvalidRuntimeInput, "invalid-value"),
-        CompareFailure::InvalidStepRank => (Code::RuntimeInvariant, "established-invariant-broken"),
-    }
-}
-
-fn value_materialization_catalog(
-    failure: &filament_exact::ValueFundingError<fsl_foundation::budget::OutputAdmissionFailure>,
-) -> (Code, &'static str) {
-    match failure {
-        filament_exact::ValueFundingError::Policy(failure) => output_admission_catalog(failure),
-        filament_exact::ValueFundingError::Allocation { .. } => {
-            replay_materialization_catalog(ReplayMaterializationFailure::HostAllocation)
-        }
-        filament_exact::ValueFundingError::Capacity { .. } => {
-            replay_materialization_catalog(ReplayMaterializationFailure::ReservationSizeOverflow)
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum ReplayMaterializationFailure {
-    HostAllocation,
-    ReservationSizeOverflow,
-}
-
-fn replay_materialization_catalog(failure: ReplayMaterializationFailure) -> (Code, &'static str) {
-    match failure {
-        ReplayMaterializationFailure::HostAllocation => {
-            (Code::ResourceExhausted, "allocation-failed")
-        }
-        ReplayMaterializationFailure::ReservationSizeOverflow => {
-            (Code::ResourceExhausted, "reservation-size-overflow")
-        }
-    }
-}
-
-/// Why the package reference's `dependencies` refused (ADR-015 D-4 rules 1
-/// and 6).
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum DependencySelectionsCause {
-    /// Rule 1: the entry at `index` does not follow the one before it in
-    /// strictly ascending UTF-8 byte order of identity; a repeated identity
-    /// included.
-    #[error("entry {index} ({identity}) is not after the entry before it")]
-    Unordered {
-        /// The entry's position.
-        index: usize,
-        /// The entry's identity.
-        identity: LibraryName,
-    },
-    /// Rule 6: the recompiled package selects no library of this identity.
-    #[error("the recompiled package selects no {identity}")]
-    Unselected {
-        /// The entry's identity.
-        identity: LibraryName,
-    },
 }
 
 /// ADR-013 C-13: settle the selected predicate's replayed verdict. A
@@ -925,7 +265,7 @@ pub enum DependencySelectionsCause {
 /// #     },
 /// # );
 /// let replayed = replay(ReplayJob::new(
-///     wire,
+///     ReplayRequest::decode(wire, ReplayLimits::default()),
 ///     &fsl_semantics::model::intake::ModelPackageInput::new(),
 ///     ReplayLimits::default(),
 ///     &mut output_admission,
@@ -1016,7 +356,7 @@ pub enum DependencySelectionsCause {
 /// #     },
 /// # );
 /// let replayed = replay(ReplayJob::new(
-///     wire,
+///     ReplayRequest::decode(wire, ReplayLimits::default()),
 ///     &fsl_semantics::model::intake::ModelPackageInput::new(),
 ///     ReplayLimits::default(),
 ///     &mut output_admission,
@@ -1256,7 +596,7 @@ fn replay_observed_temporal(
 /// Which input a [`replay`] evaluates from.
 #[derive(Clone, Copy, Debug)]
 pub enum ReplayRoute<'a> {
-    /// Decode the request and recompile its source (FR-098).
+    /// Recompile the admitted request's source (FR-098).
     Source {
         /// Explicit clock configurations for checked temporal clauses.
         temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
@@ -1280,8 +620,11 @@ pub struct ParseCounts {
 
 /// What one [`replay`] reads and spends.
 pub struct ReplayJob<'a> {
-    /// The typed request.
-    pub wire: ReplayRequestWire,
+    /// The edge's route-specific request admission result.
+    ///
+    /// Replay checks cancellation before surfacing an admission refusal, as it
+    /// did when admission ran inside the executor.
+    pub request: Result<ReplayRequest, ReplayRequestRefusal>,
     /// The admitted domain packages.
     pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     /// Which input the replay evaluates from.
@@ -1308,13 +651,13 @@ pub struct ReplayJob<'a> {
 impl<'a> ReplayJob<'a> {
     /// A source-route replay with no clock selections and no cancel handle.
     pub fn new(
-        wire: ReplayRequestWire,
+        request: Result<ReplayRequest, ReplayRequestRefusal>,
         packages: &'a fsl_semantics::model::intake::ModelPackageInput,
         limits: ReplayLimits,
         output_owner: &'a mut fsl_foundation::budget::OutputAdmission,
     ) -> Self {
         Self {
-            wire,
+            request,
             packages,
             route: ReplayRoute::Source {
                 temporal_selections: &[],
@@ -1335,7 +678,7 @@ impl<'a> ReplayJob<'a> {
     }
 }
 
-/// FR-098: decode and replay a typed request on the job's route. An observed
+/// FR-098: replay an admitted request on the job's route. An observed
 /// temporal counterexample source dispatches to FR-331 after the common
 /// request and package checks.
 ///
@@ -1348,7 +691,7 @@ impl<'a> ReplayJob<'a> {
 /// `FunctionCall` charge point.
 pub fn replay(job: ReplayJob<'_>) -> Result<ReplayResult, ReplayRefusal> {
     let ReplayJob {
-        wire,
+        request,
         packages,
         route,
         limits,
@@ -1372,7 +715,7 @@ pub fn replay(job: ReplayJob<'_>) -> Result<ReplayResult, ReplayRefusal> {
             #[cfg(feature = "bench-counters")]
             if let Some(counts) = parse_counts {
                 return replay_with_cancel_temporal_selections_and_counter(
-                    wire,
+                    request,
                     packages,
                     temporal_selections,
                     limits,
@@ -1382,7 +725,7 @@ pub fn replay(job: ReplayJob<'_>) -> Result<ReplayResult, ReplayRefusal> {
                 );
             }
             replay_with_cancel_temporal_selections_and_counter(
-                wire,
+                request,
                 packages,
                 temporal_selections,
                 limits,
@@ -1392,43 +735,9 @@ pub fn replay(job: ReplayJob<'_>) -> Result<ReplayResult, ReplayRefusal> {
             )
         }
         ReplayRoute::CheckedPackage(supply) => {
-            replay_from_checked_package(wire, packages, supply, limits, cancel, output_owner)
+            replay_from_checked_package(request, packages, supply, limits, cancel, output_owner)
         }
     }
-}
-
-trait ParseCallCounter {
-    fn record_source_parse(&mut self);
-    fn record_package_parses(&mut self, count: usize);
-}
-
-struct NoopParseCallCounter;
-
-const _: () = assert!(size_of::<NoopParseCallCounter>() == 0);
-
-#[cfg(test)]
-thread_local! {
-    static NOOP_PARSE_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-fn reset_noop_parse_calls() {
-    NOOP_PARSE_CALLS.with(|calls| calls.set(0));
-}
-
-#[cfg(test)]
-fn noop_parse_call_count() -> u64 {
-    NOOP_PARSE_CALLS.with(std::cell::Cell::get)
-}
-
-impl ParseCallCounter for NoopParseCallCounter {
-    #[inline(always)]
-    fn record_source_parse(&mut self) {
-        #[cfg(test)]
-        NOOP_PARSE_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
-    }
-
-    fn record_package_parses(&mut self, _count: usize) {}
 }
 
 #[cfg(feature = "bench-counters")]
@@ -1459,7 +768,7 @@ impl ParseCallCounter for CallerParseCounts<'_> {
     "FSpec-FR-336-AC-21"
 )]
 fn replay_from_checked_package(
-    wire: ReplayRequestWire,
+    request: Result<ReplayRequest, ReplayRequestRefusal>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     supply: crate::HandoffSupply<'_>,
     replay_limits: ReplayLimits,
@@ -1469,7 +778,7 @@ fn replay_from_checked_package(
     if let Some(cause) = cancel.cause() {
         return Err(ReplayRefusal::Cancelled(cause));
     }
-    let request = ReplayRequest::decode_package_route(wire, replay_limits)?;
+    let request = request.map_err(ReplayRefusal::Request)?;
     let caller = request_limits(
         request.stage_limits(),
         request.accounting_limits(),
@@ -1807,7 +1116,7 @@ fn strict_projection_refusal(
 #[implements("FR-071-AC-33")]
 #[implements("FR-276-AC-1")]
 fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
-    wire: ReplayRequestWire,
+    request: Result<ReplayRequest, ReplayRequestRefusal>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
@@ -1818,7 +1127,7 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     if let Some(cause) = cancel.cause() {
         return Err(ReplayRefusal::Cancelled(cause));
     }
-    let request = ReplayRequest::decode(wire, replay_limits)?;
+    let request = request.map_err(ReplayRefusal::Request)?;
     if matches!(request.source(), ReplaySource::ProtocolAnalysis(_)) {
         return Err(ReplayRefusal::WrongProtocolAnalysisEntry);
     }
@@ -2105,7 +1414,7 @@ fn replay_function(
     {
         return Err(ReplayRefusal::UnusedObjectEnvironment);
     }
-    let model = compiled.reference_model(package);
+    let model = argument::reference_model(&compiled, package);
     replay_selected_function(
         request,
         &call,
@@ -2624,13 +1933,13 @@ fn call_failure_to_replay_refusal(failure: CallFailure) -> ReplayRefusal {
         // so every other admission failure is a broken invariant.
         CallFailure::Admission(failure) => {
             match fsl_eval::value::object_environment_refusal(&failure) {
-                Some(record) => ReplayRefusal::ObjectEnvironment(
-                    object_environment::ObjectEnvironmentFailure::Admission(
+                Some(record) => {
+                    ReplayRefusal::ObjectEnvironment(ObjectEnvironmentFailure::Admission(
                         fsl_semantics::model::observation::AdmissionFailure::Refused(Box::new(
                             record.clone(),
                         )),
-                    ),
-                ),
+                    ))
+                }
                 None => ReplayRefusal::Fault(InternalFault::new(
                     "call",
                     "function-replay-has-no-protocol-slot-admission",
@@ -2654,872 +1963,6 @@ fn call_failure_to_replay_refusal(failure: CallFailure) -> ReplayRefusal {
             InternalFault::new("call", "interpreter-returns-no-prepare-refusal"),
         ),
     }
-}
-
-/// The limits a request replays under: every stage at the request's
-/// `stage_limits` entry for its setting, or at its published default, and
-/// `replay.input_bytes` from the library entry's own limits. An `s1.input_bytes`
-/// entry above `replay.input_bytes` refuses before the recompile.
-pub(crate) fn request_limits(
-    stage_limits: &StageLimits,
-    accounting: ScalarLimits,
-    replay: ReplayLimits,
-) -> Result<CallerLimits, ReplayRefusal> {
-    let limits = CallerLimits::for_request(stage_limits, accounting, replay);
-    if let Some(requested) = stage_limits.bound(Setting::S1InputBytes) {
-        if requested > replay.input_bytes {
-            return Err(ReplayRefusal::LimitAboveReader(LimitAboveReader {
-                requested,
-                reader: replay.input_bytes,
-            }));
-        }
-    }
-    Ok(limits)
-}
-
-/// The recompile of a request's unit: its checked package and the bytes it
-/// emits.
-pub(crate) struct Recompiled {
-    /// The recompiled in-process package, with the sources it came from.
-    pub(crate) checked: spine::CheckedUnit,
-    /// The recompiled package's v2 bytes.
-    pub(crate) emitted: spine::EmittedUnit,
-    /// The package the unit declares, by its source identity.
-    pub(crate) package: LibraryName,
-    /// The domain packages the recompile read, by package identity.
-    pub(crate) packages: fsl_semantics::model::intake::ModelPackageInput,
-    /// The limits the models were normalized under.
-    pub(crate) model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
-}
-
-impl Recompiled {
-    /// Where a reference argument's universe is read from, over `package`.
-    pub(crate) fn reference_model<'a>(
-        &'a self,
-        package: &'a CheckedPackage,
-    ) -> argument::ReferenceModel<'a> {
-        argument::ReferenceModel::new(package, &self.packages, self.model_limits)
-    }
-
-    /// The unit's own package, the one a one-segment function name resolves in.
-    pub(crate) fn own(&self) -> Declaring<'_> {
-        Declaring {
-            package: self.checked.package(),
-            library: &self.package,
-            imported: false,
-        }
-    }
-
-    /// The package that declares a `function` target's function: the unit's
-    /// own, or the checked package of the direct import `owner` names (FR-121:
-    /// `CheckedPackage::dependencies` holds only direct imports, built from the
-    /// request's dependency lock).
-    pub(crate) fn declaring<'a>(
-        &'a self,
-        owner: Option<&'a LibraryName>,
-    ) -> Result<Declaring<'a>, ReplayRefusal> {
-        let Some(owner) = owner else {
-            return Ok(self.own());
-        };
-        let package = self
-            .checked
-            .package()
-            .dependencies()
-            .get(owner)
-            .ok_or_else(|| ReplayRefusal::UnknownOwner {
-                owner: owner.clone(),
-                package: self.package.clone(),
-            })?;
-        Ok(Declaring {
-            package,
-            library: owner,
-            imported: true,
-        })
-    }
-}
-
-/// The checked package a replayed function is declared in, with the name its
-/// refusals pair the function with.
-#[derive(Clone, Copy)]
-pub(crate) struct Declaring<'a> {
-    pub(crate) package: &'a CheckedPackage,
-    pub(crate) library: &'a LibraryName,
-    /// The package is a direct import's, not the unit's own.
-    pub(crate) imported: bool,
-}
-
-/// The one source unit a spine run recompiles: its identity, the library name
-/// its nodes are keyed under, its display path and its bytes.
-pub(crate) struct SpineUnit<'a> {
-    pub(crate) identity: &'a SourceIdentity,
-    pub(crate) package: &'a LibraryName,
-    pub(crate) path: &'a str,
-    pub(crate) bytes: &'a [u8],
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "spine inputs plus selected temporal clocks"
-)]
-pub(crate) fn run_spine_with_temporal_selections_and_execution_points(
-    unit: SpineUnit<'_>,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    dependencies: &DependencyInput,
-    execution_points: &spine::StateClauseExecutionPoints,
-    temporal_selections: &[fsl_package_base::TemporalClockSelection],
-    integer_division: Option<filament_checked::integer_division::AdmittedIntegerDivision>,
-    function_modes: Option<
-        &std::collections::BTreeMap<String, filament_semantic_value::checking::CheckMode>,
-    >,
-    limits: SpineLimits,
-) -> Result<Recompiled, ReplayRefusal> {
-    let SpineUnit {
-        identity: unit,
-        package,
-        path,
-        bytes,
-    } = unit;
-    #[cfg(test)]
-    SPINE_RUNS.with(|runs| runs.set(runs.get() + 1));
-    let cancel = Cancel::new();
-    let refusal = |failure: spine::FrontEndFailure| match failure {
-        fsl_foundation::diagnostic::StageFailure::RefusedWithPayload(refusal, protocol_results)
-            if !protocol_results.protocol_results.is_empty() =>
-        {
-            ReplayRefusal::RecompileWithProtocolResults {
-                refusal: *refusal,
-                protocol_results: protocol_results.protocol_results,
-                pointer: None,
-            }
-        }
-        fsl_foundation::diagnostic::StageFailure::LimitWithPayload(limit, protocol_results)
-            if !protocol_results.protocol_results.is_empty() =>
-        {
-            ReplayRefusal::RecompileWithProtocolResults {
-                refusal: Box::new(CompileRefusal::Limit(limit)),
-                protocol_results: protocol_results.protocol_results,
-                pointer: None,
-            }
-        }
-        failure => match spine::refusal_or_fault(failure) {
-            Ok(refusal) => ReplayRefusal::Recompile {
-                refusal,
-                pointer: None,
-            },
-            Err(fault) => ReplayRefusal::Fault(fault),
-        },
-    };
-    let parsed = spine::parse_for_continuation(
-        &ParseRequest {
-            source: unit,
-            path,
-            bytes,
-        },
-        limits.source,
-        &cancel,
-    )
-    .map_err(refusal)?
-    .into_value();
-    let models = spine::select(&parsed, packages, limits.model, &cancel)
-        .map_err(refusal)?
-        .into_value();
-    let checked = spine::check_for_continuation(
-        spine::CheckSubject {
-            parsed: &parsed,
-            execution_points: Some(execution_points),
-        },
-        spine::UnitCheckOptions {
-            integer_division,
-            temporal_selections,
-            ..spine::UnitCheckOptions::new(
-                package.as_str().to_owned(),
-                &models,
-                dependencies,
-                limits,
-                &cancel,
-            )
-        },
-        function_modes,
-    )
-    .map_err(refusal)?
-    .into_value();
-    let emitted = spine::package_with_temporal_selections(
-        &checked,
-        temporal_selections,
-        limits.package,
-        &cancel,
-    )
-    .map_err(refusal)?
-    .into_value();
-    Ok(Recompiled {
-        checked,
-        emitted,
-        package: package.clone(),
-        packages: packages.clone(),
-        model_limits: limits.model,
-    })
-}
-
-#[cfg(test)]
-thread_local! {
-    static SPINE_RUNS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(crate) fn spine_run_count() -> u64 {
-    SPINE_RUNS.with(std::cell::Cell::get)
-}
-
-/// Recompile the request's one source unit from the byte provision against
-/// the dependency input its `dependencies` entries build, with every domain
-/// package the provision carries under its package identity as I1's
-/// package input, applying ADR-015 D-4's seven rules in order: each rule
-/// over every entry, in entry order, before the next.
-pub(crate) fn recompile(
-    request: &ReplayRequest,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    limits: &CallerLimits,
-) -> Result<Recompiled, ReplayRefusal> {
-    recompile_with_temporal_selections(request, packages, limits, &[])
-}
-
-pub(crate) fn recompile_with_temporal_selections(
-    request: &ReplayRequest,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    limits: &CallerLimits,
-    temporal_selections: &[fsl_package_base::TemporalClockSelection],
-) -> Result<Recompiled, ReplayRefusal> {
-    recompile_with_temporal_selections_and_counter(
-        request,
-        packages,
-        limits,
-        temporal_selections,
-        &mut NoopParseCallCounter,
-    )
-}
-
-#[implements("NFR-141-AC-5")]
-#[implements("NFR-141-AC-30")]
-fn recompile_with_temporal_selections_and_counter<C: ParseCallCounter>(
-    request: &ReplayRequest,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    limits: &CallerLimits,
-    temporal_selections: &[fsl_package_base::TemporalClockSelection],
-    parse_calls: &mut C,
-) -> Result<Recompiled, ReplayRefusal> {
-    // Rule 1: strictly ascending identities, before anything is built.
-    for (index, pair) in request.dependencies().windows(2).enumerate() {
-        if let [before, entry] = pair {
-            if entry.identity() <= before.identity() {
-                return Err(ReplayRefusal::DependencySelections(
-                    DependencySelectionsCause::Unordered {
-                        index: index + 1,
-                        identity: entry.identity().clone(),
-                    },
-                ));
-            }
-        }
-    }
-    // Rule 2: the proved package's and each dependency's sources name
-    // non-empty sets of unique source units, independent of request order.
-    // Parse package documents once for this request and reuse the same
-    // request-local input for owner checks and later admission.
-    let definition_documents = DefinitionDocumentOwners::from_request(request, Some(packages));
-    let sources = package_sources(request, &definition_documents)?;
-    let library_sources = request
-        .dependencies()
-        .iter()
-        .enumerate()
-        .map(|(index, entry)| {
-            canonical_dependency_sources(index, entry.sources(), &definition_documents)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let provided = |reference: &DefinitionSourceRef| {
-        request.byte_provision().get(reference).ok_or_else(|| {
-            // `ReplayRequest::decode` refuses an incomplete provision.
-            ReplayRefusal::Fault(InternalFault::new(
-                "replay",
-                "decoded-request-byte-provision-complete",
-            ))
-        })
-    };
-    // Rule 3: the dependency input.
-    let libraries = request
-        .dependencies()
-        .iter()
-        .zip(library_sources)
-        .map(|(entry, references)| {
-            references
-                .into_iter()
-                .map(|reference| {
-                    Ok(SuppliedLibrary {
-                        identity: entry.identity().as_str().to_owned(),
-                        source: labels(reference),
-                        path: reference.identity().to_owned(),
-                        bytes: provided(reference)?.to_vec(),
-                    })
-                })
-                .collect::<Result<Vec<_>, ReplayRefusal>>()
-        })
-        .collect::<Result<Vec<_>, ReplayRefusal>>()?;
-    let dependencies = DependencyInput::new(libraries.iter().map(|units| {
-        units
-            .first()
-            .expect("dependency sources are non-empty")
-            .clone()
-    }))
-    .map_err(ReplayRefusal::DependencyInput)?;
-    let dependencies = request.dependencies().iter().zip(libraries).try_fold(
-        dependencies,
-        |dependencies, (entry, units)| {
-            dependencies
-                .with_library_units(entry.identity().as_str(), units)
-                .map_err(ReplayRefusal::DependencyInput)
-        },
-    )?;
-    let supplied_internals = request
-        .dependencies()
-        .iter()
-        .filter_map(|entry| {
-            entry.refinement_internals().map(|rows| {
-                internals_value(rows).map(|value| (entry.identity().as_str().to_owned(), value))
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let dependencies = dependencies
-        .with_refinement_internals(supplied_internals)
-        .map_err(ReplayRefusal::DependencyInput)?;
-    for source in &sources {
-        dependencies
-            .check_unit_owner(&labels(source))
-            .map_err(ReplayRefusal::DependencyInput)?;
-    }
-    parse_calls.record_package_parses(packages.parse_count());
-    // Rule 4: the recompile.
-    let package_name =
-        LibraryName::new(request.package_name()).map_err(ReplayRefusal::InvalidPackageName)?;
-    let units = sources
-        .iter()
-        .map(|source| {
-            Ok::<_, ReplayRefusal>((
-                labels(source),
-                source.identity().to_owned(),
-                provided(source)?,
-            ))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    // FR-640-AC-8: without explicit selections the recompile reads its
-    // clocks from the proving package's `temporal_bindings` rows; a replay
-    // request carries no `clocks` member of its own.
-    let read;
-    let clocks = if temporal_selections.is_empty() {
-        read = request.package().clocks()?;
-        RecompileClocks::ByName(&read)
-    } else {
-        RecompileClocks::Explicit(temporal_selections)
-    };
-    let (compiled, evidence) = run_spine_units(
-        SpineUnitRun {
-            units: &units,
-            package: &package_name,
-            packages,
-            dependencies: &dependencies,
-            clocks,
-            limits: limits.spine,
-            refinement_internals: request.refinement_internals(),
-            check_mode: request.package().check_mode(),
-            function_modes: &request.package().function_modes(),
-            external_package_bytes: request.external_package_allowance(),
-        },
-        parse_calls,
-    )
-    .map_err(|failure| {
-        locate_dependency_clock_refusal(
-            request.package(),
-            locate_refinement_internals(request, failure),
-        )
-    })?;
-    // Rule 6: every entry names a selection of the recompiled closure.
-    let selections = compiled.checked.package().dependency_selections();
-    for entry in request.dependencies() {
-        if !selections.contains_key(entry.identity()) {
-            return Err(ReplayRefusal::DependencySelections(
-                DependencySelectionsCause::Unselected {
-                    identity: entry.identity().clone(),
-                },
-            ));
-        }
-    }
-    check_recorded_modes(request.package().functions(), compiled.emitted.emission())?;
-    request
-        .package()
-        .admit(&evidence, limits.spine.imports.for_ir())
-        .map_err(|refusal| ReplayRefusal::PackageWithIdentity {
-            refusal,
-            identity: request.sources().first().and_then(|source| {
-                fsl_foundation::source::provenance::RawSourceRef::new(
-                    source.authority().to_owned(),
-                    source.identity().to_owned(),
-                )
-                .ok()
-            }),
-        })?;
-    Ok(compiled)
-}
-
-/// Compose the request location only when the genuine compiler owner path
-/// identifies an explicitly supplied list. Ordinary compile failures stay intact.
-fn locate_refinement_internals(request: &ReplayRequest, failure: ReplayRefusal) -> ReplayRefusal {
-    let (refusal, protocol_results) = match failure {
-        ReplayRefusal::Recompile { refusal, .. } => (refusal, None),
-        ReplayRefusal::RecompileWithProtocolResults {
-            refusal,
-            protocol_results,
-            ..
-        } => (refusal, Some(protocol_results)),
-        other => return other,
-    };
-    let pointer = refinement_internals_pointer(request, &refusal);
-    match pointer {
-        Some(pointer) => ReplayRefusal::RefinementInternals {
-            refusal,
-            pointer,
-            protocol_results,
-        },
-        None => match protocol_results {
-            Some(protocol_results) => ReplayRefusal::RecompileWithProtocolResults {
-                refusal,
-                protocol_results,
-                pointer: None,
-            },
-            None => ReplayRefusal::Recompile {
-                refusal,
-                pointer: None,
-            },
-        },
-    }
-}
-
-fn locate_dependency_clock_refusal(
-    package: &ReplayPackage,
-    failure: ReplayRefusal,
-) -> ReplayRefusal {
-    let (refusal, protocol_results) = match failure {
-        ReplayRefusal::Recompile { refusal, .. } => (refusal, None),
-        ReplayRefusal::RecompileWithProtocolResults {
-            refusal,
-            protocol_results,
-            ..
-        } => (refusal, Some(protocol_results)),
-        other => return other,
-    };
-    let mut current = refusal.as_ref();
-    let mut nested_dependency = false;
-    let mut clock_refusal = None;
-    loop {
-        match current {
-            CompileRefusal::Dependency { refusal, .. } => {
-                nested_dependency = true;
-                current = refusal;
-            }
-            CompileRefusal::Emit(
-                fsl_package_base::EmitRefusal::ClockSelection(selection),
-                region,
-            ) => {
-                clock_refusal = Some((selection, region));
-                break;
-            }
-            _ => break,
-        }
-    }
-    let fsl_replay_clock = clock_refusal.and_then(|(selection, region)| {
-        let dependency_locus = nested_dependency
-            || region
-                .as_ref()
-                .is_some_and(|region| !package.is_program_source(region.source()));
-        let (cause, clock) = fsl_package_base::internal::clock_selection_refusal_fields(&selection);
-        let unused_dependency_row =
-            *cause == fsl_package_base::ClockSelectionCause::UnusedClockSelection;
-        (dependency_locus || unused_dependency_row)
-            .then(|| package.dependency_clock_pointer(clock, *cause))
-            .flatten()
-    });
-    match fsl_replay_clock {
-        Some(pointer) => ReplayRefusal::Recompile {
-            refusal,
-            pointer: Some(pointer),
-        },
-        None => match protocol_results {
-            Some(protocol_results) => ReplayRefusal::RecompileWithProtocolResults {
-                refusal,
-                protocol_results,
-                pointer: None,
-            },
-            None => ReplayRefusal::Recompile {
-                refusal,
-                pointer: None,
-            },
-        },
-    }
-}
-
-fn refinement_internals_pointer(
-    request: &ReplayRequest,
-    refusal: &CompileRefusal,
-) -> Option<String> {
-    let (owner, refusal) = match refusal {
-        CompileRefusal::Dependency { path, refusal } => (Some(path.last()?), refusal.as_ref()),
-        refusal => (None, refusal),
-    };
-    let CompileRefusal::Check { refusals } = refusal else {
-        return None;
-    };
-    let fsl_semantics::check::CheckCause::Refinement(refinement) = &*refusals.head().refusal.cause
-    else {
-        return None;
-    };
-    let fsl_semantics::check::RefinementCause::InternalList(defect) = &refinement.cause else {
-        return None;
-    };
-    let prefix = match owner {
-        Some(owner) => {
-            // ADR-015 rule 1 has already rejected duplicate identities. The
-            // compiler's actual dependency path names this unique supplied row.
-            let (index, entry) = request
-                .dependencies()
-                .iter()
-                .enumerate()
-                .find(|(_, entry)| entry.identity() == owner)?;
-            entry.refinement_internals()?;
-            format!("/dependencies/{index}/refinement_internals")
-        }
-        None => {
-            request.refinement_internals()?;
-            "/package/lock/refinement_internals".to_owned()
-        }
-    };
-    Some(format!("{prefix}{}", defect.pointer))
-}
-
-fn internals_value(
-    rows: &[filament_contract_model::CheckedRefinementInternal],
-) -> Result<serde_json::Value, ReplayRefusal> {
-    serde_json::to_value(rows).map_err(|_| {
-        ReplayRefusal::Fault(InternalFault::new(
-            "replay",
-            "typed-refinement-internals-serialize",
-        ))
-    })
-}
-
-/// A dependency entry's source references in canonical owner order, else
-/// the entry's [`ReplayRefusal::DependencySources`].
-fn canonical_dependency_sources<'a>(
-    index: usize,
-    references: &'a [DefinitionSourceRef],
-    definition_documents: &DefinitionDocumentOwners,
-) -> Result<Vec<&'a DefinitionSourceRef>, ReplayRefusal> {
-    canonical_sources(references, definition_documents, |reason| {
-        ReplayRefusal::DependencySources { index, reason }
-    })
-}
-
-/// Validate a non-empty list of unique, non-definition-document source
-/// references and return it in canonical authority and identity order.
-fn canonical_sources<'a>(
-    references: &'a [DefinitionSourceRef],
-    definition_documents: &DefinitionDocumentOwners,
-    refuse: impl Fn(&'static str) -> ReplayRefusal,
-) -> Result<Vec<&'a DefinitionSourceRef>, ReplayRefusal> {
-    if references.is_empty() {
-        return Err(refuse("the list is empty"));
-    }
-    for (second, source) in references.iter().enumerate() {
-        if references[..second].iter().any(|earlier| {
-            earlier.authority() == source.authority() && earlier.identity() == source.identity()
-        }) {
-            return Err(refuse("an owner is repeated"));
-        }
-        if definition_documents.contains(source) {
-            return Err(refuse("a source reference names a definition document"));
-        }
-    }
-    let mut canonical = references.iter().collect::<Vec<_>>();
-    canonical.sort_by(|left, right| {
-        left.authority()
-            .as_bytes()
-            .cmp(right.authority().as_bytes())
-            .then_with(|| left.identity().as_bytes().cmp(right.identity().as_bytes()))
-    });
-    Ok(canonical)
-}
-struct DefinitionDocumentOwners {
-    source_owners: BTreeSet<(String, String)>,
-    package_identities: BTreeSet<String>,
-}
-impl DefinitionDocumentOwners {
-    fn from_request(
-        request: &ReplayRequest,
-        packages: Option<&fsl_semantics::model::intake::ModelPackageInput>,
-    ) -> Self {
-        let source_owners = request
-            .byte_provision()
-            .documents()
-            .filter_map(fsl_semantics::model::observation::document_reference)
-            .map(|document| (document.authority, document.identity))
-            .collect();
-        let package_identities = packages
-            .map(|packages| packages.keys().cloned().collect())
-            .unwrap_or_default();
-        Self {
-            source_owners,
-            package_identities,
-        }
-    }
-
-    fn contains(&self, source: &DefinitionSourceRef) -> bool {
-        self.source_owners
-            .contains(&(source.authority().to_owned(), source.identity().to_owned()))
-            || self.package_identities.contains(source.identity())
-    }
-}
-/// The proved package's source references in canonical owner order.
-fn package_sources<'a>(
-    request: &'a ReplayRequest,
-    definition_documents: &DefinitionDocumentOwners,
-) -> Result<Vec<&'a DefinitionSourceRef>, ReplayRefusal> {
-    canonical_sources(
-        request.sources(),
-        definition_documents,
-        ReplayRefusal::PackageSources,
-    )
-}
-
-/// The clock configurations a recompile compiles under: the caller's
-/// explicit selections, keyed by declaration locus, or the `clocks` by clock
-/// name read from the proving package (FR-640-AC-8).
-#[derive(Clone, Copy)]
-enum RecompileClocks<'a> {
-    Explicit(&'a [fsl_package_base::TemporalClockSelection]),
-    ByName(&'a spine::RequestClocks),
-}
-
-struct SpineUnitRun<'a> {
-    units: &'a [(SourceIdentity, String, &'a [u8])],
-    package: &'a LibraryName,
-    packages: &'a fsl_semantics::model::intake::ModelPackageInput,
-    dependencies: &'a DependencyInput,
-    clocks: RecompileClocks<'a>,
-    limits: SpineLimits,
-    refinement_internals: Option<&'a [filament_contract_model::CheckedRefinementInternal]>,
-    check_mode: filament_semantic_value::checking::CheckMode,
-    function_modes:
-        &'a std::collections::BTreeMap<String, filament_semantic_value::checking::CheckMode>,
-    /// The `replay.input_bytes` allowance the closure's library packages are
-    /// charged against as each is emitted.
-    external_package_bytes: spine::ExternalPackageBytes,
-}
-
-/// A library-package charge that crossed `replay.input_bytes` is the
-/// request's [`BoundExceeded`] refusal, not a recompile refusal.
-fn external_package_bound(refusal: ReplayRefusal) -> ReplayRefusal {
-    let ReplayRefusal::Recompile {
-        refusal: compile, ..
-    } = &refusal
-    else {
-        return refusal;
-    };
-    match replay_input_limit(compile) {
-        Some(limit) => ReplayRequestRefusal::BoundExceeded(BoundExceeded {
-            bound: limit.configured_bound(),
-            actual: limit.actual(),
-        })
-        .into(),
-        None => refusal,
-    }
-}
-
-/// The `replay.input_bytes` limit `refusal` reports, seen through a library
-/// path that wraps it.
-fn replay_input_limit(
-    refusal: &CompileRefusal,
-) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
-    let mut refusal = refusal;
-    while let CompileRefusal::Dependency { refusal: inner, .. } = refusal {
-        refusal = inner.as_ref();
-    }
-    match refusal {
-        CompileRefusal::Limit(limit) if limit.setting() == Setting::ReplayInputBytes => Some(limit),
-        _ => None,
-    }
-}
-
-fn run_spine_units<C: ParseCallCounter>(
-    input: SpineUnitRun<'_>,
-    parse_calls: &mut C,
-) -> Result<(Recompiled, filament_contract_model::CheckedPackageEvidence), ReplayRefusal> {
-    let SpineUnitRun {
-        units,
-        package,
-        packages,
-        dependencies,
-        clocks,
-        limits,
-        refinement_internals,
-        check_mode,
-        function_modes,
-        external_package_bytes,
-    } = input;
-    #[cfg(test)]
-    SPINE_RUNS.with(|runs| runs.set(runs.get() + 1));
-    let cancel = Cancel::new();
-    let refusal = |failure: spine::FrontEndFailure| match failure {
-        fsl_foundation::diagnostic::StageFailure::RefusedWithPayload(refusal, protocol_results)
-            if !protocol_results.protocol_results.is_empty() =>
-        {
-            ReplayRefusal::RecompileWithProtocolResults {
-                refusal: *refusal,
-                protocol_results: protocol_results.protocol_results,
-                pointer: None,
-            }
-        }
-        fsl_foundation::diagnostic::StageFailure::LimitWithPayload(limit, protocol_results)
-            if !protocol_results.protocol_results.is_empty() =>
-        {
-            ReplayRefusal::RecompileWithProtocolResults {
-                refusal: Box::new(CompileRefusal::Limit(limit)),
-                protocol_results: protocol_results.protocol_results,
-                pointer: None,
-            }
-        }
-        failure => match spine::refusal_or_fault(failure) {
-            Ok(refusal) => ReplayRefusal::Recompile {
-                refusal,
-                pointer: None,
-            },
-            Err(fault) => ReplayRefusal::Fault(fault),
-        },
-    };
-    let requests = units
-        .iter()
-        .map(|(identity, path, bytes)| ParseRequest {
-            source: identity,
-            path,
-            bytes,
-        })
-        .collect::<Vec<_>>();
-    spine::preflight_unit_list(&requests, dependencies).map_err(|refusal| {
-        ReplayRefusal::Recompile {
-            refusal,
-            pointer: None,
-        }
-    })?;
-    let parsed = requests
-        .iter()
-        .map(|request| {
-            parse_calls.record_source_parse();
-            spine::parse_for_continuation(request, limits.source, &cancel)
-                .map(|parsed| parsed.into_value())
-                .map_err(&refusal)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let admitted = spine::admit_parsed_unit_list(parsed, dependencies).map_err(|refusal| {
-        ReplayRefusal::Recompile {
-            refusal,
-            pointer: None,
-        }
-    })?;
-    let models = spine::select_units(&admitted, packages, limits.model, limits.source, &cancel)
-        .map_err(&refusal)?
-        .into_value();
-    let check_selections: Vec<_> = match clocks {
-        RecompileClocks::Explicit(selections) => selections.to_vec(),
-        RecompileClocks::ByName(clocks) => admitted
-            .units()
-            .iter()
-            .flat_map(|unit| clocks.check_selections(unit))
-            .collect(),
-    };
-    let checked = spine::check_units_controlled(
-        &admitted,
-        spine::UnitCheckOptions {
-            temporal_selections: &check_selections,
-            clocks: match clocks {
-                RecompileClocks::Explicit(_) => None,
-                RecompileClocks::ByName(clocks) => Some(clocks),
-            },
-            refinement_internals: refinement_internals
-                .map(internals_value)
-                .transpose()?
-                .as_ref(),
-            check_mode: Some(check_mode),
-            ..spine::UnitCheckOptions::new(
-                package.as_str().to_owned(),
-                &models,
-                dependencies,
-                limits,
-                &cancel,
-            )
-        },
-        spine::CheckControls {
-            external_package_bytes: Some(external_package_bytes),
-            continue_protocol_refusals: true,
-            function_modes: Some(function_modes),
-            extension_catalog: None,
-        },
-    )
-    .map_err(&refusal)
-    .map_err(external_package_bound)?
-    .into_value();
-    let checked = checked.into_iter().next().ok_or_else(|| {
-        ReplayRefusal::Fault(InternalFault::new(
-            "replay",
-            "non-empty-package-has-checked-unit",
-        ))
-    })?;
-    let package_selections = match clocks {
-        RecompileClocks::Explicit(selections) => selections.to_vec(),
-        RecompileClocks::ByName(clocks) => {
-            let units: Vec<_> = admitted.units().iter().collect();
-            clocks
-                .package_selections(&checked, &units)
-                .map_err(|refusal| ReplayRefusal::Recompile {
-                    refusal,
-                    pointer: None,
-                })?
-        }
-    };
-    let emitted = spine::package_with_temporal_selections(
-        &checked,
-        &package_selections,
-        limits.package,
-        &cancel,
-    )
-    .map_err(&refusal)?
-    .into_value();
-    let evidence = spine::admission_evidence(
-        &models,
-        &checked,
-        &emitted,
-        limits.imports,
-        limits.package.emit(),
-    )
-    .map_err(ReplayRefusal::PackageEvidence)?;
-    Ok((
-        Recompiled {
-            checked,
-            emitted,
-            package: package.clone(),
-            packages: packages.clone(),
-            model_limits: limits.model,
-        },
-        evidence,
-    ))
-}
-
-/// A source reference's two FR-001 labels.
-fn labels(reference: &DefinitionSourceRef) -> SourceIdentity {
-    SourceIdentity::new(reference.authority(), reference.identity())
 }
 
 /// What a replay claims of the function it selects.
@@ -4067,54 +2510,6 @@ fn charges(consumed: impl IntoIterator<Item = (LimitKind, u64)>) -> ScalarLimits
     charges
 }
 
-/// FR-098-AC-34: [`verify_recorded_modes`] over the recompile's function nodes,
-/// read from its typed nodes (not its bytes) with each id spelled as the
-/// emitted bytes spell it, the form `function_records` reads from the
-/// proving package.
-#[implements("FR-098-AC-34")]
-fn check_recorded_modes(
-    recorded: &[crate::request::FunctionRecord],
-    recompiled: &fsl_package_base::Emission,
-) -> Result<(), ReplayRefusal> {
-    let recompiled_modes = recompiled
-        .function_check_modes()
-        .iter()
-        .map(|(id, mode)| {
-            (
-                filament_canonical::to_vec(id, filament_canonical::Limits::new(u64::MAX))
-                    .unwrap_or_default(),
-                mode.map(str::to_owned),
-            )
-        })
-        .collect();
-    verify_recorded_modes(recorded, &recompiled_modes)
-}
-
-/// FR-098-AC-34: every function the proving package records is rechecked
-/// under exactly the mode it records; a function whose recompile records
-/// another mode, or none, is refused at its node. `recompiled_modes` is the
-/// recompile's recorded mode by canonical node id.
-#[implements("FR-098-AC-34")]
-fn verify_recorded_modes(
-    recorded: &[crate::request::FunctionRecord],
-    recompiled_modes: &std::collections::BTreeMap<Vec<u8>, Option<String>>,
-) -> Result<(), ReplayRefusal> {
-    for record in recorded {
-        if recompiled_modes.get(&record.node_id) != Some(&record.mode) {
-            return Err(ReplayRefusal::Request(
-                crate::ReplayRequestRefusal::PackageMember {
-                    pointer: format!(
-                        "/package/semantic_graph/nodes/{}/check_mode",
-                        record.position
-                    ),
-                    cause: crate::PackageMemberCause::CheckModeMismatch,
-                },
-            ));
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -4162,56 +2557,6 @@ mod carried_quantity_tests {
 }
 
 #[cfg(test)]
-mod external_package_bound_tests {
-    use super::{external_package_bound, CompileRefusal, ReplayRefusal, ReplayRequestRefusal};
-    use crate::bounds::BoundExceeded;
-    use fsl_foundation::diagnostic::LimitExceeded;
-    use fsl_foundation::Setting;
-    use fsl_semantics::library::LibraryName;
-
-    fn crossing() -> LimitExceeded {
-        LimitExceeded::new(Setting::ReplayInputBytes, 10, 25)
-    }
-
-    fn expected() -> BoundExceeded {
-        BoundExceeded {
-            bound: 10,
-            actual: 25,
-        }
-    }
-
-    /// QSL-2849, FR-255-AC-1: the library-package charge that crosses
-    /// `replay.input_bytes` surfaces as the request's `BoundExceeded`, with the
-    /// same message, whether or not a library path wraps it.
-    #[test]
-    fn a_library_package_charge_surfaces_as_the_request_bound_refusal() {
-        let direct = ReplayRefusal::Recompile {
-            refusal: Box::new(CompileRefusal::Limit(crossing())),
-            pointer: None,
-        };
-        let nested = ReplayRefusal::Recompile {
-            refusal: Box::new(CompileRefusal::Dependency {
-                path: vec![LibraryName::new("test/z").expect("a library name")],
-                refusal: crate::spine::NestedRefusal::new(CompileRefusal::Limit(crossing())),
-            }),
-            pointer: None,
-        };
-        for refusal in [direct, nested] {
-            let mapped = external_package_bound(refusal);
-            assert_eq!(
-                mapped.to_string(),
-                ReplayRequestRefusal::BoundExceeded(expected()).to_string()
-            );
-            assert!(matches!(
-                mapped,
-                ReplayRefusal::Request(ReplayRequestRefusal::BoundExceeded(found))
-                    if found == expected()
-            ));
-        }
-    }
-}
-
-#[cfg(test)]
 mod clock_reference_tests {
     use super::witness_type;
     use filament_exact::ValueType;
@@ -4223,38 +2568,5 @@ mod clock_reference_tests {
     #[test]
     fn a_clock_reference_parameter_has_no_witness_form() {
         assert!(witness_type(0, &ValueType::ClockReference).is_err());
-    }
-}
-
-#[cfg(test)]
-mod deep_dependency_tests {
-    use super::replay_input_limit;
-    use crate::spine::CompileRefusal;
-    use fsl_foundation::diagnostic::LimitExceeded;
-    use fsl_foundation::setting::Setting;
-    use ix_trace_rs::trace;
-
-    /// FR-356-AC-5: `replay_input_limit` sees through a 100,000-deep
-    /// dependency chain on a 512 KiB stack, and dropping the chain is
-    /// iterative too (FR-356-AC-8).
-    #[trace("FR-356-AC-5", "FR-356-AC-8")]
-    #[test]
-    fn replay_input_limit_walks_a_deep_dependency_chain_on_a_small_stack() {
-        std::thread::Builder::new()
-            .stack_size(512 * 1024)
-            .spawn(|| {
-                let mut refusal =
-                    CompileRefusal::Limit(LimitExceeded::new(Setting::ReplayInputBytes, 1, 2));
-                for _ in 0..100_000 {
-                    refusal = CompileRefusal::Dependency {
-                        path: Vec::new(),
-                        refusal: crate::spine::NestedRefusal::new(refusal),
-                    };
-                }
-                assert!(replay_input_limit(&refusal).is_some());
-            })
-            .expect("the thread starts")
-            .join()
-            .expect("the walk does not overflow the stack");
     }
 }

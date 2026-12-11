@@ -2,6 +2,7 @@
 //! Source-owned object declarations and their FR-995/996 identity keys.
 
 use super::*;
+use dispatch::order_candidates;
 use filament_contract_model::{
     CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
 };
@@ -144,6 +145,7 @@ fn fixtures_s_s_r_and_s_p_emit_source_objects() {
     }
 }
 
+mod dispatch;
 mod orders_model {
     include!("../../../../fsl-semantics/tests/fixtures/orders_model.rs");
 }
@@ -1958,22 +1960,6 @@ fn source_clock_place_keys_use_the_source_owner_identity() {
             .is_err(),
         "W/c must not resolve through an unrelated declaring type"
     );
-}
-
-/// The candidates of the one dispatch table whose context is `Order`'s node.
-fn order_candidates(wire: &Value) -> Vec<Value> {
-    let order = nodes(wire)[source_object_node(wire, "Order")]["node_id"].clone();
-    let tables = wire["checked_term_data"]["dispatch_tables"]
-        .as_array()
-        .expect("the package carries dispatch tables");
-    let [table] = &tables
-        .iter()
-        .filter(|table| table["context"] == order)
-        .collect::<Vec<_>>()[..]
-    else {
-        panic!("one dispatch table over `Order`: {tables:?}");
-    };
-    table["candidates"].as_array().expect("candidates").clone()
 }
 
 #[trace(

@@ -2280,7 +2280,7 @@ impl Scope {
 
     /// Build the bounded, source-free scope view consumed by evaluators.
     #[implements("FR-359-AC-2")]
-    pub fn evaluator_view(&self) -> filament_checked::model::scope::CheckedScopeView {
+    pub fn scope_view(&self) -> filament_checked::model::scope::CheckedScopeView {
         use filament_checked::construct;
 
         let enums = self
@@ -2381,7 +2381,7 @@ impl Scope {
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]
-mod evaluator_view_tests {
+mod scope_view_tests {
     use super::*;
     use filament_exact::PathSegment;
     use filament_semantic_value::declaration::{CompositeDeclaration, FieldDeclaration};
@@ -2441,7 +2441,7 @@ mod evaluator_view_tests {
             Vec::new(),
         );
 
-        let evaluator_scope = scope.evaluator_view();
+        let evaluator_scope = scope.scope_view();
         let inherited = RecordField::new(base_key, "value");
         assert_eq!(evaluator_scope.record_slot(&child_key, &inherited), Some(1));
         assert_eq!(

@@ -8,6 +8,7 @@ pub mod fingerprint;
 pub mod graph;
 pub mod instance_end;
 pub mod product;
+pub mod protocol_certificate;
 pub mod reduce;
 pub mod refinement_kernel;
 pub mod refusal;

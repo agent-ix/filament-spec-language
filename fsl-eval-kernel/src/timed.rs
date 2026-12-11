@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source-free data shared by timed automata and timed model evaluation.
 
+use filament_checked::model::task::ClockOp;
 use filament_exact::Rational;
 use ix_trace_rs::implements;
 
@@ -13,35 +14,6 @@ pub trait ClockValues {
 impl ClockValues for [Rational] {
     fn clock_value(&self, place: usize) -> Option<&Rational> {
         self.get(place)
-    }
-}
-
-/// A comparison between a clock value and an exact bound.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum ClockOp {
-    /// Strictly less than the bound.
-    Less,
-    /// Less than or equal to the bound.
-    LessOrEqual,
-    /// Equal to the bound.
-    Equal,
-    /// Greater than or equal to the bound.
-    GreaterOrEqual,
-    /// Strictly greater than the bound.
-    Greater,
-}
-
-impl ClockOp {
-    /// Whether `value` satisfies this comparison with `bound`.
-    #[implements("FR-242-AC-1")]
-    pub fn holds(self, value: &Rational, bound: &Rational) -> bool {
-        match self {
-            Self::Less => value < bound,
-            Self::LessOrEqual => value <= bound,
-            Self::Equal => value == bound,
-            Self::GreaterOrEqual => value >= bound,
-            Self::Greater => value > bound,
-        }
     }
 }
 

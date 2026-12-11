@@ -54,7 +54,7 @@ use fsl_engine_kernel::model_check::refinement_kernel::{
     check_initial, check_step, open_systems, physical_clock_block_count, RefinementSystems,
 };
 use filament_exact::{Cancel, Rational};
-use fsl_eval::simulation::model::ClockOp;
+use filament_checked::model::task::ClockOp;
 use fsl_eval::simulation::model::{
     check_model_bounds, GuardedStep, ModelSimState, ModelSimulationRequest, ModelSystem,
     PlaceConstraint, TimedSubjectRefusal, TimedSystem,

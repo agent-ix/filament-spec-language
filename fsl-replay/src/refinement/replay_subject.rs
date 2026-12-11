@@ -7,8 +7,8 @@ use fsl_semantics::check::AbstractSide;
 use ix_trace_rs::implements;
 
 use crate::certificate::simulation::{find_declared, Declared, SimulationCertificateRequest};
+use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits, ReachedLimit};
-use crate::ReplayRefusal;
 
 use super::{
     open_systems_with_initial_limit, with_protocol_systems_with_initial_limit,
@@ -256,8 +256,11 @@ mod cancellation_tests {
         RefinementReplayRequest {
             cancel,
             subject: SimulationCertificateRequest {
-                concrete: crate::checked_subject(&world.concrete_request(UNLIMITED), Vec::new())
-                    .expect("the fixture retains its checked subject"),
+                concrete: crate::certificate::subject::checked_subject(
+                    &world.concrete_request(UNLIMITED),
+                    Vec::new(),
+                )
+                .expect("the fixture retains its checked subject"),
                 refinement: world.refinement().name().to_owned(),
                 abstract_initial: super::super::AbstractInitial::Snapshots(vec![
                     world.abstract_initial()

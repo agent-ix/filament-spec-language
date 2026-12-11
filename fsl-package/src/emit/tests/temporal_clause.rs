@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-337 (TC-524, TC-1079): a checked temporal clause emits as FSpec
-//! FR-370's `temporal`/`temporal_clause` node over ADR-018 §6's
-//! ConfigVersion subject, FSL's I2 read admits it and refuses each FR-370
-//! defect at FR-370's locus, and the I2 lookup returns each declaration's
-//! identity triple and `over` node.
+//! FR-337 (TC-524, TC-1079): a checked temporal clause emits as FSpec FR-370's
+//! `temporal`/`temporal_clause` node over ADR-018 §6's ConfigVersion subject,
+//! FSL's I2 read admits it and refuses each FR-370 defect at FR-370's locus, and
+//! the I2 lookup returns each declaration's identity triple and `over` node.
 
 use filament_contract_model::CheckedPackageRefusalCode;
 use filament_exact::Origin;
@@ -20,9 +19,8 @@ pub(super) const EVENT: &str = "filament.temporal.event-position.false-extension
 /// ADR-018 §6's clause formula.
 const EVENTUALLY_TWO: &str = "always eventually holds(c.versionNumber = 2)";
 
-/// FR-1000-AC-3 (TC-2957): a reference literal emits its canonical key bytes
-/// with the wire's dedicated `reference` value kind, and model aliases share
-/// the same lowered term.
+/// FR-1000-AC-3 (TC-2957): a reference literal emits its canonical key bytes with
+/// the wire's dedicated `reference` value kind; model aliases share one term.
 #[trace("TC-2957", "FR-1000-AC-3")]
 #[test]
 fn a_reference_literal_emits_its_kind_and_canonical_identity() {

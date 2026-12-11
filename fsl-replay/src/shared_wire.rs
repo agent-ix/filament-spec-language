@@ -49,6 +49,40 @@ pub use transition::{
     protocol_send_record_wire, protocol_transition_wire, typed_value_wire, TransitionIdentity,
 };
 
+/// The largest integer that RFC 8785 preserves exactly.
+pub(crate) const MAX_SAFE_COUNT: u64 = (1 << 53) - 1;
+
+/// The message of a count above [`MAX_SAFE_COUNT`].
+pub(crate) const UNSAFE_COUNT: &str = "an accounting count exceeds the exact JSON integer range";
+
+/// Write an FR-331 safe JSON count.
+///
+/// # Errors
+/// Refuses a count above [`MAX_SAFE_COUNT`], and passes on the writer's error.
+#[implements("FR-621-AC-38")]
+pub(crate) fn write_safe_count<S: serde::Serializer>(
+    value: u64,
+    writer: S,
+) -> Result<S::Ok, S::Error> {
+    if value > MAX_SAFE_COUNT {
+        return Err(serde::ser::Error::custom(UNSAFE_COUNT));
+    }
+    writer.serialize_u64(value)
+}
+
+/// Read an FR-331 safe JSON count.
+///
+/// # Errors
+/// Refuses a count above [`MAX_SAFE_COUNT`], and passes on the reader's error.
+#[implements("FR-621-AC-38")]
+pub(crate) fn read_safe_count<'de, D: Deserializer<'de>>(reader: D) -> Result<u64, D::Error> {
+    let value = <u64 as serde::Deserialize>::deserialize(reader)?;
+    if value > MAX_SAFE_COUNT {
+        return Err(D::Error::custom(UNSAFE_COUNT));
+    }
+    Ok(value)
+}
+
 /// Why a shared wire value is not one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum WireDefectKind {
