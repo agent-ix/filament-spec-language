@@ -89,13 +89,13 @@ pub(crate) fn admit_checked_package_with_dependencies(
     let evidence = checked_package_evidence_for_tests(documents, dependencies)?;
     match read_checked_package(bytes, limits.for_ir(), &evidence) {
         CheckedPackageDispatchResult::AdmittedV2(package) => {
-            if let Some(refusal) = crate::bare_synthesis::plan_candidate_refusal(&package) {
+            if let Some(refusal) = crate::internal::plan_candidate_refusal(&package) {
                 return Err(of_reader_refusal(&refusal));
             }
             Ok(*package)
         }
         CheckedPackageDispatchResult::Refused(mut refusal) => {
-            crate::bare_synthesis::locate_plan_candidate_refusal(bytes, &mut refusal);
+            crate::internal::locate_plan_candidate_refusal(bytes, &mut refusal);
             Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes)))
         }
         CheckedPackageDispatchResult::Incomplete(incomplete) => {
@@ -199,13 +199,13 @@ pub fn admit_checked_package_with_evidence(
         budget,
     ) {
         Read::AdmittedV2(package) => {
-            if let Some(refusal) = crate::bare_synthesis::plan_candidate_refusal(&package) {
+            if let Some(refusal) = crate::internal::plan_candidate_refusal(&package) {
                 return Err(of_reader_refusal(&refusal));
             }
             Ok(*package)
         }
         Read::Refused(mut refusal) => {
-            crate::bare_synthesis::locate_plan_candidate_refusal(bytes, &mut refusal);
+            crate::internal::locate_plan_candidate_refusal(bytes, &mut refusal);
             Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes)))
         }
         Read::BudgetIncomplete(incomplete) => Err(budget_incomplete_refusal(incomplete)),
@@ -235,14 +235,12 @@ pub fn read_checked_package_with_extensions(
         &catalog,
         budget,
     ) {
-        Read::AdmittedV2(package) => {
-            match crate::bare_synthesis::plan_candidate_refusal(&package) {
-                Some(refusal) => Read::Refused(refusal),
-                None => Read::AdmittedV2(package),
-            }
-        }
+        Read::AdmittedV2(package) => match crate::internal::plan_candidate_refusal(&package) {
+            Some(refusal) => Read::Refused(refusal),
+            None => Read::AdmittedV2(package),
+        },
         Read::Refused(mut refusal) => {
-            crate::bare_synthesis::locate_plan_candidate_refusal(bytes, &mut refusal);
+            crate::internal::locate_plan_candidate_refusal(bytes, &mut refusal);
             Read::Refused(refusal)
         }
         outcome @ (Read::BudgetIncomplete(_)

@@ -1781,68 +1781,6 @@ fn conformance_tick_timed_model_has_operation_anchor_and_no_clock_places() {
         .any(|node| serde_json::to_value(&node.node_id).unwrap() == *operation_id));
 }
 
-/// FSpec-FR-415-AC-17 / FSpec-FR-322-AC-122: the typed timed-model writer
-/// re-emits all eight structural forms and the resulting package is admitted by I2.
-#[trace("FSpec-TC-367", "FSpec-FR-415-AC-17", "FSpec-FR-322-AC-122")]
-#[test]
-fn conformance_typed_timed_model_writer_emits_an_admitted_package() {
-    let (_fspec, directory, _) = fspec_v2_fixtures();
-    let original = read_fixture(&directory.join("positive-timed-model-nodes.json"));
-    let (_, read_outcome) = read_fixture_wire(TIMED_MODEL_NODES, &original);
-    let Read::Verified {
-        admitted,
-        timed_models,
-        ..
-    } = read_outcome
-    else {
-        panic!("timed fixture must pass the real IR reader: {read_outcome:?}");
-    };
-    let [timed] = timed_models.as_slice() else {
-        panic!("one typed timed model is reconstructed");
-    };
-
-    let emitted_nodes = timed
-        .write_nodes()
-        .expect("fixture has integer literal type");
-    assert_eq!(emitted_nodes.len(), 9);
-    assert_eq!(
-        emitted_nodes
-            .iter()
-            .map(|node| node.semantic_form.as_ref())
-            .collect::<Vec<_>>(),
-        [
-            "time_source",
-            "clock_place",
-            "clock_reset",
-            "clock_guard",
-            "time_invariant",
-            "urgency",
-            "urgency",
-            "clock_constraint",
-            "timed_model",
-        ]
-    );
-    let round_tripped = super::timed_model::TimedModelNodes::from_nodes(&emitted_nodes)
-        .expect("writer output reconstructs as the same typed model");
-    assert_eq!(round_tripped, timed_models);
-
-    let emission =
-        crate::emit::emit_timed_models(&admitted, &timed_models, crate::EmitLimits::fixture())
-            .expect("FSL writes the checked timed model into a complete package");
-    let emitted_package: Value =
-        serde_json::from_slice(emission.package().bytes()).expect("writer emits a v2 package");
-    assert_eq!(emission.package().name(), emitted_package["name"]);
-    assert_eq!(
-        emitted_package["temporal_bindings"], original["temporal_bindings"],
-        "rewriting timed model nodes preserves the admitted temporal selections"
-    );
-    let (_, writer_outcome) = read_fixture_wire(TIMED_MODEL_NODES, &emitted_package);
-    assert!(
-        matches!(writer_outcome, Read::Verified { .. }),
-        "FSL typed timed-model writer output is admitted as a complete package: {writer_outcome:?}"
-    );
-}
-
 /// FR-322-AC-120: a dense timed model with no clock places reconstructs and
 /// re-emits even though its timed nodes contain no integer literals.
 #[trace("FSpec-TC-367", "FSpec-FR-322-AC-120")]

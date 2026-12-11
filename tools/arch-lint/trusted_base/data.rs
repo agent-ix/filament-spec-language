@@ -300,6 +300,7 @@ const CLASSES: Classes = Classes {
         "fsl-semantics-model",
         "fsl-semantics",
         "fsl-package-base",
+        "fsl-package-read",
         "fsl-package",
         "fsl-route",
         "fsl-eval",

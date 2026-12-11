@@ -45,12 +45,12 @@ pub use source_enum_catalog::{EnumScope, SourceEnumCatalog};
 #[cfg(feature = "std")]
 mod reference_catalog;
 #[cfg(feature = "std")]
-pub use reference_catalog::{ReferenceCatalog, ReferenceCatalogError, ReferenceDeclaration};
-#[cfg(feature = "std")]
 pub use fsl_package_read::{
     consume_semantic_reference, SemanticReferenceError, SemanticReferenceErrorCode,
     SemanticReferenceSupport,
 };
+#[cfg(feature = "std")]
+pub use reference_catalog::{ReferenceCatalog, ReferenceCatalogError, ReferenceDeclaration};
 
 /// FR-286: the typed refusal pairs produced by package admission and emission.
 pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
@@ -98,11 +98,11 @@ pub use refinement_view::{
 #[cfg(feature = "std")]
 mod model_relation_form;
 #[cfg(feature = "std")]
+pub use analysis_view::{AnalysisView, ClaimOccurrence, DependencyClosure, ValueFunction};
+#[cfg(feature = "std")]
 pub mod occurrence_source;
 #[cfg(feature = "std")]
 pub use fsl_package_read::{AbstractionBindingRefusal, PackageAbstractionBindings};
-#[cfg(feature = "std")]
-pub use analysis_view::{AnalysisView, ClaimOccurrence, DependencyClosure, ValueFunction};
 #[cfg(feature = "std")]
 pub use model_input_form::UnreadModelForm;
 #[cfg(feature = "std")]
@@ -695,13 +695,15 @@ const TEST_PACKAGE_NAME: &str = "pkg";
 #[cfg(feature = "std")]
 mod dependency_artifact;
 #[cfg(feature = "std")]
-mod package_admission;
+mod package_admission {
+    pub(crate) use fsl_package_read::internal::package_admission::*;
+}
 #[cfg(feature = "std")]
 mod source_supply;
 #[cfg(feature = "std")]
 pub use dependency_artifact::DependencyArtifact;
 #[cfg(feature = "std")]
-pub use package_admission::{
+pub use fsl_package_read::internal::package_admission::{
     admit_checked_package_with_catalog, admit_checked_package_with_evidence,
     checked_package_evidence, incomplete_limit, read_checked_package_with_extensions,
     PackageAdmissionReaderFailure, PackageAdmissionRefusal,

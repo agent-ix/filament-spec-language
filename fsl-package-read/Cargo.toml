@@ -9,11 +9,21 @@ description = "ADR-043 rank 1: readers over admitted checked-package/v2 values."
 
 [features]
 default = ["std"]
-std = ["fsl-package-base/std", "thiserror/std"]
+std = ["fsl-package-base/std", "thiserror/std", "dep:serde_json"]
+test-support = ["std"]
 
 [dependencies]
 filament-contract-model = { workspace = true }
 fsl-package-base = { workspace = true, default-features = false }
+fsl-foundation = { path = "../fsl-foundation", default-features = false }
+fsl-semantics = { path = "../fsl-semantics" }
+filament-exact = { workspace = true }
+filament-semantic-value = { workspace = true, default-features = false }
+filament-checked = { workspace = true }
+filament-walk = { workspace = true }
+filament-canonical = { workspace = true }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.151", optional = true }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 thiserror = { version = "2.0.20", default-features = false }
 

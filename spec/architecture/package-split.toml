@@ -58,6 +58,7 @@ paths = [
     "model_input_form",
     "model_relation_form",
     "occurrence_source",
+    "plan_candidate",
     "package_admission",
     "probabilistic_read",
     "protocol_activation",
