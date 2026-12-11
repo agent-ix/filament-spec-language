@@ -13,7 +13,6 @@ use filament_checked::model::hyper::CheckedHyperClause;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentProvision};
-use fsl_semantics::source::HyperClauseFacts;
 use ix_trace_rs::implements;
 use serde_json::Value;
 

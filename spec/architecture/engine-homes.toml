@@ -30,7 +30,7 @@ max_lines = 73
 [ratchet]
 upward = 0
 sideways = 0
-scc_modules = 10
+scc_modules = 9
 
 [[crates]]
 name = "fsl-engine-kernel"

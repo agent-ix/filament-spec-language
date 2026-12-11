@@ -154,8 +154,8 @@ use super::graph::{admit_candidate, drive_fifo, CandidateAdmission, RetainedTran
 use super::initial::{admit_initial, Refused};
 use super::reduce::{self, InstanceGroup, TableForm};
 use super::spill::{Frontier, Scratch, SeenSet, StateKeyStore};
-use crate::engine_kernel::subject::published_item_budget;
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
+use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
 use fsl_route::reductions::Reductions;
 use lanes::{keyable, LaneStore};
 
@@ -252,7 +252,7 @@ impl<'a> ModelCheckRequest<'a> {
         'a: 'i,
     {
         Some(fsl_replay::CertificateRequest {
-            subject: crate::engine_kernel::subject::checked_model_subject(subject)?,
+            subject: fsl_engine_kernel::engine_kernel::subject::checked_model_subject(subject)?,
             temporal_clock_selections,
             item: Self::check_item(item, claim)?,
             smt_encoding,
@@ -928,9 +928,14 @@ fn published_budget(subject: &ModelSubject<'_>, cancel: &Cancel) -> Budget {
 
 /// A model outcome paired with the actual runtime selected by the instance
 /// fold. An earlier retry that does not replace a refutation retains its owner.
-pub(crate) struct ModelCheckRun<'a> {
-    pub(crate) outcome: ModelCheckOutcome,
-    pub(crate) system: Option<ModelSystem<'a>>,
+#[doc(hidden)]
+pub struct ModelCheckRun<'a> {
+    /// The result of the explicit-state run.
+    #[doc(hidden)]
+    pub outcome: ModelCheckOutcome,
+    /// The admitted system retained for analyzer-side settlement.
+    #[doc(hidden)]
+    pub system: Option<ModelSystem<'a>>,
 }
 
 impl ModelCheckRun<'_> {
@@ -944,7 +949,8 @@ impl ModelCheckRun<'_> {
 
 /// Retain the original model runtime and actual search accounting through native failures.
 #[implements("FR-621-AC-37")]
-pub(crate) fn check_model_retaining_system_with_accounting<'a>(
+#[doc(hidden)]
+pub fn check_model_retaining_system_with_accounting<'a>(
     request: ModelCheckRequest<'a>,
     cancel: &Cancel,
     stutter_closure: bool,
@@ -964,7 +970,8 @@ pub(crate) fn check_model_retaining_system_with_accounting<'a>(
 
 /// Decide a model item while retaining actual entered-search metadata on its caller's core.
 #[implements("FR-621-AC-37")]
-pub(crate) fn check_model_with_stutter_closure_with_accounting(
+#[doc(hidden)]
+pub fn check_model_with_stutter_closure_with_accounting(
     request: ModelCheckRequest<'_>,
     cancel: &Cancel,
     stutter_closure: bool,
@@ -1547,7 +1554,9 @@ pub fn protocol_certificate_request<'a>(
     let item = ModelCheckRequest::check_item(&item, claim.or(source_claim.as_ref()))?.into_owned();
     Some(fsl_replay::ProtocolCertificateRequest {
         subject: fsl_replay::ProtocolCheckSubject {
-            model: crate::engine_kernel::subject::checked_model_subject(&subject.model)?,
+            model: fsl_engine_kernel::engine_kernel::subject::checked_model_subject(
+                &subject.model,
+            )?,
             protocol: subject.protocol,
             over: subject.over,
             roles: subject.roles,
@@ -1662,57 +1671,59 @@ pub fn check_protocol_with_cycle_reads(
     .and_then(|output| output)
 }
 
-test_support_public!(pub(crate),
-/// Settle a protocol outcome while its exact admitted native system is alive.
-/// An implementation performs all work that borrows the system before returning;
-/// the output cannot retain this check's local subject borrow.
-trait ProtocolFinalizer {
-    /// The settlement owned after this one original native check.
-    type Output;
+test_support_public!(
+    pub,
+    /// Settle a protocol outcome while its exact admitted native system is alive.
+    /// An implementation performs all work that borrows the system before returning;
+    /// the output cannot retain this check's local subject borrow.
+    #[doc(hidden)]
+    trait ProtocolFinalizer {
+        /// The settlement owned after this one original native check.
+        type Output;
 
-    /// Whether this request retains its actual constructor products for the
-    /// independent diagnostic phase. The ordinary route keeps its model-only
-    /// callback and does not request any additional preparation.
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn retains_diagnostic_preparation(&self) -> bool {
-        false
+        /// Whether this request retains its actual constructor products for the
+        /// independent diagnostic phase. The ordinary route keeps its model-only
+        /// callback and does not request any additional preparation.
+        #[implements("FR-226-AC-13", "FR-226-AC-16")]
+        fn retains_diagnostic_preparation(&self) -> bool {
+            false
+        }
+
+        /// Continue inside the original constructor lifetime, with one opaque owner
+        /// binding its model and actual optional execution products together. The
+        /// caller forwards its original selected live-instance policy explicitly.
+        #[implements("FR-226-AC-13", "FR-226-AC-16")]
+        fn construction_prepared(
+            &mut self,
+            result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+            preparation: fsl_eval::simulation::protocol::ProtocolPreparation<'_>,
+            _max_live_instances: u64,
+        ) -> Self::Output {
+            self.model_prepared(result, preparation.into_model())
+        }
+
+        /// No protocol system was constructed. The original result remains intact.
+        fn unprepared(
+            &mut self,
+            result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+        ) -> Self::Output;
+
+        /// Construction stopped after model admission. Preserve that same model
+        /// for the independent phase instead of normalizing the subject again.
+        fn model_prepared(
+            &mut self,
+            result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+            model: ModelSystem<'_>,
+        ) -> Self::Output;
+
+        /// Move the actual system after its semantic run, without rebuilding its
+        /// model, program, initial context or package authority.
+        fn prepared<M: MemoryModel>(
+            &mut self,
+            result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+            system: ProtocolSystem<'_, M>,
+        ) -> Self::Output;
     }
-
-    /// Continue inside the original constructor lifetime, with one opaque owner
-    /// binding its model and actual optional execution products together. The
-    /// caller forwards its original selected live-instance policy explicitly.
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn construction_prepared(
-        &mut self,
-        result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
-        preparation: fsl_eval::simulation::protocol::ProtocolPreparation<'_>,
-        _max_live_instances: u64,
-    ) -> Self::Output {
-        self.model_prepared(result, preparation.into_model())
-    }
-
-    /// No protocol system was constructed. The original result remains intact.
-    fn unprepared(
-        &mut self,
-        result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
-    ) -> Self::Output;
-
-    /// Construction stopped after model admission. Preserve that same model
-    /// for the independent phase instead of normalizing the subject again.
-    fn model_prepared(
-        &mut self,
-        result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
-        model: ModelSystem<'_>,
-    ) -> Self::Output;
-
-    /// Move the actual system after its semantic run, without rebuilding its
-    /// model, program, initial context or package authority.
-    fn prepared<M: MemoryModel>(
-        &mut self,
-        result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
-        system: ProtocolSystem<'_, M>,
-    ) -> Self::Output;
-}
 );
 
 test_support_public!(pub(super),
@@ -1768,8 +1779,13 @@ impl ProtocolFinalizer for OutcomeOnly {
     }
 }
 
+test_support_public!(pub(crate),
+/// Settle a protocol outcome while its exact admitted native system is alive.
+///
+/// The finalizer completes any work that borrows the system before returning.
 #[implements("FR-226-AC-13")]
-pub(crate) fn check_protocol_finalizing<F: ProtocolFinalizer>(
+#[doc(hidden)]
+fn check_protocol_finalizing<F: ProtocolFinalizer>(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
     reductions: &Reductions,
@@ -1781,9 +1797,11 @@ pub(crate) fn check_protocol_finalizing<F: ProtocolFinalizer>(
         request, constraint, reductions, cancel, retained, finalizer, None,
     )
 }
+);
 
 #[implements("FR-226-AC-13", "FR-621-AC-37")]
-pub(crate) fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
+#[doc(hidden)]
+pub fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
     reductions: &Reductions,
@@ -1819,6 +1837,10 @@ struct SearchControl<'a> {
 #[implements("FR-1048-AC-5")]
 #[implements("FR-126-AC-33", "FR-126-AC-34")]
 #[implements("FR-226-AC-9", "FSpec-FR-828-AC-6")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the prepared check forwards distinct accounting and finalizer inputs"
+)]
 fn check_protocol_prepared<F: ProtocolFinalizer>(
     request: ProtocolCheckRequest<'_>,
     _constraint: Option<&str>,
@@ -2205,6 +2227,10 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
 #[implements("FR-126-AC-34")]
 #[implements("FR-226-AC-9")]
 #[implements("FR-621-AC-37")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the liveness phase keeps its independent request, fairness, and accounting inputs"
+)]
 fn check_protocol_liveness<F: ProtocolFinalizer>(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
@@ -4689,7 +4715,7 @@ where
     #[implements("FR-621-AC-37")]
     fn capture_search_entry(&mut self) {
         if let Some(accounting) = self.accounting.as_deref_mut() {
-            crate::analyze::accounting::update(accounting, |record| {
+            fsl_engine_kernel::analyze::accounting::update(accounting, |record| {
                 record.set_limit("max_candidates", self.max_candidates)?;
                 if let Some(bytes) = self.spill_memory_ceiling_bytes {
                     record.set_spill_memory_ceiling(bytes)?;
@@ -5721,7 +5747,7 @@ where
             if let (Some(options), Some(accounting)) =
                 (self.fingerprint, self.accounting.as_deref_mut())
             {
-                crate::analyze::accounting::update(accounting, |record| {
+                fsl_engine_kernel::analyze::accounting::update(accounting, |record| {
                     record.add_fingerprint_key_inputs(options.bits.get(), &options.seed.bytes(), 1)
                 });
             }

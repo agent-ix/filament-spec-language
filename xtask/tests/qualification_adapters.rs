@@ -1663,10 +1663,12 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
         &emitted,
         &models,
         limits,
-        source_invocation,
-        invocation,
-        observation,
-        source_documents,
+        fsl_replay::PluginReplayInvocation::new(
+            source_invocation,
+            invocation,
+            observation,
+            source_documents,
+        ),
     )
     .request(
         &declaration,
