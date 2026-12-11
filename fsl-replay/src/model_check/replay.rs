@@ -1807,8 +1807,7 @@ fn replay_model_trace_with_target<P: FamilyPayload + Borrow<TemporalCounterexamp
             wire,
             packages,
             reference_budget,
-            model_target,
-            Some(subject),
+            model_target.zip(Some(subject)),
             temporal_selections,
             replay_limits,
             |package, simulation, meter| {
@@ -2334,8 +2333,7 @@ fn replay_protocol_trace_with_target<
         wire,
         packages,
         reference_budget,
-        model_subject_target,
-        typed_target.then_some(&subject.model),
+        model_subject_target.zip(typed_target.then_some(&subject.model)),
         temporal_selections,
         replay_limits,
         |package, simulation, meter| {
@@ -3041,8 +3039,7 @@ fn replay_on(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
     reference_budget: Option<ReferenceBudget>,
-    model_subject_target: Option<ModelSubjectTarget>,
-    model_subject: Option<&ModelTraceSubject>,
+    typed_subject: Option<(ModelSubjectTarget, &ModelTraceSubject)>,
     temporal_selections: &[fsl_package::TemporalClockSelection],
     replay_limits: ReplayLimits,
     replay: impl for<'p> FnOnce(
@@ -3051,6 +3048,10 @@ fn replay_on(
         ScalarLimits,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let (model_subject_target, model_subject) = match typed_subject {
+        Some((target, subject)) => (Some(target), Some(subject)),
+        None => (None, None),
+    };
     let request = match model_subject_target {
         Some(target) => ReplayRequest::decode_model_subject(wire, target, replay_limits, false)?,
         None => ReplayRequest::decode(wire, replay_limits)?,
