@@ -16,6 +16,10 @@ use crate::hybrid_replay::{HybridTrace, ReplayRecord};
 use crate::model_check::limits::ModelCheckLimit;
 use crate::model_check::state_graph::{StateGraphPropertyForm, WitnessSource};
 use crate::proof_result::claim_forms::ClosedFormAnalysis;
+use crate::proof_result::native_prefix_refusal::{
+    admit_recording_read_charge, NativeProtocolPrefixRefusal,
+};
+use crate::proof_result::refinement_values::RetainedRefinementReplayParity;
 use crate::proof_result::solver_basis::{BoundDimension, SolverHorizon};
 use crate::result::{DisagreementCause, ReplayResult, WitnessSettlement};
 use crate::scalar::ScalarAgreement;
@@ -60,6 +64,7 @@ mod retention;
 pub(crate) use read_proof_cap::RetainedProofView;
 pub(crate) use retention::shared_storage_bytes;
 pub use retention::RetainedUncertifiedProof;
+pub(crate) mod native_prefix_refusal;
 pub(crate) mod proof_certificate;
 pub(crate) mod protocol_causes;
 pub(crate) mod refinement_values;
@@ -1404,9 +1409,7 @@ pub enum InconclusiveCause {
     /// `inconclusive`, so the reason travels with the cause.
     ReplayParity(DisagreementCause),
     /// The original refinement replay disagreement shared with its native report.
-    RetainedRefinementReplayParity(
-        crate::model_check::refinement_replay::RetainedRefinementReplayParity,
-    ),
+    RetainedRefinementReplayParity(RetainedRefinementReplayParity),
     /// `replay_refused`: the counterexample's E9 replay refused (an
     /// identity mismatch, a decode refusal, a stale dependency, a limit
     /// reached), carrying the refusal's catalog code
@@ -2425,12 +2428,12 @@ impl RecordingObservationStorage {
         cancel: &filament_exact::Cancel,
         backend: Option<&str>,
         locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
-        use crate::NativeProtocolPrefixRefusal as P;
+    ) -> Result<Self, NativeProtocolPrefixRefusal> {
         use filament_contract_model::NativeJoinChargeKind as K;
+        use NativeProtocolPrefixRefusal as P;
         // Fixed record copying and Arc-handle increments are funded before the
         // computation can deny; no late policy check is needed for a partial.
-        crate::protocol_analysis::admit_recording_read_charge(
+        admit_recording_read_charge(
             original,
             cancel,
             K::Work,
@@ -2439,14 +2442,8 @@ impl RecordingObservationStorage {
         )?;
         let backend = backend
             .map(|text| {
-                crate::protocol_analysis::admit_recording_read_charge(
-                    original,
-                    cancel,
-                    K::Work,
-                    text.len() as u128,
-                    locus,
-                )?;
-                crate::protocol_analysis::admit_recording_read_charge(
+                admit_recording_read_charge(original, cancel, K::Work, text.len() as u128, locus)?;
+                admit_recording_read_charge(
                     original,
                     cancel,
                     K::Storage,
@@ -2465,7 +2462,7 @@ impl RecordingObservationStorage {
                 Ok::<_, P>(BackendId::new(owned))
             })
             .transpose()?;
-        crate::protocol_analysis::admit_recording_read_charge(
+        admit_recording_read_charge(
             original,
             cancel,
             K::Storage,
@@ -3871,8 +3868,8 @@ impl TerminalRecord {
     pub fn clone_recording_observation(
         &mut self,
         prepared: RecordingObservationStorage,
-    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
-        use crate::NativeProtocolPrefixRefusal as P;
+    ) -> Result<Self, NativeProtocolPrefixRefusal> {
+        use NativeProtocolPrefixRefusal as P;
         let proof_box =
             match &self.value {
                 TerminalValue::Proved {

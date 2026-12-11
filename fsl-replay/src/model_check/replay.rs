@@ -81,12 +81,15 @@ mod native_wire;
 mod task_product;
 mod timed;
 mod undefined;
+use crate::proof_result::native_prefix_refusal::{
+    NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
+};
 pub use native_wire::{
     clone_recording_read_json, materialize_recording_read_json,
     materialize_recording_read_json_with_ordinary_items, project_native_protocol_node_text,
     project_native_protocol_output, read_native_protocol_node_key, read_native_protocol_step_owned,
     replay_model_wire, replay_protocol_wire, with_native_protocol_prefix, CheckedItemSource,
-    NativeProtocolPrefixMember, NativeProtocolPrefixRefusal, NativeProtocolPrefixView,
+    NativeProtocolPrefixView,
 };
 pub(crate) use native_wire::{
     project_native_protocol_effective_text, project_native_protocol_recording_witness,
@@ -1544,12 +1547,9 @@ fn replay_model_trace_from_package_with_target<
         // A timed model-class clause is read only under the original ledger that
         // admitted the package: the caller's own ledger when it supplies one,
         // else the one this replay admitted the package under.
-        let mut input = fsl_eval::simulation::model::PackageModelInput::of(
-            &bare,
-            packages,
-            limits.spine.model,
-        )
-        .map_err(|_| fault("package-route-input"))?;
+        let mut input =
+            fsl_eval::simulation::model::PackageModelInput::of(&bare, packages, limits.spine.model)
+                .map_err(|_| fault("package-route-input"))?;
         input = match reference_budget {
             Some((budget, identity)) => input.with_reference_budget(budget, identity),
             None => input.with_reference_budget(
