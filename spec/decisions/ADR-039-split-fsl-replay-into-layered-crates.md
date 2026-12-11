@@ -347,8 +347,20 @@ the certificate crate.
 **Package-refinement and plan data (QSL-4419).**
 `refinement::package::vocabulary` holds the rows read from an admitted package
 and `PackageRefinementRefusal`; it stays FR-1051 checker code
-(`refinement/**`). Their row interfaces stay in `refinement::read`, which the
-certificate crate implements for the base types. `PackageRefinement::read`
+(`refinement/**`). `refinement::read::vocabulary` owns the private seal, the
+`RefinementWorld`, `MappingExpression`, `PopulationMapping`, `FieldMapping`,
+`ObjectMapping`, `StepMapping` and `RefinementRead` declarations, `MappingTarget`
+and the native borrowed views. Its `source` and `package` children own all eight
+source and six package implementations, restricted to stored field and table
+projections. Their lower native getters are plain projections; no expression
+evaluation, evaluator-input construction, subject fallback selection or timed
+selection enters the base. The root facade exports the declarations directly.
+Checker expression evaluation, native input construction and timed selection
+remain free functions in `refinement::read`; subject fallback selection remains
+in `refinement::map`. Producer code keeps its independent reader/evaluator and
+constructs its input in its own rank. No upper crate implements the sealed base
+traits for foreign records. These files remain FR-1051 checker code under
+`refinement/**`, despite base ownership. `PackageRefinement::read`
 stays written in `refinement::package`; at extraction it is a free function of
 the certificate crate. `plan_certificate::types::vocabulary` holds the plan
 data that holds no rule and stays FR-1051 producer code. `PlanStep`,

@@ -22,7 +22,9 @@ pub use crate::proof_result::refinement_values::{EvalFailure, MappingUndetermine
 pub(crate) use crate::proof_result::refinement_values::{MappingRowRef, ObjectKey, StepArgument};
 use std::collections::BTreeMap;
 
-use super::read::{FieldMapping, ObjectMapping, PopulationMapping, RefinementRead};
+use super::read::vocabulary::{
+    FieldMapping, ObjectMapping, PopulationMapping, RefinementMemberView, RefinementRead,
+};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     EffectiveId, FieldValue, ObjectReference, UnionMember, UnionValue, Value, ValueType,
@@ -226,7 +228,28 @@ fn ordered_populations(
 /// concrete first, read off the declarations its rows name; `None` for a
 /// refinement with no population or object row.
 pub(crate) fn subject_models(refinement: &dyn RefinementRead) -> Option<(&str, &str)> {
-    refinement.subject_models()
+    match refinement.member_view() {
+        RefinementMemberView::Source(owner) => owner
+            .refinement()
+            .populations()
+            .first()
+            .map(|row| {
+                (
+                    &*row.concrete_population().package,
+                    &*row.abstract_population().package,
+                )
+            })
+            .or_else(|| {
+                owner
+                    .refinement()
+                    .objects()
+                    .first()
+                    .map(|row| (&*row.concrete_type().package, &*row.abstract_type().package))
+            }),
+        RefinementMemberView::Package(owner) => {
+            Some((&owner.concrete_model, &owner.abstract_model))
+        }
+    }
 }
 
 /// Check that `concrete_system` is over the refinement's concrete model and
@@ -322,14 +345,13 @@ fn map_object(
     let mut fields = BTreeMap::new();
     let mut mapped = true;
     for (row, field) in rows {
-        let reading = row
-            .expression()
-            .read(
-                concrete_system,
-                observed,
-                vec![Value::Reference(receiver.clone())],
-            )
-            .map_err(|stop| MappingFailure::Fault(stop.cause))?;
+        let reading = super::read::read_expression(
+            row.expression(),
+            concrete_system,
+            observed,
+            vec![Value::Reference(receiver.clone())],
+        )
+        .map_err(|stop| MappingFailure::Fault(stop.cause))?;
         let value = match reading {
             RowReading::Value(value) => value,
             RowReading::Undefined(cause) => {

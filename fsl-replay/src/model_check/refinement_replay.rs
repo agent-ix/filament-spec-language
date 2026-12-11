@@ -61,8 +61,9 @@ use crate::refinement::{
     RefinementPosition, RefinementSystems, RowClockStep, StepVerdict, Taken,
 };
 use crate::refinement::{
-    with_replay_systems, with_replay_systems_accounted, RefinementRead, RefinementReplayRequest,
+    with_replay_systems, with_replay_systems_accounted, RefinementReplayRequest,
 };
+use crate::refinement::read::vocabulary::RefinementRead;
 use crate::result::DisagreementCause;
 
 type TimedPosition = (usize, Vec<u8>, Vec<ModelTransition>);
@@ -977,9 +978,11 @@ fn timed_refinement_trace_on(
     exploration: &ExplorationLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
-    let model = refinement
-        .required_concrete_timed_model(systems.concrete.input())
-        .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
+    let model = crate::refinement::read::required_concrete_timed_model(
+        refinement,
+        systems.concrete.input(),
+    )
+    .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
     let timed = TimedSystem::in_package(
         &systems.concrete,
         model.model(),
@@ -1141,7 +1144,9 @@ fn replay_abstract_timed_failure(
     positions: &[Position],
     concrete_timed: &TimedSystem<'_, '_>,
 ) -> Result<Option<(RefinementFailure, Vec<ModelState>)>, ReplayRefusal> {
-    let Some(timed_model) = refinement.abstract_timed_model(systems.abstract_system.input()) else {
+    let Some(timed_model) =
+        crate::refinement::read::abstract_timed_model(refinement, systems.abstract_system.input())
+    else {
         return Ok(None);
     };
     let timed = TimedSystem::in_package(
@@ -2333,7 +2338,9 @@ fn timed_loop_segments(
     loop_trail: &[RefinementPosition],
     loop_taken: &[Taken],
 ) -> Result<TimedLoop, ReplayRefusal> {
-    let Some(timed_model) = refinement.abstract_timed_model(systems.abstract_system.input()) else {
+    let Some(timed_model) =
+        crate::refinement::read::abstract_timed_model(refinement, systems.abstract_system.input())
+    else {
         return Ok(TimedLoop::Untimed);
     };
     let timed = TimedSystem::in_package(
