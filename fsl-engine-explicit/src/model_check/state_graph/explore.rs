@@ -60,7 +60,9 @@ use super::{
 };
 use crate::model_check::check::{widen, EN1_STATE_OVERHEAD_BYTES};
 use crate::model_check::fingerprint::fingerprint;
-use crate::model_check::graph::{admit_candidate, drive_fifo, CandidateAdmission};
+use crate::model_check::graph::{
+    admit_candidate, drive_fifo, intern_transition, CandidateAdmission,
+};
 use crate::model_check::initial::{admit_initial, Refused};
 use crate::model_check::refusal::fault;
 use crate::model_check::refusal::ModelCheckRefusal;
@@ -858,7 +860,12 @@ impl Exploration<'_, '_, '_> {
             // first-discovery parent link. Do not retain distinct identities
             // for back, self, or other non-tree edges.
             let transition_id = if !walk.path_only || existing_target.is_none() {
-                Some(intern_transition(&mut *walk, &transition, &order))
+                Some(intern_transition(
+                    &mut walk.graph.transitions,
+                    &mut walk.transition_ids,
+                    &transition,
+                    &order,
+                ))
             } else {
                 None
             };
@@ -1152,25 +1159,6 @@ impl Exploration<'_, '_, '_> {
             },
         })
     }
-}
-
-fn intern_transition(walk: &mut Walk, transition: &ModelTransition, key: &[u8]) -> usize {
-    if let Some(candidates) = walk.transition_ids.get(key) {
-        if let Some(id) = candidates
-            .iter()
-            .copied()
-            .find(|id| walk.graph.transitions[*id] == *transition)
-        {
-            return id;
-        }
-    }
-    let id = walk.graph.transitions.len();
-    walk.graph.transitions.push(transition.clone());
-    walk.transition_ids
-        .entry(key.to_vec())
-        .or_default()
-        .push(id);
-    id
 }
 
 fn retained_successor_bytes(key_len: usize) -> u64 {

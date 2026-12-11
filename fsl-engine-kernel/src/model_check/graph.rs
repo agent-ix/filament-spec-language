@@ -1173,8 +1173,12 @@ where
                 queue.push_back(id.0, &mut scratch)?;
                 id
             };
-            let transition_id =
-                intern_transition(&mut graph, &mut transition_ids, &transition, &order)?;
+            let transition_id = intern_transition(
+                &mut graph.transitions,
+                &mut transition_ids,
+                &transition,
+                &order,
+            );
             graph.outgoing[source.0].push(graph.edges.len());
             graph.edges.push(RetainedEdge {
                 source,
@@ -1408,28 +1412,28 @@ where
     Ok(())
 }
 
-fn intern_transition<S, T, F, R>(
-    graph: &mut RetainedGraph<S, T, F, R>,
+/// The index of `transition` in `transitions`, appending it when absent.
+/// `ids` lists, under each key, the indices interned with that key; unequal
+/// transitions sharing a key keep distinct indices.
+pub fn intern_transition<T: Clone + Eq>(
+    transitions: &mut Vec<T>,
     ids: &mut BTreeMap<Vec<u8>, Vec<usize>>,
     transition: &T,
     key: &[u8],
-) -> Result<usize, filament_canonical::Error>
-where
-    T: Clone + Eq + Encode,
-{
+) -> usize {
     if let Some(candidates) = ids.get(key) {
         if let Some(id) = candidates
             .iter()
             .copied()
-            .find(|id| graph.transitions[*id] == *transition)
+            .find(|id| transitions[*id] == *transition)
         {
-            return Ok(id);
+            return id;
         }
     }
-    let id = graph.transitions.len();
-    graph.transitions.push(transition.clone());
+    let id = transitions.len();
+    transitions.push(transition.clone());
     ids.entry(key.to_vec()).or_default().push(id);
-    Ok(id)
+    id
 }
 
 #[cfg(test)]
