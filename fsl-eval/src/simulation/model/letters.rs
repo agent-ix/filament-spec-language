@@ -272,7 +272,8 @@ impl<'a> ModelSystem<'a> {
         node: &'s CheckedTemporalClauseNode,
         meter: &mut filament_exact::Meter,
     ) -> Result<PreparedClauseLetters<'s, 'a>, LettersPreparationError> {
-        let budget = fsl_eval_kernel::policy_budget::Budget::new(meter);
+        let budget: fsl_eval_kernel::policy_budget::Budget<'_, crate::automaton::PolicyStateError> =
+            fsl_eval_kernel::policy_budget::Budget::new(meter);
         budget.work(1)?;
         let ValueType::Reference(parameter) = &node.clause().over().1 else {
             return Err(LettersRefusal::OverNotReference.into());

@@ -298,7 +298,7 @@ impl<'k> SelectedKeys<'k> for BTreeSet<&'k str> {
 /// The selected keys of a metered listing: each inspection and byte
 /// comparison is charged, and capacity is reserved before it grows.
 struct MeteredKeys<'k, 'b, 'm> {
-    budget: &'b fsl_eval_kernel::policy_budget::Budget<'m>,
+    budget: &'b fsl_eval_kernel::policy_budget::Budget<'m, crate::automaton::PolicyStateError>,
     keys: Vec<&'k str>,
 }
 
@@ -5850,7 +5850,7 @@ impl<'a> ModelSystem<'a> {
     fn universe_with_budget(
         &self,
         population: &DeclarationKey,
-        budget: &fsl_eval_kernel::policy_budget::Budget<'_>,
+        budget: &fsl_eval_kernel::policy_budget::Budget<'_, crate::automaton::PolicyStateError>,
     ) -> Result<Option<&Vec<String>>, crate::automaton::PolicyStateError> {
         for (candidate, keys) in &self.universes {
             budget.work(1)?;
@@ -5865,7 +5865,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         population: &fsl_semantics::model::state::StatePopulation,
         parameter: &EffectiveId,
-        budget: &fsl_eval_kernel::policy_budget::Budget<'_>,
+        budget: &fsl_eval_kernel::policy_budget::Budget<'_, crate::automaton::PolicyStateError>,
     ) -> Result<bool, crate::automaton::PolicyStateError> {
         for member in &population.member_types {
             budget.work(1)?;

@@ -10,7 +10,6 @@ use filament_canonical::{Error, Sink, Writer};
 use filament_exact::{
     Identifier, Incomplete, Integer, Meter, Outcome, Rational, RationalArithmetic, Value,
 };
-use filament_exact::{Incomplete, Integer, Meter};
 use ix_trace_rs::implements;
 
 /// Model-owned budget operations used while writing a probabilistic product key.
