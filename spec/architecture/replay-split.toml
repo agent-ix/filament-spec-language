@@ -130,8 +130,8 @@ paths = [
     # the statistical run's results; codecs and checkers stay above.
     "probability_certificate::timed_chain::vocabulary",
     "statistical::vocabulary", "statistical::witness::vocabulary",
-    # The plan data that holds no rule; the plan step and the rule interface
-    # stay at the planner rank.
+    # The plan domain and other data that hold no rule; the plan step and rule
+    # interface stay at the planner rank.
     "plan_certificate::types::vocabulary",
     # Plan-reader refusals are plain data; checked plan-reading behavior stays
     # at the planner rank.

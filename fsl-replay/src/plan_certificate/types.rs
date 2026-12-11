@@ -11,20 +11,12 @@ use ix_trace_rs::implements;
 
 mod vocabulary;
 pub use vocabulary::{
-    Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanOutcome, PlanScenario,
-    StepTotal,
+    Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanLengths, PlanOutcome,
+    PlanScenario, StepTotal,
 };
 
 pub(crate) fn zero() -> Rational {
     Rational::from_integer(filament_exact::Integer::from(0_i64))
-}
-
-/// The plan lengths the declaration's `domain` admits: an integer range
-/// with both bounds and no negative value (FSpec FR-650, FR-806).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PlanLengths {
-    min: u64,
-    max: u64,
 }
 
 impl PlanLengths {
