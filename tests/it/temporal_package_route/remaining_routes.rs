@@ -113,10 +113,10 @@ fn model_subject_window_aggregates_refuse_at_the_aggregate() {
         assert_eq!(value["code"], "unsupported_construct", "{name}: {value}");
         assert_eq!(value["cause"], "expression-form", "{name}: {value}");
         let lifecycle: Value = serde_json::from_slice(
-            &error
-                .outcome_document(fsl_replay::Operation::Package)
-                .to_bytes()
-                .unwrap(),
+            &fsl_command::outcome_format::outcome_document_bytes(
+                &error.outcome_document(fsl_replay::Operation::Package),
+            )
+            .unwrap(),
         )
         .unwrap();
         assert_eq!(
