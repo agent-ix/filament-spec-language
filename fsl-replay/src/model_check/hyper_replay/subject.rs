@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use filament_checked::model::hyper::CheckedHyperClause;
-use filament_exact::{Cancel, ScalarLimits, ValueType};
+use filament_exact::ValueType;
 use fsl_eval::hyper::ParameterBinding;
 use fsl_eval::simulation::model::ModelSystem;
 use ix_trace_rs::implements;
@@ -14,24 +14,8 @@ use crate::execute::refusal::ReplayRefusal;
 
 use super::{shape_error, HyperReplay};
 
-/// The checked owner and native per-alias bindings of one hyper claim.
-/// Alias order and semantic readers are reconstructed from `claim`.
-pub struct HyperReplayRequest<'p, 'r> {
-    /// Original checked owner, claim occurrence and per-alias inputs.
-    pub subject: CheckedProductSubject<'p>,
-    /// The selected native parameter names and universe keys, in declaration order.
-    pub instance: Vec<(String, String)>,
-    /// Original per-expression accounting limits.
-    pub meter: ScalarLimits,
-    /// Original witness-set bound.
-    pub max_witness_set: u64,
-    /// The caller's effective identity limits.
-    pub identity: filament_semantic_value::identity_limits::IdentityLimits,
-    /// Original reachable-state bound for closed execution replay.
-    pub max_states: u64,
-    /// Original invocation cancellation handle.
-    pub cancel: &'r Cancel,
-}
+mod vocabulary;
+pub use vocabulary::HyperReplayRequest;
 
 #[implements("FR-1051-AC-4")]
 fn same_owner(left: SubjectPackage<'_>, right: SubjectPackage<'_>) -> bool {

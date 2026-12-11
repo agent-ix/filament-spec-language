@@ -253,6 +253,14 @@ pub(crate) mod step_read;
 pub mod test_support {
     use filament_exact::{Integer, Meter, Value};
 
+    /// Text of a value's `Debug` rendering. `CheckCause` carries no value
+    /// equality (its `Debug` is the stack-safe typed-graph rendering), so
+    /// tests compare causes through this text.
+    #[cfg(test)]
+    pub(crate) fn debug_text<T: std::fmt::Debug + ?Sized>(value: &T) -> String {
+        format!("{value:?}")
+    }
+
     use crate::model::reward::{RewardEvaluationFailure, RewardEvaluator};
     use filament_checked::model::probabilistic::CheckedReward;
 

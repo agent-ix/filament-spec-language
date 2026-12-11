@@ -45,6 +45,7 @@ pub use fsl_package::{
 use fsl_semantics::library::LibraryName;
 
 mod clocks;
+pub(crate) mod compile;
 mod run_vocabulary;
 pub use run_vocabulary::{
     ClauseRunStage, OperationName, PackageAtomAttributionFailure, DEFAULT_MODEL_MAX_CANDIDATES,

@@ -19,7 +19,7 @@ use ix_trace_rs::implements;
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::compile::CompileUnit;
+use crate::spine::compile::CompileUnit;
 use crate::identity::PackageId;
 use crate::limits::CallerLimits;
 use crate::proof_result::plugin_replay::{
@@ -347,7 +347,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::call_site::value_identity::callable_parameter_keys;
+    use crate::request::call_site::value_identity::callable_parameter_keys;
     use crate::settle::plugin_counterexample_record;
     use crate::spine::{self, default_accounting, ParseRequest};
     use crate::witness::WitnessValue;

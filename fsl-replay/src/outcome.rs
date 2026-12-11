@@ -6564,7 +6564,7 @@ impl OutcomeDocument {
     pub fn from_replay(result: &Result<ReplayResult, ReplayRefusal>) -> Self {
         match result {
             Ok(arm) => {
-                let row = crate::settle::replay_result_function_json(&arm, None)
+                let row = crate::settle::replay_result_function_json(arm, None)
                     .and_then(|row| serde_json::from_str(&row).map_err(Into::into));
                 Self::from_replay_row(arm, 0, row)
             }

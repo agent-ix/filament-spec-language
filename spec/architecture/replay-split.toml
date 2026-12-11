@@ -35,8 +35,8 @@ items = "spec/architecture/replay-split-items.toml"
 [ratchet]
 upward = 4
 sideways = 0
-scc_modules = 23
-items_upward = 102
+scc_modules = 21
+items_upward = 101
 items_sideways = 0
 
 [[crates]]
@@ -58,6 +58,9 @@ paths = [
     "model_check::hyper_smt_outcome", "model_check::identity", "model_check::item",
     "model_check::limits", "model_check::outcome", "model_check::state_graph",
     "model_check::subject_identity", "model_check::graph_settle::vocabulary",
+    "model_check::hyper_replay::subject::vocabulary",
+    "model_check::finite_hyper_replay::data::vocabulary",
+    "model_check::finite_hyper_replay::vocabulary",
     "model_check::settle::vocabulary",
     "statistical::claim", "statistical::verdict",
     "statistical::settle::vocabulary",
@@ -130,6 +133,10 @@ paths = [
     # the statistical run's results; codecs and checkers stay above.
     "probability_certificate::timed_chain::vocabulary",
     "statistical::vocabulary", "statistical::witness::vocabulary",
+    # A protocol analysis's results, why its structure was not built, and a
+    # refinement's phase results; the builders and checkers stay above.
+    "protocol_analysis::vocabulary", "spine::protocol_structure::vocabulary",
+    "refinement::outcome::vocabulary",
     # The plan domain and other data that hold no rule; the plan step and rule
     # interface stay at the planner rank.
     "plan_certificate::types::vocabulary",
@@ -171,9 +178,9 @@ package = "fsl-replay-spine"
 rank = 1
 paths = [
     "admitted", "application", "backends", "build_inventory",
-    "call_site", "compile", "execute::scalar_site::walk",
+    "execute::scalar_site::walk",
     "object_environment", "object_reference_witness", "replay_model_input", "request", "scalar::operator",
-    "source_inventory", "spine", "spine_eval_api", "request::call_requirements",
+    "source_inventory", "spine", "spine_eval_api", "request::call_requirements", "request::call_site",
 ]
 
 [[crates]]

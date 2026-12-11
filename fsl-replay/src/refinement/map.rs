@@ -964,7 +964,6 @@ fn lift_type(
 
 #[cfg(test)]
 mod tests {
-    use filament_checked::model::refinement::CheckedPopulationRow;
     use fsl_eval::temporal::UndefinedCause;
     use ix_trace_rs::trace;
 

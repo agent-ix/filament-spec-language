@@ -12,7 +12,7 @@
 use filament_exact::{IntegerInterval, NodeKey, Origin};
 use fsl_foundation::bound::ProofBound;
 
-use crate::call_site::value_identity::IdentityEncodeError;
+use crate::request::call_site::value_identity::IdentityEncodeError;
 use crate::scalar::OperandIdentity;
 use fsl_package::{ObligationIdentity, ObligationIdentityError};
 use ix_trace_rs::implements;

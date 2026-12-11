@@ -403,6 +403,17 @@ and `ReproducedTimedChain` stay above. The new
 files fall under `statistical/**`, so the types that were in `statistical.rs`
 are now out of scope rather than producer code.
 
+**Protocol and refinement results below the engines (QSL-4419).** A protocol
+analysis's premise refusal, run limit and result, why its global structure was
+not built, and a refinement's safety and liveness results are base data.
+`SafetyUndecided::cause` stays at certificate rank and becomes a free function
+at extraction. `AbstractClass` does not move: the kernel producer calls its
+deciding methods. The new `protocol_analysis` file falls under
+`protocol_analysis/**`, so its types are out of scope rather than producer
+code. The new `refinement::outcome` file stays FR-1051 checker code
+(`refinement/**`), and `spine/protocol_structure/vocabulary.rs` is listed beside
+`spine/protocol_structure.rs` as producer code.
+
 **Digital product key members below the engines (QSL-4421).**
 `probability_certificate::vocabulary` holds `ActivationPhase`, `DigitalTail`,
 `DigitalClockKey`, `DigitalDeadlineKey` and `DigitalProductKeyInput`, and the
@@ -414,6 +425,16 @@ does the reader `DigitalProductKeyInput::read`, now the extension trait
 `DigitalProductKeyRead` there. `DigitalTail::tag` stays visible to
 `probability_certificate` only, so at extraction it is widened to the checker
 (criterion 3).
+
+**Replay requests and refusals below the engines (QSL-4419).** The handoff
+supply, the protocol trace run and end, the closure and protocol certificate
+requests and the state-record refusal are base data. `ReadDocument` and
+`ReproducedContractViolation` stay above, as stated for the operation-contract
+data. `HandoffSupply::admit_package` stays above as a separate `impl` block
+and becomes a free function at extraction. The new files stay under their
+parents' FR-1051 classes: `certificate/closure/vocabulary.rs`,
+`contract_check/vocabulary.rs` and `model_check/replay/vocabulary.rs` are
+checker code (`certificate/**`, `contract_check/**`, `model_check/replay/**`).
 
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at

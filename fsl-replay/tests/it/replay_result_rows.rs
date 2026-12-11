@@ -48,7 +48,7 @@ fn row(result: &ReplayResult) -> Value {
         work_units: 10_000,
         output_bytes: 65_536,
     });
-    let text = replay_result_function_json(&result, Some(&mut output_owner))
+    let text = replay_result_function_json(result, Some(&mut output_owner))
         .expect("every replay-result arm writes its row under the output owner");
     assert!(output_owner.output_bytes() > 0);
     serde_json::from_str(&text).expect("the row is JSON")

@@ -11,34 +11,20 @@ use filament_checked::model::protocol::{EdgeKind, Port};
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, LiteralKind,
 };
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::Cancel;
 use fsl_package::protocol_view::{
     causal_relation, channel_endpoints, channel_ordering, control_body, control_operation,
     decision_reads, fifo_key_reads_message, protocol_view, repeat_decision_reads,
     role_replication_maximum, ChannelOrdering, ControlBody, PortRef, ViewRefusal,
 };
 
+mod vocabulary;
+pub use vocabulary::StructureError;
+
 use crate::protocol_analysis::{
     Comm, GlobalEvent, GlobalEventKind, GlobalStructure, JoinPolicy, OutstandingPolicy,
-    RepeatCases, RunBudget, RunLimit, StructureBuildStop, StructureInput, UniformFifo,
+    RepeatCases, RunBudget, StructureBuildStop, StructureInput, UniformFifo,
 };
-
-/// Why a structure was not built.
-#[derive(Debug, Eq, PartialEq, thiserror::Error)]
-pub enum StructureError {
-    /// A protocol read refused.
-    #[error(transparent)]
-    View(#[from] ViewRefusal),
-    /// A node the view named is not in the package.
-    #[error("the package holds no node {0:?}")]
-    UnknownNode(CheckedNodeId),
-    /// A run limit stopped the build.
-    #[error("the structure build reached {} = {}", .0.limit.as_str(), .0.value)]
-    Limit(RunLimit),
-    /// The caller cancelled while a covering edge was charged.
-    #[error("the structure build was cancelled: {0:?}")]
-    Cancelled(CancelCause),
-}
 
 struct Reader<'p> {
     package: &'p CheckedPackageV2,
