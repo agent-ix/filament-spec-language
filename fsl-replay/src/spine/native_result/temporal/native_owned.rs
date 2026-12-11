@@ -1,52 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native temporal identities stay in the arena until their closed envelope is read.
 
-use core::fmt;
-
 use filament_canonical::{Encode, Node, NodeId, NodeRef, Sink, Writer};
-use fsl_foundation::walk::{debug_tree, DebugField, DebugNode};
 use ix_trace_rs::implements;
 use serde_json::Value;
 
 use super::super::{NativeRunReadError, WorkingBudget};
 use super::{DeclarationKeyWire, EffectiveIdRead, TemporalRecord};
-
-enum Shown<'a> {
-    Identity(&'a EffectiveIdRead),
-    Owner(Option<&'a EffectiveIdRead>),
-}
-
-impl fmt::Debug for EffectiveIdRead {
-    #[implements("FR-356-AC-14")]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        debug_tree(f, Shown::Identity(self), |node| match node {
-            Shown::Identity(identity) => DebugNode::record(
-                "EffectiveIdRead",
-                [
-                    (
-                        "owner_effective_type",
-                        DebugField::Node(Shown::Owner(identity.owner_effective_type.as_deref())),
-                    ),
-                    ("original", DebugField::Value(&identity.original)),
-                ],
-            ),
-            Shown::Owner(None) => DebugNode::unit("None"),
-            Shown::Owner(Some(owner)) => {
-                DebugNode::tuple("Some", [DebugField::Node(Shown::Identity(owner))])
-            }
-        })
-    }
-}
-
-impl Drop for EffectiveIdRead {
-    #[implements("FR-356-AC-14")]
-    fn drop(&mut self) {
-        let mut next = self.owner_effective_type.take();
-        while let Some(mut owner) = next {
-            next = owner.owner_effective_type.take();
-        }
-    }
-}
 
 enum Position {
     Premise,
