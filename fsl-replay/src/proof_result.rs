@@ -84,7 +84,7 @@ pub use plugin_refusal::{
     read_plugin_cause_kind, FslOnlyCause, PluginInconclusiveRefused, PluginResultRefusal,
     ValueFault,
 };
-pub use plugin_replay::{PluginReplayContext, PluginReplayRefusal};
+pub use plugin_replay::{PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal};
 pub use tool_failure::ToolFailure;
 pub(crate) use wire_members::{child, first_undefined, name_order};
 

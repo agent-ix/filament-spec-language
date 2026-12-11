@@ -5,6 +5,7 @@
 //! its initial states and whether it is timed. Nothing here is taken from the
 //! route that produced the document.
 
+use filament_checked::model::state_graph::PredicateRole;
 use filament_exact::{EffectiveId, ValueType};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -14,7 +15,6 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
-use fsl_semantics::check::PredicateRole;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -509,7 +509,7 @@ fn location_of(
 ) -> Option<filament_semantic_value::location::ExpressionLocation> {
     match subject.occurrences {
         OccurrenceTable::Source(package) => package
-            .graph()
+            .checker_record()
             .occurrences()
             .find(|(node, origin, _)| {
                 WireLocus::of(&OccurrenceKey::new(node.clone(), origin.clone())) == *locus

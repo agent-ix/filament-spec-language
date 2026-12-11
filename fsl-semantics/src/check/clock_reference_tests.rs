@@ -5,7 +5,7 @@
 mod tests {
     use crate::check::{test_support::ZeroRewardEvaluator, PackageDeclarations};
     use crate::model::intake::SelectedModels;
-    use crate::CheckedGraph;
+    use crate::check::SourceCheckedGraph;
     use filament_checked::key::DeclarationKey;
     use filament_exact::{Identifier, NodeKey};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
@@ -14,7 +14,7 @@ mod tests {
     use fsl_semantics_value::value::identity::SourceOwner;
     use ix_trace_rs::trace;
 
-    fn source_graph() -> CheckedGraph {
+    fn source_graph() -> SourceCheckedGraph {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let text = "language \"ix:native\" edition \"1-draft\";
             profile t = \"filament.temporal.complete/v1\";

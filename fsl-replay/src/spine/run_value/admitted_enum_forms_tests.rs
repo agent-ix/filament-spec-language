@@ -22,7 +22,7 @@ fn fixture(test: impl FnOnce(&fsl_package::CheckedPackage, &fsl_package::BareWor
     .expect("the actual source checks");
     let emission = fsl_package::emit(
         &compiled.package,
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(16_777_216))
+        &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::new(16_777_216))
             .through_original_operation(),
     )
     .unwrap();
@@ -40,7 +40,7 @@ fn fixture(test: impl FnOnce(&fsl_package::CheckedPackage, &fsl_package::BareWor
         other => panic!("strict admission of genuine bytes: {other:?}"),
     };
     let mut joins = NativeJoinBudget::new(10_000_000, 10_000_000);
-    let original = emission.identity_rows(&admitted, &mut joins).unwrap();
+    let original = fsl_package::identity_rows(&emission, &admitted, &mut joins).unwrap();
     let bytes = original.to_bytes(&admitted).unwrap();
     let read = ReadIdentityRows::read(&bytes, &admitted, &mut joins).unwrap();
     let bare = BarePackage::new(&admitted)
@@ -62,8 +62,8 @@ fn fixture(test: impl FnOnce(&fsl_package::CheckedPackage, &fsl_package::BareWor
 #[test]
 fn admitted_forms_match_source_names_variants_ranks_and_canonical_arguments() {
     fixture(|checked, world| {
-        let scope = checked.graph().scope();
-        let source = Forms::new(scope.types(), scope.enums());
+        let scope = checked.checker_record().scope();
+        let source = Forms::new(scope.types(), checked.checked().scope().enums());
         let mut joins = NativeJoinBudget::new(100_000, 100_000);
         let budget = std::cell::RefCell::new(Some(&mut joins));
         let admitted = Forms::from_admitted(world.types(), world.source_enums(), &budget);
@@ -133,7 +133,7 @@ fn admitted_forms_match_source_names_variants_ranks_and_canonical_arguments() {
 fn enum_lookup_preserves_exact_and_unpaid_native_metadata() {
     fixture(|checked, world| {
         let shape = checked
-            .graph()
+            .checker_record()
             .scope()
             .enums()
             .iter()
@@ -191,7 +191,7 @@ fn permission_is_required_only_for_requested_enum_forms() {
         let forms = Forms::from_admitted(world.types(), world.source_enums(), &budget);
         assert!(forms.has_form_scoped(&ValueType::Boolean).unwrap());
         let shape = checked
-            .graph()
+            .checker_record()
             .scope()
             .enums()
             .iter()

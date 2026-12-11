@@ -19,6 +19,7 @@ fsl-engine-kernel = { path = "../fsl-engine-kernel" }
 fsl-eval = { path = "../fsl-eval" }
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-package = { path = "../fsl-package" }
+fsl-package-base = { workspace = true }
 fsl-replay = { path = "../fsl-replay" }
 fsl-semantics = { path = "../fsl-semantics" }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }

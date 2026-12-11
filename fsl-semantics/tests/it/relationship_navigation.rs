@@ -15,6 +15,7 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::FieldRef;
 use fsl_foundation::diagnostic::Code;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     AmbiguousMember, CheckCause, MemberCandidate, PackageDeclarations, SemanticCheckRefusal,
 };
@@ -27,7 +28,6 @@ use fsl_semantics::model::domain_package::{
 };
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::intake::SelectedModels;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use RelationshipDirection::{Bidirectional, SourceToTarget, TargetToSource, Undirected};
@@ -257,7 +257,7 @@ fn compile(
     links: &[Link],
     owner: &str,
     body: &str,
-) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     check_invariant(package(links), owner, body)
 }
 
@@ -267,7 +267,7 @@ pub(crate) fn check_invariant(
     package: DomainPackage,
     owner: &str,
     body: &str,
-) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     check_declarations(
         package,
         &format!("invariant I using v on M::{owner} at current {{ {body} }}"),
@@ -278,7 +278,7 @@ pub(crate) fn check_invariant(
 pub(crate) fn check_declarations(
     package: DomainPackage,
     declarations: &str,
-) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let identity = package.model_selection.identity.clone();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -328,7 +328,7 @@ pub(crate) fn descendants(root: CheckedNode<'_>) -> Vec<CheckedNode<'_>> {
 }
 
 /// The object type `M::<name>`.
-pub(crate) fn object(graph: &CheckedGraph, name: &str) -> EffectiveId {
+pub(crate) fn object(graph: &SourceCheckedGraph, name: &str) -> EffectiveId {
     graph
         .scope()
         .types()
@@ -338,7 +338,7 @@ pub(crate) fn object(graph: &CheckedGraph, name: &str) -> EffectiveId {
         .key()
 }
 
-fn reference(graph: &CheckedGraph, name: &str) -> ValueType {
+fn reference(graph: &SourceCheckedGraph, name: &str) -> ValueType {
     ValueType::Reference(object(graph, name))
 }
 
@@ -353,8 +353,13 @@ fn collection(kind: CollectionKind, element: ValueType, lower: u64, upper: u64) 
 /// Each `Navigate` node of invariant `I`: its static type, relationship and
 /// role. The body holds no `Attribute` node, so no `deref` read stands in for
 /// a navigation.
-pub(crate) fn navigations(graph: &CheckedGraph) -> Vec<(ValueType, DeclarationKey, String)> {
-    let body = graph.state_clause("I").expect("I is checked").body().root();
+pub(crate) fn navigations(graph: &SourceCheckedGraph) -> Vec<(ValueType, DeclarationKey, String)> {
+    let body = graph
+        .checked()
+        .state_clause("I")
+        .expect("I is checked")
+        .body()
+        .root();
     let nodes = descendants(body);
     assert!(
         nodes
@@ -383,7 +388,7 @@ fn assert_navigates(
     links: &[Link],
     owner: &str,
     body: &str,
-    expected: impl FnOnce(&CheckedGraph) -> (ValueType, DeclarationKey, &'static str),
+    expected: impl FnOnce(&SourceCheckedGraph) -> (ValueType, DeclarationKey, &'static str),
     occurrences: usize,
 ) {
     let graph = compile(links, owner, body)
@@ -417,7 +422,7 @@ fn assert_refused(
 
 /// `result` is one `StateModel` refusal with `code`, `cause` and `path`.
 pub(crate) fn assert_refusal(
-    result: Result<CheckedGraph, Vec<SemanticCheckRefusal>>,
+    result: Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>>,
     body: &str,
     code: Code,
     cause: &str,

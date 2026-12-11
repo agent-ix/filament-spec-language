@@ -49,7 +49,7 @@ pub struct CompileRequest<'a> {
     /// checker's refusal and no package is emitted. `None` supplies none.
     pub execution_points: Option<&'a spine::StateClauseExecutionPoints>,
     /// Explicit per-declaration temporal clock selections.
-    pub temporal_selections: &'a [fsl_package::TemporalClockSelection],
+    pub temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
     /// The exact owner-admitted `div`/`rem` law, admitted by
     /// [`crate::admit_integer_division`], retained by checking and emitted on
     /// this unit's division applications. It does not substitute a law for

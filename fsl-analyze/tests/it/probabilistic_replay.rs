@@ -3,6 +3,7 @@
 use crate::prob_world::{self, World};
 use crate::provider_schema_support::{assert_valid, provider_definition};
 use crate::source_value_support::source_color;
+use filament_checked::model::scope::CheckedEnumBinding;
 use filament_exact::{Cancel, CancelCause, Integer, Rational, Undefined, Value};
 use fsl_analyze::analyze::{analyze_items, claim_binding, exact_probabilistic_item, Engines};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
@@ -16,7 +17,6 @@ use fsl_replay::{
     ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue, UndefinedEvaluation,
     UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::EnumBinding;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -376,7 +376,7 @@ fn duplicate_paths_live_prefixes_and_threshold_equality_have_no_token() {
     equal.item = fsl_package::ObligationIdentity::new(
         equal_world
             .claim("TooMuch")
-            .facts()
+            .claim()
             .occurrence()
             .unwrap()
             .node()
@@ -537,7 +537,7 @@ fn claim_and_package_mismatches_are_refused() {
     let other = fsl_package::ObligationIdentity::new(
         world
             .claim("TooLittle")
-            .facts()
+            .claim()
             .occurrence()
             .unwrap()
             .node()
@@ -701,7 +701,13 @@ fn graph_arithmetic_limits_and_cyclic_models_cannot_reproduce() {
     let cyclic = World::new(&model);
     let mut changed = witness;
     changed.item = fsl_package::ObligationIdentity::new(
-        cyclic.claim("TooMuch").facts().occurrence().unwrap().node().clone(),
+        cyclic
+            .claim("TooMuch")
+            .claim()
+            .occurrence()
+            .unwrap()
+            .node()
+            .clone(),
         None,
         0,
     );
@@ -725,7 +731,7 @@ fn graph_arithmetic_limits_and_cyclic_models_cannot_reproduce() {
     changed.item = fsl_package::ObligationIdentity::new(
         target_cycle
             .claim("TooMuch")
-            .facts()
+            .claim()
             .occurrence()
             .unwrap()
             .node()
@@ -1326,14 +1332,14 @@ fn source_enum_draws_and_arguments_are_spelled_in_probabilistic_counterexamples(
             threshold: ratio(1, 2),
             level: None,
         });
-    let scope = world.package.graph().scope();
+    let scope = world.package.checked().scope();
     let color = |member: &str| {
         json!({"type": "enum", "name": r#"{"node":"Color","package":"package"}"#,
             "member": member})
     };
     let unspelled = Err(CounterexampleWireError::Unspelled("probabilistic value"));
 
-    let path_set = |enums: &[EnumBinding]| {
+    let path_set = |enums: &[CheckedEnumBinding]| {
         probabilistic_wire(
             &witness,
             &bound,
@@ -1369,10 +1375,10 @@ fn source_enum_draws_and_arguments_are_spelled_in_probabilistic_counterexamples(
     };
     let claim = world
         .claim("TooMuch")
-        .facts()
+        .claim()
         .occurrence()
         .expect("the claim has an occurrence");
-    let undefined_path = |enums: &[EnumBinding]| {
+    let undefined_path = |enums: &[CheckedEnumBinding]| {
         probabilistic_undefined_wire(
             &undefined,
             claim,

@@ -50,7 +50,7 @@ pub enum AnalyzeReadError {
     },
     /// Original recording read work/storage denial, preserving its native owner.
     #[error("{0}")]
-    NativeJoin(#[source] std::pin::Pin<Box<fsl_package::NativeJoinFailure>>),
+    NativeJoin(#[source] std::pin::Pin<Box<fsl_package_base::NativeJoinFailure>>),
     /// The original resource-only native read owner, including precise first denial.
     #[error("{0}")]
     NativePrefix(#[from] fsl_replay::NativeProtocolPrefixRefusal),
@@ -113,8 +113,8 @@ impl From<ResultEntryRefusal> for AnalyzeReadError {
     }
 }
 
-impl From<fsl_package::NativeJoinFailure> for AnalyzeReadError {
-    fn from(failure: fsl_package::NativeJoinFailure) -> Self {
+impl From<fsl_package_base::NativeJoinFailure> for AnalyzeReadError {
+    fn from(failure: fsl_package_base::NativeJoinFailure) -> Self {
         Self::NativeJoin(Box::pin(failure))
     }
 }
@@ -1465,7 +1465,7 @@ impl<'a> AnalyzeReadContext<'a> {
         &self,
         item: &ReadItem,
         expected: &Value,
-        graph: &fsl_package::wire_id::WireGraph,
+        graph: &fsl_package_base::wire_id::WireGraph,
         remaining: &mut u64,
     ) -> Result<fsl_analyze::value_check::ValueCounterexample, AnalyzeReadError> {
         let replay = item

@@ -202,7 +202,7 @@ fn the_call_measures_the_package_listing() {
     );
     let source = read
         .source()
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == "Due")
@@ -494,7 +494,7 @@ fn supported_aggregate_samples_keep_exact_authored_use_labels() {
                 sequence_authority: "aggregate-samples".into(),
             }
         };
-        let selections = [fsl_package::TemporalClockSelection::new(
+        let selections = [fsl_package::temporal_clock_selection(
             parsed.source().reference().clone(),
             Span {
                 start: text.find("temporal Exact ").unwrap(),
@@ -572,7 +572,7 @@ fn supported_aggregate_samples_keep_exact_authored_use_labels() {
 
         let node = checked
             .package()
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| node.clause().name() == "Exact")

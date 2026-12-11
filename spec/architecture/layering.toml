@@ -148,6 +148,7 @@ normal = [
     "fsl-eval",
     "fsl-foundation",
     "fsl-package",
+    "fsl-package-base",
     "fsl-replay",
     "fsl-semantics",
 ]
@@ -227,6 +228,7 @@ normal = [
     "fsl-foundation",
     "fsl-inspect",
     "fsl-package",
+    "fsl-package-base",
     "fsl-replay",
     "fsl-route",
     "fsl-semantics",
@@ -314,6 +316,7 @@ normal = [
     "fsl-forms",
     "fsl-foundation",
     "fsl-package",
+    "fsl-package-base",
     "fsl-route",
     "fsl-semantics",
     "fsl-source",
@@ -432,10 +435,42 @@ dev = ["filament-semantic-value", "fsl-cst"]
 build = []
 
 [[packages]]
+name = "fsl-package-base"
+layer = "4-base"
+core = true
+normal = [
+    "filament-canonical",
+    "filament-checked",
+    "filament-contract-model",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-foundation",
+    "fsl-semantics",
+]
+dev = []
+build = []
+exact_normal = [
+    "filament-canonical",
+    "filament-checked",
+    "filament-contract-model",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-foundation",
+    "fsl-semantics",
+    "ix-trace-rs",
+    "serde",
+    "serde_json",
+    "thiserror",
+]
+
+[[packages]]
 name = "fsl-package"
 layer = "4"
 core = true
 normal = [
+    "fsl-package-base",
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
@@ -448,6 +483,7 @@ dev = ["filament-specification-qualification", "fsl-cst", "fsl-forms", "fsl-mode
 build = []
 exact_normal = [
     "filament-contract-model",
+    "fsl-package-base",
     "filament-exact",
     "filament-semantic-value",
     "filament-walk",
@@ -463,7 +499,8 @@ exact_normal = [
 [[module_rules]]
 name = "fsl-package"
 plan = "spec/architecture/package-split.toml"
-upward = 0
+# QSL-4442 staged CheckedPackage owner; returns to zero with writer extraction.
+upward = 10
 sideways = 0
 
 [[module_rules]]
@@ -475,7 +512,7 @@ sideways = 0
 [[module_rules]]
 name = "fsl-replay"
 plan = "spec/architecture/replay-split.toml"
-upward = 68
+upward = 67
 sideways = 5
 
 [[module_rules]]
@@ -541,6 +578,7 @@ normal = [
     "filament-walk",
     "fsl-foundation",
     "fsl-package",
+    "fsl-package-base",
     "fsl-semantics",
     "filament-canonical",
 ]
@@ -554,6 +592,7 @@ exact_normal = [
     "filament-walk",
     "fsl-foundation",
     "fsl-package",
+    "fsl-package-base",
     "fsl-semantics",
     "ix-trace-rs",
     "filament-canonical",
@@ -587,6 +626,7 @@ normal = [
     "fsl-foundation",
     "fsl-hybrid-reference",
     "fsl-package",
+    "fsl-package-base",
     "fsl-replay",
     "fsl-route",
     "fsl-semantics",
@@ -618,6 +658,7 @@ normal = [
     "fsl-eval",
     "fsl-foundation",
     "fsl-package",
+    "fsl-package-base",
     "fsl-replay",
     "fsl-route",
     "fsl-semantics",
@@ -638,6 +679,7 @@ exact_normal = [
     "fsl-eval",
     "fsl-foundation",
     "fsl-package",
+    "fsl-package-base",
     "fsl-replay",
     "fsl-route",
     "fsl-semantics",
@@ -701,6 +743,7 @@ normal = [
     "fsl-eval",
     "fsl-foundation",
     "fsl-package",
+    "fsl-package-base",
     "fsl-replay",
     "fsl-semantics",
 ]
@@ -716,6 +759,7 @@ exact_normal = [
     "fsl-eval",
     "fsl-foundation",
     "fsl-package",
+    "fsl-package-base",
     "fsl-replay",
     "fsl-semantics",
     "ix-trace-rs",
@@ -787,6 +831,7 @@ normal = [
     "fsl-eval",
     "fsl-foundation",
     "fsl-package",
+    "fsl-package-base",
     "fsl-replay",
     "fsl-route",
     "fsl-semantics",

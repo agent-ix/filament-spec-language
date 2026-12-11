@@ -122,7 +122,7 @@ fn spine_enums(text: &str) -> Vec<(NodeKey, Vec<(String, NodeKey)>)> {
     )
     .expect("checks")
     .into_value();
-    let graph = checked.package().graph().semantic_graph();
+    let graph = checked.package().checker_record().semantic_graph();
     let mut enums = Vec::new();
     for node in graph.nodes() {
         let Some(NominalPayload::Enum(payload)) = node.nominal_payload() else {

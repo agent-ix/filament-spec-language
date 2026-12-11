@@ -137,7 +137,7 @@ fn record_keys(source: &str) -> Vec<OccurrenceKey> {
     .into_value();
     checked
         .package()
-        .graph()
+        .checker_record()
         .requirements()
         .keys()
         .cloned()

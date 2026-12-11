@@ -87,12 +87,10 @@ fn emitted(name: &str, declarations: &str) -> (Emission, CheckedPackageV2) {
 fn artifact(name: &str, declarations: &str) -> DependencyArtifact {
     let (emission, package) = emitted(name, declarations);
     let mut budget = join_budget();
-    let identities = emission
-        .identity_rows(&package, &mut budget)
-        .expect("identity rows");
-    let equality = emission
-        .equality_witness(&package, &mut budget)
-        .expect("equality rows");
+    let identities =
+        fsl_package::identity_rows(&emission, &package, &mut budget).expect("identity rows");
+    let equality =
+        fsl_package::equality_witness(&emission, &package, &mut budget).expect("equality rows");
     DependencyArtifact {
         identity: package.name().to_owned(),
         bytes: emission.package().bytes().into(),
@@ -410,7 +408,7 @@ fn a_join_refusal_of_an_artifact_name_is_the_handoff_refusal() {
         };
         assert_refuses(Err(handoff_join_refusal(refusal, &join_budget())), case);
     }
-    let denial = fsl_package::NativeJoinFailure::UnitDefinitions {
+    let denial = fsl_package_base::NativeJoinFailure::UnitDefinitions {
         setting: fsl_foundation::Setting::I2WorkUnits,
     };
     let control = handoff_join_refusal(denial.into(), &join_budget());

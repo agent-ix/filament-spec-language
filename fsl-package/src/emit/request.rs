@@ -58,7 +58,7 @@ pub struct EmitRequest<'a, P = Package<'a>> {
 pub struct Package<'a> {
     /// Places each occurrence, for a package built from forms that carry no
     /// spans. `None` places them at the regions of the checked unit
-    /// (`CheckedGraph::region`, FR-096).
+    /// (`SourceCheckedGraph::region`, FR-096).
     pub(crate) regions: Option<&'a RegionResolver<'a>>,
 }
 
@@ -84,7 +84,7 @@ pub struct Linked<'a> {
 /// An analysis emission, which retains a complete canonical node graph when
 /// only configured temporal clock selections are missing (FR-621). The
 /// retained graph supports identity conversion and supplies no byte facts.
-/// [`emit`] returns [`crate::AnalysisEmission`].
+/// [`emit`] returns [`fsl_package_base::AnalysisEmission`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Analysis;
 
@@ -314,7 +314,7 @@ pub(super) fn emit_placed<P>(
     cancel: &Cancel,
     source_owner: Option<&mut UseEmissionBudget>,
 ) -> Result<Emission, EmitRefusal> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let own_regions = |location: &Location| graph.region(location);
     let regions = regions.unwrap_or(&own_regions);
     let mut noop = NoopEmitProbe;
@@ -365,11 +365,11 @@ pub(super) fn emit_placed<P>(
 /// twice. A successful abstraction binding changes the package and drops that
 /// emission ([`CheckedPackage::bind_abstraction`]). A remembered emission
 /// longer than the request's ceiling is refused with
-/// [`EmitRefusal::OutputLimit`] in place of being returned.
+/// [`fsl_package_base::EmitRefusal::OutputLimit`] in place of being returned.
 ///
 /// With a cancel handle and no selections it always emits, so every node is
 /// polled, and remembers the emission. A cancelled handle stops the emitter
-/// with [`EmitRefusal::Cancelled`] and writes no bytes.
+/// with [`fsl_package_base::EmitRefusal::Cancelled`] and writes no bytes.
 ///
 /// With selections or caller-placed regions it emits under them and neither
 /// reads nor populates the remembered emission.
@@ -395,7 +395,7 @@ impl purpose::Run for Package<'_> {
                 if remembers {
                     require_protocol_results_for_refusals(package)?;
                     if let Some(emission) = package.remembered_emission() {
-                        return remembered_within(&emission, limits, package.graph());
+                        return remembered_within(&emission, limits, package.checker_record());
                     }
                 }
                 own = source_emission_cancel(package, limits)?;
@@ -420,7 +420,7 @@ impl purpose::Run for Package<'_> {
         if regions.is_none()
             && !request.overrides_writes()
             && request.temporal_selections.is_none()
-            && emission.omitted.is_empty()
+            && emission.omitted().is_empty()
         {
             operation.package.remember_emission(&emission);
         }
@@ -450,7 +450,7 @@ impl purpose::Run for Dependency {
         operation: &mut SourceEmissionOperation<'p>,
     ) -> Self::Output<'p> {
         let emission = operation.pass(request, None)?;
-        if emission.omitted.is_empty() {
+        if emission.omitted().is_empty() {
             operation.package.remember_emission(&emission);
         }
         Ok(emission)
@@ -485,7 +485,7 @@ impl purpose::Run for Linked<'_> {
 }
 
 impl purpose::Run for Analysis {
-    type Output<'p> = crate::AnalysisEmission;
+    type Output<'p> = fsl_package_base::AnalysisEmission;
 
     #[implements("FR-621-AC-31", "FR-277-AC-16")]
     fn over<'p>(request: &EmitRequest<'_, Self>, package: &'p CheckedPackage) -> Self::Output<'p> {
@@ -497,7 +497,7 @@ impl purpose::Run for Analysis {
                     own = created;
                     &own
                 }
-                Err(refusal) => return crate::AnalysisEmission::Refused(refusal),
+                Err(refusal) => return fsl_package_base::AnalysisEmission::Refused(refusal),
             },
         };
         emit_checked_for_analysis_impl(
@@ -527,7 +527,7 @@ impl purpose::Run for Analysis {
 
     #[cfg(any(test, feature = "test-support"))]
     fn refused<'p>(refusal: EmitRefusal) -> Self::Output<'p> {
-        crate::AnalysisEmission::Refused(refusal)
+        fsl_package_base::AnalysisEmission::Refused(refusal)
     }
 }
 

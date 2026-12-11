@@ -666,7 +666,7 @@ fn capture(
     };
     let environment = admitted.environment();
     let keys = package
-        .graph()
+        .checked()
         .protocol_node_keys("Places")
         .expect("protocol keys");
     let binder = keys
@@ -723,7 +723,7 @@ fn assert_producer_clause(
     first_matches: bool,
 ) {
     let clause = package
-        .graph()
+        .checked()
         .state_clause("Stored")
         .expect("checked invariant");
     let facts = ClauseFacts {
@@ -731,12 +731,12 @@ fn assert_producer_clause(
         kind: clause.kind(),
         context: clause.context().clone(),
         operation: None,
-        operations: package.graph().scope().operations().clone(),
+        operations: package.checked().scope().operations().clone(),
         named_populations: fsl_semantics::source::state_clause_named_reads(clause),
     };
     for name in ["c1", "c2"] {
         let observations = admit_observations(
-            package.graph().model_inputs(),
+            package.model_inputs(),
             types,
             &facts,
             packages,
@@ -879,26 +879,24 @@ fn supplied_clock_data_validates_owner_population_on_source_and_bare() {
     };
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(package.graph().package_name()).expect("name"),
+        fsl_semantics::library::LibraryName::new(package.checked().package_name()).expect("name"),
         &checked.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
     )
     .expect("actual package read");
-    let rows = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("rows");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("equality");
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -909,7 +907,10 @@ fn supplied_clock_data_validates_owner_population_on_source_and_bare() {
         )
         .expect("Bare")
         .with_call_model(&checked.packages, ModelNormalizationLimits::default());
-    let keys = package.graph().protocol_node_keys("Places").expect("keys");
+    let keys = package
+        .checked()
+        .protocol_node_keys("Places")
+        .expect("keys");
     let binder = &keys
         .binders()
         .iter()
@@ -982,26 +983,24 @@ fn external_clock_reference_supply_without_declared_membership_is_typed_dangling
     };
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(package.graph().package_name()).expect("name"),
+        fsl_semantics::library::LibraryName::new(package.checked().package_name()).expect("name"),
         &checked.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
     )
     .expect("actual package read");
-    let rows = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("rows");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("equality");
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -1031,7 +1030,10 @@ fn external_clock_reference_supply_without_declared_membership_is_typed_dangling
         &identity(),
         ObservationLimits::default(),
     );
-    let keys = package.graph().protocol_node_keys("Places").expect("keys");
+    let keys = package
+        .checked()
+        .protocol_node_keys("Places")
+        .expect("keys");
     let binder = keys
         .binders()
         .iter()
@@ -1089,8 +1091,8 @@ fn actual_clock_references_roundtrip_as_data_through_source_and_bare() {
     let checked = clock_reference_admission_fixture(false, QSlots::None);
     let package = CheckedPackage::link(checked.graph);
     let model = StateModel::new(
-        package.graph().model_inputs(),
-        package.graph().scope().types(),
+        package.model_inputs(),
+        package.checked().scope().types(),
         &checked.packages,
         ModelNormalizationLimits::default(),
     )
@@ -1118,26 +1120,24 @@ fn actual_clock_references_roundtrip_as_data_through_source_and_bare() {
     assert_ne!(places[0], places[1], "actual owners distinguish places");
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(package.graph().package_name()).expect("name"),
+        fsl_semantics::library::LibraryName::new(package.checked().package_name()).expect("name"),
         &checked.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
     )
     .expect("Source emits and strict reader admits");
-    let rows = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("identity rows");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("equality rows");
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("identity rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality rows");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -1270,8 +1270,8 @@ fn removing_x_never_rebinds_its_actual_reference_to_y_at_the_reused_ordinal() {
     let checked = clock_reference_admission_fixture(false, QSlots::None);
     let package = CheckedPackage::link(checked.graph);
     let model = StateModel::new(
-        package.graph().model_inputs(),
-        package.graph().scope().types(),
+        package.model_inputs(),
+        package.checked().scope().types(),
         &checked.packages,
         ModelNormalizationLimits::default(),
     )
@@ -1290,7 +1290,7 @@ fn removing_x_never_rebinds_its_actual_reference_to_y_at_the_reused_ordinal() {
         panic!("actual retained y reference before removing x")
     };
     let old_ordinal = package
-        .graph()
+        .checker_record()
         .timed_model("C")
         .expect("timed")
         .clock_fields()
@@ -1300,7 +1300,7 @@ fn removing_x_never_rebinds_its_actual_reference_to_y_at_the_reused_ordinal() {
     let changed = clock_reference_admission_fixture(true, QSlots::None);
     let next = CheckedPackage::link(changed.graph);
     let new_ordinal = next
-        .graph()
+        .checker_record()
         .timed_model("C")
         .expect("timed")
         .clock_fields()
@@ -1312,34 +1312,32 @@ fn removing_x_never_rebinds_its_actual_reference_to_y_at_the_reused_ordinal() {
         "y genuinely reuses x's internal clock ordinal"
     );
     let model = StateModel::new(
-        next.graph().model_inputs(),
-        next.graph().scope().types(),
+        next.model_inputs(),
+        next.checked().scope().types(),
         &changed.packages,
         ModelNormalizationLimits::default(),
     )
     .expect("changed model");
     let read = fsl_package::read_evaluation_package(
         &next,
-        fsl_semantics::library::LibraryName::new(next.graph().package_name()).expect("name"),
+        fsl_semantics::library::LibraryName::new(next.checked().package_name()).expect("name"),
         &changed.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
     )
     .expect("changed emitted package reads");
-    let rows = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("rows");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("equality");
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -1456,8 +1454,8 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
     let checked = clock_reference_admission_fixture(false, QSlots::None);
     let package = CheckedPackage::link(checked.graph);
     let model = StateModel::new(
-        package.graph().model_inputs(),
-        package.graph().scope().types(),
+        package.model_inputs(),
+        package.checked().scope().types(),
         &checked.packages,
         ModelNormalizationLimits::default(),
     )
@@ -1469,26 +1467,24 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
     };
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(package.graph().package_name()).expect("name"),
+        fsl_semantics::library::LibraryName::new(package.checked().package_name()).expect("name"),
         &checked.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
     )
     .expect("actual checked package emits and reads");
-    let rows = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("identity rows");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("equality rows");
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("identity rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality rows");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -1604,7 +1600,7 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
     }
 
     let (_, foreign_universe) = fsl_semantics::model::observation::declared_type_universe_for(
-        package.graph().model_inputs(),
+        package.model_inputs(),
         &checked.packages,
         ModelNormalizationLimits::default(),
         &key(QUEUE, "Queue"),
@@ -1619,7 +1615,7 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
     let hostile = clock_input_reference(foreign_universe, reference.text())
         .expect("canonical clock place in a foreign universe");
     let keys = package
-        .graph()
+        .checked()
         .protocol_node_keys("Places")
         .expect("protocol keys");
     let binder = &keys
@@ -1719,26 +1715,24 @@ fn declared_table_collision_refuses_both_origins_and_aliases_admit_on_both_route
     };
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(package.graph().package_name()).expect("name"),
+        fsl_semantics::library::LibraryName::new(package.checked().package_name()).expect("name"),
         &checked.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
     )
     .expect("actual read");
-    let rows = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("rows");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("equality");
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -1753,11 +1747,11 @@ fn declared_table_collision_refuses_both_origins_and_aliases_admit_on_both_route
         .expect("actual admitted declarations");
     for (table, types, is_bare) in [
         (
-            package.graph().clock_declaration_table(),
-            package.graph().scope().types(),
+            package.clock_declaration_table(),
+            package.checked().scope().types(),
             false,
         ),
-        (&bare_table, package.graph().scope().types(), true),
+        (&bare_table, package.checked().scope().types(), true),
     ] {
         let entries = table.entries().collect::<Vec<_>>();
         let (template, first) = entries[0];
@@ -1847,26 +1841,24 @@ fn raw_clock_data_admits_declared_and_refuses_undeclared_identities() {
     let package = CheckedPackage::link(checked.graph);
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(package.graph().package_name()).expect("name"),
+        fsl_semantics::library::LibraryName::new(package.checked().package_name()).expect("name"),
         &checked.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
     )
     .expect("the foundation emits and its strict reader admits");
-    let rows = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("actual identity rows");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("actual equality rows");
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("actual identity rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("actual equality rows");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -2010,7 +2002,7 @@ fn source_uses_place_text_clock_reference_equality() {
     assert_producer_clause(
         &package,
         &package,
-        package.graph().scope().types(),
+        package.checked().scope().types(),
         &checked.packages,
         &snapshots,
         true,
@@ -2374,7 +2366,7 @@ fn clock_reference_set_aggregators_use_the_canonical_member_order() {
         )
         .expect("the typed model domain supplies ClockReference Sets");
     let (call_type, call_universe) = declared_type_universe_for(
-        package.graph().model_selections(),
+        package.checked().model_selections(),
         &checked.packages,
         ModelNormalizationLimits::default(),
         &key(CLOCKS, "Call"),
@@ -2386,7 +2378,7 @@ fn clock_reference_set_aggregators_use_the_canonical_member_order() {
         call_type,
         filament_exact::ObjectId::new("c1").expect("receiver id"),
     );
-    let [refinement] = package.graph().refinements() else {
+    let [refinement] = package.checked().refinements() else {
         panic!("one refinement");
     };
     let [queue, _cell] = refinement.objects() else {
@@ -2494,7 +2486,7 @@ fn clock_reference_seed_ref_outside_timed_selector_range_remains_admitted() {
     };
     let checked = clock_reference_admission_fixture(false, QSlots::Unbounded);
     let package = CheckedPackage::link(checked.graph);
-    let table = package.graph().clock_declaration_table();
+    let table = package.clock_declaration_table();
     let template = table
         .entries()
         .map(|(template, _)| template)
@@ -2520,8 +2512,8 @@ fn clock_reference_seed_ref_outside_timed_selector_range_remains_admitted() {
     assert!(seed.starts_with("place/v2/"));
     let snapshots = snapshot(&seed, &expected_place("c2", "x"), true);
     let model = StateModel::new(
-        package.graph().model_inputs(),
-        package.graph().scope().types(),
+        package.model_inputs(),
+        package.checked().scope().types(),
         &checked.packages,
         ModelNormalizationLimits::default(),
     )
@@ -2552,26 +2544,24 @@ fn clock_reference_seed_ref_outside_timed_selector_range_remains_admitted() {
     // The Bare route admits the same snapshot and reads the same identity.
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(package.graph().package_name()).expect("name"),
+        fsl_semantics::library::LibraryName::new(package.checked().package_name()).expect("name"),
         &checked.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
     )
     .expect("package read");
-    let rows = read
-        .emission()
-        .identity_rows(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("rows");
-    let equality = read
-        .emission()
-        .equality_witness(
-            read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("equality");
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("rows");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -2610,7 +2600,6 @@ fn q_identity(package: &CheckedPackage, owner: &str, selectors: &[(&str, &str)])
         Decimal, PathEntry, PlaceIdentity, SlotIndex,
     };
     let template = package
-        .graph()
         .clock_declaration_table()
         .entries()
         .map(|(template, _)| template)
@@ -2727,8 +2716,8 @@ fn source_model(
     package: &CheckedPackage,
 ) -> StateModel {
     StateModel::new(
-        package.graph().model_inputs(),
-        package.graph().scope().types(),
+        package.model_inputs(),
+        package.checked().scope().types(),
         packages,
         ModelNormalizationLimits::default(),
     )

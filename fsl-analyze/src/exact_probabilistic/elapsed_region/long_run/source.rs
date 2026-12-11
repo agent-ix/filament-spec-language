@@ -1514,6 +1514,16 @@ where
     }
 }
 
+/// The state, geometry and guarded steps one action's laws are collected at.
+#[derive(Clone, Copy)]
+struct LawSite<'g, 'steps> {
+    physical: &'g TimedState,
+    geometry: &'g Geometry,
+    phase: Option<ActivationPhase>,
+    use_: LawUse,
+    steps: &'steps [fsl_eval::simulation::model::GuardedStep],
+}
+
 impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
 where
     K: FnMut(
@@ -1576,11 +1586,13 @@ where
     ) -> Result<Vec<Law>, Error> {
         self.with_law_steps(model, geometry, |builder, physical, steps, actions| {
             builder.collect_laws_with_steps(
-                physical,
-                geometry,
-                phase,
-                use_,
-                steps,
+                LawSite {
+                    physical,
+                    geometry,
+                    phase,
+                    use_,
+                    steps,
+                },
                 actions,
                 |_, _, _| Ok(()),
                 |_, laws| Ok(laws),
@@ -1616,11 +1628,13 @@ where
             let mut laws = Vec::new();
             for action in &actions {
                 builder.collect_action_laws(
-                    physical,
-                    geometry,
-                    phase,
-                    LawUse::Potential,
-                    steps,
+                    LawSite {
+                        physical,
+                        geometry,
+                        phase,
+                        use_: LawUse::Potential,
+                        steps,
+                    },
                     action,
                     |_, draw, classes| Ok((&draw.transition, std::mem::take(classes))),
                     &mut laws,
@@ -1694,11 +1708,7 @@ where
     )]
     fn collect_laws_with_steps<'steps, E, R>(
         &mut self,
-        physical: &TimedState,
-        geometry: &Geometry,
-        phase: Option<ActivationPhase>,
-        use_: LawUse,
-        steps: &'steps [fsl_eval::simulation::model::GuardedStep],
+        site: LawSite<'_, 'steps>,
         actions: Vec<fsl_eval::simulation::model::Action>,
         mut finish_effect: impl FnMut(
             &mut Self,
@@ -1709,16 +1719,7 @@ where
     ) -> Result<R, Error> {
         let mut laws = Vec::new();
         for action in actions {
-            self.collect_action_laws(
-                physical,
-                geometry,
-                phase,
-                use_,
-                steps,
-                &action,
-                &mut finish_effect,
-                &mut laws,
-            )?;
+            self.collect_action_laws(site, &action, &mut finish_effect, &mut laws)?;
         }
         consume(self, laws)
     }
@@ -1734,11 +1735,7 @@ where
     )]
     fn collect_action_laws<'steps, 'action, E>(
         &mut self,
-        physical: &TimedState,
-        geometry: &Geometry,
-        phase: Option<ActivationPhase>,
-        use_: LawUse,
-        steps: &'steps [fsl_eval::simulation::model::GuardedStep],
+        site: LawSite<'_, 'steps>,
         action: &'action fsl_eval::simulation::model::Action,
         mut finish_effect: impl FnMut(
             &mut Self,
@@ -1747,6 +1744,13 @@ where
         ) -> Result<E, Error>,
         laws: &mut Vec<Law<E>>,
     ) -> Result<(), Error> {
+        let LawSite {
+            physical,
+            geometry,
+            phase,
+            use_,
+            steps,
+        } = site;
         use super::super::super::super::reset_long_run::{data_prefix, selected_draw};
         let mut selected = BTreeSet::new();
         for step in steps {
@@ -2431,18 +2435,18 @@ where
     else {
         return Err(Error::Product(ProductRefusal::TimedFormShape {
             span: claim.facts().span(),
-            claim: claim.facts().occurrence().cloned(),
-            member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
+            claim: claim.claim().occurrence().cloned(),
+            member: fsl_semantics::check::timed_form_member_path(claim.claim()),
         }));
     };
     if !matches!(
-        timed.source().source,
+        timed.source().source().clone(),
         filament_checked::model::temporal::TimeSourceKind::Dense
     ) {
         return Err(Error::Product(ProductRefusal::TimedFormShape {
             span: claim.facts().span(),
-            claim: claim.facts().occurrence().cloned(),
-            member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
+            claim: claim.claim().occurrence().cloned(),
+            member: fsl_semantics::check::timed_form_member_path(claim.claim()),
         }));
     }
     if scale == 0 || caps.len() != timed.places().len() {
@@ -2597,8 +2601,7 @@ pub(crate) fn every_free_native<'b, 's, 'm, 'a>(
     let grid = subject.grid;
     let keys = key::NativeKeys::new(
         timed,
-        &grid.caps,
-        grid.scale,
+        (&grid.caps, grid.scale),
         subject.binding,
         subject.activation,
         IdentityLimits::default(),
@@ -2640,7 +2643,7 @@ mod tests {
         let work = WorkScope::new(crate::timed_world::METER);
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Lower");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Lower");
         let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
             panic!("the original delay fraction");
         };
@@ -2671,8 +2674,7 @@ mod tests {
         .unwrap();
         let keys = key::NativeKeys::new(
             &timed,
-            &grid.caps,
-            grid.scale,
+            (&grid.caps, grid.scale),
             Some(&reference),
             Some(&reference),
             IdentityLimits::default(),
@@ -3145,7 +3147,7 @@ mod tests {
         let work = WorkScope::new(crate::timed_world::METER);
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Lower");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Lower");
         let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
             panic!("the original delay fraction");
         };
@@ -3175,8 +3177,7 @@ mod tests {
         .unwrap();
         let keys = key::NativeKeys::new(
             &timed,
-            &grid.caps,
-            grid.scale,
+            (&grid.caps, grid.scale),
             Some(&reference),
             Some(&reference),
             IdentityLimits::default(),
@@ -3465,7 +3466,7 @@ mod tests {
                 selected: selected.clone(),
                 draws: Vec::new(),
             }];
-            let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+            let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
             let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
                 panic!("the original long-run predicate");
             };
@@ -3789,7 +3790,7 @@ mod tests {
         );
         let system = world.system();
         let timed = TimedSystem::new(&system, "M").expect("original source admits");
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let instance = system
             .claim_bindings(&claim.over().expect("the original over binding").1)
             .expect("the original population admits")
@@ -3969,7 +3970,7 @@ mod tests {
         );
         let system = world.system();
         let timed = TimedSystem::new(&system, "M").expect("native timed source");
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let reference = world.reference("c");
         let instance = system
             .claim_bindings(&claim.over().unwrap().1)
@@ -4306,7 +4307,7 @@ mod potential_law_tests {
         let work = WorkScope::new(crate::timed_world::METER);
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
             panic!("long-run predicate");
         };
@@ -4329,8 +4330,7 @@ mod potential_law_tests {
         .unwrap();
         let keys = key::NativeKeys::new(
             &timed,
-            &grid.caps,
-            grid.scale,
+            (&grid.caps, grid.scale),
             None,
             None,
             IdentityLimits::default(),
@@ -4878,7 +4878,7 @@ mod potential_law_tests {
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
         let timed = TimedSystem::new(&system, "M").unwrap();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Upper");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Upper");
         let reference = world.reference("c");
         let instance = system
             .claim_bindings(&claim.over().unwrap().1)
@@ -5396,7 +5396,7 @@ mod planner_buffer_tests {
         let work = WorkScope::new(crate::timed_world::METER);
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Lower");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Lower");
         let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
             panic!("native delay fraction")
         };
@@ -5419,8 +5419,7 @@ mod planner_buffer_tests {
                 .unwrap();
         let keys = key::NativeKeys::new(
             &timed,
-            &grid.caps,
-            grid.scale,
+            (&grid.caps, grid.scale),
             Some(&reference),
             None,
             IdentityLimits::default(),

@@ -11,35 +11,35 @@ use filament_contract_model::{
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::family::ClaimExtent;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 #[implements("FR-531-AC-35")]
 pub(super) fn rows(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
     emitted_refinements: &HashMap<OccurrenceKey, CheckedNodeId>,
 ) -> Result<Vec<RequirementItemRow>, EmitRefusal> {
     let mut rows = Vec::new();
-    for relation in graph.step_relations() {
+    for relation in graph.checked().step_relations() {
         let occurrence = relation
             .occurrence()
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let claim = emitted
             .get(occurrence.node())
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         push_row(graph, occurrence, claim, &mut rows)?;
     }
     for facts in graph.refinement_facts() {
         let occurrence = facts
             .requirement_occurrence()
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         // Refinements use their FR-375 identity, while their requirement
         // occurrence remains the source key for the requirement record.
         let claim = emitted_refinements
             .get(occurrence)
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         push_row(graph, occurrence, claim, &mut rows)?;
     }
     // These declaration IDs contain no operands; their structural order
@@ -60,7 +60,7 @@ pub(super) fn rows(
 
 #[implements("FR-531-AC-35")]
 fn push_row(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     occurrence: &OccurrenceKey,
     claim: &CheckedNodeId,
     rows: &mut Vec<RequirementItemRow>,
@@ -68,11 +68,11 @@ fn push_row(
     let record = graph
         .requirements()
         .get_kind(occurrence, Capability::TemporalSatisfaction)
-        .ok_or(EmitRefusal::SourceMapInvariant)?;
+        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
     // The model obligation is precisely the declaration's infinite-trace
     // domain. Check the source record rather than inventing an extent.
     let ClaimExtent::Unbounded(domains) = record.requirements().extent() else {
-        return Err(EmitRefusal::SourceMapInvariant);
+        return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
     };
     if domains.len() != 1
         || !domains.iter().any(|(domain, kind)| {
@@ -81,12 +81,12 @@ fn push_row(
                 && kind == fsl_foundation::bound::DomainKind::InfiniteTrace
         })
     {
-        return Err(EmitRefusal::SourceMapInvariant);
+        return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
     }
     rows.push(RequirementItemRow {
         claim: claim.clone(),
         occurrence: checked_occurrence(occurrence.origin())
-            .ok_or(EmitRefusal::SourceMapInvariant)?,
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?,
         kind: CapabilityKind::TemporalSatisfaction,
         extent: RequirementExtent::Unbounded(vec![(
             DomainKey::Node {

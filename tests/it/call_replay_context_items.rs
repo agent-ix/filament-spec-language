@@ -106,7 +106,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
     let item = &items[member.request_index().get()];
     assert_eq!(item.occurrence(), member.occurrence());
     let plugin = BackendId::new("acme");
-    let callable = graph.callable("q").expect("declared");
+    let callable = graph.checked().functions().callable("q").expect("declared");
     let parameter = graph
         .semantic_graph()
         .node(callable.identity().clone())

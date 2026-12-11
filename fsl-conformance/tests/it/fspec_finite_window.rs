@@ -297,7 +297,7 @@ fn compile(scenario: &Scenario) -> Result<Compiled, String> {
         .iter()
         .filter(|form| matches!(form.form(), fsl_forms::DeclarationForm::Temporal(_)))
         .map(|form| {
-            TemporalClockSelection::new(
+            fsl_package::temporal_clock_selection(
                 cst.source().reference().clone(),
                 form.span(),
                 ClockConfiguration::TimestampedEvent {
@@ -1168,12 +1168,13 @@ fn a_finite_window_runner_error_is_an_error_and_cannot_be_keyed() {
         panic!("a runner error was not Settled::Error: {settled:?}");
     };
     assert!(text.contains("no source operator adapter"), "{text}");
-    static KEYED: &[fsl_qualification::test_support::fspec_pending::Pending] = &[fsl_qualification::test_support::fspec_pending::Pending {
-        runner: RUNNER,
-        case: "FWV-X",
-        ticket: "QSL-3027",
-        pin: "FWV-X: no source operator adapter for sometimes",
-    }];
+    static KEYED: &[fsl_qualification::test_support::fspec_pending::Pending] =
+        &[fsl_qualification::test_support::fspec_pending::Pending {
+            runner: RUNNER,
+            case: "FWV-X",
+            ticket: "QSL-3027",
+            pin: "FWV-X: no source operator adapter for sometimes",
+        }];
     let tally = fspec_standard::settle(RUNNER, vec![("FWV-X".to_owned(), settled)], KEYED);
     assert!(tally.keyed.is_empty());
     assert!(

@@ -18,10 +18,10 @@ use fsl_eval::smt::{
     encode_smt_query, Measure, MonitorTable, Refusal, SmtEncodingLimits, SmtEncodingRefusal,
     SmtItem, SmtQueryKind,
 };
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::ObservationLimits;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
@@ -229,7 +229,7 @@ fn world_with_edited_graph(
     document: &[u8],
     contracts: &str,
     profile: &str,
-    (activation, edit): (&str, fn(&mut CheckedGraph)),
+    (activation, edit): (&str, fn(&mut SourceCheckedGraph)),
     formulas: &[&str],
     start: &[(&str, Json)],
 ) -> SmtQuery {
@@ -264,6 +264,7 @@ fn world_with_edited_graph(
     .unwrap_or_else(|refusals| panic!("{unit}: the unit checks: {refusals:?}"));
     edit(&mut graph);
     let clauses: Vec<CheckedTemporalClause> = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .map(|node| node.clause().clone())

@@ -5,8 +5,10 @@
 //! unary `-`, `+`, `-` and `*`; guards, resets, invariants and initial
 //! conditions are Boolean combinations of comparisons of such terms.
 
-use fsl_semantics::check::{ArithmeticOp, CheckedHybridModel, HybridTerm, ModeIndex, VariableIndex};
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{
+    ArithmeticOp, CheckedHybridModel, HybridTerm, ModeIndex, VariableIndex,
+};
 use std::ops::ControlFlow;
 
 use super::expand::{Exp, Expander, TermLocus};
@@ -412,7 +414,7 @@ fn polynomial_gap_with_stats(
 /// [`HybridReplayRefusal`] when expanding a call of the model exhausts
 /// `meter` or the package holds no such function.
 pub fn polynomial_class_gap(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     model: &CheckedHybridModel,
     meter: &mut HybridReplayMeter,
 ) -> Result<Option<UnsupportedConstruct>, HybridReplayRefusal> {
@@ -527,7 +529,7 @@ mod tests {
         Box::leak(exp)
     }
 
-    fn assert_linear_hybrid_walk(graph: &CheckedGraph, depth: usize) {
+    fn assert_linear_hybrid_walk(graph: &SourceCheckedGraph, depth: usize) {
         let term = deep_term(depth);
         let mut expander = Expander::new(graph);
         let mut meter = HybridReplayMeter::new(u64::MAX);
@@ -566,6 +568,8 @@ mod tests {
     fn bounded_branch_conditional_and_call_walks_match_expected_outputs() {
         let graph = super::super::tests::graph_for_class_walk();
         let drag_body_call = graph
+            .checked()
+            .functions()
             .function_state(1)
             .expect("the drag function exists")
             .body()

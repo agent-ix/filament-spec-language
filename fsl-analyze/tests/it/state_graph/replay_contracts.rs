@@ -110,7 +110,10 @@ fn sampled_and_explored_returned_paths_replay_their_evaluated_targets() {
         ));
         assert_eq!(
             first.evaluated_predicates,
-            [(fsl_semantics::check::PredicateRole::Target, true); 2]
+            [(
+                filament_checked::model::state_graph::PredicateRole::Target,
+                true
+            ); 2]
         );
         let second = world
             .replay_evidence(
@@ -162,7 +165,10 @@ fn truncating_a_returned_path_preserves_admission_but_disagrees_on_its_target() 
     ));
     assert_eq!(
         replay.evaluated_predicates,
-        [(fsl_semantics::check::PredicateRole::Target, false)]
+        [(
+            filament_checked::model::state_graph::PredicateRole::Target,
+            false
+        )]
     );
 }
 
@@ -263,15 +269,17 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
     let record = transact(&mut instance, |native| {
         fsl_replay::settle_state_graph(
             native,
-            &fsl_replay::StateGraphMethod {
-                limits: no_samples(),
-                max_depth: None,
-                seed: DEFAULT_WITNESS_SEED,
-                state_constraint: false,
-            },
-            &world.subject(&["g"], UNLIMITED),
-            world.claim("CanStillWin"),
-            &crate::fill::tcb_01_event_position_selection(&world.package),
+            fsl_replay::StateGraphSettlementContext::new(
+                &fsl_replay::StateGraphMethod {
+                    limits: no_samples(),
+                    max_depth: None,
+                    seed: DEFAULT_WITNESS_SEED,
+                    state_constraint: false,
+                },
+                &world.subject(&["g"], UNLIMITED),
+                world.claim("CanStillWin"),
+                &crate::fill::tcb_01_event_position_selection(&world.package),
+            ),
             &mut graph_output_owner,
             &Cancel::new(),
             |offered, replay_owner| {

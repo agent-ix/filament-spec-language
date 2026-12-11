@@ -3,9 +3,11 @@
 
 version = 1
 source = "fsl-package/src"
+# QSL-4442 base-carriers stage: CheckedPackage remains in fsl-package on the
+# writer side until the checker cut; its 10 reader crossings retire with that move.
 
 [ratchet]
-upward = 0
+upward = 10
 sideways = 0
 scc_modules = 21
 
@@ -14,7 +16,6 @@ name = "fsl-package-base"
 rank = 0
 paths = [
     "base",
-    "checked",
     "native_row",
     "number",
     "native_join_failure",
@@ -78,6 +79,7 @@ paths = [
 name = "fsl-package-write"
 rank = 2
 paths = [
+    "checked",
     "analysis_emission",
     "emit",
     "emit_own_evidence",

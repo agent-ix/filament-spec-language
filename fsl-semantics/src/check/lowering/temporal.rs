@@ -37,23 +37,24 @@ use super::{fault, require_admitted, Binder, Binders, Lowering};
 use crate::check::family::OccurrenceRole;
 use crate::check::node_key::{
     Binding, BodyTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MemberTerm,
-    NodeTag, Operation, OperationLaw, Operator,
+    NodeTag, Operation, OperationLaw,
 };
 use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
-use crate::check::temporal_clause::condition::{family, Family, TypedCondition, TypedConditions};
 use crate::check::source_facts::TemporalClauseFacts;
+use crate::check::temporal_clause::condition::{family, Family, TypedCondition, TypedConditions};
 use crate::check::temporal_clause::{CheckedFairnessMember, TimeNominalNode, TimeNominalOrigin};
-use filament_checked::model::protocol::CheckedProtocolTarget;
-use filament_checked::model::task::ClockOp;
-use filament_checked::model::temporal::{
-    AggregateWindow, CheckedAggregate, CheckedFormula, CheckedTemporalClause, FormulaNode,
-    UnaryTemporal,
-};
 use crate::value::member::{FairnessTarget, Member, TimedMember};
+use filament_checked::model::protocol::CheckedProtocolTarget;
+use filament_checked::model::semantic_graph::Operator;
+use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::AggregateKind;
 use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::{
+    AggregateWindow, CheckedAggregate, CheckedFormula, CheckedTemporalClause, FormulaNode,
+    UnaryTemporal,
+};
 use filament_checked::CheckedNode;
 
 type CapturedAggregate = (MemberTerm, Vec<(FormulaPart, Option<usize>)>);
@@ -444,44 +445,50 @@ impl Lowering<'_> {
                         .get(member)
                         .ok_or_else(|| stage_fault(&claim, "protocol-fairness-index-valid"))?;
                     let location = at(TemporalSite::Fairness(source));
-                    let members =
-                        self.protocol_members
-                            .get(constraint.protocol())
-                            .ok_or_else(|| {
-                                stage_fault(&location, "protocol-fairness-target-lowered")
-                            })?;
+                    let members = self
+                        .protocol_members
+                        .get(constraint.protocol())
+                        .ok_or_else(|| {
+                            stage_fault(&location, "protocol-fairness-target-lowered")
+                        })?;
                     let target = match constraint.target() {
-                CheckedProtocolTarget::Root => {
-                    FairnessTarget::ProtocolRoot {
+                        CheckedProtocolTarget::Root => FairnessTarget::ProtocolRoot {
                             node: members.clause.clone(),
-                    }
-                }
-                CheckedProtocolTarget::AttemptNode { node } => {
-                    FairnessTarget::AttemptNode {
-                        node: members.nodes.get(node).cloned().ok_or_else(|| {
-                            stage_fault(&location, "attempt-fairness-node-emitted")
-                        }).and_then(|node| require_admitted(node, &location))?,
-                    }
-                }
-                CheckedProtocolTarget::Branch {
-                    parallel,
-                    branch,
-                } => {
-                    FairnessTarget::ParallelBranch {
-                        parallel: members.nodes.get(parallel).cloned().ok_or_else(|| {
-                            stage_fault(&location, "branch-fairness-node-emitted")
-                        }).and_then(|node| require_admitted(node, &location))?,
-                        branch: Identifier::new(branch.clone())
-                            .map_err(|_| stage_fault(&location, "branch-fairness-label-valid"))?,
-                    }
-                }
-                CheckedProtocolTarget::CompensationTemplate {
-                    index,
-                } => FairnessTarget::CompensationTemplate {
-                    node: members.compensations.get(index).cloned().ok_or_else(|| {
-                        stage_fault(&location, "compensation-fairness-node-emitted")
-                    })?,
-                },
+                        },
+                        CheckedProtocolTarget::AttemptNode { node } => {
+                            FairnessTarget::AttemptNode {
+                                node: members
+                                    .nodes
+                                    .get(node)
+                                    .cloned()
+                                    .ok_or_else(|| {
+                                        stage_fault(&location, "attempt-fairness-node-emitted")
+                                    })
+                                    .and_then(|node| require_admitted(node, &location))?,
+                            }
+                        }
+                        CheckedProtocolTarget::Branch { parallel, branch } => {
+                            FairnessTarget::ParallelBranch {
+                                parallel: members
+                                    .nodes
+                                    .get(parallel)
+                                    .cloned()
+                                    .ok_or_else(|| {
+                                        stage_fault(&location, "branch-fairness-node-emitted")
+                                    })
+                                    .and_then(|node| require_admitted(node, &location))?,
+                                branch: Identifier::new(branch.clone()).map_err(|_| {
+                                    stage_fault(&location, "branch-fairness-label-valid")
+                                })?,
+                            }
+                        }
+                        CheckedProtocolTarget::CompensationTemplate { index } => {
+                            FairnessTarget::CompensationTemplate {
+                                node: members.compensations.get(index).cloned().ok_or_else(
+                                    || stage_fault(&location, "compensation-fairness-node-emitted"),
+                                )?,
+                            }
+                        }
                     };
                     (constraint.kind(), constraint.granularity(), target, source)
                 }

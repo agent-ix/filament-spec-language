@@ -44,7 +44,7 @@ pub use handoff::RefinementHandoffRefusal;
 
 pub(crate) fn refinement_step_rows(package: &CheckedPackage, key: &NodeKey) -> Option<u64> {
     package
-        .graph()
+        .checker_record()
         .refinement_emitting(key)
         .map(|(refinement, _)| refinement.steps().len())
         .and_then(|rows| u64::try_from(rows).ok())
@@ -86,7 +86,7 @@ pub struct RefinementQuerySubject<'a> {
     pub meter: ScalarLimits,
     /// The ceiling on the canonical bytes of each package emission the
     /// item's analysis makes (`emit.output_bytes`, FR-264 Behavior 5).
-    pub emit: fsl_package::EmitLimits,
+    pub emit: fsl_package_base::EmitLimits,
     /// The ADR-014 B-4 proof bounds the item is qualified by.
     pub proof_bounds: Vec<ProofBound>,
 }
@@ -124,7 +124,7 @@ impl<'a> RefinementQuerySubject<'a> {
         universes: Vec<RefinementUniverse>,
         max_candidates: u64,
         meter: ScalarLimits,
-        emit: fsl_package::EmitLimits,
+        emit: fsl_package_base::EmitLimits,
     ) -> Self {
         Self {
             packages,
@@ -399,13 +399,14 @@ impl CheckedClosureHandle {
     /// name declared as another kind, or a refinement with no emitted node.
     pub fn refinement_node_key(&self, name: &str) -> Result<NodeKey, RefinementKeyRefusal> {
         use filament_checked::model::refinement::RefinementEmissionFailure;
-        let graph = self.checked_package().graph();
+        let graph = self.checked_package().checker_record();
         let Some(refinement) = graph
+            .checked()
             .refinements()
             .iter()
             .find(|refinement| refinement.name() == name)
         else {
-            return Err(if graph.state_clause(name).is_some() {
+            return Err(if graph.checked().state_clause(name).is_some() {
                 RefinementKeyRefusal::NotARefinement {
                     name: name.to_owned(),
                 }

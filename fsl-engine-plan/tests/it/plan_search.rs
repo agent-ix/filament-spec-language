@@ -426,7 +426,7 @@ fn search_source_for_populations<R: PlanRules>(
     };
     let mut checker = CheckedPackagePlanCertificateChecker::new(
         &world.package,
-        &world.package.graph().syntheses()[0],
+        &world.package.checker_record().syntheses()[0],
         binding,
         policies,
         scalar_limits,
@@ -1203,8 +1203,8 @@ fn source_policy_reads_share_the_request_work_counter() {
         .into_iter()
         .next()
         .expect("one initial state");
-    let node = &world.package.graph().temporal_clauses()[0];
-    let synthesis = &world.package.graph().syntheses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
+    let synthesis = &world.package.checker_record().syntheses()[0];
     let mut calibration = CheckedPlanReader::new(
         &world.package,
         synthesis,
@@ -1223,7 +1223,7 @@ fn source_policy_reads_share_the_request_work_counter() {
         work_units: one_read,
         ..UNLIMITED
     };
-    let synthesis = &world.package.graph().syntheses()[0];
+    let synthesis = &world.package.checker_record().syntheses()[0];
     for next in ["other-policy", "advance", "terminal"] {
         let mut rules =
             CheckedPlanReader::new(&world.package, synthesis, &system, vec![node, node], limits)
@@ -1269,7 +1269,7 @@ fn source_policy_instances_share_the_request_work_counter() {
         .into_iter()
         .next()
         .expect("one initial state");
-    let node = &both.package.graph().temporal_clauses()[0];
+    let node = &both.package.checked().temporal_clauses()[0];
     let mut calibration = Meter::new(UNLIMITED);
     assert_eq!(
         read_clause(
@@ -1295,7 +1295,7 @@ fn source_policy_instances_share_the_request_work_counter() {
     assert_eq!(
         read_clause(
             &system,
-            &both.package.graph().temporal_clauses()[0],
+            &both.package.checked().temporal_clauses()[0],
             std::slice::from_ref(&state),
             false,
             &mut meter,
@@ -1335,10 +1335,10 @@ fn source_policy_acceptance_requires_closed_truth_and_raw_clause_reading() {
             .into_iter()
             .next()
             .expect("one initial state");
-        let node = &world.package.graph().temporal_clauses()[0];
+        let node = &world.package.checked().temporal_clauses()[0];
         let mut rules = SourcePlan::new(
             &world.package,
-            &world.package.graph().syntheses()[0],
+            &world.package.checker_record().syntheses()[0],
             &system,
             vec![node],
             UNLIMITED,
@@ -1488,7 +1488,7 @@ fn finite_reference_arguments_drain_two_servers_and_survive_replay() {
     .expect("the real servers admit");
     let mut rules = SourcePlan::new(
         &world.package,
-        &world.package.graph().syntheses()[0],
+        &world.package.checker_record().syntheses()[0],
         &system,
         vec![],
         UNLIMITED,
@@ -1635,7 +1635,7 @@ fn finite_reference_and_enum_arguments_follow_typed_product_order() {
     for _ in 0..2 {
         let mut rules = SourcePlan::new(
             &world.package,
-            &world.package.graph().syntheses()[0],
+            &world.package.checker_record().syntheses()[0],
             &system,
             vec![],
             UNLIMITED,
@@ -1697,7 +1697,7 @@ fn finite_arguments_keep_mixed_receiver_types_and_source_union_cases() {
             .simulation,
     )
     .unwrap();
-    let synthesis = &world.package.graph().syntheses()[0];
+    let synthesis = &world.package.checker_record().syntheses()[0];
     assert_eq!(synthesis.plan().unwrap().shape().receiver_cases().len(), 2);
     let mut rules = SourcePlan::new(&world.package, synthesis, &system, vec![], UNLIMITED).unwrap();
     let result = search_source_for_populations(
@@ -1776,7 +1776,7 @@ fn finite_reference_arguments_over_an_empty_population_have_no_invocations() {
     assert_eq!(began, 0);
     let mut rules = SourcePlan::new(
         &world.package,
-        &world.package.graph().syntheses()[0],
+        &world.package.checker_record().syntheses()[0],
         &system,
         vec![],
         UNLIMITED,
@@ -2024,7 +2024,7 @@ fn finite_argument_retention_denies_the_exact_named_occurrence_bound() {
     );
     let mut rules = SourcePlan::new(
         &world.package,
-        &world.package.graph().syntheses()[0],
+        &world.package.checker_record().syntheses()[0],
         &system,
         vec![],
         limits,
@@ -2490,7 +2490,7 @@ fn native_outcomes_keep_all_results_in_result_then_state_order() {
         "post Chosen using v on M::Counter::choose { (not result and self.number >= 1) or (result and self.number <= 1) }\n",
         &[("c", json!({"number":{"integer":"0"}}))],
     );
-        let types = world.package.graph().scope().types();
+        let types = world.package.checked().scope().types();
         let counter = types
             .object_types()
             .find(|object| object.name() == "M::Counter")
@@ -2947,7 +2947,7 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
         "type Cost = Decimal[0,10000;2,2;exact];",
     );
     let system = world_system(&world);
-    let synthesis = &world.package.graph().syntheses()[0];
+    let synthesis = &world.package.checker_record().syntheses()[0];
     let mut rules = SourcePlan::new(&world.package, synthesis, &system, vec![], UNLIMITED).unwrap();
     let result = search_source(
         &world,
@@ -3036,7 +3036,7 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
         let cancel = Cancel::new();
         let source = SourcePlan::new(
             &world.package,
-            &world.package.graph().syntheses()[0],
+            &world.package.checker_record().syntheses()[0],
             &system,
             vec![],
             UNLIMITED,
@@ -3091,7 +3091,7 @@ fn lambda_objective_certificate_rejects_a_forged_accumulated_total() {
     for forged in [false, true] {
         let mut rules = SourcePlan::new(
             &world.package,
-            &world.package.graph().syntheses()[0],
+            &world.package.checker_record().syntheses()[0],
             &system,
             vec![],
             UNLIMITED,
@@ -3147,7 +3147,7 @@ fn lambda_objective_certificate_rejects_a_forged_initial_offset() {
     ] {
         let mut rules = SourcePlan::new(
             &world.package,
-            &world.package.graph().syntheses()[0],
+            &world.package.checker_record().syntheses()[0],
             &system,
             vec![],
             UNLIMITED,
@@ -3203,7 +3203,7 @@ fn lambda_objective_classification_preserves_whole_plan_terms_and_default_length
         let system = world_system(&world);
         let mut rules = SourcePlan::new(
             &world.package,
-            &world.package.graph().syntheses()[0],
+            &world.package.checker_record().syntheses()[0],
             &system,
             vec![],
             UNLIMITED,
@@ -3522,10 +3522,10 @@ fn assert_policy_diamond(unit_contracts: bool) {
     ] {
         let world = policy_diamond_world(formula, unit_contracts);
         if !unit_contracts {
-            assert!(world.package.graph().state_clauses().is_empty());
-            assert_eq!(world.package.graph().operation_clauses().len(), 8);
+            assert!(world.package.checked().state_clauses().is_empty());
+            assert_eq!(world.package.checked().operation_clauses().len(), 8);
         }
-        let types = world.package.graph().scope().types();
+        let types = world.package.checked().scope().types();
         let counter = types
             .object_types()
             .find(|object| object.name() == "M::Counter")
@@ -3544,12 +3544,12 @@ fn assert_policy_diamond(unit_contracts: bool) {
             ("0".to_owned(), "4".to_owned())
         );
         let system = world_system(&world);
-        let node = &world.package.graph().temporal_clauses()[0];
+        let node = &world.package.checked().temporal_clauses()[0];
         let mut retained = None;
         for _ in 0..2 {
             let mut rules = SourcePlan::new(
                 &world.package,
-                &world.package.graph().syntheses()[0],
+                &world.package.checker_record().syntheses()[0],
                 &system,
                 vec![node],
                 UNLIMITED,
@@ -3644,9 +3644,9 @@ fn assert_policy_diamond_forgery(unit_contracts: bool) {
     let system = world_system(&world);
     let mut rules = SourcePlan::new(
         &world.package,
-        &world.package.graph().syntheses()[0],
+        &world.package.checker_record().syntheses()[0],
         &system,
-        vec![&world.package.graph().temporal_clauses()[0]],
+        vec![&world.package.checked().temporal_clauses()[0]],
         UNLIMITED,
     )
     .unwrap();
@@ -3654,7 +3654,7 @@ fn assert_policy_diamond_forgery(unit_contracts: bool) {
         &world,
         &system,
         &mut rules,
-        vec![&world.package.graph().temporal_clauses()[0]],
+        vec![&world.package.checked().temporal_clauses()[0]],
         UNLIMITED,
         PlanSearchRequest {
             lengths: PlanLengths::new(0, 3).unwrap(),
@@ -3684,9 +3684,9 @@ fn assert_policy_diamond_forgery(unit_contracts: bool) {
     ] {
         let mut rules = SourcePlan::new(
             &world.package,
-            &world.package.graph().syntheses()[0],
+            &world.package.checker_record().syntheses()[0],
             &system,
-            vec![&world.package.graph().temporal_clauses()[0]],
+            vec![&world.package.checked().temporal_clauses()[0]],
             UNLIMITED,
         )
         .unwrap();
@@ -3694,7 +3694,7 @@ fn assert_policy_diamond_forgery(unit_contracts: bool) {
             &world,
             &system,
             &mut rules,
-            vec![&world.package.graph().temporal_clauses()[0]],
+            vec![&world.package.checked().temporal_clauses()[0]],
             UNLIMITED,
             PlanSearchRequest {
                 lengths: PlanLengths::new(0, 3).unwrap(),
@@ -3725,9 +3725,9 @@ fn positive_source_policy_certificate_rejects_a_substituted_monitor() {
     let system = world_system(&world);
     let mut rules = SourcePlan::new(
         &world.package,
-        &world.package.graph().syntheses()[0],
+        &world.package.checker_record().syntheses()[0],
         &system,
-        vec![&world.package.graph().temporal_clauses()[0]],
+        vec![&world.package.checked().temporal_clauses()[0]],
         UNLIMITED,
     )
     .unwrap();
@@ -3739,7 +3739,7 @@ fn positive_source_policy_certificate_rejects_a_substituted_monitor() {
         &world,
         &system,
         &mut rules,
-        vec![&world.package.graph().temporal_clauses()[0]],
+        vec![&world.package.checked().temporal_clauses()[0]],
         UNLIMITED,
         PlanSearchRequest {
             lengths: PlanLengths::new(0, 3).unwrap(),
@@ -3768,7 +3768,7 @@ fn positive_source_policy_accounting_and_cancellation_keep_the_original_session(
     use fsl_engine_plan::plan_source::SourcePlan;
     let world = positive_policy_world("always holds(c.number >= 0)");
     let system = world_system(&world);
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let initial = system
         .try_initial()
         .expect("the fixture native initial domain constructs")
@@ -3792,7 +3792,7 @@ fn positive_source_policy_accounting_and_cancellation_keep_the_original_session(
     ] {
         let mut rules = SourcePlan::new(
             &world.package,
-            &world.package.graph().syntheses()[0],
+            &world.package.checker_record().syntheses()[0],
             &system,
             vec![node, node],
             limits,
@@ -3806,7 +3806,7 @@ fn positive_source_policy_accounting_and_cancellation_keep_the_original_session(
         let system = world_system(&world);
         let mut rules = SourcePlan::new(
             &world.package,
-            &world.package.graph().syntheses()[0],
+            &world.package.checker_record().syntheses()[0],
             &system,
             vec![node],
             UNLIMITED,
@@ -3852,7 +3852,7 @@ fn positive_source_policy_instances_preserve_order_and_original_denials() {
         );
         let keys: Vec<_> = start.iter().map(|(key, _)| *key).collect();
         let system = ModelSystem::new(world.subject(&keys, UNLIMITED).simulation).unwrap();
-        let node = &world.package.graph().temporal_clauses()[0];
+        let node = &world.package.checked().temporal_clauses()[0];
         let over = &node.clause().over().1;
         let expected = system.instances(over).unwrap();
         let actual = system
@@ -3883,7 +3883,7 @@ fn positive_source_policy_instances_preserve_order_and_original_denials() {
         }
         let mut rules = SourcePlan::new(
             &world.package,
-            &world.package.graph().syntheses()[0],
+            &world.package.checker_record().syntheses()[0],
             &system,
             vec![node],
             UNLIMITED,
@@ -3918,7 +3918,7 @@ fn source_policy_instances_exclude_unadmitted_universe_keys() {
     let world = source_policy_world(&[("c", json!({"value": {"integer": "0"}}))]);
     let system = ModelSystem::new(world.subject(&["c", "created-later"], UNLIMITED).simulation)
         .expect("the population is bounded");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let actual = system
         .instances_with_meter(&node.clause().over().1, &mut Meter::new(UNLIMITED))
         .expect("the metered listing succeeds");
@@ -3957,10 +3957,10 @@ fn positive_source_policy_stage_boundary_keeps_required_future_forms_explicit() 
             .into_iter()
             .next()
             .expect("one initial state");
-        let node = &world.package.graph().temporal_clauses()[0];
+        let node = &world.package.checked().temporal_clauses()[0];
         let mut rules = SourcePlan::new(
             &world.package,
-            &world.package.graph().syntheses()[0],
+            &world.package.checker_record().syntheses()[0],
             &system,
             vec![node],
             UNLIMITED,
@@ -4012,7 +4012,7 @@ fn prepared_policy_readers_release_observations_and_read_changed_states() {
             .1;
     }
     assert_eq!(world.extra.domain.integer(&violating, "c", "number"), 4);
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let instance = system.instances(&node.clause().over().1).unwrap().remove(0);
     let policy = StepPolicy::new(node.clause()).unwrap();
     let mut meter = Meter::new(UNLIMITED);
@@ -4042,7 +4042,7 @@ fn prepared_policy_readers_release_observations_and_read_changed_states() {
     }
     let mut rules = fsl_engine_plan::plan_source::SourcePlan::new(
         &world.package,
-        &world.package.graph().syntheses()[0],
+        &world.package.checker_record().syntheses()[0],
         &system,
         vec![node],
         UNLIMITED,
@@ -4071,14 +4071,14 @@ fn prepared_policy_readers_fund_cold_storage_and_keep_actual_atom_work() {
     use fsl_eval::simulation::model::PreparedClauseLetters;
     let world = positive_policy_world("always holds(c.number >= 0)");
     let system = world_system(&world);
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let state = system
         .try_initial()
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let mut rules = SourcePlan::new(
         &world.package,
-        &world.package.graph().syntheses()[0],
+        &world.package.checker_record().syntheses()[0],
         &system,
         vec![node],
         UNLIMITED,
@@ -4177,7 +4177,7 @@ fn prepared_policy_readers_preserve_exact_bounds_and_first_unpaid_event() {
     use fsl_engine_plan::plan_source::SourcePlan;
     use fsl_eval::automaton::{PolicyState, SafetyState, StepPolicy};
     let world = positive_policy_world("always holds(c.number >= 0)");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let policy = StepPolicy::new(node.clause()).unwrap();
     let before = policy
         .encode_source_monitor(
@@ -4189,7 +4189,7 @@ fn prepared_policy_readers_preserve_exact_bounds_and_first_unpaid_event() {
     let system = world_system(&world);
     let mut rules = SourcePlan::new(
         &world.package,
-        &world.package.graph().syntheses()[0],
+        &world.package.checker_record().syntheses()[0],
         &system,
         vec![node],
         UNLIMITED,
@@ -4228,7 +4228,7 @@ fn prepared_policy_readers_preserve_exact_bounds_and_first_unpaid_event() {
         };
         let mut rules = SourcePlan::new(
             &world.package,
-            &world.package.graph().syntheses()[0],
+            &world.package.checker_record().syntheses()[0],
             &system,
             vec![node],
             limits,
@@ -4317,7 +4317,7 @@ fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
     use fsl_eval::simulation::model::ExpansionLimits;
     use fsl_foundation::budget::DiagnosticBudget;
     let world = positive_policy_world("always holds(c.number >= 0)");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     for diagnostic in [false, true] {
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
@@ -4338,7 +4338,7 @@ fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
                 .remove(0);
             let mut rules = SourcePlan::new(
                 &world.package,
-                &world.package.graph().syntheses()[0],
+                &world.package.checker_record().syntheses()[0],
                 &system,
                 vec![node],
                 UNLIMITED,
@@ -4409,7 +4409,7 @@ fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
         world_system(&world).for_diagnostics(&budget, ExpansionLimits { max_candidates: 0 });
     let mut rules = SourcePlan::new(
         &world.package,
-        &world.package.graph().syntheses()[0],
+        &world.package.checker_record().syntheses()[0],
         &system,
         vec![node],
         UNLIMITED,
@@ -4464,10 +4464,10 @@ fn prepared_policy_readers_preserve_cold_empty_close_and_malformed_monitors() {
         &[],
     );
     let system = ModelSystem::new(world.subject(&[], UNLIMITED).simulation).unwrap();
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let mut rules = SourcePlan::new(
         &world.package,
-        &world.package.graph().syntheses()[0],
+        &world.package.checker_record().syntheses()[0],
         &system,
         vec![node],
         UNLIMITED,
@@ -4516,7 +4516,7 @@ fn prepared_policy_readers_preserve_cold_empty_close_and_malformed_monitors() {
         let no_policy = policies.is_empty();
         let mut rules = SourcePlan::new(
             &world.package,
-            &world.package.graph().syntheses()[0],
+            &world.package.checker_record().syntheses()[0],
             &system,
             policies.clone(),
             UNLIMITED,

@@ -173,7 +173,7 @@ mod catalogue_verdicts {
             ));
             let invariant = world
                 .package
-                .graph()
+                .checked()
                 .state_clauses()
                 .iter()
                 .find(|clause| clause.name() == "Safe")
@@ -282,7 +282,7 @@ mod catalogue_verdicts {
         );
         let clause = world
             .package
-            .graph()
+            .checked()
             .state_clauses()
             .iter()
             .find(|clause| clause.name() == "Safe")
@@ -390,7 +390,7 @@ mod catalogue_verdicts {
         let world = ring.world_with(body);
         let clause = world
             .package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|clause| clause.clause().name() == "Never")
@@ -714,7 +714,7 @@ mod catalogue_verdicts {
             let world = case.world_with(&formula);
             let clause = world
                 .package
-                .graph()
+                .checked()
                 .temporal_clauses()
                 .iter()
                 .find(|clause| clause.clause().name() == "Visit")

@@ -90,10 +90,11 @@ fn assemble_units_with_models(
 /// The source span of one checked temporal clause, read from the facts the
 /// checker keeps beside it, which are index-aligned in the graph.
 pub(crate) fn temporal_span(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     clause: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> fsl_foundation::Span {
     let index = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .position(|candidate| std::ptr::eq(candidate, clause))
@@ -300,14 +301,14 @@ fn h() -> FunctionDeclaration {
     )
 }
 
-fn graph_of(functions: Vec<FunctionDeclaration>) -> fsl_semantics::CheckedGraph {
+fn graph_of(functions: Vec<FunctionDeclaration>) -> fsl_semantics::check::SourceCheckedGraph {
     graph_of_named("pkg", functions)
 }
 
 fn graph_of_named(
     package_name: &str,
     functions: Vec<FunctionDeclaration>,
-) -> fsl_semantics::CheckedGraph {
+) -> fsl_semantics::check::SourceCheckedGraph {
     let mut declarations = PackageDeclarations::new(
         source(),
         package_name,
@@ -378,7 +379,10 @@ pub(crate) fn check_prepared(
     mode: CheckMode,
     limits: CheckingLimits,
 ) -> Result<
-    (fsl_semantics::CheckedGraph, crate::UseEmissionBudget),
+    (
+        fsl_semantics::check::SourceCheckedGraph,
+        crate::UseEmissionBudget,
+    ),
     Vec<fsl_semantics::check::SemanticCheckRefusal>,
 > {
     let mut owner = crate::UseEmissionBudget::new(ceiling(), &filament_exact::Cancel::new());
@@ -409,7 +413,7 @@ pub(crate) fn check_linked_prepared(
 /// `package` emitted with every occurrence placed at the whole of the unit it
 /// was checked from, so each declared node's regions name its owner's source.
 fn emit(package: &CheckedPackage) -> Emission {
-    emit_under(package, package.graph().source())
+    emit_under(package, package.checker_record().source())
 }
 
 /// `package` emitted with every occurrence placed at the whole of `source`.
@@ -442,7 +446,7 @@ pub(super) fn body_rows(
 
 /// The emitted package's own JSON, operand slots and rows as written.
 pub(super) fn raw_wire(emission: &Emission) -> Value {
-    serde_json::from_slice(emission.package.bytes()).expect("the wire is JSON")
+    serde_json::from_slice(emission.package().bytes()).expect("the wire is JSON")
 }
 
 /// The emitted graph's typed nodes as IR's reader admits them from the bytes,
@@ -450,7 +454,7 @@ pub(super) fn raw_wire(emission: &Emission) -> Value {
 /// were encoded from (an emission does not retain them).
 pub(crate) fn typed_nodes(emission: &Emission) -> Vec<CheckedSemanticNodeV2> {
     match filament_contract_model::CheckedPackageV2::read(
-        emission.package.bytes(),
+        emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         emission.evidence(),
     ) {
@@ -489,7 +493,7 @@ fn operand_slot_rows_preserve_the_retained_document_graph() {
             )));
         }
     }
-    let graph_regions = package.graph();
+    let graph_regions = package.checker_record();
     let typed = emitted_document_nodes(
         &package,
         |location| graph_regions.region(location),
@@ -534,13 +538,17 @@ fn operand_slot_numbering_visits_only_identity_paths_in_canonical_order() {
             "package": "dependency", "ordinal": 0, "path": ["derived", {"node": 99}]
         }}
     });
-    let bytes = filament_canonical::to_vec(&value, ceiling().canonical()).unwrap();
+    let bytes = filament_canonical::to_vec(
+        &value,
+        fsl_package_base::internal::canonical_limits(ceiling()),
+    )
+    .unwrap();
     assert_eq!(
         operand_entries(&bytes, ceiling()).unwrap(),
         [7, 2, 7].map(CheckedOperandEntry::Node)
     );
     let (_, emission) = emit_from_text("function f using v(): Integer pure { 1 }\n");
-    let graph = WireGraph::read_package_bytes(emission.package.bytes()).unwrap();
+    let graph = WireGraph::read_package_bytes(emission.package().bytes()).unwrap();
     let mut nodes = typed_nodes(&emission);
     let foreign = CheckedTerm::DependencyReference {
         package: "dependency".into(),
@@ -645,7 +653,7 @@ fn read_evidence(emission: &Emission) -> CheckedPackageEvidence {
 /// FSL's full I2 read of `emission` against `evidence`.
 fn read_with(emission: &Emission, evidence: &CheckedPackageEvidence) -> Read {
     read_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         evidence,
@@ -1043,18 +1051,18 @@ fn verified_exports(emission: &Emission) -> BTreeMap<String, String> {
 #[test]
 fn emitted_package_envelope_is_canonical_deterministic_and_self_identifying() {
     let emission = emit(&package(vec![f()]));
-    let bytes = emission.package.bytes();
+    let bytes = emission.package().bytes();
     // Canonical: re-encoding the parsed envelope reproduces the bytes.
     let wire: Value = serde_json::from_slice(bytes).expect("the envelope is JSON");
     assert_eq!(
         crate::emit::tests::wire_bytes(&wire).expect("a Value serializes"),
         bytes
     );
-    assert_eq!(emission.package.name(), "pkg");
+    assert_eq!(emission.package().name(), "pkg");
     // Deterministic bytes and independently admitted structure.
-    assert_eq!(emit(&package(vec![f()])).package.bytes(), bytes);
+    assert_eq!(emit(&package(vec![f()])).package().bytes(), bytes);
     let other = emit(&package(vec![f(), t()]));
-    assert_ne!(other.package.bytes(), emission.package.bytes());
+    assert_ne!(other.package().bytes(), emission.package().bytes());
     assert!(
         matches!(read_back(&emission), Read::Verified { .. }),
         "the golden envelope must be reader-admitted"
@@ -1094,11 +1102,11 @@ fn a_function_identity_survives_emission_and_the_i2_read() {
         let after_check = graph.function_identity("t").expect("t is declared");
         let package = CheckedPackage::link(graph);
         let after_link = package
-            .graph()
+            .checker_record()
             .function_identity("t")
             .expect("t is declared");
         let emission = emit(&package);
-        assert_eq!(emission.omitted, []);
+        assert_eq!(emission.omitted(), []);
         let after_read = verified_exports(&emission)["t"].clone();
         assert_eq!(after_check, after_link);
         assert_eq!(after_read, after_check.to_string());
@@ -1390,7 +1398,7 @@ fn recursive_f() -> CheckedPackage {
 /// Every node of `package` as the emission arm writes it, in graph order,
 /// including any node the emitter would omit.
 fn written_nodes(package: &CheckedPackage) -> Vec<Value> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let mut recorded = recorded_occurrences(graph).expect("every role is FR-322's");
     let candidates: Vec<Candidate<'_>> = graph
         .semantic_graph()
@@ -1434,7 +1442,11 @@ fn written_nodes(package: &CheckedPackage) -> Vec<Value> {
     nodes
         .iter()
         .map(|node| {
-            let bytes = filament_canonical::to_vec(node, ceiling().canonical()).unwrap();
+            let bytes = filament_canonical::to_vec(
+                node,
+                fsl_package_base::internal::canonical_limits(ceiling()),
+            )
+            .unwrap();
             serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
         })
         .collect()
@@ -1583,7 +1595,7 @@ fn every_emitted_node_has_its_recorded_occurrences() {
     let emission = emit(&package);
     let wire = wire(&emission);
     let recorded: BTreeSet<(String, String, u64)> = package
-        .graph()
+        .checker_record()
         .occurrences()
         .map(|(key, origin, _)| (key.to_string(), origin.role().to_string(), origin.ordinal()))
         .collect();
@@ -1637,9 +1649,9 @@ fn every_emitted_node_has_its_recorded_occurrences() {
 #[test]
 fn a_function_with_parameters_is_written_whole() {
     let package = package(vec![both(), t()]);
-    let both_key = package.graph().function_identity("both").unwrap();
+    let both_key = package.checker_record().function_identity("both").unwrap();
     let emission = emit(&package);
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let parameters = nodes(&wire)
         .iter()
@@ -1728,7 +1740,7 @@ fn a_record_and_a_tuple_are_written_with_their_declarations() {
         );
         assert!(
             package
-                .graph()
+                .checker_record()
                 .occurrences()
                 .any(
                     |(_, origin, location)| origin.role().as_str() == "declaration"
@@ -1738,7 +1750,7 @@ fn a_record_and_a_tuple_are_written_with_their_declarations() {
         );
     }
     let emission = emit(&package);
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let exports = verified_exports(&emission);
     let wire = wire(&emission);
     for (name, form) in [("Point", "record"), ("Pair", "tuple")] {
@@ -1764,7 +1776,7 @@ fn a_record_and_a_tuple_are_written_with_their_declarations() {
 #[test]
 fn a_declaration_without_its_occurrence_is_omitted() {
     let package = declared_types(Vec::new(), Vec::new());
-    let graph = package.graph();
+    let graph = package.checker_record();
     let mut recorded = recorded_occurrences(graph).expect("every role is FR-322's");
     let point = graph
         .semantic_graph()
@@ -1886,7 +1898,7 @@ fn one_enum_declaration_bound_twice_is_declared_once() {
     assert_eq!(key, second.declaration.key());
     let package = declared_types(vec![first, second], Vec::new());
     let declarations = package
-        .graph()
+        .checker_record()
         .occurrences()
         .filter(|(node, origin, _)| *node == key && origin.role().as_str() == "declaration")
         .count();
@@ -1901,7 +1913,7 @@ fn one_enum_declaration_bound_twice_is_declared_once() {
 fn a_recursive_record_is_written_with_its_declaration() {
     let package = tree();
     let emission = emit(&package);
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     assert!(verified_exports(&emission).contains_key("Tree"));
     let wire = wire(&emission);
     let record = declared(&wire, "Tree");
@@ -1995,16 +2007,16 @@ fn enum_declaration_and_member_nodes_are_written() {
     );
     let package = declared_types(vec![local, foreign], vec![ready, keep]);
     let parameter = package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .nodes()
         .find(|node| node.semantic_form() == "parameter")
         .expect("keep's parameter node");
     assert_eq!(parameter.semantic_type(), Some(status.clone()));
-    let keep_key = package.graph().function_identity("keep").unwrap();
+    let keep_key = package.checker_record().function_identity("keep").unwrap();
     let emission = emit(&package);
     let omitted: BTreeMap<NodeKey, &OmissionCause> = emission
-        .omitted
+        .omitted()
         .iter()
         .map(|omission| {
             let wire = serde_json::to_value(&omission.node).expect("an omitted node id encodes");
@@ -2088,12 +2100,15 @@ fn a_recursion_group_holding_an_application_is_written() {
     );
     for (package, function) in [(package(vec![g, t()]), "g"), (recursive_f(), "f")] {
         let members: Vec<&SemanticNode> = package
-            .graph()
+            .checker_record()
             .semantic_graph()
             .nodes()
             .filter(|node| node.recursion().is_some())
             .collect();
-        let key = package.graph().function_identity(function).unwrap();
+        let key = package
+            .checker_record()
+            .function_identity(function)
+            .unwrap();
         assert!(
             members.iter().any(|node| node.key() == key),
             "{function} is in its own group"
@@ -2110,7 +2125,7 @@ fn a_recursion_group_holding_an_application_is_written() {
             "{function}'s group holds application nodes"
         );
         let emission = emit(&package);
-        assert_eq!(emission.omitted, [], "{function}");
+        assert_eq!(emission.omitted(), [], "{function}");
         let wire = wire(&emission);
         let written = nodes(&wire)
             .iter()
@@ -2209,7 +2224,7 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
     fn classify(result: Result<Emission, EmitRefusal>) -> Seen {
         match result {
             Ok(emission) => Seen::Written {
-                omitting: !emission.omitted.is_empty(),
+                omitting: !emission.omitted().is_empty(),
             },
             Err(EmitRefusal::NothingToEmit { .. }) => {
                 panic!("the fixture is a checked package with nodes to emit")
@@ -2300,7 +2315,6 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
                 EmitRefusal::UseLocationLimit { .. }
                 | EmitRefusal::UseLocationAllocation { .. }
                 | EmitRefusal::UseLocationEntryAllocation { .. }
-                | EmitRefusal::UseLocationKeyAllocation { .. }
                 | EmitRefusal::UseLocationSizeOverflow { .. }
                 | EmitRefusal::SourceUseOwnerRequired
                 | EmitRefusal::SourceUseContextChanged
@@ -2317,7 +2331,7 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
             Err(EmitRefusal::ProbabilisticModelNotEmitted { .. }) => {
                 panic!("the fixture set declares no random parameter, reward or workload")
             }
-            Err(EmitRefusal::TimedModelNotEmitted { .. } | EmitRefusal::TimedOrder(_)) => {
+            Err(EmitRefusal::TimedOrder(_)) => {
                 panic!("the fixture set declares no timed model")
             }
         }
@@ -2550,7 +2564,9 @@ fn call_source() -> RawSourceRef {
 }
 
 /// `functions`, checked (not yet linked) against [`call_source`].
-fn checked_call_package(functions: Vec<FunctionDeclaration>) -> fsl_semantics::CheckedGraph {
+fn checked_call_package(
+    functions: Vec<FunctionDeclaration>,
+) -> fsl_semantics::check::SourceCheckedGraph {
     let mut declarations = PackageDeclarations::new(
         call_source(),
         "pkg",
@@ -2569,7 +2585,7 @@ fn checked_call_package(functions: Vec<FunctionDeclaration>) -> fsl_semantics::C
 /// The call node's own key and (identity, role, ordinal) occurrence,
 /// resolved against `checked`.
 fn call_identity_and_location(
-    checked: &fsl_semantics::CheckedGraph,
+    checked: &fsl_semantics::check::SourceCheckedGraph,
 ) -> (NodeKey, Origin, Location) {
     let identity = checked
         .semantic_graph()
@@ -2579,7 +2595,9 @@ fn call_identity_and_location(
         .expect("the call node was lowered");
     let origin = Origin::new(Role::new("expression"), 0);
     let location = checked
-        .occurrence(identity.clone(), &origin)
+        .checked()
+        .occurrences()
+        .resolve(&identity.clone(), &origin)
         .expect("check records the call's own occurrence")
         .clone();
     (identity, origin, location)
@@ -2613,7 +2631,7 @@ fn emit_checked_places_the_calls_occurrence_at_its_own_source_span() {
 
     let linked = CheckedPackage::link(checked);
     let after_linking = linked
-        .graph()
+        .checker_record()
         .region(&location)
         .expect("the call's region resolves after S4 linking");
     assert_eq!(
@@ -2806,7 +2824,7 @@ fn source_text_compiles_through_the_spine_and_reads_back_verified() {
             .expect("the package checks"),
     );
     let emission = emit_checked(&package).expect("the package emits with its source map");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let exports = verified_exports(&emission);
     assert!(exports.contains_key("Point"), "{exports:?}");
     assert!(exports.contains_key("one"), "{exports:?}");
@@ -3050,7 +3068,7 @@ fn a_fault_injected_partway_through_node_emission_writes_nothing() {
 #[test]
 fn the_spine_compile_fixture_reads_back_verified_with_nothing_omitted() {
     let emission = emit_checked(&spine_compile_package()).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let exports = verified_exports(&emission);
     for name in ["Point", "seven", "px"] {
         assert!(
@@ -3440,7 +3458,7 @@ fn emit_model_unit(unit: &str, evidence_identity: Option<&str>) -> (Emission, Va
         )
         .expect("the package checks");
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
@@ -3453,7 +3471,7 @@ fn emit_model_unit(unit: &str, evidence_identity: Option<&str>) -> (Emission, Va
         )
         .expect("a fresh evidence key");
     let read = read_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -3637,7 +3655,7 @@ fn a_recursion_group_deref_keeps_its_body_location_row() {
         )
         .expect("a fresh evidence key");
     let admitted = match filament_contract_model::read_checked_package(
-        emission.package.bytes(),
+        emission.package().bytes(),
         V2ReadLimits::fixture().for_ir(),
         &evidence,
     ) {
@@ -3696,18 +3714,18 @@ fn reference_equalities_require_the_admitted_witness_for_projection() {
         let Read::Verified { admitted, .. } = read else {
             panic!("the emitted reference comparison is admitted");
         };
-        let identities = emission
-            .identity_rows(
-                &admitted,
-                &mut filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000),
-            )
-            .expect("the original identity rows");
-        let equality = emission
-            .equality_witness(
-                &admitted,
-                &mut filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000),
-            )
-            .expect("the retained producer equality witness");
+        let identities = crate::emit::identity_rows::identity_rows(
+            &emission,
+            &admitted,
+            &mut filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000),
+        )
+        .expect("the original identity rows");
+        let equality = crate::emit::equality_reader::equality_witness(
+            &emission,
+            &admitted,
+            &mut filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000),
+        )
+        .expect("the retained producer equality witness");
         let bytes = equality.to_bytes(&admitted).expect("the equality handoff");
         let equality = crate::ReadEqualityRows::read(&bytes, &admitted)
             .expect("the admitted equality handoff rows");
@@ -3922,7 +3940,7 @@ fn dependency(name: &str) -> CheckedPackage {
     CheckedPackage::link(graph_of_named(name, vec![t_read_from_text()]))
 }
 
-fn root_graph() -> fsl_semantics::CheckedGraph {
+fn root_graph() -> fsl_semantics::check::SourceCheckedGraph {
     graph_of(vec![f()])
 }
 
@@ -4062,7 +4080,7 @@ fn the_lock_records_direct_imports_and_derives_the_closure() {
     let entry = |identity: &str| json!({"identity": identity});
     let expected = json!([entry("test/geometry"), entry("test/units")]);
     assert_eq!(written["lock"]["dependency_selections"], expected);
-    assert_ne!(emission.package.bytes(), unlinked.package.bytes());
+    assert_ne!(emission.package().bytes(), unlinked.package().bytes());
 
     // A chain four packages deep: root -> b -> c -> units.
     let c = linked(
@@ -4476,7 +4494,8 @@ const VERSION_UNCHANGED: &str =
 fn check_attempt_unit(
     unit: &str,
     with_sub: bool,
-) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>
+{
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-309"),
@@ -4518,14 +4537,15 @@ struct AttemptEmission {
 fn emit_attempt_unit(unit: &str, with_sub: bool) -> AttemptEmission {
     let graph = check_attempt_unit(unit, with_sub)
         .unwrap_or_else(|refusals| panic!("{unit}: the package checks: {refusals:?}"));
-    let [protocol] = graph.protocols() else {
-        panic!("one protocol: {:?}", graph.protocols());
+    let [protocol] = graph.checked().protocols() else {
+        panic!("one protocol: {:?}", graph.checked().protocols());
     };
     let [attempt] = protocol.attempts() else {
         panic!("one attempt: {:?}", protocol.attempts());
     };
     let attempt = attempt.clone();
     let clauses = graph
+        .checked()
         .state_clauses()
         .iter()
         .map(|clause| clause.identity().clone())
@@ -4537,7 +4557,7 @@ fn emit_attempt_unit(unit: &str, with_sub: bool) -> AttemptEmission {
         .filter(|key| key.node() == &frame)
         .count();
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-309"),
@@ -4566,7 +4586,7 @@ fn emit_attempt_unit(unit: &str, with_sub: bool) -> AttemptEmission {
     let formatted_emission = emit_checked(&CheckedPackage::link(formatted_graph))
         .expect("the formatted attempt emits through public S4");
     assert_eq!(
-        formatted_emission.omitted,
+        formatted_emission.omitted(),
         [],
         "formatted attempt S4 omissions"
     );
@@ -4985,7 +5005,7 @@ fn function_parameter_occurrences_cover_each_own_declaration_and_each_read() {
         let region = &regions[0];
         assert_eq!(
             region["source"],
-            serde_json::to_value(source_artifact(package.graph().source())).unwrap()
+            serde_json::to_value(source_artifact(package.checker_record().source())).unwrap()
         );
         let start = usize::try_from(region["start"].as_u64().unwrap()).unwrap();
         let end = usize::try_from(region["end"].as_u64().unwrap()).unwrap();
@@ -5045,7 +5065,7 @@ fn generated_texts<'t>(wire: &Value, text: &'t str, node: &Value) -> Vec<&'t str
 /// whose region is `placed`.
 fn members_are_placed_at(declarations: &str, placed: &str) -> Emission {
     let (text, emission) = emit_from_text(declarations);
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let members: Vec<&Value> = nodes(&wire)
         .iter()
@@ -5130,7 +5150,7 @@ fn types_no_function_names_are_placed_at_their_declared_names() {
         "record P { x: Int[0, 9]; }\n\
          function t using v(): Boolean pure { true }\n",
     );
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let read = read_back(&emission);
     assert!(matches!(read, Read::Verified { .. }), "{read:?}");
     let wire = wire(&emission);
@@ -5152,7 +5172,7 @@ fn a_node_two_unnamed_types_share_is_placed_at_the_least_name() {
          record P { x: Int[0, 9]; }\n\
          function t using v(): Boolean pure { true }\n",
     );
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let read = read_back(&emission);
     assert!(matches!(read, Read::Verified { .. }), "{read:?}");
     let wire = wire(&emission);
@@ -5411,7 +5431,7 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
                 .expect("each selected model document is fresh evidence");
         }
         let result = read_v2(
-            emission.package.bytes(),
+            emission.package().bytes(),
             library(),
             V2ReadLimits::fixture(),
             &evidence,
@@ -5638,8 +5658,11 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
         let mut invalid = forward_raw_wire.clone();
         invalid["semantic_graph"]["nodes"][node_position]["body"]["root_scale"] =
             json!({"numerator": numerator, "denominator": denominator});
-        let bytes = filament_canonical::to_vec(&invalid, ceiling().canonical())
-            .expect("the changed ratio remains canonical JSON");
+        let bytes = filament_canonical::to_vec(
+            &invalid,
+            fsl_package_base::internal::canonical_limits(ceiling()),
+        )
+        .expect("the changed ratio remains canonical JSON");
         let evidence = {
             let mut evidence = CheckedPackageEvidence::new();
             for feature in forward_wire["lock"]["required_features"]
@@ -5689,8 +5712,11 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
         ["root_scale"] = json!({"numerator": "999", "denominator": "1"});
     let mutated_cycle_node =
         inconsistent_cycle["semantic_graph"]["nodes"][clock_equivalence_position].clone();
-    let bytes = filament_canonical::to_vec(&inconsistent_cycle, ceiling().canonical())
-        .expect("the inconsistent cycle remains canonical JSON");
+    let bytes = filament_canonical::to_vec(
+        &inconsistent_cycle,
+        fsl_package_base::internal::canonical_limits(ceiling()),
+    )
+    .expect("the inconsistent cycle remains canonical JSON");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in inconsistent_cycle["lock"]["required_features"]
         .as_array()
@@ -5725,8 +5751,11 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
         .as_object_mut()
         .expect("the equivalence body object")
         .remove("root_scale");
-    let bytes = filament_canonical::to_vec(&missing, ceiling().canonical())
-        .expect("the body with missing scale is canonical JSON");
+    let bytes = filament_canonical::to_vec(
+        &missing,
+        fsl_package_base::internal::canonical_limits(ceiling()),
+    )
+    .expect("the body with missing scale is canonical JSON");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in reverse_wire["lock"]["required_features"]
         .as_array()

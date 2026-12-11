@@ -67,9 +67,9 @@ fn checked_source(digital: bool) -> (ModelTimeSource, progress::ClaimOccurrence)
     .map_err(|_| "check")
     .unwrap()
     .into_value();
-    assert_eq!(unit.package().graph().time_sources().len(), 1);
-    let graph = unit.package().graph();
-    let clause = &graph.temporal_clauses()[0];
+    assert_eq!(unit.package().checker_record().time_sources().len(), 1);
+    let graph = unit.package().checker_record();
+    let clause = &graph.checked().temporal_clauses()[0];
     (
         graph.time_sources()[0].clone(),
         progress::ClaimOccurrence::new(

@@ -8,6 +8,7 @@ use crate::task_admission::schedule as admission;
 use fsl_semantics::check::capability_wire;
 
 use filament_checked::model::capability::Capability;
+use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
 use filament_contract_model::{
     CheckedLiteralRead, CheckedLiteralValue, CheckedSchedulabilityKind, CheckedSchedulingPolicy,
     CheckedTaskArrival, CheckedTaskCriticality,
@@ -16,7 +17,6 @@ use filament_exact::{Identifier, Integer, Rational};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{BarePackage, CheckedNodeId};
-use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
 use fsl_replay::{
     ClosedFormScheduleClaim, ClosedFormTask, QualifiedName, ScheduleSubject, TaskSetRefusal,
 };

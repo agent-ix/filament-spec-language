@@ -91,7 +91,7 @@ fn identity_bytes_keep_their_actual_setting_and_wire_limit() {
     let item = claim_identity(world.claim("Lower")).unwrap();
     let error = subject
         .check_long_run_with_identity(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &item,
             &bytes,
             limits(),
@@ -362,7 +362,7 @@ fn model_representation_bits_are_distinct_from_probability_value_bits() {
     ceiling.scalar_bits = 2;
     let control = subject
         .check_document(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &item,
             &bytes,
             ceiling,
@@ -372,7 +372,7 @@ fn model_representation_bits_are_distinct_from_probability_value_bits() {
     assert!(matches!(control,fsl_replay::ExactProbabilityCertificateCheck::Accepted(_)),"model integer 99 needs seven representation bits while all probabilities and the threshold fit two");
     ceiling.accounting.integer_bits = 6;
     let result = subject.check_document(
-        world.package.graph().probabilistic_model().claims(),
+        world.package.checked().probabilistic_model().claims(),
         &item,
         &bytes,
         ceiling,

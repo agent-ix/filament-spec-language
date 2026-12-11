@@ -1,22 +1,22 @@
 //! Source-free property automata shared by FSL producer engines.
 
-pub mod bounded;
+pub(crate) mod bounded;
 pub mod capture_vector;
-pub mod counters;
-pub mod dnf;
-pub mod error;
-pub mod formula;
-pub mod gba;
+pub(crate) mod counters;
+pub(crate) mod dnf;
+pub(crate) mod error;
+pub(crate) mod formula;
+pub(crate) mod gba;
 pub mod key;
-pub mod key_buchi;
+pub(crate) mod key_buchi;
 pub mod key_state;
-pub mod letter;
-pub mod monitor;
-pub mod numbering;
-pub mod past;
-pub mod qualified_bounded;
-pub mod state;
-pub mod timed_claim;
+pub(crate) mod letter;
+pub(crate) mod monitor;
+pub(crate) mod numbering;
+pub(crate) mod past;
+pub(crate) mod qualified_bounded;
+pub(crate) mod state;
+pub(crate) mod timed_claim;
 pub mod timed_window;
 pub mod translate;
 

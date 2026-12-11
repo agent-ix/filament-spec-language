@@ -173,7 +173,7 @@ fn a_covered_state_clause_is_compiled_and_matches_the_interpreter_evaluation() {
     let (package, source) = orders_package_with_clause_source("true");
     let package = Arc::new(package);
     let clause = package
-        .graph()
+        .checked()
         .state_clause("TankLevel")
         .expect("the invariant is checked");
     let selection = EntrySelection::clause(crate::common::name("TankLevel"));
@@ -294,8 +294,11 @@ fn population_only_query_is_listed_unsupported_during_prepare() {
         &["Pump", "Tank"],
     );
     let selection = EntrySelection::clause(crate::common::name("TankLevel"));
-    let graph = package.graph();
-    let clause = graph.state_clause("TankLevel").expect("the clause checks");
+    let graph = package.checker_record();
+    let clause = graph
+        .checked()
+        .state_clause("TankLevel")
+        .expect("the clause checks");
     let mut pending = vec![clause.body().root()];
     let only = loop {
         let node = pending.pop().expect("the only query is in the clause");
@@ -311,6 +314,7 @@ fn population_only_query_is_listed_unsupported_during_prepare() {
         pending.extend(node.children());
     };
     let expected_key = graph
+        .checked()
         .node_key(only)
         .expect("the only query has a node key")
         .clone();

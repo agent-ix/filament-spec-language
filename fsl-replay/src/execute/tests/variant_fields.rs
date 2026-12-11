@@ -77,7 +77,7 @@ fn declared<'a>(
 ) -> &'a fsl_semantics::check::VariantTypeDeclaration {
     let wanted = format!("{alias}::{name}");
     package
-        .graph()
+        .checker_record()
         .scope()
         .variant_types()
         .iter()

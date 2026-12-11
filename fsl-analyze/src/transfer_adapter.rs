@@ -104,14 +104,14 @@ fn selection_refusal(
 /// Resolve the models, refinement, and temporal claims for a transfer request.
 #[implements("FR-1031-AC-2", "FR-1031-AC-3", "FR-1031-AC-5")]
 pub(crate) fn select_transfer<'g>(
-    graph: &'g fsl_semantics::CheckedGraph,
+    graph: &'g fsl_semantics::check::SourceCheckedGraph,
     abstract_model: &str,
     concrete_model: &str,
     refinement_name: &str,
     clause_names: &[String],
 ) -> Result<SelectedTransfer<'g>, TransferSelectionRefusal> {
     for (side, model) in [("abstract", abstract_model), ("concrete", concrete_model)] {
-        if graph.model_package_identity(model).is_none() {
+        if graph.checked().model_package_identity(model).is_none() {
             return Err(selection_refusal(
                 format!("/refinement_transfer/{side}/model"),
                 "missing-name",
@@ -121,6 +121,7 @@ pub(crate) fn select_transfer<'g>(
         }
     }
     let refinement = graph
+        .checked()
         .refinements()
         .iter()
         .find(|refinement| refinement.name() == refinement_name)
@@ -146,6 +147,7 @@ pub(crate) fn select_transfer<'g>(
         .map(|(index, name)| {
             let pointer = format!("/refinement_transfer/clauses/{index}");
             match graph
+                .checked()
                 .temporal_clauses()
                 .iter()
                 .find(|node| node.clause().name() == name)
@@ -237,12 +239,16 @@ pub(crate) fn select_transfer<'g>(
     })
 }
 
-fn declaration_kind(graph: &fsl_semantics::CheckedGraph, name: &str) -> Option<&'static str> {
-    if graph.state_clause(name).is_some() {
+fn declaration_kind(
+    graph: &fsl_semantics::check::SourceCheckedGraph,
+    name: &str,
+) -> Option<&'static str> {
+    if graph.checked().state_clause(name).is_some() {
         Some("state clause")
-    } else if graph.protocol(name).is_some() {
+    } else if graph.checked().protocol(name).is_some() {
         Some("protocol clause")
     } else if graph
+        .checked()
         .hyper_clauses()
         .iter()
         .any(|clause| clause.name() == name)
@@ -254,6 +260,7 @@ fn declaration_kind(graph: &fsl_semantics::CheckedGraph, name: &str) -> Option<&
         Some("hyper clause")
     } else {
         graph
+            .checked()
             .temporal_clauses()
             .iter()
             .any(|node| node.clause().name() == name)
@@ -809,7 +816,7 @@ struct TransferPremise {
 }
 
 /// Execute selection, premise admission, analysis, and transfer settlement.
-#[implements("FR-1052-AC-17")]
+#[implements("FR-1052-AC-17", "FR-1030-AC-2")]
 pub fn execute_transfer(
     input: TransferExecutionInput<'_>,
 ) -> Result<TransferExecutionResult, TransferExecutionFailure> {
@@ -837,7 +844,7 @@ pub fn execute_transfer(
     let empty_supplied_claims = std::collections::BTreeMap::new();
     let supplied_claims = supplied_claims.unwrap_or(&empty_supplied_claims);
     let package = checked.package();
-    let graph = package.graph();
+    let graph = package.checker_record();
     let selected = select_transfer(
         graph,
         abstract_model,
@@ -851,10 +858,14 @@ pub fn execute_transfer(
         package,
         packages,
         documents,
-        abstract_subject,
-        concrete_subject,
-        &selected.source.facts().abstract_model_selection().identity,
-        &selected.source.facts().concrete_model_selection().identity,
+        (
+            abstract_subject,
+            &selected.source.facts().abstract_model_selection().identity,
+        ),
+        (
+            concrete_subject,
+            &selected.source.facts().concrete_model_selection().identity,
+        ),
         limits,
     )?;
 
@@ -958,15 +969,13 @@ pub fn execute_transfer(
         Some(supplied) => supplied.value,
         None => {
             let analyzed = analyze_transfer_items(
-                checked,
-                package,
+                (checked, package),
                 concrete_binding,
                 vec![clone_transfer_claim(&refinement_premise.resolved)?],
                 engines,
                 limits,
                 certification,
-                negotiate,
-                cancel,
+                (negotiate, cancel),
             )
             .map_err(TransferExecutionFailure::AnalyzeDocument)?
             .ok_or(TransferExecutionFailure::Fault)?;
@@ -992,15 +1001,13 @@ pub fn execute_transfer(
             })
             .collect::<Result<Vec<_>, _>>()?;
         analyze_transfer_items(
-            checked,
-            package,
+            (checked, package),
             abstract_binding,
             items,
             engines,
             limits,
             certification,
-            negotiate,
-            cancel,
+            (negotiate, cancel),
         )
         .map_err(TransferExecutionFailure::AnalyzeDocument)?
         .ok_or(TransferExecutionFailure::Fault)?
@@ -1053,16 +1060,24 @@ pub fn execute_transfer(
             .iter()
             .find(|needed| !fairness_implies(selected.source, needed))
             .cloned();
-        let result = settle_clause(
-            package_name,
-            &refinement_node,
-            node,
+        let facts = TransferFacts {
+            package: package_name.to_owned(),
+            refinement: refinement_node.clone(),
+            clause: node.identity().clone(),
+            subject: concrete_subject_wire.clone(),
+            refinement_identity: refinement_premise.identity.clone(),
+            abstract_claim_identity: premise.identity,
+            step_for_step: step_for_step.clone(),
             fragment_operator,
-            unimplied,
-            concrete_subject_wire.clone(),
-            refinement_premise.identity.clone(),
-            premise.identity,
-            step_for_step.clone(),
+            fairness_implied: unimplied.is_none(),
+            unimplied_constraint: unimplied,
+            liveness: matches!(
+                node.clause().property_form(),
+                Some(filament_semantic_value::fairness::PropertyForm::Liveness)
+            ),
+        };
+        let result = settle_clause(
+            facts,
             stutter_closure,
             settled_refinement,
             claim,
@@ -1122,10 +1137,8 @@ fn admit_transfer_snapshots(
     package: &fsl_package::CheckedPackage,
     packages: &ModelPackageInput,
     documents: &DocumentProvision,
-    abstract_subject: &SubjectSelection,
-    concrete_subject: &SubjectSelection,
-    abstract_model_identity: &str,
-    concrete_model_identity: &str,
+    (abstract_subject, abstract_model_identity): (&SubjectSelection, &str),
+    (concrete_subject, concrete_model_identity): (&SubjectSelection, &str),
     limits: AnalyzeLimits,
 ) -> Result<(), TransferExecutionFailure> {
     for (side, subject, model) in [
@@ -1133,7 +1146,11 @@ fn admit_transfer_snapshots(
         ("concrete", concrete_subject, concrete_model_identity),
     ] {
         let binding = subject
-            .binding_with_source_packages(packages, documents, package.graph().source_packages())
+            .binding_with_source_packages(
+                packages,
+                documents,
+                package.checker_record().source_packages(),
+            )
             .map_err(|ambiguity| {
                 let record = ambiguity.admission_record();
                 TransferExecutionFailure::Selection(TransferSelectionRefusal {
@@ -1192,15 +1209,19 @@ fn admit_transfer_snapshots(
 /// Settle the native analyze items used as premises for one refinement transfer.
 #[implements("FR-531-AC-69")]
 pub(crate) fn analyze_transfer_items(
-    checked: &fsl_replay::spine::CheckedUnit,
-    package: &fsl_package::CheckedPackage,
+    (checked, package): (
+        &fsl_replay::spine::CheckedUnit,
+        &fsl_package::CheckedPackage,
+    ),
     binding: SubjectBinding<'_>,
     items: Vec<ResolvedItem>,
     engines: &Engines,
     limits: AnalyzeLimits,
     certification: CertificationPolicy,
-    negotiate: &dyn crate::analyze::document::Negotiate,
-    cancel: &filament_exact::Cancel,
+    (negotiate, cancel): (
+        &dyn crate::analyze::document::Negotiate,
+        &filament_exact::Cancel,
+    ),
 ) -> Result<Option<Vec<Value>>, AnalyzeDocumentError> {
     let mut provision = SourceProvision::default();
     for source in std::iter::once(checked.source()).chain(checked.libraries()) {
@@ -1225,40 +1246,16 @@ pub(crate) fn analyze_transfer_items(
     Ok(analyzed.0.get("items").and_then(Value::as_array).cloned())
 }
 
-/// Build and settle one transfer from checked declarations and admitted premises.
-#[implements("FR-1030-AC-1", "FR-1030-AC-2")]
+/// Settle one transfer from its checked facts and the two admitted premises.
+#[implements("FR-1030-AC-1")]
 pub(crate) fn settle_clause(
-    package: &str,
-    refinement_node: &filament_exact::NodeKey,
-    clause: &CheckedTemporalClauseNode,
-    fragment_operator: Option<String>,
-    unimplied: Option<FairnessConstraint>,
-    subject: Value,
-    refinement_identity: Value,
-    claim_identity: Value,
-    step_for_step: StepForStep,
+    facts: TransferFacts,
     stutter_closure: bool,
     refinement_value: TransferPremiseValue,
     claim_value: TransferPremiseValue,
     budget: fsl_replay::planner::Budget,
     certification: CertificationPolicy,
 ) -> Result<fsl_replay::planner::SettledTransfer, fsl_replay::planner::KeyWireError> {
-    let facts = TransferFacts {
-        package: package.to_owned(),
-        refinement: refinement_node.clone(),
-        clause: clause.identity().clone(),
-        subject,
-        refinement_identity,
-        abstract_claim_identity: claim_identity,
-        step_for_step,
-        fragment_operator,
-        fairness_implied: unimplied.is_none(),
-        unimplied_constraint: unimplied,
-        liveness: matches!(
-            clause.clause().property_form(),
-            Some(filament_semantic_value::fairness::PropertyForm::Liveness)
-        ),
-    };
     let settlement = TransferSettlement::from_settled_facts(
         &facts,
         stutter_closure,

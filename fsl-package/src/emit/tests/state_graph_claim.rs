@@ -64,7 +64,7 @@ pub(super) fn compile(unit: &str) -> Compiled {
     let package =
         CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let emission = emit_checked(&package).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     Compiled { emission, wire }
 }
@@ -89,7 +89,7 @@ pub(super) fn admit(
     compiled: &Compiled,
 ) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
     crate::read::read_checked_package_v2(
-        compiled.emission.package.bytes(),
+        compiled.emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence(&compiled.wire),

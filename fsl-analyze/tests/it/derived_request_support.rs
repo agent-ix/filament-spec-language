@@ -164,7 +164,7 @@ pub(crate) fn written(
         .simulation
         .source_package()
         .expect("a source-route subject")
-        .graph()
+        .checked()
         .temporal_clauses()[0];
     let authored = context
         .author_clause(&mut request, clause)

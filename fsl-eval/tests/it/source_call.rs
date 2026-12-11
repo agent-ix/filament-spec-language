@@ -15,12 +15,12 @@ use fsl_eval::execution::{ExecuteLimits, ExecuteRequest, ExecuteSelection, Suppl
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     admit_integer_division, BodyTerm, CheckCause, LawRole, PackageDeclarations,
 };
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::DefinitionRole;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -770,8 +770,8 @@ fn state_only_and_complete_clause_slash_keep_the_rational_context_explicit() {
             if should_check {
                 let graph = result
                     .unwrap_or_else(|refusals| panic!("{profile}, {kind}, {body}: {refusals:?}"));
-                assert_eq!(graph.state_clauses().len(), 1, "{kind}");
-                let children = graph.state_clauses()[0].body().root().children();
+                assert_eq!(graph.checked().state_clauses().len(), 1, "{kind}");
+                let children = graph.checked().state_clauses()[0].body().root().children();
                 assert_eq!(children.len(), 2, "{kind}: equality operands");
                 let expected_domain = filament_exact::RationalDomain::new(
                     filament_exact::IntegerInterval::new(7_i64.into(), 7_i64.into())
@@ -836,7 +836,7 @@ fn integer_modulo_equalities_with_different_ranges_evaluate_literally() {
 }
 
 fn application<'a>(
-    graph: &'a CheckedGraph,
+    graph: &'a SourceCheckedGraph,
     identity: &str,
 ) -> (&'a fsl_semantics::check::Operation, filament_exact::NodeKey) {
     let nodes: Vec<_> = graph

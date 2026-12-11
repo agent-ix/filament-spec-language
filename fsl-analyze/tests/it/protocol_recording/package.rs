@@ -23,7 +23,7 @@ fn both_case(
     let mut source_subject = case.subject(name);
     source_subject.roles = case
         .checked
-        .graph()
+        .checked()
         .protocol(name)
         .unwrap()
         .roles()
@@ -33,8 +33,9 @@ fn both_case(
             model: crate::fill::PACKAGE.to_owned(),
         })
         .collect();
-    let graph = case.checked.graph();
+    let graph = case.checked.checker_record();
     let clocks = graph
+        .checked()
         .protocols()
         .iter()
         .zip(graph.protocol_facts())
@@ -46,7 +47,7 @@ fn both_case(
         })
         .map(|span| {
             let span = span.expect("the checker keeps the span of each template and await");
-            fsl_package::TemporalClockSelection::new(
+            fsl_package::temporal_clock_selection(
                 graph.source().clone(),
                 span,
                 fsl_package::ClockConfiguration::Timed { unit: "s".into() },
@@ -82,12 +83,10 @@ fn both_case(
         }
         other => panic!("actual emitted package must admit: {other:?}"),
     };
-    let identities = emitted
-        .identity_rows(&admitted, &mut original.lock().unwrap())
-        .unwrap();
-    let equality = emitted
-        .equality_witness(&admitted, &mut original.lock().unwrap())
-        .unwrap();
+    let identities =
+        fsl_package::identity_rows(&emitted, &admitted, &mut original.lock().unwrap()).unwrap();
+    let equality =
+        fsl_package::equality_witness(&emitted, &admitted, &mut original.lock().unwrap()).unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {

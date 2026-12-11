@@ -128,6 +128,8 @@ pub(crate) struct CheckedPlanReader<'a> {
     synthesis: &'a CheckedSynthesis,
     plan: &'a CheckedPlan,
     scope: &'a Scope,
+    /// The scope the plan's bodies evaluate against.
+    evaluator_scope: filament_checked::model::scope::CheckedScopeView,
     operation_enum: &'a EnumBinding,
     time_source: Option<&'a ModelTimeSource>,
     has_probability: bool,
@@ -401,6 +403,7 @@ impl<'a> CheckedPlanReader<'a> {
             synthesis,
             plan,
             scope,
+            evaluator_scope: scope.evaluator_view(),
             operation_enum,
             time_source,
             has_probability,
@@ -923,7 +926,7 @@ impl<'a> CheckedPlanReader<'a> {
         self.poll_cancellation()?;
         let evaluation = fsl_eval::value::evaluate_plan_node(
             self.package,
-            self.scope,
+            &self.evaluator_scope,
             node,
             vec![Some(plan)],
             &mut self.system.evaluation_meter(),

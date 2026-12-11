@@ -121,9 +121,9 @@ pub use package::{
 };
 pub use timed::{ModelTimeSource, TimeNominalForm, TimeNominalNode, TimeNominalOrigin};
 pub use view::{
-    claim_domain_kinds, claim_requirements, claim_requirements_over, clause_step_reads,
-    duration_window_model_nodes, duration_window_units, fsl_population, interval_key,
-    position_counting_operator, reads_at_activation, timed_interval_key,
+    claim_domain_kinds, claim_requirements, claim_requirements_over, duration_window_model_nodes,
+    duration_window_units, fsl_population, interval_key, position_counting_operator,
+    reads_at_activation, timed_interval_key,
 };
 
 /// The stage name this module's faults report.

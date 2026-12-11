@@ -177,10 +177,12 @@ fn oracle(source: &str, limits: CallerLimits) -> PluginReplayContext {
         &emitted,
         &models,
         limits,
-        source_invocation,
-        invocation,
-        observation,
-        source_documents,
+        fsl_replay::PluginReplayInvocation::new(
+            source_invocation,
+            invocation,
+            observation,
+            source_documents,
+        ),
     )
 }
 
@@ -310,8 +312,13 @@ fn parameter(source: &str, function: &str) -> NodeKey {
     )
     .expect("checks")
     .into_value();
-    let graph = checked.package().graph();
-    let identity = graph.callable(function).expect("declared").identity();
+    let graph = checked.package().checker_record();
+    let identity = graph
+        .checked()
+        .functions()
+        .callable(function)
+        .expect("declared")
+        .identity();
     graph
         .semantic_graph()
         .node(identity.clone())

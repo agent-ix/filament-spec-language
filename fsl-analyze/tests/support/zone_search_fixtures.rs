@@ -160,7 +160,7 @@ pub(crate) type Outcome = ZoneCheckOutcome<&'static str>;
 
 /// The `claim` occurrence of `world`'s first clause.
 pub(crate) fn claim_occurrence(world: &World) -> OccurrenceKey {
-    fsl_replay::node_occurrence(&world.package.graph().temporal_clauses()[0])
+    fsl_replay::node_occurrence(&world.package.checked().temporal_clauses()[0])
 }
 
 /// The first clause of `world`, decided by EN-6 under `limits`.
@@ -177,7 +177,7 @@ pub(crate) fn claim_with(
 ) -> Outcome {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("letters");
     check_timed_model(
         ZoneCheckRequest {
@@ -344,7 +344,7 @@ pub(crate) fn check_over(
     certificate: &Certificate,
     limits: CertificateCheckLimits,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<&'static str>>> {
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let item = match certificate.obligation.kind {
         ObligationKind::DeadlockFreedom => CertifiedItem::DeadlockFreedom,
         ObligationKind::TimeLockFreedom => CertifiedItem::TimeLockFreedom,
@@ -380,7 +380,7 @@ pub(crate) fn assert_edges_cover(world: &World, certificate: &Certificate) {
 pub(crate) fn request(world: &World) -> Result<Outcome, ZoneCheckRefusal> {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("letters");
     check_timed_model(
         ZoneCheckRequest {

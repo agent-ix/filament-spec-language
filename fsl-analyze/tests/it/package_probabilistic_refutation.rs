@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exact refutations retain their negative witness, replay and charges from bytes.
 
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ReachTarget;
 use filament_exact::{Meter, Value};
 use fsl_eval::simulation::model::{ModelEvaluator, ProbabilityPredicateInput};
 use fsl_forms::cst;
 use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ReachTarget;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, document_reference, DocumentProvision, ObservationLimits,
@@ -355,7 +355,7 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
         emit: compiled.emit_limits(),
     };
     let system = ModelSystem::new(simulation.clone()).expect("the source system admits");
-    let claim = crate::claims::claim_ref(checked.graph(), "TooLikely");
+    let claim = crate::claims::claim_ref(checked.checker_record(), "TooLikely");
     let engines = Engines::fsl().expect("linked engines");
     let mut registry = fsl_route::Registry::new();
     for descriptor in engines.registrations() {
@@ -381,7 +381,7 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
         &SubjectSelection::default_over(&snapshots),
         Some(&selections),
         &registry,
-        &[checked.graph().source().clone()],
+        &[checked.checker_record().source().clone()],
         &binding,
         &limits,
     );
@@ -487,7 +487,7 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
             .ok()
             .map(|(_, key)| key)
     };
-    let scope = checked.graph().scope();
+    let scope = checked.checked().scope();
     let expected = fsl_replay::probabilistic_wire(
         witness,
         &bound,
@@ -634,7 +634,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
     assert!(!ws.path(&format!("{HANDOFF}/sources")).exists());
 
     let checked = compiled.checked();
-    let claim = crate::claims::claim_ref(checked.graph(), "TooLikely");
+    let claim = crate::claims::claim_ref(checked.checker_record(), "TooLikely");
     let ProbForm::Reach {
         target: ReachTarget::Eventually(predicate),
         ..
@@ -645,8 +645,8 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
     let selected = document_reference(LINK_START).expect("snapshot identity");
     let provision = DocumentProvision::from([(selected.clone(), LINK_START.to_vec())]);
     let (objects, _) = admit_trace_snapshot(
-        checked.graph().model_selections(),
-        checked.graph().scope().types(),
+        checked.checked().model_selections(),
+        checked.checked().scope().types(),
         compiled.packages(),
         ModelNormalizationLimits::default(),
         &provision,
@@ -665,7 +665,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
     let expected = checked
         .evaluate_state_predicate(
             predicate,
-            checked.graph().scope().types(),
+            checked.checked().scope().types(),
             &objects,
             Some(over.clone()),
             Vec::new(),
@@ -787,11 +787,9 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
         fsl_package::admit_checked_package(emission.package().bytes(), simulation.packages, limits)
             .expect("the real bytes admit");
     let mut budget = limits.native_join_limits().budget();
-    let identities = emission
-        .identity_rows(&admitted, &mut budget)
+    let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
         .expect("the actual identity rows join");
-    let equality = emission
-        .equality_witness(&admitted, &mut budget)
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
         .expect("the actual equality rows join");
     let bare = BarePackage::new(&admitted)
         .with_supply(

@@ -24,11 +24,11 @@ use filament_checked::node::NodeKind;
 
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_semantic_value::bound::TemporalUpper;
-use fsl_semantics::check::{CheckedOperator};
-use fsl_semantics::library::LibraryName;
-use fsl_semantics::CheckedGraph;
 use filament_checked::CheckedBody;
+use filament_semantic_value::bound::TemporalUpper;
+use fsl_semantics::check::CheckedOperator;
+use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
 /// The FR-251 default event rate, `one event / microsecond`, expressed per
@@ -92,21 +92,25 @@ impl<'a> Ticks<'a> {
     /// uncertainty 0, rate 1 and reading gap 1.
     fn of(
         package: &'a CheckedPackage,
-        (clause, facts): (&CheckedTemporalClause, &fsl_semantics::source::TemporalClauseFacts),
+        (clause, facts): (
+            &CheckedTemporalClause,
+            &fsl_semantics::source::TemporalClauseFacts,
+        ),
         target: &MonitorTarget,
     ) -> Result<Self, MonitorPlanRefusal> {
         if let Some(binding) = facts.time_binding() {
             let source_scale = package
-                .graph()
+                .checker_record()
                 .time_unit_scale(binding.unit())
                 .map_err(|_| MonitorPlanRefusal::InvalidTimeUnit {
                     unit: binding.unit().to_owned(),
                 })?;
-            let target_scale = package.graph().time_unit_scale(&target.unit).map_err(|_| {
-                MonitorPlanRefusal::InvalidTimeUnit {
+            let target_scale = package
+                .checker_record()
+                .time_unit_scale(&target.unit)
+                .map_err(|_| MonitorPlanRefusal::InvalidTimeUnit {
                     unit: target.unit.clone(),
-                }
-            })?;
+                })?;
             return Ok(Self::Time {
                 source_scale,
                 target_scale,
@@ -224,10 +228,10 @@ pub fn produce(
     }
 
     let (node, facts) = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
-        .zip(package.graph().temporal_clause_facts())
+        .zip(package.checker_record().temporal_clause_facts())
         .find(|(node, _)| node.clause() == clause)
         .ok_or(MonitorPlanRefusal::ClauseNotInPackage)?;
     let ticks = Ticks::of(package, (clause, facts), target)?;
@@ -303,16 +307,10 @@ pub fn produce(
                 .conditions()
                 .get(&id.index())
                 .ok_or(MonitorPlanRefusal::MissingAtomBody { index })?;
-            atoms.push(MonitorAtom::new(
-                AtomId::new(index),
-                body.clone(),
-                *slots,
-            ));
+            atoms.push(MonitorAtom::new(AtomId::new(index), body.clone(), *slots));
         }
     }
-    let guard = node
-        .guard()
-        .map(|(body, slots)| (body.clone(), slots));
+    let guard = node.guard().map(|(body, slots)| (body.clone(), slots));
     let helpers = call_closure(
         package,
         atoms
@@ -342,16 +340,14 @@ pub fn produce(
         target.max_activations,
     )
     .with_exact_positions(exact_positions)
-    .with_step_reads(
-        {
-            let reads = fsl_semantics::source::clause_step_reads(node);
-            if reads.message.is_empty() && reads.delivery.is_empty() && reads.effect.is_empty() {
-                fsl_eval::simulation::protocol::StepReads::Unread
-            } else {
-                fsl_eval::simulation::protocol::StepReads::Source(reads)
-            }
-        },
-    );
+    .with_step_reads({
+        let reads = fsl_eval::simulation::protocol::clause_step_reads(node);
+        if reads.message.is_empty() && reads.delivery.is_empty() && reads.effect.is_empty() {
+            fsl_eval::simulation::protocol::StepReads::Unread
+        } else {
+            fsl_eval::simulation::protocol::StepReads::Source(reads)
+        }
+    });
     plan.root_premises()
         .validate()
         .map_err(MonitorPlanRefusal::Premise)?;
@@ -375,8 +371,9 @@ fn call_closure<'b>(
     roots: impl Iterator<Item = &'b CheckedBody>,
 ) -> Result<BTreeMap<NodeKey, CheckedBody>, MonitorPlanRefusal> {
     let mut helpers = BTreeMap::new();
-    let mut pending: Vec<(&CheckedGraph, CheckedBody)> =
-        roots.map(|body| (package.graph(), body.clone())).collect();
+    let mut pending: Vec<(&SourceCheckedGraph, CheckedBody)> = roots
+        .map(|body| (package.checker_record(), body.clone()))
+        .collect();
     while let Some((graph, body)) = pending.pop() {
         // Only the nodes the root reaches are ever read (`CheckedBody`).
         let mut seen = BTreeSet::new();
@@ -386,7 +383,7 @@ fn call_closure<'b>(
                 continue;
             }
             walk.extend(node.children());
-            let mut callees: Vec<(&CheckedGraph, usize)> = Vec::new();
+            let mut callees: Vec<(&SourceCheckedGraph, usize)> = Vec::new();
             match node.kind() {
                 NodeKind::Call { function, .. } => callees.push((graph, *function)),
                 NodeKind::ImportedCall {
@@ -401,6 +398,7 @@ fn call_closure<'b>(
                 }
                 NodeKind::Dispatch { table, .. } => {
                     let linked = graph
+                        .checked()
                         .dispatch_tables()
                         .get(*table)
                         .ok_or(MonitorPlanRefusal::MissingDispatchTable { table: *table })?;
@@ -424,6 +422,8 @@ fn call_closure<'b>(
                     continue;
                 }
                 let callee = owner
+                    .checked()
+                    .functions()
                     .function_state(index)
                     .ok_or(missing)?
                     .body()
@@ -617,8 +617,8 @@ mod tests {
         .unwrap_or_else(fail)
         .into_value();
         let package = checked.package();
-        assert_eq!(package.graph().dispatch_tables().len(), 1);
-        let root = package.graph().state_clause("c").expect("c").body();
+        assert_eq!(package.checked().dispatch_tables().len(), 1);
+        let root = package.checked().state_clause("c").expect("c").body();
         call_closure(package, std::iter::once(root)).expect("the closure")
     }
 

@@ -34,8 +34,10 @@
 //! a `_` argument; then the subject refusals; then `out-of-fragment` over the
 //! terms of the query.
 
-use fsl_semantics::source::RefinementFacts;
-use filament_checked::model::refinement::{CheckedRefinement, CheckedRow, CheckedStepClass, CheckedStepTarget};
+use filament_checked::model::refinement::RefinementEmissionFailure;
+use filament_checked::model::refinement::{
+    CheckedRefinement, CheckedRow, CheckedStepClass, CheckedStepTarget,
+};
 use std::ops::Not;
 use std::rc::Rc;
 
@@ -43,7 +45,6 @@ use filament_checked::model::observation::Observation;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::NodeKey;
 use fsl_package::CheckedPackage;
-
 
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::{ModelSystem, SymbolicSubject};
@@ -99,10 +100,13 @@ fn out_of_fragment(clause: &str, form: &'static str) -> SmtEncodingRefusal {
 }
 
 /// The authored spelling of the step row at `position`.
-fn step_spelling(facts: &RefinementFacts, position: u64) -> Result<&str, SmtEncodingRefusal> {
+fn step_spelling(
+    refinement: &CheckedRefinement,
+    position: u64,
+) -> Result<&str, SmtEncodingRefusal> {
     usize::try_from(position)
         .ok()
-        .and_then(|position| facts.step(position))
+        .and_then(|position| refinement.steps().get(position))
         .map(|step| step.spelling())
         .ok_or_else(|| SmtEncodingRefusal::fault("every step row has its source facts"))
 }
@@ -110,14 +114,13 @@ fn step_spelling(facts: &RefinementFacts, position: u64) -> Result<&str, SmtEnco
 /// The refinement `request` names.
 fn refinement_of<'p>(
     request: &RefinementCertificateRequest<'p>,
-) -> Result<(&'p CheckedRefinement, &'p RefinementFacts), SmtEncodingRefusal> {
+) -> Result<&'p CheckedRefinement, SmtEncodingRefusal> {
     use filament_checked::model::refinement::RefinementEmissionFailure;
     let mut failure = None;
-    let graph = request.package.graph();
-    for (refinement, facts) in graph.refinements().iter().zip(graph.refinement_facts()) {
+    for refinement in request.package.checked().refinements() {
         match refinement.emission() {
             Ok(emission) if *emission.identity() == request.refinement => {
-                return Ok((refinement, facts));
+                return Ok(refinement);
             }
             Ok(_) => {}
             Err(error) => failure = failure.or(Some(error)),
@@ -130,7 +133,9 @@ fn refinement_of<'p>(
         Some(RefinementEmissionFailure::MissingRows) => {
             SmtEncodingRefusal::fault("the refinement rows are lowered to node keys")
         }
-        Some(_) => SmtEncodingRefusal::fault("the refinement emits its V2 body"),
+        Some(RefinementEmissionFailure::Encoding) => {
+            SmtEncodingRefusal::fault("the refinement emits its V2 body")
+        }
         None => SmtEncodingRefusal::fault("the request names a refinement of its package"),
     })
 }
@@ -149,7 +154,7 @@ pub fn encode_refinement_query(
     request: &RefinementCertificateRequest<'_>,
     kind: RefinementQueryKind,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
-    let (refinement, facts) = refinement_of(request)?;
+    let refinement = refinement_of(request)?;
     let row = match kind {
         RefinementQueryKind::Initial => None,
         RefinementQueryKind::Step { row } => {
@@ -177,7 +182,7 @@ pub fn encode_refinement_query(
     let operation = match row {
         None => None,
         Some((position, row)) => {
-            let spelling = step_spelling(facts, position)?;
+            let spelling = step_spelling(refinement, position)?;
             if matches!(row.target(), CheckedStepTarget::Any) {
                 return Err(Refusal::RefinementAnyRow { row: position }.into());
             }
@@ -246,7 +251,7 @@ pub fn encode_refinement_query(
     }
     let negated = match (row, operation) {
         (Some((position, row)), Some(operation)) => {
-            let spelling = step_spelling(facts, position)?;
+            let spelling = step_spelling(refinement, position)?;
             check_domains(&concrete)?;
             let built = applications(&concrete, u64::MAX)?;
             let before = Views::of(StateRef::Copy(first.clone()));
@@ -495,7 +500,7 @@ impl Sides<'_, '_> {
     ) -> Result<Vec<Term>, SmtEncodingRefusal> {
         let (subject, layout) = self.concrete;
         let mut clauses: Vec<&CheckedStateClause> = package
-            .graph()
+            .checked()
             .state_clauses()
             .iter()
             .filter(|clause| {

@@ -911,14 +911,14 @@ fn one_protocol_class_does_not_imply_a_second_concrete_operation_assumption() {
     );
     let left = world
         .package()
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|clause| clause.clause().name() == "Left")
         .expect("the required Left clause is admitted");
     let right = world
         .package()
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|clause| clause.clause().name() == "Right")
@@ -1163,7 +1163,7 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
     }));
     let left_key = world
         .package()
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|clause| clause.clause().name() == "Left")
@@ -1489,12 +1489,12 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
     );
     let refinement = fsl_replay::SourceRefinement::new(
         checked
-            .graph()
+            .checked()
             .refinements()
             .first()
             .expect("the protocol refinement is checked"),
         checked
-            .graph()
+            .checker_record()
             .refinement_facts()
             .first()
             .expect("the protocol refinement has facts"),

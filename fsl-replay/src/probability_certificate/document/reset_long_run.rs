@@ -1424,7 +1424,7 @@ fn key(
         discrete,
         unit: serde_json::to_value((
             "declared",
-            fsl_foundation::node_wire::node_key_to_json(&timed.source().unit_node)
+            fsl_foundation::node_wire::node_key_to_json(timed.source().unit_node())
                 .map_err(|_| general_route())?,
         ))
         .map_err(|_| ProbabilityDocumentError::Malformed)?,
@@ -1828,6 +1828,46 @@ fn law_at(
     Ok(result)
 }
 
+/// The `over` references the claim's source graph is rooted at, one `None`
+/// for a claim with no `over`.
+fn claim_bindings(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    cx: &mut Context<'_>,
+) -> Result<Vec<Option<filament_exact::ObjectReference>>, ProbabilityDocumentError> {
+    Ok(match &claim.over() {
+        None => vec![None],
+        Some(over) => {
+            let filament_exact::ValueType::Reference(object) = over.1 else {
+                return Err(ExactProbabilityGraphError::UnsupportedBinding.into());
+            };
+            let instances = system
+                .claim_instances(over.1)
+                .map_err(|error| match error {
+                    fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
+                        instance_graph_error(error)
+                    }
+                    fsl_eval::simulation::model::NoClaimInstances::NoInitialState => {
+                        ExactProbabilityGraphError::NoInitialState
+                    }
+                    fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
+                        ExactProbabilityGraphError::NoInstance
+                    }
+                })?;
+            let mut bindings = Vec::new();
+            for instance in instances.as_slice() {
+                cx.work(1)?;
+                bindings.push(Some(
+                    system
+                        .written_reference(object.clone(), instance)
+                        .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?,
+                ));
+            }
+            bindings
+        }
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-196-AC-25", "FR-921-AC-25", "FR-921-AC-29")]
 #[implements("FR-480-AC-22")]
@@ -1882,38 +1922,7 @@ fn source_graph(
             facts.observed
         }
     };
-    let bindings = match &claim.over() {
-        None => vec![None],
-        Some(over) => {
-            let filament_exact::ValueType::Reference(object) = over.1 else {
-                return Err(ExactProbabilityGraphError::UnsupportedBinding.into());
-            };
-            let instances =
-                system
-                    .claim_instances(over.1)
-                    .map_err(|error| match error {
-                        fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
-                            instance_graph_error(error)
-                        }
-                        fsl_eval::simulation::model::NoClaimInstances::NoInitialState => {
-                            ExactProbabilityGraphError::NoInitialState
-                        }
-                        fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
-                            ExactProbabilityGraphError::NoInstance
-                        }
-                    })?;
-            let mut bindings = Vec::new();
-            for instance in instances.as_slice() {
-                cx.work(1)?;
-                bindings.push(Some(
-                    system
-                        .written_reference(object.clone(), instance)
-                        .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?,
-                ));
-            }
-            bindings
-        }
-    };
+    let bindings = claim_bindings(system, claim, cx)?;
     let mut graph = Graph {
         nodes: BTreeMap::new(),
         roots: Vec::new(),
@@ -2303,26 +2312,28 @@ pub(super) fn fairness_premises_hold(
     let ProbForm::MeanTime { until, .. } = &claim.form() else {
         return Ok(false);
     };
-    if claim.activation().is_each() || !matches!(claim.scheduler(), ProbScheduler::Every)
+    if claim.activation().is_each()
+        || !matches!(claim.scheduler(), ProbScheduler::Every)
         || until.clock_parts().is_some()
     {
         return Ok(false);
     }
     let mut cx = Context::new(limits, cancel, work);
     let input = system.input();
-    let Some(model) = input.timed_model_in(&claim.subject().alias, &claim.subject().package.identity)
+    let Some(model) =
+        input.timed_model_in(&claim.subject().alias, &claim.subject().package.identity)
     else {
         return Ok(false);
     };
     let Some(source) = input
         .time_sources
         .iter()
-        .find(|source| fsl_semantics::source::timed_by(model, source))
+        .find(|source| model.is_timed_by(source))
     else {
         return Ok(false);
     };
     if !matches!(
-        source.source,
+        *source.source(),
         filament_checked::model::temporal::TimeSourceKind::Dense
     ) {
         return Ok(false);
@@ -3145,7 +3156,7 @@ fn checked_subject(
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, claim_facts(system), item, cx.cancel)?;
+    let claim = bind_claim(claims, item, cx.cancel)?;
     if claim.activation().is_each() {
         return Err(general_route());
     }
@@ -3170,10 +3181,10 @@ fn checked_subject(
     let source = input
         .time_sources
         .iter()
-        .find(|source| fsl_semantics::source::timed_by(model, source))
+        .find(|source| model.is_timed_by(source))
         .ok_or_else(general_route)?;
     if !matches!(
-        source.source,
+        *source.source(),
         filament_checked::model::temporal::TimeSourceKind::Dense
     ) {
         return Err(general_route());
@@ -3193,7 +3204,7 @@ fn checked_subject(
             if offered_optimization != optimization {
                 return Err(ProbabilityDocumentError::OptimizationMismatch);
             }
-            if unit != &source.unit_node || offered_scale != scale {
+            if unit != source.unit_node() || offered_scale != scale {
                 return Err(ProbabilityDocumentError::ObjectiveMismatch);
             }
             Ok(())

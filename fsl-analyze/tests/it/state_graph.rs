@@ -37,7 +37,7 @@ use fsl_replay::{
 };
 
 static SPILL_TEST_LOCK: Mutex<()> = Mutex::new(());
-use fsl_semantics::check::{PredicateRole};
+use filament_checked::model::state_graph::PredicateRole;
 use ix_trace_rs::trace;
 
 use crate::counter::UNLIMITED;
@@ -4479,7 +4479,7 @@ fn a_hyper_envelope_must_name_the_clauses_own_occurrence() {
         crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
     let world = crate::graph_world::temporal_config_world();
-    let own = world.package.graph().hyper_clauses()[0]
+    let own = world.package.checked().hyper_clauses()[0]
         .occurrence()
         .expect("an assembled hyper clause has an occurrence")
         .clone();

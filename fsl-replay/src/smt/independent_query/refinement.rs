@@ -41,13 +41,13 @@ use std::rc::Rc;
 use fsl_eval::smt::{RefinementCertificateRequest, RefinementQueryKind};
 
 use filament_checked::model::observation::Observation;
-use filament_checked::model::state_clause::CheckedStateClause;
-use fsl_package::CheckedPackage;
 use filament_checked::model::refinement::CheckedRefinement;
-use fsl_semantics::source::RefinementFacts;
 use filament_checked::model::refinement::CheckedRow;
 use filament_checked::model::refinement::CheckedStepClass;
 use filament_checked::model::refinement::CheckedStepTarget;
+use filament_checked::model::refinement::RefinementEmissionFailure;
+use filament_checked::model::state_clause::CheckedStateClause;
+use fsl_package::CheckedPackage;
 
 use super::expression::{Encoded, Reader, Sym, Views};
 use super::layout::{value_term, FieldTerms, StateCopy, StateLayout, StateRef};
@@ -80,14 +80,13 @@ fn out_of_fragment(clause: &str, form: &'static str) -> SmtEncodingRefusal {
 #[implements("FR-492-AC-13")]
 fn refinement_of<'p>(
     request: &RefinementCertificateRequest<'p>,
-) -> Result<(&'p CheckedRefinement, &'p RefinementFacts), SmtEncodingRefusal> {
+) -> Result<&'p CheckedRefinement, SmtEncodingRefusal> {
     use filament_checked::model::refinement::RefinementEmissionFailure;
     let mut failure = None;
-    let graph = request.package.graph();
-    for (refinement, facts) in graph.refinements().iter().zip(graph.refinement_facts()) {
+    for refinement in request.package.checked().refinements() {
         match refinement.emission() {
             Ok(emission) if *emission.identity() == request.refinement => {
-                return Ok((refinement, facts));
+                return Ok(refinement);
             }
             Ok(_) => {}
             Err(error) => failure = failure.or(Some(error)),
@@ -100,17 +99,20 @@ fn refinement_of<'p>(
         Some(RefinementEmissionFailure::MissingRows) => {
             fault("the refinement rows are lowered to node keys")
         }
-        Some(_) => fault("the refinement emits its V2 body"),
+        Some(RefinementEmissionFailure::Encoding) => fault("the refinement emits its V2 body"),
         None => fault("the request names a refinement of its package"),
     })
 }
 
-/// The spelling of step row `position` of the refinement `facts` describes.
-fn step_spelling(facts: &RefinementFacts, position: u64) -> Result<&str, SmtEncodingRefusal> {
+/// The spelling of step row `position` of `refinement`.
+fn step_spelling(
+    refinement: &CheckedRefinement,
+    position: u64,
+) -> Result<&str, SmtEncodingRefusal> {
     usize::try_from(position)
         .ok()
-        .and_then(|position| facts.step(position))
-        .map(fsl_semantics::source::StepFacts::spelling)
+        .and_then(|position| refinement.steps().get(position))
+        .map(|step| step.spelling())
         .ok_or_else(|| fault("the step row has source facts"))
 }
 
@@ -135,7 +137,7 @@ pub(crate) fn encode_refinement_query(
     request: &RefinementCertificateRequest<'_>,
     kind: RefinementQueryKind,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
-    let (refinement, facts) = refinement_of(request)?;
+    let refinement = refinement_of(request)?;
     let row = match kind {
         RefinementQueryKind::Initial => None,
         RefinementQueryKind::Step { row } => {
@@ -161,7 +163,7 @@ pub(crate) fn encode_refinement_query(
     let operation = match row {
         None => None,
         Some((position, row)) => {
-            let spelling = step_spelling(facts, position)?;
+            let spelling = step_spelling(refinement, position)?;
             if matches!(row.target(), CheckedStepTarget::Any) {
                 return Err(Refusal::RefinementAnyRow { row: position }.into());
             }
@@ -202,7 +204,6 @@ pub(crate) fn encode_refinement_query(
     let abstract_layout = StateLayout::of(&abstract_)?;
     let sides = Sides {
         refinement,
-        facts,
         concrete: (&concrete, &concrete_layout),
         abstract_: (&abstract_, &abstract_layout),
         preimages: preimages(refinement, &concrete, &abstract_)?,
@@ -231,7 +232,7 @@ pub(crate) fn encode_refinement_query(
     }
     let negated = match (row, operation) {
         (Some((position, row)), Some(operation)) => {
-            let spelling = step_spelling(facts, position)?;
+            let spelling = step_spelling(refinement, position)?;
             check_domains(&concrete)?;
             let built = applications(&concrete, u64::MAX)?;
             let before = Views::of(StateRef::Copy(first.clone()));
@@ -272,7 +273,6 @@ pub(crate) fn encode_refinement_query(
 /// The two subjects of a refinement query and how their objects pair.
 struct Sides<'q, 'a> {
     refinement: &'q CheckedRefinement,
-    facts: &'q RefinementFacts,
     concrete: (&'q SymbolicSubject<'a>, &'q StateLayout),
     abstract_: (&'q SymbolicSubject<'a>, &'q StateLayout),
     /// For each abstract object, the index of its concrete preimage.
@@ -470,7 +470,7 @@ impl Sides<'_, '_> {
     ) -> Result<Vec<Term>, SmtEncodingRefusal> {
         let (subject, layout) = self.concrete;
         let mut clauses: Vec<&CheckedStateClause> = package
-            .graph()
+            .checked()
             .state_clauses()
             .iter()
             .filter(|clause| {

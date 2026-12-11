@@ -2939,7 +2939,7 @@ impl<'a> ModelSystem<'a> {
     ) -> Result<Self, AdmissionFailure> {
         let model = match request.source_package() {
             Some(package) if request.input.model_selections.len() > 1 => package
-                .graph()
+                .checked()
                 .model_package_identity(alias)
                 .map(str::to_owned),
             _ => None,
@@ -2967,13 +2967,12 @@ impl<'a> ModelSystem<'a> {
         alias: &str,
     ) -> Result<Self, AdmissionFailure> {
         let models = request.source_package().and_then(|package| {
-            let graph = package.graph();
-            graph
+            package
+                .checked()
                 .hyper_clauses()
                 .iter()
-                .zip(graph.hyper_clause_facts())
-                .find(|(source, _)| source.name() == clause.name())
-                .and_then(|(_, facts)| facts.package_subject_models())
+                .find(|source| source.name() == clause.name())
+                .and_then(|source| source.package_subject_models())
         });
         Self::for_hyper_alias_with_models(request, clause, alias, models)
     }
@@ -3188,7 +3187,7 @@ impl<'a> ModelSystem<'a> {
                     )?,
             ),
             None => match input.source_package() {
-                Some(source) if std::ptr::eq(types, source.graph().scope().types()) => {
+                Some(source) if std::ptr::eq(types, source.checked().scope().types()) => {
                     AdmittedModel::Source(
                         StateModel::from_prepared_models_with_type_environment_owner(
                             selections,
@@ -3365,7 +3364,7 @@ impl<'a> ModelSystem<'a> {
 
         let reference_bindings = if let Some(package) = input.source_package() {
             match ReferenceBindings::bind(
-                package.graph(),
+                package.checked(),
                 &model,
                 types,
                 &populations,
@@ -3548,7 +3547,7 @@ impl<'a> ModelSystem<'a> {
             identity: identity_limits(),
             output_admission: std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
                 work_units: worker_request.meter.work_units,
-                output_bytes: worker_request.emit.output_bytes,
+                output_bytes: fsl_package_base::internal::emit_limit_values(&worker_request.emit).0,
             })),
             worker_request,
             worker_selections,
@@ -5013,11 +5012,15 @@ impl<'a> ModelSystem<'a> {
         operation: &str,
         result_type: &ValueType,
     ) -> Option<Vec<Value>> {
-        let operation_clauses = package.graph().operation_clauses().iter().filter(|clause| {
-            clause.declaring() == declaring && clause.operation_name() == operation
-        });
+        let operation_clauses = package
+            .checked()
+            .operation_clauses()
+            .iter()
+            .filter(|clause| {
+                clause.declaring() == declaring && clause.operation_name() == operation
+            });
         frames::finite_result_constants(operation_clauses, result_type).or_else(|| {
-            let state_clauses = package.graph().state_clauses().iter().filter(|clause| {
+            let state_clauses = package.checked().state_clauses().iter().filter(|clause| {
                 clause.operation().is_some_and(|selected| {
                     selected.declaring() == declaring && selected.declaration().name() == operation
                 })
@@ -5035,11 +5038,15 @@ impl<'a> ModelSystem<'a> {
         declaring: &EffectiveId,
         operation: &str,
     ) -> Option<filament_semantic_value::location::ExpressionLocation> {
-        let operation_clauses = package.graph().operation_clauses().iter().filter(|clause| {
-            clause.declaring() == declaring && clause.operation_name() == operation
-        });
+        let operation_clauses = package
+            .checked()
+            .operation_clauses()
+            .iter()
+            .filter(|clause| {
+                clause.declaring() == declaring && clause.operation_name() == operation
+            });
         frames::result_contract_locus(operation_clauses).or_else(|| {
-            let state_clauses = package.graph().state_clauses().iter().filter(|clause| {
+            let state_clauses = package.checked().state_clauses().iter().filter(|clause| {
                 clause.operation().is_some_and(|selected| {
                     selected.declaring() == declaring && selected.declaration().name() == operation
                 })

@@ -27,12 +27,12 @@ use fsl_eval::simulation::model::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use fsl_semantics::model::state::{ModelState, StateObject};
-use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
 
 use crate::ring_world::ring_queue::{
@@ -660,7 +660,7 @@ impl Unit {
     /// # Errors
     ///
     /// Every refusal, each with the text at its region.
-    pub fn check(&self, body: &str) -> Result<CheckedGraph, Vec<Refused>> {
+    pub fn check(&self, body: &str) -> Result<SourceCheckedGraph, Vec<Refused>> {
         self.check_with_mode(
             body,
             if self.kernel {
@@ -676,7 +676,7 @@ impl Unit {
         &self,
         body: &str,
         mode: CheckMode,
-    ) -> Result<CheckedGraph, Vec<Refused>> {
+    ) -> Result<SourceCheckedGraph, Vec<Refused>> {
         self.check_with_internals(body, mode, None)
     }
 
@@ -687,7 +687,7 @@ impl Unit {
         body: &str,
         mode: CheckMode,
         internals: Option<Json>,
-    ) -> Result<CheckedGraph, Vec<Refused>> {
+    ) -> Result<SourceCheckedGraph, Vec<Refused>> {
         let packages = self.packages();
         let text = self.text(&packages, body);
         let parsed = fsl_cst::parse(
@@ -839,7 +839,7 @@ pub struct World<'u> {
 }
 
 impl<'u> World<'u> {
-    fn new(unit: &'u Unit, graph: CheckedGraph) -> Self {
+    fn new(unit: &'u Unit, graph: SourceCheckedGraph) -> Self {
         let mut snapshots = BTreeMap::new();
         let abstract_initial = snapshot(
             unit,
@@ -899,10 +899,13 @@ impl<'u> World<'u> {
 
     /// The unit's one refinement.
     pub fn refinement(&self) -> fsl_replay::SourceRefinement<'_> {
-        let [refinement] = self.package.graph().refinements() else {
+        let [refinement] = self.package.checked().refinements() else {
             panic!("one refinement");
         };
-        fsl_replay::SourceRefinement::new(refinement, &self.package.graph().refinement_facts()[0])
+        fsl_replay::SourceRefinement::new(
+            refinement,
+            &self.package.checker_record().refinement_facts()[0],
+        )
     }
 
     /// The abstract subject's initial snapshot.

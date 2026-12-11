@@ -91,8 +91,9 @@ pub mod footprint {
         parameter_target, pre_observed_locations, pre_observed_locations_with_budget,
         reference_literals_of, reference_literals_of_with_budget, AtomForm, AtomNode, ClauseBody,
         ClauseParameters, FootprintAdmission, FootprintBudget, FootprintDerivationError,
-        FootprintGraph, FootprintObject, FootprintRefusal, Operation, PackageOperation,
-        PreReadLocations, ReadNode, ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
+        FootprintGraph, FootprintObject, FootprintRefusal, GraphFootprint, Operation,
+        PackageOperation, PreReadLocations, ReadNode, ReferenceLiterals, SymbolicFootprint,
+        SymbolicLocation,
     };
 }
 pub mod index {
@@ -127,10 +128,12 @@ pub mod key {
         declaration_equal_with_work, declaration_identity_text, declaring_node_key,
         effective_id_of, hex, model_declaration_key, model_node_key, node_key_refusal,
         object_type_node_key, population_node_identity, population_node_key, record_form,
-        record_node_key, universe_identity_refusal, DerivationDefect, EffectiveDeclarationPreimage,
-        EffectiveId, Fact, ModelNodeIdentity, PopulationKey, RuleRef, RULES_IDENTITY, RULE_INHERIT,
+        record_node_key, universe_identity_refusal, EffectiveDeclarationPreimage, EffectiveId,
+        Fact, ModelNodeIdentity, PopulationKey, RuleRef, RULES_IDENTITY, RULE_INHERIT,
         RULE_QUALIFY, RULE_REDEFINE, RULE_SUBSET,
     };
+    #[cfg(feature = "test-support")]
+    pub use fsl_semantics_model::model::key::DerivationDefect;
 }
 pub mod links {
     pub use fsl_semantics_model::model::links::{ExpandError, Links, PathFact};
@@ -197,7 +200,9 @@ pub mod observation {
         };
     }
 }
-pub mod operation {}
+pub mod operation {
+    pub use fsl_semantics_model::model::operation::{operation_clause_member, operation_text};
+}
 pub mod origin {
     pub use fsl_semantics_model::model::origin::JsonValue;
 }
@@ -227,6 +232,9 @@ pub mod refusal {
         pub use fsl_semantics_model::model::refusal::fixtures::exhaustive_samples;
     }
 }
+pub mod reward {
+    pub use fsl_semantics_model::model::reward::{RewardEvaluationFailure, RewardEvaluator};
+}
 pub mod spelling {
     pub use fsl_semantics_model::model::spelling::{
         bounded_quantity_spelling, fsl_spelling, unit_spelling_by, AliasNode, AliasTree,
@@ -235,10 +243,9 @@ pub mod spelling {
 }
 pub mod state {
     pub use fsl_semantics_model::model::state::{
-        visit_state_objects_storage, CompositeBounds, MemberBound,
-        ModelState, RetainedModelFailure, StateField, StateModel, StateModelMembers,
-        StateMutationAdmission, StateObject, StateObjects, StatePopulation, StateStorageSink,
-        StateTypes,
+        visit_state_objects_storage, CompositeBounds, MemberBound, ModelState,
+        RetainedModelFailure, StateField, StateModel, StateModelMembers, StateMutationAdmission,
+        StateObject, StateObjects, StatePopulation, StateStorageSink, StateTypes,
     };
 }
 pub mod systems {

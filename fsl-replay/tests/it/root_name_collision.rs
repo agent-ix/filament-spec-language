@@ -105,13 +105,11 @@ fn artifact_of(name: &str, source: &str) -> DependencyArtifact {
     )
     .expect("the emission admits");
     let mut budget = join_budget();
-    let identity_bytes = emission
-        .identity_rows(&admitted, &mut budget)
+    let identity_bytes = fsl_package::identity_rows(&emission, &admitted, &mut budget)
         .expect("identity rows")
         .to_bytes(&admitted)
         .expect("identity bytes");
-    let equality_bytes = emission
-        .equality_witness(&admitted, &mut budget)
+    let equality_bytes = fsl_package::equality_witness(&emission, &admitted, &mut budget)
         .expect("equality rows")
         .to_bytes(&admitted)
         .expect("equality bytes");

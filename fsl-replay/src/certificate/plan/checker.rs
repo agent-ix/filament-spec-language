@@ -39,7 +39,7 @@ pub struct PlanCertificateBinding<'a> {
     /// Observation admission limits.
     pub observation: fsl_semantics::model::observation::ObservationLimits,
     /// Package emission limit for model evaluation.
-    pub emit: fsl_package::EmitLimits,
+    pub emit: fsl_package_base::EmitLimits,
 }
 
 /// A rule the independent checker evaluates for each plan certificate.
@@ -383,7 +383,7 @@ pub fn check_plan_certificate(
     } = request;
     let model = synthesis
         .grammar_model()
-        .and_then(|alias| package.graph().model_package_identity(alias))
+        .and_then(|alias| package.checked().model_package_identity(alias))
         .ok_or_else(|| {
             native_failure(PlanSearchError::CheckerInput(
                 "checked plan has no admitted model".to_owned(),
@@ -679,7 +679,7 @@ mod tests {
                 result_units: 1 << 30,
                 projection_bytes: 1 << 30,
             },
-            emit: fsl_package::EmitLimits::fixture(),
+            emit: fsl_package_base::EmitLimits::fixture(),
         })
         .expect("the model system admits");
         let initial = system

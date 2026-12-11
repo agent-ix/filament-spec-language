@@ -10,7 +10,7 @@ use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::SemanticCheckRefusal;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -37,7 +37,7 @@ fn document() -> Vec<u8> {
 
 /// The checked graph of `body`, or every refusal with the source text each
 /// names.
-fn check(body: &str) -> Result<CheckedGraph, Vec<(SemanticCheckRefusal, Option<String>)>> {
+fn check(body: &str) -> Result<SourceCheckedGraph, Vec<(SemanticCheckRefusal, Option<String>)>> {
     check_with(PROFILES, body)
 }
 
@@ -45,7 +45,7 @@ fn check(body: &str) -> Result<CheckedGraph, Vec<(SemanticCheckRefusal, Option<S
 fn check_with(
     profiles: &str,
     body: &str,
-) -> Result<CheckedGraph, Vec<(SemanticCheckRefusal, Option<String>)>> {
+) -> Result<SourceCheckedGraph, Vec<(SemanticCheckRefusal, Option<String>)>> {
     let document = document();
     let (unit, _) = config_unit_with_profiles(&document, profiles, body);
     let declarations = admit_and_assemble_with_profiles(&document, profiles, body)
@@ -322,8 +322,8 @@ fn unclocked(before: &str, formula: &str) -> String {
 }
 
 /// The clock binding name of the sole clause `Settles` of `graph`.
-fn sole_binding(graph: &CheckedGraph) -> String {
-    let clauses = graph.temporal_clauses();
+fn sole_binding(graph: &SourceCheckedGraph) -> String {
+    let clauses = graph.checked().temporal_clauses();
     assert_eq!(clauses.len(), 1, "one clause");
     clauses[0].clause().clock().to_owned()
 }

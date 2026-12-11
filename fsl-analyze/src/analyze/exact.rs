@@ -305,6 +305,13 @@ pub(crate) enum ExactReport {
     Settled(ExactProbBuildRecord),
 }
 
+/// The terminal record, its probability evidence and its spelled witness.
+type SettledExactReport = (
+    TerminalRecord,
+    Option<Box<ExactProbabilityEvidence>>,
+    Option<SpelledWitness>,
+);
+
 impl ExactReport {
     /// The terminal record and the evidence it carries.
     ///
@@ -316,14 +323,7 @@ impl ExactReport {
         index: RequestIndex,
         backend: BackendId,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<
-        (
-            TerminalRecord,
-            Option<Box<ExactProbabilityEvidence>>,
-            Option<SpelledWitness>,
-        ),
-        super::AnalyzeRefusal,
-    > {
+    ) -> Result<SettledExactReport, super::AnalyzeRefusal> {
         let mut backend_basis = None;
         let (record, evidence) = match self {
             Self::Refuted(reproduced, wire, output) => {
@@ -1204,10 +1204,10 @@ pub(super) fn graph_failure_at_claim(
         | ExactProbabilityGraphError::ClaimNotBound
         // A claim identity carries no declared domains, so it never repeats one.
         | ExactProbabilityGraphError::ClaimIdentity(
-            fsl_package::ObligationIdentityError::DuplicateDomainKey,
+            fsl_package_base::ObligationIdentityError::DuplicateDomainKey,
         ) => broken(),
         ExactProbabilityGraphError::ClaimIdentity(
-            fsl_package::ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal },
+            fsl_package_base::ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal },
         ) => {
             let mut detail = serde_json::Map::new();
             detail.insert(
@@ -1238,7 +1238,7 @@ fn unsupported_graph_failure(
         let Some(claim) = claim else {
             return Some(not_yet(NOT_YET));
         };
-        let Some(occurrence) = claim.facts().occurrence() else {
+        let Some(occurrence) = claim.claim().occurrence() else {
             return Some(broken());
         };
         let Ok(locus) = fsl_replay::claim_locus_wire(occurrence) else {
@@ -1687,7 +1687,7 @@ fn run_timed(
                 policy: &policy,
                 objective: TimedProbabilityObjective {
                     route,
-                    unit: timed.source().unit_node.clone(),
+                    unit: timed.source().unit_node().clone(),
                     scale: certificate_scale,
                     form: TimedProbabilityForm::TimeWindowMeasure,
                     chain: None,
@@ -1769,7 +1769,7 @@ fn run_timed(
                 optimization,
                 timed: Some(TimedProbabilityObjective {
                     route,
-                    unit: timed.source().unit_node.clone(),
+                    unit: timed.source().unit_node().clone(),
                     scale: certificate_scale,
                     form: match &claim.form() {
                         ProbForm::Probability {
@@ -1961,7 +1961,7 @@ pub(super) fn on_each_window_document(
     system: &ModelSystem<'_>,
     timed: TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
-    item: &fsl_package::ObligationIdentity,
+    item: &fsl_package_base::ObligationIdentity,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -1973,7 +1973,7 @@ pub(super) fn on_each_window_document(
         ProductRefusal::Document(error) => *error,
         _ => ProbabilityDocumentError::Unsupported,
     };
-    let unit = timed.source().unit_node.clone();
+    let unit = timed.source().unit_node().clone();
     let scale = crate::exact_probabilistic::timed_certificate_scale(system, &timed, claim, false)
         .map_err(build_failure)?;
     let built = crate::exact_probabilistic::build_digital_from_timed_roots(
@@ -2248,7 +2248,7 @@ struct RefuteWindowSubsystem<'a, 'model> {
     system: &'a ModelSystem<'model>,
     checker: &'a ProbabilityCheckSubject<'model>,
     claim: fsl_replay::ClaimRef<'a>,
-    identity: &'a fsl_package::ObligationIdentity,
+    identity: &'a fsl_package_base::ObligationIdentity,
     product: &'a ProbProduct,
     start: crate::exact_probabilistic::ProbStateId,
     bound: &'a Bound,
@@ -2774,7 +2774,7 @@ fn run_timed_mean(
                     optimization: ProbabilityObjective::Minimum,
                     timed: Some(TimedProbabilityObjective {
                         route,
-                        unit: timed.source().unit_node.clone(),
+                        unit: timed.source().unit_node().clone(),
                         scale,
                         form: TimedProbabilityForm::ExpectedElapsed,
                         chain: None,
@@ -2964,7 +2964,7 @@ fn run_timed_mean(
         optimization,
         timed: Some(TimedProbabilityObjective {
             route,
-            unit: timed.source().unit_node.clone(),
+            unit: timed.source().unit_node().clone(),
             scale,
             form: TimedProbabilityForm::ExpectedElapsed,
             chain: None,
@@ -4121,8 +4121,10 @@ fn solve_fair(
         None,
         target,
         objective,
-        accounting::solver(accounting, &solve_limits),
-        cancel,
+        crate::exact_probabilistic::SolveControl {
+            limits: accounting::solver(accounting, &solve_limits),
+            cancel,
+        },
         &mut refinement_meter,
         &cx.policy_budget,
     ) {
@@ -4734,7 +4736,7 @@ fn optional_monitor(
 /// What the claim's subject is checked and written over: the admitted model
 /// system, the independent checker, and the claim's bindings.
 struct ClaimSystem<'a> {
-    item: fsl_package::ObligationIdentity,
+    item: fsl_package_base::ObligationIdentity,
     system: ModelSystem<'a>,
     checker: ProbabilityCheckSubject<'a>,
     bindings: Vec<fsl_replay::ClaimBinding>,
@@ -5906,7 +5908,7 @@ struct IntervalSubject<'a> {
     checker: &'a ProbabilityCheckSubject<'a>,
     claims: &'a [filament_checked::model::probabilistic::CheckedProbabilisticClaim],
     claim: fsl_replay::ClaimRef<'a>,
-    item: &'a fsl_package::ObligationIdentity,
+    item: &'a fsl_package_base::ObligationIdentity,
     product: &'a ProbProduct,
     reference: Option<&'a ObjectReference>,
     monitor: Option<&'a fsl_eval::automaton::QualifiedBoundedMonitor>,

@@ -288,7 +288,7 @@ impl Orders {
 
     fn id(&self, name: &str) -> EffectiveId {
         self.package
-            .graph()
+            .checked()
             .scope()
             .types()
             .object_types()
@@ -376,7 +376,7 @@ impl Orders {
         extents: Vec<RelationshipExtent<DeclarationKey>>,
         rows: Vec<PopulationEntry<DeclarationKey>>,
     ) -> ObjectEnvironment {
-        let types = self.package.graph().scope().types();
+        let types = self.package.checked().scope().types();
         let end = |unique| RelationshipEnd {
             object_type: self.id("Order"),
             unique,
@@ -437,7 +437,7 @@ impl Orders {
             usage: AdmissionUsage::default(),
             clause: self
                 .package
-                .graph()
+                .checked()
                 .state_clause(clause)
                 .expect("the clause is declared")
                 .identity()
@@ -499,7 +499,7 @@ impl Orders {
             usage: AdmissionUsage::default(),
             clause: self
                 .package
-                .graph()
+                .checked()
                 .state_clause(clause)
                 .expect("the clause is declared")
                 .identity()
@@ -1513,9 +1513,10 @@ fn an_observation_above_the_authored_bound_refuses_above_maximum() {
             ..
         }
     ));
-    let record =
-        fsl_eval::value::refusal_record(&above, |location| orders.package.graph().region(location))
-            .expect("cardinality_out_of_bound has a catalog code");
+    let record = fsl_eval::value::refusal_record(&above, |location| {
+        orders.package.checker_record().region(location)
+    })
+    .expect("cardinality_out_of_bound has a catalog code");
     assert_eq!(
         record.code(),
         filament_semantic_value::catalog::CatalogCode::new(
@@ -1756,7 +1757,7 @@ fn a_walked_field_edge_population_refuses_above_its_bound() {
         }
     ));
     let record = fsl_eval::value::refusal_record(&above, |location| {
-        bounded.package.graph().region(location)
+        bounded.package.checker_record().region(location)
     })
     .expect("cardinality_out_of_bound has a catalog code");
     let fields: Vec<(&str, &str)> = record

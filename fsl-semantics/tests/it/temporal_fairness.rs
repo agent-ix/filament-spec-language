@@ -100,7 +100,7 @@ fn node_identity(body: &str) -> filament_exact::NodeKey {
             &crate::reward_evaluator::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("{body}: the package checks: {refusals:?}"));
-    let [clause] = graph.temporal_clauses() else {
+    let [clause] = graph.checked().temporal_clauses() else {
         panic!("{body}: one emitted clause");
     };
     clause.identity().clone()

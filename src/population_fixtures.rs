@@ -42,8 +42,7 @@ use fsl_forms::{BuiltinType, Expression, FunctionDeclaration, TypeForm, TypeForm
 use fsl_foundation::{source::provenance::SourceRegion, Span};
 use fsl_package::{read_import_view, AdmittedPackages, CheckedPackage, V2ReadLimits};
 use fsl_semantics::{
-    check::{PackageDeclarations, RewardEvaluator},
-    library::LibraryName,
+    check::PackageDeclarations, library::LibraryName, model::reward::RewardEvaluator,
 };
 
 #[path = "../tests/support/spine_model.rs"]
@@ -342,7 +341,7 @@ struct EmittedRead {
 fn emit_and_read(package: &CheckedPackage) -> Result<EmittedRead, Error> {
     // The forms carry no spans, so every occurrence is placed at the whole
     // of the unit the package was checked from.
-    let source = package.graph().source().clone();
+    let source = package.checker_record().source().clone();
     let length = u64::try_from(spine_model::unit().len()).unwrap_or(u64::MAX);
     let emission = fsl_package::emit(
         package,

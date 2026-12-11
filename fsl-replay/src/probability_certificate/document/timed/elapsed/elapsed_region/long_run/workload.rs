@@ -673,7 +673,7 @@ pub(in crate::probability_certificate) mod tests {
                 &body,
             );
             let system = world.system();
-            let claim = &world.package.graph().probabilistic_model().claims()[0];
+            let claim = &world.package.checked().probabilistic_model().claims()[0];
             let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
@@ -903,7 +903,7 @@ pub(in crate::probability_certificate) mod tests {
             &body,
         );
         let system = world.system();
-        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let claim = &world.package.checked().probabilistic_model().claims()[0];
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
@@ -1080,7 +1080,7 @@ pub(in crate::probability_certificate) mod tests {
         let system = world.system();
         let claim = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -1252,7 +1252,7 @@ pub(in crate::probability_certificate) mod tests {
             long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",crate::timed_world::DENSE);
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
-        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let claim = &world.package.checked().probabilistic_model().claims()[0];
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
@@ -1445,7 +1445,7 @@ pub(in crate::probability_certificate) mod tests {
         );
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
-        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let claim = &world.package.checked().probabilistic_model().claims()[0];
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
@@ -1524,7 +1524,7 @@ pub(in crate::probability_certificate) mod tests {
         );
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
-        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let claim = &world.package.checked().probabilistic_model().claims()[0];
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
@@ -1642,7 +1642,7 @@ pub(in crate::probability_certificate) mod tests {
         let system = world.system();
         let claim = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -1759,7 +1759,7 @@ pub(in crate::probability_certificate) mod tests {
             let system = world.system();
             let original = world
                 .package
-                .graph()
+                .checked()
                 .probabilistic_model()
                 .claims()
                 .iter()

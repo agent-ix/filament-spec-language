@@ -16,7 +16,6 @@ use ix_trace_rs::implements;
 use crate::model_check::refinement_kernel::open_systems;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
-use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelSubject;
@@ -45,8 +44,9 @@ pub(super) fn refinement_at<'p>(
     package: &'p CheckedPackage,
     claim: &OccurrenceKey,
 ) -> Option<fsl_replay::SourceRefinement<'p>> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     graph
+        .checked()
         .refinements()
         .iter()
         .zip(graph.refinement_facts())
@@ -115,8 +115,10 @@ pub(super) fn refinement_item<'a>(
                     abstract_initial,
                     &form,
                     &limits,
-                    output_owner,
-                    cancel,
+                    super::ItemControl {
+                        cancel,
+                        output_owner,
+                    },
                 )
             },
         )
@@ -142,9 +144,12 @@ fn run(
     abstract_initial: AbstractInitial,
     form: &TemporalItem,
     limits: &AnalyzeLimits,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    cancel: &Cancel,
+    control: super::ItemControl<'_>,
 ) -> Result<EngineReport, super::AnalyzeRefusal> {
+    let super::ItemControl {
+        cancel,
+        output_owner,
+    } = control;
     let RefinementTarget {
         refinement,
         package,
@@ -511,8 +516,10 @@ impl<'a> PackageRefinementSubject<'a> {
                     AbstractInitial::from(self.form.abstract_initial.clone()),
                     &self.form,
                     &self.limits,
-                    output_owner,
-                    cancel,
+                    super::ItemControl {
+                        cancel,
+                        output_owner,
+                    },
                 )
             },
         )

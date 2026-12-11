@@ -12,10 +12,9 @@
 //! conjunct's facts by its index in its part.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
-use fsl_foundation::bound::DomainKind;
 use fsl_forms::{ExprId, Expression, ExpressionSpans};
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::Span;
 
 use crate::check::hyper_clause::MatchPart;
@@ -46,7 +45,6 @@ impl MatchConjunctFacts {
 #[derive(Clone, Debug)]
 pub struct HyperClauseFacts {
     pub(crate) span: Span,
-    pub(crate) subject_models: Option<BTreeMap<String, Arc<str>>>,
     pub(crate) populations: Vec<Vec<PopulationDomain>>,
     pub(crate) match_expression: Option<Expression>,
     pub(crate) universal: Vec<MatchConjunctFacts>,
@@ -60,13 +58,6 @@ impl HyperClauseFacts {
     /// The span of the clause's declaration.
     pub fn span(&self) -> Span {
         self.span
-    }
-
-    /// Authenticated model identities of a package form's subject aliases.
-    /// Source clauses retain no package mapping and resolve through their
-    /// graph.
-    pub fn package_subject_models(&self) -> Option<&BTreeMap<String, Arc<str>>> {
-        self.subject_models.as_ref()
     }
 
     /// Every population of the model of object parameter `parameter`'s alias
@@ -142,7 +133,6 @@ impl HyperClauseFacts {
 #[derive(Clone, Debug)]
 pub struct RelationFacts {
     pub(crate) span: Span,
-    pub(crate) execution_aliases: Vec<String>,
     pub(crate) body: Expression,
     pub(crate) body_spans: ExpressionSpans,
     pub(crate) code_domains: BTreeMap<(usize, Vec<u32>), DomainKind>,
@@ -152,11 +142,6 @@ impl RelationFacts {
     /// The span of the relation's declaration.
     pub fn span(&self) -> Span {
         self.span
-    }
-
-    /// The selected model alias for each execution, in source order.
-    pub fn execution_aliases(&self) -> &[String] {
-        &self.execution_aliases
     }
 
     /// The relation's source body.

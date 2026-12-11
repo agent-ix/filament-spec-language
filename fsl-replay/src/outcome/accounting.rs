@@ -1010,7 +1010,7 @@ impl<W: Serialize> AccountingRecord<W> {
     #[implements("FR-621-AC-38")]
     pub fn validate_references_in(
         &self,
-        graph: &fsl_package::wire_id::WireGraph,
+        graph: &fsl_package_base::wire_id::WireGraph,
     ) -> Result<(), AccountingReadError> {
         let value = serde_json::to_value(self)?;
         validate_native_node_shapes(&value)?;

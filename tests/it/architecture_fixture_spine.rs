@@ -249,12 +249,12 @@ fn architecture_fixture_binds_references_through_spine_i2() {
     .expect("field, Port and Connection references check on the spine")
     .into_value();
 
-    let selections = checked.package().graph().model_selections();
+    let selections = checked.package().checked().model_selections();
     assert_eq!(selections.len(), 1);
     assert_eq!(selections[0].identity.as_str(), PACKAGE);
     let plumbing = checked
         .package()
-        .graph()
+        .checked()
         .protocols()
         .iter()
         .find(|protocol| protocol.name() == "Plumbing")
@@ -289,7 +289,7 @@ fn architecture_fixture_binds_references_through_spine_i2() {
     assert!(
         checked
             .package()
-            .graph()
+            .checker_record()
             .field_domain(
                 &filament_exact::Identifier::new("M").unwrap(),
                 &filament_exact::Identifier::new("Pump").unwrap(),
@@ -353,7 +353,7 @@ fn architecture_fixture_binds_references_through_spine_i2() {
     assert!(
         checked
             .package()
-            .graph()
+            .checked()
             .protocols()
             .iter()
             .any(|protocol| protocol.name() == "Plumbing"),

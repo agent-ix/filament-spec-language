@@ -56,17 +56,17 @@ use crate::model_settle_support::{envelope_at, request};
 
 mod replay_boundary_cases;
 
-
 /// The checked protocol `name` of `graph` with the facts the checker keeps
 /// beside it.
 fn protocol_of<'g>(
-    graph: &'g fsl_semantics::CheckedGraph,
+    graph: &'g fsl_semantics::check::SourceCheckedGraph,
     name: &str,
 ) -> (
     &'g filament_checked::model::protocol::CheckedProtocol,
     &'g fsl_semantics::source::ProtocolFacts,
 ) {
     graph
+        .checked()
         .protocols()
         .iter()
         .zip(graph.protocol_facts())
@@ -84,7 +84,7 @@ fn protocol_of<'g>(
 #[test]
 fn the_request_selects_the_model_of_an_outermost_parallel() {
     let case = Case::new(&nested_unit(""));
-    let (protocol, protocol_facts) = protocol_of(case.checked.graph(), "SB");
+    let (protocol, protocol_facts) = protocol_of(case.checked.checker_record(), "SB");
     let models = |selection: &[MemorySelection]| {
         let resolved = case.subject(selection).memory;
         let governing = resolved.governing(protocol).expect("governs");
@@ -156,7 +156,7 @@ fn sb_protocol_obligation(
     case: &Case,
     selection: &[MemorySelection],
 ) -> ItemObligation<SubjectIdentity> {
-    let [clause] = case.checked().graph().temporal_clauses() else {
+    let [clause] = case.checked().checked().temporal_clauses() else {
         panic!("SB has one temporal claim");
     };
     let subject = case.subject(selection);
@@ -171,8 +171,8 @@ fn sb_protocol_obligation(
     ProtocolTemporalItem {
         occurrence: &occurrence,
         subject: context.identity(),
-        protocol: protocol_of(case.checked().graph(), "SB").0,
-        facts: protocol_of(case.checked().graph(), "SB").1,
+        protocol: protocol_of(case.checked().checker_record(), "SB").0,
+        facts: protocol_of(case.checked().checker_record(), "SB").1,
         models: &models,
         non_atomic_access: !case.accesses(selection).non_atomic().is_empty(),
     }
@@ -217,7 +217,7 @@ fn the_resolved_model_is_the_identity_and_not_the_source_clause() {
                 temporal_clock_selections: sc.temporal_clock_selections(),
                 subject,
                 item: ModelCheckItem::Clause {
-                    clause: sc.checked().graph().temporal_clauses()[0].clause(),
+                    clause: sc.checked().checked().temporal_clauses()[0].clause(),
                     letters: sc.letters,
                 },
                 constraint: None,
@@ -301,7 +301,10 @@ fn source_memory_and_attempt_names_change_the_checked_package_value() {
     let (identity, sc_value) = checked_value(&sc);
     let (tso_identity, tso_value) = checked_value(&tso);
     let (renamed_identity, renamed_value) = checked_value(&renamed);
-    assert_eq!(identity.name.as_ref(), sc.checked().graph().package_name());
+    assert_eq!(
+        identity.name.as_ref(),
+        sc.checked().checked().package_name()
+    );
     assert_eq!(identity, tso_identity);
     assert_eq!(identity, renamed_identity);
     assert_ne!(sc_value, tso_value);
@@ -373,7 +376,7 @@ fn unset_bounds_default_to_four_and_stay_out_of_the_obligation() {
     // is written from the subject and the clause alone.
     let tso = [select("SB::Both", MemoryModelName::Tso)];
     let obligation = |case: &Case, max_store_buffer| {
-        let [clause] = case.checked.graph().temporal_clauses() else {
+        let [clause] = case.checked.checked().temporal_clauses() else {
             panic!("one declared clause");
         };
         let temporal_clock_selections =
@@ -3122,7 +3125,7 @@ fn ra_message_bound_is_a_request_member_and_settles_memory_bound_reached() {
     let outcome = sb.check_bounded(
         &ra,
         ModelCheckItem::Clause {
-            clause: sb.checked.graph().temporal_clauses()[0].clause(),
+            clause: sb.checked.checked().temporal_clauses()[0].clause(),
             letters: sb.letters,
         },
         None,

@@ -135,11 +135,11 @@ fn coverage_lists_a_100000_deep_collection_type() {
                 .collect(),
             ..BackendCoverage::default()
         };
-        assert!(listed.lists_type(package.graph(), &deep));
+        assert!(listed.lists_type(package.checked(), &deep));
         let unlisted = BackendCoverage {
             value_types: [CoverageValueType::Collection].into_iter().collect(),
             ..BackendCoverage::default()
         };
-        assert!(!unlisted.lists_type(package.graph(), &deep));
+        assert!(!unlisted.lists_type(package.checked(), &deep));
     });
 }

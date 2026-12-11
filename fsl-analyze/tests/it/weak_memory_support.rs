@@ -377,7 +377,7 @@ impl Case {
     pub(crate) fn accesses(&self, selection: &[MemorySelection]) -> WeakAccesses {
         let subject = self.subject(selection);
         let model = ModelSystem::new(subject.model.simulation.clone()).expect("admits");
-        let protocol = self.checked.graph().protocol("SB").expect("SB");
+        let protocol = self.checked.checked().protocol("SB").expect("SB");
         classify_accesses(
             &model,
             protocol,
@@ -394,7 +394,7 @@ impl Case {
         &self,
         selection: &[MemorySelection],
     ) -> impl std::fmt::Debug + PartialEq {
-        let [clause] = self.checked.graph().temporal_clauses() else {
+        let [clause] = self.checked.checked().temporal_clauses() else {
             panic!("one declared clause");
         };
         let subject = self.subject(selection);
@@ -573,7 +573,7 @@ impl Case {
         selection: &[MemorySelection],
         max_store_buffer: Option<u64>,
     ) -> ModelCheckOutcome<ProtocolTransition> {
-        let clause = self.checked.graph().temporal_clauses()[0].clause();
+        let clause = self.checked.checked().temporal_clauses()[0].clause();
         self.check(
             selection,
             ModelCheckItem::Clause {
@@ -678,7 +678,7 @@ impl Case {
             ModelCheckItem::DeadlockFreedom
         } else {
             ModelCheckItem::Clause {
-                clause: self.checked.graph().temporal_clauses()[0].clause(),
+                clause: self.checked.checked().temporal_clauses()[0].clause(),
                 letters: self.letters,
             }
         };
@@ -786,7 +786,7 @@ impl Case {
         payload: TemporalCounterexample<ProtocolTransition>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let unit = unit_text_with(self.profiles, &self.body).into_bytes();
-        let node = &self.checked.graph().temporal_clauses()[0];
+        let node = &self.checked.checked().temporal_clauses()[0];
         let clause_node = node.identity().clone();
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
         let wire = request(

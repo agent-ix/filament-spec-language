@@ -75,8 +75,8 @@ fn emission_keeps_package_identity_and_writes_the_plan_graph() {
     );
     let with = checked(SOURCE_WITH_PLAN);
     assert_eq!(
-        with.graph().package_name(),
-        without.graph().package_name(),
+        with.checked().package_name(),
+        without.checked().package_name(),
         "a verify declaration does not change checked package identity"
     );
 
@@ -105,7 +105,7 @@ fn emission_keeps_package_identity_and_writes_the_plan_graph() {
     assert_eq!(safe.claim.occurrence.ordinal, 0);
     assert_eq!(safe.claim.node.package, "test/package");
     let checked_claim = with
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|clause| clause.clause().name() == "Reaches")

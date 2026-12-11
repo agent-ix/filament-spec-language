@@ -548,7 +548,7 @@ fn row_3485_undefined_at_a_time_lock_routes() {
     let world = locking_branch();
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("clause letters");
     let initial = timed
         .initial()
@@ -577,8 +577,11 @@ fn row_3485_undefined_at_a_time_lock_routes() {
         &DigitalRequest {
             subject: &timed,
             clause: node.clause(),
-            facts: crate::fixture_ids::temporal_facts(world.package.graph(), node),
-            model_facts: crate::fixture_ids::timed_facts(world.package.graph(), timed.model()),
+            facts: crate::fixture_ids::temporal_facts(world.package.checker_record(), node),
+            model_facts: crate::fixture_ids::timed_facts(
+                world.package.checker_record(),
+                timed.model(),
+            ),
             letters: &wrapped,
             limits: DigitalLimits {
                 max_states: u64::MAX,

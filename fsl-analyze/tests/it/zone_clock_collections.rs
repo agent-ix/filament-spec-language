@@ -144,7 +144,7 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
             )],
             "the former slot 1's clock is carried to slot 0 for {kind}"
         );
-        let node = &world.package.graph().temporal_clauses()[0];
+        let node = &world.package.checked().temporal_clauses()[0];
         let BehaviourReading::Untimed(trace) = behaviour
             .clause_reading(&timed, node.clause().profile())
             .expect("the behavior's reading")

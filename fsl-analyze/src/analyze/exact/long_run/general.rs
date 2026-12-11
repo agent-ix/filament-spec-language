@@ -193,7 +193,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
         Err(_) => return unavailable(),
     };
     if !matches!(
-        timed.source().source,
+        timed.source().source().clone(),
         filament_checked::model::temporal::TimeSourceKind::Dense
     ) {
         return unavailable();
@@ -340,7 +340,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
         document::Subject {
             identity: identity.clone(),
             claim,
-            unit: timed.source().unit_node.clone(),
+            unit: timed.source().unit_node().clone(),
             scale: grid.scale,
             residual_choice: parts.iter().any(|part| part.source.residual_choice),
         },
@@ -448,7 +448,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
         Err(error) => return document_failure(error, subject),
     };
     let claims = match simulation.source_package() {
-        Some(package) => package.graph().probabilistic_model().claims(),
+        Some(package) => package.checked().probabilistic_model().claims(),
         None => return broken(),
     };
     let checked = checker.check_document_as_with_work_scope(

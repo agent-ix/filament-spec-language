@@ -13,6 +13,7 @@ filament-extraction = ["fsl-replay/filament-extraction"]
 [dependencies]
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-package = { path = "../fsl-package" }
+fsl-package-base = { workspace = true, features = ["std"] }
 fsl-semantics = { path = "../fsl-semantics" }
 fsl-replay = { path = "../fsl-replay" }
 fsl-analyze = { path = "../fsl-analyze" }

@@ -12,13 +12,13 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::location::ExpressionOwner as Origin;
 use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     ApplicationTerm, BindingValue, BodyTerm, CheckCause, I128Limit, IntegerOutsideI128,
     IntegerSite, LawRole, LeafTerm, LiteralValue, MemberTerm, NodeTag, OperationMode,
     PackageDeclarations, SemanticCheckRefusal, SemanticNode,
 };
 use fsl_semantics::model::intake::SelectedModels;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -29,7 +29,7 @@ const U2: &str = "00112233-4455-6677-8899-aabbccddeefe";
 const MIN: &str = "170141183460469231731687303715884105728";
 const MAX: &str = "170141183460469231731687303715884105727";
 
-fn check(declarations: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check(declarations: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
@@ -56,7 +56,7 @@ fn check(declarations: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> 
     )
 }
 
-fn nodes(graph: &CheckedGraph) -> Vec<&SemanticNode> {
+fn nodes(graph: &SourceCheckedGraph) -> Vec<&SemanticNode> {
     graph.semantic_graph().nodes().collect()
 }
 
@@ -92,7 +92,7 @@ fn literals<'a>(all: &[&'a SemanticNode], kind: &str) -> Vec<(&'a SemanticNode, 
 }
 
 /// The name of the parameter referenced by an operation argument.
-fn referenced_parameter_name(graph: &CheckedGraph, argument: &MemberTerm) -> String {
+fn referenced_parameter_name(graph: &SourceCheckedGraph, argument: &MemberTerm) -> String {
     let MemberTerm::Leaf(LeafTerm::Reference { target }) = argument else {
         panic!("the operation argument is a reference: {argument:?}");
     };
@@ -810,7 +810,7 @@ const TYPE_MISMATCH: (&str, Option<&str>) = ("ill_typed", Some("type-mismatch"))
 const INELIGIBLE: (&str, Option<&str>) = ("ill_typed", Some("operator-ineligible"));
 
 /// The kind name and canonical text of a Bytes or JsonObject literal node.
-fn native_literals_of(graph: &CheckedGraph) -> Vec<(&'static str, String)> {
+fn native_literals_of(graph: &SourceCheckedGraph) -> Vec<(&'static str, String)> {
     nodes(graph)
         .into_iter()
         .filter_map(|node| match node.body() {
@@ -1062,7 +1062,11 @@ fn duration_resolves_to_the_units_seconds_quantity_and_refuses_unfit_seconds() {
     ))
     .expect("a Duration checks over the unit's seconds");
     let declared = |name: &str| {
-        let callable = graph.callable(name).expect("a callable");
+        let callable = graph
+            .checked()
+            .functions()
+            .callable(name)
+            .expect("a callable");
         callable.parameters()[0].1.clone()
     };
     assert_eq!(
@@ -1215,7 +1219,12 @@ fn a_selected_packages_seconds_does_not_change_source_duration() {
         )
         .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
     let parameter = |name: &str| {
-        graph.callable(name).expect("a callable").parameters()[0]
+        graph
+            .checked()
+            .functions()
+            .callable(name)
+            .expect("a callable")
+            .parameters()[0]
             .1
             .clone()
     };

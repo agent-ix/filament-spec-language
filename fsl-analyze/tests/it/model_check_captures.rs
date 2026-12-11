@@ -59,7 +59,7 @@ fn run_over(
     subject: fsl_eval::model_subject::ModelSubject<'_>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     let system = ModelSystem::new(subject.simulation.clone()).expect("the subject admits");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("the clause has letters");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     check_model(
@@ -336,7 +336,7 @@ fn a_capture_initializer_joins_the_activation_footprint() {
         );
         let system = ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation)
             .expect("the subject admits");
-        let node = &world.package.graph().temporal_clauses()[0];
+        let node = &world.package.checked().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("the clause has letters");
         let instance = ModelInstance {
             population: world.extra.domain.key(world.extra.domain.population),
@@ -380,7 +380,7 @@ fn a_capture_initializer_joins_the_activation_footprint() {
     );
     let system =
         ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation).expect("the subject admits");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("the clause has letters");
     let outcome = check_model(
         ModelCheckRequest {
@@ -491,7 +491,7 @@ fn the_closure_checker_reads_the_captures_and_rejects_an_undefined_one() {
     let check = |world: &World, certificate: &fsl_replay::ClosureCertificate| {
         let system = ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation)
             .expect("the subject admits");
-        let node = &world.package.graph().temporal_clauses()[0];
+        let node = &world.package.checked().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("the clause has letters");
         check_closure(
             &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
@@ -553,7 +553,7 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
     let claimed = claimed.clone();
 
     let document = world.extra.domain.document.as_slice();
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let identity = node.identity().clone();
     let occurrence = OccurrenceKey::new(identity.clone(), node.claim().clone());
     let subject = ModelTraceSubject {
@@ -627,8 +627,8 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
 #[test]
 fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
     use fsl_eval::simulation::model::PackageModelInput;
-    use fsl_semantics::model::footprint::{FootprintObject, SymbolicLocation};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
+    use fsl_semantics::model::footprint::{FootprintObject, SymbolicLocation};
 
     for (activation, captures, formula, undefined) in [
         ("on origin", "capture n: Int[0, 3] = c.value; ", "always holds(true)", false),
@@ -653,7 +653,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         assert!(bytes.simulation.source_package().is_none());
         let source_system = ModelSystem::new(source.simulation.clone()).expect("source system");
         let bytes_system = ModelSystem::new(bytes.simulation.clone()).expect("package system");
-        let node = &world.package.graph().temporal_clauses()[0];
+        let node = &world.package.checked().temporal_clauses()[0];
         let key = node.identity();
         let claim = OccurrenceKey::new(key.clone(), node.claim().clone());
         let (clause, _) = input.temporal_clause_with_source(&claim,
@@ -782,7 +782,7 @@ fn a_reduction_over_a_keyable_capture_read_is_refused() {
     );
     let system = ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation.clone())
         .expect("the subject admits");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("the clause has letters");
     let refused = check_model(
         ModelCheckRequest {
@@ -912,7 +912,7 @@ fn check_capture_closure(
 ) -> TemporalCertificateCheck {
     let subject = world.subject(&["c"], UNLIMITED);
     let system = ModelSystem::new(subject.simulation.clone()).expect("subject admits");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("clause letters");
     check_closure(
         &ModelCheckRequest::certificate_request_over(
@@ -945,7 +945,7 @@ fn capture_vector_values_preserve_the_identity_byte_limit() {
     );
     let subject = world.subject(&["c"], UNLIMITED);
     let system = ModelSystem::new(subject.simulation).expect("subject admits");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("production letters");
     let instance = ModelInstance {
         population: world.extra.domain.key(world.extra.domain.population),

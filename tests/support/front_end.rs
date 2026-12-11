@@ -355,8 +355,9 @@ fn emitted_once(
 /// the checked source and the clause's declaration span.
 fn default_clock_selections(checked: &CheckedUnit) -> Vec<fsl_package::TemporalClockSelection> {
     use filament_checked::model::temporal::TemporalProfile;
-    let graph = checked.package().graph();
+    let graph = checked.package().checker_record();
     graph
+        .checked()
         .temporal_clauses()
         .iter()
         .zip(graph.temporal_clause_facts())
@@ -389,7 +390,7 @@ fn default_clock_selections(checked: &CheckedUnit) -> Vec<fsl_package::TemporalC
                 // Every other profile is not clock-configured and takes no selection.
                 _ => return None,
             };
-            Some(fsl_package::TemporalClockSelection::new(
+            Some(fsl_package::temporal_clock_selection(
                 graph.source().clone(),
                 facts.span(),
                 clock,

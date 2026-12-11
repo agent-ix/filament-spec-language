@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Probabilistic satisfaction retains its source outcome and evaluator charges from bytes.
 
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ReachTarget;
 use filament_exact::{Meter, Value};
 use fsl_eval::simulation::model::{ModelEvaluator, ProbabilityPredicateInput};
 use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ReachTarget;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, document_reference, DocumentProvision, ObservationLimits,
@@ -548,7 +548,7 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
     assert_eq!(package.stdout, source.stdout, "whole serialized result");
 
     let checked = compiled.checked();
-    let claim = crate::claims::claim_ref(checked.graph(), "Eventually");
+    let claim = crate::claims::claim_ref(checked.checker_record(), "Eventually");
     let ProbForm::Reach {
         target: ReachTarget::Eventually(predicate),
         ..
@@ -559,8 +559,8 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
     let selected = document_reference(LINK_START).expect("snapshot identity");
     let provision = DocumentProvision::from([(selected.clone(), LINK_START.to_vec())]);
     let (objects, _) = admit_trace_snapshot(
-        checked.graph().model_selections(),
-        checked.graph().scope().types(),
+        checked.checked().model_selections(),
+        checked.checked().scope().types(),
         compiled.packages(),
         ModelNormalizationLimits::default(),
         &provision,
@@ -579,7 +579,7 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
     let expected = checked
         .evaluate_state_predicate(
             predicate,
-            checked.graph().scope().types(),
+            checked.checked().scope().types(),
             &objects,
             Some(over.clone()),
             Vec::new(),

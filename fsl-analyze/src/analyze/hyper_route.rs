@@ -62,11 +62,10 @@ pub(super) fn hyper_item<'a>(
 ) -> Option<AnalyzeItem<'a>> {
     let clause = analysis
         .package
-        .graph()
+        .checked()
         .hyper_clauses()
         .iter()
         .find(|clause| clause.occurrence() == Some(key))?;
-    let facts = analysis.package.graph().hyper_clause_facts_of(clause)?;
     let package = analysis.package;
     let input = analysis.model.clone();
     let binding = binding.clone();
@@ -149,8 +148,7 @@ pub(super) fn hyper_item<'a>(
                         }
                         return single(
                             package,
-                            clause,
-                            evaluator_clause,
+                            (clause, evaluator_clause),
                             alone,
                             system,
                             &letters,
@@ -180,7 +178,6 @@ pub(super) fn hyper_item<'a>(
                                 .spill_memory_ceiling_bytes,
                             clause,
                             evaluator_clause,
-                            facts,
                             subjects: clause
                                 .identity()
                                 .aliases()
@@ -326,8 +323,10 @@ struct SingleControl<'a, 'capture> {
 #[implements("FR-621-AC-37")]
 fn single(
     package: &fsl_package::CheckedPackage,
-    clause: &filament_checked::model::hyper::CheckedHyperClause,
-    evaluator_clause: &filament_checked::model::hyper::CheckedHyperClause,
+    (clause, evaluator_clause): (
+        &filament_checked::model::hyper::CheckedHyperClause,
+        &filament_checked::model::hyper::CheckedHyperClause,
+    ),
     simulation: ModelSimulationRequest<'_>,
     system: &ModelSystem<'_>,
     letters: &CheckedHyperLetters<'_, '_>,
@@ -588,7 +587,7 @@ pub(super) fn relation_item<'a>(
     form: &TemporalItem,
     shared: Option<crate::provider::Shared<'_>>,
 ) -> Option<AnalyzeItem<'a>> {
-    let (checked, facts) = fsl_semantics::source::step_relation(analysis.package.graph(), key)?;
+    let checked = analysis.package.checked().step_relation(key)?;
     let relation = match shared {
         Some(shared) => (|| {
             use fsl_package::AnalysisView;
@@ -606,7 +605,6 @@ pub(super) fn relation_item<'a>(
             fsl_eval::simulation::model::ModelRelationDescriptor::of_source_form(
                 analysis.package,
                 checked,
-                facts,
                 &package_form,
             )
             .ok()
@@ -614,7 +612,6 @@ pub(super) fn relation_item<'a>(
         None => fsl_eval::simulation::model::ModelRelationDescriptor::of_source(
             analysis.package,
             checked,
-            facts,
         )
         .ok(),
     };
@@ -649,8 +646,10 @@ pub(super) fn relation_item<'a>(
                     limits,
                     &relation,
                     &form,
-                    cancel,
-                    output_admission,
+                    super::ItemControl {
+                        cancel,
+                        output_owner: output_admission,
+                    },
                 )
             },
         )
@@ -667,9 +666,12 @@ fn run_relation(
     limits: AnalyzeLimits,
     relation: &fsl_eval::simulation::model::ModelRelationDescriptor,
     form: &TemporalItem,
-    cancel: &Cancel,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    control: super::ItemControl<'_>,
 ) -> Result<EngineReport, super::AnalyzeRefusal> {
+    let super::ItemControl {
+        cancel,
+        output_owner: output_admission,
+    } = control;
     let simulation = ModelSimulationRequest {
         input: input.clone(),
         packages: binding.packages,
@@ -951,8 +953,10 @@ impl<'a> PackageRelationSubject<'a> {
                     self.limits,
                     &self.relation,
                     &self.form,
-                    cancel,
-                    output_admission,
+                    super::ItemControl {
+                        cancel,
+                        output_owner: output_admission,
+                    },
                 )
             },
         )
@@ -1050,7 +1054,7 @@ impl ReplayEnvelope<'_, '_> {
         let item = fsl_route::deadlock::ModelTemporalItem {
             occurrence: &occurrence,
             subject: &identity,
-            package: self.package.graph(),
+            package: self.package.checker_record(),
         }
         .obligation();
         let document =

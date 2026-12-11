@@ -259,7 +259,7 @@ fn fair_minimum_zero_states(
     if !cx.fair_mdp || objective != ProbabilityObjective::Minimum {
         return Ok(None);
     }
-    let claim = bind_claim(claims, claim_facts(system), item, cx.cancel)?;
+    let claim = bind_claim(claims, item, cx.cancel)?;
     super::fairness::non_target_fair_end_component_states(
         system,
         claim,
@@ -284,7 +284,7 @@ pub(super) fn fair_scheduler_is_fair(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityDocumentError> {
-    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    let claim = bind_claim(claims, item, cancel)?;
     if claim.fairness().is_empty()
         || !matches!(
             &claim.form(),
@@ -457,7 +457,7 @@ fn reward_subject(
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    let claim = bind_claim(claims, item, cancel)?;
     let ProbForm::ExpectedReward {
         bound,
         reward,
@@ -528,7 +528,7 @@ fn subject(
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, claim_facts(system), item, cx.cancel)?;
+    let claim = bind_claim(claims, item, cx.cancel)?;
     if cx.reward {
         cx.tick(CyclicMdpProbabilityPhase::OriginalAdmission)?;
         let found = if let Some(control) = cx.reward_control {
@@ -1758,7 +1758,7 @@ fn check_with_context(
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     if fair_mdp {
-        let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+        let claim = bind_claim(claims, item, cancel)?;
         let expected = super::fairness::checked(
             system,
             claim,
@@ -1800,7 +1800,7 @@ fn check_with_context(
     }
     if cx.reward
         != matches!(
-            bind_claim(claims, claim_facts(system), item, cx.cancel)?.form(),
+            bind_claim(claims, item, cx.cancel)?.form(),
             ProbForm::ExpectedReward { .. }
         )
     {
@@ -2073,9 +2073,7 @@ fn check_with_context(
     }
     let mut result = check_threshold(&graph, &values, &bound, true, limits, cancel)?;
     if event.is_some() {
-        let ProbForm::Reach { bound, .. } =
-            &bind_claim(claims, claim_facts(system), item, cancel)?.form()
-        else {
+        let ProbForm::Reach { bound, .. } = &bind_claim(claims, item, cancel)?.form() else {
             return Err(ProbabilityDocumentError::Unsupported);
         };
         result = super::super::cyclic_state::claim_acceptance(

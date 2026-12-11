@@ -226,7 +226,7 @@ fn check(
     let subject = world.checker();
     let identity = claim_identity(world.claim(name)).unwrap();
     subject.check_document(
-        world.package.graph().probabilistic_model().claims(),
+        world.package.checked().probabilistic_model().claims(),
         &identity,
         bytes,
         limits,
@@ -537,7 +537,7 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
         assert!(matches!(
             subject
                 .check_long_run_observing(
-                    world.package.graph().probabilistic_model().claims(),
+                    world.package.checked().probabilistic_model().claims(),
                     &identity,
                     &bytes,
                     limits(),
@@ -553,7 +553,7 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
             let mut probe = PhaseProbe::stopping_at(phase, cause);
             assert!(matches!(
                 subject.check_long_run_observing(
-                    world.package.graph().probabilistic_model().claims(),
+                    world.package.checked().probabilistic_model().claims(),
                     &identity,
                     &bytes,
                     limits(),
@@ -578,7 +578,7 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
             None => PhaseProbe::watching(),
         };
         let result = subject.check_long_run_observing(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &identity,
             &bytes,
             limits(),
@@ -762,7 +762,7 @@ fn checker_reading(
     let bytes =
         write_weighted_long_run_probability_certificate(&document, limits(), &Cancel::new())?;
     world.checker().check_document(
-        world.package.graph().probabilistic_model().claims(),
+        world.package.checked().probabilistic_model().claims(),
         &item,
         &bytes,
         limits(),

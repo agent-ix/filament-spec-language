@@ -29,13 +29,13 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
     combine_instance_records, settle_state_graph, AppliedReduction, CertificateLocus,
-    CertificateRule, Certification, ClauseIdentity, ClauseRootRefusal, DisagreementCause,
-    Execution, GraphEvidence, GraphReplayResult, GraphReplaySettlement, GraphWitness,
-    ClauseHyperIdentity, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelCheckLimits,
-    ModelPath, OpenCause, ProofBasis, ReachedLimit, ReplayResultVerdict, ResultLabel, RunEnd,
-    SettlementBasis, StateGraphCertificate, StateGraphIdentity, StateGraphInstanceOutcome,
-    StateGraphMethod, StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, TerminalValue,
-    Truth, WitnessPath, WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
+    CertificateRule, Certification, ClauseHyperIdentity, ClauseIdentity, ClauseRootRefusal,
+    DisagreementCause, Execution, GraphEvidence, GraphReplayResult, GraphReplaySettlement,
+    GraphWitness, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelPath,
+    OpenCause, ProofBasis, ReachedLimit, ReplayResultVerdict, ResultLabel, RunEnd, SettlementBasis,
+    StateGraphCertificate, StateGraphIdentity, StateGraphInstanceOutcome, StateGraphMethod,
+    StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, StateGraphSettlementContext,
+    TerminalValue, Truth, WitnessPath, WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
@@ -292,10 +292,12 @@ fn settle_with<I: InstanceTransaction>(
     let replay = &mut settling.replay;
     let settled = settle_state_graph(
         source,
-        &settling.method,
-        &subject,
-        world.claim(claim),
-        &crate::fill::tcb_01_event_position_selection(&world.package),
+        StateGraphSettlementContext::new(
+            &settling.method,
+            &subject,
+            world.claim(claim),
+            &crate::fill::tcb_01_event_position_selection(&world.package),
+        ),
         output_owner,
         &settling.cancel,
         |_, _replay_owner| {
@@ -688,13 +690,13 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
     let world = crate::graph_world::temporal_config_world();
     let claim = world.claim("ReachesTwo");
     let mut selections = crate::fill::tcb_01_event_position_selection(&world.package);
-    let hyper = &world.package.graph().hyper_clauses()[0];
+    let hyper = &world.package.checked().hyper_clauses()[0];
     // FR-640: a hyper clause is configured per quantified trace, so its
     // selection names the trace it serves.
     for quantifier in hyper.quantifiers() {
-        let mut selection = fsl_package::TemporalClockSelection::new(
-            world.package.graph().source().clone(),
-            world.package.graph().hyper_clause_facts()[0].span(),
+        let mut selection = fsl_package::temporal_clock_selection(
+            world.package.checker_record().source().clone(),
+            world.package.checker_record().hyper_clause_facts()[0].span(),
             fsl_package::ClockConfiguration::EventPosition {
                 sequence_authority: "test-hyper-events".into(),
             },
@@ -791,13 +793,13 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     let world = crate::graph_world::temporal_config_world();
     let claim = world.claim("ReachesTwo");
     let package = &world.package;
-    let temporal = package.graph().temporal_clauses()[0].clause();
-    let hyper = &package.graph().hyper_clauses()[0];
+    let temporal = package.checked().temporal_clauses()[0].clause();
+    let hyper = &package.checked().hyper_clauses()[0];
     let mut selections = crate::fill::tcb_01_event_position_selection(package);
     for quantifier in hyper.quantifiers() {
-        let mut selection = fsl_package::TemporalClockSelection::new(
-            package.graph().source().clone(),
-            world.package.graph().hyper_clause_facts()[0].span(),
+        let mut selection = fsl_package::temporal_clock_selection(
+            package.checker_record().source().clone(),
+            world.package.checker_record().hyper_clause_facts()[0].span(),
             fsl_package::ClockConfiguration::EventPosition {
                 sequence_authority: "test-hyper-events".into(),
             },
@@ -817,7 +819,7 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     let read = fsl_package::read_evaluation_emission(
         package,
         &emission,
-        fsl_semantics::library::LibraryName::new(package.graph().package_name())
+        fsl_semantics::library::LibraryName::new(package.checked().package_name())
             .expect("the package name is a library name"),
         world.packages(),
         emit.read_limits(),
@@ -1042,13 +1044,19 @@ fn engine_reduced_outcomes_settle_and_replay_their_evidence() {
                 ));
                 assert_eq!(
                     replay.evaluated_predicates,
-                    [(fsl_semantics::check::PredicateRole::Target, true)]
+                    [(
+                        filament_checked::model::state_graph::PredicateRole::Target,
+                        true
+                    )]
                 );
                 replayed_paths.push(witness.path.clone());
             }
             Ok(GraphReplayResult {
                 settlement: GraphReplaySettlement::Reproduced,
-                evaluated_predicates: vec![(fsl_semantics::check::PredicateRole::Target, true)],
+                evaluated_predicates: vec![(
+                    filament_checked::model::state_graph::PredicateRole::Target,
+                    true,
+                )],
                 closure_nodes: None,
                 first_target: None,
                 unique_path: false,
@@ -2919,10 +2927,12 @@ fn a_claim_the_request_package_does_not_hold_settles_failed() {
     let record = transact(&mut instance, |native| {
         settle_state_graph(
             native,
-            &method(ModelCheckLimits::default()),
-            &foreign_subject,
-            world.claim("ReachesTwo"),
-            &[],
+            StateGraphSettlementContext::new(
+                &method(ModelCheckLimits::default()),
+                &foreign_subject,
+                world.claim("ReachesTwo"),
+                &[],
+            ),
             &mut graph_output_owner,
             &Cancel::new(),
             |_, _replay_owner| {
@@ -3154,10 +3164,12 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
         transact(&mut instance, |native| {
             settle_state_graph(
                 native,
-                &method(no_samples()),
-                &subject,
-                world.claim("ReachesTwo"),
-                &crate::fill::tcb_01_event_position_selection(&world.package),
+                StateGraphSettlementContext::new(
+                    &method(no_samples()),
+                    &subject,
+                    world.claim("ReachesTwo"),
+                    &crate::fill::tcb_01_event_position_selection(&world.package),
+                ),
                 &mut graph_output_owner,
                 &Cancel::new(),
                 |_, _replay_owner| {

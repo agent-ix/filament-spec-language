@@ -73,8 +73,8 @@ fn a_union_resolves_the_selection_a_record_resolves() {
          function area using v(s: Shape): Integer pure { s.width * s.height }",
     );
     assert_eq!(
-        with_union.graph().header_layers(),
-        with_record.graph().header_layers()
+        with_union.checker_record().header_layers(),
+        with_record.checker_record().header_layers()
     );
     let selections = definition_selections(&with_union);
     assert!(

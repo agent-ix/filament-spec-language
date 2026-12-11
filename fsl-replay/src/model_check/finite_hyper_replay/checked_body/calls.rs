@@ -4,14 +4,16 @@
 use filament_checked::model::function::FunctionState;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 
 /// Read a checked call's actual body, slots, parameters and formed-unit table.
 pub(super) fn local(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     function: usize,
 ) -> Result<FunctionState<'_>, InternalFault> {
     graph
+        .checked()
+        .functions()
         .function_state(function)
         .ok_or_else(|| InternalFault::new("S6a", "evaluation-callable-unresolved"))
 }
@@ -19,10 +21,10 @@ pub(super) fn local(
 /// Resolve the structural imported identity in the checked closure, retaining the
 /// declaring graph for every node and nested call evaluated in the callee.
 pub(super) fn imported<'a>(
-    graph: &'a CheckedGraph,
+    graph: &'a SourceCheckedGraph,
     callee: &NodeKey,
     function: usize,
-) -> Result<(&'a CheckedGraph, FunctionState<'a>), InternalFault> {
+) -> Result<(&'a SourceCheckedGraph, FunctionState<'a>), InternalFault> {
     let library = graph
         .scope()
         .imported_graph(callee)

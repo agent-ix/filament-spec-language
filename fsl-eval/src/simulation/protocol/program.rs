@@ -1197,12 +1197,12 @@ impl<'a> Program<'a> {
 
         let mut channels = Vec::with_capacity(protocol.channels().len());
         for channel in protocol.channels() {
-            let capacity_value = fsl_semantics::evaluator::channel_capacity(channel.capacity());
+            let capacity_value = channel.capacity().clone();
             let capacity = capacities
                 .resolve(&capacity_value)
                 .map_err(ProtocolRefusal::Capacity)?;
-            let overflow = fsl_semantics::evaluator::channel_overflow(channel.overflow());
-            let delivery = fsl_semantics::evaluator::channel_delivery(channel.delivery());
+            let overflow = channel.overflow();
+            let delivery = channel.delivery();
             channels.push(Channel {
                 name: format!("{}::{}", protocol.name(), channel.name()),
                 // A capacity past the address space admits every queue a run
@@ -1314,12 +1314,7 @@ impl<'a> Program<'a> {
                 .memory()
                 .fences()
                 .iter()
-                .map(|fence| {
-                    (
-                        fence.node(),
-                        fsl_semantics::evaluator::access_ordering(fence.ordering()),
-                    )
-                })
+                .map(|fence| (fence.node(), fence.ordering()))
                 .collect(),
             events,
             related,

@@ -227,11 +227,9 @@ fn witnesses(
     admitted: &CheckedPackageV2,
     budget: &mut NativeJoinBudget,
 ) -> (ReadIdentityRows, ReadEqualityRows, Arc<[u8]>, Arc<[u8]>) {
-    let identities = emission
-        .identity_rows(admitted, budget)
+    let identities = fsl_package::identity_rows(&emission, admitted, budget)
         .expect("actual emitted identity rows");
-    let equality = emission
-        .equality_witness(admitted, budget)
+    let equality = fsl_package::equality_witness(&emission, admitted, budget)
         .expect("actual emitted equality rows");
     assert_eq!(
         identities.declarations().is_empty(),
@@ -687,7 +685,7 @@ mod smoke_tests {
     fn admitted_fixture_keeps_genuine_acyclic_owner_artifacts_and_witnesses() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
         assert_artifacts(&fixture);
-        let [composition] = fixture.source.graph().compositions() else {
+        let [composition] = fixture.source.checker_record().compositions() else {
             panic!("one actual source composition");
         };
         assert!(composition.cycles().is_empty());
@@ -731,7 +729,7 @@ mod smoke_tests {
     fn admitted_fixture_keeps_a_real_two_component_cycle_and_its_first_authored_edge_region() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Cyclic);
         assert_artifacts(&fixture);
-        let [composition] = fixture.source.graph().compositions() else {
+        let [composition] = fixture.source.checker_record().compositions() else {
             panic!("one actual source composition");
         };
         let [cycle] = composition.cycles() else {

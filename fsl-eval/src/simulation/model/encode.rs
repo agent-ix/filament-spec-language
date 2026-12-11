@@ -25,9 +25,9 @@ use fsl_foundation::node_wire::node_key_from_json;
 use serde_json::Value as Json;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::scope::{CheckedEnumBinding, CheckedVariantType};
 use filament_checked::model::timed::ClockPlaceStep;
 use fsl_semantics::model::state::{ModelState, StateField, StateModel};
-use fsl_semantics::source::{EnumBinding, VariantTypeDeclaration};
 use ix_trace_rs::implements;
 
 pub(in crate::simulation) mod bounded;
@@ -351,9 +351,9 @@ pub(crate) struct Typing<'t> {
     /// `None` only where a value is compared, not encoded: see
     /// [`values_equal`].
     types: Option<&'t TypeEnvironment>,
-    variants: &'t [VariantTypeDeclaration],
+    variants: &'t [CheckedVariantType],
     /// The unit's own `enum` declarations.
-    enums: &'t [EnumBinding],
+    enums: &'t [CheckedEnumBinding],
     /// The model enumerations a package route reads from its rows (FR-531),
     /// which a source route holds as `variants`.
     enum_members: Option<&'t filament_semantic_value::enumeration::EnumMemberIndex>,
@@ -468,7 +468,7 @@ impl<'t> Typing<'t> {
     /// `variants`.
     pub(crate) fn with_variants(
         types: &'t TypeEnvironment,
-        variants: &'t [VariantTypeDeclaration],
+        variants: &'t [CheckedVariantType],
     ) -> Self {
         Self {
             types: Some(types),
@@ -496,7 +496,7 @@ impl<'t> Typing<'t> {
     }
 
     /// These declarations with the source `enum` declarations `enums`.
-    pub(crate) fn with_enums(self, enums: &'t [EnumBinding]) -> Self {
+    pub(crate) fn with_enums(self, enums: &'t [CheckedEnumBinding]) -> Self {
         Self { enums, ..self }
     }
 
@@ -962,8 +962,8 @@ pub fn value_json(value: &Value) -> Option<serde_json::Value> {
 pub fn typed_value_json(
     value: &Value,
     types: &TypeEnvironment,
-    variants: &[VariantTypeDeclaration],
-    enums: &[EnumBinding],
+    variants: &[CheckedVariantType],
+    enums: &[CheckedEnumBinding],
 ) -> Option<serde_json::Value> {
     canonical_json(&value_enc(
         value,
@@ -976,7 +976,7 @@ pub fn typed_value_json(
 pub fn typed_value_json_with_enum_members(
     value: &Value,
     types: &TypeEnvironment,
-    variants: &[VariantTypeDeclaration],
+    variants: &[CheckedVariantType],
     enum_members: &filament_semantic_value::enumeration::EnumMemberIndex,
 ) -> Option<serde_json::Value> {
     canonical_json(&value_enc(
@@ -998,8 +998,8 @@ pub fn package_value_json(
 /// The immutable type and identity inputs that determine a run value's bytes.
 pub struct RunValueContext<'a> {
     types: &'a TypeEnvironment,
-    enums: &'a [EnumBinding],
-    variants: &'a [VariantTypeDeclaration],
+    enums: &'a [CheckedEnumBinding],
+    variants: &'a [CheckedVariantType],
     enum_members: Option<&'a filament_semantic_value::enumeration::EnumMemberIndex>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
 }
@@ -1008,8 +1008,8 @@ impl<'a> RunValueContext<'a> {
     /// Build the typed and identity context for one borrowed run value.
     pub fn new(
         types: &'a TypeEnvironment,
-        enums: &'a [EnumBinding],
-        variants: &'a [VariantTypeDeclaration],
+        enums: &'a [CheckedEnumBinding],
+        variants: &'a [CheckedVariantType],
         enum_members: Option<&'a filament_semantic_value::enumeration::EnumMemberIndex>,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Self {

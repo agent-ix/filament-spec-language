@@ -187,17 +187,15 @@ pub(super) fn lower_package(
             fsl_semantics::family::ClaimExtent::Bounded => 0,
         })
         .collect();
-    let selected_exact_declarations = graph.selected_rows().declarations().to_vec();
-    let selected_exact_fields = graph.selected_rows().fields().to_vec();
     let temporal_selections = graph
-        .temporal_clauses()
+        .checked().temporal_clauses()
         .iter()
         .filter(|temporal| {
             temporal.clause().profile()
                 == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         })
         .map(|temporal| {
-            crate::emit::TemporalClockSelection::new(
+            crate::emit::temporal_clock_selection(
                 graph.source().clone(),
                 crate::emit::tests::temporal_span(&graph, temporal),
                 filament_contract_model::ClockConfiguration::EventPosition {
@@ -205,7 +203,7 @@ pub(super) fn lower_package(
                 },
             )
         })
-        .chain(graph.protocols().iter().zip(graph.protocol_facts()).flat_map(|(protocol, facts)| {
+        .chain(graph.checked().protocols().iter().zip(graph.protocol_facts()).flat_map(|(protocol, facts)| {
             protocol
                 .obligations()
                 .compensations()
@@ -216,7 +214,7 @@ pub(super) fn lower_package(
                         == Some(filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension)
                 })
                 .map(|(index, _)| {
-                    crate::emit::TemporalClockSelection::new(
+                    crate::emit::temporal_clock_selection(
                         graph.source().clone(),
                         facts.compensation_span(index).expect("a template span"),
                         filament_contract_model::ClockConfiguration::EventPosition {
@@ -225,7 +223,7 @@ pub(super) fn lower_package(
                     )
                 })
         }))
-        .chain(graph.protocols().iter().zip(graph.protocol_facts()).flat_map(|(protocol, facts)| {
+        .chain(graph.checked().protocols().iter().zip(graph.protocol_facts()).flat_map(|(protocol, facts)| {
             protocol
                 .awaits()
                 .iter()
@@ -262,7 +260,7 @@ pub(super) fn lower_package(
                         }
                         None => unreachable!("the filter selected a clocked temporal profile"),
                     };
-                    crate::emit::TemporalClockSelection::new(
+                    crate::emit::temporal_clock_selection(
                         graph.source().clone(),
                         facts.await_span(index).expect("an await span"),
                         clock,
@@ -272,6 +270,8 @@ pub(super) fn lower_package(
         .collect::<Vec<_>>();
     let package =
         CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
+    let selected_exact_declarations = package.selected_rows().declarations().to_vec();
+    let selected_exact_fields = package.selected_rows().fields().to_vec();
     let activation_rows = package.protocol_activation_relation();
     let emission = super::temporal_clause::emit_selected(
         &package,
@@ -279,7 +279,7 @@ pub(super) fn lower_package(
         crate::EmitLimits::fixture(),
     )
     .expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let occurrences = package.protocol_occurrence_schemas();
     let mut evidence = read_evidence(&emission);
     evidence
@@ -288,7 +288,7 @@ pub(super) fn lower_package(
     let raw = crate::emit::tests::raw_wire(&emission);
     let wire = wire(&emission);
     let ir = match filament_contract_model::read_checked_package(
-        emission.package.bytes(),
+        emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
@@ -297,7 +297,6 @@ pub(super) fn lower_package(
     };
     let selected_exact_identities = ir.as_ref().map_err(Clone::clone).and_then(|admitted| {
         package
-            .graph()
             .selected_rows()
             .exact_identities(
                 admitted,

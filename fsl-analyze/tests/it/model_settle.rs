@@ -876,7 +876,7 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
     let case = case(&body, &[0]);
     let clause = case
         .checked
-        .graph()
+        .checked()
         .state_clauses()
         .iter()
         .find(|clause| clause.name() == "AtMostTwo")
@@ -1010,7 +1010,7 @@ fn invariant_en1_spill_preserves_fingerprinted_violation_replay() {
     let case = case(&body, &[0]);
     let clause = case
         .checked
-        .graph()
+        .checked()
         .state_clauses()
         .iter()
         .find(|clause| clause.name() == "AtMostZero")

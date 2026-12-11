@@ -17,7 +17,7 @@ use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_exact::Cancel;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_foundation::budget::OutputAdmission;
-use fsl_package::TemporalClockSelection;
+use fsl_package_base::TemporalClockSelection;
 use ix_trace_rs::implements;
 
 use crate::certificate::closure::TemporalCertificateCheck;
@@ -51,6 +51,31 @@ pub struct StateGraphMethod {
     /// Whether the run applied the state constraint selected in its request
     /// (FR-621-AC-25(k); the request member is specified by FR-160).
     pub state_constraint: bool,
+}
+
+/// Request context used to settle one state-graph item instance.
+pub struct StateGraphSettlementContext<'context, 'subject> {
+    method: &'context StateGraphMethod,
+    subject: &'context ModelSubject<'subject>,
+    claim: &'context CheckedStateGraphClaim,
+    temporal_clock_selections: &'context [TemporalClockSelection],
+}
+
+impl<'context, 'subject> StateGraphSettlementContext<'context, 'subject> {
+    /// Build the settlement context from the run's checked claim and subject.
+    pub fn new(
+        method: &'context StateGraphMethod,
+        subject: &'context ModelSubject<'subject>,
+        claim: &'context CheckedStateGraphClaim,
+        temporal_clock_selections: &'context [TemporalClockSelection],
+    ) -> Self {
+        Self {
+            method,
+            subject,
+            claim,
+            temporal_clock_selections,
+        }
+    }
 }
 
 /// One state-graph item instance's terminal record (FR-169 Outputs).
@@ -116,10 +141,7 @@ pub struct StateGraphRecord {
 )]
 pub fn settle_state_graph(
     instance: StateGraphInstanceOutcome,
-    method: &StateGraphMethod,
-    subject: &ModelSubject<'_>,
-    claim: &CheckedStateGraphClaim,
-    temporal_clock_selections: &[TemporalClockSelection],
+    context: StateGraphSettlementContext<'_, '_>,
     output: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(
@@ -140,10 +162,7 @@ pub fn settle_state_graph(
         })?;
     let result = settle_shared_state_graph(
         &instance,
-        method,
-        subject,
-        claim,
-        temporal_clock_selections,
+        context,
         output,
         cancel,
         replay,
@@ -159,10 +178,7 @@ pub fn settle_state_graph(
 #[implements("FR-169-AC-15", "FSpec-FR-331-AC-87")]
 fn settle_shared_state_graph(
     instance: &StateGraphInstanceOutcome,
-    method: &StateGraphMethod,
-    subject: &ModelSubject<'_>,
-    claim: &CheckedStateGraphClaim,
-    temporal_clock_selections: &[TemporalClockSelection],
+    context: StateGraphSettlementContext<'_, '_>,
     output: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(
@@ -170,6 +186,12 @@ fn settle_shared_state_graph(
         &mut OutputAdmission,
     ) -> Result<GraphReplayResult, ReplayRefusal>,
 ) -> Result<StateGraphRecord, ModelCheckSettlementError> {
+    let StateGraphSettlementContext {
+        method,
+        subject,
+        claim,
+        temporal_clock_selections,
+    } = context;
     let walks_stopped = instance.walks_stopped;
     let initial = subject.simulation.initial.len();
     // FR-410 "Behavior": a claim the request's recompiled package gives no
@@ -187,8 +209,10 @@ fn settle_shared_state_graph(
         None => return Ok(record_of(Row::failed(), walks_stopped, method, None, None)),
         Some(package) => {
             let held = package
-                .graph()
-                .state_graph_claim(claim.name())
+                .checked()
+                .state_graph_claims()
+                .iter()
+                .find(|own| own.name() == claim.name())
                 .is_some_and(|own| own.occurrence() == claim.occurrence());
             if !held {
                 return Ok(record_of(Row::failed(), walks_stopped, method, None, None));

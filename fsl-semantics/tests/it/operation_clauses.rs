@@ -65,7 +65,7 @@ fn with_clauses(document: Vec<u8>, clauses: Vec<Value>) -> Vec<u8> {
 fn check(
     requires: &[(&str, &str)],
     ensures: &[(&str, &str)],
-) -> Result<fsl_semantics::CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let mut bump = operation("bump", json!([]), None, empty_frame());
     let mut clauses = Vec::new();
     let pre = clause_ref_entries("ConfigVersion", "Requires", requires, &mut clauses);
@@ -84,14 +84,14 @@ fn check(
 
 fn check_optional_parameter_clause(
     clause: &str,
-) -> Result<fsl_semantics::CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     check_optional_parameter_clause_with_type(clause, "ix://filament/native/Integer")
 }
 
 fn check_optional_parameter_clause_with_type(
     clause: &str,
     type_ref: &str,
-) -> Result<fsl_semantics::CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let mut bump = operation(
         "bump",
         json!([operation_parameter("bump", "amount", type_ref)]),
@@ -135,7 +135,7 @@ fn kept_operation_clauses_that_check_add_no_state_clause() {
     )
     .expect("a Boolean requires and an ensures that reads pre check");
     assert!(
-        graph.state_clauses().is_empty(),
+        graph.checked().state_clauses().is_empty(),
         "a kept clause adds no checked state clause"
     );
 }

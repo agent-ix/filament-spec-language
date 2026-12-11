@@ -507,13 +507,13 @@ pub fn claim_locus_wire(
 #[derive(Debug)]
 pub enum CertificateIdentityWireError {
     /// The source occurrence ordinal exceeds O-09's representable range.
-    ObligationIdentity(fsl_package::ObligationIdentityError),
+    ObligationIdentity(fsl_package_base::ObligationIdentityError),
     /// The wire value could not be serialized.
     Json(serde_json::Error),
 }
 
-impl From<fsl_package::ObligationIdentityError> for CertificateIdentityWireError {
-    fn from(error: fsl_package::ObligationIdentityError) -> Self {
+impl From<fsl_package_base::ObligationIdentityError> for CertificateIdentityWireError {
+    fn from(error: fsl_package_base::ObligationIdentityError) -> Self {
         Self::ObligationIdentity(error)
     }
 }
@@ -1673,6 +1673,20 @@ pub struct RecordingDocumentDiagnosticStorage {
     values: Vec<OutcomeDiagnostic>,
     cell: std::sync::Arc<std::sync::OnceLock<Vec<OutcomeDiagnostic>>>,
 }
+
+/// The document identity and source paths for one recording diagnostic.
+#[derive(Clone, Copy, Debug)]
+pub struct RecordingDocumentDiagnosticLocation<'a> {
+    /// The authority label used to form the document's [`RawSourceRef`].
+    pub authority: &'a str,
+    /// The identity label used to form the document's [`RawSourceRef`].
+    pub identity: &'a str,
+    /// The document-relative recording path, when one is available.
+    pub recording_path: Option<&'a str>,
+    /// The invocation-relative selection path, when one is available.
+    pub invocation_path: Option<&'a str>,
+}
+
 impl RecordingDocumentDiagnosticStorage {
     /// Reserve bounded storage for a document diagnostic before native work begins.
     #[implements("FR-895-AC-58", "FR-990-AC-20")]
@@ -1680,10 +1694,7 @@ impl RecordingDocumentDiagnosticStorage {
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
         original: &fsl_eval::simulation::model::ReferenceBudget,
         cancel: &filament_exact::Cancel,
-        authority: &str,
-        identity: &str,
-        recording_path: Option<&str>,
-        invocation_path: Option<&str>,
+        location: RecordingDocumentDiagnosticLocation<'_>,
         pointer_capacity: usize,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
@@ -1717,10 +1728,10 @@ impl RecordingDocumentDiagnosticStorage {
             owned.push_str(text);
             Ok(owned)
         };
-        let document = RawSourceRef::new(own(authority)?, own(identity)?)
+        let document = RawSourceRef::new(own(location.authority)?, own(location.identity)?)
             .map_err(|_| P::Fault("original recording reference was not admitted"))?;
-        let recording_path = recording_path.map(&mut own).transpose()?;
-        let invocation_path = invocation_path.map(&mut own).transpose()?;
+        let recording_path = location.recording_path.map(&mut own).transpose()?;
+        let invocation_path = location.invocation_path.map(&mut own).transpose()?;
         let message = own("recording lifecycle evidence")?;
         crate::protocol_analysis::admit_native_protocol_charge(
             system,
@@ -7042,8 +7053,8 @@ impl OutcomeDocumentRead {
     #[implements("FR-621-AC-38")]
     pub fn validate_accounting_references(
         &self,
-        own: &fsl_package::wire_id::WireGraph,
-        dependencies: &BTreeMap<String, fsl_package::wire_id::WireGraph>,
+        own: &fsl_package_base::wire_id::WireGraph,
+        dependencies: &BTreeMap<String, fsl_package_base::wire_id::WireGraph>,
     ) -> Result<(), OutcomeReadError> {
         for (position, accounting) in self.accounting.iter().enumerate() {
             let Some(accounting) = accounting else {
@@ -8814,7 +8825,7 @@ mod tests {
     #[trace("FR-621-AC-38")]
     fn accounting_references_resolve_in_the_named_dependency_graph() {
         use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
-        use fsl_package::wire_id::WireGraph;
+        use fsl_package_base::wire_id::WireGraph;
 
         let constraint = CheckedNodeId {
             package: "dep".into(),
@@ -11627,7 +11638,7 @@ mod tests {
                 TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(
                     crate::scalar::ScalarAgreement::new(
                         crate::scalar::ScalarClaim::Function(Box::new(crate::ValueIdentity {
-                            obligation: fsl_package::ObligationIdentity::new(
+                            obligation: fsl_package_base::ObligationIdentity::new(
                                 crate::fixture_node(1),
                                 None,
                                 0,

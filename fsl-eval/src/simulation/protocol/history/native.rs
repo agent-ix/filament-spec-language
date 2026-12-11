@@ -1191,9 +1191,7 @@ impl Native<'_, '_, '_> {
                 for access in protocol.memory().accesses() {
                     driver::work(self.owner, 1)?;
                     if access.node() == node {
-                        return Ok(access
-                            .ordering()
-                            .map(fsl_semantics::evaluator::access_ordering));
+                        return Ok(access.ordering());
                     }
                 }
                 // CheckedMemory contains ordering rows for attempts inside a

@@ -99,13 +99,15 @@ each.
   `check::lowering::AuthoredBound`, and `value::definition::AdmittedIntegerDivision`.
 - **Roots**: `CheckedExpression`, `CheckedGraph` (its evaluation-visible
   content, below), `FunctionState`, `CallableFunction`, the
-  evaluation-visible part of `Signatures`, and a scope view.
+  evaluation-visible part of `Signatures`, a scope view, and
+  `check::ExpressionRecord` (a graph identity, a `CheckedExpression` and its
+  checking limits).
 - **Scope view**: what `fsl-eval` reads through `scope()`. That is the SV
   type environment, the enum member index, the operation table, the
   dispatch operations (`check::DispatchOperation`, which
-  `NodeKind::Dispatch` indexes), each imported library's checked graph keyed
-  by its `LibraryName` (what `imported_graph` returns), and whether the package
-  admitted an IEEE profile. The admitted IEEE profile itself
+  `NodeKind::Dispatch` indexes), the imported checked graphs with the
+  identities each library exports (Imported graphs, below), and whether the
+  package admitted an IEEE profile. The admitted IEEE profile itself
   (`AdmittedIeeeProfile`, which wraps a `value::definition::DefinitionReference`,
   and the declared-float
   selection) and `AdmittedImport` with its `ImportView` stay in the
@@ -130,32 +132,129 @@ each.
   `CheckedProtocol` field holds), `CheckedHyperClause` with
   `check::hyper_clause::Visit`, `HyperForm`, `CopyGenerator` and `CopyGroup`,
   `CheckedProbabilisticModel`, `Reward` and `Workload`.
-- **Identities**: the `check::node_key` terms (`BodyTerm`,
-  `ApplicationTerm`, `LeafTerm`, `AggregateTerm`, `FrameTerm`,
-  `AbstractionTerm`, `MemberTerm`, `NodeRef`, `check::node_key::Operation`
-  and `check::node_key::Operator`), a semantic-graph projection,
+- **Identities**: `check::node_key::Operator`, the semantic-graph
+  projection (below),
   `identity::ModelCorrespondence` and `CheckedTypeNode`, the occurrence map
   (`check::family::OccurrenceMap`), `OperationKey` (moved out of
   `check::abstraction`, whose declaration forms stay), `check::Capability`,
   `model::domain_package::DomainPackageRef` and `model::key::DeclarationKey`
-  as a value. The semantic-graph projection is what the evaluator reads of
-  `lowering::SemanticGraph`: a structural `NodeKey`'s `BodyTerm`.
+  as a value. The other `check::node_key` terms (`BodyTerm`,
+  `ApplicationTerm`, `LeafTerm`, `AggregateTerm`, `FrameTerm`,
+  `AbstractionTerm`, `MemberTerm`, `NodeRef`, `NodeTag` and
+  `check::node_key::Operation`) do not move: the evaluator reads none of them.
   `SemanticGraph` and `SemanticNode`, whose nominal nodes hold
   `value::enumeration` and `value::unit` preimages, stay with the checker for
-  emission.
+  emission. `Operator` moves as a plain value with no label method: the
+  functions that give its wire name and semantic form stay in
+  `check::node_key`, each an exhaustive `match`, and give the same labels.
 
 `CheckedGraph` splits. Its evaluation-visible content moves: functions,
-dispatch tables, the scope view, the occurrence map, parameter occurrences,
-model correspondence, type nodes, the semantic-graph projection, effective
-limits, model selections (`DomainPackageRef`), every clause record above,
-operation frames, model objects, object types and nodes, population domains,
-keys and bounds, declaration keys and the identity limits. The rest stays in
+dispatch tables, the scope view, the occurrence map (which holds each
+parameter's occurrences), model correspondence, type nodes, the semantic-graph
+projection, effective limits, model selections (`DomainPackageRef`), every
+clause record above, operation frames, model objects, object types and nodes,
+population domains, keys and bounds, and declaration keys. The source spans of
+parameter occurrences stay with the source-region tables. The identity limits
+are an input of checking that no checked graph retains. The rest stays in
 `fsl-semantics` in a checker-side record that holds the moved `CheckedGraph`:
 the source reference, the source-region tables, the `abstraction`
 declaration forms and model names it checks, the full `SemanticGraph`, the
 requirement records `fsl-route` reads (`RequirementRecord`), and any other
 field that is read only by checking, routing, emission or rendering. A field
 read by both the checker and the evaluator moves.
+
+That rule applies field by field. A checker-side record that holds a value the
+evaluator reads gives up that field and keeps the rest:
+
+- `CheckedHyperClause` carries the subject models by alias, and its
+  fairness-preserving copy group, which the checker derives at admission on
+  both the source and the package route and passes to `construct`.
+- `CheckedModelRelation` carries the execution aliases.
+- `CheckedRefinement` carries the step spellings and the v2 emission identity,
+  or which of its three emission errors holds.
+- The probabilistic claim carries the claim occurrence and the profile.
+- The time source carries its model, unit, nodes, tick key and kind. Its
+  `span` and tick-operation span stay in a checker-side table.
+- The graph holds, as tables: each claim occurrence's population
+  `DeclarationKey`s or the fault of reading them (the requirement records
+  stay); each time unit's scale, or that the unit is unknown, has no time
+  dimension or is unreadable (`TimeUnitCause` stays a check refusal); the
+  own-field names; the model object and owner key tables; each node's
+  predicate roles (`PredicateRole`); and the terminal keys.
+- The graph offers the hyper condition, safety, match-site and formula-node
+  reads and the step relation, which read only moved data. `operation_text`,
+  `STUTTER_TEXT` and `decodable_argument` move to C's `model::hyper`.
+
+Four values the evaluator reads are not fields of a moved record. The domain
+package sources, the clock declaration table and `ModelSelections` are `model`
+values, which FB-14 lets the evaluator name; it takes them from
+`fsl-package`'s `CheckedPackage`, beside the graph. The selected exact
+identities are Contract IR rows, which AC-1 keeps out of `filament-checked`;
+they move from the checker-side record to `CheckedPackage`. `CheckedPackage`
+exposes the moved graph as `checked()` and the checker-side record as
+`checker_record()`, which no shipped `fsl-eval` module calls
+([FR-060](FR-060-check-fsl-api-surface-boundary.md) T12-H).
+
+### The semantic-graph projection
+
+The projection is what the evaluator reads of `lowering::SemanticGraph`. For
+each semantic node it holds, under the node's `NodeKey`: whether the node is a
+`value` node; the `Operator` of its body when the body is an application; and
+the parameter keys when the node is a function. It holds every semantic node
+of the graph and no other, in the semantic graph's key order.
+
+### Graph lookups and work charges
+
+A lookup in the moved graph SHALL charge its caller exactly what the same
+lookup charged before the move, in the same order. `filament-checked` defines
+the budget the keyed lookups charge:
+
+```rust
+pub trait GraphBudget {
+    type Error;
+    fn work(&mut self, units: u64) -> Result<(), Self::Error>;
+    fn compare(&mut self, left: &NodeKey, right: &NodeKey, count: u64)
+        -> Result<(), Self::Error>;
+}
+```
+
+`compare` receives the keys, because the caller's charge depends on their
+structure. In FSL an adapter in `model` maps `work` to `FootprintBudget::work`
+and `compare` to `admit_node_comparisons`. The sequences are:
+
+- **Projection lookup.** `work(1)`; then, over the held keys in order,
+  `work(1)` before each advance, including the one that finds no further key,
+  and `compare(held, key, 1)` for each held key. The walk does not stop at the
+  sought key.
+- **Point among a location's occurrences.** `work(1)` before each advance over
+  the rows, including the last; a projection lookup of each row's node; the
+  first application row is the answer, else the first row.
+- **Point at a location.** The location-match admission of the queried
+  location; `work(1)`; over the recorded locations in ascending order,
+  `work(1)` before each advance, including the last, and the
+  location-equality charge of each candidate; then, when the location has
+  occurrences, the point among them, and otherwise no point.
+- **Every point.** `work(1)`; `work(1)` before each advance over the recorded
+  locations, including the last; the point among each location's occurrences.
+- **Checked-body authentication, protocol keys and joins** keep their work and
+  comparison closures and their sequences.
+
+The first denied call's error is returned unchanged, and the lookup makes no
+further call.
+
+### Imported graphs
+
+The scope view SHALL hold each admitted import as its checked graph and the
+`NodeKey`s its library exports, and no `LibraryName`. `imported_graphs()` and
+`imported_graph(callee)` are the only reads of them. `imported_graphs()` SHALL
+yield each imported library once, in the importing unit's qualifier order,
+keeping the first qualifier's entry of a library admitted under two.
+`imported_graph(callee)` SHALL return the graph of the first admitted import,
+in qualifier order, whose exports contain `callee`. Each entry SHALL share the
+graph that the imported unit's checker-side record holds, not a copy, so both
+carry one graph identity. A graph identity is a process-local token under the
+rules of the body identity below: a clone keeps it, and it is no part of any
+structural identity.
 
 ### Closure of the moved values
 
@@ -194,8 +293,7 @@ applied recursively to the types its fields hold:
    edge closes no cycle.
 3. **Values from layer 3 move to C.** A type that a moved record carries
    and that `fsl-semantics` defines moves into `filament-checked`, as the lists
-   above name. This includes `value::member::Member` (the
-   structured checked member identity the `node_key` terms carry) and
+   above name. This includes
    `value::definition::DefinitionReference` wherever a moved record carries
    it; the layer table and admission that produce a `DefinitionReference`
    stay in `value::definition`. A layer-3 type that cannot move this way (one that names a
@@ -211,7 +309,9 @@ These stay in `fsl-semantics` and are not checked terms:
 `check::refusal`'s causes; `FamilyContract`, `ScopeStack`, `DiagnosticSink`
 and the family marker types `ValueFunctionFamily` and
 `ProtocolClauseFamily`, which implement `FamilyContract` and therefore stay
-in the trait's crate; the name-resolution index of `Scope`; the full
+in the trait's crate; the `check::node_key` terms other than `Operator`, and
+`value::member::Member`, which only those terms carry; the name-resolution
+index of `Scope`; the full
 `SemanticGraph`; and source-region resolution, which moves from
 `CheckedGraph::region` to the checker-side record. `SCALAR_LIMITS_UNLIMITED`
 stays a `fsl-semantics` test fixture. The S6a result vocabulary
@@ -224,6 +324,16 @@ S1 and S2 lands first: when the S1 slice has not moved it, X-13 moves it from
 `check::refusal` to SV's `call` module, where the checker's `CheckCause` and
 `fsl-eval`'s runtime snapshot cause both name it, and the S1 slice then
 moves nothing for it.
+
+The `RewardEvaluator` port and `RewardEvaluationFailure`
+([FR-185](FR-185-declare-random-parameters-workloads-and-rewards.md)) move
+from `check` to `fsl_semantics::model::reward`, so `fsl-eval` implements the
+port without naming `check`; they cannot move to `filament-checked`, because
+the failure carries `fsl-foundation` types. The port takes the
+`filament_checked::CheckedGraph`. `check` builds that graph with one
+`construct` call before the reward sign check and wraps the same shared graph
+in the checker-side record. A later write to a moved field rebuilds the graph
+through `construct`; it never mutates it.
 
 Two `check` modules are runtime analyses over checked terms and `model`
 items, not checking: the footprint derivation (`check::footprint`, with its
@@ -269,7 +379,10 @@ environment to the evaluation core; one that needs a checker type stays in
 After this separation, the shipped modules of `fsl-eval`'s `value`,
 `simulation`, `automaton`, `hyper`, `temporal`, `fairness` and
 `model_subject` SHALL name no `fsl_semantics::check` item except the two
-family marker types `ValueFunctionFamily` and `ProtocolClauseFamily`, and
+family marker types `ValueFunctionFamily` and `ProtocolClauseFamily` and the
+package-admission items that
+[FR-060](FR-060-check-fsl-api-surface-boundary.md) T12-H allows, by whatever
+`fsl_semantics` path it names them, and
 SHALL name no `fsl_forms` item. `#[cfg(test)]` code may still build checked terms through
 `fsl-semantics`' checker.
 
@@ -375,11 +488,11 @@ layer-C dependencies, and SHALL name no FSL or IR type.
 
 A checked term is a value whose existence claims that the checker or the
 library binding admitted it: `Node`, `CheckedBody`, `CheckedExpression`,
-`CheckedGraph`, the scope view, every moved clause record, `Observations`,
+`CheckedGraph`, `ExpressionRecord`, the scope view, every moved clause record, `Observations`,
 `OperationSelection`, the semantic-graph projection, `ModelCorrespondence`,
 `CheckedTypeNode`, the occurrence map and
 `AdmittedIntegerDivision`. The moved plain value types (the node ids, the
-`node_key` terms, operator and premise enums, both `Visit` types,
+operator and premise enums (`Operator` among them), both `Visit` types,
 `Capability`, `DeclarationKey`, `OperationKey`, `DomainPackageRef`,
 `DispatchOperation` and the admitted-operation data) claim nothing and keep
 the visibility they have before the move. No code other than the checker
@@ -455,10 +568,10 @@ fields with no key.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-400-AC-1 | `filament-checked`'s manifest names only `filament-semantic-value`, `filament-exact`, `filament-walk`, `filament-canonical`, `serde`, `thiserror` and `ix-trace-rs` as normal dependencies, each but `ix-trace-rs` with default features off, and names no FSL crate in any table. In FSL, TC-390's table check asserts that `fsl-semantics` is the only crate that enables `filament-checked`'s `construct` feature; a fixture manifest in which `fsl-eval` enables it fails the check, naming the crate and the table. | Test |
-| FR-400-AC-2 | The import-direction check reports, in the shipped (non-`#[cfg(test)]`) modules of `fsl-eval`, no `fsl_forms` item and no `fsl_semantics::check` item other than `ValueFunctionFamily` and `ProtocolClauseFamily`; `fsl-eval` names `WrongSnapshotCause` at `filament_semantic_value::call`. A fixture shipped `fsl-eval` module that imports `fsl_semantics::check::PackageDeclarations` is reported with its file and line. | Test |
+| FR-400-AC-2 | The import-direction check reports, in the shipped (non-`#[cfg(test)]`) modules of `fsl-eval`, no `fsl_forms` item and no item defined in `fsl_semantics::check`, by any `fsl_semantics` path, other than `ValueFunctionFamily`, `ProtocolClauseFamily` and the package-admission items of FR-060 T12-H; `fsl-eval` names `WrongSnapshotCause` at `filament_semantic_value::call`. A fixture shipped `fsl-eval` module that imports `fsl_semantics::check::PackageDeclarations` is reported with its file and line. | Test |
 | FR-400-AC-3 | Run on the FSL tree, rule T12-G reports `passing`. A fixture call to a `filament_checked::construct` function from `fsl-eval`, `fsl-package` or `fsl-semantics`' `model` reports `failing` with the call site's file, line and module, and so does an `AdmittedIntegerDivision` constructor call from `model`. FR-059's check reports an RT graph whose `filament-checked` dependency enables `construct` as one FB-05 violation, and the same graph without the feature as clean. | Test |
 | FR-400-AC-4 | In FSL, outside `filament-checked`, a struct literal of `CheckedGraph`, `CheckedBody`, `Node` or `OperationSelection` and a write to a `Node` field each fail to compile, and each paired `no_run` block naming the same type compiles. In `agent-ix/filament-eval`'s own gate, a doctest of `filament-checked` built with default features, where `construct` is off, shows that a call to a `construct` function fails to compile; FSL cannot run that clause, because feature unification turns `construct` on for its workspace. | Test |
-| FR-400-AC-5 | No `fsl_semantics::` path to a moved item resolves: `fsl_semantics::check::CheckedBody`, `fsl_semantics::check::CheckedGraph`, and `fsl_semantics::model::key::DeclarationKey` each fail to compile from another crate, and no F or layer-2 path names a value that moved to SV. | Test |
+| FR-400-AC-5 | No `fsl_semantics::` path to a moved item resolves: `fsl_semantics::check::CheckedBody`, `fsl_semantics::check::CheckedGraph`, `fsl_semantics::CheckedGraph`, and `fsl_semantics::model::key::DeclarationKey` each fail to compile from another crate, and no F or layer-2 path names a value that moved to SV. | Test |
 | FR-400-AC-6 | **RETIRED (kernel identities are structural keys, not minted by hashing; there is no minting constructor to forbid).** | Test, retired |
 | FR-400-AC-7 | After the move, `fsl-eval`'s suite, the FR-262 tests and FSL's checked-package conformance invocation `FSPEC_DIR=<FSpec repository> cargo test -p fsl-package --lib checked_v2` pass without edits to their expected values. | Test |
 | FR-400-AC-8 | Before the first move step, a test over a fixture unit with a function, a dispatch table, a `model` selection, a state clause and a protocol compares, for equality between `origin/main` and the working tree: every node's `Location`, every `NodeKey` and `DeclarationKey`, every model-correspondence entry, the `SourceRegion` each `Location` resolves to, and the code, cause and locus of the FR-096 refusal record of a refusing evaluation of that unit. After each move step, the same test passes. | Test |
@@ -515,6 +628,23 @@ fields with no key.
 | FR-400-AC-59 | The whole public API of `BodyLookupKey` is `Clone`, `Copy`, `Eq`, `PartialEq`, `Ord`, `PartialOrd` and a `Debug` that writes exactly `BodyLookupKey`; its field is private, so reading it from another crate fails to compile. | Test and Inspection |
 | FR-400-AC-60 | From another crate, a write to the `identity` field of a `CheckedBody` fails to compile, and so does assigning a new token through the reference `CheckedBody::identity` returns. | Test |
 | FR-400-AC-61 | With the `std` feature, each record named here is built with one key in every field listed for it and no node or occurrence key anywhere else, and the pair of the record with itself is formatted through `node_table::scoped`: the `value` part writes each listed field, in the listed order, as `#0` and holds no `NodeKey(`, and `nodes` holds one entry. `CheckedAttempt` (`anchor`, `frame`, `contracts`); `CheckedFunction` (`identity`); `CheckedFunctions` (each function's `identity`); `CheckedJoinPolicy::Predicate` (`function`); `CheckedParallel` (`policy`); `CheckedModelRelation` (`identity`); `CheckedOperationFrame` (`anchor`, `frame`); `CheckedOperationNodes` (`anchor`, `frame`); `CheckedProtocolBinderKey` (`node`, `semantic_type`); `CheckedProtocolNodeKeys` (`clause`, `nodes`, `channels`, `roles`, `compensations`, `terminal`, `binders`, `expressions`); `CheckedProtocol` (`attempts`, `compensation_operations`, `node`); `CheckedRefinement` (`populations`, `concrete_protocol`, `abstract_protocol`, `abstract_subject`, `concrete_subject`); `CheckedPopulationRow` (`order_key`); `CheckedStateClause` (`identity`); `CheckedTemporalClause` (`clock_binding`); `CheckedTemporalClauseNode` (`clause`, `identity`, `over`); `CheckedTypeNode::Composite` (`node`, `declaration`); `TypeSlot::Composite` (its key); `CheckedTypeInvariant` (`applies_to`); `CheckedTaskSet` (`unit_node`, `dimension_node`); `CheckedTaskSets` (`task_sets`); `CheckedTimeSourceRef` (`model_node`); `CheckedTimedModel` (`model_node`, `place_nodes`); `CheckedVariantType` (`node`); `OccurrenceMap` (each entry's node). | Test |
+| FR-400-AC-62 | For every semantic node of the FR-400-AC-8 fixture unit, the projection answers the same value-node flag, application `Operator` and function parameter keys as the `SemanticGraph` node, holds no other key, and lists its keys in the semantic graph's order. | Test |
+| FR-400-AC-63 | A projection lookup in a graph of `n` semantic nodes makes `n + 2` calls of `work(1)` and `n` calls of `compare(held, key, 1)`, interleaved as under Graph lookups and work charges, with the same log for a present and an absent key. | Test |
+| FR-400-AC-64 | Over the corpus, a recording budget's log of `(operation, keys, count)` for the point-at-a-location lookup, the point among occurrences and the walk over every point equals the log recorded from `origin/main` before the move and committed as a fixture. | Test |
+| FR-400-AC-65 | For each of those lookups, a budget that denies its `k`-th `compare`, and one that denies its `k`-th `work`, receives its own error back unchanged and no later call, at the same step as before the move. | Test |
+| FR-400-AC-66 | In a unit that imports one library under two qualifiers, `imported_graphs()` yields that library once, at the first qualifier's position, and the sequence of package names and the diagnostic work charged over it equal those before the move. | Test |
+| FR-400-AC-67 | When two imported libraries export one callee, `imported_graph(callee)` returns the graph of the first in qualifier order; for a callee no import exports it returns none. | Test |
+| FR-400-AC-68 | The graph that the scope view returns for an import and the `checked()` graph of the imported unit's checker-side record carry the same graph identity; a clone of a graph keeps its identity, and two graphs constructed separately from equal content have different ones. | Test |
+| FR-400-AC-69 | A `CheckedHyperClause` returns the subject models it was constructed with. | Test |
+| FR-400-AC-70 | For every hyper clause of the corpus, on the source route and on the package route, `CheckedHyperClause::fairness_preserving_copy_group` returns the group recorded from the checker's derivation on `origin/main`, and `filament-checked` has no public item that builds a `CopyGroup` without `construct`. | Test |
+| FR-400-AC-71 | A `CheckedModelRelation` returns the execution aliases it was constructed with. | Test |
+| FR-400-AC-72 | A `CheckedRefinement` returns the step spellings and the v2 emission identity, or the emission error, it was constructed with, for each of the three errors. | Test |
+| FR-400-AC-73 | A checked probabilistic claim returns the claim occurrence and profile it was constructed with. | Test |
+| FR-400-AC-74 | A checked time source returns the model, unit, nodes, tick key and kind it was constructed with, and no source span. | Test |
+| FR-400-AC-75 | For each claim occurrence, the graph returns the population `DeclarationKey`s or the fault it was constructed with. | Test |
+| FR-400-AC-76 | For each time unit, the graph returns the scale it was constructed with, or which of unknown, no time dimension and unreadable holds. | Test |
+| FR-400-AC-77 | The wire name and semantic form of every `Operator` variant are unchanged: the canonical-label test passes with an unedited expected file. | Test |
+| FR-400-AC-78 | S3 passes the reward evaluator a `filament_checked::CheckedGraph` whose identity is the one the returned checker-side record's `checked()` graph carries; `fsl_semantics::model::reward::RewardEvaluator` resolves from another crate and no `fsl_semantics::check` path to it does. | Test |
 | FR-400-AC-79 | Over a fixture tree in which `fsl-semantics` defines items in `check`, the import-direction check reports, each with its file, line and defining path, a shipped `fsl-eval` reference to one of them through a `pub use` re-export in another module, through a renamed re-export, through a `type` alias, through a glob re-export, through a glob import of a module that re-exports it, and through an `fsl-eval` `use ... as` alias of the crate or of a module, including one inside a nested `use` group. The same holds for a reference through an `extern crate ... as` rename at the `fsl-eval` crate root and through a `package =` dependency rename. A re-export of an item defined outside `check`, and the same references in `#[cfg(test)]` code, give none. | Test |
 | FR-400-AC-80 | An allowance for a defining path covers the references to that item and what is under it, and no other, and records their number. With exactly that many it suppresses them. With more or with fewer, including none, or past its expiry date, the check fails; with more, the references are reported. Two references on one line count as two. | Test |
 
@@ -540,6 +670,10 @@ fields with no key.
   the refusal-record locus the checker-side record keeps.
 - [ADR-011](../decisions/ADR-011-stage-dag-and-dependency-architecture.md)
   §6.1 layer C, FB-05, FB-14 and §7.3 X-13.
+- [FR-185](FR-185-declare-random-parameters-workloads-and-rewards.md): the
+  reward evaluator port.
+- [FR-226](FR-226-state-the-code-link-preconditions-of-a-weak-memory-verdict.md)-AC-13 and AC-16:
+  the diagnostic work charges the graph lookups keep.
 - AD-001 slice S2 (IR-586). S0 (IR-583) and S1 (IR-585) move the evaluation
   vocabulary (FR-401),
   and S6 (IR-590) builds the no_std evaluator on this boundary.

@@ -32,17 +32,25 @@ impl SourceCheckedGraph {
         &self,
         node: &CheckedTemporalClauseNode,
     ) -> Option<&TemporalClauseFacts> {
-        let index = self.temporal_clauses().iter().position(|candidate| {
-            candidate.identity() == node.identity() && candidate.claim() == node.claim()
-        })?;
+        let index = self
+            .checked()
+            .temporal_clauses()
+            .iter()
+            .position(|candidate| {
+                candidate.identity() == node.identity() && candidate.claim() == node.claim()
+            })?;
         self.temporal_clause_facts().get(index)
     }
 
     /// The facts beside hyper clause `clause`.
     pub fn hyper_clause_facts_of(&self, clause: &CheckedHyperClause) -> Option<&HyperClauseFacts> {
-        let index = self.hyper_clauses().iter().position(|candidate| {
-            candidate.name() == clause.name() && candidate.occurrence() == clause.occurrence()
-        })?;
+        let index = self
+            .checked()
+            .hyper_clauses()
+            .iter()
+            .position(|candidate| {
+                candidate.name() == clause.name() && candidate.occurrence() == clause.occurrence()
+            })?;
         self.hyper_clause_facts().get(index)
     }
 
@@ -51,9 +59,13 @@ impl SourceCheckedGraph {
         &self,
         claim: &CheckedStateGraphClaim,
     ) -> Option<&StateGraphClaimFacts> {
-        let index = self.state_graph_claims().iter().position(|candidate| {
-            candidate.name() == claim.name() && candidate.occurrence() == claim.occurrence()
-        })?;
+        let index = self
+            .checked()
+            .state_graph_claims()
+            .iter()
+            .position(|candidate| {
+                candidate.name() == claim.name() && candidate.occurrence() == claim.occurrence()
+            })?;
         self.state_graph_claim_facts().get(index)
     }
 
@@ -63,20 +75,21 @@ impl SourceCheckedGraph {
         &self,
         relation: &CheckedModelRelation,
     ) -> Option<&RelationFacts> {
-        let index =
-            self.step_relations()
-                .iter()
-                .position(|candidate| match relation.occurrence() {
-                    Some(key) => candidate.occurrence() == Some(key),
-                    None => candidate.name() == relation.name(),
-                })?;
+        let index = self
+            .checked()
+            .step_relations()
+            .iter()
+            .position(|candidate| match relation.occurrence() {
+                Some(key) => candidate.occurrence() == Some(key),
+                None => candidate.name() == relation.name(),
+            })?;
         self.step_relation_facts().get(index)
     }
 
     /// The facts beside timed model `model`, matched on its alias and model
     /// node together: two packages may be timed under one alias.
     pub fn timed_model_facts_of(&self, model: &CheckedTimedModel) -> Option<&TimedModelFacts> {
-        let index = self.timed_models().iter().position(|candidate| {
+        let index = self.checked().timed_models().iter().position(|candidate| {
             candidate.model() == model.model() && candidate.model_node() == model.model_node()
         })?;
         self.timed_model_facts().get(index)
@@ -84,17 +97,19 @@ impl SourceCheckedGraph {
 
     /// The probabilistic claim declared at `occurrence`, with its facts.
     pub fn probabilistic_claim_at(&self, occurrence: &OccurrenceKey) -> Option<ClaimRef<'_>> {
-        self.probabilistic_model()
+        self.checked()
+            .probabilistic_model()
             .claims()
             .iter()
             .zip(self.probabilistic_facts().claims())
-            .find(|(_, facts)| facts.occurrence() == Some(occurrence))
+            .find(|(claim, _)| claim.occurrence() == Some(occurrence))
             .map(|(claim, facts)| ClaimRef::new(claim, facts))
     }
 
     /// The facts beside refinement `refinement`.
     pub fn refinement_facts_of(&self, refinement: &CheckedRefinement) -> Option<&RefinementFacts> {
         let index = self
+            .checked()
             .refinements()
             .iter()
             .position(|candidate| candidate.name() == refinement.name())?;
@@ -105,7 +120,10 @@ impl SourceCheckedGraph {
     pub fn refinements_with_facts(
         &self,
     ) -> impl Iterator<Item = (&CheckedRefinement, &RefinementFacts)> {
-        self.refinements().iter().zip(self.refinement_facts())
+        self.checked()
+            .refinements()
+            .iter()
+            .zip(self.refinement_facts())
     }
 
     /// The refinement whose V2 emission has structural key `identity`, with
@@ -123,6 +141,7 @@ impl SourceCheckedGraph {
     /// one.
     pub fn protocol_facts_of(&self, protocol: &CheckedProtocol) -> Option<&ProtocolFacts> {
         let index = self
+            .checked()
             .protocols()
             .iter()
             .position(|candidate| std::ptr::eq(candidate, protocol) || candidate == protocol)?;

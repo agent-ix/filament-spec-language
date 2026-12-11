@@ -43,7 +43,7 @@ fn paid_delay_class_and_canonical_operation_copies_preserve_the_existing_owner()
     ] {
         let world = world(laws);
         let system = world.system();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         assert_eq!(delay_class(&system, claim), Some(expected));
         let work = WorkScope::new(system.meter_limits());
         let mut meter = work.meter();
@@ -85,7 +85,7 @@ fn paid_delay_class_cannot_reset_spent_work_storage_or_cancellation() {
     for case in 0..3 {
         let world = world(BOTH);
         let system = world.system();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let mut scalar = system.meter_limits();
         if case == 0 {
             scalar.work_units = 5;

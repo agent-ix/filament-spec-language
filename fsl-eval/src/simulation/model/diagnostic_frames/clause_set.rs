@@ -198,7 +198,7 @@ impl<'walk, 'state, 'tree, O> Host<'walk, 'state, 'tree, O> {
         };
         match &self.clauses {
             Clauses::Source(package) => {
-                for clause in package.graph().state_clauses() {
+                for clause in package.checked().state_clauses() {
                     self.text_work(selected, clause.name())?;
                     if clause.name() != selected {
                         continue;

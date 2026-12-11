@@ -18,7 +18,11 @@ use std::collections::BTreeMap;
 use ix_trace_rs::trace;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::dispatch::DispatchCandidate;
+use filament_checked::model::dispatch::DispatchOperation;
+use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
 use filament_eval::{CallFailure, Evaluation};
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::EffectiveId;
@@ -48,18 +52,16 @@ use fsl_semantics::check::{
     checked_dispatch_operation, object_type_supertypes, DispatchBridgeRefusal, DispatchRoot,
     OperationClauses,
 };
-use filament_checked::model::dispatch::DispatchOperation;
-use fsl_semantics::check::{AdmittedModel, CheckCause, DispatchFunctionRole, InvalidDispatchDeclaration, ModelClause, PackageDeclarations, SemanticCheckRefusal};
-use filament_checked::model::dispatch::DispatchCandidate;
-use filament_checked::model::dispatch::DispatchTable;
+use fsl_semantics::check::{
+    AdmittedModel, CheckCause, DispatchFunctionRole, InvalidDispatchDeclaration, ModelClause,
+    PackageDeclarations, SemanticCheckRefusal,
+};
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::dispatch::GeneralizationClosure;
-use filament_checked::model::domain_package::OperationEffect;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, NativeValueType,
-    ObjectTypeRecord, OperationMemberRecord, OperationResult, ProcessRecord,
-    ValueTypeRef,
+    ObjectTypeRecord, OperationMemberRecord, OperationResult, ProcessRecord, ValueTypeRef,
 };
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::normalize::{
@@ -287,7 +289,11 @@ fn one_candidate_package(
     let table = filament_checked::construct::dispatch_table(
         vec![(
             receiver_type.clone(),
-            filament_checked::construct::dispatch_candidate(0, precondition_index, precondition_clauses),
+            filament_checked::construct::dispatch_candidate(
+                0,
+                precondition_index,
+                precondition_clauses,
+            ),
         )],
         1,
     );
@@ -511,7 +517,10 @@ fn dispatch_argument_admits_a_reference_upcast() {
             CheckingLimits::default(),
         )
         .expect("a proper subtype argument must be admitted as a static upcast");
-    assert_eq!(*checked.term().body().root().value_type(), ValueType::Integer);
+    assert_eq!(
+        *checked.term().body().root().value_type(),
+        ValueType::Integer
+    );
 }
 
 /// `Money <- TaxedMoney` and the unrelated `Fee`, declared beside the
@@ -624,7 +633,10 @@ fn dispatch_argument_admits_a_conforming_record_and_refuses_the_rest() {
     };
     for admitted in [taxed, money.clone()] {
         let checked = check(admitted).expect("a record conforming to Money is admitted");
-        assert_eq!(*checked.term().body().root().value_type(), ValueType::Integer);
+        assert_eq!(
+            *checked.term().body().root().value_type(),
+            ValueType::Integer
+        );
     }
     let refusal = check(fee).expect_err("an unrelated record is refused");
     assert_state_model_ill_typed(&refusal, IllTypedCause::TypeMismatch, "type-mismatch");
@@ -990,7 +1002,10 @@ fn check_postcondition_expression_still_admits_a_real_postcondition() {
             CheckingLimits::default(),
         )
         .expect("check_postcondition_expression must still admit an ordinary postcondition");
-    assert_eq!(checked.term().body().root().value_type(), &ValueType::Boolean);
+    assert_eq!(
+        checked.term().body().root().value_type(),
+        &ValueType::Boolean
+    );
 }
 
 /// FR-151: an out-of-range candidate body function index is refused
@@ -1320,7 +1335,7 @@ fn d06_bridge_absent_precondition_selects_most_specific_never_the_less_specific(
     let objects = objects(b_type.clone(), "b1");
     let parameters = vec![("self".to_owned(), ValueType::Reference(b_type.clone()))];
     let checked = package
-        .graph()
+        .checker_record()
         .check_clause_expression(
             parameters,
             &dispatch_expression(),
@@ -1375,7 +1390,7 @@ fn d06_bridge_false_precondition_is_undefined_and_never_charges_function_call() 
     let objects = objects(a_type.clone(), "a1");
     let parameters = vec![("self".to_owned(), ValueType::Reference(a_type.clone()))];
     let checked = package
-        .graph()
+        .checker_record()
         .check_clause_expression(
             parameters,
             &dispatch_expression(),
@@ -1445,7 +1460,7 @@ fn d06_bridge_false_precondition_reports_the_dispatched_calls_own_locus_not_the_
         dispatch_expression(),
     );
     let checked = package
-        .graph()
+        .checker_record()
         .check_clause_expression(
             parameters,
             &nested,
@@ -1668,7 +1683,7 @@ fn d06_bridge_own_and_ancestor_precondition_both_false_selects_b_never_a() {
     let objects = objects(b_type.clone(), "b1");
     let parameters = vec![("self".to_owned(), ValueType::Reference(b_type.clone()))];
     let checked = package
-        .graph()
+        .checker_record()
         .check_clause_expression(
             parameters,
             &dispatch_expression(),
@@ -1723,7 +1738,7 @@ fn d06_bridge_own_false_ancestor_true_completes_through_combinator() {
     let objects = objects(b_type.clone(), "b1");
     let parameters = vec![("self".to_owned(), ValueType::Reference(b_type.clone()))];
     let checked = package
-        .graph()
+        .checker_record()
         .check_clause_expression(
             parameters,
             &dispatch_expression(),
@@ -2579,7 +2594,7 @@ invariant I using v on A at current { true }
         |clause_name: &str, receiver: ObjectReference| AdmittedObservations {
             usage: AdmissionUsage::default(),
             clause: package
-                .graph()
+                .checked()
                 .state_clause(clause_name)
                 .expect("the invariant is checked")
                 .identity()
@@ -3278,7 +3293,7 @@ fn run_money_call(
         "size".to_owned(),
         vec![Expression::name("m".to_owned())],
     );
-    let checked = bridge.package.graph().check_clause_expression(
+    let checked = bridge.package.checker_record().check_clause_expression(
         vec![
             ("self".to_owned(), ValueType::Reference(site_type)),
             ("m".to_owned(), ValueType::Composite(declaration.clone())),

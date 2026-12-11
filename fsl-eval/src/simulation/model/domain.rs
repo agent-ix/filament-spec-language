@@ -4715,7 +4715,7 @@ mod tests {
             &crate::value::S6aRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("source clock model checks: {refusals:?}"));
-        let [timed] = graph.timed_models() else {
+        let [timed] = graph.checked().timed_models() else {
             panic!("one checked timed model")
         };
         let templates: Vec<_> = timed.clocks().iter().zip(timed.place_nodes()).collect();

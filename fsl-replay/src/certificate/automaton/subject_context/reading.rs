@@ -9,6 +9,7 @@ use fsl_package::{
     read_import_view, resolve_clause_root, AdmittedPackages, AnalysisEmission,
     EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection, V2ReadLimits,
 };
+use fsl_package_base::EmissionGraph;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
@@ -41,13 +42,13 @@ pub(crate) fn over_for_run(
             name: clause.clause().name().to_owned(),
         });
     };
-    let facts =
-        package.graph().temporal_clause_facts_of(node).ok_or_else(|| {
-            ClauseRootRefusal::Undeclared {
-                name: clause.clause().name().to_owned(),
-            }
+    let facts = package
+        .checker_record()
+        .temporal_clause_facts_of(node)
+        .ok_or_else(|| ClauseRootRefusal::Undeclared {
+            name: clause.clause().name().to_owned(),
         })?;
-    if has_reference_literal(package.graph(), node) {
+    if has_reference_literal(package.checker_record(), node) {
         return Ok((
             Some(node.over().clone()),
             facts
@@ -71,8 +72,7 @@ pub(crate) fn over_for_run(
     let emission = match emit_owned_for_analysis(package, selections, cancel, simulation.emit) {
         AnalysisEmission::Complete(emission) => emission,
         AnalysisEmission::GraphOnly { graph, .. } => {
-            let identity = graph
-                .identity(EmissionIdentityKind::Temporal, claim)
+            let identity = EmissionGraph::identity(&graph, EmissionIdentityKind::Temporal, claim)
                 .map_err(|error| ClauseRootRefusal::Package(error.to_string()))?
                 .ok_or_else(|| fsl_package::ClauseRootUnresolved {
                     root: claim.clone(),
@@ -127,7 +127,7 @@ pub(crate) fn over_for_run(
 }
 
 fn node_has_reference_literal(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     root: filament_checked::CheckedNode<'_>,
 ) -> bool {
     let mut visited = std::collections::BTreeSet::new();
@@ -135,7 +135,7 @@ fn node_has_reference_literal(
     while let Some(node) = pending.pop() {
         if let filament_checked::NodeKind::Call { function, .. } = node.kind() {
             if visited.insert(*function) {
-                if let Some(function) = graph.function_state(*function) {
+                if let Some(function) = graph.checked().functions().function_state(*function) {
                     pending.push(function.body());
                 }
             }
@@ -152,7 +152,7 @@ fn node_has_reference_literal(
 }
 
 fn has_reference_literal(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> bool {
     let clause = node.clause();

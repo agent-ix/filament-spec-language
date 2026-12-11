@@ -559,7 +559,7 @@ impl<'a> ClauseState<'a> {
         request: &ClauseOpen<'a>,
     ) -> Result<Self, ClauseRefusal> {
         let declared = package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .any(|node| std::ptr::eq(node, clause));
@@ -2485,7 +2485,7 @@ impl<'a> ClauseState<'a> {
         let admit = |index: u64, reference: &DocumentRef| -> Result<Value, ClauseRefusal> {
             let record = record.as_ref().ok_or_else(mismatch)?;
             let text = texts.get(&index).unwrap_or(&reference.identity);
-            admit_record_sample(package.graph().scope().types(), record, text.as_bytes())
+            admit_record_sample(package.checked().scope().types(), record, text.as_bytes())
                 .map_err(|_| mismatch())
         };
         let positions = object["positions"].as_array().ok_or_else(mismatch)?;

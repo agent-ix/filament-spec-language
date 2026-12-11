@@ -430,7 +430,7 @@ fn the_timed_model_writer_carries_the_operation_bodies() {
         .insert_domain_package_document(package_identity(&document), &*document)
         .expect("the selected document is retained as evidence");
     let admitted = match filament_contract_model::read_checked_package(
-        emission.package.bytes(),
+        emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
@@ -568,7 +568,11 @@ fn rewarded(declarations: &[&str]) -> (Vec<u8>, Emission) {
 pub(super) fn read_wire_over(wire: &Value, document: Option<&[u8]>) -> Read {
     let mut edited = wire.clone();
     crate::wire_id::write_operand_rows(&mut edited);
-    let bytes = filament_canonical::to_vec(&edited, ceiling().canonical()).expect("canonical");
+    let bytes = filament_canonical::to_vec(
+        &edited,
+        fsl_package_base::internal::canonical_limits(ceiling()),
+    )
+    .expect("canonical");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in edited["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());

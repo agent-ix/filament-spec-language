@@ -420,7 +420,7 @@ fn each_claim<'a>(
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    let claim = bind_claim(claims, item, cancel)?;
     if !claim.activation().is_each() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -2778,7 +2778,7 @@ pub(crate) fn replay_on_each_witness_with_work_scope(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
-    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    let claim = bind_claim(claims, item, cancel)?;
     if claim.activation().is_each()
         && super::timed::is_window_claim(claim)
         && evidence.instance.is_some()
@@ -5591,7 +5591,7 @@ fn check_timed_windows_mode(
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    let claim = bind_claim(claims, item, cancel)?;
     if !claim.activation().is_each()
         || !super::timed::is_window_claim(claim)
         || !matches!(claim.scheduler(), ProbScheduler::Workload(_))
@@ -5791,7 +5791,7 @@ fn free_scheduler(
     item: &ObligationIdentity,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityDocumentError> {
-    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    let claim = bind_claim(claims, item, cancel)?;
     Ok(claim_workload(system, claim)?.is_none())
 }
 

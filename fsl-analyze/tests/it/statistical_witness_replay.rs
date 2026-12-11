@@ -5,6 +5,7 @@
 //! reader, and converts to the ADR-018 counterexample it is.
 
 use crate::statistical_witness_support::{replay, sampler};
+use filament_checked::model::probabilistic::ProbScheduler;
 use filament_exact::{Cancel, Integer, Value};
 use filament_semantic_value::catalog::{CatalogCode, UndefinedReason};
 use fsl_analyze::statistical::{
@@ -20,7 +21,6 @@ use fsl_replay::statistical::{
     StatisticalVerdict, WitnessReplay, WitnessValue,
 };
 use fsl_replay::{CounterexampleKind, UndefinedLocus};
-use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::trace;
 
 use crate::prob_world::{self, World};
@@ -114,7 +114,7 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
     let ProbScheduler::Workload(name) = claim.scheduler() else {
         panic!("a workload claim");
     };
-    let evaluator_model = world.package.graph().probabilistic_model();
+    let evaluator_model = world.package.checked().probabilistic_model();
     let workload = evaluator_model
         .workload(name)
         .expect("the workload is declared");
@@ -417,7 +417,7 @@ fn a_cancelled_replay_is_refused_as_cancelled() {
     let ProbScheduler::Workload(name) = &checked.scheduler() else {
         panic!("a workload claim");
     };
-    let evaluator_model = world.package.graph().probabilistic_model();
+    let evaluator_model = world.package.checked().probabilistic_model();
     let workload = evaluator_model
         .workload(name)
         .expect("the workload is declared");

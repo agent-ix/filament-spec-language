@@ -1070,7 +1070,7 @@ mod tests {
         cancel: &Cancel,
     ) -> (ProbProduct, Option<Analysis>, ExactProbLimits, WorkScope) {
         let system = world.system();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Probe");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Probe");
         let timed = TimedSystem::for_subject(&system, &claim.subject()).expect("named dense time");
         let mut limits = ExactProbLimits::default();
         limits.model.limits.max_states = 16_384;

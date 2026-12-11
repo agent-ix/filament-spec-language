@@ -30,11 +30,9 @@ fn budget() -> NativeJoinBudget {
 fn source_enum_carrier_preserves_original_rows_shapes_order_and_unused_case() {
     let (source, emission, admitted) = fixture();
     let mut ledger = budget();
-    let original = emission
-        .selected_source_enum_rows(&mut ledger)
+    let original = crate::emit::selected_rows::selected_source_enum_rows(&emission, &mut ledger)
         .expect("original stage claims");
-    let rows = emission
-        .identity_rows(&admitted, &mut ledger)
+    let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut ledger)
         .expect("paid producer rows");
     assert_eq!(rows.source_enums(), original);
     let bytes = rows.to_bytes(&admitted).expect("identities/7");
@@ -54,7 +52,7 @@ fn source_enum_carrier_preserves_original_rows_shapes_order_and_unused_case() {
         ("Level", true, ["LOW", "MID", "HIGH"].as_slice()),
     ] {
         let binding = source
-            .graph()
+            .checker_record()
             .scope()
             .enums()
             .iter()
@@ -86,8 +84,7 @@ fn source_enum_carrier_preserves_original_rows_shapes_order_and_unused_case() {
     }
     assert_eq!(
         bytes,
-        emission
-            .identity_rows(&admitted, &mut budget())
+        crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget())
             .expect("second producer materialization")
             .to_bytes(&admitted)
             .expect("deterministic encoding")
@@ -108,8 +105,7 @@ fn source_enum_carrier_preserves_original_rows_shapes_order_and_unused_case() {
 fn source_enum_carrier_builds_the_original_runtime_world_from_persisted_rows() {
     let (source, emission, admitted) = fixture();
     let mut ledger = budget();
-    let bytes = emission
-        .identity_rows(&admitted, &mut ledger)
+    let bytes = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut ledger)
         .expect("paid producer rows")
         .to_bytes(&admitted)
         .expect("closed carrier");
@@ -127,7 +123,7 @@ fn source_enum_carrier_builds_the_original_runtime_world_from_persisted_rows() {
     assert_eq!(bare.first_unread_node_form(), None);
     let world = bare.world().expect("source enum world");
     let retained = world.clone();
-    for binding in source.graph().scope().enums() {
+    for binding in source.checker_record().scope().enums() {
         let crate::EnumScope::NamedSource { name } = world
             .source_enums()
             .classify_shape(&binding.shape(), &mut ledger)
@@ -160,8 +156,7 @@ fn source_enum_carrier_builds_the_original_runtime_world_from_persisted_rows() {
 #[test]
 fn source_enum_carrier_refuses_closed_schema_corruption_and_missing_population() {
     let (_, emission, admitted) = fixture();
-    let rows = emission
-        .identity_rows(&admitted, &mut budget())
+    let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget())
         .expect("stage rows");
     let bytes = rows.to_bytes(&admitted).expect("identity bytes");
     let original: Value = serde_json::from_slice(&bytes).expect("JSON");
@@ -290,8 +285,7 @@ fn source_enum_carrier_refuses_closed_schema_corruption_and_missing_population()
 #[test]
 fn source_enum_carrier_selection_keeps_original_cumulative_native_bounds() {
     let (_, emission, admitted) = fixture();
-    let rows = emission
-        .identity_rows(&admitted, &mut budget())
+    let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget())
         .expect("original rows");
     let mut measured = budget();
     rows.selected(&admitted, &mut measured)

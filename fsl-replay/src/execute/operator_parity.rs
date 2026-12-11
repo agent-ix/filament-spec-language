@@ -28,7 +28,7 @@ use crate::scalar::{
 };
 use crate::target::ReplayEntry;
 use fsl_foundation::QualifiedName;
-use fsl_package::ObligationIdentity;
+use fsl_package_base::ObligationIdentity;
 
 /// FR-357's `stale_dependency`/`content-mismatch`: a claim identity that is
 /// not the recompiled package's.
@@ -256,7 +256,7 @@ fn settle(
     )?;
     let compiled = recompile(request, packages, &limits)?;
     let package = compiled.package.clone();
-    let checked_graph = compiled.checked.package().graph();
+    let checked_graph = compiled.checked.package().checker_record();
     let graph = checked_graph.semantic_graph();
     let operator = claim.operation.operator();
     let node = graph.node(claim.node.clone()).ok_or_else(|| {
@@ -285,7 +285,9 @@ fn settle(
         )));
     }
     if checked_graph
-        .occurrence(node.key().clone(), &claim.occurrence)
+        .checked()
+        .occurrences()
+        .resolve(&node.key().clone(), &claim.occurrence)
         .is_none()
     {
         return Err(ReplayRefusal::ScalarIdentity(Box::new(

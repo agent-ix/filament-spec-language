@@ -123,7 +123,7 @@ fn selections(parsed: &fsl_cst::ParsedSource) -> Vec<TemporalClockSelection> {
                 "filament.temporal.timed/v1" => ClockConfiguration::Timed { unit: "ms".into() },
                 _ => return None,
             };
-            Some(TemporalClockSelection::new(
+            Some(fsl_package::temporal_clock_selection(
                 parsed.source().reference().clone(),
                 form.span(),
                 clock,
@@ -303,7 +303,7 @@ impl World {
     }
 
     fn reading(&self) -> ValueType {
-        let types = self.event.unit.package().graph().scope().types();
+        let types = self.event.unit.package().checked().scope().types();
         ValueType::Composite(
             types
                 .composites()
@@ -1161,7 +1161,7 @@ fn defective_clock_selections_are_request_refusals() {
     twice.push(all[0].clone());
     // A selection at a span no declaration holds.
     let mut surplus = all.clone();
-    surplus.push(TemporalClockSelection::new(
+    surplus.push(fsl_package::temporal_clock_selection(
         all[0].source.clone(),
         fsl_foundation::Span { start: 0, end: 1 },
         ClockConfiguration::TimestampedEvent {
@@ -1170,7 +1170,7 @@ fn defective_clock_selections_are_request_refusals() {
     ));
     // A configuration of another profile.
     let mut mismatched = all.clone();
-    mismatched[0] = TemporalClockSelection::new(
+    mismatched[0] = fsl_package::temporal_clock_selection(
         all[0].source.clone(),
         all[0].declaration_span,
         ClockConfiguration::EventPosition {
@@ -1179,7 +1179,7 @@ fn defective_clock_selections_are_request_refusals() {
     );
     // A timestamp unit other than the one the trace asserts.
     let mut wrong_unit = all.clone();
-    wrong_unit[0] = TemporalClockSelection::new(
+    wrong_unit[0] = fsl_package::temporal_clock_selection(
         all[0].source.clone(),
         all[0].declaration_span,
         ClockConfiguration::TimestampedEvent {
@@ -1226,7 +1226,7 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
     let package = world.window.unit.package();
     assert!(
         package
-            .graph()
+            .checker_record()
             .model_roots()
             .any(|(selection, _)| selection.identity == "test/counter"),
         "the strict-read refusal control must select the real counter model root"

@@ -80,10 +80,12 @@ fn funded_diagnostic_visitation_keeps_canonical_order_and_first_denial() {
             comparisons: Vec::new(),
         };
         let mut rows = Vec::new();
-        let result = graph.try_for_each_diagnostic_point(
-            &mut admission,
+        let result = graph.checked().try_for_each_diagnostic_point(
+            &mut crate::model::footprint::GraphFootprint(&mut admission),
             &mut |location, occurrence, budget| {
-                budget.work(u64::try_from(location.depth()).expect("fixture depth") + 1)?;
+                budget
+                    .0
+                    .work(u64::try_from(location.depth()).expect("fixture depth") + 1)?;
                 rows.push((
                     location.clone(),
                     occurrence.map(|(key, origin)| (key.clone(), origin.clone())),
@@ -110,14 +112,14 @@ fn funded_diagnostic_visitation_keeps_canonical_order_and_first_denial() {
                     &crate::check::test_support::ZeroRewardEvaluator,
                 )
                 .expect("the original checked arithmetic fixture");
-        let mut locations: Vec<_> = graph.occurrences_by_location.into_iter().collect();
         let mut nodes: Vec<_> = graph.semantic_graph.nodes.drain().collect();
         if reverse {
-            locations.reverse();
             nodes.reverse();
         }
-        graph.occurrences_by_location = locations.into_iter().collect();
         graph.semantic_graph.nodes = nodes.into_iter().collect();
+        // The checked graph's projection is derived again from the reordered
+        // nodes.
+        graph.bind_step_relations(Vec::new());
         let keys: BTreeSet<_> = graph.semantic_graph.nodes.keys().cloned().collect();
         assert_eq!(graph.semantic_graph.order.len(), keys.len());
         assert_eq!(
@@ -143,9 +145,10 @@ fn funded_diagnostic_visitation_keeps_canonical_order_and_first_denial() {
                 first: None,
                 comparisons: Vec::new(),
             };
-            let found = graph
-                .semantic_graph
-                .node_ref_with_budget(target, &mut admission);
+            let found = graph.checked().semantic_graph().node_with_budget(
+                target,
+                &mut crate::model::footprint::GraphFootprint(&mut admission),
+            );
             if work == 4 {
                 assert!(found.is_err());
                 assert_eq!(admission.comparisons, graph.semantic_graph.order[..1]);

@@ -51,7 +51,7 @@ pub(super) struct PlanRun<'r, 'i> {
     /// The caller's cancellation token for this native run.
     pub cancel: &'r Cancel,
     /// The checked package's emitted node identities.
-    pub wire: &'r fsl_package::wire_id::WireGraph,
+    pub wire: &'r fsl_package_base::wire_id::WireGraph,
     /// The synthesis request node used as the generated plan goal.
     pub synthesis_node: &'r filament_exact::NodeKey,
     /// The `synthesis` member as the caller sent it.
@@ -69,7 +69,7 @@ struct HybridPlanContext<'r> {
     checked: &'r CheckedSynthesis,
     engines: &'r fsl_analyze::analyze::Engines,
     cancel: &'r Cancel,
-    wire: &'r fsl_package::wire_id::WireGraph,
+    wire: &'r fsl_package_base::wire_id::WireGraph,
     synthesis_node: &'r filament_exact::NodeKey,
 }
 
@@ -244,7 +244,11 @@ pub(super) fn run(
         ..SubjectSelection::default()
     };
     let binding = subject
-        .binding_with_source_packages(packages, &documents, package.graph().source_packages())
+        .binding_with_source_packages(
+            packages,
+            &documents,
+            package.checker_record().source_packages(),
+        )
         .map_err(|ambiguity| RunCause::SynthesisSnapshot {
             file: initial.to_owned(),
             record: Box::new(ambiguity.admission_record()),
@@ -282,7 +286,7 @@ pub(super) fn run(
         // is denied rather than borrowing a planner work counter.
         expansion: ExpansionLimits { max_candidates: 0 },
         meter: limits,
-        emit: fsl_package::EmitLimits::new(emit_output_bytes).with_use_location_limits(
+        emit: fsl_package_base::EmitLimits::new(emit_output_bytes).with_use_location_limits(
             effective.spine.package.use_location_work_units,
             effective.spine.package.use_location_storage,
         ),
@@ -594,7 +598,7 @@ fn source_failure(
         cause: "evaluation-fault",
         reason: "the checked objective has no admitted source locus".to_owned(),
     };
-    let Some(region) = package.graph().region(location) else {
+    let Some(region) = package.checker_record().region(location) else {
         return broken();
     };
     let Some(source) = intake
@@ -709,7 +713,7 @@ fn render(
     let Some(reported) = reported_plan else {
         return Ok(None);
     };
-    let scope = package.graph().scope();
+    let scope = package.checked().scope();
     let steps = reported
         .steps
         .iter()
@@ -788,7 +792,7 @@ fn method_failure(reason: &str) -> RunCause {
 #[implements("FR-1012-AC-2")]
 fn state_document(
     system: &ModelSystem<'_>,
-    scope: &fsl_semantics::check::Scope,
+    scope: &filament_checked::model::scope::CheckedScopeView,
     state: &ModelSimState,
 ) -> Option<Json> {
     let mut populations = Vec::new();

@@ -5,6 +5,7 @@
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     AssemblyCause, AssemblyRefusal, CheckCause, PackageDeclarations, SourceObjectFault,
 };
@@ -12,7 +13,6 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::normalize::ModelRefusalCause;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 /// TC-1408 fixture S's header.
@@ -119,7 +119,7 @@ fn offset(text: &str, needle: &str, occurrence: usize, skip: usize) -> usize {
 /// Links dispatch and checks `declarations`, as the compile driver does.
 fn finish(
     mut declarations: PackageDeclarations,
-) -> Result<CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let pending = declarations.link_dispatch(ModelNormalizationLimits::default())?;
     declarations
         .check(
@@ -130,7 +130,7 @@ fn finish(
         .map_err(|refusals| pending.report(refusals))
 }
 
-fn check(declarations: &str) -> CheckedGraph {
+fn check(declarations: &str) -> SourceCheckedGraph {
     finish(assemble(declarations).expect("the unit assembles")).expect("the unit checks")
 }
 
@@ -145,7 +145,10 @@ fn fixture_s_clauses_resolve_to_the_source_declarations() {
          function sub using P (r: Reference<Sub>): Integer pure {{ deref(r).total }}\n"
     ));
     for name in ["I", "Q", "R", "Qs", "V4"] {
-        assert!(graph.state_clause(name).is_some(), "{name} is checked");
+        assert!(
+            graph.checked().state_clause(name).is_some(),
+            "{name} is checked"
+        );
     }
 }
 
@@ -742,20 +745,25 @@ fn type_names(node: filament_checked::CheckedNode<'_>, out: &mut Vec<String>) {
 }
 
 /// The checked types of the clause `name`'s expression.
-fn clause_types(graph: &CheckedGraph, name: &str) -> Vec<String> {
+fn clause_types(graph: &SourceCheckedGraph, name: &str) -> Vec<String> {
     let mut out = Vec::new();
     type_names(
-        graph.state_clause(name).expect("the clause").body().root(),
+        graph
+            .checked()
+            .state_clause(name)
+            .expect("the clause")
+            .body()
+            .root(),
         &mut out,
     );
     out
 }
 
 /// The checked types of the function `name`'s body.
-fn function_types(graph: &CheckedGraph, name: &str) -> Vec<String> {
+fn function_types(graph: &SourceCheckedGraph, name: &str) -> Vec<String> {
     let mut out = Vec::new();
     let body = (0..)
-        .map_while(|index| graph.function_state(index))
+        .map_while(|index| graph.checked().functions().function_state(index))
         .find(|function| function.name() == name)
         .expect("the function")
         .body();
@@ -783,8 +791,10 @@ type Declared = (String, String);
 /// precondition and precondition clause functions.
 type CandidateShape<F> = (String, F, Option<F>, Vec<F>);
 
-fn declared(graph: &CheckedGraph, index: usize) -> Declared {
+fn declared(graph: &SourceCheckedGraph, index: usize) -> Declared {
     let function = graph
+        .checked()
+        .functions()
         .function_state(index)
         .expect("a candidate names a checked function");
     // S spells a function under its unit's source identity (`assemble`'s
@@ -802,8 +812,9 @@ fn declared(graph: &CheckedGraph, index: usize) -> Declared {
 /// function index is kept, and each candidate's clauses are ordered by name, so
 /// two packages that hold their functions at different positions compare by what
 /// they declare.
-fn tables(graph: &CheckedGraph) -> Vec<Vec<CandidateShape<Declared>>> {
+fn tables(graph: &SourceCheckedGraph) -> Vec<Vec<CandidateShape<Declared>>> {
     graph
+        .checked()
         .dispatch_tables()
         .iter()
         .map(|table| {
@@ -1101,7 +1112,7 @@ fn a_protocol_roles_and_over_resolve_to_the_source_or_the_model_by_spelling() {
             .expect("the S-M unit assembles"),
     )
     .unwrap_or_else(|refusals| panic!("over Order: {refusals:?}"));
-    let [protocol] = on_source.protocols() else {
+    let [protocol] = on_source.checked().protocols() else {
         panic!("one protocol");
     };
     let role = |name: &str| {
@@ -1419,8 +1430,8 @@ fn a_role_and_an_over_see_only_their_own_units_source_types() {
         .expect("the secondary unit assembles"),
     )
     .unwrap_or_else(|refusals| panic!("{refusals:?}"));
-    assert!(graph.state_clause("Y").is_some());
-    assert_eq!(graph.protocols().len(), 1);
+    assert!(graph.checked().state_clause("Y").is_some());
+    assert_eq!(graph.checked().protocols().len(), 1);
 }
 
 /// Fixture D with the record value type `Flag { ready: Boolean }` beside its
@@ -1517,11 +1528,13 @@ post Output using P on O::echo { true }\n";
         .expect("the model-owned variant resolves through M");
     let graph = finish(declarations).expect("the member and operation types check");
     let input = graph
+        .checked()
         .state_clause("Input")
         .expect("input signature is checked");
     let field_type = source_field_type(&graph, "O", "f");
     assert_eq!(input.parameters()[1].1, field_type);
     let output = graph
+        .checked()
         .state_clause("Output")
         .expect("output signature is checked");
     assert_eq!(output.parameters()[1].1, field_type);
@@ -1555,9 +1568,14 @@ fn clauses_on_a_source_operation_share_the_declaring_type() {
     let graph = check(&format!(
         "{OBJECTS}{CLAUSES}pre Qsub using P on Sub::bump {{ self.total < 9 }}\n"
     ));
-    let order = graph.state_clause("I").expect("I is checked").context();
+    let order = graph
+        .checked()
+        .state_clause("I")
+        .expect("I is checked")
+        .context();
     let operation = |name: &str| {
         graph
+            .checked()
             .state_clause(name)
             .and_then(|clause| clause.operation())
             .unwrap_or_else(|| panic!("{name} names an operation"))
@@ -1694,7 +1712,7 @@ fn other_package() -> DomainPackage {
 
 /// FR-569-AC-15 retains a model-owned source member as its resolved checked type.
 fn retained_member_type(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     owner: &str,
     name: &str,
 ) -> filament_exact::ValueType {
@@ -1811,7 +1829,7 @@ fn refusal_codes(declarations: &str) -> Vec<(Code, Option<&'static str>)> {
 }
 
 fn source_field_type(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     object_name: &str,
     field_name: &str,
 ) -> filament_exact::ValueType {
@@ -1995,6 +2013,7 @@ fn admitted_object_member_types_match_source_record_field_typing() {
         assert_eq!(actual_kind, expected_kind, "checked O.f retains {ty}");
         assert_eq!(
             graph
+                .checked()
                 .state_clause("Input")
                 .expect("input clause")
                 .parameters()[1]
@@ -2004,6 +2023,7 @@ fn admitted_object_member_types_match_source_record_field_typing() {
         );
         assert_eq!(
             graph
+                .checked()
                 .state_clause("Output")
                 .expect("output clause")
                 .parameters()[1]
@@ -2071,6 +2091,7 @@ post ChildOutput using P on Child::f { true }\n";
         .unwrap_or_else(|refusals| panic!("scalar widening/narrowing: {refusals:?}"));
     assert_eq!(
         graph
+            .checked()
             .state_clause("BaseInput")
             .expect("base input")
             .parameters()[1]
@@ -2080,6 +2101,7 @@ post ChildOutput using P on Child::f { true }\n";
     );
     assert_eq!(
         graph
+            .checked()
             .state_clause("BaseOutput")
             .expect("base output")
             .parameters()[1]
@@ -2089,6 +2111,7 @@ post ChildOutput using P on Child::f { true }\n";
     );
     assert_eq!(
         graph
+            .checked()
             .state_clause("ChildInput")
             .expect("child input")
             .parameters()[1]
@@ -2098,6 +2121,7 @@ post ChildOutput using P on Child::f { true }\n";
     );
     assert_eq!(
         graph
+            .checked()
             .state_clause("ChildOutput")
             .expect("child output")
             .parameters()[1]
@@ -2229,6 +2253,7 @@ fn a_source_object_type_name_times_the_source_model() {
     assert_eq!(graph.time_sources()[0].model, "O");
     assert_eq!(graph.time_sources()[0].model_node, expected_node);
     let clocks: Vec<_> = graph
+        .checked()
         .timed_models()
         .iter()
         .flat_map(|model| model.clocks())

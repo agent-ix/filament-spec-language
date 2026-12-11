@@ -6,7 +6,9 @@
 
 use filament_exact::{Integer, IntegerInterval, ValueType};
 use fsl_foundation::SourceIdentity;
-use fsl_semantics::check::{AssemblyCause, CheckCause, I128Limit, IntegerOutsideI128, IntegerSite, TypeFormFault};
+use fsl_semantics::check::{
+    AssemblyCause, CheckCause, I128Limit, IntegerOutsideI128, IntegerSite, TypeFormFault,
+};
 use ix_trace_rs::trace;
 
 use super::{compose, CompileRefusal, ComposedUnit, DependencyInput, SpineLimits, SpineStage};
@@ -40,7 +42,8 @@ fn int(lower: impl Into<Integer>, upper: impl Into<Integer>) -> ValueType {
 fn parameter_type(compiled: &ComposedUnit) -> ValueType {
     compiled
         .package
-        .graph()
+        .checked()
+        .functions()
         .callable("u")
         .expect("`u` is declared")
         .parameters()[0]

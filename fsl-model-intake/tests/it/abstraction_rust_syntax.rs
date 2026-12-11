@@ -6,13 +6,13 @@ use crate::reward_evaluator;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_model_intake::package_input_from_sources;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     AbstractionRefusal, AuthoredBinding, CheckCause, ObjectBinding, PackageDeclarations, RustPath,
     SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const SHOP: &str = r#"language "ix:native" edition "1-draft";
@@ -64,7 +64,7 @@ fn declarations(unit_text: &str) -> PackageDeclarations {
     .expect("S3 declarations are assembled")
 }
 
-fn checked_graph(unit_text: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn checked_graph(unit_text: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let mut declarations = declarations(unit_text);
     declarations
         .link_dispatch(ModelNormalizationLimits::default())

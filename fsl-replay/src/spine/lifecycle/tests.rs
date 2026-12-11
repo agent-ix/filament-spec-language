@@ -3,7 +3,7 @@
 //! operations over a caller-owned handle, and compose to a checked,
 //! emitted package.
 
-use fsl_package::EmitLimits;
+use fsl_package_base::EmitLimits;
 use fsl_semantics::check::capability_wire;
 use fsl_semantics::check::Edge;
 use std::collections::BTreeMap;
@@ -67,14 +67,14 @@ fn temporal_selection_partition_uses_the_exact_source_reference() {
     let root = RawSourceRef::new("test-authority", "root.native").expect("valid source");
     let library = RawSourceRef::new("test-authority", "library.native").expect("valid source");
     let selections = [
-        TemporalClockSelection::new(
+        fsl_package::temporal_clock_selection(
             root.clone(),
             Span { start: 10, end: 20 },
             ClockConfiguration::EventPosition {
                 sequence_authority: "root-events".into(),
             },
         ),
-        TemporalClockSelection::new(
+        fsl_package::temporal_clock_selection(
             library.clone(),
             Span { start: 30, end: 40 },
             ClockConfiguration::EventPosition {
@@ -1002,7 +1002,7 @@ fn spine_checks_post_test_repeat_guard_reading_the_body_binder() {
     let protocol = checked
         .value()
         .package()
-        .graph()
+        .checked()
         .protocol("Flow")
         .expect("the declared protocol checks");
     let repeat = protocol
@@ -2247,14 +2247,14 @@ fn aggregate_package_accepts_temporal_selection_from_later_source() {
     .expect("the aggregate temporal clause checks")
     .into_value();
     assert_eq!(checked[0].source().identity(), source_a);
-    let first_selection = TemporalClockSelection::new(
+    let first_selection = fsl_package::temporal_clock_selection(
         checked[0].source().reference().clone(),
         first_temporal_span,
         ClockConfiguration::EventPosition {
             sequence_authority: "aggregate-events".into(),
         },
     );
-    let selection = TemporalClockSelection::new(
+    let selection = fsl_package::temporal_clock_selection(
         checked[1].source().reference().clone(),
         temporal_span,
         ClockConfiguration::EventPosition {
@@ -2271,7 +2271,7 @@ fn aggregate_package_accepts_temporal_selection_from_later_source() {
     .into_value();
     assert!(!emitted.package().bytes().is_empty());
 
-    let uncompiled = TemporalClockSelection::new(
+    let uncompiled = fsl_package::temporal_clock_selection(
         fsl_foundation::source::provenance::RawSourceRef::new(
             "test:lifecycle:uncompiled",
             "uncompiled:1",
@@ -2293,7 +2293,7 @@ fn aggregate_package_accepts_temporal_selection_from_later_source() {
     assert!(matches!(
         &*refusal,
         CompileRefusal::Emit(
-            fsl_package::EmitRefusal::SurplusTemporalClockSelection { .. },
+            fsl_package_base::EmitRefusal::SurplusTemporalClockSelection { .. },
             _
         )
     ));
@@ -2414,9 +2414,17 @@ fn a_continued_protocol_refusal_has_no_subject_or_partial_reference_rows() {
         .protocol_results()
         .iter()
         .any(|result| matches!(result, super::super::ProtocolResult::Refused { declaration, .. } if declaration == "X")));
-    assert!(!checked.package().graph().protocol_refusals().is_empty());
+    assert!(!checked
+        .package()
+        .checker_record()
+        .protocol_refusals()
+        .is_empty());
     assert!(checked.static_subject().is_err());
-    assert!(checked.package().graph().dependency_references().is_empty());
+    assert!(checked
+        .package()
+        .checker_record()
+        .dependency_references()
+        .is_empty());
 }
 
 /// FR-098: a replay recompile of a source-unit list keeps the continuation
@@ -2473,7 +2481,11 @@ fn check_units_continues_past_a_protocol_refusal_only_when_asked() {
         .expect("the continuation keeps the clean sibling graph")
         .into_value();
     assert!(checked[0].static_subject().is_err());
-    assert!(!checked[0].package().graph().protocol_refusals().is_empty());
+    assert!(!checked[0]
+        .package()
+        .checker_record()
+        .protocol_refusals()
+        .is_empty());
 }
 
 /// FR-503-AC-4..5 (TC-1298 rows 5-6): an S3 refusal is attached to the
@@ -3668,7 +3680,7 @@ fn read_back(
         LibraryName::new(identity).expect("a non-empty identity"),
         packages,
         &mut AdmittedPackages::default(),
-        fsl_package::V2ReadLimits::fixture(),
+        fsl_package_base::V2ReadLimits::fixture(),
         EmitLimits::fixture(),
     )
     .unwrap_or_else(|refusal| panic!("the I2 reader refused {identity}: {refusal}"));
@@ -4358,7 +4370,7 @@ fn the_effective_limits_a_checked_package_records_are_the_defaults() {
         .unwrap_or_else(|failure| panic!("the fixture checks: {failure:?}"))
         .into_value();
     assert_eq!(
-        checked.package.graph().effective_limits(),
+        checked.package.checked().effective_limits(),
         CheckingLimits::default()
     );
 }
@@ -4522,9 +4534,8 @@ fn an_internal_invariant_failure_is_a_fault() {
 #[test]
 fn a_rebound_model_node_leaves_the_front_end_as_an_internal_failure_with_no_package() {
     use filament_checked::key::DeclarationKey;
-    use fsl_semantics::check::{
-        CheckCause, CorrespondenceConflict, KeyFault, SemanticCheckRefusal,
-    };
+    use filament_checked::model::correspondence::CorrespondenceConflict;
+    use fsl_semantics::check::{CheckCause, KeyFault, SemanticCheckRefusal};
     let node = filament_exact::NodeKey::new(
         "fixture",
         vec![filament_exact::PathSegment::Text("node".into())],
@@ -4890,7 +4901,10 @@ fn type_report_resolves_a_deep_body_without_rewalking_each_ancestry() {
     .expect("the deep body checks under raised limits")
     .into_value();
     let started = std::time::Instant::now();
-    let report = super::type_report(checked.package().graph(), parsed.source().reference());
+    let report = super::type_report(
+        checked.package().checker_record(),
+        parsed.source().reference(),
+    );
     let elapsed = started.elapsed();
     assert!(
         report.requirements().len() >= TERMS,
@@ -4957,7 +4971,7 @@ fn the_recompile_checks_under_the_given_check_mode() {
         .expect("Kernel leaves the divisor to run time")
         .into_value();
     assert_eq!(
-        checked[0].package().graph().function_check_mode(0),
+        checked[0].package().checker_record().function_check_mode(0),
         Some(CheckMode::Kernel)
     );
 }

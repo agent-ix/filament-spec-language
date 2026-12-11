@@ -839,7 +839,7 @@ fn tree_unit() -> Unit {
 /// branches, each holding 1 and the present next level, over a leaf holding
 /// 1), as the witness spelling of the unit's own union.
 fn tree_witness(unit: &Unit, depth: usize) -> WitnessValue {
-    let types = unit.compiled.package.graph().scope().types();
+    let types = unit.compiled.package.checked().scope().types();
     let handle = types
         .composites()
         .find(|declaration| declaration.name() == "Tree")
