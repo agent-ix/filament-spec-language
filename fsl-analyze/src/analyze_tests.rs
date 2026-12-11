@@ -2583,4 +2583,24 @@ mod tests {
             .expect("the control full terminal wire is admitted"),
         );
     }
+
+    /// FR-286-AC-43: the exact bytes of the two whole-request refusals that
+    /// carry an admission failure.
+    #[trace("FR-286-AC-43")]
+    #[test]
+    fn an_admission_refusal_request_document_has_these_exact_bytes() {
+        let failure = || {
+            AdmissionFailure::Refused(Box::new(filament_semantic_value::admission::AdmissionRecord {
+                catalog: CatalogCode::new("invalid_runtime_input", "invalid-value"),
+                fields: std::collections::BTreeMap::from([("member", "items".to_owned())]),
+                path: Vec::new(),
+                kernel: None,
+            }))
+        };
+        let bytes = |refusal: AnalyzeRefusal| {
+            String::from_utf8(refusal.document().to_bytes().expect("encodes")).expect("UTF-8")
+        };
+        assert_eq!(bytes(AnalyzeRefusal::Document(failure())), "PIN_DOCUMENT");
+        assert_eq!(bytes(AnalyzeRefusal::Binding(failure())), "PIN_BINDING");
+    }
 }

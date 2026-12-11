@@ -1507,4 +1507,42 @@ mod tests {
             Err(StageFailure::Fault(_))
         ));
     }
+
+    /// FR-643-AC-10: the exact bytes of the whole-request document of each
+    /// admission refusal arm.
+    #[trace("FR-643-AC-10", "FR-285-AC-1")]
+    #[test]
+    fn an_admission_refusal_document_has_these_exact_bytes() {
+        let record = || {
+            AdmissionFailure::Refused(Box::new(AdmissionRecord {
+                catalog: CatalogCode::new("invalid_runtime_input", "invalid-value"),
+                fields: BTreeMap::from([("member", "trace".to_owned())]),
+                path: Vec::new(),
+                kernel: None,
+            }))
+        };
+        let bytes = |refusal: MonitorRefusal| {
+            String::from_utf8(refusal.document().to_bytes().expect("encodes")).expect("UTF-8")
+        };
+        assert_eq!(
+            bytes(MonitorRefusal::Admission {
+                position: 3,
+                failure: Box::new(record()),
+            }),
+            "PIN_ADMISSION"
+        );
+        assert_eq!(
+            bytes(MonitorRefusal::ClauseRefused {
+                clause: "c".to_owned(),
+                failure: Box::new(AdmissionFailure::Fault(fault())),
+            }),
+            "PIN_CLAUSE"
+        );
+        assert_eq!(
+            bytes(MonitorRefusal::State {
+                failure: Box::new(refused()),
+            }),
+            "PIN_STATE"
+        );
+    }
 }

@@ -219,3 +219,71 @@ fn shared_prefix_uses_original_disposition_and_rejects_contradictory_summary_met
     )
     .is_none());
 }
+
+/// FR-990-AC-19: the exact bytes of the recording publication, plain, with its
+/// supplements and with proofs withheld, and of every ordinary member.
+#[test]
+#[trace("FR-990-AC-19", "FR-1052-AC-9")]
+fn conformance_publication_has_these_exact_bytes() {
+    let text = |value: &dyn Fn() -> serde_json::Result<String>| value().unwrap();
+    let raw_output = raw();
+    let global = ConformanceGlobalOutput {
+        label: "proved".into(),
+        basis: "closed-scope".into(),
+        complete: true,
+        cause: None,
+    };
+    let terminal = TerminalRecord::proved(
+        RequestIndex::new(0),
+        fsl_foundation::BackendId::new("test"),
+        1,
+    );
+    let prefix = SharedConformancePrefixOutput::from_terminal(
+        6,
+        Arc::clone(&raw_output),
+        &terminal,
+        None,
+        None,
+        Some(summaries()),
+    )
+    .unwrap();
+    let mut shared = SharedRecordingOutput::try_new(Arc::clone(&raw_output))
+        .unwrap()
+        .with_complete_metadata(Arc::new(global.clone()), summaries())
+        .with_prefixes(Arc::new(vec![prefix]));
+    assert_eq!(
+        text(&|| serde_json::to_string(raw_output.as_ref())),
+        "PIN_RAW"
+    );
+    assert_eq!(text(&|| serde_json::to_string(&shared)), "PIN_SHARED");
+    shared.withhold_proofs();
+    assert_eq!(text(&|| serde_json::to_string(&shared)), "PIN_WITHHELD");
+
+    let mut ordinary = Arc::try_unwrap(raw()).expect("the fixture owns its rows");
+    ordinary.global = Some(global);
+    ordinary.instance_recovery = Some(summaries().as_ref().clone());
+    ordinary.max_messages = Some(ConformanceMessageBoundOutput {
+        value: 4,
+        reached: true,
+    });
+    ordinary.projections = Some(vec![ConformanceProjectionOutput {
+        role: "R".into(),
+        label: "proved".into(),
+        counterexample: None,
+    }]);
+    ordinary.replay = Some(ConformanceReplayOutput { reproduced: true });
+    ordinary.prefixes = Some(vec![ConformancePrefixOutput {
+        observations: 6,
+        label: "proved".into(),
+        obligations: Vec::new(),
+        cause: None,
+        diagnostic: None,
+        instance_recovery: None,
+    }]);
+    assert_eq!(text(&|| serde_json::to_string(&ordinary)), "PIN_ORDINARY");
+    ordinary.withhold_proofs();
+    assert_eq!(
+        text(&|| serde_json::to_string(&ordinary)),
+        "PIN_ORDINARY_WITHHELD"
+    );
+}
