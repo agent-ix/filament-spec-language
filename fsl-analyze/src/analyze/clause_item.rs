@@ -2436,7 +2436,7 @@ protocol Flow using p over (input: M::Widget) on origin {
         let clock = fsl_package::ClockConfiguration::EventPosition {
             sequence_authority: "caller-events".into(),
         };
-        let selection = fsl_package::TemporalClockSelection::new(
+        let selection = fsl_package::temporal_clock_selection(
             package.checker_record().source().clone(),
             package
                 .checker_record()
