@@ -13,13 +13,15 @@
 # planner (6), above the outcome document crate (5, ADR-039). The engine calls the checker (CE-7: the producer hands its run
 # to the checker; CF-3/CF-6), so the checker sits below it. Behaviour
 # submodules of the result types (`proof_result::plugin*`, `witness::derivation`,
-# `result::wire`, `outcome::accounting`) are owned by settle, except the plugin
+# `result::wire`) are owned by settle, except the plugin
 # member reader `proof_result::plugin_read`, which the hybrid provider calls and
 # the certificate checker owns; the hybrid counterexample modules
 # `hybrid_replay::{counterexample, locus, poly, real, trace}`, which result and
 # witness types hold, are owned by the envelopes; `request` by the
 # spine; the spine protocol modules by the engine. The result-side module
 # `refinement_query`, which only lib.rs re-exports, is owned by the engine.
+# `outcome::accounting` and `outcome::engine` are owned by the envelopes
+# (ADR-040), except `outcome::engine::zone`, which the engine owns.
 
 version = 1
 source = "fsl-replay/src"
@@ -29,10 +31,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 8
+upward = 5
 sideways = 0
 scc_modules = 28
-items_upward = 115
+items_upward = 112
 items_sideways = 0
 
 [[crates]]
@@ -41,7 +43,7 @@ package = "fsl-replay-base"
 rank = 0
 # FrameOperation is target-owned; witness re-exports its existing public path.
 paths = [
-    "axes", "bounds", "canonical_atom", "fault", "heavy_test", "id_text", "identity",
+    "axes", "bounds", "fault", "heavy_test", "id_text", "identity",
     "limits", "proof_result", "reference_budget", "result", "result::identity_admission",
     "written_operation",
     "shared_wire", "solver_status", "supplied_limits", "target", "test_clock_reference",
@@ -54,7 +56,8 @@ paths = [
     "model_check::hyper_smt_outcome", "model_check::identity", "model_check::item",
     "model_check::limits", "model_check::outcome", "model_check::state_graph",
     "model_check::subject_identity", "statistical::claim", "statistical::verdict",
-    "outcome::call_record", "outcome::counterexample", "outcome::diagnostic", "outcome::front_end_values",
+    "outcome::call_record", "outcome::call_site_refusal", "outcome::counterexample",
+    "outcome::front_end_refusal", "outcome::diagnostic", "outcome::front_end_values",
     "outcome::hint", "outcome::label", "outcome::locus", "outcome::recording_header",
     "outcome::schema", "outcome::spine_stage", "outcome::statistical_wire",
     "outcome::unspelled", "outcome::wire_values",
@@ -135,7 +138,7 @@ name = "clause"
 package = "fsl-replay-clause"
 rank = 4
 paths = [
-    "clause_evaluation", "spine::clause", "spine::native_result::clause_report",
+    "canonical_atom", "clause_evaluation", "spine::clause", "spine::native_result::clause_report",
     "spine::refinement::clause_report",
 ]
 
