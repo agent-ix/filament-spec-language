@@ -185,7 +185,7 @@ mod tests {
 
     #[test]
     fn value_undecided_and_parity_settle_inconclusive_without_a_counterexample() {
-        use fsl_replay::Category;
+        use filament_semantic_value::catalog::Category;
 
         let settle_one = |outcome| {
             let report = ValueReport::Found(
