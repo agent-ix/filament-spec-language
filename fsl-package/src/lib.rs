@@ -280,7 +280,7 @@ pub use filament_contract_model::{
     CheckedUseLocationSlot, ValueForm,
 };
 #[cfg(feature = "std")]
-pub use fsl_package_base::internal::native_row::{NativeRowError, NativeRowErrorCode};
+pub use fsl_package_base::{NativeRowError, NativeRowErrorCode};
 pub use obligation_identity::{
     ModelIdentity, ObligationIdentity, ObligationIdentityCodecError, ObligationIdentityError,
 };
