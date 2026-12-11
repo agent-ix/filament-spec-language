@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Terminal records that carry a scalar claim's agreement.
 
-use super::{ScalarClaim, ScalarOutcome};
+use super::{scalar_agreement, ScalarAgreementView, ScalarClaim, ScalarOutcome};
 use crate::bounds::DEFAULT_INPUT_BYTES;
 use crate::proof_result::scalar_agreement::ScalarAgreement;
 use crate::proof_result::tests::{source, verdict_of};
@@ -45,7 +45,7 @@ fn function_claim(assignments: Vec<CanonicalAssignment>) -> ScalarClaim {
 }
 
 fn agreement() -> ScalarAgreement {
-    ScalarAgreement::new(function_claim(Vec::new()), ScalarOutcome::OutOfRange)
+    scalar_agreement(function_claim(Vec::new()), ScalarOutcome::OutOfRange)
 }
 
 /// FR-357-AC-10: a copy of the cause names the claim and the outcome, and
@@ -285,7 +285,7 @@ fn tc_177_every_fr331_value_maps_to_its_exact_category() {
 #[trace("TC-178", "FR-069-AC-4", "FR-357-AC-10")]
 #[test]
 fn tc_178_refuses_an_oversized_scalar_agreement_cause() {
-    let oversized = ScalarAgreement::new(
+    let oversized = scalar_agreement(
         function_claim(vec![
             CanonicalAssignment {
                 parameter: crate::test_support::fixture_node(0),

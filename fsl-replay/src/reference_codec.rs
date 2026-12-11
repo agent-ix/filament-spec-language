@@ -3,6 +3,7 @@
 
 use crate::shared_wire::{identity_digits, identity_octets, TransitionIdentity};
 use crate::written_operation::{OperationIdentities, WrittenOperation};
+use crate::TaskTransitionTemplate;
 use filament_exact::{
     Cancel, EffectiveId, IdentityCopyError, Integer, IntegerDecimalBudget, ObjectId,
     ObjectReference,
@@ -156,6 +157,31 @@ pub struct ReferenceScope<'s, 'c, 'm, 'r> {
     pub(crate) scope: Scope<'s, 'm>,
     limits: filament_canonical::Limits,
     carrier_depth: usize,
+}
+
+impl TaskTransitionTemplate {
+    /// Write both source arms with the original package-bound reference codec.
+    ///
+    /// # Errors
+    /// Preserves typed reference, resource and cancellation failures.
+    #[implements("FR-277-AC-14")]
+    pub fn to_wire_with_references(
+        &self,
+        references: &mut ReferenceScope<'_, '_, '_, '_>,
+    ) -> Result<Value, ReferenceCodecError> {
+        references.encode_task_template(self)
+    }
+
+    /// Restore both source arms before constructing this native template.
+    ///
+    /// # Errors
+    /// Preserves malformed-wire, reference, resource and cancellation failures.
+    pub fn from_wire_with_references(
+        value: &Value,
+        references: &mut ReferenceScope<'_, '_, '_, '_>,
+    ) -> Result<Self, ReferenceCodecError> {
+        references.restore_task_template(value)
+    }
 }
 
 impl ReferenceScope<'_, '_, '_, '_> {

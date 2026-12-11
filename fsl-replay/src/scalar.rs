@@ -454,23 +454,30 @@ impl AgreedScalar for Agreed {
     }
 }
 
-impl ScalarAgreement {
-    pub(crate) fn new(claim: ScalarClaim, outcome: ScalarOutcome) -> Self {
-        Self::retaining(Agreed { claim, outcome })
-    }
+pub(crate) fn scalar_agreement(claim: ScalarClaim, outcome: ScalarOutcome) -> ScalarAgreement {
+    ScalarAgreement::retaining(Agreed { claim, outcome })
+}
 
+/// The claim and the outcome a [`ScalarAgreement`] retains.
+pub trait ScalarAgreementView {
     /// The claim that did not reproduce. A scalar replay retains one in every
     /// agreement it builds.
+    fn claim(&self) -> Option<&ScalarClaim>;
+
+    /// The outcome both sides reached.
+    fn outcome(&self) -> Option<&ScalarOutcome>;
+}
+
+impl ScalarAgreementView for ScalarAgreement {
     #[implements("FR-357-AC-10")]
-    pub fn claim(&self) -> Option<&ScalarClaim> {
+    fn claim(&self) -> Option<&ScalarClaim> {
         self.agreed()
             .downcast_ref::<Agreed>()
             .map(|agreed| &agreed.claim)
     }
 
-    /// The outcome both sides reached.
     #[implements("FR-357-AC-10")]
-    pub fn outcome(&self) -> Option<&ScalarOutcome> {
+    fn outcome(&self) -> Option<&ScalarOutcome> {
         self.agreed()
             .downcast_ref::<Agreed>()
             .map(|agreed| &agreed.outcome)
@@ -707,7 +714,7 @@ pub(crate) fn compare(claim: &OperatorIdentity) -> Result<OperatorParityResult, 
         }
     } else {
         OperatorParityResult::Agrees {
-            agreement: ScalarAgreement::new(ScalarClaim::Operator(Box::new(claim.clone())), exact),
+            agreement: scalar_agreement(ScalarClaim::Operator(Box::new(claim.clone())), exact),
             charges,
         }
     })

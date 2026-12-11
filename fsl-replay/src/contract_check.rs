@@ -15,7 +15,7 @@
 //! * [`ContractTarget::replay`] re-evaluates a counterexample's case and
 //!   returns a [`ReproducedContractViolation`] only when the same violation
 //!   recurs, the only evidence
-//!   [`crate::TerminalRecord::refuted_by_contract`] accepts.
+//!   `settle::contract_check::refuted_by_contract` accepts.
 //!
 //! The arm holds no implementation engine (FSpec FR-485 "The oracle"): an
 //! item whose operation has an FR-353 implementation binding is not run, and

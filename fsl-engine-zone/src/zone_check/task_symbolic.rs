@@ -39,6 +39,7 @@ use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_replay::{
     TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskSchedulerControl, TaskTransitionTemplate,
+    TaskTransitionTemplateWire,
 };
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
