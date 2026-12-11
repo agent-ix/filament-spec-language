@@ -95,9 +95,9 @@ pub use parity_identity::{
 };
 pub use refusal::ReplayRefusal;
 pub(crate) use refusal::{
-    ClauseIdentityMismatch, FrameIdentityMismatch,
-    MalformedOperationReason, ObjectEnvironmentFailure, PackageReadRefusal, ParityBoundRefusal,
-    ScalarIdentityMismatch, Unresolved,
+    ClauseIdentityMismatch, FrameIdentityMismatch, MalformedOperationReason,
+    ObjectEnvironmentFailure, PackageReadRefusal, ParityBoundRefusal, ScalarIdentityMismatch,
+    Unresolved,
 };
 pub(crate) mod scalar_site;
 pub use composite_parity::{replay_composite_parity, settle_verified_shadow};
