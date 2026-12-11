@@ -46,7 +46,6 @@ use ix_trace_rs::trace;
 use crate::counter::{
     document, package_with_clauses, reference, subject, value, Letters, CONTRACT, UNLIMITED, ZERO,
 };
-use crate::fill::tcb_01_event_position_selection;
 
 mod certificate_boundary_cases;
 mod false_claim;
@@ -869,6 +868,36 @@ fn a_certificate_of_another_item_is_not_admitted() {
     );
 }
 
+/// FR-1051-AC-4: the producer of a subject's package provision emits a package
+/// linked from a prepared source owner within its source operation.
+#[trace("FR-1051-AC-4")]
+#[test]
+fn the_subject_producer_provides_a_source_owned_package() {
+    let world = world(CONTRACT, &[("c", 0)]);
+    let package = crate::counter::owned_package(&world.documents.document, &world.extra.body);
+    assert!(fsl_package::has_original_source_operation(&package));
+    let subject = subject(
+        &package,
+        &world.documents,
+        world.initial.clone(),
+        &world.extra.keys,
+        UNLIMITED,
+    );
+    let provision =
+        fsl_engine_kernel::model_check::protocol_certificate::package_provision_for_subject(
+            &subject,
+            &[],
+        );
+    assert!(
+        matches!(
+            &provision,
+            Ok(Some(provision))
+                if matches!(provision.emission, fsl_package_base::AnalysisEmission::Complete(_))
+        ),
+        "a source-owned package gets a complete emission"
+    );
+}
+
 /// TC-1079: the checker takes a clause's identity from the package alone.
 /// Two structurally identical clauses `C` and `D` share one node and are two
 /// `claim` occurrences of it; the identity each is checked under is the
@@ -1648,8 +1677,8 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
 /// A cancellation that arrives after the package is bound, during the
 /// certificate check itself, settles `Incomplete(Cancelled{source})` with no
 /// limit and never `CertificateRejected`. The handle is cancelled from its
-/// observer at the last meter charge of the settlement, which the package
-/// emission alone does not reach.
+/// observer at the last poll of the settlement, which is the certificate
+/// check's own: the checker reads the package it is given and emits nothing.
 #[trace("TC-522")]
 #[test]
 fn a_cancellation_during_the_certificate_check_settles_cancelled() {
@@ -1660,7 +1689,6 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let outcome = invariant.run(&world);
     let request = invariant.request(&world, UNLIMITED);
-    let clock_selections = tcb_01_event_position_selection(&invariant.package);
     let mut holding_source = Some(outcome);
     let mut output_owner = fixture_output_admission();
     let counted = |run: &mut dyn FnMut(&Cancel)| {
@@ -1671,16 +1699,14 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
         }));
         polls.load(Ordering::Relaxed)
     };
-    let emission = counted(&mut |cancel| {
-        fsl_package::emit(
-            &invariant.package,
-            &fsl_package::EmitRequest {
-                temporal_selections: Some(&clock_selections),
-                cancel: Some(cancel),
-                ..fsl_package::EmitRequest::new(EmitLimits::fixture())
-            },
-        )
-        .expect("emits with the fixture's selected temporal clock");
+    let certificate = certificate(
+        holding_source
+            .as_ref()
+            .expect("the original holding source"),
+    );
+    let check = counted(&mut |cancel| {
+        check_closure(&request, &certificate, &ModelCheckLimits::default(), cancel)
+            .expect("the request is checked");
     });
     let total = counted(&mut |cancel| {
         let settled = settle_without_replay(
@@ -1694,9 +1720,10 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
         );
         holding_source = settled.into_source();
     });
-    assert!(
-        total > emission,
-        "the check charges the meter after binding"
+    assert!(check > 0, "the certificate check polls the handle");
+    assert_eq!(
+        total, check,
+        "every poll of the settlement is the certificate check's"
     );
 
     for source in [CancelCause::Requested, CancelCause::Deadline] {
