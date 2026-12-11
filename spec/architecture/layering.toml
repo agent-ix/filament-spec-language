@@ -662,6 +662,7 @@ normal = [
     "fsl-route",
     "fsl-semantics",
 ]
+dev = []
 build = []
 exact_normal = [
     "filament-checked",
