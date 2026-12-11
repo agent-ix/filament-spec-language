@@ -525,15 +525,15 @@ pub(super) fn formula_keys_admitted(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityDocumentError> {
+    let mut admission =
+        ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
     fields_admitted(
         graph.states.keys(),
         values.iter().map(|row| &row.state),
         [5],
         KeyField::Formula,
         limits,
-        cancel,
-        meter,
-        storage,
+        &mut admission,
     )
 }
 
@@ -547,15 +547,15 @@ pub(super) fn pending_keys_admitted<'a, 'b>(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityDocumentError> {
+    let mut admission =
+        ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
     fields_admitted(
         graph_keys,
         keys,
         [1, 4, 7],
         KeyField::Pending,
         limits,
-        cancel,
-        meter,
-        storage,
+        &mut admission,
     )
 }
 
@@ -566,26 +566,23 @@ fn fields_admitted<'a, 'b, const N: usize>(
     positions: [usize; N],
     kind: KeyField,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
+    admission: &mut ProbabilityKeyAdmission<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     use filament_exact::{IntegerDecimalBudget, Reservation};
     use fsl_eval::simulation::model::ModelKeyError;
-    let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
     let mut identities: Vec<[Vec<u8>; N]> = Vec::new();
     let mut plain = false;
     for key in graph_keys {
-        poll(cancel)?;
+        poll(admission.cancel())?;
         // The parse of one key is working storage freed before the next key;
         // only the identity fields kept in `identities` stay reserved.
         let mark = admission.storage_mark();
-        let Some(fields) = key_fields(key, positions, kind, limits, &mut admission)? else {
+        let Some(fields) = key_fields(key, positions, kind, limits, admission)? else {
             admission.release_to(mark);
             plain = true;
             continue;
         };
-        let Err(index) = fields_index(&identities, &fields, &mut admission)? else {
+        let Err(index) = fields_index(&identities, &fields, admission)? else {
             admission.release_to(mark);
             continue;
         };
@@ -604,7 +601,7 @@ fn fields_admitted<'a, 'b, const N: usize>(
                 .checked_sub(capacity)
                 .and_then(|added| added.checked_mul(std::mem::size_of::<[Vec<u8>; N]>()))
                 .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
-            Reservation::reserve(&mut admission, requested)
+            Reservation::reserve(admission, requested)
                 .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
             identities
                 .try_reserve_exact(grown - identities.len())
@@ -626,11 +623,11 @@ fn fields_admitted<'a, 'b, const N: usize>(
         identities.insert(index, fields);
     }
     for key in keys {
-        poll(cancel)?;
+        poll(admission.cancel())?;
         let mark = admission.storage_mark();
-        match key_fields(key, positions, kind, limits, &mut admission)? {
+        match key_fields(key, positions, kind, limits, admission)? {
             Some(fields) => {
-                if fields_index(&identities, &fields, &mut admission)?.is_err() {
+                if fields_index(&identities, &fields, admission)?.is_err() {
                     return Ok(false);
                 }
             }
@@ -711,16 +708,22 @@ mod formula_admission_tests {
         let cancel = Cancel::new();
         let mut meter = Meter::new(limits.accounting);
         let mut storage = 0;
-        let admitted = fields_admitted(
-            keys.iter(),
-            std::iter::empty(),
-            [5],
-            KeyField::Formula,
-            limits,
-            &cancel,
-            &mut meter,
-            &mut storage,
-        )?;
+        let admitted = {
+            let mut admission = ProbabilityKeyAdmission::new(
+                &mut meter,
+                &mut storage,
+                limits.storage_bytes,
+                &cancel,
+            );
+            fields_admitted(
+                keys.iter(),
+                std::iter::empty(),
+                [5],
+                KeyField::Formula,
+                limits,
+                &mut admission,
+            )?
+        };
         assert!(admitted);
         Ok(storage)
     }
@@ -765,15 +768,15 @@ mod formula_admission_tests {
         limits.storage_bytes = peak - 1;
         let mut meter = Meter::new(limits.accounting);
         let mut storage = 0;
+        let mut admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, &cancel);
         let refused = fields_admitted(
             [key.clone()].iter(),
             std::iter::empty(),
             [5],
             KeyField::Formula,
             limits,
-            &cancel,
-            &mut meter,
-            &mut storage,
+            &mut admission,
         );
         assert!(
             matches!(
