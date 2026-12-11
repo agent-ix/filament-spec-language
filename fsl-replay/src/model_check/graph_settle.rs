@@ -78,43 +78,8 @@ impl<'context, 'subject> StateGraphSettlementContext<'context, 'subject> {
     }
 }
 
-/// One state-graph item instance's terminal record (FR-169 Outputs).
-#[derive(Debug)]
-pub struct StateGraphRecord {
-    /// The terminal value.
-    pub value: TerminalValue,
-    /// Whether the run applied the state constraint selected in its request
-    /// (FR-621-AC-25(k); the request member is specified by FR-160).
-    pub state_constraint: bool,
-    /// Its FSpec FR-360 label.
-    pub label: ResultLabel,
-    /// Its FSpec FR-243 basis.
-    pub basis: SettlementBasis,
-    /// The execution status.
-    pub execution: Execution,
-    /// The truth.
-    pub truth: Truth,
-    /// The settlement method: [`EXPLICIT_STATE`](crate::model_check::settle::EXPLICIT_STATE).
-    pub method: &'static str,
-    /// The search horizon, a method parameter and never a limit (FSpec
-    /// FR-392).
-    pub max_depth: Option<u64>,
-    /// Each limit of the run with the value it used.
-    pub limits: [(ModelCheckLimit, u64); 3],
-    /// The limit the run, its replay or the certificate check reached.
-    pub limit_reached: Option<ReachedLimit>,
-    /// Phase 0's seed.
-    pub seed: u64,
-    /// Phase 0's walks per initial state.
-    pub witness_samples: u64,
-    /// The phase 0 walks `max_walk_steps` stopped (FR-166).
-    pub walks_stopped: u64,
-    /// How the run ended, which a `WellDefinednessUnchecked` record states.
-    pub end: Option<RunEnd>,
-    /// Where and why a claim predicate has no value, which a refuted
-    /// `Undefined` record states (ADR-022 GV-7).
-    pub undefined: Option<GraphUndefined>,
-}
+pub use crate::proof_result::state_graph_record::StateGraphRecord;
+
 
 /// FR-169: settle `instance`, decided by a run under `method`, as one
 /// terminal record. A `Witnessed` or `Holds` outcome's certificate is checked

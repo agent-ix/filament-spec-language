@@ -5130,7 +5130,7 @@ impl OutcomeItem {
     #[implements("FR-628-AC-3", "FR-286-AC-32")]
     pub fn from_state_graph_using(
         record: &mut TerminalRecord,
-        graph: &crate::StateGraphRecord,
+        graph: &crate::proof_result::state_graph_record::StateGraphRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, OutcomeItemError> {
         let mut item = Self::from_terminal_using(record, owner)?;

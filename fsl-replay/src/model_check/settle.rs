@@ -17,6 +17,7 @@
 //! FR-314's [`check_smt_proof`] only when the outcome carries a certificate.
 
 pub(crate) use crate::proof_result::verdict_label::{CertificateChecker, Execution, ResultLabel};
+pub use crate::proof_result::verdict_label::Truth;
 use fsl_foundation::{
     budget::{OutputAdmission, OutputAdmissionFailure},
     BackendId, RequestIndex,
@@ -65,20 +66,6 @@ pub const EXPLICIT_STATE: &str = "explicit-state";
 
 /// The settlement method of an EN-3 induction record (FR-182).
 pub const K_INDUCTION: &str = "k-induction";
-
-/// The record's truth.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Truth {
-    /// The item holds.
-    Satisfied,
-    /// The item does not hold.
-    Violated,
-    /// Execution completed and the truth is still pending.
-    Pending,
-    /// No truth was settled.
-    Unavailable,
-}
 
 /// One EN-1 item's terminal record (FR-127 Outputs). Only the settlement maps
 /// of this crate construct one, so a `refuted` record always came from a
