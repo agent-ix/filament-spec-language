@@ -420,6 +420,7 @@ normal = [
     "filament-walk",
     "fsl-forms",
     "fsl-foundation",
+    "fsl-semantics-model",
     "fsl-semantics-value",
     "filament-canonical",
 ]
