@@ -338,6 +338,7 @@ ci-default-features:
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo run --locked --package xtask -- test-suites default-fsl-cst --locked -p fsl-cst
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-conformance --lib -- -D warnings
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-package --lib -- -D warnings
+	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-package-write --lib -- -D warnings
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-replay --lib -- -D warnings
 
 # NFR-144-AC-1: each crate that declares `test-support`, alone and with the
@@ -353,6 +354,7 @@ check-test-support-off:
 	cargo check --locked -p fsl-jit --lib --bins
 	cargo check --locked -p fsl-model-intake --lib --bins
 	cargo check --locked -p fsl-package --lib --bins
+	cargo check --locked -p fsl-package-write --lib --bins
 	cargo check --locked -p fsl-package-base --lib --bins
 	cargo check --locked -p fsl-qualification --lib --bins
 	cargo check --locked -p fsl-replay --lib --bins

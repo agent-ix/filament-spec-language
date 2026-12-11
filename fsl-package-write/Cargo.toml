@@ -1,0 +1,60 @@
+[package]
+name = "fsl-package-write"
+version = "0.1.0"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+description = "ADR-043 rank 2: checked-package writers and emissions."
+
+[features]
+default = ["std"]
+std = [
+    "fsl-package-base/std",
+    "fsl-package-read/std",
+    "dep:filament-contract-model",
+    "dep:filament-canonical",
+    "dep:serde_json",
+    "dep:thiserror",
+    "thiserror/std",
+]
+test-support = ["std", "fsl-package-base/test-support", "fsl-package-read/test-support"]
+test-heavy = ["fsl-package-base/test-heavy"]
+
+[dependencies]
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+fsl-foundation = { path = "../fsl-foundation", default-features = false }
+fsl-semantics = { path = "../fsl-semantics" }
+fsl-package-base = { workspace = true, default-features = false }
+fsl-package-read = { workspace = true, default-features = false }
+filament-exact = { workspace = true }
+filament-checked = { workspace = true }
+filament-semantic-value = { workspace = true }
+filament-walk = { workspace = true }
+filament-contract-model = { workspace = true, optional = true }
+filament-canonical = { workspace = true, optional = true }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.151", optional = true }
+thiserror = { version = "2.0.20", default-features = false, optional = true }
+
+[dev-dependencies]
+allocation-counter = "0.8.1"
+fsl-package-base = { workspace = true, features = ["test-support"] }
+fsl-package-read = { workspace = true, features = ["test-support"] }
+fsl-model-intake = { path = "../fsl-model-intake" }
+filament-specification = { workspace = true }
+filament-contract-model = { workspace = true, features = ["test-support"] }
+filament-checked = { workspace = true, features = ["test-support"] }
+fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
+fsl-cst = { path = "../fsl-cst" }
+fsl-forms = { path = "../fsl-forms" }
+serde_json = "1.0.151"
+tempfile = "3.27.0"
+jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = "deny"

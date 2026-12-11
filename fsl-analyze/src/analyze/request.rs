@@ -2694,7 +2694,7 @@ mod dependency_walk_tests {
             })
             .collect();
         Arc::new(
-            CheckedPackage::link_with(graph, imports, EmitLimits::new(LINK))
+            fsl_package::link_with(graph, imports, EmitLimits::new(LINK))
                 .expect("the library links"),
         )
     }

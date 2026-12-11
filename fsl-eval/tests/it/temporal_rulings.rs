@@ -1327,7 +1327,7 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
             )
         })
         .collect::<Vec<_>>();
-    let package = CheckedPackage::link_prepared(graph, owner).expect("original source owner links");
+    let package = fsl_package::link_prepared(graph, owner).expect("original source owner links");
     let emission = package
         .original_source_operation()
         .and_then(|mut operation| {

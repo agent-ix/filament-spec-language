@@ -16,6 +16,8 @@ test-support = [
     "fsl-semantics/test-support",
     "filament-contract-model/test-support",
     "filament-checked/test-support",
+    "dep:filament-specification",
+    "dep:tempfile",
 ]
 
 [dependencies]
@@ -32,9 +34,13 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", optional = true }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 thiserror = { version = "2.0.20", default-features = false }
+filament-specification = { workspace = true, optional = true }
+tempfile = { version = "3.27.0", optional = true }
 
 [dev-dependencies]
 fsl-package-base = { workspace = true, features = ["test-support"] }
+fsl-cst = { path = "../fsl-cst" }
+fsl-forms = { path = "../fsl-forms" }
 filament-contract-model = { workspace = true, features = ["test-support"] }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 filament-checked = { workspace = true, features = ["test-support"] }

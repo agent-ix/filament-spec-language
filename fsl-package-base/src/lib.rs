@@ -35,6 +35,9 @@ mod checked;
 #[cfg(feature = "std")]
 pub use checked::{EmitLimits, EmittedPackage};
 
+mod checked_package;
+pub use checked_package::{CheckedPackage, DependencyPath, ResolvedDependency};
+
 #[cfg(feature = "std")]
 mod closure_provision;
 #[cfg(feature = "std")]
@@ -60,6 +63,22 @@ pub use obligation_identity::{
 mod read_limits;
 #[cfg(feature = "std")]
 pub use read_limits::{NativeJoinLimits, V2ReadLimits};
+
+#[cfg(feature = "std")]
+mod use_emission_budget;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub use use_emission_budget::UseEmissionBudgetState;
+
+#[cfg(feature = "std")]
+mod verification_plan;
+#[cfg(feature = "std")]
+pub use verification_plan::{
+    VerificationPlan, VerificationPlanClaim, VerificationPlanDeclarationKey,
+    VerificationPlanEdge, VerificationPlanIdentity, VerificationPlanMethod,
+    VerificationPlanNode, VerificationPlanNodeIdentity, VerificationPlanPathSegment,
+    VerificationPlanSource, VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
+};
 
 #[cfg(feature = "std")]
 mod source_enum_error;

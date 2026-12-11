@@ -16,6 +16,7 @@ name = "fsl-package-base"
 rank = 0
 paths = [
     "base",
+    "checked",
     "closure_provision",
     "native_row",
     "number",
@@ -81,7 +82,6 @@ paths = [
 name = "fsl-package-write"
 rank = 2
 paths = [
-    "checked",
     "analysis_emission",
     "emit",
     "emit_own_evidence",

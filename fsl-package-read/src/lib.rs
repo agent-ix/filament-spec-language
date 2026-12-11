@@ -3,6 +3,161 @@
 //! ADR-043 rank 1: the I2 reader and byte-only package views.
 
 extern crate alloc;
+#[cfg(feature = "std")]
+use ix_trace_rs::implements;
+
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub(crate) mod checked {
+    pub(crate) use fsl_package_base::{CheckedPackage, EmitLimits, EmittedPackage};
+}
+
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod bare;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod analysis_view;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod bare_probability;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod bare_slot;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod bare_state_graph;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod bare_synthesis;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod bare_term;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod bare_terminal;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod bare_timed;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod bare_type_invariant;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod bare_units;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod bare_world;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod checked_views;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod term_scan;
+
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod clock_authority;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod composition_context;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod composition_view;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod dependency_artifact;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod equality_file;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod evaluation_view;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod export;
+#[cfg(all(test, feature = "std"))]
+mod heavy_test;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod introduced_binders;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod model_input_form;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod model_relation_form;
+#[cfg(all(feature = "std", not(feature = "test-support")))]
+pub(crate) mod occurrence_source;
+#[cfg(all(feature = "std", feature = "test-support"))]
+#[doc(hidden)]
+pub mod occurrence_source;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod probabilistic_read;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod protocol_activation;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod protocol_occurrence;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod protocol_occurrence_key;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod protocol_view;
+#[cfg(all(feature = "std", not(feature = "test-support")))]
+pub(crate) mod reader_protocol_projection;
+#[cfg(all(feature = "std", feature = "test-support"))]
+#[doc(hidden)]
+pub mod reader_protocol_projection;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod reference_catalog;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod refinement_view;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod source_model_read;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod verification_plan;
+
+#[cfg(feature = "std")]
+pub use bare::{
+    BareCallRequirement, BarePackage, BareSupply, IdentityFileRefusal, IdentityJoinFailure,
+    IdentityMember, IdentityWitnessRefusal, PreparedProtocolModel, ReadIdentityRows,
+    IDENTITIES_FORMAT,
+};
+#[cfg(feature = "std")]
+pub use bare_slot::{
+    BareProtocolPreparationError, BareProtocolProof, BareSelectionFailure, BareSlot, BareSource,
+    BareSourceOperationFailure, ProtocolProofKind,
+};
+#[cfg(feature = "std")]
+pub use bare_state_graph::BareStatePredicate;
+#[cfg(feature = "std")]
+pub use bare_synthesis::{is_plan_synthesis, BareSynthesis, BareSynthesisObjective};
+#[cfg(feature = "std")]
+pub use bare_term::{
+    BareClauseConstraints, BareClauseFormRefusal, BareClauseRefusal, BareClauseTerm,
+    BareFairnessRefusal, BareFrameOperation, BareStateClause, BareStateClauseDeclaration,
+    ClauseBinder, DeclaredComposite, DeclaredShape,
+};
+#[cfg(feature = "std")]
+pub use bare_term::BareUseProjectionRefusal;
+#[cfg(feature = "std")]
+pub use bare_timed::BareTimedModelFailure;
+#[cfg(feature = "std")]
+pub use bare_terminal::{BareTerminal, BareTerminalDeclaration, BareTerminalPredicate};
+#[cfg(feature = "std")]
+pub use bare_type_invariant::{BareFundingFailure, BareTypeInvariant, BareTypeInvariantFailure};
+#[cfg(feature = "std")]
+pub use bare_world::{BareStateObjectFailure, BareWorld};
+#[cfg(feature = "std")]
+pub use checked_views::BareHyperTerm;
 
 mod abstraction_bindings;
 pub use abstraction_bindings::{AbstractionBindingRefusal, PackageAbstractionBindings};
@@ -20,9 +175,16 @@ mod package_admission;
 mod plan_candidate;
 #[cfg(feature = "std")]
 mod read;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod source_read;
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod source_enum_catalog;
 
 #[cfg(feature = "std")]
-mod protocol_selection;
+#[doc(hidden)]
+pub mod protocol_selection;
 #[cfg(feature = "std")]
 pub use protocol_selection::{ProtocolSlotDescriptor, SlotSelectionFailure};
 #[cfg(feature = "std")]
@@ -45,9 +207,50 @@ pub(crate) use fsl_package_base::internal::native_row;
 #[cfg(feature = "std")]
 pub(crate) use fsl_package_base::internal::native_row::NativeRowError;
 #[cfg(feature = "std")]
-pub(crate) use fsl_package_base::internal::term_scan;
-#[cfg(feature = "std")]
 pub(crate) use fsl_package_base::wire_id;
+
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_base::*;
+#[cfg(feature = "std")]
+pub(crate) use filament_contract_model::*;
+#[cfg(feature = "std")]
+pub(crate) use analysis_view::*;
+#[cfg(feature = "std")]
+pub(crate) use clock_authority::*;
+#[cfg(feature = "std")]
+pub(crate) use composition_context::*;
+#[cfg(feature = "std")]
+pub(crate) use composition_view::*;
+#[cfg(feature = "std")]
+pub(crate) use dependency_artifact::*;
+#[cfg(feature = "std")]
+pub(crate) use equality_file::*;
+#[cfg(feature = "std")]
+pub(crate) use evaluation_view::*;
+#[cfg(feature = "std")]
+pub(crate) use model_relation_form::*;
+#[cfg(feature = "std")]
+pub(crate) use occurrence_source::*;
+#[cfg(feature = "std")]
+pub(crate) use protocol_occurrence::*;
+#[cfg(feature = "std")]
+pub(crate) use protocol_occurrence_key::*;
+#[cfg(feature = "std")]
+pub(crate) use reader_protocol_projection::*;
+#[cfg(feature = "std")]
+pub(crate) use reference_catalog::*;
+#[cfg(feature = "std")]
+pub(crate) use refinement_view::*;
+#[cfg(feature = "std")]
+pub(crate) use source_model_read::*;
+#[cfg(feature = "std")]
+#[cfg(not(feature = "test-support"))]
+pub(crate) use source_read::*;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use source_read::*;
+#[cfg(feature = "std")]
+pub(crate) use source_enum_catalog::{EnumScope, SourceEnumCatalog};
 
 #[cfg(feature = "std")]
 #[doc(hidden)]

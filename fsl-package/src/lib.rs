@@ -28,7 +28,7 @@ mod source_enum_catalog;
 /// Construct a selected temporal clock for an exact checked declaration.
 #[cfg(feature = "std")]
 #[doc(hidden)]
-pub use emit::temporal_clock_selection;
+pub use fsl_package_write::temporal_clock_selection;
 #[cfg(feature = "std")]
 pub use fsl_package_base::{SourceEnumCatalogError, SourceEnumRowKind, SourceEnumUnsupportedScope};
 /// Derive the reader's equality witness from one checked package emission.
@@ -60,7 +60,6 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 ];
 
 #[cfg(feature = "std")]
-mod analysis_emission;
 #[cfg(feature = "std")]
 mod analysis_view;
 #[cfg(feature = "std")]
@@ -81,9 +80,7 @@ pub use composition_context::{CompositionModelContext, CompositionModelContextRe
 #[cfg(feature = "std")]
 mod composition_view;
 #[cfg(feature = "std")]
-mod operation_rows;
 #[cfg(feature = "std")]
-mod refinement_body;
 #[cfg(feature = "std")]
 mod refinement_view;
 #[cfg(feature = "std")]
@@ -113,35 +110,37 @@ pub use model_relation_form::{
 #[cfg(feature = "std")]
 pub use occurrence_source::{UseSourceCoordinate, UseSourceRefusal};
 #[cfg(feature = "std")]
-mod bare;
+pub(crate) use fsl_package_read::bare;
 #[cfg(feature = "std")]
 mod clock_authority;
 #[cfg(feature = "std")]
 pub use clock_authority::{ClockDeclarationTableError, ClockDeclarations};
 #[cfg(feature = "std")]
-mod bare_probability;
+pub(crate) use fsl_package_read::bare_probability;
 #[cfg(feature = "std")]
-mod bare_slot;
+pub(crate) use fsl_package_read::bare_slot;
 #[cfg(feature = "std")]
-mod bare_state_graph;
+pub(crate) use fsl_package_read::bare_state_graph;
 #[cfg(feature = "std")]
-mod bare_synthesis;
+pub(crate) use fsl_package_read::bare_synthesis;
 #[cfg(feature = "std")]
-mod bare_term;
+pub(crate) use fsl_package_read::bare_term;
 #[cfg(feature = "std")]
-mod bare_type_invariant;
+pub(crate) use fsl_package_read::bare_term_aggregate;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_read::bare_type_invariant;
 #[cfg(feature = "std")]
 pub use bare_term::BareUseProjectionRefusal;
 #[cfg(feature = "std")]
-mod bare_terminal;
+pub(crate) use fsl_package_read::bare_terminal;
 #[cfg(feature = "std")]
-mod bare_timed;
+pub(crate) use fsl_package_read::bare_timed;
 #[cfg(feature = "std")]
 pub use bare_timed::BareTimedModelFailure;
 #[cfg(feature = "std")]
-mod bare_units;
+pub(crate) use fsl_package_read::bare_units;
 #[cfg(feature = "std")]
-mod bare_world;
+pub(crate) use fsl_package_read::bare_world;
 #[cfg(feature = "std")]
 pub use bare_synthesis::{is_plan_synthesis, BareSynthesis, BareSynthesisObjective};
 #[cfg(feature = "std")]
@@ -149,10 +148,11 @@ mod base;
 mod checked;
 #[cfg(feature = "std")]
 #[cfg(feature = "std")]
-pub mod checked_views;
+pub use fsl_package_read::checked_views;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_write::emit;
 #[cfg(feature = "std")]
 #[cfg(feature = "std")]
-mod emit;
 #[cfg(feature = "std")]
 mod equality_file;
 pub mod evaluation_view;
@@ -174,7 +174,7 @@ mod read;
 #[cfg(feature = "std")]
 mod source_model_read;
 #[cfg(feature = "std")]
-mod term_scan;
+pub(crate) use fsl_package_read::term_scan;
 #[cfg(feature = "std")]
 pub use fsl_package_base::number;
 #[cfg(feature = "std")]
@@ -197,7 +197,6 @@ mod reader_protocol_projection;
 #[cfg(feature = "std")]
 pub mod verification_plan;
 #[cfg(feature = "std")]
-mod verification_plan_write;
 pub mod wire_id;
 
 #[cfg(feature = "std")]
@@ -225,24 +224,26 @@ pub use bare_terminal::{BareTerminal, BareTerminalDeclaration, BareTerminalPredi
 pub use bare_type_invariant::{BareFundingFailure, BareTypeInvariant, BareTypeInvariantFailure};
 #[cfg(feature = "std")]
 pub use bare_world::{BareStateObjectFailure, BareWorld};
-pub use checked::{CheckedPackage, ResolvedDependency};
+pub use fsl_package_base::{CheckedPackage, ResolvedDependency};
 #[cfg(feature = "std")]
-pub use checked::{Import, LinkRefusal};
+pub use fsl_package_write::{Import, LinkRefusal};
 #[cfg(feature = "std")]
 pub use checked_views::BareHyperTerm;
 #[cfg(feature = "std")]
-pub use emit::write_operand_slots;
+pub use fsl_package_write::write_operand_slots;
 #[cfg(feature = "std")]
-pub use emit::UseEmissionBudget;
+pub use fsl_package_write::UseEmissionBudget;
 #[cfg(feature = "std")]
-pub use emit::{
+pub use fsl_package_write::{
     checked_occurrence, clock_configuration_invalid_field, clock_kind,
     declaration_less_function_id, emit, emit_monitor_plan_over, emit_timed_models,
     hyper_clock_name, hyper_wrapper, is_model_binding_name, profile_clock_kind, provide_closure,
-    read_evaluation_emission, read_evaluation_package, read_import_view, supply_closure, Analysis,
+    has_original_source_operation, link_prepared, link_with, link_with_prepared,
+    original_source_operation, read_evaluation_emission,
+    read_evaluation_package, read_import_view, supply_closure, Analysis,
     Dependency, EmitPurpose, EmitRequest, Linked, MonitorPlanWire, Package, ProtocolEmission,
     ProtocolEmissionAggregate, ProtocolEmissionResult, ProtocolResults, RegionResolver,
-    SourceEmissionOperation,
+    SourceEmissionOperation, source_emission_operation,
 };
 #[cfg(feature = "std")]
 pub use equality_file::{
@@ -313,7 +314,7 @@ pub use verification_plan::{
     VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
 };
 #[cfg(feature = "std")]
-pub use verification_plan_write::{
+pub use fsl_package_write::{
     clock_claim_unnamed, emit_verification_plans, write_verification_plan,
 };
 
@@ -333,7 +334,7 @@ pub use filament_contract_model::{
 // `Cargo.toml`), so a dependent crate's own tests can reach it while it
 // compiles into no shipped build.
 #[cfg(all(feature = "std", feature = "test-support"))]
-pub use emit::checked_node_id_of;
+pub use fsl_package_write::checked_node_id_of;
 
 /// Test-only instrumentation for focused emitter regression tests.
 #[cfg(all(feature = "std", any(test, feature = "test-support")))]
@@ -552,7 +553,7 @@ pub mod test_support {
 ///
 /// ```compile_fail,E0599
 /// fn named(graph: fsl_semantics::check::SourceCheckedGraph) {
-///     let _ = fsl_package::CheckedPackage::link_with(graph, Vec::new());
+///     let _ = fsl_package::link_with(graph, Vec::new(), EmitLimits::default());
 /// }
 /// ```
 ///
@@ -703,7 +704,6 @@ mod package_admission {
     };
 }
 #[cfg(feature = "std")]
-mod source_supply;
 #[cfg(feature = "std")]
 pub use dependency_artifact::DependencyArtifact;
 #[cfg(feature = "std")]
@@ -713,7 +713,9 @@ pub use fsl_package_read::internal::package_admission::{
     PackageAdmissionReaderFailure, PackageAdmissionRefusal,
 };
 #[cfg(feature = "std")]
-pub use source_supply::{SourceSupply, SourceSupplyRefusal};
+pub use fsl_package_write::{
+    select_source_operation_clause, source_supply, SourceSupply, SourceSupplyRefusal,
+};
 #[cfg(all(feature = "std", any(test, feature = "test-support")))]
 mod package_admission_test_api {
     use std::collections::BTreeMap;

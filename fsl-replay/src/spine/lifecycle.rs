@@ -4272,7 +4272,7 @@ impl<'a> Resolution<'a> {
                 })?
         };
         charged(cancel, &mut self.work.s4, || {
-            pkg::CheckedPackage::link_with_prepared(
+            pkg::fsl_package::link_with_prepared(
                 graph,
                 links,
                 self.limits.package.emit(),

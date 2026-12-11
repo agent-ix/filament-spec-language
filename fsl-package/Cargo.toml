@@ -19,6 +19,7 @@ std = [
     "dep:thiserror",
     "fsl-package-base/std",
     "fsl-package-read/std",
+    "fsl-package-write/std",
     "fsl-foundation/std",
     "thiserror/std",
 ]
@@ -29,10 +30,10 @@ std = [
 # production API. `tests/it/family_outcome_layering.rs`'s
 # `no_shipped_dependency_enables_test_support` refuses a normal or build
 # dependency that enables it.
-test-support = ["fsl-package-base/test-support", "fsl-package-read/test-support"]
+test-support = ["fsl-package-base/test-support", "fsl-package-read/test-support", "fsl-package-write/test-support"]
 # Unit-test modules with the 100,000-depth stress cases run under this
 # feature; the default variant excludes those modules.
-test-heavy = ["fsl-package-base/test-heavy"]
+test-heavy = ["fsl-package-base/test-heavy", "fsl-package-write/test-heavy"]
 
 # ADR-011 §6.1 layer 4 depends on "3, F, C, SV, K; `filament-contract-model` for the
 # v2 wire contract" (X-7). The root crate's
@@ -50,6 +51,7 @@ fsl-semantics = { path = "../fsl-semantics" }
 filament-exact = { workspace = true }
 fsl-package-base = { workspace = true, default-features = false }
 fsl-package-read = { workspace = true, optional = true }
+fsl-package-write = { workspace = true, optional = true }
 # The v2 structural wire vocabulary and the I2 byte reader's IR model.
 filament-contract-model = { workspace = true, optional = true }
 # ADR-013 §2 (ADR-013:113): the one RFC 8785 implementation for

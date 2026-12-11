@@ -315,6 +315,7 @@ const CLASSES: Classes = Classes {
         "fsl-eval",
     ],
     producer_crates: &[
+        "fsl-package-write",
         "fsl-analyze",
         "fsl-engine-arms",
         "fsl-engine-probabilistic",

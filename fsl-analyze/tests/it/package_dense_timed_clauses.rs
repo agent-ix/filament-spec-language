@@ -42,9 +42,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             &format!("{DENSE}temporal Claim using tt over (c: M::Call) clock \"model-time\" on origin {{ {formula} }}\n"),
         );
         let request = world.request();
-        let emission = world
-            .package
-            .original_source_operation()
+        let emission = fsl_package::original_source_operation(&world.package)
             .and_then(|mut operation| {
                 operation.emit(&fsl_package::EmitRequest::new(EmitLimits::fixture()))
             })
@@ -601,9 +599,7 @@ fn dense_timed_clause_atoms_preserve_complete_ordered_charges() {
         ),
     );
     let request = world.request();
-    let emission = world
-        .package
-        .original_source_operation()
+    let emission = fsl_package::original_source_operation(&world.package)
         .and_then(|mut operation| {
             operation.emit(&fsl_package::EmitRequest::new(EmitLimits::fixture()))
         })
