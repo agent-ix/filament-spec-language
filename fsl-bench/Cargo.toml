@@ -26,6 +26,8 @@ fsl-eval = { path = "../fsl-eval" }
 fsl-replay = { path = "../fsl-replay" }
 # The model-check, state-graph, statistical and protocol axes (`src/mc.rs`).
 fsl-analyze = { path = "../fsl-analyze" }
+# The engine-probe counters are owned by the explicit engine (`engine-probe`).
+fsl-engine-explicit = { path = "../fsl-engine-explicit", optional = true }
 # Request-file fuzzing uses the same non-core command entries as the CLI.
 fsl-command = { path = "../fsl-command" }
 tempfile = "3.27.0"
@@ -54,7 +56,7 @@ nix = { version = "0.31.3", default-features = false, features = ["resource"] }
 # Off by default: the workload counters of `src/counters.rs`.
 [features]
 counters = ["fsl-replay/bench-counters"]
-engine-probe = ["fsl-analyze/engine-probe"]
+engine-probe = ["fsl-analyze/engine-probe", "dep:fsl-engine-explicit", "fsl-engine-explicit/engine-probe"]
 property-generators = ["dep:proptest", "dep:fsl-proptest-policy"]
 grammar-generator = ["fsl-cst/grammar-generator"]
 
