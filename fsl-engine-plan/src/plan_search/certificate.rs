@@ -8,6 +8,7 @@ use fsl_eval::simulation::model::ModelSimState;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
 use fsl_package::CheckedPackage;
+use fsl_replay::plan_certificate_transport::CertificateKind;
 use fsl_semantics::check::CheckedSynthesis;
 
 use super::{
@@ -67,25 +68,6 @@ impl super::PlanCertificateChecker for CheckedPackagePlanCertificateChecker<'_> 
         })
         .map(certificate_outcome)
         .map_err(checker_stop_cause)
-    }
-}
-
-/// Which certificate a result carries (FSpec FR-650, FR-802).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CertificateKind {
-    /// A lower-bound map for a non-negative per-step sum.
-    Potential,
-    /// The complete set of admissible-prefix nodes.
-    Closure,
-}
-
-impl CertificateKind {
-    /// The wire name.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Potential => "potential",
-            Self::Closure => "closure",
-        }
     }
 }
 
@@ -238,18 +220,14 @@ pub(crate) fn transport(
     limits: PlanSearchLimits,
 ) -> fsl_replay::plan_certificate_transport::PlanCertificateTransport {
     use fsl_replay::plan_certificate_transport::{
-        CertificateKind as TransportKind, CertificateNodeKey, CertificateObjective,
-        CertificateOutcomeState, CertificateScenario, PlanCertificateCheckConfig,
-        PlanCertificateEntry, PlanCertificateTransport,
+        CertificateNodeKey, CertificateObjective, CertificateOutcomeState, CertificateScenario,
+        PlanCertificateCheckConfig, PlanCertificateEntry, PlanCertificateTransport,
     };
 
     let step = |step: super::PlanStep| step.into_certificate_step();
 
     PlanCertificateTransport {
-        kind: match certificate.kind {
-            CertificateKind::Potential => TransportKind::Potential,
-            CertificateKind::Closure => TransportKind::Closure,
-        },
+        kind: certificate.kind,
         objective: match certificate.objective {
             ObjectiveKind::StepSum => CertificateObjective::StepSum,
             ObjectiveKind::General => CertificateObjective::General,
