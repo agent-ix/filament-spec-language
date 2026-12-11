@@ -287,23 +287,38 @@ pub use trace_input::{
     TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
     TraceBinding, TraceInput,
 };
-pub(crate) mod clause;
-pub use clause::{
+#[path = "spine/clause.rs"]
+mod clause_impl;
+/// Clause-owned request decoding and selection readers.
+pub mod clause {
+    pub use super::clause_impl::{
+        read_canonical_clause_run_request, read_clause_run_request, read_clause_selection,
+    };
+
+    pub(crate) use super::clause_impl::{
+        frame_replay, run_clause_with_function_modes, run_correction, ClauseRunReport,
+        FiniteWindowAssessment, FiniteWindowReportView,
+    };
+    pub(crate) use super::{NativeConstructionFailure, ProgressRefusal};
+
+    #[cfg(test)]
+    pub(crate) use super::clause_impl::tests;
+}
+pub use clause_impl::{
     admit_progress, assertion_json, assertion_of, authenticate_emission,
     authenticate_package_trace, clause_trace_binding, disposition_report, incomplete_json,
     incomplete_of, name_clause_atom, package_function_claim_refusal, package_function_claim_report,
-    package_function_claim_snapshot_refusal, pending_report, profile_reads,
-    read_canonical_clause_run_request, read_clause_run_request, read_clause_selection,
-    render_clause_atom, run_bare_value_invariants, run_clause, run_clause_batch,
-    run_package_behaviours, run_package_sampled, run_package_snapshots, run_package_state_clause,
-    run_package_temporal, run_package_trace_subject, run_package_valuation, run_program_batch,
-    run_temporal_behaviours, run_temporal_valuation, run_trace_subject_clause,
-    run_value_invariants, settle_correction, settle_run_correction, temporal_batch_exit_code,
-    temporal_batch_outcome, AdmittedLate, AdmittedPosition, AdmittedValue, Advance,
-    AuthenticatedTemporalSelection, AuthenticationFailure, CarriedClauseLimits, ClauseDisposition,
-    ClauseMark, ClauseOpen, ClauseProgress, ClauseRefusal, ClauseRun, ClauseRunBatchOutcome,
-    ClauseRunBatchRefusal, ClauseRunRefusal, ClauseRunUsage, ClauseState, ClauseTraceKind,
-    ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentEventRefusal,
+    package_function_claim_snapshot_refusal, pending_report, profile_reads, render_clause_atom,
+    run_bare_value_invariants, run_clause, run_clause_batch, run_package_behaviours,
+    run_package_sampled, run_package_snapshots, run_package_state_clause, run_package_temporal,
+    run_package_trace_subject, run_package_valuation, run_program_batch, run_temporal_behaviours,
+    run_temporal_valuation, run_trace_subject_clause, run_value_invariants, settle_correction,
+    settle_run_correction, temporal_batch_exit_code, temporal_batch_outcome, AdmittedLate,
+    AdmittedPosition, AdmittedValue, Advance, AuthenticatedTemporalSelection,
+    AuthenticationFailure, CarriedClauseLimits, ClauseDisposition, ClauseMark, ClauseOpen,
+    ClauseProgress, ClauseRefusal, ClauseRun, ClauseRunBatchOutcome, ClauseRunBatchRefusal,
+    ClauseRunRefusal, ClauseRunUsage, ClauseState, ClauseTraceKind, ConsequentContext,
+    ConsequentContextKind, ConsequentContextRef, ConsequentEventRefusal,
     ConsequentObservationLimits, ConsequentSourceEvent, ConsequentSourceEvents, ConsequentState,
     CorrectionRecord, FiniteWindowPremises, FiniteWindowReport, FiniteWindowReportView,
     FiniteWindowSupport, LateEntry, PackageAuthentication, PackageBehaviours,

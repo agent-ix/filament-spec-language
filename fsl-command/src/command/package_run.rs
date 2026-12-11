@@ -444,9 +444,8 @@ fn prepare_clause(
     overrides: &super::RequestOverrides<'_>,
     cache: Option<&AdmissionCache>,
 ) -> Result<PreparedPackageRun> {
-    use fsl_replay::spine::{
-        read_clause_selection, ClauseRunSelection, ClauseSelectionPartsKind, SuppliedObservation,
-    };
+    use fsl_replay::spine::clause::read_clause_selection;
+    use fsl_replay::spine::{ClauseRunSelection, ClauseSelectionPartsKind, SuppliedObservation};
 
     if request.call.is_some() || request.tl_lowering.is_some() {
         return Err(invalid(

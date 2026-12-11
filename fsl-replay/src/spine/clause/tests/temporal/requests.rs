@@ -3,7 +3,7 @@
 
 use super::*;
 
-pub(in crate::spine::clause::tests) fn report(request: ClauseRunRequest) -> ClauseRunReport {
+pub(in crate::spine::clause_impl::tests) fn report(request: ClauseRunRequest) -> ClauseRunReport {
     let temporal_selections = match &request.source {
         ClauseRunSource::Program {
             identity,

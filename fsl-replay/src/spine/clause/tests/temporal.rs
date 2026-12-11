@@ -181,7 +181,7 @@ enum ObservedReplayExpectation {
 /// A unit holds one temporal profile, so the bounded and the infinite-trace
 /// clauses of the spec's `Counter` unit are two units.
 #[derive(Clone, Copy)]
-pub(in crate::spine::clause::tests) enum Unit {
+pub(in crate::spine::clause_impl::tests) enum Unit {
     /// `Bounded`, under event-position false-extension.
     Bounded,
     /// `Bounded` and its same-body twin under a third name `Twin2`.
@@ -781,7 +781,7 @@ fn over(key: &str) -> OverObject {
 }
 
 /// `name` over a finite trace of `values`.
-pub(in crate::spine::clause::tests) fn finite(
+pub(in crate::spine::clause_impl::tests) fn finite(
     unit: Unit,
     name: &str,
     values: &[i64],
@@ -879,7 +879,7 @@ fn a_later_bad_snapshot_wins_over_an_unbound_over_in_the_whole_trace() {
 
 /// `name` over a lasso whose prefix is the first `prefix` of `values` and
 /// whose loop is the rest.
-pub(in crate::spine::clause::tests) fn lasso(
+pub(in crate::spine::clause_impl::tests) fn lasso(
     unit: Unit,
     name: &str,
     prefix: usize,
@@ -4690,7 +4690,7 @@ mod refused;
 mod requests;
 mod wire;
 use requests::emit_original;
-pub(in crate::spine::clause::tests) use requests::report;
+pub(in crate::spine::clause_impl::tests) use requests::report;
 
 /// FR-502 (per-occurrence binding): two clauses with equal bodies and
 /// different names share one checked clause node, so a binding keyed by the
@@ -4941,7 +4941,7 @@ fn synthetic_report(disposition: ClauseDisposition) -> ClauseRunReport {
     }
 }
 
-pub(in crate::spine::clause::tests) fn item_json(
+pub(in crate::spine::clause_impl::tests) fn item_json(
     clause: &str,
     run: &ClauseRunReport,
 ) -> serde_json::Value {
@@ -5646,7 +5646,7 @@ fn a_decisive_search_the_budget_stops_is_incomplete() {
 #[trace("TC-840", "FR-330-AC-12")]
 #[test]
 fn a_lasso_position_wraps_into_its_loop() {
-    use crate::spine::clause::temporal::observation_slot;
+    use crate::spine::clause_impl::temporal::observation_slot;
     let request = lasso(Unit::Infinite, "Reaches", 1, &[0, 1, 2]);
     let ClauseRunSelection::Temporal { trace, .. } = &request.selection else {
         panic!("a temporal selection");

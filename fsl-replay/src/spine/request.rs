@@ -1997,7 +1997,7 @@ mod tests {
             anchor: None,
             parameters: Some(BTreeMap::new()),
         };
-        let Ok(ClauseRunSelection::Clause(clause)) = crate::spine::read_clause_selection(
+        let Ok(ClauseRunSelection::Clause(clause)) = crate::spine::clause::read_clause_selection(
             ClauseSelectionPartsKind::Clause(parts),
             &pre_snapshot(),
             None,

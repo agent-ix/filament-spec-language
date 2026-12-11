@@ -142,7 +142,7 @@ fn a_checked_invariant_refused_condition_reports_the_internal_failure() {
         captures: Vec::new(),
     };
     let mut meter = filament_exact::Meter::new(crate::test_support::scalar_limits());
-    let (disposition, refused_at) = crate::spine::clause::temporal::observed_disposition(
+    let (disposition, refused_at) = crate::spine::clause_impl::temporal::observed_disposition(
         observed.stopped,
         observed.result,
         compiled.package.checker_record(),

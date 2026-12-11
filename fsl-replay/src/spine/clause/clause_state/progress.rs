@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use super::{canonical_order, AdmittedPosition, ClauseRefusal, ClauseState, ClauseTraceKind, Seen};
-use crate::spine::clause::temporal::{admit_progress, sample_fingerprint_with};
+use crate::spine::clause_impl::temporal::{admit_progress, sample_fingerprint_with};
 use crate::spine::progress::{LedgerBinding, ObservedPosition, ProgressAssertion, ProgressLedger};
 use crate::spine::trace_input::{
     document_identity, indexed_sample, sample_index, TimestampedOrderKey,

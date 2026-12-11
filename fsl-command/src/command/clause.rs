@@ -217,7 +217,7 @@ fn read_with_source(
     {
         timestamped.late.evidence_ledger = evidence_ledger;
     }
-    fsl_replay::spine::read_canonical_clause_run_request(
+    fsl_replay::spine::clause::read_canonical_clause_run_request(
         ClauseRequestParts {
             package_name: super::package_name(&source_identity),
             source,
