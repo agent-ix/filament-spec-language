@@ -489,7 +489,7 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-52"],
     ),
     (
-        "fsl_replay::outcome::counterexample::replay_task_product_trace",
+        "fsl_replay::certificate::task_product::replay::replay_task_product_trace",
         &["R-53"],
     ),
     (
@@ -553,6 +553,14 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 ];
 
 pub(super) const CODEC: &[(&str, &str)] = &[
+    (
+        "fsl_replay::exact_probabilistic::ProbabilitySubsystemCertificate::from_canonical_bytes",
+        "C-2",
+    ),
+    (
+        "fsl_replay::proof_result::failed_step::UndeterminedStep::from_parts",
+        "C-2",
+    ),
     (
         "fsl_replay::shared_wire::diagnostic::RecordedDiagnosticStream::validate_catalog",
         "C-1",
@@ -706,12 +714,12 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::probability_certificate::document::value_bounds::write_value_bounds_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::value_bounds::write_value_bounds_measure_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::value_bounds::write_value_bounds_proof_document", "C-1"),
-    ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_document", "C-1"),
-    ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_bytes", "C-1"),
-    ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_long_run", "C-1"),
-    ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_weighted_long_run", "C-1"),
-    ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_reset_long_run", "C-1"),
-    ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_value_bound", "C-2"),
+    ("fsl_replay::exact_probabilistic::ProbabilitySubsystemCertificate::from_document", "C-1"),
+    ("fsl_replay::exact_probabilistic::ProbabilitySubsystemCertificate::from_bytes", "C-1"),
+    ("fsl_replay::exact_probabilistic::ProbabilitySubsystemCertificate::from_long_run", "C-1"),
+    ("fsl_replay::exact_probabilistic::ProbabilitySubsystemCertificate::from_weighted_long_run", "C-1"),
+    ("fsl_replay::exact_probabilistic::ProbabilitySubsystemCertificate::from_reset_long_run", "C-1"),
+    ("fsl_replay::exact_probabilistic::ProbabilitySubsystemCertificate::from_value_bound", "C-2"),
     ("fsl_replay::probability_certificate::document::measure::conditional_measure_probability_certificate", "C-2"),
     ("fsl_replay::probability_certificate::document::measure::assemble_measure_probability_document", "C-2"),
     ("fsl_replay::probability_certificate::document::mdp::assemble_probability_proof_document", "C-2"),
@@ -754,7 +762,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::refinement::failure::ProtocolPathRef::endpoint_key", "C-3"),
     ("fsl_replay::refinement::step::RefinementPosition::candidate_clock_block", "C-3"),
     ("fsl_replay::refinement::history::HistoryValues::key", "C-1"),
-    ("fsl_replay::refinement::subject::AbstractInitial::from", "C-2"),
+    ("fsl_replay::refinement::vocabulary::AbstractInitial::from", "C-2"),
     ("fsl_replay::model_check::state_graph::GraphEvidenceEnvelope::with_zone_certificate", "C-2"),
     ("fsl_replay::reference_codec::ReferenceScope::retain_zone_certificate", "C-1"),
 ];

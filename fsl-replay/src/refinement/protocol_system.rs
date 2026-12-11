@@ -5,7 +5,6 @@
 //! canonical protocol identity during refinement exploration and replay.
 
 use filament_checked::model::protocol::CheckedProtocol;
-use filament_exact::NodeKey;
 use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
@@ -20,40 +19,9 @@ use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::{Setting, SettingLimits};
 use ix_trace_rs::implements;
 
+use super::vocabulary::{ProtocolAssumptionFairness, ProtocolCandidate, RequiredTemporalFairness};
 use crate::certificate::protocol_fairness::{fairness_set, FairnessInputs};
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
-
-/// One operation-class fairness row selected through a protocol's admitted
-/// `requires temporal` link.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RequiredTemporalFairness {
-    /// The exact emitted identity of the required temporal clause.
-    pub clause: NodeKey,
-    /// The clause's admitted operation fairness row.
-    pub constraint: FairnessConstraint,
-}
-
-/// A protocol-side assumption and, for authored temporal rows, their checked
-/// source identity.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProtocolAssumptionFairness {
-    /// The operation, scheduler, or memory class over protocol transitions.
-    pub fairness: ProtocolFairness,
-    /// The directly required temporal clause source, when authored there.
-    pub required_temporal: Option<RequiredTemporalFairness>,
-}
-
-/// One state of the checked protocol system. The enum tag records which
-/// selected memory model owns its state component.
-#[derive(Clone, Debug)]
-pub enum ProtocolCandidate {
-    /// Sequential consistency.
-    Sc(ProtocolState<Sc>),
-    /// Total store order.
-    Tso(ProtocolState<Tso>),
-    /// Release-acquire.
-    Ra(ProtocolState<Ra>),
-}
 
 /// The abstract protocol transition system used by refinement.
 pub struct AbstractProtocolSystem<'a> {

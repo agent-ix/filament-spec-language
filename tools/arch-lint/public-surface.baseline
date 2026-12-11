@@ -34199,11 +34199,11 @@ origin	fsl-replay	enum	certificate::product::ProductClosureCheck
 baseline	fsl-replay	enum	certificate::product::ProductClosureCheck
 origin	fsl-replay	enum	certificate::resources::CheckerResourceRefusal
 origin	fsl-replay	enum	certificate::simulation::EvaluationOutcome
-baseline	fsl-replay	enum	certificate::simulation::EvaluationOutcome
+baseline	fsl-replay	enum	proof_result::failed_step::EvaluationOutcome	replaces	fsl-replay	enum	certificate::simulation::EvaluationOutcome
 origin	fsl-replay	enum	certificate::simulation::FailedStep
-baseline	fsl-replay	enum	certificate::simulation::FailedStep
+baseline	fsl-replay	enum	proof_result::failed_step::FailedStep	replaces	fsl-replay	enum	certificate::simulation::FailedStep
 origin	fsl-replay	enum	certificate::simulation::IncompleteLimit
-baseline	fsl-replay	enum	certificate::simulation::IncompleteLimit
+baseline	fsl-replay	enum	proof_result::failed_step::IncompleteLimit	replaces	fsl-replay	enum	certificate::simulation::IncompleteLimit
 origin	fsl-replay	enum	certificate::simulation::SimulationRefusal
 baseline	fsl-replay	enum	certificate::simulation::SimulationRefusal
 origin	fsl-replay	enum	certificate::smt::ProofFormat
@@ -34390,7 +34390,7 @@ baseline	fsl-replay	enum	outcome::counterexample::CounterexampleWireError
 origin	fsl-replay	enum	outcome::counterexample::ReadCounterexample
 baseline	fsl-replay	enum	outcome::counterexample::ReadCounterexample
 origin	fsl-replay	enum	outcome::counterexample::TaskProductTraceReplayRefusal
-baseline	fsl-replay	enum	outcome::counterexample::TaskProductTraceReplayRefusal
+baseline	fsl-replay	enum	certificate::task_product::replay::TaskProductTraceReplayRefusal	replaces	fsl-replay	enum	outcome::counterexample::TaskProductTraceReplayRefusal
 origin	fsl-replay	enum	outcome::counterexample::TemporalCounterexampleReadRefusal
 baseline	fsl-replay	enum	outcome::counterexample::TemporalCounterexampleReadRefusal
 origin	fsl-replay	enum	outcome::counterexample::TraceAlphabet
@@ -34675,11 +34675,11 @@ origin	fsl-replay	enum	refinement::failure::Taken
 baseline	fsl-replay	enum	refinement::failure::Taken
 origin	fsl-replay	enum	refinement::failure::TerminalSuccessDirection
 origin	fsl-replay	enum	refinement::failure::Undetermined
-baseline	fsl-replay	enum	refinement::failure::Undetermined
+baseline	fsl-replay	enum	proof_result::refinement_values::Undetermined	replaces	fsl-replay	enum	refinement::failure::Undetermined
 origin	fsl-replay	enum	refinement::liveness::CandidateLivenessError
 baseline	fsl-replay	enum	refinement::liveness::CandidateLivenessError
 origin	fsl-replay	enum	refinement::map::EvalFailure
-baseline	fsl-replay	enum	refinement::map::EvalFailure
+baseline	fsl-replay	enum	proof_result::refinement_values::EvalFailure	replaces	fsl-replay	enum	refinement::map::EvalFailure
 origin	fsl-replay	enum	refinement::map::Lifting
 baseline	fsl-replay	enum	refinement::map::Lifting
 origin	fsl-replay	enum	refinement::map::MappingFailure
@@ -37405,11 +37405,11 @@ baseline	fsl-replay	field	probability_certificate::DigitalProductKeyInput::unit
 origin	fsl-replay	field	probability_certificate::DigitalProductKeyInput::window
 baseline	fsl-replay	field	probability_certificate::DigitalProductKeyInput::window
 origin	fsl-replay	field	probability_certificate::ExactProbabilityCertificate::values
-baseline	fsl-replay	field	probability_certificate::ExactProbabilityCertificate::values
+baseline	fsl-replay	field	exact_probabilistic::ExactProbabilityCertificate::values	replaces	fsl-replay	field	probability_certificate::ExactProbabilityCertificate::values
 origin	fsl-replay	field	probability_certificate::ExactProbabilityValue::state
-baseline	fsl-replay	field	probability_certificate::ExactProbabilityValue::state
+baseline	fsl-replay	field	exact_probabilistic::ExactProbabilityValue::state	replaces	fsl-replay	field	probability_certificate::ExactProbabilityValue::state
 origin	fsl-replay	field	probability_certificate::ExactProbabilityValue::value
-baseline	fsl-replay	field	probability_certificate::ExactProbabilityValue::value
+baseline	fsl-replay	field	exact_probabilistic::ExactProbabilityValue::value	replaces	fsl-replay	field	probability_certificate::ExactProbabilityValue::value
 origin	fsl-replay	field	probability_certificate::ProbabilityCertificateRejection::at
 baseline	fsl-replay	field	exact_probabilistic::ProbabilityCertificateRejection::at	replaces	fsl-replay	field	probability_certificate::ProbabilityCertificateRejection::at
 origin	fsl-replay	field	probability_certificate::ProbabilityCertificateRejection::rule
@@ -37747,45 +37747,45 @@ baseline	fsl-replay	field	probability_certificate::timed_chain::TimedChainState:
 origin	fsl-replay	field	probability_certificate::timed_chain::TimedChainState::state
 baseline	fsl-replay	field	probability_certificate::timed_chain::TimedChainState::state
 origin	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::binding
-baseline	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::binding
+baseline	fsl-replay	field	exact_probabilistic::ProbabilisticCounterexample::binding	replaces	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::binding
 origin	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::initial
-baseline	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::initial
+baseline	fsl-replay	field	exact_probabilistic::ProbabilisticCounterexample::initial	replaces	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::initial
 origin	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::initial_key
-baseline	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::initial_key
+baseline	fsl-replay	field	exact_probabilistic::ProbabilisticCounterexample::initial_key	replaces	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::initial_key
 origin	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::instance
-baseline	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::instance
+baseline	fsl-replay	field	exact_probabilistic::ProbabilisticCounterexample::instance	replaces	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::instance
 origin	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::item
-baseline	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::item
+baseline	fsl-replay	field	exact_probabilistic::ProbabilisticCounterexample::item	replaces	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::item
 origin	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::paths
-baseline	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::paths
+baseline	fsl-replay	field	exact_probabilistic::ProbabilisticCounterexample::paths	replaces	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::paths
 origin	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::scheduler
-baseline	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::scheduler
+baseline	fsl-replay	field	exact_probabilistic::ProbabilisticCounterexample::scheduler	replaces	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::scheduler
 origin	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::subsystem
-baseline	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::subsystem
+baseline	fsl-replay	field	exact_probabilistic::ProbabilisticCounterexample::subsystem	replaces	fsl-replay	field	probability_certificate::witness::ProbabilisticCounterexample::subsystem
 origin	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessPath::steps
-baseline	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessPath::steps
+baseline	fsl-replay	field	exact_probabilistic::ProbabilityWitnessPath::steps	replaces	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessPath::steps
 origin	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::action
-baseline	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::action
+baseline	fsl-replay	field	exact_probabilistic::ProbabilityWitnessStep::action	replaces	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::action
 origin	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::choice
-baseline	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::choice
+baseline	fsl-replay	field	exact_probabilistic::ProbabilityWitnessStep::choice	replaces	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::choice
 origin	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::draw
-baseline	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::draw
+baseline	fsl-replay	field	exact_probabilistic::ProbabilityWitnessStep::draw	replaces	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::draw
 origin	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::elapsed
-baseline	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::elapsed
+baseline	fsl-replay	field	exact_probabilistic::ProbabilityWitnessStep::elapsed	replaces	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::elapsed
 origin	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::post
-baseline	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::post
+baseline	fsl-replay	field	exact_probabilistic::ProbabilityWitnessStep::post	replaces	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::post
 origin	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::post_key
-baseline	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::post_key
+baseline	fsl-replay	field	exact_probabilistic::ProbabilityWitnessStep::post_key	replaces	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::post_key
 origin	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::resolved
-baseline	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::resolved
+baseline	fsl-replay	field	exact_probabilistic::ProbabilityWitnessStep::resolved	replaces	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::resolved
 origin	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::transition
-baseline	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::transition
+baseline	fsl-replay	field	exact_probabilistic::ProbabilityWitnessStep::transition	replaces	fsl-replay	field	probability_certificate::witness::ProbabilityWitnessStep::transition
 origin	fsl-replay	field	probability_certificate::witness::undefined::ProbabilityUndefinedWitness::evaluation
-baseline	fsl-replay	field	probability_certificate::witness::undefined::ProbabilityUndefinedWitness::evaluation
+baseline	fsl-replay	field	exact_probabilistic::ProbabilityUndefinedWitness::evaluation	replaces	fsl-replay	field	probability_certificate::witness::undefined::ProbabilityUndefinedWitness::evaluation
 origin	fsl-replay	field	probability_certificate::witness::undefined::ProbabilityUndefinedWitness::path
-baseline	fsl-replay	field	probability_certificate::witness::undefined::ProbabilityUndefinedWitness::path
+baseline	fsl-replay	field	exact_probabilistic::ProbabilityUndefinedWitness::path	replaces	fsl-replay	field	probability_certificate::witness::undefined::ProbabilityUndefinedWitness::path
 origin	fsl-replay	field	probability_certificate::witness::undefined::ProbabilityUndefinedWitness::product_state
-baseline	fsl-replay	field	probability_certificate::witness::undefined::ProbabilityUndefinedWitness::product_state
+baseline	fsl-replay	field	exact_probabilistic::ProbabilityUndefinedWitness::product_state	replaces	fsl-replay	field	probability_certificate::witness::undefined::ProbabilityUndefinedWitness::product_state
 origin	fsl-replay	field	product_action::ClassDelta::rank
 baseline	fsl-replay	field	product_action::ClassDelta::rank
 origin	fsl-replay	field	product_action::ClassDelta::steps
@@ -38266,11 +38266,11 @@ baseline	fsl-replay	field	refinement::map::MappedState::hidden
 origin	fsl-replay	field	refinement::map::MappedState::visible
 baseline	fsl-replay	field	refinement::map::MappedState::visible
 origin	fsl-replay	field	refinement::map::MappingUndetermined::cause
-baseline	fsl-replay	field	refinement::map::MappingUndetermined::cause
+baseline	fsl-replay	field	proof_result::refinement_values::MappingUndetermined::cause	replaces	fsl-replay	field	refinement::map::MappingUndetermined::cause
 origin	fsl-replay	field	refinement::map::MappingUndetermined::object
-baseline	fsl-replay	field	refinement::map::MappingUndetermined::object
+baseline	fsl-replay	field	proof_result::refinement_values::MappingUndetermined::object	replaces	fsl-replay	field	refinement::map::MappingUndetermined::object
 origin	fsl-replay	field	refinement::map::MappingUndetermined::row
-baseline	fsl-replay	field	refinement::map::MappingUndetermined::row
+baseline	fsl-replay	field	proof_result::refinement_values::MappingUndetermined::row	replaces	fsl-replay	field	refinement::map::MappingUndetermined::row
 origin	fsl-replay	field	refinement::map::ObjectKey::key
 origin	fsl-replay	field	refinement::map::ObjectKey::population
 origin	fsl-replay	field	refinement::outcome::RefinementOutcome::liveness
@@ -40486,7 +40486,7 @@ baseline	fsl-replay	function	outcome::counterexample::read_temporal_counterexamp
 origin	fsl-replay	function	outcome::counterexample::replay_model_trace_document
 baseline	fsl-replay	function	outcome::counterexample::replay_model_trace_document
 origin	fsl-replay	function	outcome::counterexample::replay_task_product_trace
-baseline	fsl-replay	function	outcome::counterexample::replay_task_product_trace
+baseline	fsl-replay	function	certificate::task_product::replay::replay_task_product_trace	replaces	fsl-replay	function	outcome::counterexample::replay_task_product_trace
 origin	fsl-replay	function	outcome::counterexample::sampled_witness_wire
 baseline	fsl-replay	function	outcome::counterexample::sampled_witness_wire
 origin	fsl-replay	function	outcome::counterexample::state_key_wire
@@ -41149,7 +41149,7 @@ baseline	fsl-replay	method	call_site::FunctionSite::obligation_identity
 origin	fsl-replay	method	call_site::OperationSite::obligation_identity
 baseline	fsl-replay	method	call_site::OperationSite::obligation_identity
 origin	fsl-replay	method	certificate::CertificateRule::listed_at
-baseline	fsl-replay	method	certificate::CertificateRule::listed_at
+baseline	fsl-replay	method	proof_result::certificate_locus::CertificateRule::listed_at	replaces	fsl-replay	method	certificate::CertificateRule::listed_at
 origin	fsl-replay	method	certificate::closed_form::outcome::ClosedFormOutcome::stopped_cause
 origin	fsl-replay	method	certificate::closed_form::outcome::JobIterates::last
 origin	fsl-replay	method	certificate::closed_form::task_set::ScheduleSubject::analysed
@@ -41186,11 +41186,11 @@ baseline	fsl-replay	method	certificate::simulation::CertifiedPosition::candidate
 origin	fsl-replay	method	certificate::simulation::EvaluationOutcome::meter_counter
 baseline	fsl-replay	method	certificate::simulation::EvaluationOutcome::meter_counter
 origin	fsl-replay	method	certificate::simulation::IncompleteLimit::as_str
-baseline	fsl-replay	method	certificate::simulation::IncompleteLimit::as_str
+baseline	fsl-replay	method	proof_result::failed_step::IncompleteLimit::as_str	replaces	fsl-replay	method	certificate::simulation::IncompleteLimit::as_str
 origin	fsl-replay	method	certificate::simulation::UndeterminedStep::cause
-baseline	fsl-replay	method	certificate::simulation::UndeterminedStep::cause
+baseline	fsl-replay	method	proof_result::failed_step::UndeterminedStep::cause	replaces	fsl-replay	method	certificate::simulation::UndeterminedStep::cause
 origin	fsl-replay	method	certificate::simulation::UndeterminedStep::evaluation
-baseline	fsl-replay	method	certificate::simulation::UndeterminedStep::evaluation
+baseline	fsl-replay	method	proof_result::failed_step::UndeterminedStep::evaluation	replaces	fsl-replay	method	certificate::simulation::UndeterminedStep::evaluation
 origin	fsl-replay	method	certificate::simulation::UndeterminedStep::new
 baseline	fsl-replay	method	certificate::simulation::UndeterminedStep::new
 origin	fsl-replay	method	certificate::smt::SmtProofBasis::proof_basis
@@ -41538,7 +41538,7 @@ origin	fsl-replay	method	hybrid_replay::StaticCheck::number
 origin	fsl-replay	method	hybrid_replay::UndefinedCause::spelling
 baseline	fsl-replay	method	hybrid_replay::UndefinedCause::spelling
 origin	fsl-replay	method	hybrid_replay::certificate::Rule::is_proof_rule
-baseline	fsl-replay	method	hybrid_replay::certificate::Rule::is_proof_rule
+baseline	fsl-replay	method	proof_result::certificate_rule::Rule::is_proof_rule	replaces	fsl-replay	method	hybrid_replay::certificate::Rule::is_proof_rule
 origin	fsl-replay	method	hybrid_replay::certificate::Rule::spelling
 baseline	fsl-replay	method	hybrid_replay::certificate::Rule::spelling
 origin	fsl-replay	method	hybrid_replay::certificate::reader::ModelReader::contract_invariant
@@ -42807,7 +42807,7 @@ baseline	fsl-replay	method	probability_certificate::timed_chain::ReproducedTimed
 origin	fsl-replay	method	probability_certificate::timed_chain::ReproducedTimedChain::value
 baseline	fsl-replay	method	probability_certificate::timed_chain::ReproducedTimedChain::value
 origin	fsl-replay	method	probability_certificate::witness::ProbabilitySubsystemCertificate::as_bytes
-baseline	fsl-replay	method	probability_certificate::witness::ProbabilitySubsystemCertificate::as_bytes
+baseline	fsl-replay	method	exact_probabilistic::ProbabilitySubsystemCertificate::as_bytes	replaces	fsl-replay	method	probability_certificate::witness::ProbabilitySubsystemCertificate::as_bytes
 origin	fsl-replay	method	probability_certificate::witness::ProbabilitySubsystemCertificate::from_bytes
 baseline	fsl-replay	method	probability_certificate::witness::ProbabilitySubsystemCertificate::from_bytes
 origin	fsl-replay	method	probability_certificate::witness::ProbabilitySubsystemCertificate::from_document
@@ -45073,7 +45073,6 @@ baseline	fsl-replay	reexport	CertificateRule::ViolatingMember
 origin	fsl-replay	reexport	CertificateRule::WitnessFails
 baseline	fsl-replay	reexport	CertificateRule::WitnessFails
 origin	fsl-replay	reexport	CertificateRule::listed_at
-baseline	fsl-replay	reexport	CertificateRule::listed_at
 origin	fsl-replay	reexport	CertificationPolicy::withholds
 baseline	fsl-replay	reexport	CertificationPolicy::withholds
 origin	fsl-replay	reexport	CertifiedEdge::post
@@ -45960,11 +45959,8 @@ baseline	fsl-replay	reexport	EvaluatedValue
 origin	fsl-replay	reexport	EvaluatedValue::Boolean
 baseline	fsl-replay	reexport	EvaluatedValue::Boolean
 origin	fsl-replay	reexport	EvaluationOutcome
-baseline	fsl-replay	reexport	EvaluationOutcome
 origin	fsl-replay	reexport	EvaluationOutcome::Incomplete
-baseline	fsl-replay	reexport	EvaluationOutcome::Incomplete
 origin	fsl-replay	reexport	EvaluationOutcome::Refused
-baseline	fsl-replay	reexport	EvaluationOutcome::Refused
 origin	fsl-replay	reexport	EvaluationOutcome::meter_counter
 baseline	fsl-replay	reexport	EvaluationOutcome::meter_counter
 origin	fsl-replay	reexport	ExactCheck::Dwell
@@ -46142,13 +46138,9 @@ baseline	fsl-replay	reexport	ExpressionSite::ClaimAtom
 origin	fsl-replay	reexport	FailedStep
 baseline	fsl-replay	reexport	FailedStep
 origin	fsl-replay	reexport	FailedStep::Fails
-baseline	fsl-replay	reexport	FailedStep::Fails
 origin	fsl-replay	reexport	FailedStep::NoAbstractMatch
-baseline	fsl-replay	reexport	FailedStep::NoAbstractMatch
 origin	fsl-replay	reexport	FailedStep::Undefined
-baseline	fsl-replay	reexport	FailedStep::Undefined
 origin	fsl-replay	reexport	FailedStep::Undetermined
-baseline	fsl-replay	reexport	FailedStep::Undetermined
 origin	fsl-replay	reexport	FairnessMember::constraint
 baseline	fsl-replay	reexport	FairnessMember::constraint
 origin	fsl-replay	reexport	FairnessMember::transition
@@ -46583,11 +46575,8 @@ baseline	fsl-replay	reexport	IncompleteCause::semantic_cause
 origin	fsl-replay	reexport	IncompleteLimit
 baseline	fsl-replay	reexport	IncompleteLimit
 origin	fsl-replay	reexport	IncompleteLimit::Counter
-baseline	fsl-replay	reexport	IncompleteLimit::Counter
 origin	fsl-replay	reexport	IncompleteLimit::EvaluationMeter
-baseline	fsl-replay	reexport	IncompleteLimit::EvaluationMeter
 origin	fsl-replay	reexport	IncompleteLimit::as_str
-baseline	fsl-replay	reexport	IncompleteLimit::as_str
 origin	fsl-replay	reexport	IncompleteStage
 baseline	fsl-replay	reexport	IncompleteStage
 origin	fsl-replay	reexport	IncompleteStage::Admission
@@ -49910,11 +49899,8 @@ baseline	fsl-replay	reexport	UndefinedSite::time
 origin	fsl-replay	reexport	UndefinedSite::transition
 baseline	fsl-replay	reexport	UndefinedSite::transition
 origin	fsl-replay	reexport	UndeterminedStep
-baseline	fsl-replay	reexport	UndeterminedStep
 origin	fsl-replay	reexport	UndeterminedStep::cause
-baseline	fsl-replay	reexport	UndeterminedStep::cause
 origin	fsl-replay	reexport	UndeterminedStep::evaluation
-baseline	fsl-replay	reexport	UndeterminedStep::evaluation
 origin	fsl-replay	reexport	UndeterminedStep::new
 baseline	fsl-replay	reexport	UndeterminedStep::new
 origin	fsl-replay	reexport	UnfinishedFold
@@ -52980,7 +52966,7 @@ baseline	fsl-replay	struct	certificate::product::relation::HyperTupleStop
 origin	fsl-replay	struct	certificate::resources::CheckerResources
 baseline	fsl-replay	struct	certificate::resources::CheckerResources
 origin	fsl-replay	struct	certificate::simulation::UndeterminedStep
-baseline	fsl-replay	struct	certificate::simulation::UndeterminedStep
+baseline	fsl-replay	struct	proof_result::failed_step::UndeterminedStep	replaces	fsl-replay	struct	certificate::simulation::UndeterminedStep
 origin	fsl-replay	struct	certificate::smt::RefutedQuery
 baseline	fsl-replay	struct	certificate::smt::RefutedQuery
 origin	fsl-replay	struct	certificate::state_graph::StateGraphCertificateRequest
@@ -53479,17 +53465,12 @@ baseline	fsl-replay	struct	probability_certificate::timed_chain::TimedChainBranc
 origin	fsl-replay	struct	probability_certificate::timed_chain::TimedChainState
 baseline	fsl-replay	struct	probability_certificate::timed_chain::TimedChainState
 origin	fsl-replay	struct	probability_certificate::witness::ProbabilisticCounterexample
-baseline	fsl-replay	struct	probability_certificate::witness::ProbabilisticCounterexample
 origin	fsl-replay	struct	probability_certificate::witness::ProbabilitySubsystemCertificate
-baseline	fsl-replay	struct	probability_certificate::witness::ProbabilitySubsystemCertificate
 origin	fsl-replay	struct	probability_certificate::witness::ProbabilityWitnessPath
-baseline	fsl-replay	struct	probability_certificate::witness::ProbabilityWitnessPath
 origin	fsl-replay	struct	probability_certificate::witness::ProbabilityWitnessStep
-baseline	fsl-replay	struct	probability_certificate::witness::ProbabilityWitnessStep
 origin	fsl-replay	struct	probability_certificate::witness::ReproducedProbabilityWitness
 baseline	fsl-replay	struct	probability_certificate::witness::ReproducedProbabilityWitness
 origin	fsl-replay	struct	probability_certificate::witness::undefined::ProbabilityUndefinedWitness
-baseline	fsl-replay	struct	probability_certificate::witness::undefined::ProbabilityUndefinedWitness
 origin	fsl-replay	struct	product_action::FreeDelayActionRow
 baseline	fsl-replay	struct	product_action::FreeDelayActionRow
 origin	fsl-replay	struct	product_action::FreeDelaysRace
@@ -53645,7 +53626,7 @@ baseline	fsl-replay	struct	refinement::map::HiddenSlot
 origin	fsl-replay	struct	refinement::map::MappedState
 baseline	fsl-replay	struct	refinement::map::MappedState
 origin	fsl-replay	struct	refinement::map::MappingUndetermined
-baseline	fsl-replay	struct	refinement::map::MappingUndetermined
+baseline	fsl-replay	struct	proof_result::refinement_values::MappingUndetermined	replaces	fsl-replay	struct	refinement::map::MappingUndetermined
 origin	fsl-replay	struct	refinement::map::ObjectKey
 origin	fsl-replay	struct	refinement::outcome::RefinementOutcome
 baseline	fsl-replay	struct	refinement::outcome::RefinementOutcome
@@ -54641,31 +54622,31 @@ baseline	fsl-replay	variant	canonical_atom::Malformation::OperandBinderOutsideOr
 origin	fsl-replay	variant	canonical_atom::Malformation::OperandBinderUnread
 baseline	fsl-replay	variant	canonical_atom::Malformation::OperandBinderUnread
 origin	fsl-replay	variant	certificate::CertificateLocus::CertificatePointer
-baseline	fsl-replay	variant	certificate::CertificateLocus::CertificatePointer
+baseline	fsl-replay	variant	proof_result::certificate_locus::CertificateLocus::CertificatePointer	replaces	fsl-replay	variant	certificate::CertificateLocus::CertificatePointer
 origin	fsl-replay	variant	certificate::CertificateLocus::Entry
-baseline	fsl-replay	variant	certificate::CertificateLocus::Entry
+baseline	fsl-replay	variant	proof_result::certificate_locus::CertificateLocus::Entry	replaces	fsl-replay	variant	certificate::CertificateLocus::Entry
 origin	fsl-replay	variant	certificate::CertificateLocus::HyperProductState
-baseline	fsl-replay	variant	certificate::CertificateLocus::HyperProductState
+baseline	fsl-replay	variant	proof_result::certificate_locus::CertificateLocus::HyperProductState	replaces	fsl-replay	variant	certificate::CertificateLocus::HyperProductState
 origin	fsl-replay	variant	certificate::CertificateLocus::HyperState
-baseline	fsl-replay	variant	certificate::CertificateLocus::HyperState
+baseline	fsl-replay	variant	proof_result::certificate_locus::CertificateLocus::HyperState	replaces	fsl-replay	variant	certificate::CertificateLocus::HyperState
 origin	fsl-replay	variant	certificate::CertificateLocus::HyperTransitionTuple
-baseline	fsl-replay	variant	certificate::CertificateLocus::HyperTransitionTuple
+baseline	fsl-replay	variant	proof_result::certificate_locus::CertificateLocus::HyperTransitionTuple	replaces	fsl-replay	variant	certificate::CertificateLocus::HyperTransitionTuple
 origin	fsl-replay	variant	certificate::CertificateLocus::ModelKey
-baseline	fsl-replay	variant	certificate::CertificateLocus::ModelKey
+baseline	fsl-replay	variant	proof_result::certificate_locus::CertificateLocus::ModelKey	replaces	fsl-replay	variant	certificate::CertificateLocus::ModelKey
 origin	fsl-replay	variant	certificate::CertificateLocus::ModelState
-baseline	fsl-replay	variant	certificate::CertificateLocus::ModelState
+baseline	fsl-replay	variant	proof_result::certificate_locus::CertificateLocus::ModelState	replaces	fsl-replay	variant	certificate::CertificateLocus::ModelState
 origin	fsl-replay	variant	certificate::CertificateLocus::NonZenoMember
-baseline	fsl-replay	variant	certificate::CertificateLocus::NonZenoMember
+baseline	fsl-replay	variant	proof_result::certificate_locus::CertificateLocus::NonZenoMember	replaces	fsl-replay	variant	certificate::CertificateLocus::NonZenoMember
 origin	fsl-replay	variant	certificate::CertificateLocus::ProductState
-baseline	fsl-replay	variant	certificate::CertificateLocus::ProductState
+baseline	fsl-replay	variant	proof_result::certificate_locus::CertificateLocus::ProductState	replaces	fsl-replay	variant	certificate::CertificateLocus::ProductState
 origin	fsl-replay	variant	certificate::CertificateLocus::ProofStep
-baseline	fsl-replay	variant	certificate::CertificateLocus::ProofStep
+baseline	fsl-replay	variant	proof_result::certificate_locus::CertificateLocus::ProofStep	replaces	fsl-replay	variant	certificate::CertificateLocus::ProofStep
 origin	fsl-replay	variant	certificate::CertificateLocus::SimulationStep
-baseline	fsl-replay	variant	certificate::CertificateLocus::SimulationStep
+baseline	fsl-replay	variant	proof_result::certificate_locus::CertificateLocus::SimulationStep	replaces	fsl-replay	variant	certificate::CertificateLocus::SimulationStep
 origin	fsl-replay	variant	certificate::CertificateLocus::ZoneComponent
-baseline	fsl-replay	variant	certificate::CertificateLocus::ZoneComponent
+baseline	fsl-replay	variant	proof_result::certificate_locus::CertificateLocus::ZoneComponent	replaces	fsl-replay	variant	certificate::CertificateLocus::ZoneComponent
 origin	fsl-replay	variant	certificate::CertificateLocus::ZoneEdge
-baseline	fsl-replay	variant	certificate::CertificateLocus::ZoneEdge
+baseline	fsl-replay	variant	proof_result::certificate_locus::CertificateLocus::ZoneEdge	replaces	fsl-replay	variant	certificate::CertificateLocus::ZoneEdge
 origin	fsl-replay	variant	certificate::CertificateRule::BackwardEdge
 baseline	fsl-replay	variant	certificate::CertificateRule::BackwardEdge
 origin	fsl-replay	variant	certificate::CertificateRule::ExtraEdge
@@ -54703,9 +54684,9 @@ baseline	fsl-replay	variant	certificate::CertificateRule::ViolatingMember
 origin	fsl-replay	variant	certificate::CertificateRule::WitnessFails
 baseline	fsl-replay	variant	certificate::CertificateRule::WitnessFails
 origin	fsl-replay	variant	certificate::QueryPart::Step
-baseline	fsl-replay	variant	certificate::QueryPart::Step
+baseline	fsl-replay	variant	proof_result::certificate_locus::QueryPart::Step	replaces	fsl-replay	variant	certificate::QueryPart::Step
 origin	fsl-replay	variant	certificate::QueryPart::Unrolling
-baseline	fsl-replay	variant	certificate::QueryPart::Unrolling
+baseline	fsl-replay	variant	proof_result::certificate_locus::QueryPart::Unrolling	replaces	fsl-replay	variant	certificate::QueryPart::Unrolling
 origin	fsl-replay	variant	certificate::closed_form::check::CertificateRefusal::ClaimRootUnresolved
 baseline	fsl-replay	variant	certificate::closed_form::check::CertificateRefusal::ClaimRootUnresolved
 origin	fsl-replay	variant	certificate::closed_form::check::CertificateRefusal::InvalidIdentifier
@@ -54850,21 +54831,21 @@ origin	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::Fault
 origin	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::Identity
 origin	fsl-replay	variant	certificate::resources::CheckerResourceRefusal::SizeOverflow
 origin	fsl-replay	variant	certificate::simulation::EvaluationOutcome::Incomplete
-baseline	fsl-replay	variant	certificate::simulation::EvaluationOutcome::Incomplete
+baseline	fsl-replay	variant	proof_result::failed_step::EvaluationOutcome::Incomplete	replaces	fsl-replay	variant	certificate::simulation::EvaluationOutcome::Incomplete
 origin	fsl-replay	variant	certificate::simulation::EvaluationOutcome::Refused
-baseline	fsl-replay	variant	certificate::simulation::EvaluationOutcome::Refused
+baseline	fsl-replay	variant	proof_result::failed_step::EvaluationOutcome::Refused	replaces	fsl-replay	variant	certificate::simulation::EvaluationOutcome::Refused
 origin	fsl-replay	variant	certificate::simulation::FailedStep::Fails
-baseline	fsl-replay	variant	certificate::simulation::FailedStep::Fails
+baseline	fsl-replay	variant	proof_result::failed_step::FailedStep::Fails	replaces	fsl-replay	variant	certificate::simulation::FailedStep::Fails
 origin	fsl-replay	variant	certificate::simulation::FailedStep::NoAbstractMatch
-baseline	fsl-replay	variant	certificate::simulation::FailedStep::NoAbstractMatch
+baseline	fsl-replay	variant	proof_result::failed_step::FailedStep::NoAbstractMatch	replaces	fsl-replay	variant	certificate::simulation::FailedStep::NoAbstractMatch
 origin	fsl-replay	variant	certificate::simulation::FailedStep::Undefined
-baseline	fsl-replay	variant	certificate::simulation::FailedStep::Undefined
+baseline	fsl-replay	variant	proof_result::failed_step::FailedStep::Undefined	replaces	fsl-replay	variant	certificate::simulation::FailedStep::Undefined
 origin	fsl-replay	variant	certificate::simulation::FailedStep::Undetermined
-baseline	fsl-replay	variant	certificate::simulation::FailedStep::Undetermined
+baseline	fsl-replay	variant	proof_result::failed_step::FailedStep::Undetermined	replaces	fsl-replay	variant	certificate::simulation::FailedStep::Undetermined
 origin	fsl-replay	variant	certificate::simulation::IncompleteLimit::Counter
-baseline	fsl-replay	variant	certificate::simulation::IncompleteLimit::Counter
+baseline	fsl-replay	variant	proof_result::failed_step::IncompleteLimit::Counter	replaces	fsl-replay	variant	certificate::simulation::IncompleteLimit::Counter
 origin	fsl-replay	variant	certificate::simulation::IncompleteLimit::EvaluationMeter
-baseline	fsl-replay	variant	certificate::simulation::IncompleteLimit::EvaluationMeter
+baseline	fsl-replay	variant	proof_result::failed_step::IncompleteLimit::EvaluationMeter	replaces	fsl-replay	variant	certificate::simulation::IncompleteLimit::EvaluationMeter
 origin	fsl-replay	variant	certificate::simulation::SimulationRefusal::Subject
 baseline	fsl-replay	variant	certificate::simulation::SimulationRefusal::Subject
 origin	fsl-replay	variant	certificate::simulation::SimulationRefusal::Undeclared
@@ -56147,29 +56128,29 @@ baseline	fsl-replay	variant	outcome::counterexample::ReadCounterexample::Model
 origin	fsl-replay	variant	outcome::counterexample::ReadCounterexample::Task
 baseline	fsl-replay	variant	outcome::counterexample::ReadCounterexample::Task
 origin	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Admission
-baseline	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Admission
+baseline	fsl-replay	variant	certificate::task_product::replay::TaskProductTraceReplayRefusal::Admission	replaces	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Admission
 origin	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Claim
-baseline	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Claim
+baseline	fsl-replay	variant	certificate::task_product::replay::TaskProductTraceReplayRefusal::Claim	replaces	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Claim
 origin	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::InvalidRuntimeInput
-baseline	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::InvalidRuntimeInput
+baseline	fsl-replay	variant	certificate::task_product::replay::TaskProductTraceReplayRefusal::InvalidRuntimeInput	replaces	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::InvalidRuntimeInput
 origin	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Lowering
-baseline	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Lowering
+baseline	fsl-replay	variant	certificate::task_product::replay::TaskProductTraceReplayRefusal::Lowering	replaces	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Lowering
 origin	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::MissingDelay
-baseline	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::MissingDelay
+baseline	fsl-replay	variant	certificate::task_product::replay::TaskProductTraceReplayRefusal::MissingDelay	replaces	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::MissingDelay
 origin	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Plan
-baseline	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Plan
+baseline	fsl-replay	variant	certificate::task_product::replay::TaskProductTraceReplayRefusal::Plan	replaces	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Plan
 origin	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Product
-baseline	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Product
+baseline	fsl-replay	variant	certificate::task_product::replay::TaskProductTraceReplayRefusal::Product	replaces	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Product
 origin	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Resources
-baseline	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Resources
+baseline	fsl-replay	variant	certificate::task_product::replay::TaskProductTraceReplayRefusal::Resources	replaces	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Resources
 origin	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::StateKey
-baseline	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::StateKey
+baseline	fsl-replay	variant	certificate::task_product::replay::TaskProductTraceReplayRefusal::StateKey	replaces	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::StateKey
 origin	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::TaskKey
-baseline	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::TaskKey
+baseline	fsl-replay	variant	certificate::task_product::replay::TaskProductTraceReplayRefusal::TaskKey	replaces	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::TaskKey
 origin	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Timed
-baseline	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Timed
+baseline	fsl-replay	variant	certificate::task_product::replay::TaskProductTraceReplayRefusal::Timed	replaces	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::Timed
 origin	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::TraceAlphabet
-baseline	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::TraceAlphabet
+baseline	fsl-replay	variant	certificate::task_product::replay::TaskProductTraceReplayRefusal::TraceAlphabet	replaces	fsl-replay	variant	outcome::counterexample::TaskProductTraceReplayRefusal::TraceAlphabet
 origin	fsl-replay	variant	outcome::counterexample::TemporalCounterexampleReadRefusal::InvalidRuntimeInput
 baseline	fsl-replay	variant	outcome::counterexample::TemporalCounterexampleReadRefusal::InvalidRuntimeInput
 origin	fsl-replay	variant	outcome::counterexample::TemporalCounterexampleReadRefusal::MalformedWire
@@ -57732,21 +57713,21 @@ baseline	fsl-replay	variant	refinement::failure::Taken::Stutter
 origin	fsl-replay	variant	refinement::failure::TerminalSuccessDirection::AbstractOnly
 origin	fsl-replay	variant	refinement::failure::TerminalSuccessDirection::ConcreteOnly
 origin	fsl-replay	variant	refinement::failure::Undetermined::Mapping
-baseline	fsl-replay	variant	refinement::failure::Undetermined::Mapping
+baseline	fsl-replay	variant	proof_result::refinement_values::Undetermined::Mapping	replaces	fsl-replay	variant	refinement::failure::Undetermined::Mapping
 origin	fsl-replay	variant	refinement::failure::Undetermined::ProtocolAssumptionNotEstablished
-baseline	fsl-replay	variant	refinement::failure::Undetermined::ProtocolAssumptionNotEstablished
+baseline	fsl-replay	variant	proof_result::refinement_values::Undetermined::ProtocolAssumptionNotEstablished	replaces	fsl-replay	variant	refinement::failure::Undetermined::ProtocolAssumptionNotEstablished
 origin	fsl-replay	variant	refinement::failure::Undetermined::UndecidedSuccessor
-baseline	fsl-replay	variant	refinement::failure::Undetermined::UndecidedSuccessor
+baseline	fsl-replay	variant	proof_result::refinement_values::Undetermined::UndecidedSuccessor	replaces	fsl-replay	variant	refinement::failure::Undetermined::UndecidedSuccessor
 origin	fsl-replay	variant	refinement::liveness::CandidateLivenessError::Fairness
 baseline	fsl-replay	variant	refinement::liveness::CandidateLivenessError::Fairness
 origin	fsl-replay	variant	refinement::liveness::CandidateLivenessError::InvalidGraph
 baseline	fsl-replay	variant	refinement::liveness::CandidateLivenessError::InvalidGraph
 origin	fsl-replay	variant	refinement::map::EvalFailure::Evaluation
-baseline	fsl-replay	variant	refinement::map::EvalFailure::Evaluation
+baseline	fsl-replay	variant	proof_result::refinement_values::EvalFailure::Evaluation	replaces	fsl-replay	variant	refinement::map::EvalFailure::Evaluation
 origin	fsl-replay	variant	refinement::map::EvalFailure::OutOfType
-baseline	fsl-replay	variant	refinement::map::EvalFailure::OutOfType
+baseline	fsl-replay	variant	proof_result::refinement_values::EvalFailure::OutOfType	replaces	fsl-replay	variant	refinement::map::EvalFailure::OutOfType
 origin	fsl-replay	variant	refinement::map::EvalFailure::UnmappedType
-baseline	fsl-replay	variant	refinement::map::EvalFailure::UnmappedType
+baseline	fsl-replay	variant	proof_result::refinement_values::EvalFailure::UnmappedType	replaces	fsl-replay	variant	refinement::map::EvalFailure::UnmappedType
 origin	fsl-replay	variant	refinement::map::Lifting::Fault
 baseline	fsl-replay	variant	refinement::map::Lifting::Fault
 origin	fsl-replay	variant	refinement::map::Lifting::Unmapped

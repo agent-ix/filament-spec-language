@@ -69,7 +69,7 @@ pub(crate) use recording::{is_recording_result_entry, is_recording_result_member
 use recording_header::{RecordingHeaderDetail, RecordingHeaderScalar, RecordingHeaderValue};
 use schema::outcome_schema;
 pub use unspelled::UnspelledMember;
-mod counterexample;
+pub(crate) mod counterexample;
 mod proof_basis_funding;
 mod refinement_replay;
 pub(crate) use counterexample::{
@@ -78,6 +78,9 @@ pub(crate) use counterexample::{
 };
 pub use refinement_replay::{RefinementReplayOutput, RefinementReplayTarget};
 pub mod hint;
+pub use crate::certificate::task_product::{
+    replay_task_product_trace, TaskProductTraceReplayRefusal,
+};
 pub(crate) use counterexample::protocol_step_members_with;
 pub use counterexample::{
     assignments_wire, assignments_wire_with_enum_members, graph_evidence_wire,
@@ -86,14 +89,13 @@ pub use counterexample::{
     protocol_temporal_wire, read_model_counterexample_wire, read_protocol_counterexample,
     read_protocol_step, read_protocol_step_owned, read_task_temporal_counterexample,
     read_task_temporal_document, read_temporal_counterexample, read_temporal_counterexample_in,
-    replay_model_trace_document, replay_task_product_trace, sampled_witness_wire, state_key_wire,
+    replay_model_trace_document, sampled_witness_wire, state_key_wire,
     task_product_transition_wire, task_source_transition_wire, task_temporal_wire,
     task_temporal_wire_with_queue_growth, task_transition_wire, temporal_wire,
     temporal_wire_from_initial, test_trace_wire, CounterexampleWireError, ModelCounterexampleWire,
     ProbabilisticValueSchema, ProtocolCounterexampleWire, ProtocolSubjectRead, ProtocolWire,
     ProtocolWireStep, ReadCounterexample, SampledSpelling, TaskProductCounterexampleDocument,
-    TaskProductTraceReplayRefusal, TemporalCounterexampleReadRefusal, TraceAlphabet,
-    WitnessDeclarations,
+    TemporalCounterexampleReadRefusal, TraceAlphabet, WitnessDeclarations,
 };
 
 use crate::proof_result::solver_basis::{BoundDimension, SolverHorizon};

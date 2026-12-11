@@ -904,8 +904,8 @@ step Impl::Counter::retryB -> stutter;
             &refinement,
             &concrete,
             &input,
-            super::super::subject::AbstractInitial::Snapshots(vec![world.abstract_initial()]),
-            &super::super::subject::AbstractProtocolBinding {
+            super::super::vocabulary::AbstractInitial::Snapshots(vec![world.abstract_initial()]),
+            &super::super::vocabulary::AbstractProtocolBinding {
                 over: fsl_eval::model_subject::ModelInstance {
                     population: key(SPEC, "counters"),
                     key: "c".to_owned(),

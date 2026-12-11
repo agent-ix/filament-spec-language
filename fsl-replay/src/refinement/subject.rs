@@ -10,108 +10,24 @@
 //! source population (ADR-020 RM-2).
 
 use super::read::{RefinementRead, RefinementWorld};
+use super::vocabulary::{
+    AbstractInitial, AbstractProtocolBinding, ProtocolSystemsRefusal, RefinementSystemsData,
+    SubjectRefusal,
+};
 use fsl_eval::model_subject::{
     CapacityBinding, ModelInstance, ModelSubject, ProtocolSubject, RoleBinding,
 };
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, PopulationUniverse};
-use fsl_eval::simulation::protocol::{
-    Capacities, CapacityRefusal, ResolvedMemory, UnboundCapacity,
-};
+use fsl_eval::simulation::protocol::{Capacities, ResolvedMemory};
 use fsl_eval::simulation::{ExpansionStop, InitialStateRefusal, SubjectSystem};
 use fsl_semantics::check::AbstractSide;
 
-use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, SelectedAnchor};
+use fsl_semantics::model::observation::SelectedAnchor;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
 use crate::refinement::history::initial_history;
 use crate::refinement::map::{map_state, subject_models};
-
-/// Request-owned binding for the selected abstract protocol subject.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AbstractProtocolBinding {
-    /// The object bound to the protocol's checked `over` input.
-    pub over: ModelInstance,
-    /// The binding of the clause's symbolic capacities (FSpec FR-785).
-    pub capacities: Vec<CapacityBinding>,
-}
-
-/// The abstract subject's initial states (FSL FR-630 "Request item").
-#[derive(Clone, Debug)]
-pub enum AbstractInitial {
-    /// The abstract subject names these FR-106 initial snapshots.
-    Snapshots(Vec<DocumentRef>),
-    /// The abstract subject is absent: its initial states are the abstract
-    /// states the mapping gives the concrete initial states (FR-144).
-    Mapped,
-}
-
-impl From<Vec<DocumentRef>> for AbstractInitial {
-    fn from(snapshots: Vec<DocumentRef>) -> Self {
-        Self::Snapshots(snapshots)
-    }
-}
-
-impl From<Option<Vec<DocumentRef>>> for AbstractInitial {
-    fn from(snapshots: Option<Vec<DocumentRef>>) -> Self {
-        snapshots.map_or(Self::Mapped, Self::Snapshots)
-    }
-}
-
-/// Why a refinement's subjects have no systems.
-#[derive(Debug)]
-pub enum SubjectRefusal {
-    /// A subject's model system did not admit (FR-106's record).
-    Admission(Box<AdmissionFailure>),
-    /// The refinement maps no population or object, so it names no model.
-    NoModels,
-    /// An abstract population's source population has no universe in the
-    /// concrete request.
-    NoUniverse,
-    /// The refinement's step rows select a concrete protocol (FR-136). The
-    /// systems here explore a concrete model, and a protocol subject's
-    /// refinement check (FR-142, FR-145) is not built yet.
-    ProtocolSubject,
-    /// The abstract subject is a protocol clause, whose steps FR-148 decides
-    /// and no model system does.
-    ProtocolAbstractSide,
-    /// Building the abstract initial states from the mapping stopped on a
-    /// budget (FSL FR-630 "Request item"): the run is incomplete, naming it.
-    Stopped(ExpansionStop),
-    /// Mapping another distinct concrete initial state would exceed the
-    /// explicit-state check's budget.
-    InitialStateLimit(usize),
-    /// A concrete initial state had no canonical encoding.
-    InitialEncoding,
-    /// The concrete initial iterator returned its typed construction fault.
-    InitialConstruction(fsl_eval::simulation::protocol::ProtocolRefusal),
-}
-
-/// Why [`open_protocol_systems`] built no systems: a subject refusal, or a
-/// refusal of the request's capacity binding of the abstract protocol
-/// (FSpec FR-785 "Admission").
-#[derive(Debug)]
-pub enum ProtocolSystemsRefusal {
-    /// The subjects do not open, as for [`open_systems`].
-    Subject(SubjectRefusal),
-    /// The capacity binding is refused.
-    Capacity(CapacityRefusal),
-    /// The native protocol opener's original typed refusal.
-    Protocol(fsl_eval::simulation::protocol::ProtocolRefusal),
-    /// The authenticated dependency's original package-input construction refusal.
-    Package(Box<fsl_eval::simulation::model::PendingPackageForm>),
-    /// The original cumulative native ledger is absent or poisoned.
-    BudgetUnavailable,
-    /// The capacity binding leaves these capacity names unbound:
-    /// requires-bound.
-    UnboundCapacity(Vec<UnboundCapacity>),
-}
-
-impl From<SubjectRefusal> for ProtocolSystemsRefusal {
-    fn from(refusal: SubjectRefusal) -> Self {
-        Self::Subject(refusal)
-    }
-}
 
 /// Visit the actual abstract declaration owner, retaining its native input locally.
 /// Dependency admission spends the concrete invocation's original ledger and
@@ -204,21 +120,6 @@ pub(crate) fn with_refinement_abstract_world<R>(
             Ok(visit(&input))
         }
     }
-}
-
-/// The concrete and abstract systems of `refinement`.
-pub struct RefinementSystemsData<'a, P> {
-    /// The system whose states a refinement explores and maps.
-    pub concrete: ModelSystem<'a>,
-    /// The system the mapped states are built in and judged by.
-    pub abstract_system: ModelSystem<'a>,
-    /// The abstract model request from which protocol systems are built.
-    pub abstract_request: ModelSimulationRequest<'a>,
-    /// The selected abstract model's package identity.
-    pub abstract_model: String,
-    /// The admitted abstract protocol system when the abstract side is a
-    /// protocol subject. Replay uses the same system that produced the run.
-    pub abstract_protocol: Option<P>,
 }
 
 /// The checker's model and protocol subjects.

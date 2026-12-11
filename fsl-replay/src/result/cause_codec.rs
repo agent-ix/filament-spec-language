@@ -14,7 +14,7 @@ use super::TemporalDecisive;
 
 mod diagnostic;
 
-/// Why a [`DisagreementCause`](crate::DisagreementCause) did not encode or read.
+/// Why a [`DisagreementCause`](crate::result::DisagreementCause) did not encode or read.
 #[derive(Debug, thiserror::Error)]
 pub enum CauseCodecError {
     /// The exact native rational-copy allocator or reservation failure.

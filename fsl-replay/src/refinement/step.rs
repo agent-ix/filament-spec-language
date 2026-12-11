@@ -46,7 +46,8 @@ use crate::refinement::map::{
     lift_value, map_state, object_of, EvalFailure, Lifting, MappedState, MappingFailure,
     MappingRowRef, MappingUndetermined, StepArgument,
 };
-use crate::refinement::protocol_system::{AbstractProtocolSystem, ProtocolCandidate};
+use crate::refinement::protocol_system::AbstractProtocolSystem;
+use crate::refinement::vocabulary::ProtocolCandidate;
 
 /// A concrete state with its history values and the abstract states it
 /// stands for (FR-141 `RefinementPosition`). Without hidden fields the
@@ -66,7 +67,7 @@ pub struct RefinementPosition {
     pub candidate_clock_blocks: Vec<usize>,
     /// The protocol control states of an abstract protocol subject (FR-148).
     /// Empty for a model subject.
-    pub abstract_protocol_states: Vec<super::protocol_system::ProtocolCandidate>,
+    pub abstract_protocol_states: Vec<super::vocabulary::ProtocolCandidate>,
 }
 
 impl RefinementPosition {

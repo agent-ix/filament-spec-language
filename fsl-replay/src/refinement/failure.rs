@@ -2,6 +2,7 @@
 //! ADR-020 RC-1 and FSpec FR-379: the failure a refinement counterexample
 //! names, and the verdict of one step check (FR-141).
 
+pub use crate::proof_result::refinement_values::Undetermined;
 pub(crate) use crate::proof_result::refinement_values::{
     ObservationField, ObservationLabel, RefinementFailure, StepRejection, TerminalSuccessDirection,
 };
@@ -14,10 +15,9 @@ use serde_json::Value as JsonValue;
 
 use crate::model_check::counterexample::UndefinedEvaluation;
 use crate::model_check::limits::ReachedLimit;
-use crate::proof_result::assumption_witness::ProtocolAssumptionWitness;
 use crate::proof_result::InconclusiveCause;
-use crate::refinement::map::{MappingRowRef, MappingUndetermined};
-use crate::refinement::protocol_system::ProtocolCandidate;
+use crate::refinement::map::MappingRowRef;
+use crate::refinement::vocabulary::ProtocolCandidate;
 
 /// Which abstract steps a passing concrete step took (FR-141 `Taken`).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -277,17 +277,6 @@ impl PartialEq for ProtocolTrace {
 }
 
 impl Eq for ProtocolTrace {}
-
-/// Why a step check is undetermined (ADR-020 RE-4).
-#[derive(Debug)]
-pub enum Undetermined {
-    /// A mapping row or step-row argument was refused or incomplete.
-    Mapping(Box<MappingUndetermined>),
-    /// A contract conjunction of the abstract model could not be decided.
-    UndecidedSuccessor,
-    /// FR-148 could not establish its environment-assumption relation.
-    ProtocolAssumptionNotEstablished(Box<ProtocolAssumptionWitness>),
-}
 
 impl Undetermined {
     /// The cause the item settles `inconclusive` with.
