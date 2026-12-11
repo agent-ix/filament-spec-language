@@ -7,16 +7,146 @@ use filament_exact::ObjectReference;
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 
+use super::settling::{invalid_not_markov, refuted_record, settled_record, SettledEvidence};
 use super::{
     BoundsExploration, BoundsMethod, Certification, ExactBound, ExactEntry, ExactOrBounds,
     ExactRational, Extremum, ProofBasis, TerminalRecord, TerminalRecordRefusal, TerminalValue,
 };
 
-impl ProofBasis {
+/// The proof bases a checker's accepted certificate yields.
+pub trait ProofBasisSettlement: Sized {
     /// Construct the exact basis from the checker's accepted native values and
     /// original covered binding/instance rows. Rejected checks yield no basis.
+    fn from_exact_probability(
+        check: &crate::ExactProbabilityCertificateCheck,
+        extremum: Option<Extremum>,
+        binding: Option<ObjectReference>,
+    ) -> Option<Self>;
+
+    /// Construct a complete interval from accepted opposite-side documents.
+    fn from_probability_bounds(
+        claim: &crate::ExactProbabilityCertificateCheck,
+        counterpart: &crate::ExactProbabilityCertificateCheck,
+        method: BoundsMethod,
+        extremum: Option<Extremum>,
+        binding: Option<ObjectReference>,
+    ) -> Option<Self>;
+
+    /// Construct a partial interval from an accepted lower document and the
+    /// objective's original least upper bound.
+    fn from_partial_probability_bounds(
+        claim: &crate::ExactProbabilityCertificateCheck,
+        upper: ExactBound,
+        method: BoundsMethod,
+        extremum: Option<Extremum>,
+        binding: Option<ObjectReference>,
+    ) -> Option<Self>;
+}
+
+/// The terminal records a checker's accepted certificate, a reproduced
+/// refutation or a settlement's own record yields.
+pub trait TerminalRecordSettlement: Sized {
+    /// FR-203: a `proved` record with basis `ExactValue` for an exact
+    /// probability the EN-5 certificate checker accepted. The accepted check
+    /// is the only evidence taken: its value is the record's value, and a
+    /// rejected check yields no record. `binding` is the claim's one `over`
+    /// instance, absent without `over`. `extremum` is the scheduler extremum
+    /// of the entry, absent for a workload.
+    fn proved_by_exact_certificate(
+        request_index: RequestIndex,
+        backend: BackendId,
+        check: &crate::probability_certificate::ExactProbabilityCertificateCheck,
+        extremum: Option<Extremum>,
+        binding: Option<ObjectReference>,
+    ) -> Option<Self>;
+
+    /// FR-203 and FR-1042: a `proved` record with basis `ValueBounds` for an
+    /// interval whose two ends the EN-5 certificate checker accepted. `claim`
+    /// is the accepted document on the claim's side and `counterpart` the
+    /// accepted document of the other kind; the interval is their two initial
+    /// values, so a record is built only from two accepted checks of opposite
+    /// kinds whose ends are ordered. `binding` is the claim's one `over`
+    /// instance, absent without `over`.
+    fn proved_by_value_bounds(
+        request_index: RequestIndex,
+        backend: BackendId,
+        claim: &crate::ExactProbabilityCertificateCheck,
+        counterpart: &crate::ExactProbabilityCertificateCheck,
+        method: BoundsMethod,
+        extremum: Option<Extremum>,
+        binding: Option<ObjectReference>,
+    ) -> Option<Self>;
+
+    /// FR-1042: settle an accepted lower document on a partial product using
+    /// the objective's least upper bound and no counterpart document.
+    fn proved_by_partial_value_bounds(
+        request_index: RequestIndex,
+        backend: BackendId,
+        claim: &crate::ExactProbabilityCertificateCheck,
+        upper: ExactBound,
+        method: BoundsMethod,
+        extremum: Option<Extremum>,
+        binding: Option<ObjectReference>,
+    ) -> Option<Self>;
+
+    /// FR-202: settle only a probabilistic refutation reproduced by the core.
+    /// The token owns its matching checked claim, binding and evidence.
+    fn refuted_by_probability_witness(
+        request_index: RequestIndex,
+        backend: BackendId,
+        item: &crate::ObligationIdentity,
+        reproduced: &crate::ReproducedProbabilityWitness,
+    ) -> Option<Self>;
+
+    /// FR-922-AC-6: settle an expected-elapsed refutation only from the
+    /// checker's own acceptance of the refuting chain.
+    fn refuted_by_timed_chain(
+        request_index: RequestIndex,
+        backend: BackendId,
+        item: &crate::ObligationIdentity,
+        reproduced: &crate::ReproducedTimedChain,
+    ) -> Option<Self>;
+
+    /// FR-898: a finite-hyperproperty refutation whose population and exact
+    /// trace-pair witness were reproduced by the checked body.
+    fn refuted_by_finite_hyper(
+        request_index: RequestIndex,
+        backend: BackendId,
+        reproduced: &crate::ReproducedFiniteHyperRefutation,
+    ) -> Self;
+
+    /// The terminal value of a settled hyperproperty item. A refutation
+    /// requires the counterexample retained by the replay-gated settlement.
+    ///
+    /// # Errors
+    ///
+    /// Return the same native report box on validation or retention denial.
+    fn of_hyper(
+        request_index: RequestIndex,
+        backend: BackendId,
+        record: Box<crate::HyperRecord>,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<(Self, Box<crate::HyperRecord>), HyperTerminalRetentionError>;
+
+    /// The record of a hybrid item settled by FR-250 and FR-450: `value`
+    /// produced by `backend`, a `refuted` value only with the replayed
+    /// `counterexample` it carries.
+    ///
+    /// # Errors
+    ///
+    /// [`TerminalRecordRefusal::RefutedWithoutCounterexample`] for a
+    /// `refuted` value without a counterexample.
+    fn of_hybrid(
+        request_index: RequestIndex,
+        backend: BackendId,
+        value: TerminalValue,
+        counterexample: Option<&crate::HybridCounterexample>,
+    ) -> Result<Self, TerminalRecordRefusal>;
+}
+
+impl ProofBasisSettlement for ProofBasis {
     #[implements("FR-203-AC-8", "FR-125-AC-9")]
-    pub fn from_exact_probability(
+    fn from_exact_probability(
         check: &crate::ExactProbabilityCertificateCheck,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
@@ -89,10 +219,8 @@ impl ProofBasis {
             reductions: Vec::new(),
         })
     }
-
-    /// Construct a complete interval from accepted opposite-side documents.
     #[implements("FR-1042-AC-11", "FR-125-AC-9")]
-    pub fn from_probability_bounds(
+    fn from_probability_bounds(
         claim: &crate::ExactProbabilityCertificateCheck,
         counterpart: &crate::ExactProbabilityCertificateCheck,
         method: BoundsMethod,
@@ -145,11 +273,8 @@ impl ProofBasis {
             reductions: Vec::new(),
         })
     }
-
-    /// Construct a partial interval from an accepted lower document and the
-    /// objective's original least upper bound.
     #[implements("FR-1042-AC-11", "FR-125-AC-9")]
-    pub fn from_partial_probability_bounds(
+    fn from_partial_probability_bounds(
         claim: &crate::ExactProbabilityCertificateCheck,
         upper: ExactBound,
         method: BoundsMethod,
@@ -191,14 +316,8 @@ impl ProofBasis {
     }
 }
 
-impl TerminalRecord {
-    /// FR-203: a `proved` record with basis `ExactValue` for an exact
-    /// probability the EN-5 certificate checker accepted. The accepted check
-    /// is the only evidence taken: its value is the record's value, and a
-    /// rejected check yields no record. `binding` is the claim's one `over`
-    /// instance, absent without `over`. `extremum` is the scheduler extremum
-    /// of the entry, absent for a workload.
-    pub fn proved_by_exact_certificate(
+impl TerminalRecordSettlement for TerminalRecord {
+    fn proved_by_exact_certificate(
         request_index: RequestIndex,
         backend: BackendId,
         check: &crate::probability_certificate::ExactProbabilityCertificateCheck,
@@ -208,16 +327,18 @@ impl TerminalRecord {
         if let crate::ExactProbabilityCertificateCheck::AcceptedVacuous(accepted)
         | crate::ExactProbabilityCertificateCheck::AcceptedInfinite(accepted) = check
         {
-            let mut record = Self::with_backend(
+            return Some(settled_record(
                 request_index,
                 backend,
                 TerminalValue::Proved {
                     basis: ProofBasis::Exhaustive,
                     certification: Certification::Certified,
                 },
-            );
-            record.exact_certificate_document = Some(accepted.document().into());
-            return Some(record);
+                SettledEvidence {
+                    exact_certificate_document: Some(accepted.document().into()),
+                    ..SettledEvidence::default()
+                },
+            ));
         }
         let crate::probability_certificate::ExactProbabilityCertificateCheck::Accepted(accepted) =
             check
@@ -225,27 +346,21 @@ impl TerminalRecord {
             return None;
         };
         let basis = ProofBasis::from_exact_probability(check, extremum, binding)?;
-        let mut record = Self::with_backend(
+        Some(settled_record(
             request_index,
             backend,
             TerminalValue::Proved {
                 basis,
                 certification: Certification::Certified,
             },
-        );
-        record.exact_certificate = Some(Box::new(accepted.certificate().clone()));
-        record.exact_certificate_document = accepted.document().map(Into::into);
-        Some(record)
+            SettledEvidence {
+                exact_certificate: Some(Box::new(accepted.certificate().clone())),
+                exact_certificate_document: accepted.document().map(Into::into),
+                ..SettledEvidence::default()
+            },
+        ))
     }
-
-    /// FR-203 and FR-1042: a `proved` record with basis `ValueBounds` for an
-    /// interval whose two ends the EN-5 certificate checker accepted. `claim`
-    /// is the accepted document on the claim's side and `counterpart` the
-    /// accepted document of the other kind; the interval is their two initial
-    /// values, so a record is built only from two accepted checks of opposite
-    /// kinds whose ends are ordered. `binding` is the claim's one `over`
-    /// instance, absent without `over`.
-    pub fn proved_by_value_bounds(
+    fn proved_by_value_bounds(
         request_index: RequestIndex,
         backend: BackendId,
         claim: &crate::ExactProbabilityCertificateCheck,
@@ -263,22 +378,21 @@ impl TerminalRecord {
         else {
             return None;
         };
-        let mut record = Self::with_backend(
+        Some(settled_record(
             request_index,
             backend,
             TerminalValue::Proved {
                 basis,
                 certification: Certification::Certified,
             },
-        );
-        record.exact_certificate_document = claim.document().map(Into::into);
-        record.exact_counterpart_document = counterpart.document().map(Into::into);
-        Some(record)
+            SettledEvidence {
+                exact_certificate_document: claim.document().map(Into::into),
+                exact_counterpart_document: counterpart.document().map(Into::into),
+                ..SettledEvidence::default()
+            },
+        ))
     }
-
-    /// FR-1042: settle an accepted lower document on a partial product using
-    /// the objective's least upper bound and no counterpart document.
-    pub fn proved_by_partial_value_bounds(
+    fn proved_by_partial_value_bounds(
         request_index: RequestIndex,
         backend: BackendId,
         claim: &crate::ExactProbabilityCertificateCheck,
@@ -292,60 +406,46 @@ impl TerminalRecord {
         let crate::ExactProbabilityCertificateCheck::Accepted(claim) = claim else {
             return None;
         };
-        let mut record = Self::with_backend(
+        Some(settled_record(
             request_index,
             backend,
             TerminalValue::Proved {
                 basis,
                 certification: Certification::Certified,
             },
-        );
-        record.exact_certificate_document = claim.document().map(Into::into);
-        Some(record)
+            SettledEvidence {
+                exact_certificate_document: claim.document().map(Into::into),
+                ..SettledEvidence::default()
+            },
+        ))
     }
-
-    /// FR-202: settle only a probabilistic refutation reproduced by the core.
-    /// The token owns its matching checked claim, binding and evidence.
-    pub fn refuted_by_probability_witness(
+    fn refuted_by_probability_witness(
         request_index: RequestIndex,
         backend: BackendId,
         item: &crate::ObligationIdentity,
         reproduced: &crate::ReproducedProbabilityWitness,
     ) -> Option<Self> {
         (item == &reproduced.evidence().item)
-            .then(|| Self::with_backend(request_index, backend, TerminalValue::Refuted))
+            .then(|| refuted_record(request_index, backend, None))
     }
-
-    /// FR-922-AC-6: settle an expected-elapsed refutation only from the
-    /// checker's own acceptance of the refuting chain.
-    pub fn refuted_by_timed_chain(
+    fn refuted_by_timed_chain(
         request_index: RequestIndex,
         backend: BackendId,
         item: &crate::ObligationIdentity,
         reproduced: &crate::ReproducedTimedChain,
     ) -> Option<Self> {
         (item == reproduced.item())
-            .then(|| Self::with_backend(request_index, backend, TerminalValue::Refuted))
+            .then(|| refuted_record(request_index, backend, None))
     }
-
-    /// FR-898: a finite-hyperproperty refutation whose population and exact
-    /// trace-pair witness were reproduced by the checked body.
-    pub fn refuted_by_finite_hyper(
+    fn refuted_by_finite_hyper(
         request_index: RequestIndex,
         backend: BackendId,
         _reproduced: &crate::ReproducedFiniteHyperRefutation,
     ) -> Self {
-        Self::with_backend(request_index, backend, TerminalValue::Refuted)
+        refuted_record(request_index, backend, None)
     }
-
-    /// The terminal value of a settled hyperproperty item. A refutation
-    /// requires the counterexample retained by the replay-gated settlement.
-    ///
-    /// # Errors
-    ///
-    /// Return the same native report box on validation or retention denial.
     #[implements("FSpec-FR-331-AC-87")]
-    pub fn of_hyper(
+    fn of_hyper(
         request_index: RequestIndex,
         backend: BackendId,
         mut record: Box<crate::HyperRecord>,
@@ -359,7 +459,7 @@ impl TerminalRecord {
                 refusal: TerminalRecordRefusal::RefutedWithoutCounterexample,
             });
         }
-        if record.value.invalid_not_markov() {
+        if invalid_not_markov(&record.value) {
             return Err(HyperTerminalRetentionError::Terminal {
                 original: record,
                 refusal: TerminalRecordRefusal::InvalidNotMarkov,
@@ -369,7 +469,7 @@ impl TerminalRecord {
         match value.try_split_for_retention(owner) {
             Ok((native, terminal)) => {
                 record.value = native;
-                Ok((Self::with_backend(request_index, backend, terminal), record))
+                Ok((of_value(request_index, backend, terminal), record))
             }
             Err((original, failure)) => {
                 record.value = original;
@@ -380,16 +480,7 @@ impl TerminalRecord {
             }
         }
     }
-
-    /// The record of a hybrid item settled by FR-250 and FR-450: `value`
-    /// produced by `backend`, a `refuted` value only with the replayed
-    /// `counterexample` it carries.
-    ///
-    /// # Errors
-    ///
-    /// [`TerminalRecordRefusal::RefutedWithoutCounterexample`] for a
-    /// `refuted` value without a counterexample.
-    pub fn of_hybrid(
+    fn of_hybrid(
         request_index: RequestIndex,
         backend: BackendId,
         value: TerminalValue,
@@ -398,7 +489,17 @@ impl TerminalRecord {
         if matches!(value.native_value(), TerminalValue::Refuted) && counterexample.is_none() {
             return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
         }
-        Ok(Self::with_backend(request_index, backend, value))
+        Ok(of_value(request_index, backend, value))
+    }
+}
+
+/// The record of a value whose `refuted` form the caller has already tied to
+/// the counterexample its settlement retains.
+fn of_value(request_index: RequestIndex, backend: BackendId, value: TerminalValue) -> TerminalRecord {
+    if matches!(value.native_value(), TerminalValue::Refuted) {
+        refuted_record(request_index, backend, None)
+    } else {
+        settled_record(request_index, backend, value, SettledEvidence::default())
     }
 }
 

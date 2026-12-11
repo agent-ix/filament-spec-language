@@ -62,6 +62,7 @@ use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TimedSyst
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::budget::Budget;
 use fsl_foundation::{BackendId, RequestIndex};
+use fsl_replay::settle::{ProofBasisSettlement, TerminalRecordSettlement};
 use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::{
     write_probability_certificate, write_probability_proof_document_with_work_scope,
@@ -328,7 +329,7 @@ impl ExactReport {
         let (record, evidence) = match self {
             Self::Refuted(reproduced, wire, output) => {
                 return Ok((
-                    TerminalRecord::refuted_by_probability_witness(
+                    <TerminalRecord as TerminalRecordSettlement>::refuted_by_probability_witness(
                         index,
                         backend,
                         &reproduced.evidence().item,
@@ -340,7 +341,7 @@ impl ExactReport {
                 ));
             }
             Self::RefutedByChain(reproduced) => {
-                let record = TerminalRecord::refuted_by_timed_chain(
+                let record = <TerminalRecord as TerminalRecordSettlement>::refuted_by_timed_chain(
                     index,
                     backend.clone(),
                     reproduced.item(),
@@ -407,7 +408,7 @@ impl ExactReport {
                 ..
             } => {
                 backend_basis = basis;
-                match TerminalRecord::proved_by_exact_certificate(
+                match <TerminalRecord as TerminalRecordSettlement>::proved_by_exact_certificate(
                     index,
                     backend.clone(),
                     &check,
@@ -429,7 +430,7 @@ impl ExactReport {
                 ..
             } => {
                 backend_basis = basis;
-                match TerminalRecord::proved_by_value_bounds(
+                match <TerminalRecord as TerminalRecordSettlement>::proved_by_value_bounds(
                     index,
                     backend.clone(),
                     &claim,
@@ -453,7 +454,7 @@ impl ExactReport {
                 ..
             } => {
                 backend_basis = basis;
-                match TerminalRecord::proved_by_partial_value_bounds(
+                match <TerminalRecord as TerminalRecordSettlement>::proved_by_partial_value_bounds(
                     index,
                     backend.clone(),
                     &claim,
@@ -5575,7 +5576,11 @@ fn proof_output(
             extremum,
             binding,
             ..
-        } => fsl_replay::ProofBasis::from_exact_probability(check, *extremum, binding.clone()),
+        } => <fsl_replay::ProofBasis as ProofBasisSettlement>::from_exact_probability(
+            check,
+            *extremum,
+            binding.clone(),
+        ),
         ExactReport::ProvedBounds {
             claim,
             counterpart,
@@ -5583,7 +5588,7 @@ fn proof_output(
             extremum,
             binding,
             ..
-        } => fsl_replay::ProofBasis::from_probability_bounds(
+        } => <fsl_replay::ProofBasis as ProofBasisSettlement>::from_probability_bounds(
             claim,
             counterpart,
             *method,
@@ -5597,7 +5602,7 @@ fn proof_output(
             extremum,
             binding,
             ..
-        } => fsl_replay::ProofBasis::from_partial_probability_bounds(
+        } => <fsl_replay::ProofBasis as ProofBasisSettlement>::from_partial_probability_bounds(
             claim,
             upper.clone(),
             *method,

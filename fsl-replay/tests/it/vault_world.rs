@@ -919,6 +919,7 @@ mod tp4 {
     };
     use fsl_eval::simulation::model::ModelSystem;
     use fsl_eval::smt::{encode_smt_query, SmtItem, SmtQueryKind};
+    use fsl_replay::settle::TerminalRecordCrossCheck;
     use fsl_replay::ClauseIdentity;
     use fsl_replay::{
         check_components, check_smt_proof, settle_smt_proof, settle_smt_proof_with_evidence,
@@ -1643,12 +1644,14 @@ mod tp4 {
             };
             assert_eq!(basis, &expected_basis);
             assert_eq!(*certification, expected_certification);
-            assert!(fsl_replay::TerminalRecord::proved_by_smt_proof(
-                RequestIndex::new(0),
-                BackendId::new("cvc5"),
-                settlement(),
-            )
-            .is_none());
+            assert!(
+                <fsl_replay::TerminalRecord as TerminalRecordCrossCheck>::proved_by_smt_proof(
+                    RequestIndex::new(0),
+                    BackendId::new("cvc5"),
+                    settlement(),
+                )
+                .is_none()
+            );
         }
 
         // Nothing handed: the settlement stands as it was.
