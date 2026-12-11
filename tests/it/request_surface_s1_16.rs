@@ -3131,6 +3131,7 @@ fn only_fsl_command_names_the_tl_crates() {
         "fsl-forms",
         "fsl-semantics",
         "fsl-semantics-library",
+        "fsl-semantics-check",
         "fsl-package",
         "fsl-route",
         "fsl-eval",

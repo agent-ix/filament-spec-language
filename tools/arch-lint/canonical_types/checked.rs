@@ -187,7 +187,7 @@ pub(super) const ALLOWED: [Allowed; 35] = [
         expires: None,
     },
     Allowed {
-        file: "fsl-semantics/src/check/hyper_clause.rs",
+        file: "fsl-semantics-check/src/check/hyper_clause.rs",
         name: "Visit",
         reason: "a parent-linked expression visit, not a checked node; confirmed another concept, QSL-4412",
         expires: None,
@@ -235,7 +235,7 @@ pub(super) const ALLOWED: [Allowed; 35] = [
         expires: None,
     },
     Allowed {
-        file: "fsl-semantics/src/check/mod.rs",
+        file: "fsl-semantics-check/src/check/mod.rs",
         name: "QuantifierKind",
         reason: "the parsed layer S2 quantifier form of fsl-forms, read by later layers; confirmed another layer, QSL-4412",
         expires: None,

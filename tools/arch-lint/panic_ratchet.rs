@@ -5,9 +5,10 @@ use std::{collections::BTreeMap, fmt::Write as _, fs, path::Path};
 
 use syn::{ext::IdentExt, visit::Visit};
 
-const CRATES: [&str; 8] = [
+const CRATES: [&str; 9] = [
     "fsl-semantics",
     "fsl-semantics-library",
+    "fsl-semantics-check",
     "fsl-eval",
     "fsl-replay",
     "fsl-analyze",

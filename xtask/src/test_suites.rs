@@ -300,6 +300,16 @@ const WORKSPACE_EMPTY: &[EmptySuite] = &[
         kind: SuiteKind::Doctests,
         reason: NO_DOC_EXAMPLE,
     },
+    EmptySuite {
+        source: "fsl-semantics/src/lib.rs",
+        kind: SuiteKind::Tests,
+        reason: "the facade holds named re-exports only; its tests are the tests/ targets",
+    },
+    EmptySuite {
+        source: "fsl-semantics/src/lib.rs",
+        kind: SuiteKind::Doctests,
+        reason: NO_DOC_EXAMPLE,
+    },
 ];
 
 /// The root library's doctests sit in the `checked-handoff` feature, so the
@@ -310,6 +320,21 @@ const ROOT_DOCTESTS_EMPTY: &[EmptySuite] = &[EmptySuite {
     reason: "no doc example without the `checked-handoff` feature",
 }];
 
+/// The `fsl-semantics` facade holds named re-exports only (ADR-041), so its
+/// own library has no unit tests and no doc example.
+const FSL_SEMANTICS_FACADE_EMPTY: &[EmptySuite] = &[
+    EmptySuite {
+        source: "fsl-semantics/src/lib.rs",
+        kind: SuiteKind::Tests,
+        reason: "the facade holds named re-exports only; its tests are the tests/ targets",
+    },
+    EmptySuite {
+        source: "fsl-semantics/src/lib.rs",
+        kind: SuiteKind::Doctests,
+        reason: NO_DOC_EXAMPLE,
+    },
+];
+
 /// `default-fsl-cst` selects only this package; its library has no doctests.
 const FSL_CST_DOCTESTS_EMPTY: &[EmptySuite] = &[EmptySuite {
     source: "fsl-cst/src/lib.rs",
@@ -318,7 +343,7 @@ const FSL_CST_DOCTESTS_EMPTY: &[EmptySuite] = &[EmptySuite {
 }];
 
 /// The `cargo test` invocations of `make ci`, one lane each. The two `-p`
-/// lanes declare nothing: every suite they run has tests.
+/// lanes declare only the suites that have no test by construction.
 pub const LANES: &[Lane] = &[
     Lane {
         name: "default-workspace",
@@ -328,7 +353,7 @@ pub const LANES: &[Lane] = &[
     Lane {
         name: "default-fsl-semantics",
         empty: &[],
-        extra: &[],
+        extra: FSL_SEMANTICS_FACADE_EMPTY,
     },
     Lane {
         name: "default-fsl-cst",
@@ -1241,7 +1266,11 @@ fn validate_lane_selection(lane: &Lane, cargo_args: &[OsString]) -> Result<()> {
             matches!(selection.packages, Packages::Workspace { ref excluded } if excluded.is_empty())
         }
         LaneKind::DefaultFslSemantics => {
-            selection.packages == Packages::Named(vec!["fsl-semantics".to_owned()])
+            selection.packages
+                == Packages::Named(vec![
+                    "fsl-semantics".to_owned(),
+                    "fsl-semantics-check".to_owned(),
+                ])
         }
         LaneKind::DefaultFslCst => {
             selection.packages == Packages::Named(vec!["fsl-cst".to_owned()])
@@ -3562,7 +3591,13 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             ("default-workspace", &["--locked", "--workspace"][..]),
             (
                 "default-fsl-semantics",
-                &["--locked", "-p", "fsl-semantics"][..],
+                &[
+                    "--locked",
+                    "-p",
+                    "fsl-semantics",
+                    "-p",
+                    "fsl-semantics-check",
+                ][..],
             ),
             ("default-fsl-cst", &["--locked", "-p", "fsl-cst"][..]),
             (
@@ -3583,7 +3618,10 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
                 .expect("Makefile");
         for (lane, arguments) in [
             ("default-workspace", "--locked --workspace"),
-            ("default-fsl-semantics", "--locked -p fsl-semantics"),
+            (
+                "default-fsl-semantics",
+                "--locked -p fsl-semantics -p fsl-semantics-check",
+            ),
             ("default-fsl-cst", "--locked -p fsl-cst"),
             (
                 "all-features-workspace",

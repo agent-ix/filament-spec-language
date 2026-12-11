@@ -56,7 +56,7 @@ fn workspace_root() -> PathBuf {
 }
 
 /// Step 1 (FR-401-AC-3): the one definition of each type is `filament-eval`'s,
-/// so no FSL crate defines it, `fsl-semantics/src/family/` included.
+/// so no FSL crate defines it, `fsl-semantics-check/src/family/` included.
 #[trace("FR-090-AC-9", "TC-390", "FR-401-AC-3")]
 #[test]
 fn family_outcome_types_are_defined_in_no_fsl_crate() {
@@ -69,6 +69,7 @@ fn family_outcome_types_are_defined_in_no_fsl_crate() {
             "fsl-forms/src",
             "fsl-semantics/src",
             "fsl-semantics-library/src",
+            "fsl-semantics-check/src",
             "fsl-package/src",
             "fsl-eval/src",
             "fsl-replay/src",
@@ -118,12 +119,14 @@ fn no_module_below_the_check_core_names_a_family_outcome_type() {
 #[trace("FR-090-AC-9", "TC-390")]
 #[test]
 fn the_check_core_names_no_family_cause_type() {
-    let paths =
-        arch_lint::import_graph::resolved_paths(&workspace_root(), &["fsl-semantics/src/family"])
-            .expect("the resolved-import scan runs cleanly");
+    let paths = arch_lint::import_graph::resolved_paths(
+        &workspace_root(),
+        &["fsl-semantics-check/src/family"],
+    )
+    .expect("the resolved-import scan runs cleanly");
     assert!(
         !paths.is_empty(),
-        "the scan found no paths under fsl-semantics/src/family"
+        "the scan found no paths under fsl-semantics-check/src/family"
     );
     let offending: Vec<_> = paths
         .iter()
@@ -526,6 +529,7 @@ fn filament_eval_placement_violations(packages: &[PackageDependencies]) -> Vec<S
         "fsl-forms",
         "fsl-semantics",
         "fsl-semantics-library",
+        "fsl-semantics-check",
         "fsl-package",
         "fsl-route",
     ] {
@@ -576,6 +580,7 @@ fn a_lower_layer_naming_filament_eval_fails_the_placement_check() {
         "fsl-source",
         "fsl-forms",
         "fsl-semantics-library",
+        "fsl-semantics-check",
         "fsl-package",
         "fsl-route",
     ]
@@ -618,20 +623,20 @@ fn construct_enablers(packages: &[PackageDependencies]) -> Vec<String> {
     found
 }
 
-/// FR-400-AC-1: `fsl-semantics` is the only crate that enables
+/// FR-400-AC-1: `fsl-semantics-check` is the only crate that enables
 /// `filament-checked`'s `construct` feature, in any table.
 #[trace("FR-400-AC-1", "TC-390")]
 #[test]
-fn only_fsl_semantics_enables_the_construct_feature() {
+fn only_fsl_semantics_check_enables_the_construct_feature() {
     let enablers = construct_enablers(&workspace_dependencies());
-    assert_eq!(enablers, ["fsl-semantics in [dependencies]"]);
+    assert_eq!(enablers, ["fsl-semantics-check in [dependencies]"]);
 }
 
 /// FR-400-AC-1: a fixture manifest in which `fsl-eval` enables `construct`
 /// fails the check, naming the crate and the table.
 #[trace("FR-400-AC-1", "TC-390")]
 #[test]
-fn a_crate_other_than_fsl_semantics_enabling_construct_is_named() {
+fn a_crate_other_than_fsl_semantics_check_enabling_construct_is_named() {
     let package = |name: &str, construct_tables: Vec<&'static str>| PackageDependencies {
         name: name.to_owned(),
         normal: Vec::new(),
@@ -643,13 +648,13 @@ fn a_crate_other_than_fsl_semantics_enabling_construct_is_named() {
         features: Vec::new(),
     };
     let fixture = vec![
-        package("fsl-semantics", vec!["[dependencies]"]),
+        package("fsl-semantics-check", vec!["[dependencies]"]),
         package("fsl-eval", vec!["[dev-dependencies]"]),
     ];
     assert_eq!(
         construct_enablers(&fixture),
         [
-            "fsl-semantics in [dependencies]",
+            "fsl-semantics-check in [dependencies]",
             "fsl-eval in [dev-dependencies]"
         ]
     );

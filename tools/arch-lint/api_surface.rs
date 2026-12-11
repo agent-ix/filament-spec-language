@@ -232,13 +232,13 @@ pub(crate) const RULES: &[Rule] = &[
     },
     Rule {
         id: "T12-G",
-        description: "only `check` and `value::definition` of `fsl-semantics` call a \
-                      `filament_checked::construct` constructor (ADR-011 FB-14, FR-400 \"Checking \
-                      authority\" rule 3)",
+        description: "only `check` of `fsl-semantics-check` and `value::definition` of \
+                      `fsl-semantics` call a `filament_checked::construct` constructor (ADR-011 \
+                      FB-14, FR-400 \"Checking authority\" rule 3)",
         role: Role::Fsl,
         // Every function of the `construct` module builds a checked term. The
         // module is compiled only under `filament-checked`'s `construct`
-        // feature, which only `fsl-semantics` enables in its manifest, but
+        // feature, which only `fsl-semantics-check` enables in its manifest, but
         // Cargo feature unification turns it on for the whole workspace, so
         // this rule is what keeps another crate from building one. A path
         // through the module, spelled through the crate or an alias of it,
@@ -250,7 +250,7 @@ pub(crate) const RULES: &[Rule] = &[
         forbidden_patterns: &[],
         forbidden_modules: &[],
         allowed_callers: &[AllowedCaller {
-            crate_src: "fsl-semantics/src",
+            crate_src: "fsl-semantics-check/src",
             module_prefix: "check",
         }],
         requires_path: None,
@@ -258,7 +258,7 @@ pub(crate) const RULES: &[Rule] = &[
         scope_note: Some(
             "scoped to FSL's own tree; a reference through a re-export of `filament_checked` in \
              another crate is not followed; the manifest check (TC-390) is what confines the \
-             `construct` feature to `fsl-semantics`",
+             `construct` feature to `fsl-semantics-check`",
         ),
         constructors: &[ConstructorCallers {
             function: "admitted_integer_division",
@@ -282,14 +282,15 @@ pub(crate) const RULES: &[Rule] = &[
         // or glob), a path or a macro argument counts. `#[cfg(test)]` and
         // `test-support` items, out-of-line test modules, comments and
         // strings are not production.
-        call_patterns: &["fsl_semantics::check"],
+        call_patterns: &["fsl_semantics::check", "fsl_semantics_check::check"],
         forbidden_patterns: &[],
         forbidden_modules: &[],
         allowed_callers: &[],
         requires_path: None,
         pending_reason: "",
         scope_note: Some(
-            "scoped to `fsl-eval/src`; matches the literal `fsl_semantics::check` path only; \
+            "scoped to `fsl-eval/src`; matches the literal `fsl_semantics::check` and \
+             `fsl_semantics_check::check` paths only; \
              `arch-lint evaluator-imports` judges re-exports, signatures, glob re-exports and \
              the checker record",
         ),
@@ -1353,10 +1354,10 @@ pub(crate) fn evaluate(
 /// symbols these rules match: the root crate's own `src/`, plus each
 /// extracted ADR-011 §6.1 layer crate's `src/`: `fsl-foundation`
 /// (ADR-011 §7.3 X-2), `fsl-cst` (X-3), `fsl-source` (X-4), `fsl-forms`
-/// (X-5), `fsl-semantics` (X-6), `fsl-package` (X-7), `fsl-eval` (X-8), `fsl-route` (X-9),
+/// (X-5), `fsl-semantics` (X-6, with its check member crate), `fsl-package` (X-7), `fsl-eval` (X-8), `fsl-route` (X-9),
 /// `fsl-replay` (X-10) and `fsl-analyze` (X-12, layer A). A module path is relative to its own
 /// crate's
-/// `src/`, so `check` (T12-G) names `fsl-semantics`' module. Each later
+/// `src/`, so `check` (T12-G) names `fsl-semantics-check`'s module. Each later
 /// layer crate joins this list when it is extracted.
 pub(crate) fn fsl_scan_src_roots(role: Role, scan_root: &Path) -> Vec<PathBuf> {
     match role {
@@ -1369,6 +1370,7 @@ pub(crate) fn fsl_scan_src_roots(role: Role, scan_root: &Path) -> Vec<PathBuf> {
             "fsl-forms/src",
             "fsl-semantics/src",
             "fsl-semantics-library/src",
+            "fsl-semantics-check/src",
             "fsl-package/src",
             "fsl-eval/src",
             "fsl-route/src",
@@ -1726,6 +1728,7 @@ mod tests {
             "fsl-forms/src",
             "fsl-semantics/src",
             "fsl-semantics-library/src",
+            "fsl-semantics-check/src",
             "fsl-package/src",
             "fsl-eval/src",
             "fsl-route/src",
@@ -1737,7 +1740,7 @@ mod tests {
     }
 
     /// T12-G, the one shipped-code rule: the vehicle for the scanner's own
-    /// tests (allowed prefix `check` of `fsl-semantics`).
+    /// tests (allowed prefix `check` of `fsl-semantics-check`).
     fn t12g() -> &'static Rule {
         RULES.iter().find(|rule| rule.id == "T12-G").unwrap()
     }
@@ -1838,7 +1841,7 @@ mod tests {
         ensure_fsl_roots(dir.path());
         write(
             dir.path(),
-            "fsl-semantics/src/check/normalize.rs",
+            "fsl-semantics-check/src/check/normalize.rs",
             CONSTRUCT,
         );
         let outcome = evaluate(t12g(), dir.path(), Some(dir.path())).unwrap();
@@ -1856,7 +1859,11 @@ mod tests {
     fn tc_arch_lint_api_surface_005_segment_boundary_not_string_prefix() {
         let dir = tempfile::tempdir().unwrap();
         ensure_fsl_roots(dir.path());
-        write(dir.path(), "fsl-semantics/src/check_query.rs", CONSTRUCT);
+        write(
+            dir.path(),
+            "fsl-semantics-check/src/check_query.rs",
+            CONSTRUCT,
+        );
         let outcome = evaluate(t12g(), dir.path(), Some(dir.path())).unwrap();
         assert_eq!(outcome.violations.len(), 1);
         assert_eq!(outcome.violations[0].module, "check_query");
@@ -2165,6 +2172,7 @@ mod tests {
             "fsl-eval/src",
             "fsl-route/src",
             "fsl-semantics/src",
+            "fsl-semantics-check/src",
         ] {
             let dir = tempfile::tempdir().unwrap();
             ensure_fsl_roots(dir.path());
@@ -2233,7 +2241,11 @@ mod tests {
         write(dir.path(), "fsl-eval/src/run.rs", call);
         write(dir.path(), "fsl-package/src/emit.rs", call);
         write(dir.path(), "fsl-semantics/src/model/key.rs", call);
-        write(dir.path(), "fsl-semantics/src/check/deep/node.rs", call);
+        write(
+            dir.path(),
+            "fsl-semantics-check/src/check/deep/node.rs",
+            call,
+        );
         write(dir.path(), "fsl-semantics-library/src/library/mod.rs", call);
         write(dir.path(), "fsl-semantics/src/value/definition.rs", call);
         write(dir.path(), "fsl-semantics/src/value/other.rs", call);
@@ -2318,7 +2330,7 @@ mod tests {
                 "use filament_checked::construct::package_id;\n",
             ),
             (
-                "fsl-semantics/src/check/mod.rs",
+                "fsl-semantics-check/src/check/mod.rs",
                 "use filament_checked as qc;\nuse qc::construct::*;\nuse filament_checked::{construct::package_id};\n",
             ),
             (
@@ -2387,6 +2399,10 @@ mod tests {
                 "use fsl_semantics::check::ValueFunctionFamily;\nuse fsl_semantics::check::ProtocolClauseFamily;\n",
             ),
             ("fsl-semantics/src/x.rs", "use fsl_semantics::check::CheckedExpression;\n"),
+            (
+                "fsl-eval/src/member.rs",
+                "use fsl_semantics_check::check::CheckedExpression;\n",
+            ),
         ];
         for (path, text) in files {
             write(dir.path(), path, text);
@@ -2396,6 +2412,7 @@ mod tests {
             ("fsl-eval/src/alias.rs", 1, "alias"),
             ("fsl-eval/src/glob.rs", 1, "glob"),
             ("fsl-eval/src/group.rs", 1, "group"),
+            ("fsl-eval/src/member.rs", 1, "member"),
             ("fsl-eval/src/path.rs", 2, "path"),
             ("fsl-eval/src/x.rs", 1, "x"),
         ]

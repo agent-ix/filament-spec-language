@@ -915,8 +915,8 @@ const RULES: &[Rule] = &[
         threads: None,
     },
     Rule {
-        prefix: "fsl-semantics/src/check/probabilistic",
-        package: Some("fsl-semantics"),
+        prefix: "fsl-semantics-check/src/check/probabilistic",
+        package: Some("fsl-semantics-check"),
         lib: Some(LibRule::SourceModule),
         it_filters: SEMANTICS_PROBABILITY_CONSUMERS,
         large_input: &[],
@@ -925,8 +925,8 @@ const RULES: &[Rule] = &[
         threads: None,
     },
     Rule {
-        prefix: "fsl-semantics/src/check/mod.rs",
-        package: Some("fsl-semantics"),
+        prefix: "fsl-semantics-check/src/check/mod.rs",
+        package: Some("fsl-semantics-check"),
         lib: Some(LibRule::SourceModule),
         it_filters: SEMANTICS_PROBABILITY_CONSUMERS,
         large_input: &[],
@@ -1132,8 +1132,8 @@ const RULES: &[Rule] = &[
         threads: None,
     },
     Rule {
-        prefix: "fsl-semantics/src/check/abstraction.rs",
-        package: Some("fsl-semantics"),
+        prefix: "fsl-semantics-check/src/check/abstraction.rs",
+        package: Some("fsl-semantics-check"),
         lib: Some(LibRule::SourceModule),
         it_filters: ABSTRACTION_CONSUMERS,
         large_input: &[],
@@ -1183,6 +1183,18 @@ const RULES: &[Rule] = &[
         it_filters: TIMED_CONSUMER,
         large_input: &[],
         note: Some("unknown fsl-eval source path: add a consumer route after reviewing its tests"),
+        skips: &[],
+        threads: None,
+    },
+    Rule {
+        prefix: "fsl-semantics-check/src/",
+        package: Some("fsl-semantics-check"),
+        lib: Some(LibRule::SourceModule),
+        it_filters: TIMED_CONSUMER,
+        large_input: &[],
+        note: Some(
+            "unknown fsl-semantics-check source path: add a consumer route after reviewing its tests",
+        ),
         skips: &[],
         threads: None,
     },
@@ -3277,7 +3289,12 @@ fn apply_crate_fallback(path: &str, workspace_root: &Path, recipe: &mut Recipe) 
     }
     if matches!(
         package,
-        "fsl-analyze" | "fsl-package" | "fsl-replay" | "fsl-semantics" | "fsl-command"
+        "fsl-analyze"
+            | "fsl-package"
+            | "fsl-replay"
+            | "fsl-semantics"
+            | "fsl-semantics-check"
+            | "fsl-command"
     ) {
         match package {
             "fsl-analyze" => {
@@ -3313,6 +3330,16 @@ fn apply_crate_fallback(path: &str, workspace_root: &Path, recipe: &mut Recipe) 
                         recipe,
                     )?;
                 }
+            }
+            "fsl-semantics-check" => {
+                if let Some(rule) = matching_rule("fsl-semantics-check/src/fallback.rs") {
+                    apply_rule(
+                        workspace_root,
+                        "fsl-semantics-check/src/fallback.rs",
+                        rule,
+                        recipe,
+                    )?;
+                }
                 add_library(recipe, package, "check::".to_owned(), true);
             }
             "fsl-command" => add_all_it_modules(workspace_root, package, recipe)?,
@@ -3331,7 +3358,10 @@ fn apply_crate_fallback(path: &str, workspace_root: &Path, recipe: &mut Recipe) 
     } {
         add_named_library_modules(workspace_root, recipe, package)?;
         apply_it_filters(workspace_root, consumers, None, recipe)?;
-    } else if matches!(package, "fsl-eval" | "fsl-semantics") {
+    } else if matches!(
+        package,
+        "fsl-eval" | "fsl-semantics" | "fsl-semantics-check"
+    ) {
         add_library(
             recipe,
             package,

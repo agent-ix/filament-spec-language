@@ -16,9 +16,9 @@ scc_modules = 2
 [[crates]]
 name = "value"
 rank = 0
-# The implementation is in fsl-semantics-value; these source-root modules
-# retain the named value facade and private fault bridge.
-paths = ["value", "fault"]
+# The implementation is in fsl-semantics-value; this source-root module is
+# the named value facade.
+paths = ["value"]
 
 [[crates]]
 name = "model"
@@ -35,4 +35,6 @@ paths = ["library"]
 [[crates]]
 name = "check"
 rank = 3
+# The implementation is in fsl-semantics-check; these source-root modules are
+# the named check, family and source facades.
 paths = ["check", "family", "source"]

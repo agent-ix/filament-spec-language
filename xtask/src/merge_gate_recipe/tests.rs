@@ -323,7 +323,7 @@ fn filter_workspace() -> tempfile::TempDir {
             ("fsl-analyze/src/provider.rs", ""),
             ("fsl-eval/src/simulation/reach.rs", ""),
             ("fsl-eval/src/value/expression/bare.rs", ""),
-            ("fsl-semantics/src/check/abstraction.rs", ""),
+            ("fsl-semantics-check/src/check/abstraction.rs", ""),
             ("tests/it/main.rs", "mod language;\n"),
             (
                 "tests/it/language.rs",
@@ -401,9 +401,9 @@ fn exact_probabilistic_and_certificate_paths_run_every_probability_check_module(
         "fsl-replay/src/probability_certificate.rs",
         "fsl-replay/src/exact_probabilistic.rs",
         "fsl-replay/src/spine.rs",
-        "fsl-semantics/src/check/probabilistic.rs",
-        "fsl-semantics/src/check/probabilistic/model.rs",
-        "fsl-semantics/src/check/mod.rs",
+        "fsl-semantics-check/src/check/probabilistic.rs",
+        "fsl-semantics-check/src/check/probabilistic/model.rs",
+        "fsl-semantics-check/src/check/mod.rs",
     ] {
         let recipe = plan(workspace_root(), &[path]);
         assert!(
@@ -491,8 +491,8 @@ fn the_file_set_that_broke_the_checker_routes_to_it() {
         workspace_root(),
         &[
             "tools/fsl-probability-check/tests/it/bounded.rs",
-            "fsl-semantics/src/check/mod.rs",
-            "fsl-semantics/src/check/probabilistic/model.rs",
+            "fsl-semantics-check/src/check/mod.rs",
+            "fsl-semantics-check/src/check/probabilistic/model.rs",
         ],
     );
     assert!(runs_modules(&recipe, &modules));
@@ -1190,13 +1190,13 @@ fn live_included_and_named_fixtures_select_their_readers() {
             )],
         ),
         (
-            "fsl-semantics/tests/fixtures/protocol_obligations.rs",
-            vec![library("fsl-semantics")],
+            "fsl-semantics-check/tests/fixtures/protocol_obligations.rs",
+            vec![library("fsl-semantics-check")],
         ),
         (
-            "fsl-semantics/tests/fixtures/protocol_attempt.rs",
+            "fsl-semantics-check/tests/fixtures/protocol_attempt.rs",
             vec![
-                library("fsl-semantics"),
+                library("fsl-semantics-check"),
                 module("filament-spec-language", "it", "formatter_identity"),
             ],
         ),
@@ -2264,9 +2264,12 @@ fn semantics_integration_commands_enable_test_support() {
         assert!(features, "{}", command.join(" "));
     }
 
-    let semantics_library = plan(workspace_root(), &["fsl-semantics/src/check/check.rs"]);
+    let semantics_library = plan(
+        workspace_root(),
+        &["fsl-semantics-check/src/check/check.rs"],
+    );
     assert!(semantics_library.selectors.iter().all(|selector| {
-        selector.package != "fsl-semantics"
+        selector.package != "fsl-semantics-check"
             || matches!(&selector.target, TestTarget::Integration(_))
             || !selector.command(false).contains(&"--features".to_owned())
     }));
@@ -2313,9 +2316,9 @@ fn semantically_related_rules_and_dedup_are_explicit_and_ordered() {
     let recipe = plan(
         workspace.path(),
         &[
-            "fsl-semantics/src/check/abstraction.rs",
+            "fsl-semantics-check/src/check/abstraction.rs",
             "fsl-eval/src/value/expression/bare.rs",
-            "fsl-semantics/src/check/abstraction.rs",
+            "fsl-semantics-check/src/check/abstraction.rs",
         ],
     );
     // The repeated path adds nothing, and `timed_`, which both rules name,
@@ -2328,7 +2331,7 @@ fn semantically_related_rules_and_dedup_are_explicit_and_ordered() {
             "cargo test --locked -p fsl-analyze --test it_model_check -- timed_",
             "cargo test --locked -p fsl-analyze --test it_monitor_protocol -- timed_",
             "cargo test --locked -p fsl-eval --lib -- value::expression::bare::",
-            "cargo test --locked -p fsl-semantics --lib -- check::abstraction::",
+            "cargo test --locked -p fsl-semantics-check --lib -- check::abstraction::",
         ]
     );
 }

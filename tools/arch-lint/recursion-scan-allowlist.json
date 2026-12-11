@@ -157,35 +157,35 @@
     {
       "kind": "direct-function",
       "item_path": "fsl_semantics::check::check::integer_division_range::infer",
-      "source": "fsl-semantics/src/check/check/integer_division_range.rs",
+      "source": "fsl-semantics-check/src/check/check/integer_division_range.rs",
       "reason_code": "structurally_bounded_input",
       "evidence": "bound:divisor_bounds"
     },
     {
       "kind": "direct-function",
       "item_path": "fsl_semantics::check::facts::persistent::insert_at",
-      "source": "fsl-semantics/src/check/facts/persistent.rs",
+      "source": "fsl-semantics-check/src/check/facts/persistent.rs",
       "reason_code": "structurally_bounded_input",
       "evidence": "bound:HASH_BITS_64"
     },
     {
       "kind": "direct-function",
       "item_path": "fsl_semantics::check::facts::persistent::merge",
-      "source": "fsl-semantics/src/check/facts/persistent.rs",
+      "source": "fsl-semantics-check/src/check/facts/persistent.rs",
       "reason_code": "structurally_bounded_input",
       "evidence": "bound:HASH_BITS_64"
     },
     {
       "kind": "direct-function",
       "item_path": "fsl_semantics::check::facts::persistent::split",
-      "source": "fsl-semantics/src/check/facts/persistent.rs",
+      "source": "fsl-semantics-check/src/check/facts/persistent.rs",
       "reason_code": "structurally_bounded_input",
       "evidence": "bound:HASH_BITS_64"
     },
     {
       "kind": "direct-function",
       "item_path": "fsl_semantics::check::family::encode_value_type",
-      "source": "fsl-semantics/src/check/family.rs",
+      "source": "fsl-semantics-check/src/check/family.rs",
       "reason_code": "structurally_bounded_input",
       "evidence": "bound:map_keys_are_leaves"
     },
