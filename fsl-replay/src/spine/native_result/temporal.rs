@@ -16,7 +16,8 @@ use crate::result::wire::temporal::{
     UndefinedEnvelope, UndefinedPoint,
 };
 pub(crate) use crate::result::wire::temporal::{
-    MAX_WINDOW_VALUES, ReasonWire, TemporalWire, undefined_reason,
+    MAX_WINDOW_VALUES, ReasonWire, TemporalWire, retained_family_wire, semantic_incomplete_fields,
+    undefined_reason,
 };
 pub use crate::result::wire::temporal::{GuardRead, UndefinedLocusRead};
 pub(crate) use crate::result::wire::temporal::{replay_locus_wire, replay_outcome_wire};

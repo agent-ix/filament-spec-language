@@ -531,7 +531,7 @@ pub(crate) fn replay_outcome_wire(
 }
 
 #[implements("FR-090-AC-27")]
-fn retained_family_wire(
+pub(crate) fn retained_family_wire(
     cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
     owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
 ) -> Result<TemporalWire, CauseCodecError> {
@@ -557,7 +557,7 @@ fn retained_family_wire(
 }
 
 #[implements("FR-090-AC-27", "FSpec-FR-331-AC-87")]
-fn semantic_incomplete_fields(
+pub(crate) fn semantic_incomplete_fields(
     cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
     owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
 ) -> Result<Option<Value>, CauseCodecError> {
