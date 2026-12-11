@@ -30,10 +30,9 @@ use fsl_foundation::ident::PopulationName;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{BackendId, RequestIndex, WorkflowInstanceKey};
 use fsl_package::CheckedPackage;
-use fsl_replay::settle::TerminalRecordCrossCheck;
 use fsl_replay::{
-    CrossCheckRefusal, CrossCheckRun, InconclusiveCause, OutcomeAxes, SmtCrossCheckTool,
-    TerminalRecord, TerminalValue,
+    settle::TerminalRecordCrossCheck, CrossCheckRefusal, CrossCheckRun, InconclusiveCause,
+    OutcomeAxes, SmtCrossCheckTool, TerminalRecord, TerminalValue,
 };
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::routing::RouteDisposition;
