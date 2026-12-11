@@ -8,17 +8,17 @@ pub(super) const CHECKED_OCCURRENCE_ROLE_READER_CALLS: &[(&str, &str, usize)] = 
         1,
     ),
     (
-        "fsl-package/src/read/hyper_root.rs",
+        "fsl-package-read/src/read/hyper_root.rs",
         "resolve_hyper_root",
         1,
     ),
     (
-        "fsl-package/src/read/schedulability_root.rs",
+        "fsl-package-read/src/read/schedulability_root.rs",
         "resolve_schedulability_root",
         1,
     ),
     (
-        "fsl-package/src/read/state_graph_root.rs",
+        "fsl-package-read/src/read/state_graph_root.rs",
         "resolve_state_graph_root",
         1,
     ),
