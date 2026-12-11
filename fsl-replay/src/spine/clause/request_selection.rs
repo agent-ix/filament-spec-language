@@ -4,18 +4,21 @@
 use std::collections::BTreeMap;
 
 use super::super::request::{
-    canonical_function_arguments, invalid, lower_boundary, named, progress_assertion,
-    snapshot_value, trace_binding, ClauseRequestParts, ClauseSelectionPartsKind,
-    SuppliedObservation, TemporalPosition, TemporalTraceParts,
+    canonical_function_arguments, exact_rational, invalid, lower_boundary, named,
+    progress_assertion, snapshot_value, trace_binding, ClauseRequestParts,
+    ClauseSelectionPartsKind, CoverWire, LowerBoundaryWire, SuppliedObservation, TemporalPosition,
+    TemporalTraceParts,
 };
+use super::super::sample_position;
 use super::super::{
     ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSelection, OperationName,
-    OverObject, ProgressLedger, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
-    TraceInput,
+    OverObject, ProgressLedger, TimedObservation, TimestampedCover, TimestampedMissingValuation,
+    TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceInput,
 };
 use crate::shared_wire::LocatedReason;
 use filament_canonical::Node;
 use filament_exact::Identifier;
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{
     ClauseSelection, ClauseSelectionInput, ContextSide, DocumentRef, SelectedAnchor, SelectedObject,
 };

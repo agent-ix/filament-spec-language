@@ -1293,7 +1293,7 @@ pub(super) fn invalid(member: impl Into<String>, reason: impl Into<String>) -> L
     LocatedReason::new(member, reason)
 }
 
-fn exact_rational(text: &str, member: &str) -> Result<Rational, LocatedReason> {
+pub(super) fn exact_rational(text: &str, member: &str) -> Result<Rational, LocatedReason> {
     let integer = |part: &str| -> Result<Integer, LocatedReason> {
         let value = part
             .parse::<Integer>()
@@ -1569,8 +1569,8 @@ mod tests {
         ClauseRunSelectionWire, ClauseSelectionParts, ClauseSelectionPartsKind,
         SuppliedObservation, TemporalTraceParts,
     };
-    use filament_exact::CollectionKind;
     use crate::spine::ClauseRunSelection;
+    use filament_exact::CollectionKind;
     use fsl_semantics::model::observation::{ClauseSelectionInput, DocumentRef, SelectedObject};
     use fsl_semantics::model::observation::{NativeKind, RawForm, RawNativeKind};
     use ix_trace_rs::trace;
