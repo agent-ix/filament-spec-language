@@ -475,7 +475,7 @@ sideways = 0
 [[module_rules]]
 name = "fsl-replay"
 plan = "spec/architecture/replay-split.toml"
-upward = 68
+upward = 67
 sideways = 5
 
 [[module_rules]]

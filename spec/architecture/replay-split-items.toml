@@ -184,12 +184,6 @@ held_by = []
 note = "envelopes -> engine"
 
 [[item]]
-item = "model_check::replay::identity::emit_owned_for_analysis"
-class = "move-down"
-held_by = []
-note = "certificate -> engine; function or constant, body not checked"
-
-[[item]]
 item = "model_check::replay::native_wire::clone_recording_read_json"
 class = "move-down"
 held_by = ["#4555"]
