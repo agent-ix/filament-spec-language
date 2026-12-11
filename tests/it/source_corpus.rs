@@ -634,8 +634,7 @@ fn actual_error(
 
 /// The `category` and `last_stage` members of a lifecycle outcome document.
 fn lifecycle(document: &OutcomeDocument) -> Result<(String, Option<String>), String> {
-    let bytes = document
-        .to_bytes()
+    let bytes = fsl_command::outcome_format::outcome_document_bytes(document)
         .map_err(|error| format!("cannot encode the lifecycle outcome: {error}"))?;
     let value: Value = serde_json::from_slice(&bytes)
         .map_err(|error| format!("invalid lifecycle outcome: {error}"))?;

@@ -34,8 +34,11 @@ fn parsed(declaration: &str) -> (String, Value, u8) {
     );
     let document = OutcomeDocument::from_parse(&result);
     let exit = document.category().exit_code();
-    let value = serde_json::from_slice(&document.to_bytes().expect("the document encodes"))
-        .expect("the document is JSON");
+    let value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document)
+            .expect("the document encodes"),
+    )
+    .expect("the document is JSON");
     (text, value, exit)
 }
 
@@ -145,9 +148,11 @@ fn a_null_expression_is_refused_at_check_with_its_locus() {
         assert!(result.is_err(), "null is never a value");
         let document = OutcomeDocument::from_check(&result);
         assert_eq!(document.category().exit_code(), 20);
-        let value: Value =
-            serde_json::from_slice(&document.to_bytes().expect("encoded check outcome"))
-                .expect("JSON");
+        let value: Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&document)
+                .expect("encoded check outcome"),
+        )
+        .expect("JSON");
         assert_eq!(value["category"], "refusal");
         assert_eq!(
             value["diagnostics"].as_array().expect("diagnostics").len(),

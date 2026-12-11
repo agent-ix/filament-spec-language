@@ -638,8 +638,16 @@ fn each_record_renders_as_the_item_the_document_holds() {
     )
     .expect("the same runs render");
     assert_eq!(
-        serde_json::to_value(&document).expect("document serializes"),
-        serde_json::to_value(&expected).expect("expected document serializes"),
+        serde_json::from_slice::<serde_json::Value>(
+            &fsl_command::outcome_format::outcome_document_bytes(&document)
+                .expect("document serializes")
+        )
+        .expect("a document is JSON"),
+        serde_json::from_slice::<serde_json::Value>(
+            &fsl_command::outcome_format::outcome_document_bytes(&expected)
+                .expect("expected document serializes")
+        )
+        .expect("a document is JSON"),
     );
 }
 
