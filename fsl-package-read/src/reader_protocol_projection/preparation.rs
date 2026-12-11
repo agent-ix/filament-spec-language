@@ -1,3 +1,5 @@
+#![cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
+
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original caller admission for the native reader's transient preparation.
 
