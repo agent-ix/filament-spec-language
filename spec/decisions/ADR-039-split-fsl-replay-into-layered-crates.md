@@ -121,6 +121,17 @@ zone, and the certificate's wire codec, retention and sizing stay at the
 certificate rank. The file stays under `certificate/**` and stays FR-1051
 checker-class code.
 
+The data an engine writes for a refinement and its checker reads is base-owned
+too: `Taken`, `CandidateStep`, the protocol paths, `StepResult` and
+`StepVerdict` (`refinement::failure::vocabulary`); `RefinementPosition`,
+`ConcreteStep`, `ProtocolStateRelation` and `ProtocolRelationError`
+(`refinement::step::vocabulary`); `HistoryValues` with its canonical key
+(`refinement::history::vocabulary`); `CertifiedPosition`, `CertifiedEdge` and
+`SimulationCertificate` (`certificate::simulation::vocabulary`); and the zone
+certificate's `RefinementPart`. The step checks, the history updates and the
+certificate checkers stay at the certificate rank. These files stay under
+`refinement/**` and `certificate/**` and stay FR-1051 checker-class code.
+
 The outcome vocabulary that lower crates use (locus, diagnostic, item label,
 counterexample wire) belongs to the base crate, and so do `outcome::accounting`
 and `outcome::engine` (the rank ADR-040 gives an engine outcome type), except
@@ -376,9 +387,16 @@ stays FR-1051 checker code (`probability_certificate/**`), and the three limit
 projections keep their codec records at the new path. The `pub(crate)`
 `accounting_meter` and the module-private `accounting_meter_in_scope` are
 called by the checker, so at extraction they are widened to it (criterion 3).
-`TimedProbabilityObjective` and `ProbabilityDocumentError` do not move yet:
-they hold `TimedChain` and `ChainRefusal` of
-`probability_certificate::timed_chain`, which is at the certificate rank.
+`TimedProbabilityObjective` and `ProbabilityDocumentError` move with QSL-4419
+(below), once `TimedChain` and `ChainRefusal` are base data.
+
+**Probability and statistical data below the engines (QSL-4419).** The
+probability document's timed objective metadata and refusals, the refuting
+chain and the statistical run's results are base data. The codec, the checkers
+and `ReproducedTimedChain` stay above. The new
+`probability_certificate` files stay FR-1051 checker code; the new `statistical`
+files fall under `statistical/**`, so the types that were in `statistical.rs`
+are now out of scope rather than producer code.
 
 **Digital product key members below the engines (QSL-4421).**
 `probability_certificate::vocabulary` holds `ActivationPhase`, `DigitalTail`,

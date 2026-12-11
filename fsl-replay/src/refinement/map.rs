@@ -172,9 +172,12 @@ pub fn map_state(
                     concrete_system
                         .observe_with_history(
                             state,
-                            history
-                                .environment(concrete_system, state)
-                                .map_err(MappingFailure::Fault)?,
+                            crate::refinement::history::environment(
+                                history,
+                                concrete_system,
+                                state,
+                            )
+                            .map_err(MappingFailure::Fault)?,
                         )
                         .map_err(|stop| MappingFailure::Fault(stop.cause))?,
                 ),

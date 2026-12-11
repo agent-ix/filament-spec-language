@@ -33,6 +33,11 @@ use fsl_foundation::Setting;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
+pub(crate) mod vocabulary;
+pub use vocabulary::{
+    ConcreteStep, ProtocolRelationError, ProtocolStateRelation, RefinementPosition,
+};
+
 use crate::model_check::counterexample::{
     MappingSite, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
@@ -41,89 +46,15 @@ use crate::refinement::failure::{
     CandidateStep, ProtocolTrace, RefinementFailure, StepRejection, StepResult, StepVerdict, Taken,
     Undetermined,
 };
-use crate::refinement::history::{advance, has_update, initial_history, HistoryValues};
+use crate::refinement::history::{
+    advance, environment, has_update, initial_history, HistoryValues,
+};
 use crate::refinement::map::{
     lift_value, map_state, object_of, EvalFailure, Lifting, MappedState, MappingFailure,
     MappingRowRef, MappingUndetermined, StepArgument,
 };
 use crate::refinement::protocol_system::AbstractProtocolSystem;
 use crate::refinement::vocabulary::ProtocolCandidate;
-
-/// A concrete state with its history values and the abstract states it
-/// stands for (FR-141 `RefinementPosition`). Without hidden fields the
-/// abstract side is the one state the mapping gives; with them it is the
-/// AX-2 candidate set.
-#[derive(Clone, Debug)]
-pub struct RefinementPosition {
-    /// The concrete state.
-    pub concrete: ModelState,
-    /// The refinement's history values at it (FR-138).
-    pub history: HistoryValues,
-    /// The abstract states, sorted by state key.
-    pub abstract_states: Vec<ModelState>,
-    /// Physical abstract clock block for each candidate ordinal. Several
-    /// ordinals may share a block only when their clock valuations are equal
-    /// throughout the current zone.
-    pub candidate_clock_blocks: Vec<usize>,
-    /// The protocol control states of an abstract protocol subject (FR-148).
-    /// Empty for a model subject.
-    pub abstract_protocol_states: Vec<super::vocabulary::ProtocolCandidate>,
-}
-
-impl RefinementPosition {
-    /// The number of physically distinct abstract clock blocks.
-    pub fn candidate_clock_block_count(&self) -> usize {
-        self.candidate_clock_blocks
-            .iter()
-            .copied()
-            .max()
-            .map_or(0, |last| last + 1)
-    }
-
-    /// The physical block for one candidate ordinal.
-    pub fn candidate_clock_block(&self, ordinal: usize) -> Option<usize> {
-        self.candidate_clock_blocks.get(ordinal).copied()
-    }
-
-    /// Canonical physical-block layout after retaining candidate ordinals.
-    pub fn candidate_clock_blocks_for(&self, ordinals: &[usize]) -> Vec<usize> {
-        let mut remap = std::collections::BTreeMap::new();
-        ordinals
-            .iter()
-            .map(|&ordinal| {
-                let block = self.candidate_clock_blocks[ordinal];
-                let next = remap.len();
-                *remap.entry(block).or_insert(next)
-            })
-            .collect()
-    }
-
-    /// Existing physical blocks referenced by retained candidate ordinals,
-    /// unique in candidate order.
-    pub fn candidate_clock_source_blocks_for(&self, ordinals: &[usize]) -> Vec<usize> {
-        let mut selected = Vec::new();
-        for &ordinal in ordinals {
-            let block = self.candidate_clock_blocks[ordinal];
-            if !selected.contains(&block) {
-                selected.push(block);
-            }
-        }
-        selected
-    }
-}
-
-/// One concrete step to decide: where it ends and what it did.
-#[derive(Clone, Copy, Debug)]
-pub struct ConcreteStep<'s> {
-    /// The index of the step's post-state in the behaviour.
-    pub position: u64,
-    /// The transition identity; `None` is the concrete terminal stutter step
-    /// (ADR-018 SM-4), which is a `stutter` step whatever rows the
-    /// refinement has (RS-6).
-    pub transition: Option<&'s ModelTransition>,
-    /// The post-state, with the effect of the step that reached it.
-    pub post: &'s ModelSimState,
-}
 
 /// Builds a refinement-step fault.
 fn refinement_step(invariant: &'static str) -> StepVerdict {
@@ -2126,36 +2057,6 @@ pub fn protocol_observation_label(
     })
 }
 
-/// FR-148/FR-379's refusal-set and terminal-success checks at one reachable
-/// product state.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ProtocolStateRelation {
-    /// Both relation checks were decided; `failure` is the first failure in
-    /// FR-379 precedence order, if any.
-    Decided {
-        /// The first failure in FR-379 precedence order, if any.
-        failure: Option<RefinementFailure>,
-        /// Abstract successors expanded while checking the relation.
-        expanded: u64,
-    },
-    /// An admitted subject reported `ContractUndetermined` while the checks
-    /// were deriving enabledness or terminal success.
-    Undetermined {
-        /// Abstract successors expanded before the undecided finding.
-        expanded: u64,
-    },
-}
-
-/// A product relation check stopped on an evaluator stop or an established
-/// invariant failure.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ProtocolRelationError {
-    /// A checked predicate or bounded protocol expansion stopped.
-    Expansion(ExpansionStop),
-    /// An admitted identity or encoding invariant failed.
-    Fault(InternalFault),
-}
-
 /// Check the protocol-only refusal-set and terminal-success relations at
 /// `position`. `edges` are the already-checked outgoing concrete edges of
 /// that product state; a `None` transition is the synthetic terminal stutter
@@ -2427,9 +2328,7 @@ fn evaluate_arguments(
     else {
         return Err(refinement_step("an-abstract-row-names-an-operation"));
     };
-    let observed = pre
-        .history
-        .environment(concrete_system, &pre.concrete)
+    let observed = environment(&pre.history, concrete_system, &pre.concrete)
         .map_err(|_| refinement_step("pre-history-names-its-objects"))
         .and_then(|history| {
             concrete_system
@@ -2652,9 +2551,7 @@ fn evaluate_node_arguments(
     let StepTarget::Node { arguments, .. } = row.target() else {
         return Err(refinement_step("a-protocol-node-row-targets-a-node"));
     };
-    let observed = pre
-        .history
-        .environment(concrete_system, &pre.concrete)
+    let observed = environment(&pre.history, concrete_system, &pre.concrete)
         .map_err(|_| refinement_step("pre-history-names-its-objects"))
         .and_then(|history| {
             concrete_system

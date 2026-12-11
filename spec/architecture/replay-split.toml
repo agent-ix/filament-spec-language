@@ -35,7 +35,7 @@ items = "spec/architecture/replay-split-items.toml"
 [ratchet]
 upward = 4
 sideways = 0
-scc_modules = 26
+scc_modules = 25
 items_upward = 102
 items_sideways = 0
 
@@ -112,6 +112,7 @@ paths = [
     "contract_check::vocabulary",
     # The realizability artifacts (FR-571).
     "protocol_analysis::strategy",
+    "protocol_analysis::realizability_replay::vocabulary",
     # The projection artifacts' records and the global structure's stored data;
     # the structure and the replay walk stay at the engine rank.
     "protocol_analysis::artifact::vocabulary",
@@ -123,6 +124,10 @@ paths = [
     # the mapping rules and read interfaces stay at the certificate rank.
     "refinement::map::vocabulary", "refinement::read::vocabulary",
     "refinement::protocol_system::vocabulary",
+    # The probability document's ceilings and refusals, the refuting chain and
+    # the statistical run's results; codecs and checkers stay above.
+    "probability_certificate::timed_chain::vocabulary",
+    "statistical::vocabulary", "statistical::witness::vocabulary",
     # The plan data that holds no rule; the plan step and the rule interface
     # stay at the planner rank.
     "plan_certificate::types::vocabulary",
@@ -140,6 +145,11 @@ paths = [
     # target selection and the rules stay at their ranks.
     "instance_records::vocabulary", "value_check::vocabulary",
     "value_check::domain_walk", "not_digitisable::vocabulary",
+    # The refinement position, history, step-verdict and simulation
+    # certificate data; the step checks and the checker stay at certificate
+    # rank.
+    "refinement::failure::vocabulary", "refinement::step::vocabulary",
+    "refinement::history::vocabulary", "certificate::simulation::vocabulary",
     # A task-product key is plain data; its checker stays at certificate rank.
     "certificate::task_product::key",
     # The probability document's ceilings, timed route and form, and workload
