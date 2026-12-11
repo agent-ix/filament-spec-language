@@ -169,15 +169,18 @@ pub(super) fn item<'a>(
                     super::super::super::Refusal::Failed(super::super::super::items::BROKEN),
                 );
             };
+            // The facts beside the claim are the checker's, built from the
+            // same admitted form the input built the claim from.
+            let facts = input
+                .package()
+                .probability_claim_form(&occurrence)
+                .ok()
+                .map(|form| fsl_semantics::check::package_claim(form).1);
             let Some(claim) = probabilistic
                 .claims()
                 .iter()
-                .zip(
-                    model
-                        .package_probabilistic_facts()
-                        .map_or(&[][..], |facts| facts.claims()),
-                )
-                .find(|(claim, _)| claim.occurrence() == Some(&occurrence))
+                .find(|claim| claim.occurrence() == Some(&occurrence))
+                .zip(facts.as_ref())
                 .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
             else {
                 return super::super::super::EngineReport::Refused(

@@ -38,8 +38,8 @@ pub struct StateLocus {
 impl StateLocus {
     pub(crate) fn value_with(
         key: &StateKey,
-        resources: &mut crate::ReferenceScope<'_, '_, '_, '_>,
-    ) -> Result<Value, crate::ReferenceCodecError> {
+        resources: &mut crate::reference_codec::ReferenceScope<'_, '_, '_, '_>,
+    ) -> Result<Value, crate::reference_codec::ReferenceCodecError> {
         let size = base64::encoded_len(key.as_bytes().len(), false)
             .ok_or_else(|| resources.resource_overflow())?;
         resources.resource_work(key.as_bytes().len())?;
@@ -56,9 +56,9 @@ impl StateLocus {
         Ok(Value::Object(map))
     }
 
-    pub(crate) fn read_with<E: From<crate::ReferenceCodecError>>(
+    pub(crate) fn read_with<E: From<crate::reference_codec::ReferenceCodecError>>(
         value: &Value,
-        resources: &mut crate::ReferenceScope<'_, '_, '_, '_>,
+        resources: &mut crate::reference_codec::ReferenceScope<'_, '_, '_, '_>,
         shape: impl Fn(WireDefect) -> E,
     ) -> Result<Self, E> {
         resources.resource_work(1)?;

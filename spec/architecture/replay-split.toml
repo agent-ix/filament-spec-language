@@ -31,7 +31,7 @@ items = "spec/architecture/replay-split-items.toml"
 [ratchet]
 upward = 8
 sideways = 0
-scc_modules = 29
+scc_modules = 28
 items_upward = 121
 items_sideways = 0
 
@@ -134,7 +134,8 @@ paths = [
     "model_check::step_safety", "model_check::step_settle",
     "proof_result::cross_check", "proof_result::plugin",
     "proof_result::plugin_replay", "proof_result::settlement", "call_replay_context",
-    "outcome::recording_accounting", "result::wire", "settle", "settle::value_check",
+    "outcome::recording_accounting", "result::wire", "settle", "settle::contract_check",
+    "settle::value_check",
 ]
 
 [[crates]]

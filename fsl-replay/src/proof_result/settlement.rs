@@ -328,16 +328,6 @@ impl TerminalRecord {
             .then(|| Self::with_backend(request_index, backend, TerminalValue::Refuted))
     }
 
-    /// FSpec FR-483: a `refuted` record whose `contract-counterexample` the
-    /// native replay reproduced. The token is the only evidence accepted.
-    pub(crate) fn refuted_by_contract(
-        request_index: RequestIndex,
-        backend: BackendId,
-        _reproduced: &crate::contract_check::ReproducedContractViolation,
-    ) -> Self {
-        Self::with_backend(request_index, backend, TerminalValue::Refuted)
-    }
-
     /// FR-898: a finite-hyperproperty refutation whose population and exact
     /// trace-pair witness were reproduced by the checked body.
     pub fn refuted_by_finite_hyper(

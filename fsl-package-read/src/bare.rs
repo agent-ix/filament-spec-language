@@ -2598,6 +2598,10 @@ mod model_tuple;
 mod model_union;
 mod observation;
 pub use observation::PreparedProtocolModel;
+mod state_model;
+pub use state_model::{
+    state_model_with_population_domains, state_model_with_population_domains_and_type_owner,
+};
 mod source_enum;
 
 /// Builds the identity file's malformed-member refusal.

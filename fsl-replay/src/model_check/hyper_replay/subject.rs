@@ -86,7 +86,7 @@ pub(crate) fn hyper_clause<'a>(
             Cow::Borrowed(clause)
         }
         SubjectPackage::Package(owner) => {
-            let (clause, _, _) = owner
+            let (clause, _) = owner
                 .hyper_clause_with_source(&request.claim, request.position_limit)
                 .map_err(|failure| match failure.pending_fact() {
                     Some((fact, node)) => {
