@@ -120,7 +120,6 @@ pub use reference_codec::{
     ReferenceHelper, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind, ReferenceScope,
 };
 mod application;
-mod axes;
 pub mod backends;
 mod bounds;
 mod build_inventory;
@@ -643,7 +642,7 @@ pub use crate::proof_result::cross_check_vocabulary::CrossCheckRefusal;
 pub use crate::proof_result::cross_check_vocabulary::CrossCheckRun;
 pub use crate::proof_result::cross_check_vocabulary::CrossCheckVerdict;
 pub use crate::proof_result::cross_check_vocabulary::SmtCrossCheckTool;
-pub use axes::{ActivationAxis, ExecutionAxis, OutcomeAxes, TruthAxis};
+pub use proof_result::axes::{ActivationAxis, ExecutionAxis, OutcomeAxes, TruthAxis};
 pub use exact_probabilistic::{
     ExactProbabilityCertificate, ExactProbabilityValue, ProbabilisticCounterexample,
     ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness, ProbabilityWitnessPath,
