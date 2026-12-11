@@ -198,8 +198,8 @@ fn causal_relation_is_the_only_derivation_over_checked_package_nodes() {
             ("protocol_view.rs".to_owned(), "relation_over".to_owned()),
         ]
     );
-    let checker = read(&Path::new(
-        env!("CARGO_MANIFEST_DIR").join("fsl-semantics-check/src/check/protocol_clause/graph.rs"),
+    let checker = read(&Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "fsl-semantics-check/src/check/protocol_clause/graph.rs",
     ));
     assert!(
         checker.contains("CheckedControlTree"),
