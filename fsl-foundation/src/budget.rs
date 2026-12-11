@@ -93,7 +93,6 @@ impl Budget {
     /// # Errors
     ///
     /// [`BudgetStop::Limit`] naming a seed that exceeds its configured bound.
-    #[must_use]
     #[implements("FR-255-AC-28")]
     pub fn from_settings_with_i2_consumed(
         limits: &dyn SettingLimits,
@@ -163,8 +162,9 @@ impl Budget {
     ///
     /// The stored total remains `u64`, as published setting bounds do. A
     /// charge is admitted only when the exact cumulative amount fits that
-    /// bound; a refusal keeps the exact attempted cumulative amount in its
-    /// [`LimitExceeded`] diagnostic and leaves the total unchanged.
+    /// bound; a refusal leaves the total unchanged. The diagnostic's
+    /// cumulative `actual` saturates at `u128::MAX` if adding the prior total
+    /// and amount overflows `u128`.
     ///
     /// # Errors
     ///

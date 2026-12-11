@@ -443,6 +443,108 @@ impl PartialEq for RecordingRefusal {
 
 impl Eq for RecordingRefusal {}
 
+/// Test-only adapter for observing protocol recording allowance behavior.
+///
+/// This hides the ledger implementation from recording behavior tests so
+/// migrations can replace its backend without changing their assertions.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct RecordingAllowanceProbe {
+    budget: Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
+}
+
+/// A stable test observation of one recording allowance.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RecordingAllowanceSnapshot {
+    /// Configured work ceiling.
+    pub work_bound: u64,
+    /// Configured storage ceiling.
+    pub storage_bound: u64,
+    /// Admitted work total.
+    pub work_consumed: u64,
+    /// Admitted storage total.
+    pub storage_consumed: u64,
+    /// Remaining work allowance.
+    pub work_remaining: u64,
+    /// Remaining storage allowance.
+    pub storage_remaining: u64,
+    /// First unpaid charge, if one was refused.
+    pub first_denial: Option<filament_contract_model::NativeJoinDeniedCharge>,
+    /// Locus associated with the first unpaid charge.
+    pub first_denial_locus: Option<filament_contract_model::NativeJoinLocus>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl RecordingAllowanceProbe {
+    /// Create a finite test allowance with the supplied I2 bounds.
+    #[must_use]
+    pub fn new(work_bound: u64, storage_bound: u64) -> Self {
+        Self {
+            budget: Arc::new(std::sync::Mutex::new(
+                filament_contract_model::NativeJoinBudget::new(work_bound, storage_bound),
+            )),
+        }
+    }
+
+    /// Attach this allowance to an admitted package input for the real
+    /// recording entrypoint.
+    #[must_use]
+    pub fn attach<'a>(
+        &self,
+        input: fsl_eval::simulation::model::ModelCheckInput<'a>,
+    ) -> fsl_eval::simulation::model::ModelCheckInput<'a> {
+        input.with_reference_budget(
+            Arc::clone(&self.budget),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+    }
+
+    /// Charge the same raw recording allowance used by recording callbacks.
+    ///
+    /// # Errors
+    /// Returns the unchanged typed recording refusal when the charge is
+    /// denied or the test allowance is unavailable.
+    pub fn charge(
+        &self,
+        kind: filament_contract_model::NativeJoinChargeKind,
+        amount: u128,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<(), RecordingRefusal> {
+        let mut budget = self.budget.lock().map_err(|_| {
+            RecordingRefusal::fault(
+                "recording-package-original-budget",
+                "original native-join allowance is unavailable",
+            )
+        })?;
+        super::recording_input::raw_budget_charge(&mut budget, kind, amount, locus)
+    }
+
+    /// Observe the allowance through a backend-independent test structure.
+    #[must_use]
+    pub fn snapshot(&self) -> RecordingAllowanceSnapshot {
+        let budget = self
+            .budget
+            .lock()
+            .expect("test recording allowance remains available");
+        let consumed = budget.consumed();
+        let work_bound = budget.work_limit();
+        let storage_bound = budget.storage_limit();
+        RecordingAllowanceSnapshot {
+            work_bound,
+            storage_bound,
+            work_consumed: consumed.work,
+            storage_consumed: consumed.storage,
+            work_remaining: work_bound - consumed.work,
+            storage_remaining: storage_bound - consumed.storage,
+            first_denial: budget.first_unpaid(),
+            first_denial_locus: budget.first_unpaid_locus(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum RecordingNativeFailure {
     Join(fsl_package_base::NativeJoinFailure),
@@ -8014,51 +8116,43 @@ mod tests {
     #[trace("FR-991-AC-4", "FR-531-AC-30")]
     fn recording_raw_charge_preserves_large_attempt_and_first_denial() {
         use filament_contract_model::{
-            NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+            NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
         };
         use filament_semantic_value::catalog::CatalogCoded;
         use std::error::Error;
 
-        let mut budget = NativeJoinBudget::new(11, 17);
+        let probe = RecordingAllowanceProbe::new(11, 17);
         let locus = NativeJoinLocus {
             source: NativeJoinLocusSource::Package,
             form: "recording-package-clock",
         };
-        super::super::recording_input::raw_budget_charge(
-            &mut budget,
-            NativeJoinChargeKind::Work,
-            4,
-            locus,
-        )
-        .unwrap();
-        assert_eq!(budget.consumed().work, 4);
-        assert_eq!(budget.work_limit() - budget.consumed().work, 7);
+        probe.charge(NativeJoinChargeKind::Work, 4, locus).unwrap();
+        let before_denial = probe.snapshot();
+        assert_eq!(before_denial.work_consumed, 4);
+        assert_eq!(before_denial.work_remaining, 7);
 
         let attempted = u128::from(u64::MAX) + 23;
-        let refusal = super::super::recording_input::raw_budget_charge(
-            &mut budget,
-            NativeJoinChargeKind::Work,
-            attempted,
-            locus,
-        )
-        .unwrap_err();
-        let first = budget.first_unpaid().unwrap();
+        let refusal = probe
+            .charge(NativeJoinChargeKind::Work, attempted, locus)
+            .unwrap_err();
+        let snapshot = probe.snapshot();
+        let first = snapshot.first_denial.unwrap();
         assert_eq!(first.kind, NativeJoinChargeKind::Work);
         assert_eq!(first.amount, attempted);
-        assert_eq!(budget.first_unpaid_locus(), Some(locus));
-        assert_eq!(budget.consumed().work, 4);
-        assert_eq!(budget.work_limit() - budget.consumed().work, 7);
+        assert_eq!(snapshot.first_denial_locus, Some(locus));
+        assert_eq!(snapshot.work_consumed, 4);
+        assert_eq!(snapshot.work_remaining, 7);
 
-        let later = super::super::recording_input::raw_budget_charge(
-            &mut budget,
-            NativeJoinChargeKind::Storage,
-            2,
-            NativeJoinLocus {
-                source: NativeJoinLocusSource::Package,
-                form: "later-recording-charge",
-            },
-        )
-        .unwrap_err();
+        let later = probe
+            .charge(
+                NativeJoinChargeKind::Storage,
+                2,
+                NativeJoinLocus {
+                    source: NativeJoinLocusSource::Package,
+                    form: "later-recording-charge",
+                },
+            )
+            .unwrap_err();
         assert_eq!(later, refusal);
         assert_eq!(
             refusal.to_string(),
