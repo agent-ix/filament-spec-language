@@ -287,7 +287,7 @@ pub use trace_input::{
     TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
     TraceBinding, TraceInput,
 };
-#[path = "spine/clause.rs"]
+#[path = "spine/clause/mod.rs"]
 mod clause_impl;
 /// Clause-owned request decoding and selection readers.
 pub mod clause {
