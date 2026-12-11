@@ -27,10 +27,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 52
+upward = 48
 sideways = 0
 scc_modules = 34
-items_upward = 193
+items_upward = 188
 items_sideways = 0
 
 [[crates]]
@@ -52,14 +52,15 @@ paths = [
     "model_check::subject_identity", "statistical::claim", "statistical::verdict",
     "outcome::counterexample", "outcome::diagnostic", "outcome::front_end_values",
     "outcome::hint", "outcome::label", "outcome::locus", "outcome::recording_header",
-    "outcome::schema", "outcome::spine_stage", "outcome::unspelled", "outcome::wire_values",
+    "outcome::schema", "outcome::spine_stage", "outcome::statistical_wire",
+    "outcome::unspelled", "outcome::wire_values",
     # The `outcome` re-exports of those modules: a `Type::member` path written
     # through the re-export is matched by name.
     "outcome::CounterexampleWireError", "outcome::ItemLabel", "outcome::OutcomeDiagnostic",
     "outcome::OutcomeLocus", "outcome::ProtocolWireKind", "outcome::ResultLimit",
     "outcome::StateGraphInstance", "outcome::Stop", "outcome::TaskTransitionWire",
     "outcome::TemporalCounterexampleReadRefusal", "outcome::UnspelledMember",
-    "outcome::WireLocus",
+    "outcome::WireLocus", "outcome::statistical_verdict_wire",
 ]
 
 [[crates]]

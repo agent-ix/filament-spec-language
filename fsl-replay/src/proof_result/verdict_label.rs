@@ -95,3 +95,17 @@ impl CertificateChecker {
         }
     }
 }
+
+/// The record's truth (FSpec FR-242).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Truth {
+    /// The item holds.
+    Satisfied,
+    /// The item does not hold.
+    Violated,
+    /// Execution completed and the truth is still pending.
+    Pending,
+    /// No truth was settled.
+    Unavailable,
+}

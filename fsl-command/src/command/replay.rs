@@ -12,8 +12,8 @@ use serde_json::{json, Value};
 
 use super::limits::CommandLimits;
 use super::{
-    check_file_count, intake_with_bytes, wire, RunLimits, FileCounts, NativeResult, Result,
-    RunCause, RunError, RunResult,
+    check_file_count, intake_with_bytes, wire, FileCounts, NativeResult, Result, RunCause,
+    RunError, RunLimits, RunResult,
 };
 use crate::replay_request::RequestDefect;
 
@@ -151,6 +151,7 @@ pub(super) fn run_bytes(
             output_bytes: caller.emit_output_bytes(),
         },
     );
+    let request = fsl_replay::ReplayRequest::decode(request, limits);
     let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
         request,
         &fsl_semantics::model::intake::ModelPackageInput::new(),

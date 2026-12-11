@@ -43,6 +43,7 @@ paths = [
     "model_check::fair_summary", "model_check::false_extension",
     "model_check::scripted", "model_check::instance_end",
     "model_check::refinement_kernel", "model_check::refusal",
+    "model_check::protocol_certificate",
     "model_check::spill", "model_check::fingerprint",
     "zone_check::dbm", "exact_probabilistic::digital_grid",
     "exact_probabilistic::model_constraints",
@@ -85,8 +86,8 @@ paths = [
     "protocol_analysis::profile", "protocol_analysis::project",
     "protocol_analysis::realize", "protocol_analysis::recording",
     "protocol_analysis::recording_input", "protocol_analysis::recording_request",
-    "protocol_analysis::recording_workflow_bindings",
     "protocol_analysis::step_view", "protocol_analysis::subject",
+    "protocol_analysis::finite_replay",
 ]
 
 [[crates]]
@@ -113,7 +114,7 @@ paths = [
     # ADR-040 D-6: the protocol module root is the facade over the engine
     # files above and these adapter files.
     "protocol_analysis", "protocol_analysis::item",
-    "protocol_analysis::conformance", "protocol_analysis::finite_replay",
+    "protocol_analysis::conformance",
     # `model_check::smt` reads the claim item and settles the solver's
     # proof, so it is an adapter file.
     "model_check::smt",

@@ -155,7 +155,9 @@ mod task_transition;
 pub use model_check::digital_state_graph::{
     explore_digital_state_graph, DigitalGraphEdge, DigitalGraphLimit, DigitalStateGraph,
 };
-pub use task_transition::{TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity};
+pub use task_transition::{
+    TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity, TaskTransitionTemplate,
+};
 mod monitor_plan;
 mod not_digitisable;
 mod object_environment;
@@ -261,8 +263,9 @@ pub(crate) fn replay_with_fixture_packages(
             output_bytes: u64::MAX,
         },
     );
+    let request = ReplayRequest::decode(wire, limits);
     replay(crate::ReplayJob::new(
-        wire,
+        request,
         &packages,
         limits,
         &mut output_owner,
@@ -368,7 +371,7 @@ pub use certificate::task_product::{
     TaskDiagonalConstraint, TaskDiagonalOperator, TaskJobPhase, TaskLiveJob,
     TaskPendingBudgetChange, TaskProductCertificate, TaskProductShapeReason,
     TaskProductShapeRefusal, TaskQueueBound, TaskSchedulerControl, TaskSubtraction,
-    TaskTimeProgress, TaskTransitionTemplate,
+    TaskTimeProgress,
 };
 pub use certificate::zone::{LuBounds, Zone, ZoneError};
 pub use certificate::zone_certificate::{

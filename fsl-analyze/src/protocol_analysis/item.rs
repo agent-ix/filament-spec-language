@@ -24,7 +24,417 @@ use super::{
     ProjectionOutcome, ProjectionRefusal, ProjectionRequest, RealizabilityOutcome,
     RealizabilityRefusal, RealizabilityRequest,
 };
-use crate::analyze::{AnalyzeItem, EngineReport, Refusal};
+use crate::analyze::{
+    AnalyzeItem, AnalyzeLimits, EngineReport, ProtocolReplayInputs, Refusal, ReplayShape,
+    SourceProvision, SubjectBinding,
+};
+
+/// Select the finite replay engine's domain limits from the wider analyze
+/// request at the adapter boundary.
+pub(crate) fn finite_replay_limits(
+    limits: AnalyzeLimits,
+) -> super::finite_replay::FiniteReplayLimits {
+    super::finite_replay::FiniteReplayLimits {
+        accounting: limits.accounting,
+        observation: limits.observation,
+        normalization: limits.normalization,
+        expansion: limits.expansion,
+        emit: limits.emit,
+        replay: limits.replay,
+        derived_target: crate::analyze::derived_target(),
+    }
+}
+
+fn finite_replay_fault() -> EngineReport {
+    EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+        "runtime_invariant",
+        "established-invariant-broken",
+    )))
+}
+
+/// Settle an engine fault through analyzer refusal vocabulary.
+#[implements("FSpec-FR-785-AC-2")]
+fn finite_replay_report_fault(error: super::finite_replay::ReplayFault) -> EngineReport {
+    use super::finite_replay::ReplayFault;
+    match error {
+        ReplayFault::PackageUse(failure) => EngineReport::Refused(Refusal::ReferenceOutput(
+            Box::new(fsl_replay::ReferenceOutputError::UseSource(failure)),
+        )),
+        ReplayFault::PackageClause(error) => package_clause_failure(*error),
+        ReplayFault::Admission(failure) => {
+            if let fsl_semantics::model::observation::AdmissionFailure::Refused(record)
+            | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) =
+                failure.as_ref()
+            {
+                if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED {
+                    return crate::analyze::document::effect_decision::allocation_report(&record);
+                }
+            }
+            EngineReport::Refused(crate::analyze::admission(&failure))
+        }
+        ReplayFault::Stopped(stop) => {
+            EngineReport::Refused(crate::analyze::items::native_construction(stop))
+        }
+        ReplayFault::UnboundCapacity(capacities) => {
+            EngineReport::Refused(Refusal::UnboundProtocolCapacities(capacities))
+        }
+        ReplayFault::RequiresBound => EngineReport::Refused(Refusal::RequiresBound),
+        ReplayFault::ConflictingIdentity(conflict) => {
+            EngineReport::Refused(crate::analyze::items::conflicting_identity(&conflict))
+        }
+        ReplayFault::Protocol | ReplayFault::Broken | ReplayFault::Settlement(_) => {
+            finite_replay_fault()
+        }
+    }
+}
+
+fn finite_replay_refutation_report(
+    fault: super::finite_replay::ReplayFault,
+) -> Result<EngineReport, crate::analyze::AnalyzeRefusal> {
+    match fault {
+        super::finite_replay::ReplayFault::Settlement(error) => Ok(EngineReport::Refused(
+            crate::analyze::model_settlement_refusal(*error)?,
+        )),
+        error => Ok(finite_replay_report_fault(error)),
+    }
+}
+
+/// Keep package projection budgets and unavailable facts distinct from a
+/// broken replay invariant.
+#[implements("FR-941-AC-4", "FR-850-AC-2")]
+fn package_clause_failure(
+    error: fsl_eval::simulation::model::PendingClauseForm,
+) -> EngineReport {
+    use filament_semantic_value::catalog::CatalogCoded;
+    use fsl_eval::simulation::model::PendingClauseForm;
+    use fsl_semantics::check::PackageClauseRefusal;
+    use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
+    use super::finite_replay::ReplayFault;
+    match error {
+        PendingClauseForm::Use(error) => EngineReport::Refused(Refusal::ReferenceOutput(Box::new(
+            fsl_replay::ReferenceOutputError::UseForm(Box::new(error)),
+        ))),
+        PendingClauseForm::BudgetUnavailable => EngineReport::Refused(Refusal::ReferenceOutput(
+            Box::new(fsl_replay::ReferenceOutputError::BudgetUnavailable),
+        )),
+        PendingClauseForm::Read(fsl_package::BareClauseRefusal::Pending { fact, node }) => {
+            let mut detail = serde_json::Map::new();
+            detail.insert("fact".to_owned(), serde_json::json!(fact));
+            detail.insert("node".to_owned(), serde_json::json!(node));
+            EngineReport::Refused(Refusal::unsupported_with_detail(
+                CatalogCode::new("unsupported_construct", "not-yet-implemented"),
+                detail,
+            ))
+        }
+        PendingClauseForm::Build(
+            PackageClauseRefusal::Horizon(limit)
+            | PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Limit(limit)),
+        ) => finite_replay_report_fault(ReplayFault::Admission(Box::new(
+            AdmissionFailure::Incomplete(Box::new(AdmissionRecord {
+                catalog: limit.catalog_code(),
+                fields: limit.catalog_fields().unwrap_or_default(),
+                path: Vec::new(),
+                kernel: None,
+            })),
+        ))),
+        PendingClauseForm::Build(PackageClauseRefusal::Domains(
+            fsl_semantics::family::ClassifyFailure::Fault(error),
+        )) => EngineReport::Refused(Refusal::Failed(error.catalog_code())),
+        PendingClauseForm::Build(PackageClauseRefusal::Profile(_)) => {
+            EngineReport::Refused(Refusal::Unsupported(CatalogCode::new(
+                "unsupported_construct",
+                "not-yet-implemented",
+            )))
+        }
+        PendingClauseForm::Read(fsl_package::BareClauseRefusal::Selection(_))
+        | PendingClauseForm::Build(
+            PackageClauseRefusal::Arena
+            | PackageClauseRefusal::Shape
+            | PackageClauseRefusal::ClockBinding,
+        ) => finite_replay_fault(),
+    }
+}
+
+/// Construct the analyzer item and retain document/output responsibilities
+/// in this adapter while the protocol engine replays its typed trace.
+#[implements("FSpec-FR-520-AC-11", "FR-620-AC-22")]
+pub(crate) fn finite_replay_item<'a>(
+    index: RequestIndex,
+    analysis: &crate::analyze::RunInput<'a>,
+    binding: SubjectBinding<'a>,
+    limits: AnalyzeLimits,
+    provision: &'a SourceProvision,
+    protocol: &'a filament_checked::model::protocol::CheckedProtocol,
+    trace: Result<super::finite_replay::SuppliedTrace, super::finite_replay::TraceDefect>,
+) -> AnalyzeItem<'a> {
+    let (package, input) = (analysis.package, &analysis.model);
+    let invocation = analysis.invocation.clone();
+    let source_observation = analysis.source_observation.clone();
+    let input = input.clone();
+    let engine_limits = finite_replay_limits(limits);
+    let diagnostics = trace.is_ok()
+        && crate::analyze::diagnostics::requires_grant(&input, protocol.name(), &[]);
+    AnalyzeItem::new_with_output_admission(
+        index,
+        Capability::FiniteReplay,
+        Some(DeclarationFamily::Protocol),
+        Mode::Bounded,
+        super::manifest::BACKEND_ID,
+        move |cancel, _engine, _claim, _diagnostic, output_owner| {
+            let mut materializer = FiniteReplayMaterializer {
+                package,
+                input: &input,
+                binding: &binding,
+                limits: &limits,
+                provision,
+                backend: super::manifest::BACKEND_ID,
+                invocation: invocation.as_ref(),
+                source_observation: source_observation.as_ref(),
+            };
+            let trace = match trace {
+                Ok(trace) => trace,
+                Err(defect) => {
+                    return Ok(EngineReport::FiniteReplay(Box::new(
+                        super::finite_replay::FiniteReplayReport::Declined {
+                            cause: defect.cause(),
+                            position: defect.position(),
+                            path: Some(defect.path().to_owned())
+                                .filter(|path| !path.is_empty()),
+                        },
+                    )));
+                }
+            };
+            let subject = super::finite_replay::ReplaySubject {
+                package,
+                input: &input,
+                binding: &binding,
+                limits: &engine_limits,
+                protocol,
+            };
+            let run = super::finite_replay::Run {
+                binding: &binding,
+                limits: &engine_limits,
+                protocol,
+                subject: &subject,
+            };
+            match super::finite_replay::replay_trace(
+                &run,
+                &trace,
+                output_owner,
+                cancel,
+                &mut materializer,
+            ) {
+                Ok(report) => Ok(EngineReport::FiniteReplay(Box::new(report))),
+                Err(error @ super::finite_replay::ReplayFault::Settlement(_)) => {
+                    finite_replay_refutation_report(error)
+                }
+                Err(error) => Ok(finite_replay_report_fault(error)),
+            }
+        },
+    )
+    .with_diagnostic_grant_requirement(diagnostics)
+}
+
+/// Analyzer item for finite replay over admitted package facts.
+#[implements("FR-205-AC-1", "FR-941-AC-4", "FR-941-AC-5", "FR-850-AC-2")]
+pub(crate) fn package_finite_replay_item<'a>(
+    index: RequestIndex,
+    run: super::finite_replay::PackageFiniteReplay<'a>,
+    adapter_limits: AnalyzeLimits,
+    protocol: String,
+    trace: Result<super::finite_replay::SuppliedTrace, super::finite_replay::TraceDefect>,
+) -> AnalyzeItem<'a> {
+    AnalyzeItem::new_with_output_admission(
+        index,
+        Capability::FiniteReplay,
+        Some(DeclarationFamily::Protocol),
+        Mode::Bounded,
+        super::manifest::BACKEND_ID,
+        move |cancel, _engine, _claim, _diagnostic, output_owner| {
+            let input = run.package.input();
+            let no_letters = crate::analyze::NoLetters;
+            let mut materializer = PackageFiniteReplayMaterializer {
+                bytes: run.bytes,
+                input: &input,
+                binding: &run.binding,
+                limits: &adapter_limits,
+                supply: run.supply,
+                invocation: run.invocation.as_ref(),
+                source_observation: run.source_observation.as_ref(),
+            };
+            let trace = match trace {
+                Ok(trace) => trace,
+                Err(defect) => {
+                    return Ok(EngineReport::FiniteReplay(Box::new(
+                        super::finite_replay::FiniteReplayReport::Declined {
+                            cause: defect.cause(),
+                            position: defect.position(),
+                            path: Some(defect.path().to_owned())
+                                .filter(|path| !path.is_empty()),
+                        },
+                    )));
+                }
+            };
+            match super::finite_replay::package_replay_trace(
+                &run,
+                &protocol,
+                &trace,
+                output_owner,
+                cancel,
+                &mut materializer,
+                &no_letters,
+            ) {
+                Ok(report) => Ok(EngineReport::FiniteReplay(Box::new(report))),
+                Err(error @ super::finite_replay::ReplayFault::Settlement(_)) => {
+                    finite_replay_refutation_report(error)
+                }
+                Err(error) => Ok(finite_replay_report_fault(error)),
+            }
+        },
+    )
+}
+
+/// Analyzer-side implementation of finite replay's document materialization
+/// boundary. It owns emission, source provisions and request limits; the
+/// protocol engine supplies only its typed target and counterexample.
+pub(crate) struct FiniteReplayMaterializer<'a> {
+    pub(crate) package: &'a fsl_package::CheckedPackage,
+    pub(crate) input: &'a fsl_eval::simulation::model::ModelCheckInput<'a>,
+    pub(crate) binding: &'a SubjectBinding<'a>,
+    pub(crate) limits: &'a AnalyzeLimits,
+    pub(crate) provision: &'a SourceProvision,
+    pub(crate) backend: &'static str,
+    pub(crate) invocation:
+        Option<&'a filament_semantic_value::value_path::InvocationDocumentRef>,
+    pub(crate) source_observation:
+        Option<&'a fsl_semantics::model::observation::DocumentRef>,
+}
+
+impl super::finite_replay::FiniteReplayMaterializer for FiniteReplayMaterializer<'_> {
+    #[implements("FSpec-FR-520-AC-11", "FR-620-AC-22")]
+    fn materialize(
+        &mut self,
+        request: super::finite_replay::FiniteReplayMaterialization,
+        payload: &fsl_replay::TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> super::finite_replay::FiniteReplayMaterializationResult {
+        let shape = request.shape;
+        let analyzer_shape = ReplayShape {
+            target: shape.target,
+            members: shape.members,
+            node: shape.node,
+            occurrence: shape.occurrence,
+            transcript: shape.transcript,
+        };
+        let inputs = ProtocolReplayInputs {
+            reference_budget: crate::analyze::replay_budget(self.input),
+            package: self.package,
+            binding: self.binding,
+            limits: self.limits,
+            provision: self.provision,
+            subject: request.subject,
+            backend: self.backend,
+            invocation: self.invocation,
+            source_observation: self.source_observation,
+        };
+        let allocation = crate::analyze::document::effect_decision::ReplayAllocation::default();
+        let replay = allocation.capture(crate::analyze::replay_protocol_over(
+            &inputs,
+            analyzer_shape,
+            payload,
+            output_owner,
+        ));
+        super::finite_replay::FiniteReplayMaterializationResult {
+            replay,
+            allocation_failure: allocation.take().map(|record| *record),
+        }
+    }
+}
+
+/// Package-route materializer. The caller's original bytes and limits stay in
+/// the adapter; the protocol engine provides only its typed replay result.
+pub(crate) struct PackageFiniteReplayMaterializer<'a> {
+    pub(crate) bytes: &'a [u8],
+    pub(crate) input: &'a fsl_eval::simulation::model::ModelCheckInput<'a>,
+    pub(crate) binding: &'a SubjectBinding<'a>,
+    pub(crate) limits: &'a AnalyzeLimits,
+    pub(crate) supply: fsl_replay::HandoffSupply<'a>,
+    pub(crate) invocation:
+        Option<&'a filament_semantic_value::value_path::InvocationDocumentRef>,
+    pub(crate) source_observation:
+        Option<&'a fsl_semantics::model::observation::DocumentRef>,
+}
+
+impl super::finite_replay::FiniteReplayMaterializer for PackageFiniteReplayMaterializer<'_> {
+    #[implements("FR-205-AC-1", "FR-941-AC-4", "FR-941-AC-5", "FR-850-AC-2")]
+    fn materialize(
+        &mut self,
+        request: super::finite_replay::FiniteReplayMaterialization,
+        payload: &fsl_replay::TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> super::finite_replay::FiniteReplayMaterializationResult {
+        let shape = request.shape;
+        let analyzer_shape = ReplayShape {
+            target: shape.target,
+            members: shape.members,
+            node: shape.node,
+            occurrence: shape.occurrence,
+            transcript: shape.transcript,
+        };
+        let allocation = crate::analyze::document::effect_decision::ReplayAllocation::default();
+        let replay = allocation.capture((|| {
+            let parts = crate::analyze::WireParts {
+                package: crate::analyze::read_package(self.bytes, self.limits)?,
+                dependencies: Vec::new(),
+                binding: self.binding,
+                limits: self.limits,
+                byte_provision: Vec::new(),
+                backend: super::manifest::BACKEND_ID,
+                invocation: self.invocation,
+                source_observation: self.source_observation,
+            };
+            if let Some(occurrence) = request.model_subject_occurrence.as_ref() {
+                let (wire, target, envelope) =
+                    crate::analyze::request_and_envelope_model_subject(
+                        parts,
+                        occurrence,
+                        payload,
+                        output_owner,
+                    )?;
+                fsl_replay::replay_protocol_trace_from_model_subject_package(
+                    wire,
+                    self.binding.packages,
+                    target,
+                    self.supply,
+                    &request.subject,
+                    &envelope,
+                    crate::analyze::replay_budget(self.input),
+                    request.limits.replay,
+                )
+            } else {
+                let (wire, envelope) = crate::analyze::request_and_envelope(
+                    parts,
+                    analyzer_shape,
+                    payload,
+                    output_owner,
+                )?;
+                fsl_replay::replay_protocol_trace_from_package(
+                    wire,
+                    self.binding.packages,
+                    self.supply,
+                    &request.subject,
+                    &envelope,
+                    crate::analyze::replay_budget(self.input),
+                    request.limits.replay,
+                )
+            }
+        })());
+        super::finite_replay::FiniteReplayMaterializationResult {
+            replay,
+            allocation_failure: allocation.take().map(|record| *record),
+        }
+    }
+}
 
 /// The result an analysis returned: its structural key, carried on the
 /// result, and its outcome with the witness or the counterexample and its
