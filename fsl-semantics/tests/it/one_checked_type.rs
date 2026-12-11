@@ -2,6 +2,11 @@
 //! FR-400-AC-5: no checked body or record has an `evaluator_view`. The rule
 //! that FSL holds no second `filament-checked` type is `arch-lint
 //! canonical-types` (FR-272-AC-10).
+//!
+//! `Scope::scope_view` is an allowed projection: `Scope` is the checker's name
+//! environment, not a checked body or record, and the method is how the checker
+//! builds the provider's scope view through `construct`. It gives no second view
+//! of a checked term.
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
