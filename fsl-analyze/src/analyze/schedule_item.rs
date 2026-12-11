@@ -17,9 +17,9 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    closed_form_analysis, ClosedFormAnalysis, ClosedFormOutcome, ClosedFormScheduleClaim,
-    ClosedFormTask, DeclineCode, MissEvidence, ProofRefusalCause, QualifiedName, ScheduleSubject,
-    TaskSetRefusal, TerminalValue,
+    closed_form_analysis, task_set_refusal_cause, task_set_refusal_code, ClosedFormAnalysis,
+    ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, DeclineCode, MissEvidence,
+    ProofRefusalCause, QualifiedName, ScheduleSubject, TaskSetRefusal, TerminalValue,
 };
 use fsl_route::Mode;
 
@@ -88,11 +88,13 @@ pub(super) fn refused_item<'a>(
     request_index: RequestIndex,
     refusal: TaskSetRefusal,
 ) -> AnalyzeItem<'a> {
-    let diagnostic = CatalogCode::new(refusal.code().as_str(), refusal.cause());
+    let code = task_set_refusal_code(&refusal);
+    let cause = task_set_refusal_cause(&refusal);
+    let diagnostic = CatalogCode::new(code.as_str(), cause);
     item(request_index, move |_| {
         EngineReport::Refused(Refusal::Declined(
             ProofRefusalCause::InvalidInput,
-            DeclineCode::Fsl(refusal.code()),
+            DeclineCode::Fsl(code),
             diagnostic,
         ))
     })
