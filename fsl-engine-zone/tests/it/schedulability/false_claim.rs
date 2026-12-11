@@ -4,15 +4,15 @@
 
 use filament_checked::model::task::SchedulingPolicy;
 use fsl_replay::{
-    ClosedFormCheck, ClosedFormDisagreement, ClosedFormEvidence, ClosedFormOutcome, JobIterates,
-    TaskSet,
+    admit_task_set, ClosedFormCheck, ClosedFormDisagreement, ClosedFormEvidence, ClosedFormOutcome,
+    JobIterates, TaskSet,
 };
 use ix_trace_rs::trace;
 
 use super::{check, id, n, run, schedulable, set_name, task};
 
 fn pair(second_wcet: i64) -> TaskSet {
-    TaskSet::new(
+    admit_task_set(
         set_name("Pair"),
         vec![task("a", 2, 5, 1), task("b", second_wcet, 7, 2)],
     )
