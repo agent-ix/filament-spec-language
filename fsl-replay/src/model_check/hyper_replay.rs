@@ -55,8 +55,8 @@
 //! its replay. An `Undefined` counterexample of an `align skip` clause holds
 //! skipped steps, unmarked, and is refused as not yet implemented.
 
-use self::matcher::{has_existential_match, has_universal_match};
 use crate::certificate::automaton::translate_negation;
+use crate::certificate::hyper_match::{has_existential_match, has_universal_match};
 use fsl_eval::hyper::{
     closed_executions, horizon as closed_horizon, judge_closed_tuple, search_partner,
     ClosedExecution, ClosedInputs, ClosedStep, ClosedStop, ClosedVerdict, ComponentStep,
@@ -86,7 +86,7 @@ use crate::execute::ReplayRefusal;
 use crate::model_check::counterexample::{Lasso, ModelStep};
 use crate::model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace,
-    HyperUndefined, MatchWitness, MatchWitnessCheck, StepMark,
+    HyperUndefined, MatchWitness, StepMark,
 };
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::{
@@ -95,6 +95,15 @@ use crate::model_check::replay::{
 };
 
 pub(crate) mod letters;
+
+/// The result of checking a candidate non-vacuity witness.
+#[derive(Debug)]
+pub enum MatchWitnessCheck {
+    /// Its universal traces replay as a matched, fair lasso.
+    Accepted,
+    /// The witness could not be established by replay.
+    Refused(ReplayRefusal),
+}
 
 /// The seam through which a replay reads the `holds` atoms of its clause.
 pub(crate) type HyperAtoms<'a> = &'a dyn HyperLetters;
@@ -1504,7 +1513,7 @@ fn closed_undefined(
         }
         ClosedFirst::NoValue => return Ok(no_value()),
         ClosedFirst::FamilyIncomplete(cause) => {
-            return Ok(ModelTraceSettlement::FamilyIncomplete(cause));
+            return Ok(ModelTraceSettlement::FamilyIncomplete(*cause));
         }
         ClosedFirst::FamilyIncompleteShared(cause) => {
             return Ok(ModelTraceSettlement::FamilyIncompleteShared(cause));
@@ -1569,7 +1578,7 @@ enum ClosedFirst {
     /// The reading stopped before it found a value.
     NoValue,
     /// A semantic family incomplete result.
-    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// A semantic family incomplete result retained in its original Arc.
     FamilyIncompleteShared(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
 }
@@ -1624,7 +1633,7 @@ fn first_closed_undefined(
             return Ok(Some(ClosedFirst::NoValue));
         }
         ClosedVerdict::FamilyIncomplete(cause) => {
-            return Ok(Some(ClosedFirst::FamilyIncomplete(*cause)));
+            return Ok(Some(ClosedFirst::FamilyIncomplete(cause)));
         }
         ClosedVerdict::FamilyIncompleteShared(cause) => {
             return Ok(Some(ClosedFirst::FamilyIncompleteShared(cause)));

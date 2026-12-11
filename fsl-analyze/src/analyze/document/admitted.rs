@@ -30,7 +30,7 @@ pub enum CompositionSettlementRefusal {
     AdmittedDeclaration(#[from] fsl_replay::planner::AdmittedDeclarationRefusal),
     /// The full settlement request refused under the original bound declaration.
     #[error(transparent)]
-    Request(#[from] fsl_replay::planner::RequestRefusal),
+    Request(Box<fsl_replay::planner::RequestRefusal>),
     /// The admitted planner request refused settlement.
     #[error(transparent)]
     Settle(#[from] fsl_replay::planner::SettleRefusal),
@@ -44,6 +44,12 @@ pub enum CompositionSettlementRefusal {
     },
 }
 
+impl From<fsl_replay::planner::RequestRefusal> for CompositionSettlementRefusal {
+    fn from(refusal: fsl_replay::planner::RequestRefusal) -> Self {
+        Self::Request(Box::new(refusal))
+    }
+}
+
 impl CompositionSettlementRefusal {
     #[implements("FSpec-FR-492-AC-19")]
     fn with_original_budget(self, budget: &filament_contract_model::NativeJoinBudget) -> Self {
@@ -52,13 +58,19 @@ impl CompositionSettlementRefusal {
             AdmittedDeclarationRefusal, PackageCompositionRefusal, RequestRefusal,
         };
         let attempted = match &self {
-            Self::Request(RequestRefusal::Native {
-                attempted_total, ..
-            }) => Some(*attempted_total),
+            Self::Request(refusal) => match refusal.as_ref() {
+                RequestRefusal::Native {
+                    attempted_total, ..
+                } => Some(*attempted_total),
+                _ => None,
+            },
             _ => None,
         };
         let denied = match &self {
-            Self::Request(RequestRefusal::Native { denied, .. }) => *denied,
+            Self::Request(refusal) => match refusal.as_ref() {
+                RequestRefusal::Native { denied, .. } => *denied,
+                _ => return self,
+            },
             Self::AdmittedDeclaration(AdmittedDeclarationRefusal::Composition(refusal)) => {
                 match refusal.as_ref() {
                     PackageCompositionRefusal::Native { denied, .. } => *denied,
@@ -93,7 +105,10 @@ impl CompositionSettlementRefusal {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn cancelled(&self) -> Option<filament_exact::CancelCause> {
         match self {
-            Self::Request(fsl_replay::planner::RequestRefusal::Cancelled(cause)) => Some(*cause),
+            Self::Request(refusal) => match refusal.as_ref() {
+                fsl_replay::planner::RequestRefusal::Cancelled(cause) => Some(*cause),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -138,7 +153,7 @@ mod native_limit_tests {
             let denied = original
                 .accounted_charge(kind, 4, locus)
                 .expect_err("original spent allowance refuses");
-            let request = CompositionSettlementRefusal::Request(
+            let request = CompositionSettlementRefusal::Request(Box::new(
                 fsl_replay::planner::RequestRefusal::Native {
                     denied,
                     attempted_total: u128::from(match kind {
@@ -149,7 +164,7 @@ mod native_limit_tests {
                     locus: original.first_unpaid_locus(),
                     configured_bound: 10,
                 },
-            );
+            ));
             let declaration = CompositionSettlementRefusal::AdmittedDeclaration(
                 fsl_replay::planner::AdmittedDeclarationRefusal::Composition(Box::new(
                     fsl_replay::planner::PackageCompositionRefusal::Native {
@@ -548,7 +563,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         &self,
         error: fsl_replay::planner::RequestRefusal,
     ) -> CompositionSettlementRefusal {
-        let refusal = CompositionSettlementRefusal::Request(error);
+        let refusal = CompositionSettlementRefusal::Request(Box::new(error));
         match self
             .selection
             .reference_budget
@@ -688,7 +703,10 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                 .into());
             }
             fsl_replay::planner::charge_original_json(request, &mut native, None, cancel).map_err(
-                |error| CompositionSettlementRefusal::Request(error).with_original_budget(&native),
+                |error| {
+                    CompositionSettlementRefusal::Request(Box::new(error))
+                        .with_original_budget(&native)
+                },
             )?;
         }
         let mut requests = self
@@ -760,8 +778,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             bytes,
             limits,
             budget,
-            original,
-            cancel,
+            fsl_replay::planner::AccountingContext::new(original, cancel),
         )
         .map_err(|error| self.context_refusal(error))
     }
@@ -805,7 +822,8 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                         .ok_or(CompositionSettlementRefusal::BudgetUnavailable)?,
                 )
                 .map_err(|refusal| {
-                    CompositionSettlementRefusal::Request(refusal).with_original_budget(&native)
+                    CompositionSettlementRefusal::Request(Box::new(refusal))
+                        .with_original_budget(&native)
                 })?;
             declaration
         };
@@ -865,8 +883,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             bytes,
             limits,
             budget,
-            original,
-            cancel,
+            fsl_replay::planner::AccountingContext::new(original, cancel),
         )
         .map_err(|error| self.context_refusal(error))
     }
@@ -917,7 +934,8 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                         .ok_or(CompositionSettlementRefusal::BudgetUnavailable)?,
                 )
                 .map_err(|refusal| {
-                    CompositionSettlementRefusal::Request(refusal).with_original_budget(&native)
+                    CompositionSettlementRefusal::Request(Box::new(refusal))
+                        .with_original_budget(&native)
                 })?;
             declaration
         };

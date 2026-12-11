@@ -17,12 +17,13 @@ use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as NumInteger;
 
-use crate::certificate::closed_form::outcome::{
-    AmcEvidence, ClosedFormAnalysis, ClosedFormEvidence, ClosedFormOutcome, DemandWitness,
-    HighModeMiss, MissEvidence, TaskFixpoint,
-};
 use crate::certificate::closed_form::task_set::{
     ArrivalInterval, ClosedFormTask, ScheduleSubject, WcetBudgets,
+};
+use crate::proof_result::claim_forms::ClosedFormAnalysis;
+use crate::proof_result::closed_form_outcome::{
+    AmcEvidence, ClosedFormEvidence, ClosedFormOutcome, DemandWitness, HighModeMiss, MissEvidence,
+    TaskFixpoint,
 };
 use filament_checked::model::task::Criticality;
 
@@ -558,7 +559,12 @@ fn job_fixpoints(
 
 /// The first iterate is the recurrence's start and each next one is the
 /// recurrence applied to the one before.
-fn chain(task: &ClosedFormTask, job: u64, recurrence: &Recurrence<'_>, iterates: &[Rational]) -> Checked<()> {
+fn chain(
+    task: &ClosedFormTask,
+    job: u64,
+    recurrence: &Recurrence<'_>,
+    iterates: &[Rational],
+) -> Checked<()> {
     let wrong = |index| ClosedFormDisagreement::Iterate {
         task: task.name.clone(),
         job,

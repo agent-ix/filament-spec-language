@@ -120,7 +120,7 @@ pub(crate) fn parse_strict(bytes: &[u8]) -> Parsed {
 #[implements("FR-529-AC-6", "FSpec-FR-492-AC-2")]
 pub(super) fn parse_strict_accounted(
     bytes: &[u8],
-    context: Option<&super::accounting::Context>,
+    context: Option<&super::accounting::AccountingContext>,
 ) -> Result<Parsed, super::RequestRefusal> {
     if let Some(context) = context {
         context.bytes(bytes, "planner_request_parse")?;
@@ -155,7 +155,7 @@ pub(super) fn parse_strict_accounted(
 struct Seed<'a> {
     path: String,
     duplicate: &'a RefCell<Option<String>>,
-    context: Option<&'a super::accounting::Context>,
+    context: Option<&'a super::accounting::AccountingContext>,
     failure: &'a RefCell<Option<super::RequestRefusal>>,
 }
 
@@ -412,7 +412,7 @@ fn write_canonical(value: &Value, out: &mut String) {
 /// Whether a result cause's `basis` is an FR-331 plugin basis other than a
 /// reduced one; `None` when it is not a plugin basis at all.
 pub(super) fn plugin_basis_admits(basis: &Value) -> Option<bool> {
-    crate::proof_result::read_plugin_basis(basis)
+    crate::proof_result::plugin_read::read_plugin_basis(basis)
         .ok()
         .map(|read| !matches!(read, crate::proof_result::ProofBasis::Reduced { .. }))
 }
@@ -439,8 +439,10 @@ mod deep_tests {
             )),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
-        let context =
-            super::super::accounting::Context::new(&original, &filament_exact::Cancel::new());
+        let context = super::super::accounting::AccountingContext::new(
+            &original,
+            &filament_exact::Cancel::new(),
+        );
         let Err(error) = parse_strict_accounted(&bytes, Some(&context)) else {
             panic!("growing pointers must refuse before allocation");
         };

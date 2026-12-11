@@ -1765,7 +1765,7 @@ pub(crate) fn check_claim_exact_reachability(
     else {
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
     };
-    let objective = claim_objective(&claim.scheduler(), bound);
+    let objective = claim_objective(claim.scheduler(), bound);
     let instance = claim_binding(system, claim)?;
     check_model_exact_reachability(
         system,

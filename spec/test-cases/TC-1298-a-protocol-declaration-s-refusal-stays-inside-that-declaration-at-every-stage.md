@@ -10,7 +10,7 @@ relationships:
 
 ## Description
 
-Verify FR-503-AC-1 to AC-6 and FR-002-AC-9: S1 confines a syntax error to its
+Verify FR-503-AC-1 to AC-7 and FR-002-AC-9: S1 confines a syntax error to its
 protocol declaration, S2 and S3 attribute their refusals by locus, the
 operations continue for clean declarations, and the failure carries
 `protocol_results` without changing its category.
@@ -34,6 +34,7 @@ in one source unless a row says two.
 | 6 | `check` over a unit with X refused at S3 | results [W `Cleared{S3}`, X `Refused`]; category and exit equal X's cause alone |
 | 7 | `check` under an `s3.work_units` budget of exactly W's work, units W, Z, V (equal work) | `StageFailure::Limit`, results [W `Cleared{S3}`, Z `Incomplete`, V `Incomplete`], exit 22 |
 | 8 | a refused state clause in a unit holding W, through `compile` and through `check` | W `Emitted`; W `Cleared{S3}`; never `Refused` |
+| 9 | check with per-protocol results over X refused at S3 declared ahead of clean protocols; read each clean protocol's access records and step position | records equal those of the unit without X; step position names the declaration index |
 
 ## Expected Results
 

@@ -385,8 +385,9 @@ fn decode<E: From<RequestDefect>>(
         })?,
         over: optional(&target["over"], |value| {
             Ok(fsl_replay::ReplayOverBinding {
-                population: text(&value["population"], "/replay_target/over/population")?
-                    .to_owned(),
+                population: fsl_semantics::model::key::PopulationKey::decode(
+                    text(&value["population"], "/replay_target/over/population")?.to_owned(),
+                ),
                 key: text(&value["key"], "/replay_target/over/key")?.to_owned(),
             })
         })?,

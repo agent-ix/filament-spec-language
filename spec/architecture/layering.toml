@@ -350,6 +350,31 @@ exact_normal = [
 ]
 
 [[packages]]
+name = "fsl-semantics-model"
+layer = "3"
+core = true
+normal = [
+    "filament-exact",
+    "filament-semantic-value",
+    "fsl-foundation",
+    "fsl-semantics-value",
+    "filament-canonical",
+    "filament-contract-model",
+    "filament-checked",
+    "filament-walk",
+    "fsl-forms",
+    "ix-trace-rs",
+    "serde",
+    "serde_json",
+    "serde_path_to_error",
+    "thiserror",
+    "unicode-ident",
+    "unicode-normalization",
+]
+dev = []
+build = []
+
+[[packages]]
 name = "fsl-semantics-value"
 layer = "3"
 core = true
@@ -486,7 +511,7 @@ sideways = 0
 [[module_rules]]
 name = "fsl-replay"
 plan = "spec/architecture/replay-split.toml"
-upward = 89
+upward = 68
 sideways = 5
 
 [[module_rules]]
@@ -583,7 +608,9 @@ core = false
 # ADR-011 layer A row (QSL-4180): `filament-contract-model` for the v2 wire read
 # result, `fsl-cst` for the caller-owned `ParserContext`; `fsl-forms` is dev only.
 normal = [
+    "fsl-engine-kernel",
     "fsl-engine-plan",
+    "fsl-monitor",
     "fsl-model-intake",
     "filament-contract-model",
     "filament-eval",
@@ -614,6 +641,52 @@ dev = [
     "fsl-proptest-policy",
 ]
 build = []
+
+[[packages]]
+name = "fsl-engine-kernel"
+layer = "A"
+core = false
+normal = [
+    "filament-canonical",
+    "filament-checked",
+    "filament-contract-model",
+    "filament-exact",
+    "filament-semantic-value",
+    "fsl-eval",
+    "fsl-foundation",
+    "fsl-package",
+    "fsl-replay",
+    "fsl-route",
+    "fsl-semantics",
+]
+dev = [
+    "filament-specification-qualification",
+    "fsl-cst",
+    "fsl-forms",
+    "fsl-model-intake",
+]
+build = []
+exact_normal = [
+    "filament-canonical",
+    "filament-checked",
+    "filament-contract-model",
+    "filament-exact",
+    "filament-semantic-value",
+    "fsl-eval",
+    "fsl-foundation",
+    "fsl-package",
+    "fsl-replay",
+    "fsl-route",
+    "fsl-semantics",
+    "ix-trace-rs",
+    "num-bigint",
+    "num-integer",
+    "num-traits",
+    "serde",
+    "serde_json",
+    "sha2",
+    "thiserror",
+]
 
 [[packages]]
 name = "fsl-engine-plan"
@@ -648,6 +721,56 @@ exact_normal = [
     "fsl-semantics",
     "ix-trace-rs",
     "thiserror",
+]
+
+[[packages]]
+name = "fsl-monitor"
+layer = "A"
+core = false
+normal = [
+    "filament-canonical",
+    "filament-checked",
+    "filament-exact",
+    "filament-observation",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-engine-kernel",
+    "fsl-eval",
+    "fsl-foundation",
+    "fsl-package",
+    "fsl-replay",
+    "fsl-semantics",
+]
+build = []
+exact_normal = [
+    "filament-canonical",
+    "filament-checked",
+    "filament-exact",
+    "filament-observation",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-engine-kernel",
+    "fsl-eval",
+    "fsl-foundation",
+    "fsl-package",
+    "fsl-replay",
+    "fsl-semantics",
+    "ix-trace-rs",
+    "num-bigint",
+    "num-integer",
+    "num-traits",
+    "serde",
+    "serde_json",
+    "thiserror",
+]
+dev = [
+    "filament-contract-model",
+    "filament-specification-qualification",
+    "fsl-cst",
+    "fsl-forms",
+    "fsl-model-intake",
+    "fsl-package",
+    "fsl-semantics",
 ]
 
 [[packages]]

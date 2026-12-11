@@ -406,7 +406,7 @@ pub fn plan_outcome(
     header: OutcomeHeader<'_>,
     result: &mut PlanResult,
     plan: Option<&RenderedPlan>,
-    mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
 ) -> Result<Value, fsl_analyze::plan_search::PlanSearchError> {
     if matches!(result.cause, Some(PlanStopCause::NativeFailure(_))) {
         if let Some(PlanStopCause::NativeFailure(original)) = result.cause.take() {
@@ -502,7 +502,7 @@ pub fn plan_outcome(
         result
             .cause
             .take()
-            .map(|cause| cause_member(cause, output_owner.as_deref_mut()))
+            .map(|cause| cause_member(cause, output_owner))
             .transpose()?
             .unwrap_or(Value::Null),
     );
@@ -590,7 +590,7 @@ fn cause_member(
             family_incomplete_member(&cause, output_owner.as_deref_mut())?
         }
         PlanStopCause::RetainedFamilySemanticIncomplete(cause) => {
-            family_incomplete_member(cause.cause(), output_owner.as_deref_mut())?
+            family_incomplete_member(cause.cause(), output_owner)?
         }
         PlanStopCause::MeterIncomplete(incomplete) => json!({
             "type": "limit-reached",

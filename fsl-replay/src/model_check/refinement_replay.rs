@@ -47,6 +47,7 @@ use crate::model_check::replay::{
     close_loop, disagreement, fault, loop_states_of, native_construction, no_value_cause,
     reexecute, refused, timed_prefix, unfair_constraint, ModelTraceRefusal, Position,
 };
+use crate::proof_result::refinement_values::RefinementTraceSettlement;
 use crate::refinement::ReplayStop;
 use crate::refinement::{
     abstract_classes, candidate_edge_target_ordinal, candidate_lasso_has_fair_run, check_initial,
@@ -64,61 +65,6 @@ use crate::result::DisagreementCause;
 use crate::timed::explore::{explore, widen, Closure};
 
 type TimedPosition = (usize, Vec<u8>, Vec<ModelTransition>);
-
-/// FR-145's settlement of a refinement counterexample's replay.
-#[derive(Debug)]
-pub enum RefinementTraceSettlement {
-    /// `reproduced-with-evaluated-witness`: replay reached the recorded
-    /// failure.
-    Reproduced {
-        /// The failure it reproduced.
-        failure: RefinementFailure,
-        /// The abstract state each position maps to, from position 0 to the
-        /// failing position, the failing one included when it maps.
-        mapped: Vec<ModelState>,
-    },
-    /// `inconclusive`, `ReplayParity`: replay disagrees with the engine.
-    Inconclusive(DisagreementCause),
-    /// A run budget stopped the replay: V-7 with the limit and its value
-    /// (FR-145-AC-6), never `ReplayParity`.
-    Stopped(ReachedLimit),
-}
-
-/// The original inconclusive replay shared with its native report.
-/// Cloning this handle never copies the settlement or its disagreement.
-#[derive(Clone, Debug)]
-pub struct RetainedRefinementReplayParity {
-    original: std::sync::Arc<RefinementTraceSettlement>,
-}
-
-impl RetainedRefinementReplayParity {
-    /// Check an already shared source without allocating. The source owner
-    /// must admit its storage before creating the Arc. This constructor does
-    /// not allocate or charge an owner. Other variants are returned unchanged
-    /// rather than reclassified as replay parity.
-    #[implements("FR-630-AC-14")]
-    pub(crate) fn new(
-        original: std::sync::Arc<RefinementTraceSettlement>,
-    ) -> Result<Self, std::sync::Arc<RefinementTraceSettlement>> {
-        if matches!(
-            original.as_ref(),
-            RefinementTraceSettlement::Inconclusive(_)
-        ) {
-            Ok(Self { original })
-        } else {
-            Err(original)
-        }
-    }
-
-    /// Borrow the disagreement from the checked original settlement.
-    #[implements("FR-630-AC-14")]
-    pub fn cause(&self) -> &DisagreementCause {
-        match self.original.as_ref() {
-            RefinementTraceSettlement::Inconclusive(cause) => cause,
-            _ => unreachable!("the retained source was checked before construction"),
-        }
-    }
-}
 
 /// FR-145's settlement of an assumption-relation witness.
 #[derive(Debug)]
@@ -1643,6 +1589,7 @@ fn settle_positions(
             );
         }
         let walk = Walk {
+            lasso: lasso.clone(),
             positions,
             trail,
             taken_by,
@@ -1652,7 +1599,6 @@ fn settle_positions(
             refinement,
             systems,
             payload,
-            lasso.clone(),
             walk,
             found,
             merge_candidate_states,
@@ -1781,6 +1727,8 @@ fn protocol_relation_edges(
 
 /// What replay recomputed along a lasso's prefix and one pass of its loop.
 struct Walk<'p> {
+    /// The checked loop location and terminal-stutter status for this walk.
+    lasso: Lasso,
     /// The concrete positions, re-executed.
     positions: &'p [Position],
     /// The refinement position at each concrete position.
@@ -1799,12 +1747,12 @@ fn replay_lasso(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
     payload: &TemporalCounterexample,
-    lasso: Lasso,
     mut walk: Walk<'_>,
     found: Found,
     merge_candidate_states: bool,
     cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
+    let lasso = walk.lasso;
     match found {
         Found::Nothing => {}
         Found::Failed(_) | Found::Undefined(_) => {

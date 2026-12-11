@@ -10,7 +10,10 @@ pub mod zone;
 #[derive(Debug)]
 pub enum ValueOutcome<Refutation, StopReason, Form, Unsupported> {
     /// Every assignment established the goal.
-    Proved { cases: u64 },
+    Proved {
+        /// Number of assignments that established the goal.
+        cases: u64,
+    },
     /// Native replay reproduced a violation.
     Refuted(Refutation),
     /// Replay did not reproduce the candidate violation.
@@ -39,7 +42,10 @@ pub enum ValueOutcome<Refutation, StopReason, Form, Unsupported> {
 #[derive(Debug)]
 pub enum ContractOutcome<Refutation, Wire, Form, Unsupported, Cancelled, StopReason, Meter> {
     /// Every checked case held.
-    Proved { cases: u64 },
+    Proved {
+        /// Number of checked cases that held.
+        cases: u64,
+    },
     /// Native replay reproduced a violation.
     Refuted(Refutation, Wire),
     /// Replay did not reproduce the candidate violation.

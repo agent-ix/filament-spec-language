@@ -47,13 +47,6 @@ use crate::claim_family::claim_family;
 use crate::model_check::{manifest as en1, ProtocolCheckRequest};
 use crate::protocol_analysis::{protocol_subject, SubjectBindings, SubjectPackage, SubjectRefusal};
 
-/// The witness transcript of a derived `race-freedom` counterexample: it
-/// carries no values, the payload being the racing prefix (FR-128).
-const RACE_TRANSCRIPT: &str = "<<<assertion|model_check|race|>>>";
-
-/// The witness transcript of a derived `deadlock-freedom` counterexample.
-const DEADLOCK_TRANSCRIPT: &str = "<<<assertion|model_check|deadlock|>>>";
-
 /// The object `over` binds, as the model's population key and object key; the
 /// population's declaration key is the universe's when the request supplied
 /// one, else the key its identity spells.
@@ -442,7 +435,7 @@ pub(super) fn protocol_clause_item<'a>(
                 ) else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
-                Ok(settle_protocol_item(
+                settle_protocol_item(
                     index,
                     ProtocolItem {
                         request: ProtocolCheckRequest {
@@ -470,7 +463,7 @@ pub(super) fn protocol_clause_item<'a>(
                     &form.reductions,
                     output_owner,
                     cancel,
-                )?)
+                )
             },
         )
         .claimed(anchored)
@@ -511,7 +504,7 @@ fn replay_protocol(
                 .package
                 .graph()
                 .protocol_node_keys(protocol_name)
-                .and_then(|keys| keys.clause().clone())
+                .and_then(|keys| keys.clause())
                 .ok_or_else(|| fault("loop-proof-protocol-identity"))?;
             OccurrenceKey::new(
                 protocol_node.clone(),

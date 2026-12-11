@@ -13,7 +13,6 @@ use filament_checked::model::probabilistic::Bound;
 use filament_checked::model::probabilistic::BoundedMeasure;
 use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_checked::model::probabilistic::CheckedTemporalFormula;
-use filament_checked::model::probabilistic::ClaimActivation;
 use filament_checked::model::probabilistic::DelayDistribution;
 use filament_checked::model::probabilistic::Event;
 use filament_checked::model::probabilistic::FractionMeasure;
@@ -307,7 +306,7 @@ pub(super) fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm
     let formula = formula.formula();
     let nodes = formula.nodes();
     let holds = |id: filament_checked::model::temporal::FormulaNodeId| {
-        matches!(nodes.get(id.index()), Some(FormulaNode::Holds { .. }))
+        matches!(nodes.get(id.index()), Some(FormulaNode::Holds))
     };
     let shape = |interval: &Option<CheckedInterval>| match interval {
         None => Some(ClaimForm::Reachability),
@@ -385,7 +384,7 @@ fn nested_window(formula: &CheckedTemporalFormula) -> bool {
         at = operand;
         depth += 1;
     }
-    depth >= 2 && matches!(nodes.get(at), Some(FormulaNode::Holds { .. }))
+    depth >= 2 && matches!(nodes.get(at), Some(FormulaNode::Holds))
 }
 
 /// Whether the formula is a Boolean combination of bounded timed windows:
@@ -406,7 +405,7 @@ fn window_combination(formula: &CheckedTemporalFormula) -> bool {
     let mut windows = 0_usize;
     while let Some(at) = pending.pop() {
         match nodes.get(at) {
-            Some(FormulaNode::Holds { .. } | FormulaNode::Constant(_)) => {}
+            Some(FormulaNode::Holds | FormulaNode::Constant(_)) => {}
             Some(FormulaNode::Not(inner)) => pending.push(inner.index()),
             Some(
                 FormulaNode::And(left, right)

@@ -204,7 +204,7 @@ impl<'a> Values<'a, '_> {
                 }
                 let source = self.pop()?;
                 let (value, loss) =
-                    text::convert(self.scope.types(), &self.units, target, &source, self.meter)
+                    text::convert(self.scope.types(), self.units, target, &source, self.meter)
                         .map_err(Halt::from)?;
                 if let Some(loss) = loss {
                     self.record(node, loss)?;
@@ -454,7 +454,7 @@ impl<'a> Values<'a, '_> {
                         self.scope.types(),
                         operand,
                         &value,
-                        &self.units,
+                        self.units,
                         self.meter,
                     )
                     .map_err(|stop| {
@@ -473,7 +473,7 @@ impl<'a> Values<'a, '_> {
                             && !filament_semantic_value::declaration::admits_equality_conversion(
                                 source_type,
                                 target_type,
-                                &self.units,
+                                self.units,
                             );
                         match (&stop, target_type) {
                             (

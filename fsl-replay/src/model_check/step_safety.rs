@@ -24,13 +24,13 @@ use crate::certificate::smt::{
 use crate::certificate::zone_certificate::CertificateCheckLimits;
 use crate::certificate::{CertificateLocus, CertificateRule, QueryPart};
 use crate::execute::ReplayRefusal;
-use crate::model_check::refinement_replay::RefinementTraceSettlement;
 use crate::model_check::settle::Row;
 use crate::model_check::step_settle::{
     settle_step_simulation, BackendCertificate, OtherBackendResult, StepBackendOutcome,
     StepSimulationSettlement, STEP_INDUCTION_DEPTH,
 };
 use crate::outcome::ItemLabel;
+use crate::proof_result::refinement_values::RefinementTraceSettlement;
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis,
     SharedCertificateLocus, TerminalValue,
@@ -407,7 +407,7 @@ pub enum StepSafety {
     /// The safety value is the row at this index in `StepRecordsSettlement::records`.
     Record(usize),
     /// The safety rule produced its own terminal value.
-    Settlement(StepSimulationSettlement),
+    Settlement(Box<StepSimulationSettlement>),
 }
 
 impl StepRecordsSettlement {
@@ -415,7 +415,7 @@ impl StepRecordsSettlement {
     pub fn safety(&self) -> &StepSimulationSettlement {
         match &self.safety {
             StepSafety::Record(index) => &self.records[*index],
-            StepSafety::Settlement(value) => value,
+            StepSafety::Settlement(value) => value.as_ref(),
         }
     }
 }
@@ -537,7 +537,7 @@ fn safety_of(
         hypotheses,
         replay_initial,
     )? {
-        return Ok(StepSafety::Settlement(settled(row)));
+        return Ok(StepSafety::Settlement(Box::new(settled(row))));
     }
     // Every rule before it has passed, so a record that is not `proved` is
     // another result: no candidate, a backend's other result, or a
@@ -548,7 +548,7 @@ fn safety_of(
             .position(|record| record.value.proof_view().is_none())
         {
             Some(index) => StepSafety::Record(index),
-            None => StepSafety::Settlement(settled(proof_row(records, hypotheses))),
+            None => StepSafety::Settlement(Box::new(settled(proof_row(records, hypotheses)))),
         },
     )
 }

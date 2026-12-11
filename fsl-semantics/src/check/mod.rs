@@ -74,6 +74,14 @@ pub use crate::value::node_path;
 #[cfg(test)]
 #[path = "../value/node_path/tests.rs"]
 mod node_path_tests;
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod clock_reference_tests;
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod model_state_tests;
+#[cfg(test)]
+mod document_admission_tests;
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod model_owned_operation_tests;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::protocol::{CheckedProtocol, CheckedProtocolNodeKeys, ProtocolNodeId};
 use filament_checked::model::timed::ClockPlaceStep;
@@ -175,6 +183,56 @@ mod diagnostic_points;
 mod extension;
 mod fault;
 mod footprint_adapter;
+mod observations;
+pub(crate) use observations::observations_of;
+
+/// The selected model population covering `object` by conformance.
+///
+/// # Errors
+/// Returns the ascending declaration keys when several populations cover the object.
+#[implements("FR-104-AC-5")]
+pub fn covering_population(
+    model: &fsl_semantics_model::model::state::StateModel,
+    object: filament_exact::EffectiveId,
+) -> Result<
+    Option<filament_checked::model::population::PopulationDomain>,
+    Vec<filament_checked::key::DeclarationKey>,
+> {
+    let tables = fsl_semantics_model::model::state::selected_declaration_tables(model);
+    let no_bounds = std::collections::BTreeMap::new();
+    let tables: Vec<_> = tables.iter().map(|table| (table, &no_bounds)).collect();
+    fsl_semantics_model::model::state::population_candidates(
+        &tables,
+        object,
+        model.type_environment(),
+    )
+    .map(|candidate| {
+        candidate.map(|(member, ordinal, maximum)| {
+            filament_checked::construct::population_domain(member, ordinal, maximum)
+        })
+    })
+}
+
+/// The selected model populations whose member types overlap `object`.
+#[implements("FR-336-AC-7")]
+pub fn overlapping_populations(
+    model: &fsl_semantics_model::model::state::StateModel,
+    object: filament_exact::EffectiveId,
+) -> Vec<filament_checked::model::population::PopulationDomain> {
+    let tables = fsl_semantics_model::model::state::selected_declaration_tables(model);
+    let no_bounds = std::collections::BTreeMap::new();
+    let tables: Vec<_> = tables.iter().map(|table| (table, &no_bounds)).collect();
+    fsl_semantics_model::model::state::overlapping_population_candidates(
+        &tables,
+        object,
+        model.type_environment(),
+    )
+    .into_iter()
+    .map(|(member, ordinal, maximum)| {
+        filament_checked::construct::population_domain(member, ordinal, maximum)
+    })
+    .collect()
+}
 mod hybrid;
 mod hybrid_locus;
 mod hybrid_synthesis;
@@ -205,7 +263,7 @@ mod refusal;
 mod region;
 #[macro_use]
 mod retaining;
-use retaining::{Cx, Late, ProtocolRefusals, StateClauseRefusals};
+use retaining::{CheckRun, Cx, ProtocolRefusals, StateClauseRefusals};
 mod reward_validation;
 pub(crate) mod step_read;
 #[cfg(any(test, feature = "test-support"))]
@@ -2519,7 +2577,7 @@ impl PackageDeclarations {
     #[implements("FR-397-AC-10")]
     #[implements("FR-212-AC-3")]
     fn check_retaining_protocols(
-        mut self,
+        self,
         mode: CheckMode,
         limits: CheckingLimits,
         cancel: &Cancel,
@@ -2527,63 +2585,93 @@ impl PackageDeclarations {
         policy: ProtocolRefusals,
         protocol_check_refusals: &mut Vec<ProtocolCheckRefusal>,
     ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
-        for plan in &self.verification_plans {
-            if let Some(cause) = verification_plan_refusal(&self, plan) {
-                return Err(vec![SemanticCheckRefusal {
-                    location: root(Origin::Expression),
-                    cause: Box::new(cause),
-                }]);
-            }
-            if let Some(edges) = verification_plan_cycle(plan) {
-                return Err(vec![SemanticCheckRefusal {
-                    location: root(Origin::Expression),
-                    cause: Box::new(CheckCause::DefinitionCycle { edges }),
-                }]);
-            }
-        }
-        for synthesis in &self.synthesis_forms {
-            let Some(domain_type) = self.synthesis_domain_type(&synthesis.domain.name) else {
-                continue;
-            };
-            if let Some(component) = synthesis::first_unbounded_component(&self.types, &domain_type)
-            {
-                return Err(vec![SemanticCheckRefusal {
-                    location: root(Origin::Expression),
-                    cause: Box::new(CheckCause::SynthesisUnboundedDomain {
-                        component,
-                        span: synthesis.domain.span,
-                    }),
-                }]);
-            }
-        }
-        self.admit_timed_declarations(&limits)?;
-        let (contract_meter_limits, contract_meter, timed_drafts, regions) =
-            self.timed_prelude(&limits, cancel)?;
-        let mut cx = Cx::new(
-            self,
+        let run = CheckRun {
             mode,
             limits,
-            cancel.clone(),
+            cancel: cancel.clone(),
             reward_evaluator,
             policy,
+        };
+        let admitted = retaining::admission::admit(self, &run)?;
+        let (mut environment, mut spans, function_inputs, clause_inputs, task_sets, remaining) =
+            retaining::environment::build(admitted, &run)?;
+        let (mut functions, mut budget) =
+            retaining::functions::check(function_inputs, &remaining, &mut environment, &run)?;
+        let clauses = retaining::clauses::check(
+            clause_inputs,
+            &remaining,
+            &environment,
+            &functions,
+            &mut spans,
+            &mut budget,
+            &run,
+        )?;
+        let checked = retaining::protocols::check(
+            clauses,
+            &remaining,
+            &mut environment,
+            &functions,
+            &mut budget,
+            &run,
             protocol_check_refusals,
-        );
-        cx.contract_meter_limits = Late::new(contract_meter_limits);
-        cx.contract_meter = Late::new(contract_meter);
-        cx.timed_drafts = Late::new(timed_drafts);
-        cx.regions = Late::new(regions);
-        retaining::stage_names_and_task_sets(&mut cx)?;
-        retaining::stage_scope(&mut cx)?;
-        retaining::stage_signatures_and_models(&mut cx)?;
-        retaining::stage_function_drafts(&mut cx)?;
-        retaining::stage_state_clauses_and_contracts(&mut cx)?;
-        retaining::stage_timed_models(&mut cx)?;
-        retaining::stage_refinements_and_protocols(&mut cx)?;
-        retaining::stage_temporal_and_claims(&mut cx)?;
-        retaining::stage_lowering_inputs(&mut cx)?;
-        retaining::stage_lowering(&mut cx)?;
-        retaining::stage_claim_records(&mut cx)?;
-        retaining::stage_hybrid_and_requirement_records(&mut cx)?;
+        )?;
+        let claimed = retaining::claim_drafts::check(
+            &remaining.declarations,
+            environment,
+            task_sets,
+            retaining::claim_drafts::Earlier {
+                functions: &functions,
+                clauses: &checked.clauses,
+                protocols: &checked.protocols,
+            },
+            &mut budget,
+            &run,
+            checked.refusals,
+        )?;
+        let (remaining, time_sources) = remaining.hand_over_time_sources();
+        let lowered = retaining::lowering::check(
+            retaining::lowering::Earlier {
+                unit: &remaining.declarations,
+                regions: &remaining.regions,
+                environment: &claimed.environment,
+                functions: &mut functions,
+                spans: &mut spans,
+            },
+            retaining::lowering::Rewritten {
+                clauses: checked.clauses,
+                protocols: checked.protocols,
+                claims: claimed.claims,
+                time_sources,
+            },
+            &mut budget,
+            &run,
+            protocol_check_refusals,
+        )?;
+        let (value_claims, functions) = functions.split_claims();
+        let recorded = retaining::records::check(
+            retaining::records::Earlier {
+                unit: &remaining.declarations,
+                time_sources: &lowered.time_sources,
+                environment: &claimed.environment,
+                lowered: &lowered.lowered,
+                spans: &mut spans,
+            },
+            retaining::records::Rewritten {
+                value_claims,
+                inputs: lowered.record_inputs,
+                clauses: lowered.clauses,
+                protocols: lowered.protocols,
+                claims: lowered.claims,
+            },
+            &run,
+        )?;
+        let mut cx = Cx::new(remaining, run, protocol_check_refusals);
+        cx.take_environment(claimed.environment, spans);
+        cx.take_functions(functions, budget);
+        cx.take_protocols(recorded.protocols, recorded.clauses, checked.unit_refusals);
+        cx.take_claims(recorded.claims, claimed.task_sets);
+        cx.take_lowered(lowered.lowered, lowered.time_sources);
+        cx.take_records(recorded.records);
         retaining::stage_assemble_graph(&mut cx)
     }
 }

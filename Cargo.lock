@@ -1224,12 +1224,14 @@ dependencies = [
  "fsl-command",
  "fsl-cst",
  "fsl-definitional-reference",
+ "fsl-engine-kernel",
  "fsl-engine-plan",
  "fsl-eval",
  "fsl-forms",
  "fsl-foundation",
  "fsl-hybrid-reference",
  "fsl-model-intake",
+ "fsl-monitor",
  "fsl-package",
  "fsl-package-base",
  "fsl-proptest-policy",
@@ -1402,6 +1404,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "fsl-engine-kernel"
+version = "0.2.4"
+dependencies = [
+ "filament-canonical",
+ "filament-checked",
+ "filament-contract-model",
+ "filament-exact",
+ "filament-semantic-value",
+ "fsl-cst",
+ "fsl-eval",
+ "fsl-forms",
+ "fsl-foundation",
+ "fsl-model-intake",
+ "fsl-package",
+ "fsl-replay",
+ "fsl-route",
+ "fsl-semantics",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "fsl-engine-plan"
 version = "0.2.4"
 dependencies = [
@@ -1490,6 +1520,7 @@ dependencies = [
  "fsl-replay",
  "fsl-semantics",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "libproc",
  "nix",
  "olean-export",
  "serde_json",
@@ -1623,6 +1654,36 @@ dependencies = [
  "fsl-foundation",
  "fsl-semantics",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "fsl-monitor"
+version = "0.2.4"
+dependencies = [
+ "filament-canonical",
+ "filament-checked",
+ "filament-contract-model",
+ "filament-exact",
+ "filament-observation",
+ "filament-semantic-value",
+ "filament-specification-qualification",
+ "filament-walk",
+ "fsl-cst",
+ "fsl-engine-kernel",
+ "fsl-eval",
+ "fsl-forms",
+ "fsl-foundation",
+ "fsl-model-intake",
+ "fsl-package",
+ "fsl-replay",
+ "fsl-semantics",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
  "serde",
  "serde_json",
  "thiserror",
@@ -1815,6 +1876,7 @@ dependencies = [
  "fsl-forms",
  "fsl-foundation",
  "fsl-proptest-policy",
+ "fsl-semantics-model",
  "fsl-semantics-value",
  "fsv-failing-allocator 0.0.0 (git+https://github.com/agent-ix/filament-semantic-value?rev=39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3)",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
@@ -1827,6 +1889,29 @@ dependencies = [
  "serde_path_to_error",
  "syn 2.0.119",
  "tempfile",
+ "thiserror",
+ "unicode-ident",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "fsl-semantics-model"
+version = "0.1.0"
+dependencies = [
+ "filament-canonical",
+ "filament-checked",
+ "filament-contract-model",
+ "filament-exact",
+ "filament-semantic-value",
+ "filament-walk",
+ "fsl-forms",
+ "fsl-foundation",
+ "fsl-semantics-value",
+ "fsv-failing-allocator 0.0.0 (git+https://github.com/agent-ix/filament-semantic-value?rev=39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3)",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
  "thiserror",
  "unicode-ident",
  "unicode-normalization",

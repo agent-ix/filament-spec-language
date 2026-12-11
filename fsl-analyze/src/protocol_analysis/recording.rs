@@ -11,10 +11,10 @@ use super::obligation_order::{Occurrence, PublicationKey, Subject};
 use super::recording_input::{
     Body, Input as CheckedPackage, Ordering, Protocol as CheckedProtocol,
 };
-use super::recording_workflow_bindings::RecordingWorkflowBindings;
 use super::recording_request::{
     ActivatedRoleMember, ActivatedRolePopulation, RecordingCompensationLimits,
 };
+use super::recording_workflow_bindings::RecordingWorkflowBindings;
 use filament_canonical::FixedShape;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_eval::FamilyOutcome;
@@ -23,7 +23,7 @@ use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::protocol::ChannelDelivery;
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use fsl_foundation::WorkflowInstanceKey;
-use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::model::{key::PopulationKey, object_environment::ObjectEnvironment};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
@@ -31,16 +31,39 @@ mod result_read;
 pub(crate) use result_read::read_original_entry as read_original_result_entry;
 mod causal_prefix;
 use causal_prefix::causal_prefix_order_core;
+pub(super) use causal_prefix::recording_counterexample_retained_funded;
 use causal_prefix::{causal_prefix_order_admitted, causal_storage, recording_prefix_bytes_funded};
 use causal_prefix::{charge_comparison, compared_units, key_units, observation_units};
 use causal_prefix::{offered_units, pair_units, value_bytes};
-pub(crate) use causal_prefix::{
-    recording_counterexample_funded, recording_counterexample_payload_funded,
-    recording_counterexample_retained_funded,
-};
+mod inputs;
+use inputs::RecordingCharges;
+pub(super) use inputs::{NativeSubject, RecordingSelection};
 mod lifecycle;
 pub(crate) use lifecycle::AdmittedRecording;
 pub use lifecycle::RecordingNativeFacts;
+
+/// The kept indices, deciding position, checked node, separating witness and
+/// witness JSON of one prepared recording counterexample.
+pub(crate) type RecordingCounterexampleOwner = (
+    Vec<usize>,
+    Option<usize>,
+    filament_exact::NodeKey,
+    fsl_replay::SeparatingWitnessRecord,
+    serde_json::Value,
+);
+
+/// The settled native assessment, and its raw prefixes unless preparation refused.
+type SettledAndPrefixes = (
+    Arc<RecordingAssessment>,
+    Option<Vec<Arc<RecordingAssessment>>>,
+);
+
+/// An assessment with the admitted recording and checked protocol it was read with.
+type RetainedAssessment<'a> = (
+    RecordingAssessment,
+    lifecycle::AdmittedRecording,
+    CheckedProtocol<'a>,
+);
 
 const FORMAT: &str = fsl_foundation::wire_format::WireFormat::ProtocolRecording.as_str();
 
@@ -1131,7 +1154,8 @@ fn present_raw_evidence<'de, D: serde::Deserializer<'de>>(
 fn present_recording_identity<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> Result<Option<fsl_semantics::model::observation::DocumentRef>, D::Error> {
-    let selected = crate::engine_kernel::document_selection::DocumentSelection::deserialize(decoder)?;
+    let selected =
+        crate::engine_kernel::document_selection::DocumentSelection::deserialize(decoder)?;
     if selected.authority.is_empty() || selected.identity.is_empty() {
         return Err(serde::de::Error::custom(
             "recording identity requires nonempty labels",
@@ -1201,12 +1225,14 @@ pub fn assess_recording_incrementally(
             &source,
             None,
             prefix.to_string().as_bytes(),
-            None,
-            &[],
+            RecordingSelection {
+                population: None,
+                capacities: &[],
+                compensation_limits: &compensation_limits,
+                execution_instance: selected_execution_instance,
+                workflow_bindings: selected_workflow_bindings,
+            },
             tables.as_ref(),
-            &compensation_limits,
-            selected_execution_instance,
-            selected_workflow_bindings,
             Some((original_indices, original_count)),
         )
     })
@@ -1219,11 +1245,7 @@ pub(super) fn assess_selected_prefixes(
     input: &CheckedPackage<'_, '_>,
     selected_protocol: &str,
     bytes: &[u8],
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    selection: RecordingSelection<'_>,
 ) -> Result<Vec<RecordingAssessment>, PrefixRefusal> {
     let tables = join_tables_of(input, Some(selected_protocol), bytes)?;
     assess_prefixes(bytes, |prefix, original_indices, original_count| {
@@ -1233,7 +1255,7 @@ pub(super) fn assess_selected_prefixes(
             .flatten()
             .filter_map(|observation| WorkflowInstanceKey::read(&observation["instance"]).ok())
             .collect();
-        let population = population.map(|groups| {
+        let population = selection.population.map(|groups| {
             groups
                 .iter()
                 .filter(|group| population_instance(group).is_none_or(|key| begun.contains(&key)))
@@ -1244,12 +1266,11 @@ pub(super) fn assess_selected_prefixes(
             input,
             Some(selected_protocol),
             prefix.to_string().as_bytes(),
-            population.as_deref(),
-            capacities,
+            RecordingSelection {
+                population: population.as_deref(),
+                ..selection
+            },
             tables.as_ref(),
-            compensation_limits,
-            selected_execution_instance,
-            selected_workflow_bindings,
             Some((original_indices, original_count)),
         )
     })
@@ -1537,12 +1558,14 @@ pub fn assess_recording_with_population(
         &CheckedPackage::Source(package),
         None,
         bytes,
-        population,
-        &[],
+        RecordingSelection {
+            population,
+            capacities: &[],
+            compensation_limits: &compensation_limits,
+            execution_instance: selected_execution_instance,
+            workflow_bindings: selected_workflow_bindings,
+        },
         None,
-        &compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
         None,
     )
 }
@@ -1552,24 +1575,9 @@ pub(super) fn assess_selected_recording(
     input: &CheckedPackage<'_, '_>,
     selected_protocol: &str,
     bytes: &[u8],
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    selection: RecordingSelection<'_>,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
-    assess_with_input(
-        input,
-        Some(selected_protocol),
-        bytes,
-        population,
-        capacities,
-        None,
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
-        None,
-    )
+    assess_with_input(input, Some(selected_protocol), bytes, selection, None, None)
 }
 
 /// Prepare the closed-scope candidate for native on-each qualification. The
@@ -1623,23 +1631,16 @@ fn prepare_native_on_each_candidate<M: fsl_eval::simulation::protocol::MemoryMod
 /// Assess raw recording rows, retain their safe projection, then qualify against
 /// the same original native subject exactly once. Native facts never enter from a caller.
 #[implements("FR-895-AC-58", "FR-895-AC-61", "FR-896-AC-6")]
-pub(crate) fn assess_selected_recording_native<
+pub(super) fn assess_selected_recording_native<
     'a,
     M: fsl_eval::simulation::protocol::MemoryModel + 'static,
 >(
     input: &CheckedPackage<'a, '_>,
     selected_protocol: &str,
     bytes: &[u8],
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    selection: RecordingSelection<'_>,
     original_indices: Option<(&[usize], usize)>,
-    system: &fsl_eval::simulation::protocol::ProtocolSystem<'a, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    locus: filament_contract_model::NativeJoinLocus,
+    native: NativeSubject<'_, 'a, M>,
     before_prefix: impl FnOnce(
         &RecordingAssessment,
         &AdmittedRecording,
@@ -1649,6 +1650,12 @@ pub(crate) fn assess_selected_recording_native<
         RecordingRefusal,
     >,
 ) -> Result<Arc<RecordingAssessment>, RecordingRefusal> {
+    let NativeSubject {
+        system,
+        original,
+        cancel,
+        locus,
+    } = native;
     // The added borrowed RawValue selection scans only these original tokens;
     // admit that work before the raw owner captures any evidence ranges.
     fsl_replay::protocol_analysis::admit_native_protocol_charge(
@@ -1664,17 +1671,10 @@ pub(crate) fn assess_selected_recording_native<
         input,
         selected_protocol,
         bytes,
-        population,
-        capacities,
+        selection,
         None,
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
         original_indices,
-        system,
-        original,
-        cancel,
-        locus,
+        native,
     )?;
     prepare_native_on_each_candidate(&mut assessment, &protocol, system, original, cancel, locus)?;
     let retained_indices = if let Some((indices, count)) = original_indices {
@@ -1695,17 +1695,12 @@ pub(crate) fn assess_selected_recording_native<
         None
     };
     let mut owner = lifecycle::retain_native(
-        input,
-        &protocol,
+        (input, &protocol),
         assessment,
         document,
         retained_indices,
-        selected_execution_instance,
-        selected_workflow_bindings,
-        system,
-        original,
-        cancel,
-        locus,
+        selection,
+        native,
         before_prefix,
     )?;
     lifecycle::qualify_native(
@@ -1724,22 +1719,15 @@ pub(crate) fn assess_selected_recording_native<
     "FSpec-FR-737-AC-10",
     "FSpec-FR-737-AC-11"
 )]
-pub(crate) fn assess_selected_recording_native_prefixes<
+pub(super) fn assess_selected_recording_native_prefixes<
     'a,
     M: fsl_eval::simulation::protocol::MemoryModel + 'static,
 >(
     input: &CheckedPackage<'a, '_>,
     selected_protocol: &str,
     bytes: &[u8],
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
-    system: &fsl_eval::simulation::protocol::ProtocolSystem<'a, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    locus: filament_contract_model::NativeJoinLocus,
+    selection: RecordingSelection<'_>,
+    native: NativeSubject<'_, 'a, M>,
     mut before_prefix: impl FnMut(
         &RecordingAssessment,
         &AdmittedRecording,
@@ -1748,13 +1736,13 @@ pub(crate) fn assess_selected_recording_native_prefixes<
         Arc<fsl_replay::outcome::ProtocolConformanceOutput>,
         RecordingRefusal,
     >,
-) -> Result<
-    (
-        Arc<RecordingAssessment>,
-        Option<Vec<Arc<RecordingAssessment>>>,
-    ),
-    RecordingRefusal,
-> {
+) -> Result<SettledAndPrefixes, RecordingRefusal> {
+    let NativeSubject {
+        system,
+        original,
+        cancel,
+        locus,
+    } = native;
     fsl_replay::protocol_analysis::admit_native_protocol_charge(
         system,
         original,
@@ -1768,32 +1756,20 @@ pub(crate) fn assess_selected_recording_native_prefixes<
         input,
         selected_protocol,
         bytes,
-        population,
-        capacities,
+        selection,
         None,
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
         None,
-        system,
-        original,
-        cancel,
-        locus,
+        native,
     )?;
     prepare_native_on_each_candidate(&mut assessment, &protocol, system, original, cancel, locus)?;
     let count = document.observations.len();
     let mut settled = lifecycle::retain_native(
-        input,
-        &protocol,
+        (input, &protocol),
         assessment,
         document,
         None,
-        selected_execution_instance,
-        selected_workflow_bindings,
-        system,
-        original,
-        cancel,
-        locus,
+        selection,
+        native,
         &mut before_prefix,
     )?;
     if settled
@@ -1848,7 +1824,13 @@ pub(crate) fn assess_selected_recording_native_prefixes<
                 kept.insert(at, index);
             }
             let filtered = prefix_population_funded(
-                population, admitted, &kept, system, original, cancel, locus,
+                selection.population,
+                admitted,
+                &kept,
+                system,
+                original,
+                cancel,
+                locus,
             )?;
             let prefix_bytes = recording_prefix_bytes_funded(
                 &settled, admitted, &kept, system, original, cancel, locus,
@@ -1857,17 +1839,13 @@ pub(crate) fn assess_selected_recording_native_prefixes<
                 input,
                 selected_protocol,
                 &prefix_bytes,
-                filtered.as_deref(),
-                capacities,
+                RecordingSelection {
+                    population: filtered.as_deref(),
+                    ..selection
+                },
                 Some(tables),
-                compensation_limits,
-                selected_execution_instance,
-                selected_workflow_bindings,
                 Some((&kept, count)),
-                system,
-                original,
-                cancel,
-                locus,
+                native,
             )?;
             prepare_native_on_each_candidate(
                 &mut raw,
@@ -1878,17 +1856,12 @@ pub(crate) fn assess_selected_recording_native_prefixes<
                 locus,
             )?;
             let mut partial = lifecycle::retain_native(
-                input,
-                &partial_protocol,
+                (input, &partial_protocol),
                 raw,
                 document,
                 Some((kept, count)),
-                selected_execution_instance,
-                selected_workflow_bindings,
-                system,
-                original,
-                cancel,
-                locus,
+                selection,
+                native,
                 &mut before_prefix,
             )?;
             if let Some(error) = lifecycle::take_owner_refusal(&mut partial)? {
@@ -2083,24 +2056,16 @@ fn assess_with_input(
     package: &CheckedPackage<'_, '_>,
     selected_protocol: Option<&str>,
     bytes: &[u8],
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    selection: RecordingSelection<'_>,
     join_tables: Option<&JoinTables>,
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     original_indices: Option<(&[usize], usize)>,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
     assess_with_input_retained(
         package,
         selected_protocol,
         bytes,
-        population,
-        capacities,
+        selection,
         join_tables,
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
         original_indices,
     )
     .map(|(assessment, _, _)| assessment)
@@ -2111,21 +2076,10 @@ fn assess_with_input_retained<'a>(
     package: &CheckedPackage<'a, '_>,
     selected_protocol: Option<&str>,
     bytes: &[u8],
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    selection: RecordingSelection<'_>,
     join_tables: Option<&JoinTables>,
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     original_indices: Option<(&[usize], usize)>,
-) -> Result<
-    (
-        RecordingAssessment,
-        lifecycle::AdmittedRecording,
-        CheckedProtocol<'a>,
-    ),
-    RecordingRefusal,
-> {
+) -> Result<RetainedAssessment<'a>, RecordingRefusal> {
     // The general package-only raw API historically has no cancellation token.
     // Keep that explicit legacy policy while spending its actual original
     // allowance for new clock arithmetic, as its metadata owner already does.
@@ -2165,12 +2119,8 @@ fn assess_with_input_retained<'a>(
         package,
         selected_protocol,
         bytes,
-        population,
-        capacities,
+        selection,
         join_tables,
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
         original_indices,
         clock,
     )
@@ -2181,12 +2131,8 @@ fn assess_with_input_retained_clock<'a>(
     package: &CheckedPackage<'a, '_>,
     selected_protocol: Option<&str>,
     bytes: &[u8],
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    selection: RecordingSelection<'_>,
     join_tables: Option<&JoinTables>,
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     original_indices: Option<(&[usize], usize)>,
     clock_charge: Option<
         &mut dyn FnMut(
@@ -2194,35 +2140,26 @@ fn assess_with_input_retained_clock<'a>(
             u128,
         ) -> Result<(), RecordingRefusal>,
     >,
-) -> Result<
-    (
-        RecordingAssessment,
-        lifecycle::AdmittedRecording,
-        CheckedProtocol<'a>,
-    ),
-    RecordingRefusal,
-> {
+) -> Result<RetainedAssessment<'a>, RecordingRefusal> {
     assess_with_input_retained_by(
         package,
         selected_protocol,
         bytes,
-        population,
-        capacities,
+        selection,
         join_tables,
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
         original_indices,
-        &mut |_, _| Ok(()),
-        &mut |raw| {
-            let text = lifecycle::original_definition_text(raw, bytes)?;
-            fsl_foundation::node_wire::node_key_from_text(text).map_err(|error| {
-                RecordingRefusal::native_prefix_failure(
-                    fsl_replay::NativeProtocolPrefixRefusal::NodeWire(error),
-                )
-            })
+        RecordingCharges {
+            charge: &mut |_, _| Ok(()),
+            definition: &mut |raw| {
+                let text = lifecycle::original_definition_text(raw, bytes)?;
+                fsl_foundation::node_wire::node_key_from_text(text).map_err(|error| {
+                    RecordingRefusal::native_prefix_failure(
+                        fsl_replay::NativeProtocolPrefixRefusal::NodeWire(error),
+                    )
+                })
+            },
+            clock_charge,
         },
-        clock_charge,
     )
 }
 
@@ -2231,25 +2168,17 @@ fn assess_with_native_definitions<'a, M: fsl_eval::simulation::protocol::MemoryM
     package: &CheckedPackage<'a, '_>,
     selected_protocol: &str,
     bytes: &[u8],
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    selection: RecordingSelection<'_>,
     join_tables: Option<&JoinTables>,
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     original_indices: Option<(&[usize], usize)>,
-    system: &fsl_eval::simulation::protocol::ProtocolSystem<'a, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    locus: filament_contract_model::NativeJoinLocus,
-) -> Result<
-    (
-        RecordingAssessment,
-        lifecycle::AdmittedRecording,
-        CheckedProtocol<'a>,
-    ),
-    RecordingRefusal,
-> {
+    native: NativeSubject<'_, 'a, M>,
+) -> Result<RetainedAssessment<'a>, RecordingRefusal> {
+    let NativeSubject {
+        system,
+        original,
+        cancel,
+        locus,
+    } = native;
     if !lifecycle::same_original_scope(package, selected_protocol, system) {
         return Err(RecordingRefusal::fault(
             "recording-original-native-scope",
@@ -2260,34 +2189,32 @@ fn assess_with_native_definitions<'a, M: fsl_eval::simulation::protocol::MemoryM
         package,
         Some(selected_protocol),
         bytes,
-        population,
-        capacities,
+        selection,
         join_tables,
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
         original_indices,
-        &mut |kind, amount| {
-            fsl_replay::protocol_analysis::admit_native_protocol_charge(
-                system, original, cancel, kind, amount, locus,
-            )
-            .map_err(RecordingRefusal::native_prefix_failure)
-        },
-        &mut |raw| {
-            fsl_replay::protocol_analysis::admit_native_protocol_charge(
-                system,
-                original,
-                cancel,
-                filament_contract_model::NativeJoinChargeKind::Work,
-                raw.source.len() as u128,
-                locus,
-            )
-            .map_err(RecordingRefusal::native_prefix_failure)?;
-            let text = lifecycle::original_definition_text(raw, bytes)?;
-            fsl_replay::read_native_protocol_node_key(system, original, cancel, text, locus)
+        RecordingCharges {
+            charge: &mut |kind, amount| {
+                fsl_replay::protocol_analysis::admit_native_protocol_charge(
+                    system, original, cancel, kind, amount, locus,
+                )
                 .map_err(RecordingRefusal::native_prefix_failure)
+            },
+            definition: &mut |raw| {
+                fsl_replay::protocol_analysis::admit_native_protocol_charge(
+                    system,
+                    original,
+                    cancel,
+                    filament_contract_model::NativeJoinChargeKind::Work,
+                    raw.source.len() as u128,
+                    locus,
+                )
+                .map_err(RecordingRefusal::native_prefix_failure)?;
+                let text = lifecycle::original_definition_text(raw, bytes)?;
+                fsl_replay::read_native_protocol_node_key(system, original, cancel, text, locus)
+                    .map_err(RecordingRefusal::native_prefix_failure)
+            },
+            clock_charge: None,
         },
-        None,
     )
 }
 
@@ -2297,34 +2224,11 @@ fn assess_with_input_retained_by<'a>(
     package: &CheckedPackage<'a, '_>,
     selected_protocol: Option<&str>,
     bytes: &[u8],
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    selection: RecordingSelection<'_>,
     join_tables: Option<&JoinTables>,
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     original_indices: Option<(&[usize], usize)>,
-    charge: &mut dyn FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
-    definition: &mut dyn FnMut(
-        &ObservationEvidence,
-    ) -> Result<filament_exact::NodeKey, RecordingRefusal>,
-    clock_charge: Option<
-        &mut dyn FnMut(
-            filament_contract_model::NativeJoinChargeKind,
-            u128,
-        ) -> Result<(), RecordingRefusal>,
-    >,
-) -> Result<
-    (
-        RecordingAssessment,
-        lifecycle::AdmittedRecording,
-        CheckedProtocol<'a>,
-    ),
-    RecordingRefusal,
-> {
+    charges: RecordingCharges<'_, '_>,
+) -> Result<RetainedAssessment<'a>, RecordingRefusal> {
     // Keep canonical duplicate admission ahead of Value-backed evidence fields.
     // This is the supplied byte extent, not a new native authority allowance.
     let extent = u64::try_from(bytes.len()).map_err(|_| {
@@ -2367,23 +2271,18 @@ fn assess_with_input_retained_by<'a>(
     admit_workflow_identity(
         &protocol,
         &mut document,
-        selected_execution_instance,
-        selected_workflow_bindings,
+        selection.execution_instance,
+        selection.workflow_bindings,
         original_indices,
     )?;
     assess_admitted_input(
-        package,
-        &protocol,
+        (package, &protocol),
         document,
-        population,
-        capacities,
+        selection,
         join_tables,
-        compensation_limits,
         bytes.len(),
         original_indices.map(|(indices, _)| indices),
-        charge,
-        definition,
-        clock_charge,
+        charges,
     )
     .map(|(assessment, admitted)| (assessment, admitted, protocol))
     .map_err(|mut refusal| {
@@ -2398,29 +2297,24 @@ fn assess_with_input_retained_by<'a>(
 #[implements("FR-991-AC-4")]
 #[implements("FR-895-AC-52")]
 fn assess_admitted_input<'tables>(
-    package: &CheckedPackage<'_, '_>,
-    protocol: &CheckedProtocol<'_>,
+    (package, protocol): (&CheckedPackage<'_, '_>, &CheckedProtocol<'_>),
     mut document: RecordingDocument<'tables>,
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    selection: RecordingSelection<'_>,
     join_tables: Option<&'tables JoinTables>,
-    compensation_limits: &RecordingCompensationLimits,
     input_bytes: usize,
     original_indices: Option<&[usize]>,
-    charge: &mut dyn FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
-    definition: &mut dyn FnMut(
-        &ObservationEvidence,
-    ) -> Result<filament_exact::NodeKey, RecordingRefusal>,
-    clock_charge: Option<
-        &mut dyn FnMut(
-            filament_contract_model::NativeJoinChargeKind,
-            u128,
-        ) -> Result<(), RecordingRefusal>,
-    >,
+    RecordingCharges {
+        charge,
+        definition,
+        clock_charge,
+    }: RecordingCharges<'_, '_>,
 ) -> Result<(RecordingAssessment, lifecycle::AdmittedRecording), RecordingRefusal> {
+    let RecordingSelection {
+        population,
+        capacities,
+        compensation_limits,
+        ..
+    } = selection;
     document.join_tables = match join_tables {
         Some(tables) => Cow::Borrowed(tables),
         None => Cow::Owned(predicate_join_tables(package, protocol)?),
@@ -3454,8 +3348,6 @@ struct DuplicateDeliveryEvidence {
     channel: String,
     message: serde_json::Value,
     delivery_keys: Vec<serde_json::Value>,
-    receive_positions: Vec<usize>,
-    policy: ChannelDelivery,
 }
 
 fn duplicate_deliveries(
@@ -3464,10 +3356,7 @@ fn duplicate_deliveries(
 ) -> Vec<DuplicateDeliveryEvidence> {
     let mut received = BTreeMap::<
         (String, String),
-        (
-            serde_json::Value,
-            BTreeMap<String, (serde_json::Value, Vec<usize>)>,
-        ),
+        (serde_json::Value, BTreeMap<String, serde_json::Value>),
     >::new();
     for pair in &document.correlations {
         let send = &document.observations[pair.send];
@@ -3491,33 +3380,23 @@ fn duplicate_deliveries(
         deliveries
             .1
             .entry(delivery.to_string())
-            .or_insert_with(|| (delivery.clone(), Vec::new()))
-            .1
-            .push(pair.receive);
+            .or_insert_with(|| delivery.clone());
     }
 
     received
         .into_iter()
         .filter_map(|((channel_name, _), (message, deliveries))| {
-            if deliveries.len() < 2 {
-                return None;
-            }
-            let channel = protocol
+            let declared = protocol
                 .channels
                 .iter()
-                .find(|entry| entry.name == channel_name)?;
+                .any(|entry| entry.name == channel_name);
+            if deliveries.len() < 2 || !declared {
+                return None;
+            }
             Some(DuplicateDeliveryEvidence {
                 channel: channel_name,
                 message,
-                delivery_keys: deliveries
-                    .values()
-                    .map(|(identity, _)| identity.clone())
-                    .collect(),
-                receive_positions: deliveries
-                    .values()
-                    .flat_map(|(_, positions)| positions.iter().copied())
-                    .collect(),
-                policy: channel.delivery,
+                delivery_keys: deliveries.into_values().collect(),
             })
         })
         .collect()
@@ -4033,7 +3912,8 @@ fn compiled_edge_obligations(
     for edge in &protocol.edges {
         if !matches!(
             edge.kind(),
-            filament_checked::model::protocol::EdgeKind::Message | filament_checked::model::protocol::EdgeKind::Effect
+            filament_checked::model::protocol::EdgeKind::Message
+                | filament_checked::model::protocol::EdgeKind::Effect
         ) {
             continue;
         }
@@ -4132,7 +4012,8 @@ fn compiled_edge_obligations(
                 continue;
             }
             for (source_pos, target_pos) in pairs {
-                let send_receive_mismatch = edge.kind() == filament_checked::model::protocol::EdgeKind::Message
+                let send_receive_mismatch = edge.kind()
+                    == filament_checked::model::protocol::EdgeKind::Message
                     && !correlation_matches(
                         protocol,
                         &document.observations[source_pos],
@@ -4414,7 +4295,9 @@ fn control_obligations(
                                 }
                             })
                         }
-                        filament_checked::model::protocol::CheckedJoinPolicy::Predicate { function } => {
+                        filament_checked::model::protocol::CheckedJoinPolicy::Predicate {
+                            function,
+                        } => {
                             let mut labels = parallel.joined().to_vec();
                             labels.sort();
                             let arguments = labels
@@ -4989,9 +4872,7 @@ fn compensation_registration_obligations(
                         .any(|violation| violation != "retry-bound-exceeded")
                 {
                     Some(RecordingCause::Misordered)
-                } else if violation {
-                    Some(RecordingCause::Unexpected)
-                } else if !recovery_valid {
+                } else if violation || !recovery_valid {
                     Some(RecordingCause::Unexpected)
                 } else if pending {
                     None
@@ -5023,8 +4904,12 @@ fn requirement_obligations(
             CheckedPackage::Source(source) => Some(*source),
             CheckedPackage::Package(_) | CheckedPackage::PackageBorrowed(_) => None,
         };
-        let temporal =
-            source.and_then(|package| package.graph().temporal_clauses().get(requirement.temporal()));
+        let temporal = source.and_then(|package| {
+            package
+                .graph()
+                .temporal_clauses()
+                .get(requirement.temporal())
+        });
         let result = temporal.and_then(|clause| {
             let subject = clause.clause().over().1.clone();
             let package = source?;
@@ -5044,12 +4929,12 @@ fn requirement_obligations(
             let packages = fsl_semantics::model::intake::ModelPackageInput::new();
             let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
             let sources = [];
-            let request = crate::monitor::MonitorRequest {
-                clauses: vec![crate::monitor::MonitorClause {
+            let request = fsl_monitor::monitor::MonitorRequest {
+                clauses: vec![fsl_monitor::monitor::MonitorClause {
                     name: clause.clause().name().to_owned(),
                     over: None,
                 }],
-                trace: crate::monitor::MonitorTrace::Samples {
+                trace: fsl_monitor::monitor::MonitorTrace::Samples {
                     subject,
                     samples: &samples,
                 },
@@ -5058,7 +4943,7 @@ fn requirement_obligations(
                 sources: &sources,
                 temporal_selections: &[],
             };
-            let limits = crate::monitor::MonitorLimits {
+            let limits = fsl_monitor::monitor::MonitorLimits {
                 observation: fsl_semantics::model::observation::ObservationLimits::default(),
                 normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(
                 ),
@@ -5075,25 +4960,31 @@ fn requirement_obligations(
                     result_units: u64::MAX,
                     projection_bytes: u64::MAX,
                 },
-                max_window_values: crate::monitor::DEFAULT_MAX_WINDOW_VALUES,
-                retained_positions: crate::monitor::DEFAULT_RETAINED_POSITIONS,
-                retained_identities: crate::monitor::DEFAULT_RETAINED_IDENTITIES,
+                max_window_values: fsl_monitor::monitor::DEFAULT_MAX_WINDOW_VALUES,
+                retained_positions: fsl_monitor::monitor::DEFAULT_RETAINED_POSITIONS,
+                retained_identities: fsl_monitor::monitor::DEFAULT_RETAINED_IDENTITIES,
             };
-            let outcome =
-                crate::monitor::monitor(package, &request, &limits, &filament_exact::Cancel::new())
-                    .ok()?
-                    .into_value();
+            let outcome = fsl_monitor::monitor::monitor(
+                package,
+                &request,
+                &limits,
+                &filament_exact::Cancel::new(),
+            )
+            .ok()?
+            .into_value();
             outcome.records.first().map(|record| record.verdict)
         });
         let (verdict, cause) = match result {
-            Some(crate::monitor::MonitorVerdict::Tested) => (RecordingVerdict::Satisfied, None),
+            Some(fsl_monitor::monitor::MonitorVerdict::Tested) => {
+                (RecordingVerdict::Satisfied, None)
+            }
             Some(
-                crate::monitor::MonitorVerdict::Violated
-                | crate::monitor::MonitorVerdict::Undefined,
+                fsl_monitor::monitor::MonitorVerdict::Violated
+                | fsl_monitor::monitor::MonitorVerdict::Undefined,
             ) => (RecordingVerdict::Violated, Some(RecordingCause::Unexpected)),
             // False guards create no obligation: a closed recording has no
             // continuation that could activate one, an open recording may.
-            Some(crate::monitor::MonitorVerdict::Inactive) => {
+            Some(fsl_monitor::monitor::MonitorVerdict::Inactive) => {
                 if document.closure.state == "closed" {
                     (RecordingVerdict::Satisfied, None)
                 } else {
@@ -5234,72 +5125,49 @@ fn channel_premise_obligations(
                 }
             }
         }
-        if violated.is_none() {
-            if !matches!(channel.ordering, Ordering::Unordered) {
-                let mut keyed_pairs = BTreeMap::<String, Vec<(usize, usize)>>::new();
-                for (send, delivered_receives) in &delivered {
-                    let value =
-                        evaluate_fifo_channel_key(package, document, &channel.ordering, *send)
-                            .map(|value| format!("key:{value:?}"));
-                    let Some(value) = value else {
-                        undecided = true;
-                        continue;
-                    };
-                    if let Some(receive) = delivered_receives.iter().min() {
-                        keyed_pairs
-                            .entry(value.clone())
-                            .or_default()
-                            .push((*send, *receive));
-                    }
+        if violated.is_none() && !matches!(channel.ordering, Ordering::Unordered) {
+            let mut keyed_pairs = BTreeMap::<String, Vec<(usize, usize)>>::new();
+            for (send, delivered_receives) in &delivered {
+                let value = evaluate_fifo_channel_key(package, document, &channel.ordering, *send)
+                    .map(|value| format!("key:{value:?}"));
+                let Some(value) = value else {
+                    undecided = true;
+                    continue;
+                };
+                if let Some(receive) = delivered_receives.iter().min() {
+                    keyed_pairs
+                        .entry(value.clone())
+                        .or_default()
+                        .push((*send, *receive));
                 }
-                let mut fifo_violations = Vec::new();
-                for pairs in keyed_pairs.values() {
-                    for (first_index, (first_send, first_receive)) in pairs.iter().enumerate() {
-                        for (second_send, second_receive) in pairs.iter().skip(first_index + 1) {
-                            if causally_after(protocol, document, *second_send, *first_send)
-                                && causally_after(
-                                    protocol,
-                                    document,
-                                    *first_receive,
-                                    *second_receive,
-                                )
-                            {
-                                fifo_violations.push((
-                                    (*first_send, *second_send),
-                                    vec![
-                                        *second_receive,
-                                        *first_receive,
-                                        *first_send,
-                                        *second_send,
-                                    ],
-                                ));
-                            }
-                            if causally_after(protocol, document, *first_send, *second_send)
-                                && causally_after(
-                                    protocol,
-                                    document,
-                                    *second_receive,
-                                    *first_receive,
-                                )
-                            {
-                                fifo_violations.push((
-                                    (*first_send, *second_send),
-                                    vec![
-                                        *first_receive,
-                                        *second_receive,
-                                        *second_send,
-                                        *first_send,
-                                    ],
-                                ));
-                            }
+            }
+            let mut fifo_violations = Vec::new();
+            for pairs in keyed_pairs.values() {
+                for (first_index, (first_send, first_receive)) in pairs.iter().enumerate() {
+                    for (second_send, second_receive) in pairs.iter().skip(first_index + 1) {
+                        if causally_after(protocol, document, *second_send, *first_send)
+                            && causally_after(protocol, document, *first_receive, *second_receive)
+                        {
+                            fifo_violations.push((
+                                (*first_send, *second_send),
+                                vec![*second_receive, *first_receive, *first_send, *second_send],
+                            ));
+                        }
+                        if causally_after(protocol, document, *first_send, *second_send)
+                            && causally_after(protocol, document, *second_receive, *first_receive)
+                        {
+                            fifo_violations.push((
+                                (*first_send, *second_send),
+                                vec![*first_receive, *second_receive, *second_send, *first_send],
+                            ));
                         }
                     }
                 }
-                fifo_violations.sort_by_key(|(send_pair, _)| *send_pair);
-                if let Some((_, evidence)) = fifo_violations.into_iter().next() {
-                    violated = Some(RecordingCause::Misordered);
-                    witness = evidence;
-                }
+            }
+            fifo_violations.sort_by_key(|(send_pair, _)| *send_pair);
+            if let Some((_, evidence)) = fifo_violations.into_iter().next() {
+                violated = Some(RecordingCause::Misordered);
+                witness = evidence;
             }
         }
         if violated.is_none()
@@ -6014,7 +5882,7 @@ impl<'t, M: fsl_eval::simulation::protocol::MemoryModel> Fold for RecordingValue
                     .and_then(serde_json::Value::as_str)
                     .ok_or(None)?;
                 native
-                    .recording_reference(population, key, declared)
+                    .recording_reference(&PopulationKey::decode(population.into()), key, declared)
                     .map_err(Some)?
                     .map(Value::Reference)
             }
@@ -6263,7 +6131,7 @@ fn evaluate_fifo_channel_key(
             },
         ) => {
             let payload =
-                recording_value(record, &binder.value_type(), package.graph().scope().types())?;
+                recording_value(record, binder.value_type(), package.graph().scope().types())?;
             fsl_eval::value::evaluate_protocol_slot(
                 package,
                 key,
@@ -6380,7 +6248,7 @@ fn evaluate_body_value_with_meter<'a>(
         let Some(record) = source.record.as_ref() else {
             continue;
         };
-        frame[slot] = recording_value(record, &binder.value_type(), types);
+        frame[slot] = recording_value(record, binder.value_type(), types);
     }
     let body = body.into();
     let evaluation = match (package, body) {
@@ -6482,16 +6350,20 @@ pub fn recording_assessment_native<'a, M: fsl_eval::simulation::protocol::Memory
         &input,
         system.protocol_name(),
         bytes,
+        RecordingSelection {
+            population: None,
+            capacities: &[],
+            compensation_limits,
+            execution_instance: selected_execution_instance,
+            workflow_bindings: selected_workflow_bindings,
+        },
         None,
-        &[],
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
-        None,
-        system,
-        original,
-        cancel,
-        locus,
+        NativeSubject {
+            system,
+            original,
+            cancel,
+            locus,
+        },
         |assessment, _admitted, _deciding_key| {
             super::conformance::recording_output_funded(
                 assessment,
@@ -6551,15 +6423,19 @@ pub fn recording_assessment_native_prefixes<
         &input,
         system.protocol_name(),
         bytes,
-        None,
-        &[],
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
-        system,
-        original,
-        cancel,
-        locus,
+        RecordingSelection {
+            population: None,
+            capacities: &[],
+            compensation_limits,
+            execution_instance: selected_execution_instance,
+            workflow_bindings: selected_workflow_bindings,
+        },
+        NativeSubject {
+            system,
+            original,
+            cancel,
+            locus,
+        },
         |assessment, _admitted, _deciding_key| {
             super::conformance::recording_output_funded(
                 assessment,
@@ -6595,11 +6471,13 @@ pub fn recording_assessment_package(
         &CheckedPackage::Package(Box::new(input.clone())),
         selected_protocol,
         bytes,
-        None,
-        &[],
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
+        RecordingSelection {
+            population: None,
+            capacities: &[],
+            compensation_limits,
+            execution_instance: selected_execution_instance,
+            workflow_bindings: selected_workflow_bindings,
+        },
     )
 }
 
@@ -6951,7 +6829,8 @@ fn earlier_steps_precede(
     let body_level = ancestry
         .windows(2)
         .rposition(|pair| {
-            pair[0].kind().label() == "repeat" && pair[0].children().first() == Some(&pair[1].node())
+            pair[0].kind().label() == "repeat"
+                && pair[0].children().first() == Some(&pair[1].node())
         })
         .map(|index| index + 1);
     let mut own: Vec<usize> = (0..document.observations.len())
@@ -6987,8 +6866,9 @@ fn earlier_steps_precede(
             // step only when the recording identifies its outer iteration.
             let body_repeat = level.checked_sub(1).and_then(|repeat_level| {
                 let repeat = ancestry[repeat_level];
-                (repeat.kind().label() == "repeat" && repeat.children().first() == Some(&parent.node()))
-                    .then_some(repeat_level)
+                (repeat.kind().label() == "repeat"
+                    && repeat.children().first() == Some(&parent.node()))
+                .then_some(repeat_level)
             });
             let choice_iteration_unknown = body_repeat.is_some_and(|repeat_level| {
                 repeat_iteration(protocol, document, position, ancestry, repeat_level).is_none()
@@ -7016,7 +6896,9 @@ fn earlier_steps_precede(
                     &mut preds,
                 );
             }
-        } else if parent.kind().label() == "repeat" && parent.children().get(1) == Some(&child.node()) {
+        } else if parent.kind().label() == "repeat"
+            && parent.children().get(1) == Some(&child.node())
+        {
             // The `exhausted` path runs once after the last iteration.
             last_iteration(protocol, document, position, parent, &mut preds);
         }
@@ -7283,7 +7165,10 @@ enum Reach<'r> {
     /// observation, then its children's predecessors.
     Case(&'r filament_checked::model::protocol::CheckedControl),
     /// A branch of a `parallel`: its children's predecessors.
-    Branch(&'r filament_checked::model::protocol::CheckedControl, Option<usize>),
+    Branch(
+        &'r filament_checked::model::protocol::CheckedControl,
+        Option<usize>,
+    ),
 }
 
 /// What an open node of the [`Predecessors`] walk does after its children.
@@ -7318,7 +7203,10 @@ struct Predecessors<'r, 'p, 'o, 'tables> {
 impl<'r> Predecessors<'r, '_, '_, '_> {
     /// The node of the last iteration of `repeat` begun causally before the
     /// step: its body with that iteration, or `None` for zero iterations.
-    fn last_iteration(&self, repeat: &filament_checked::model::protocol::CheckedControl) -> Option<Reach<'r>> {
+    fn last_iteration(
+        &self,
+        repeat: &filament_checked::model::protocol::CheckedControl,
+    ) -> Option<Reach<'r>> {
         let body = repeat.children().first()?;
         let iterations = iteration_count(self.protocol, self.document, self.position, *body);
         (iterations > 0).then_some(Reach::Node(*body, Some(iterations)))
@@ -7378,7 +7266,11 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
             Reach::Case(case) => {
                 self.out
                     .push(Predecessor::Node(qualified_name(protocol, case)));
-                kids.extend(case.children().iter().map(|child| Reach::Node(*child, None)));
+                kids.extend(
+                    case.children()
+                        .iter()
+                        .map(|child| Reach::Node(*child, None)),
+                );
                 return Ok(Entered::Open(Gather::Plain));
             }
             Reach::Branch(branch, occurrence) => {
@@ -7649,7 +7541,8 @@ fn repeat_control_verdict(
         .take(repeat_path.len().saturating_sub(1))
         .filter_map(|(level, ancestor)| {
             (ancestor.kind().label() == "repeat"
-                && ancestor.children().first().copied() == repeat_path.get(level + 1).map(|child| child.node()))
+                && ancestor.children().first().copied()
+                    == repeat_path.get(level + 1).map(|child| child.node()))
             .then_some(level)
         })
         .collect::<Vec<_>>();
@@ -7819,7 +7712,8 @@ fn after_cancel(
         let cancels = parallel.kind().label() == "parallel"
             && protocol.parallels.iter().any(|entry| {
                 entry.node() == parallel.node()
-                    && entry.outstanding() == Some(filament_checked::model::protocol::CheckedOutstanding::Cancel)
+                    && entry.outstanding()
+                        == Some(filament_checked::model::protocol::CheckedOutstanding::Cancel)
             });
         if !cancels {
             return false;
@@ -7828,7 +7722,8 @@ fn after_cancel(
         let repeats: Vec<usize> = (0..level)
             .filter(|candidate| {
                 ancestry[*candidate].kind().label() == "repeat"
-                    && ancestry[*candidate].children().first() == Some(&ancestry[candidate + 1].node())
+                    && ancestry[*candidate].children().first()
+                        == Some(&ancestry[candidate + 1].node())
             })
             .collect();
         // The steps after this `parallel` in every enclosing sequence.
@@ -7918,7 +7813,8 @@ fn predicate_join_tables(
 ) -> Result<JoinTables, RecordingRefusal> {
     let mut tables = BTreeMap::new();
     for parallel in &protocol.parallels {
-        let filament_checked::model::protocol::CheckedJoinPolicy::Predicate { function } = &parallel.policy()
+        let filament_checked::model::protocol::CheckedJoinPolicy::Predicate { function } =
+            &parallel.policy()
         else {
             continue;
         };
@@ -7983,7 +7879,7 @@ fn control_repeat_limit(
         .filter(|control| {
             control.kind().label() == "repeat"
                 && control.path().len() < target.path().len()
-                && target.path().starts_with(&control.path())
+                && target.path().starts_with(control.path())
         })
         .filter_map(|control| {
             protocol
@@ -8073,7 +7969,8 @@ fn observation_owned_by(protocol: &CheckedProtocol, observation: &Observation) -
                 .rev()
                 .find_map(|(index, _)| {
                     let ancestor = protocol.controls.controls().iter().find(|control| {
-                        control.path() == &case.path()[..=index] && control.kind().label() == "choice"
+                        control.path() == &case.path()[..=index]
+                            && control.kind().label() == "choice"
                     })?;
                     protocol
                         .owners
@@ -8086,7 +7983,8 @@ fn observation_owned_by(protocol: &CheckedProtocol, observation: &Observation) -
 
     if owner.is_none() && observation.kind == ObservationKind::Effect {
         let attempt = protocol.edges.iter().find(|edge| {
-            edge.kind() == filament_checked::model::protocol::EdgeKind::Effect && edge.to().node() == node
+            edge.kind() == filament_checked::model::protocol::EdgeKind::Effect
+                && edge.to().node() == node
         });
         if let Some(attempt) = attempt {
             owner = protocol
@@ -8336,13 +8234,13 @@ mod tests {
 mod walk_tests {
     use super::super::recording_input::{Obligations, Slots};
     use super::*;
+    use filament_checked::model::protocol::CheckedControl;
+    use filament_checked::model::protocol::CheckedControlTree;
     use filament_exact::{NodeKey, PathSegment, Presence};
     use filament_semantic_value::declaration::{
         CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
     };
     use filament_semantic_value::protocol::ProtocolNodeKind;
-    use filament_checked::model::protocol::CheckedControl;
-use filament_checked::model::protocol::CheckedControlTree;
     use ix_trace_rs::trace;
 
     #[trace("FR-990-AC-12")]
@@ -8978,7 +8876,9 @@ use filament_checked::model::protocol::CheckedControlTree;
                     control_path_recursive(&protocol, root, *target, &mut recursive)
                 );
                 let ids = |path: &[&CheckedControl]| {
-                    path.iter().map(|control| control.node()).collect::<Vec<_>>()
+                    path.iter()
+                        .map(|control| control.node())
+                        .collect::<Vec<_>>()
                 };
                 assert_eq!(ids(&walked), ids(&recursive));
             }
@@ -9303,11 +9203,7 @@ pub(super) fn assess_selected_recording_against_decision(
     original: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     selected_protocol: &str,
     bytes: &[u8],
-    population: Option<&[ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    selection: RecordingSelection<'_>,
     expected: &filament_exact::NodeKey,
     cancel: &filament_exact::Cancel,
 ) -> Result<(RecordingAssessment, bool), RecordingRefusal> {
@@ -9348,12 +9244,8 @@ pub(super) fn assess_selected_recording_against_decision(
         &input,
         Some(selected_protocol),
         bytes,
-        population,
-        capacities,
+        selection,
         None,
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
         None,
         clock,
     )?;
@@ -9409,11 +9301,13 @@ pub fn recording_assessment_decision(
         original,
         selected_protocol,
         bytes,
-        population,
-        capacities,
-        compensation_limits,
-        selected_execution_instance,
-        selected_workflow_bindings,
+        RecordingSelection {
+            population,
+            capacities,
+            compensation_limits,
+            execution_instance: selected_execution_instance,
+            workflow_bindings: selected_workflow_bindings,
+        },
         expected,
         cancel,
     )?;

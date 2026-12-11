@@ -153,9 +153,9 @@ use fsl_replay::{
 
 use ix_trace_rs::implements;
 
-use crate::model_check::refusal::HyperRefusal;
-use super::check::{atom_refusal, empty_cause, not_simulated, widen, BOUND_POSITIONS, EN1_STATE_OVERHEAD_BYTES};
-use crate::model_check::refusal::{fault, ModelCheckRefusal};
+use super::check::{
+    atom_refusal, empty_cause, not_simulated, widen, BOUND_POSITIONS, EN1_STATE_OVERHEAD_BYTES,
+};
 use super::fair_walk::{tree_path, FairModel};
 use super::graph::{
     retain_reduced_admitting_with_accounting, retain_with_fingerprint, GraphExploration,
@@ -164,6 +164,8 @@ use super::graph::{
 };
 use super::reduce;
 use crate::engine_kernel::subject::published_item_budget;
+use crate::model_check::refusal::HyperRefusal;
+use crate::model_check::refusal::{fault, ModelCheckRefusal};
 
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_route::reductions::Reductions;
@@ -173,10 +175,10 @@ mod alias;
 mod projected;
 mod single;
 
+use crate::engine_kernel::instance_tuples::{claim_instance_tuples, ParameterRequest};
 pub use alias::{alias_provisions, alias_system};
 #[cfg(feature = "test-support")]
 pub use closed_read::{read_closed_undefined, ClosedRead};
-use crate::engine_kernel::instance_tuples::{claim_instance_tuples, ParameterRequest};
 
 pub(crate) use single::check_single_existential_capturing;
 pub use single::{check_single_existential, SingleExistentialRequest, SingleExistentialRun};
@@ -193,33 +195,6 @@ pub(super) fn atom_halt(stop: fsl_eval::model_subject::AtomStop) -> ModelCheckRe
 const RETAINED_STOP: CatalogCode = CatalogCode::new("resource_exhausted", "limit-reached");
 
 type HyperGraph = RetainedGraph<HyperState, HyperTransition, HyperFinding, HyperReconstruction>;
-
-macro_rules! retained_hyper_product {
-    ($product:ty) => {
-        impl RetainedTransitionSystem for $product {
-            type Reconstruction = HyperReconstruction;
-
-            fn reconstruction(
-                &self,
-                state: &Self::State,
-            ) -> Result<Self::Reconstruction, filament_canonical::Error> {
-                self.reconstruction_data(state)
-            }
-
-            fn restore(
-                &self,
-                reconstruction: &Self::Reconstruction,
-            ) -> Result<Self::State, StateRebuildError> {
-                self.restore_reconstruction(reconstruction)
-                    .map_err(|error| StateRebuildError::Restore(error.to_string()))
-            }
-        }
-    };
-}
-
-retained_hyper_product!(HyperProduct<'_, '_>);
-retained_hyper_product!(WitnessProduct<'_, '_>);
-retained_hyper_product!(ProjectedProduct<'_, '_>);
 
 /// One EN-1 run over an HP-2, HP-3 or HP-6 item (FR-176, FR-177, FR-178
 /// Inputs).
@@ -383,7 +358,7 @@ fn check_hyper_inner(
         instances
     };
     let evaluator_clause = clause;
-    let copy = fsl_eval::hyper::fairness_preserving_copy_group(&evaluator_clause);
+    let copy = fsl_eval::hyper::fairness_preserving_copy_group(evaluator_clause);
     let run = Run {
         accounting: accounting.map(RefCell::new),
         used_reductions,
@@ -545,7 +520,7 @@ fn instances(
             .ok_or_else(|| fault("a-parameter-names-an-alias-of-the-clause"))?;
         requests.push(ParameterRequest {
             name: parameter.name(),
-            object: &parameter.object(),
+            object: parameter.object(),
             system,
         });
     }
@@ -3005,7 +2980,7 @@ impl<'a> Run<'_, 'a> {
         };
         let mut meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
         let evaluator_clause = self.request.clause;
-        let outcome = evaluate_tuple(&evaluator_clause, &components, &mut letters, &mut meter)
+        let outcome = evaluate_tuple(evaluator_clause, &components, &mut letters, &mut meter)
             .map_err(|_| fault("the-evaluator-reads-the-lasso"))?;
         Ok(match outcome {
             TemporalOutcome::Violated { at } => Ok(at.index()),

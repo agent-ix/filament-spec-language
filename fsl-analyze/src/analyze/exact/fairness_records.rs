@@ -11,15 +11,10 @@
 //! declaration-key, identity and encoding step, and its storage per retained
 //! record. It does no round-based analysis.
 
-use filament_canonical::{Encode, Sink, Writer};
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
-use filament_checked::model::probabilistic::ReachTarget;
 use filament_checked::model::temporal::FormulaNode;
-use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::UnaryTemporal;
+use filament_canonical::{Encode, Sink, Writer};
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Identifier, Meter, NodeKey, NodePathIter};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_eval::simulation::model::{ModelKeyError, ModelSystem};
@@ -28,6 +23,10 @@ use fsl_replay::{
     FairnessRecord, ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
     ProbabilityKeyAdmission,
 };
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::ReachTarget;
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;

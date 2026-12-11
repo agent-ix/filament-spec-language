@@ -774,7 +774,7 @@ fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
 
 fn over(key: &str) -> OverObject {
     OverObject {
-        population: fixture::id("counters"),
+        population: fsl_semantics::model::key::PopulationKey::decode(fixture::id("counters")),
         key: key.to_owned(),
     }
 }
@@ -1633,7 +1633,7 @@ fn observed_replay_request(
         target.clone(),
     );
     wire.replay_target.over = Some(ReplayOverBinding {
-        population: fixture::id("counters"),
+        population: fsl_semantics::model::key::PopulationKey::decode(fixture::id("counters")),
         key: "c1".to_owned(),
     });
     let kind = match expectation {
@@ -1647,7 +1647,7 @@ fn observed_replay_request(
                 .position(|node| {
                     matches!(
                         node,
-                        filament_checked::model::temporal::FormulaNode::Holds { .. }
+                        filament_checked::model::temporal::FormulaNode::Holds
                     )
                 })
                 .and_then(|index| clause_node.clause().formula().node_id(index))
@@ -5167,9 +5167,8 @@ fn a_violation_without_its_counterexample_is_a_record_error() {
     }));
     assert!(matches!(
         crate::OutcomeDocument::from_clause_runs(None, [("V", &run)]),
-        Err(crate::ClauseRunNotAnItem::Record(
-            crate::spine::NativeRunResultError::Counterexample
-        ))
+        Err(crate::ClauseRunNotAnItem::Record(error))
+            if matches!(error.as_ref(), crate::spine::NativeRunResultError::Counterexample)
     ));
 }
 

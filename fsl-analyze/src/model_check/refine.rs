@@ -73,9 +73,6 @@ use fsl_replay::{
 };
 use ix_trace_rs::implements;
 
-#[cfg(test)]
-use super::refinement_kernel::{check_protocol_initial, check_protocol_step};
-
 use super::check::{not_simulated, widen, BOUND_POSITIONS};
 use super::fair_summary::{
     candidate_steps_relation, candidate_stutter_relation, compose_candidate_relations,
@@ -220,7 +217,7 @@ struct Failure {
 enum End {
     Violated(Box<Failure>),
     Undecided(SafetyUndecided),
-    Stopped(IncompleteCause, Option<ReachedLimit>),
+    Stopped(Box<IncompleteCause>, Option<ReachedLimit>),
     Fault(InternalFault),
     Refusal(ModelCheckRefusal),
 }
@@ -328,9 +325,9 @@ fn check_with_world(
         }
     };
     match opened {
-        Ok(outcome) => return outcome,
+        Ok(outcome) => outcome,
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::InitialStateLimit(limit))) => {
-            return Ok(RefinementOutcome {
+            Ok(RefinementOutcome {
                 safety: SafetyOutcome::Stopped {
                     cause: IncompleteCause::ResourceExhausted,
                     limit: Some(ReachedLimit {
@@ -340,16 +337,16 @@ fn check_with_world(
                     stats: RunStats::default(),
                 },
                 liveness: None,
-            });
+            })
         }
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::InitialEncoding)) => {
-            return Ok(RefinementOutcome {
+            Ok(RefinementOutcome {
                 safety: SafetyOutcome::Fault {
                     fault: InternalFault::new("refinement-check", "state-encodes"),
                     stats: RunStats::default(),
                 },
                 liveness: None,
-            });
+            })
         }
         // FSL FR-630: building the abstract initial states from the mapping
         // stopped on a budget, which settles the run V-7 naming it.
@@ -378,7 +375,7 @@ fn check_with_world(
                 match expansion_end(stop, &simulation.meter, simulation.expansion.max_candidates) {
                     End::Fault(fault) => SafetyOutcome::Fault { fault, stats },
                     End::Stopped(cause, limit) => SafetyOutcome::Stopped {
-                        cause,
+                        cause: *cause,
                         limit,
                         stats,
                     },
@@ -386,12 +383,12 @@ fn check_with_world(
                         return Err(fault("the-abstract-initial-states-build"));
                     }
                 };
-            return Ok(RefinementOutcome {
+            Ok(RefinementOutcome {
                 safety,
                 liveness: None,
-            });
+            })
         }
-        Err(refusal) => return Err(open_refusal(refusal)),
+        Err(refusal) => Err(open_refusal(refusal)),
     }
 }
 
@@ -477,7 +474,7 @@ fn check_opened(
                     Ok(()) if run.fingerprint.is_some() => run.fingerprint_complete(),
                     Ok(()) => SafetyOutcome::HoldsUncertified { stats: run.stats() },
                     Err(End::Stopped(cause, limit)) => SafetyOutcome::Stopped {
-                        cause,
+                        cause: *cause,
                         limit,
                         stats: run.stats(),
                     },
@@ -496,7 +493,7 @@ fn check_opened(
                     },
                 },
                 Err(End::Stopped(cause, limit)) => SafetyOutcome::Stopped {
-                    cause,
+                    cause: *cause,
                     limit,
                     stats: run.stats(),
                 },
@@ -531,7 +528,7 @@ fn check_opened(
                 stats: run.stats(),
             },
             Err(End::Stopped(cause, limit)) => SafetyOutcome::Stopped {
-                cause,
+                cause: *cause,
                 limit,
                 stats: run.stats(),
             },
@@ -584,7 +581,7 @@ fn expansion_end(
         None if stop.is_internal_failure() => {
             End::Fault(InternalFault::new("refinement-check", "model-expansion"))
         }
-        None => End::Stopped(IncompleteCause::ResourceExhausted, None),
+        None => End::Stopped(Box::new(IncompleteCause::ResourceExhausted), None),
     }
 }
 
@@ -2216,7 +2213,10 @@ impl Run<'_, '_> {
     fn poll(&self) -> Result<(), End> {
         if self.cancel.poll() {
             if let Some(source) = self.cancel.cause() {
-                return Err(End::Stopped(IncompleteCause::Cancelled { source }, None));
+                return Err(End::Stopped(
+                    Box::new(IncompleteCause::Cancelled { source }),
+                    None,
+                ));
             }
         }
         Ok(())
@@ -2224,7 +2224,7 @@ impl Run<'_, '_> {
 
     fn stopped(limit: ModelCheckLimit, value: u64) -> End {
         End::Stopped(
-            IncompleteCause::ResourceExhausted,
+            Box::new(IncompleteCause::ResourceExhausted),
             Some(ReachedLimit { limit, value }),
         )
     }
@@ -2736,7 +2736,7 @@ impl Run<'_, '_> {
             )),
             StepVerdict::NativeConstruction(stop) => Err(self.expansion_stop(stop)),
             StepVerdict::Stopped(reached) => Err(End::Stopped(
-                IncompleteCause::ResourceExhausted,
+                Box::new(IncompleteCause::ResourceExhausted),
                 Some(reached),
             )),
             StepVerdict::Fault(fault) => Err(End::Fault(fault)),
@@ -2932,7 +2932,7 @@ impl Run<'_, '_> {
                 stats: self.stats(),
             }),
             Err(End::Stopped(cause, limit)) => Ok(ModelCheckOutcome::Stopped {
-                cause,
+                cause: *cause,
                 limit,
                 stats: self.stats(),
             }),
@@ -4036,7 +4036,7 @@ mod tests {
     use fsl_eval::simulation::protocol::StepKind;
     use ix_trace_rs::trace;
 
-    use super::super::fair_summary::at_least_as_fair;
+    use super::super::fair_summary::at_least_as_fair_for_test as at_least_as_fair;
     use super::cas_fixture::{
         cas_refines_counter, failing_compensation, key, World, SPEC, UNLIMITED,
     };
@@ -4102,144 +4102,7 @@ mod tests {
 
     include!("refine_tests/second_phase_fault.rs");
 
-    /// One concrete step of [`failing_compensation`]: along each abstract
-    /// path that fails the compensation of `inc`, the engine's label takes
-    /// the class of `add` and leaves the class of `inc` enabled and not
-    /// taken, so a loop along the path does not satisfy strong fairness of
-    /// `inc`.
-    #[trace("TC-657", "FR-212-AC-5")]
-    #[test]
-    fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
-        let world = failing_compensation();
-        let systems = crate::model_check::refinement_kernel::open_protocol_systems(
-            &world.refinement(),
-            &world.concrete_request(UNLIMITED),
-            world.package(),
-            vec![world.abstract_initial()],
-            ModelInstance {
-                population: key(SPEC, "counters"),
-                key: "c".to_owned(),
-            },
-            &[],
-        )
-        .expect("the compensating protocol opens");
-        let protocol = systems.abstract_protocol.as_ref().expect("a protocol side");
-        let state = systems
-            .concrete
-            .initial_states()
-            .expect("the fixture native initial domain constructs")[0]
-            .clone();
-        let StepVerdict::Passes { post: position, .. } = check_protocol_initial(
-            &world.refinement(),
-            &systems.concrete,
-            &systems.abstract_system,
-            protocol,
-            0,
-            state.state(),
-        )
-        .expect("initial states settle")
-        .verdict
-        else {
-            panic!("the root maps");
-        };
-        let (transition, post) = systems
-            .concrete
-            .successors(&state)
-            .expect("the concrete state expands")
-            .successors
-            .into_iter()
-            .next()
-            .expect("bump is enabled");
-        let StepVerdict::Passes { taken, .. } = check_protocol_step(
-            &world.refinement(),
-            &systems.concrete,
-            &systems.abstract_system,
-            protocol,
-            &position,
-            &ConcreteStep {
-                position: 1,
-                transition: Some(&transition),
-                post: &post,
-            },
-        )
-        .verdict
-        else {
-            panic!("bump passes");
-        };
-        let traces = match *taken {
-            Taken::ProtocolTraces(traces) => traces,
-            Taken::ProtocolPathRefs(paths) => paths
-                .iter()
-                .map(crate::model_check::refinement_kernel::materialize_protocol_path)
-                .collect(),
-            other => panic!("bump takes protocol traces: {other:?}"),
-        };
-        let fairness: Vec<_> =
-            crate::model_check::refinement_kernel::abstract_operation_fairness(&world.refinement())
-                .cloned()
-                .collect();
-        let classes = abstract_classes(&systems.abstract_system, &fairness, &[])
-            .expect("both constraints name declared operations");
-        let cancel = Cancel::new();
-        let mut run = Run {
-            accounting: None,
-            refinement: &world.refinement(),
-            concrete: &systems.concrete,
-            abstract_system: &systems.abstract_system,
-            abstract_protocol: Some(protocol),
-            limits: ModelCheckLimits::default(),
-            max_depth: None,
-            meter: UNLIMITED,
-            max_candidates: systems.abstract_system.max_candidates(),
-            cancel: &cancel,
-            retained: published_item_budget(UNLIMITED, &cancel),
-            nodes: Vec::new(),
-            known: SeenSet::new(),
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
-            fingerprint_key_inputs: 0,
-            queue: Frontier::new(None),
-            scratch: None,
-            initial_positions: Vec::new(),
-            transitions: 0,
-            edges: 0,
-            horizon_cut: false,
-            classes_of: abstract_classes,
-        };
-        let mut failed = 0;
-        for path in traces.iter().filter(|path| {
-            path.transitions
-                .iter()
-                .any(|step| step.kind() == StepKind::CFail)
-        }) {
-            let mut count = 0;
-            let Ok(start_enabled) = run.protocol_enabled(protocol, &path.start, &mut count) else {
-                panic!("the start expands");
-            };
-            let interior = path
-                .candidates
-                .split_last()
-                .map_or(&[][..], |(_, interior)| interior);
-            let Ok(label) =
-                run.protocol_path_label(&start_enabled, interior, &path.transitions, &classes)
-            else {
-                panic!("the path labels");
-            };
-            let [add, inc] = label.as_slice() else {
-                panic!("one class per constraint: {label:?}");
-            };
-            assert!(add.taken, "{label:?}");
-            assert!(inc.enabled_somewhere && !inc.taken, "{label:?}");
-            let mut relation = CandidateRelation::new();
-            let lap = (0, path.start_key.clone());
-            insert_relation_label(&mut relation, (lap.clone(), lap), label);
-            assert!(!idempotent_has_fair_candidate(
-                &relation, &classes, &fairness
-            ));
-            failed += 1;
-        }
-        assert!(failed > 0, "some path fails the compensation of inc");
-    }
+    include!("refine_tests/failing_compensation.rs");
 }
 
 /// The checker's class key of the producer's class `class`.

@@ -7,6 +7,7 @@ use filament_exact::{IeeeWidth, Integer, Rational, ScalarLimits, ValueType};
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
+use fsl_foundation::ident::PopulationName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::CheckedSynthesis;
 use ix_trace_rs::implements;
@@ -24,13 +25,22 @@ pub enum ValueForm {
     /// Integer result.
     Integer,
     /// Decimal result retaining the declared maximum scale.
-    Decimal { scale: u32 },
+    Decimal {
+        /// The declared maximum number of fractional digits.
+        scale: u32,
+    },
     /// Normalized rational result.
     Rational,
     /// Quantity result with its source unit name.
-    Quantity { unit: String },
+    Quantity {
+        /// The unit name as written in the source.
+        unit: String,
+    },
     /// IEEE result represented by exact interchange bits.
-    Float { width: IeeeWidth },
+    Float {
+        /// The IEEE 754 interchange width of the bits.
+        width: IeeeWidth,
+    },
 }
 
 impl ValueForm {
@@ -168,7 +178,7 @@ pub enum PlanModelError {
     /// The initial snapshot violates a declared population bound.
     PopulationOutOfBound {
         /// The bounded population's authored name.
-        population: String,
+        population: PopulationName,
         /// The observed number of instances.
         count: usize,
         /// The checked maximum.
@@ -221,7 +231,7 @@ pub fn admit_plan_model<'a>(
                 .map_or(0, |objects| objects.len());
             if u64::try_from(count).unwrap_or(u64::MAX) > bound.maximum() {
                 return Err(PlanModelError::PopulationOutOfBound {
-                    population: population.field().to_owned(),
+                    population: PopulationName::decode(population.field().to_owned()),
                     count,
                     maximum: bound.maximum(),
                 });
@@ -589,9 +599,15 @@ impl From<PlanModelError> for PlanExecutionError {
 #[derive(Debug)]
 pub enum PlanRenderFailure<E> {
     /// Model admission, policy selection, or plan search failed.
-    Analysis(PlanExecutionError),
+    Analysis(Box<PlanExecutionError>),
     /// The caller could not render the settled plan.
     Render(E),
+}
+
+impl<E> PlanRenderFailure<E> {
+    fn analysis(error: impl Into<PlanExecutionError>) -> Self {
+        Self::Analysis(Box::new(error.into()))
+    }
 }
 
 /// Admit the plan model, validate policies, run native search, and render while
@@ -622,14 +638,13 @@ pub fn execute_plan_with<T, E>(
         universes: model.universes.clone(),
         expansion: model.expansion,
         observation: model.observation,
-        emit: model.emit.clone(),
+        emit: model.emit,
     };
-    let system = admit_plan_model(package, synthesis, model)
-        .map_err(PlanExecutionError::from)
-        .map_err(PlanRenderFailure::Analysis)?;
+    let system =
+        admit_plan_model(package, synthesis, model).map_err(PlanRenderFailure::analysis)?;
     let policies = select_plan_policies(package, synthesis, lengths, policy_names).map_err(
         |(position, name, code, cause, reason)| {
-            PlanRenderFailure::Analysis(PlanExecutionError::Policy {
+            PlanRenderFailure::analysis(PlanExecutionError::Policy {
                 position,
                 name,
                 code,
@@ -640,7 +655,7 @@ pub fn execute_plan_with<T, E>(
     )?;
     check_plan_policy_populations(&system, &policies)
         .map_err(PlanExecutionError::PolicyPopulation)
-        .map_err(PlanRenderFailure::Analysis)?;
+        .map_err(PlanRenderFailure::analysis)?;
     let mut checker = plan_search::CheckedPackagePlanCertificateChecker::new(
         package,
         synthesis,
@@ -663,8 +678,7 @@ pub fn execute_plan_with<T, E>(
         ),
         &mut checker,
     )
-    .map_err(PlanExecutionError::from)
-    .map_err(PlanRenderFailure::Analysis)?;
+    .map_err(PlanRenderFailure::analysis)?;
     let rendered = render(&system, &rules, &result).map_err(PlanRenderFailure::Render)?;
     Ok((result, rendered))
 }

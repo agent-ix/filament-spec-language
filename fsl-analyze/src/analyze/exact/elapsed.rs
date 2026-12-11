@@ -144,7 +144,7 @@ fn refute_symbolic(
     targets.dedup();
     let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(
         request.system,
-        &request.claim.subject(),
+        request.claim.subject(),
     ) {
         Ok(timed) => timed,
         Err(error) => return EngineReport::Refused(subject_refusal(&error)),
@@ -335,48 +335,18 @@ pub(super) fn run(
         None => return broken(),
     };
     let timed =
-        match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject()) {
+        match fsl_eval::simulation::model::TimedSystem::for_subject(&system, claim.subject()) {
             Ok(timed) => timed,
             Err(error) => return EngineReport::Refused(subject_refusal(&error)),
         };
     if timed.carries_clocks() {
         return not_yet(NOT_YET);
     }
-    let route = super::timed_route::timed_route(&system, &timed, claim, &limits, cancel);
-    match route {
-        Some(super::timed_route::TimedRoute::Stopped(ProductStop::NativeConstruction(stop))) => {
-            return EngineReport::Refused(crate::analyze::items::native_construction(stop))
-        }
-        Some(super::timed_route::TimedRoute::Stopped(ProductStop::Limit { limit, value })) => {
-            return settled(ExactProbBuildIssue::Limit { limit, value }, subject)
-        }
-        Some(super::timed_route::TimedRoute::Stopped(ProductStop::Cancelled(cause))) => {
-            return settled(ExactProbBuildIssue::Cancelled(cause), subject);
-        }
-        _ => {}
-    }
-    let route_unavailable = matches!(
-        route,
-        Some(super::timed_route::TimedRoute::RegionNotBuilt(_))
-    );
-    let strict = crate::exact_probabilistic::timed_region_route(&timed, claim);
-    let region_route = strict
-        || route_unavailable
-        || matches!(
-            route,
-            Some(super::timed_route::TimedRoute::Product { region: true })
-        );
-    let exact_kernel = crate::exact_probabilistic::symbolic_elapsed_claim(&system, claim);
-    if region_route && !exact_kernel {
-        // A legacy grid walk does not establish either region values or
-        // unreachable activation for a source kernel outside this quotient.
-        return match route {
-            Some(super::timed_route::TimedRoute::RegionNotBuilt(cause)) => {
-                settled(ExactProbBuildIssue::RegionNotBuilt(cause), subject)
-            }
-            _ => not_yet(NOT_YET),
+    let (route, region_route, exact_kernel) =
+        match route_configuration(&system, &timed, claim, &limits, cancel, subject) {
+            Ok(configuration) => configuration,
+            Err(report) => return report,
         };
-    }
     let certificate_scale = match crate::exact_probabilistic::timed_certificate_scale(
         &system,
         &timed,
@@ -392,13 +362,11 @@ pub(super) fn run(
         limits,
     };
     let (built, monitor, region_analysis) = if exact_kernel {
-        let build_timed = match fsl_eval::simulation::model::TimedSystem::for_subject(
-            &system,
-            &claim.subject(),
-        ) {
-            Ok(timed) => timed,
-            Err(error) => return EngineReport::Refused(subject_refusal(&error)),
-        };
+        let build_timed =
+            match fsl_eval::simulation::model::TimedSystem::for_subject(&system, claim.subject()) {
+                Ok(timed) => timed,
+                Err(error) => return EngineReport::Refused(subject_refusal(&error)),
+            };
         match crate::exact_probabilistic::elapsed_region::build(
             &system,
             build_timed,
@@ -524,7 +492,7 @@ pub(super) fn run(
     let zero = Rational::from_integer(0_i64.into());
     let mut solved = match crate::exact_probabilistic::elapsed_region::solve(
         &product,
-        &q,
+        q,
         at_least,
         region_analysis.as_ref(),
         accounting::solver(accounting, &limits),
@@ -573,7 +541,7 @@ pub(super) fn run(
                 solved = match crate::exact_probabilistic::elapsed_region::solve_at(
                     &product,
                     *candidate,
-                    &q,
+                    q,
                     at_least,
                     region_analysis.as_ref(),
                     accounting::solver(accounting, &limits),
@@ -596,7 +564,7 @@ pub(super) fn run(
         solved = match crate::exact_probabilistic::elapsed_region::solve_at(
             &product,
             start,
-            &q,
+            q,
             at_least,
             region_analysis.as_ref(),
             accounting::solver(accounting, &limits),
@@ -733,4 +701,55 @@ pub(super) fn run(
         &system,
         cancel,
     )
+}
+
+fn route_configuration(
+    system: &ModelSystem<'_>,
+    timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
+    claim: fsl_replay::ClaimRef<'_>,
+    limits: &fsl_replay::ExactProbLimits,
+    cancel: &Cancel,
+    subject: SubjectLimits<'_>,
+) -> Result<(Option<super::timed_route::TimedRoute>, bool, bool), EngineReport> {
+    let route = super::timed_route::timed_route(system, timed, claim, limits, cancel);
+    match route {
+        Some(super::timed_route::TimedRoute::Stopped(ProductStop::NativeConstruction(stop))) => {
+            return Err(EngineReport::Refused(
+                crate::analyze::items::native_construction(stop),
+            ));
+        }
+        Some(super::timed_route::TimedRoute::Stopped(ProductStop::Limit { limit, value })) => {
+            return Err(settled(
+                ExactProbBuildIssue::Limit { limit, value },
+                subject,
+            ));
+        }
+        Some(super::timed_route::TimedRoute::Stopped(ProductStop::Cancelled(cause))) => {
+            return Err(settled(ExactProbBuildIssue::Cancelled(cause), subject));
+        }
+        _ => {}
+    }
+    let route_unavailable = matches!(
+        route,
+        Some(super::timed_route::TimedRoute::RegionNotBuilt(_))
+    );
+    let strict = crate::exact_probabilistic::timed_region_route(timed, claim);
+    let region_route = strict
+        || route_unavailable
+        || matches!(
+            route,
+            Some(super::timed_route::TimedRoute::Product { region: true })
+        );
+    let exact_kernel = crate::exact_probabilistic::symbolic_elapsed_claim(system, claim);
+    if region_route && !exact_kernel {
+        // A legacy grid walk does not establish either region values or
+        // unreachable activation for a source kernel outside this quotient.
+        return Err(match route {
+            Some(super::timed_route::TimedRoute::RegionNotBuilt(cause)) => {
+                settled(ExactProbBuildIssue::RegionNotBuilt(cause), subject)
+            }
+            _ => not_yet(NOT_YET),
+        });
+    }
+    Ok((route, region_route, exact_kernel))
 }

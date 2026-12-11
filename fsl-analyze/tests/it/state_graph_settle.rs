@@ -59,7 +59,7 @@ pub(crate) struct OwnedInstance<'a> {
 }
 
 enum InstanceStorage<'a> {
-    Owned(Option<StateGraphInstanceOutcome>),
+    Owned(Option<Box<StateGraphInstanceOutcome>>),
     Slot {
         values: &'a mut Vec<StateGraphInstanceOutcome>,
         index: usize,
@@ -69,7 +69,7 @@ enum InstanceStorage<'a> {
 impl<'a> OwnedInstance<'a> {
     fn new(instance: StateGraphInstanceOutcome) -> Self {
         Self {
-            storage: InstanceStorage::Owned(Some(instance)),
+            storage: InstanceStorage::Owned(Some(Box::new(instance))),
         }
     }
 
@@ -111,7 +111,7 @@ impl InstanceTransaction for OwnedInstance<'_> {
     fn take_source(&mut self) -> StateGraphInstanceOutcome {
         match &mut self.storage {
             InstanceStorage::Owned(source) => {
-                source.take().expect("the original source is present")
+                *source.take().expect("the original source is present")
             }
             InstanceStorage::Slot { values, index } => values.remove(*index),
         }
@@ -120,7 +120,7 @@ impl InstanceTransaction for OwnedInstance<'_> {
         match &mut self.storage {
             InstanceStorage::Owned(source) => {
                 assert!(source.is_none());
-                *source = Some(original);
+                *source = Some(Box::new(original));
             }
             InstanceStorage::Slot { values, index } => values.insert(*index, original),
         }

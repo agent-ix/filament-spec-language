@@ -525,7 +525,12 @@ impl Halt {
             limit: self.limit,
         }
         .try_into_shared(owner)
-        .map_err(|(original, failure)| ModelCheckRefusal::GraphStopRetention { original, failure })
+        .map_err(
+            |(original, failure)| ModelCheckRefusal::GraphStopRetention {
+                original: Box::new(original),
+                failure,
+            },
+        )
     }
 }
 

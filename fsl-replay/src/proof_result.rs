@@ -10,14 +10,16 @@
 use fsl_semantics::check::NegotiationOutcome;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
-use crate::call_site::CallSiteRefusal;
-use crate::certificate::closed_form::outcome::ClosedFormAnalysis;
 use crate::certificate::{CertificateLocus, CertificateRule};
-use crate::execute::ReplayRefusal;
 use crate::hybrid::SolverMethod;
 use crate::hybrid_replay::{HybridTrace, ReplayRecord};
 use crate::model_check::limits::ModelCheckLimit;
 use crate::model_check::state_graph::{StateGraphPropertyForm, WitnessSource};
+use crate::proof_result::claim_forms::ClosedFormAnalysis;
+use crate::proof_result::native_prefix_refusal::{
+    admit_recording_read_charge, NativeProtocolPrefixRefusal,
+};
+use crate::proof_result::refinement_values::RetainedRefinementReplayParity;
 use crate::proof_result::solver_basis::{BoundDimension, SolverHorizon};
 use crate::result::{DisagreementCause, ReplayResult, WitnessSettlement};
 use crate::scalar::ScalarAgreement;
@@ -34,7 +36,6 @@ use fsl_eval::temporal::TemporalOutcome;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::{BackendId, ReductionKind, RequestIndex};
 use fsl_semantics::family::UnsupportedItem;
-use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 use serde::{Serialize, Serializer};
 use std::collections::BTreeSet;
@@ -42,16 +43,18 @@ use std::collections::BTreeSet;
 mod basis_wire;
 pub(crate) mod certificate_refusals;
 pub(crate) mod claim_forms;
+pub(crate) mod closed_form_outcome;
 mod cross_check;
 pub(crate) mod cross_check_vocabulary;
 pub(crate) mod hybrid_record;
 #[cfg(test)]
 mod hyper_retention_tests;
 pub(crate) use basis_wire::serialize_bounded_solver;
+pub(crate) mod graph_replay_values;
 #[cfg(test)]
 mod graph_retention_tests;
 mod plugin;
-mod plugin_read;
+pub(crate) mod plugin_read;
 mod plugin_refusal;
 mod plugin_replay;
 mod read_proof_cap;
@@ -61,31 +64,29 @@ mod retention;
 pub(crate) use read_proof_cap::RetainedProofView;
 pub(crate) use retention::shared_storage_bytes;
 pub use retention::RetainedUncertifiedProof;
+pub(crate) mod native_prefix_refusal;
+pub(crate) mod proof_certificate;
 pub(crate) mod protocol_causes;
 pub(crate) mod refinement_values;
 pub(crate) mod solver_basis;
+pub(crate) mod state_graph_certificate;
 pub(crate) mod verdict_label;
 pub(crate) mod warning_retention;
 pub(crate) use warning_retention::RecordWarning;
 pub use warning_retention::{RecordWarnings, RetainedLoadBufferingWarning, RetainedWarningSource};
 mod tool_failure;
+mod wire_members;
 pub use cross_check::{CrossCheckRefused, RecordedWarning, RecordedWarningView};
 pub(crate) use cross_check_vocabulary::{
     CrossCheck, CrossCheckRefusal, CrossCheckRun, CrossCheckVerdict, SmtCrossCheckTool,
 };
-pub use plugin::read_plugin_cause_kind;
-pub(crate) use plugin_read::{child, first_undefined, name_order};
-pub use plugin_read::{
-    read_assignment_counterexample, read_first_party_solver_basis, read_plugin_assignments,
-    read_plugin_basis, read_plugin_certification, read_plugin_hybrid_counterexample,
-    read_plugin_hybrid_counterexample_over, read_plugin_inconclusive_cause,
-    read_plugin_inconclusive_cause_over,
-};
 pub use plugin_refusal::{
-    FslOnlyCause, PluginInconclusiveRefused, PluginResultRefusal, ValueFault,
+    read_plugin_cause_kind, FslOnlyCause, PluginInconclusiveRefused, PluginResultRefusal,
+    ValueFault,
 };
 pub use plugin_replay::{PluginReplayContext, PluginReplayRefusal};
 pub use tool_failure::ToolFailure;
+pub(crate) use wire_members::{child, first_undefined, name_order};
 
 /// The wire spelling of `replay-parity`, one definition for the cause's own
 /// spelling and the plugin reader's refusal of it.
@@ -1408,13 +1409,11 @@ pub enum InconclusiveCause {
     /// `inconclusive`, so the reason travels with the cause.
     ReplayParity(DisagreementCause),
     /// The original refinement replay disagreement shared with its native report.
-    RetainedRefinementReplayParity(
-        crate::model_check::refinement_replay::RetainedRefinementReplayParity,
-    ),
+    RetainedRefinementReplayParity(RetainedRefinementReplayParity),
     /// `replay_refused`: the counterexample's E9 replay refused (an
     /// identity mismatch, a decode refusal, a stale dependency, a limit
     /// reached), carrying the refusal's catalog code
-    /// ([`ReplayRefusal::code`]). A fault is never this cause: it settles
+    /// (`ReplayRefusal::code`). A fault is never this cause: it settles
     /// [`TerminalValue::Failed`].
     ReplayRefused(Code),
     /// `replay_refused` for a replay read refused by the run's
@@ -1699,42 +1698,6 @@ pub struct StatedMemoryBound {
 }
 
 impl InconclusiveCause {
-    /// The cause of a refused replay: `replay_refused` with the refusal's
-    /// code, naming the cause and the setting when the run's
-    /// `replay.input_bytes` bound refused it (FR-940-AC-22).
-    pub fn from_replay_refusal(refusal: &ReplayRefusal) -> Self {
-        match refusal {
-            ReplayRefusal::Request(crate::ReplayRequestRefusal::BoundExceeded(exceeded)) => {
-                Self::ReplayRefusedAtBound {
-                    code: refusal.code(),
-                    cause: "input-bytes-exceeded",
-                    setting: "replay.input_bytes",
-                    exceeded: *exceeded,
-                }
-            }
-            ReplayRefusal::Package(admission)
-            | ReplayRefusal::PackageWithIdentity {
-                refusal: admission, ..
-            } => match admission.limit() {
-                Some(limit) => Self::ReplayRefusedAtLimit {
-                    code: refusal.code(),
-                    limit: Box::new(limit),
-                },
-                None => Self::ReplayRefused(refusal.code()),
-            },
-            ReplayRefusal::Recompile {
-                refusal: compile, ..
-            } => match &**compile {
-                crate::spine::CompileRefusal::Limit(limit) => Self::ReplayRefusedAtLimit {
-                    code: refusal.code(),
-                    limit: Box::new(limit.clone()),
-                },
-                _ => Self::ReplayRefused(refusal.code()),
-            },
-            _ => Self::ReplayRefused(refusal.code()),
-        }
-    }
-
     /// The cause's FR-331 wire spelling.
     #[implements("FR-290-AC-16")]
     #[implements("FR-630-AC-14")]
@@ -2116,51 +2079,6 @@ impl TerminalValue {
         self.proof_view().map(|(_, certification)| certification)
     }
 
-    /// ADR-013 C-09's replay-refusal row, for a refusal of a counterexample's
-    /// E9 replay (a refusal after a backend run): `Inconclusive` with
-    /// `ReplayRefused` carrying the refusal's code, or [`Self::Failed`] when
-    /// the refusal is a fault (`ReplayRefusal::Fault`, or
-    /// `ReplayRefusal::Admission` with `AdmissionFailure::Fault`), so a
-    /// defect stays a tool failure. A refusal before any backend run is no
-    /// replay refusal: it settles `declined` (FR-121).
-    pub fn from_replay_refusal(refusal: &ReplayRefusal) -> Self {
-        match refusal {
-            ReplayRefusal::Fault(_) | ReplayRefusal::Admission(AdmissionFailure::Fault(_)) => {
-                Self::Failed
-            }
-            _ => Self::Inconclusive(InconclusiveCause::from_replay_refusal(refusal)),
-        }
-    }
-
-    /// FR-121's call-site-refusal row, for a refusal before any backend run:
-    /// the obligation's own input is refused, so a non-fault refusal settles
-    /// `Declined` with cause `InvalidInput` and the refusal's own code
-    /// ([`CallSiteRefusal::code`]); `CallSiteRefusal::Fault` settles
-    /// [`Self::Failed`], so a defect stays a tool failure.
-    pub fn from_call_site_refusal(refusal: &CallSiteRefusal) -> Self {
-        match refusal {
-            CallSiteRefusal::Fault(_) => Self::Failed,
-            CallSiteRefusal::Compile { .. }
-            | CallSiteRefusal::ModelIntake { .. }
-            | CallSiteRefusal::DependencyInput(_)
-            | CallSiteRefusal::Import { .. }
-            | CallSiteRefusal::Dependency { .. }
-            | CallSiteRefusal::UnknownFunction { .. }
-            | CallSiteRefusal::UnknownOperation { .. }
-            | CallSiteRefusal::NotAnOperationOwner { .. }
-            | CallSiteRefusal::AmbiguousOperation { .. }
-            | CallSiteRefusal::UnknownClause { .. }
-            | CallSiteRefusal::UnknownField { .. }
-            | CallSiteRefusal::UnknownPopulation { .. }
-            | CallSiteRefusal::UnknownImport { .. }
-            | CallSiteRefusal::UnknownImportedFunction { .. }
-            | CallSiteRefusal::NotImportable { .. } => Self::Declined {
-                cause: ProofRefusalCause::InvalidInput,
-                code: DeclineCode::Fsl(refusal.code()),
-            },
-        }
-    }
-
     /// Bytes this value adds to an encoded record beyond its fixed size.
     #[implements("FR-069-AC-4")]
     fn measured_bytes(&self) -> usize {
@@ -2376,7 +2294,7 @@ impl<D> TerminalRecord<D> {
         let mut previous = None;
         let item = match item.try_map_load_buffering_diagnostics(|original| {
             previous = original;
-            Ok::<_, (Option<E>, core::convert::Infallible)>(diagnostic)
+            Ok::<_, Box<(Option<E>, core::convert::Infallible)>>(diagnostic)
         }) {
             Ok(item) => item,
             Err((_, never)) => match never {},
@@ -2503,18 +2421,19 @@ pub struct RecordingObservationStorage {
     uncertified_basis: Box<ProofBasis>,
 }
 impl RecordingObservationStorage {
+    /// Reserve storage for the public observation copy of a native recording terminal.
     #[implements("FR-621-AC-36", "FR-621-AC-42", "FR-895-AC-58")]
     pub fn prepare(
         original: &fsl_eval::simulation::model::ReferenceBudget,
         cancel: &filament_exact::Cancel,
         backend: Option<&str>,
         locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
-        use crate::NativeProtocolPrefixRefusal as P;
+    ) -> Result<Self, NativeProtocolPrefixRefusal> {
         use filament_contract_model::NativeJoinChargeKind as K;
+        use NativeProtocolPrefixRefusal as P;
         // Fixed record copying and Arc-handle increments are funded before the
         // computation can deny; no late policy check is needed for a partial.
-        crate::protocol_analysis::admit_recording_read_charge(
+        admit_recording_read_charge(
             original,
             cancel,
             K::Work,
@@ -2523,14 +2442,8 @@ impl RecordingObservationStorage {
         )?;
         let backend = backend
             .map(|text| {
-                crate::protocol_analysis::admit_recording_read_charge(
-                    original,
-                    cancel,
-                    K::Work,
-                    text.len() as u128,
-                    locus,
-                )?;
-                crate::protocol_analysis::admit_recording_read_charge(
+                admit_recording_read_charge(original, cancel, K::Work, text.len() as u128, locus)?;
+                admit_recording_read_charge(
                     original,
                     cancel,
                     K::Storage,
@@ -2549,7 +2462,7 @@ impl RecordingObservationStorage {
                 Ok::<_, P>(BackendId::new(owned))
             })
             .transpose()?;
-        crate::protocol_analysis::admit_recording_read_charge(
+        admit_recording_read_charge(
             original,
             cancel,
             K::Storage,
@@ -2722,35 +2635,6 @@ impl TerminalRecord {
                 certification: Certification::Certified,
             },
         )
-    }
-
-    /// A temporal SMT proof accepted by FR-314's certificate checker.
-    ///
-    /// A record is produced only from the matching certified settlement;
-    /// callers cannot label an uncertified result as an accepted SMT proof.
-    #[implements("FR-290-AC-16")]
-    pub fn proved_by_smt_proof(
-        request_index: RequestIndex,
-        backend: BackendId,
-        settlement: crate::SmtProofSettlement,
-    ) -> Option<Self> {
-        if settlement.checker() != Some(crate::CertificateChecker::SmtProof)
-            || !matches!(
-                settlement.value(),
-                TerminalValue::Proved {
-                    certification: Certification::Certified,
-                    ..
-                }
-            )
-        {
-            return None;
-        }
-        // A cross-check the table refuses yields no record: the caller faults
-        // rather than settling a proof whose cross-check was lost.
-        let (value, _, _, cross_check) = settlement.into_parts();
-        Self::with_backend(request_index, backend, value)
-            .settled_beside_handed_cross_check(cross_check)
-            .ok()
     }
 
     /// A `proved` record for a supplied finite trace that replayed step by step
@@ -2982,15 +2866,16 @@ impl TerminalRecord {
     /// witnesses and other decisive protocol results are replayed. `key`
     /// retains the native projection or realizability key; `root` retains
     /// its decisive witness's assessed root. Both are absent for a
-    /// global-conformance settlement.
+    /// global-conformance settlement. `value` is the settlement's terminal
+    /// value.
     pub fn of_protocol_analysis(
         request_index: RequestIndex,
         backend: BackendId,
-        settlement: crate::protocol_analysis::ProtocolAnalysisSettlement,
+        value: TerminalValue,
         key: Option<crate::protocol_analysis::ProtocolAnalysisKey>,
         root: Option<crate::RuntimeValuePath>,
     ) -> Self {
-        let mut record = Self::with_backend(request_index, backend, settlement.value);
+        let mut record = Self::with_backend(request_index, backend, value);
         record.protocol_analysis_key = key;
         record.protocol_analysis_root = root;
         record
@@ -3035,7 +2920,8 @@ impl TerminalRecord {
                 );
                 Ok(self)
             }
-            Err((original, failure)) => {
+            Err(failure) => {
+                let (original, failure) = *failure;
                 self.value = original;
                 Err((self, failure))
             }
@@ -3982,8 +3868,8 @@ impl TerminalRecord {
     pub fn clone_recording_observation(
         &mut self,
         prepared: RecordingObservationStorage,
-    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
-        use crate::NativeProtocolPrefixRefusal as P;
+    ) -> Result<Self, NativeProtocolPrefixRefusal> {
+        use NativeProtocolPrefixRefusal as P;
         let proof_box =
             match &self.value {
                 TerminalValue::Proved {
@@ -4092,11 +3978,14 @@ impl TerminalRecord {
         self.recording_diagnostic.as_ref()
     }
 
+    /// Borrow the optional document diagnostics attached to this terminal.
     pub fn recording_document_diagnostics(
         &self,
     ) -> Option<&crate::outcome::RecordingDocumentDiagnostics> {
         self.recording_document_diagnostics.as_ref()
     }
+    /// Attach document diagnostics when their catalog matches this terminal.
+    /// Returns the unchanged terminal in `Err` when the catalog differs.
     pub fn with_recording_document_diagnostics(
         mut self,
         diagnostics: crate::outcome::RecordingDocumentDiagnostics,

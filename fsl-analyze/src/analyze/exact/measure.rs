@@ -63,56 +63,50 @@ pub(super) fn run(
         Err(error) => return document_failure_at_claim(error.into(), subject, claim),
     };
     let reference = binding.as_ref().map(|binding| &binding.reference);
-    let timed_product =
-        if fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject()).is_ok()
-        {
-            let timed_request = ProductRequest {
-                subject: fsl_eval::model_subject::ModelSubject {
-                    simulation: simulation.clone(),
-                    proof_bounds: request.subject.proof_bounds.clone(),
-                },
-                claim,
-                limits,
-            };
-            match build_retaining_monitor_in_scope(
-                accounting::timed_product(accounting, timed_request),
-                work.clone(),
-                cancel,
-            ) {
-                Ok((ProbBuild::Undefined(path), monitor)) => {
-                    return undefined::run(
-                        simulation.clone(),
-                        claim,
-                        path,
-                        monitor,
-                        &limits,
-                        cancel,
-                        subject,
-                        tamper_witness,
-                        &work,
-                        accounting,
-                    );
-                }
-                Ok(built) => Some(built),
-                Err(error) => return build_refusal(error, subject),
-            }
-        } else {
-            None
+    let timed_product = if fsl_eval::simulation::model::TimedSystem::for_subject(
+        &system,
+        claim.subject(),
+    )
+    .is_ok()
+    {
+        let timed_request = ProductRequest {
+            subject: fsl_eval::model_subject::ModelSubject {
+                simulation: simulation.clone(),
+                proof_bounds: request.subject.proof_bounds.clone(),
+            },
+            claim,
+            limits,
         };
+        match build_retaining_monitor_in_scope(
+            accounting::timed_product(accounting, timed_request),
+            work.clone(),
+            cancel,
+        ) {
+            Ok((ProbBuild::Undefined(path), monitor)) => {
+                return undefined::run(
+                    simulation.clone(),
+                    claim,
+                    path,
+                    monitor,
+                    &limits,
+                    cancel,
+                    subject,
+                    tamper_witness,
+                    &work,
+                    accounting,
+                );
+            }
+            Ok(built) => Some(built),
+            Err(error) => return build_refusal(error, subject),
+        }
+    } else {
+        None
+    };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, scalar);
     let mut meter = work.meter().with_cancel(cancel.clone());
     let mut storage = 0;
-    let kind = match &claim.form() {
-        ProbForm::Probability {
-            event: Event::Compare { .. },
-            ..
-        } => MeasurePayoffKind::Event,
-        ProbForm::MeanOfFraction { .. } => MeasurePayoffKind::Fraction,
-        ProbForm::Quantile { .. } if matches!(claim.scheduler(), ProbScheduler::Workload(_)) => {
-            MeasurePayoffKind::Satisfied
-        }
-        ProbForm::Quantile { .. } => MeasurePayoffKind::Shifted,
-        _ => return not_yet(NOT_YET),
+    let Some(kind) = measure_payoff_kind(claim) else {
+        return not_yet(NOT_YET);
     };
     let (payoff, reward, optimization) = match measure_objective(
         &system,
@@ -448,7 +442,7 @@ pub(super) fn run(
         if lower_product.is_some() {
             return not_yet(NOT_YET);
         }
-        let Some(bound) = claim_side_bound(&claim.form()) else {
+        let Some(bound) = claim_side_bound(claim.form()) else {
             return not_yet(NOT_YET);
         };
         return finish_measure_interval(FinishMeasureInterval {
@@ -476,7 +470,7 @@ pub(super) fn run(
     if lower_product.is_some() {
         // A partial product shows only a `lower`: the claim side of `>= θ`
         // and of a `<= c` quantile.
-        if !matches!(claim_side_bound(&claim.form()), Some(Bound::AtLeast(_))) {
+        if !matches!(claim_side_bound(claim.form()), Some(Bound::AtLeast(_))) {
             return max_states_limit(&limits, subject);
         }
         let checked = (|| {
@@ -538,7 +532,7 @@ pub(super) fn run(
                 return broken();
             };
             fsl_replay::ExactBound::Finite(fsl_replay::ExactRational::new(
-                Rational::from_integer(1_i64.into()).sub(&q),
+                Rational::from_integer(1_i64.into()).sub(q),
             ))
         } else {
             fsl_replay::ExactBound::Finite(fsl_replay::ExactRational::new(Rational::from_integer(
@@ -713,6 +707,21 @@ pub(super) fn run(
         &system,
         cancel,
     )
+}
+
+fn measure_payoff_kind(claim: fsl_replay::ClaimRef<'_>) -> Option<MeasurePayoffKind> {
+    match &claim.form() {
+        ProbForm::Probability {
+            event: Event::Compare { .. },
+            ..
+        } => Some(MeasurePayoffKind::Event),
+        ProbForm::MeanOfFraction { .. } => Some(MeasurePayoffKind::Fraction),
+        ProbForm::Quantile { .. } if matches!(claim.scheduler(), ProbScheduler::Workload(_)) => {
+            Some(MeasurePayoffKind::Satisfied)
+        }
+        ProbForm::Quantile { .. } => Some(MeasurePayoffKind::Shifted),
+        _ => None,
+    }
 }
 /// FR-1042 "Pairing, side and results": the direction in which the documents
 /// of `form`'s base meet the claim. A quantile compares its shifted payoff the
@@ -1195,7 +1204,7 @@ fn refute_mean(
             return EngineReport::Refused(crate::analyze::items::native_construction(stop))
         }
     };
-    let [first] = initials.as_slice() else {
+    let Some(first) = single_initial(initials.as_slice()) else {
         return not_yet(NOT_YET);
     };
     let initial_key = match product
@@ -1269,7 +1278,7 @@ fn refute_mean(
                     identity.clone(),
                 ));
             }
-            let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(&claim.form())
+            let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(claim.form())
             else {
                 return broken();
             };

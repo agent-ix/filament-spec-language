@@ -170,7 +170,7 @@ fn write_current(
                 name: "validate".to_owned(),
             },
             self_object: Some(SelectedObject {
-                population: population_identity(),
+                population: fsl_semantics::model::key::PopulationKey::decode(population_identity()),
                 key: self_key.to_owned(),
             }),
         },
@@ -227,7 +227,7 @@ fn write_function(
     write_json(directory, "spine-snapshot.json", &bytes)?;
     let label = document_ref(&identity_json(case, "current"));
     let reference = |key: &str| ClauseArgumentValue::Reference {
-        population: population_identity(),
+        population: fsl_semantics::model::key::PopulationKey::decode(population_identity()),
         key: key.to_owned(),
     };
     let selection = ClauseRunSelection::Function {

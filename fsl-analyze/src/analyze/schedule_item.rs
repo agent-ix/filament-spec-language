@@ -11,7 +11,6 @@ use crate::task_admission::schedule as admission;
 
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
-use filament_checked::model::task::SchedulingPolicy;
 use filament_exact::Identifier;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -52,12 +51,12 @@ pub(super) enum ClosedFormRetentionError {
     /// The request owner's output limit rejected source retention.
     OutputAdmission {
         /// The original stopped outcome.
-        original: fsl_replay::ClosedFormOutcome,
+        original: Box<fsl_replay::ClosedFormOutcome>,
         /// The owner's typed refusal.
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
     /// Retention returned a terminal value outside the incomplete forms.
-    UnexpectedTerminal(fsl_replay::TerminalValue),
+    UnexpectedTerminal(Box<fsl_replay::TerminalValue>),
 }
 
 /// The EN-7 item of the checked claim at `claim`, or `None` when the package
@@ -130,8 +129,8 @@ pub(super) fn subject_item<'a>(
                 Ok(pair) => pair,
                 Err(ClosedFormRetentionError::OutputAdmission { original, failure }) => {
                     return Err(super::AnalyzeRefusal::ClosedFormRetention {
-                        subject,
-                        original: Box::new(original),
+                        subject: Box::new(subject),
+                        original,
                         miss,
                         accounting: Box::new(accounting),
                         failure,
@@ -139,7 +138,7 @@ pub(super) fn subject_item<'a>(
                 }
                 Err(ClosedFormRetentionError::UnexpectedTerminal(terminal)) => {
                     return Err(super::AnalyzeRefusal::ClosedFormRetentionInvariant {
-                        subject,
+                        subject: Box::new(subject),
                         terminal,
                         miss,
                         accounting: Box::new(accounting),
@@ -180,9 +179,10 @@ pub(super) fn settle_analyzed(
                     Err(terminal) => Err(ClosedFormRetentionError::UnexpectedTerminal(terminal)),
                 },
                 Err((original, failure)) => match stopped_outcome(original) {
-                    Ok(original) => {
-                        Err(ClosedFormRetentionError::OutputAdmission { original, failure })
-                    }
+                    Ok(original) => Err(ClosedFormRetentionError::OutputAdmission {
+                        original: Box::new(original),
+                        failure,
+                    }),
                     Err(terminal) => Err(ClosedFormRetentionError::UnexpectedTerminal(terminal)),
                 },
             }
@@ -231,13 +231,15 @@ pub(super) fn settle_analyzed(
 
 /// The stop outcome of an incomplete terminal the retention split returned.
 #[implements("FSpec-FR-331-AC-87")]
-fn stopped_outcome(value: TerminalValue) -> Result<fsl_replay::ClosedFormOutcome, TerminalValue> {
+fn stopped_outcome(
+    value: TerminalValue,
+) -> Result<fsl_replay::ClosedFormOutcome, Box<TerminalValue>> {
     match value {
         TerminalValue::Incomplete(cause) => Ok(fsl_replay::ClosedFormOutcome::Stopped(cause)),
         TerminalValue::IncompleteShared(cause) => {
             Ok(fsl_replay::ClosedFormOutcome::StoppedShared(cause))
         }
-        terminal => Err(terminal),
+        terminal => Err(Box::new(terminal)),
     }
 }
 
@@ -300,7 +302,7 @@ fn subject_of(
         })
         .ok_or(Lowering::Absent)?;
     let set = model.task_set_of(checked).ok_or(Lowering::Absent)?;
-    let name = QualifiedName::new(vec![identifier(&set.name())?]).map_err(|_| Lowering::Absent)?;
+    let name = QualifiedName::new(vec![identifier(set.name())?]).map_err(|_| Lowering::Absent)?;
     let tasks = set
         .tasks()
         .iter()

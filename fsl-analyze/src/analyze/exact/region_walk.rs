@@ -79,7 +79,7 @@ pub(super) fn region_key_places(
     }
     let scale = number(keyed.get(3)?)?;
     let listed = keyed.get(4)?.as_array()?;
-    let timed = TimedSystem::for_subject(system, &claim.subject()).ok()?;
+    let timed = TimedSystem::for_subject(system, claim.subject()).ok()?;
     if listed.len() != timed.places().len() {
         return None;
     }
@@ -170,7 +170,7 @@ fn holds_claim_clock(
     claim: fsl_replay::ClaimRef<'_>,
     key: &fsl_replay::ProbabilityProductKey,
 ) -> Option<bool> {
-    let timed = TimedSystem::for_subject(system, &claim.subject()).ok()?;
+    let timed = TimedSystem::for_subject(system, claim.subject()).ok()?;
     Some(region_key_places(system, claim, key)?.places.len() > timed.places().len())
 }
 
@@ -182,7 +182,7 @@ pub(super) fn initial_walk(
     key: &fsl_replay::ProbabilityProductKey,
     selected: &ModelSimState,
 ) -> Result<Option<Walk>, fsl_eval::simulation::ExpansionStop> {
-    let Ok(timed) = TimedSystem::for_subject(system, &claim.subject()) else {
+    let Ok(timed) = TimedSystem::for_subject(system, claim.subject()) else {
         return Ok(None);
     };
     let limits = filament_semantic_value::identity_limits::IdentityLimits::default();

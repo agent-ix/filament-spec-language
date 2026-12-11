@@ -1,4 +1,7 @@
 use super::*;
+use crate::call_site::CallSiteRefusal;
+use crate::execute::ReplayRefusal;
+use fsl_semantics::model::observation::AdmissionFailure;
 
 /// The temporal and terminal views keep one original semantic diagnostic.
 #[test]
@@ -201,9 +204,8 @@ fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
 #[test]
 #[ix_trace_rs::trace("FR-630-AC-14", "FR-069-AC-4", "FSpec-FR-331-AC-87")]
 fn retained_refinement_parity_keeps_native_identity_wire_and_reader_bound() {
-    use crate::model_check::refinement_replay::{
-        RefinementTraceSettlement, RetainedRefinementReplayParity,
-    };
+    use crate::proof_result::refinement_values::RefinementTraceSettlement;
+    use crate::proof_result::refinement_values::RetainedRefinementReplayParity;
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use std::sync::Arc;
 
@@ -313,9 +315,8 @@ fn retained_refinement_parity_keeps_native_identity_wire_and_reader_bound() {
 #[test]
 #[ix_trace_rs::trace("FR-630-AC-14")]
 fn retained_refinement_parity_rejects_other_original_settlements() {
-    use crate::model_check::refinement_replay::{
-        RefinementTraceSettlement, RetainedRefinementReplayParity,
-    };
+    use crate::proof_result::refinement_values::RefinementTraceSettlement;
+    use crate::proof_result::refinement_values::RetainedRefinementReplayParity;
     use std::sync::Arc;
 
     for settlement in [
@@ -1420,27 +1421,24 @@ fn a_replay_refusal_settles_inconclusive_with_its_code_and_a_fault_failed() {
 
     let refusal = ReplayRefusal::UnboundParameter(crate::fixture_node(1));
     assert!(matches!(
-        TerminalValue::from_replay_refusal(&refusal),
+        TerminalValue::from(&refusal),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(code))
             if code == refusal.code()
     ));
     assert_eq!(refusal.code(), Code::InvalidRuntimeInput);
     assert_eq!(
-        TerminalValue::from_replay_refusal(&refusal).category(),
+        TerminalValue::from(&refusal).category(),
         Category::Inconclusive
     );
 
     let fault = ReplayRefusal::Fault(InternalFault::new("replay", "broken"));
-    assert!(matches!(
-        TerminalValue::from_replay_refusal(&fault),
-        TerminalValue::Failed
-    ));
+    assert!(matches!(TerminalValue::from(&fault), TerminalValue::Failed));
     let admission_fault = ReplayRefusal::Admission(AdmissionFailure::Fault(InternalFault::new(
         "admission",
         "broken",
     )));
     assert!(matches!(
-        TerminalValue::from_replay_refusal(&admission_fault),
+        TerminalValue::from(&admission_fault),
         TerminalValue::Failed
     ));
 }
@@ -1980,7 +1978,7 @@ fn a_call_site_refusal_settles_declined_with_its_code_and_a_fault_failed() {
         region: None,
     };
     assert!(matches!(
-        TerminalValue::from_call_site_refusal(&compile),
+        TerminalValue::from(&compile),
         TerminalValue::Declined {
             cause: ProofRefusalCause::InvalidInput,
             code: DeclineCode::Fsl(Code::StaleDependency),
@@ -1990,7 +1988,7 @@ fn a_call_site_refusal_settles_declined_with_its_code_and_a_fault_failed() {
         selection: QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
         package: fsl_semantics::library::LibraryName::new("fixture").unwrap(),
     };
-    let settled = TerminalValue::from_call_site_refusal(&unknown);
+    let settled = TerminalValue::from(&unknown);
     assert!(matches!(
         settled,
         TerminalValue::Declined {
@@ -2001,10 +1999,7 @@ fn a_call_site_refusal_settles_declined_with_its_code_and_a_fault_failed() {
     assert_eq!(settled.category(), Category::Refusal);
 
     let fault = CallSiteRefusal::Fault(InternalFault::new("call_site", "broken"));
-    assert!(matches!(
-        TerminalValue::from_call_site_refusal(&fault),
-        TerminalValue::Failed
-    ));
+    assert!(matches!(TerminalValue::from(&fault), TerminalValue::Failed));
 }
 
 /// FR-069-AC-1 (TC-177): a `Declined` with a STD-001 code, even an

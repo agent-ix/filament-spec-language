@@ -25,6 +25,14 @@ use fsl_replay::TemporalCounterexample;
 use fsl_replay::{CounterexampleKind, FamilyPayload, ReplayLimits, TerminalRecord};
 use ix_trace_rs::implements;
 
+use super::recording::{NativeSubject, RecordingCounterexampleOwner, RecordingSelection};
+
+/// The execution instance and workflow bindings an invocation selected.
+type SelectedWorkflowRefs<'a> = (
+    Option<&'a fsl_foundation::WorkflowInstanceKey>,
+    Option<&'a super::recording_workflow_bindings::RecordingWorkflowBindings>,
+);
+
 type AccountingCapture = Result<ItemAccounting, AccountingError>;
 
 #[implements("FR-621-AC-37")]
@@ -374,7 +382,7 @@ fn recording_result(
                 terminal: TerminalRecord::inconclusive(
                     index,
                     fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
-                    InconclusiveCause::from_replay_refusal(&fsl_replay::ReplayRefusal::Request(
+                    InconclusiveCause::from(&fsl_replay::ReplayRefusal::Request(
                         fsl_replay::ReplayRequestRefusal::BoundExceeded(bound),
                     )),
                 ),
@@ -438,16 +446,18 @@ fn recording_result(
                 assessed_root,
             );
         }
-        let capacities = subject.map_or(capacities, |subject| subject.capacities.as_slice());
+        let selection = RecordingSelection {
+            population: population.as_deref(),
+            capacities: subject.map_or(capacities, |subject| subject.capacities.as_slice()),
+            compensation_limits: &compensation_limits,
+            execution_instance: selected_execution_instance,
+            workflow_bindings: selected_workflow_bindings,
+        };
         let assessment = match super::recording::assess_selected_recording(
             package,
             selected_protocol,
-            &recording,
-            population.as_deref(),
-            capacities,
-            &compensation_limits,
-            selected_execution_instance,
-            selected_workflow_bindings,
+            recording,
+            selection,
         ) {
             Ok(assessment) => assessment,
             Err(refusal) => {
@@ -513,12 +523,8 @@ fn recording_result(
             match super::recording::assess_selected_prefixes(
                 package,
                 selected_protocol,
-                &recording,
-                population.as_deref(),
-                capacities,
-                &compensation_limits,
-                selected_execution_instance,
-                selected_workflow_bindings,
+                recording,
+                selection,
             ) {
                 Ok(prefixes) => Some(prefixes),
                 Err(refused) => {
@@ -731,6 +737,19 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         source: NativeJoinLocusSource::AdapterRow(index.get()),
         form: "recording_native_assessment",
     };
+    let selection = RecordingSelection {
+        population,
+        capacities,
+        compensation_limits: limits,
+        execution_instance: execution,
+        workflow_bindings: bindings,
+    };
+    let native = NativeSubject {
+        system,
+        original,
+        cancel,
+        locus,
+    };
     let Some(assessed_root) = assessed_root else {
         return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Declined(
             fsl_replay::ProofRefusalCause::InvalidInput,
@@ -882,15 +901,8 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
                         owned_root
                             .take()
                             .expect("one original full assessment owns its caller root"),
-                        population,
-                        capacities,
-                        limits,
-                        execution,
-                        bindings,
-                        system,
-                        original,
-                        cancel,
-                        locus,
+                        selection,
+                        native,
                     )?);
                 }
 
@@ -1038,15 +1050,8 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
             input,
             protocol,
             recording,
-            population,
-            capacities,
-            limits,
-            execution,
-            bindings,
-            system,
-            original,
-            cancel,
-            locus,
+            selection,
+            native,
             &mut before_prefix,
         )
     } else {
@@ -1054,16 +1059,9 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
             input,
             protocol,
             recording,
-            population,
-            capacities,
-            limits,
-            execution,
-            bindings,
+            selection,
             None,
-            system,
-            original,
-            cancel,
-            locus,
+            native,
             &mut before_prefix,
         )
         .map(|assessment| (assessment, None))
@@ -1406,12 +1404,11 @@ fn recording_incremental_native_report<M: fsl_eval::simulation::protocol::Memory
     }))
 }
 
-type RecordingCounterexampleOwner = (
-    Vec<usize>,
-    Option<usize>,
-    filament_exact::NodeKey,
-    fsl_replay::SeparatingWitnessRecord,
-    serde_json::Value,
+/// The wire counterexample, its payload with backend, and its retained owner.
+type PreparedRecordingCounterexample = (
+    Box<serde_json::Value>,
+    (serde_json::Value, fsl_foundation::BackendId),
+    RecordingCounterexampleOwner,
 );
 
 #[implements(
@@ -1426,23 +1423,15 @@ fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryMod
     admitted: &super::recording::AdmittedRecording,
     deciding: &filament_exact::NodeKey,
     root: fsl_replay::protocol_analysis::AssessedRoot,
-    population: Option<&[crate::analyze::document::ActivatedRolePopulation]>,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
-    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
-    execution: Option<&fsl_foundation::WorkflowInstanceKey>,
-    bindings: Option<&super::recording_workflow_bindings::RecordingWorkflowBindings>,
-    system: &ProtocolSystem<'_, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &Cancel,
-    locus: filament_contract_model::NativeJoinLocus,
-) -> Result<
-    (
-        Box<serde_json::Value>,
-        (serde_json::Value, fsl_foundation::BackendId),
-        RecordingCounterexampleOwner,
-    ),
-    super::recording::RecordingRefusal,
-> {
+    selection: RecordingSelection<'_>,
+    native: NativeSubject<'_, '_, M>,
+) -> Result<PreparedRecordingCounterexample, super::recording::RecordingRefusal> {
+    let NativeSubject {
+        system,
+        original,
+        cancel,
+        locus,
+    } = native;
     use base64::Engine as _;
     use filament_contract_model::NativeJoinChargeKind as K;
     use serde_json::Value;
@@ -1461,10 +1450,7 @@ fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryMod
                 assessment,
                 admitted,
                 Some(deciding),
-                system,
-                original,
-                cancel,
-                locus,
+                native,
                 at_least,
             )?;
         // FR-255 Behavior 12: each candidate replay pays the encoded bytes of its
@@ -1481,11 +1467,7 @@ fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryMod
                 system.model().input(),
                 system.protocol_name(),
                 &bytes,
-                population,
-                capacities,
-                compensation_limits,
-                execution,
-                bindings,
+                selection,
                 deciding,
                 cancel,
             )?;
@@ -1839,45 +1821,17 @@ fn recording_complete_terminal(
     assessment: &super::recording::RecordingAssessment,
     backend: fsl_foundation::BackendId,
 ) -> TerminalRecord {
-    use fsl_replay::{Certification, ProofBasis, SettlementBasis, TerminalValue};
-    use fsl_replay::{Execution, ResultLabel, Truth};
-    let (value, label, basis, truth) = match assessment.global.label.as_str() {
-        "proved" => (
-            TerminalValue::Proved {
-                basis: ProofBasis::Exhaustive,
-                certification: Certification::Uncertified,
-            },
-            ResultLabel::Proved,
-            SettlementBasis::ClosedScope,
-            Truth::Satisfied,
-        ),
-        "refuted" => (
-            TerminalValue::Refuted,
-            ResultLabel::Refuted,
-            SettlementBasis::DecisiveCounterexample,
-            Truth::Violated,
-        ),
-        "inconclusive" => (
-            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::OpenHistory),
-            ResultLabel::Inconclusive,
-            SettlementBasis::Unsettled,
-            Truth::Pending,
-        ),
+    use fsl_replay::{Certification, ProofBasis, TerminalValue};
+    let value = match assessment.global.label.as_str() {
+        "proved" => TerminalValue::Proved {
+            basis: ProofBasis::Exhaustive,
+            certification: Certification::Uncertified,
+        },
+        "refuted" => TerminalValue::Refuted,
+        "inconclusive" => TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::OpenHistory),
         _ => return TerminalRecord::failed(index, backend),
     };
-    TerminalRecord::of_protocol_analysis(
-        index,
-        backend,
-        fsl_replay::protocol_analysis::ProtocolAnalysisSettlement {
-            value,
-            label,
-            basis,
-            execution: Execution::Completed,
-            truth,
-        },
-        None,
-        None,
-    )
+    TerminalRecord::of_protocol_analysis(index, backend, value, None, None)
 }
 
 #[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-12", "FR-990-AC-20")]
@@ -3143,19 +3097,6 @@ impl ConformanceReplayRefusal {
         }
     }
 
-    /// The subject is over a package read from its bytes, whose recording
-    /// assessment reads source forms the package route does not carry yet.
-    fn package_route() -> Self {
-        Self {
-            code: CatalogCode::new("unknown_required_feature", "unsupported-feature"),
-            cause: "unsupported-feature".to_owned(),
-            position: None,
-            detail: "the recording assessment reads source checked forms".to_owned(),
-            bound: None,
-            recording: None,
-        }
-    }
-
     #[implements("FR-255-AC-4")]
     fn limit(bound: fsl_replay::BoundExceeded) -> Self {
         let code = bound.catalog_code();
@@ -3271,8 +3212,7 @@ pub fn replay_counterexample(
         limits,
         cancel,
         &mut |_| {},
-        selected_execution_instance,
-        selected_workflow_bindings,
+        (selected_execution_instance, selected_workflow_bindings),
     )
 }
 
@@ -3337,10 +3277,7 @@ fn replay_counterexample_in(
     limits: ReplayLimits,
     cancel: &Cancel,
     capture: &mut dyn FnMut(bool),
-    selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<
-        &super::recording_workflow_bindings::RecordingWorkflowBindings,
-    >,
+    (selected_execution_instance, selected_workflow_bindings): SelectedWorkflowRefs<'_>,
 ) -> Result<ConformanceReplay, ConformanceReplayRefusal> {
     match counterexample {
         ConformanceCounterexample::Protocol(counterexample) => replay_protocol_counterexample_in(
@@ -3366,11 +3303,13 @@ fn replay_counterexample_in(
                     input,
                     &subject.protocol,
                     recording,
-                    None,
-                    &subject.capacities,
-                    &compensation_limits,
-                    selected_execution_instance,
-                    selected_workflow_bindings,
+                    RecordingSelection {
+                        population: None,
+                        capacities: &subject.capacities,
+                        compensation_limits: &compensation_limits,
+                        execution_instance: selected_execution_instance,
+                        workflow_bindings: selected_workflow_bindings,
+                    },
                     deciding_node,
                     cancel,
                 )

@@ -34,8 +34,6 @@ use filament_checked::model::temporal::CheckedTemporalClause;
 use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroUsize;
 
-use filament_checked::key::DeclarationKey;
-use filament_checked::model::task::ClockOp as EvaluatorClockOp;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
@@ -43,24 +41,24 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimedPropertyForm;
 use filament_exact::{Cancel, Integer, Meter, Rational};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
+use fsl_eval::simulation::model::ClockOp as EvaluatorClockOp;
 use fsl_eval::simulation::model::{
     admitted_refutation, admitted_start, claim_start, states_non_zeno, GuardedStep, ModelSimState,
     NoClaimInstances, PlaceConstraint, TerminalClass, TimedStop, TimedSystem, TimedVacuity,
     UndecidedReading,
 };
 use fsl_eval::simulation::{
-    ExpansionStop, NotSimulated, Permutation, RequiresBound, SymmetryGroup, TransitionSystem,
+    ExpansionStop, NotSimulated, Permutation, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::{ReductionKind, Setting, SettingLimits};
 use fsl_replay::{
     AppliedReduction, Combined, CounterexampleKind, InstanceFold, InstanceRecordStep,
-    InstanceVerdict, Lasso, NonZeno, ReductionCause, SymmetryRefusal, TemporalCounterexample,
-    TimedPoint, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    InstanceVerdict, Lasso, NonZeno, ReductionCause, TemporalCounterexample, TimedPoint,
+    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 
-use fsl_semantics::family::ClassifyFailure;
 use num_bigint::BigInt;
 
 pub use fsl_replay::outcome::engine::zone::{
@@ -948,7 +946,7 @@ fn reads_unreduced_graph<S>(
             let evaluator_clause = clause;
             if !clause.fairness().is_empty() {
                 states_non_zeno(clause)
-            } else if fsl_eval::automaton::invariant_atom(&evaluator_clause).is_some() {
+            } else if fsl_eval::automaton::invariant_atom(evaluator_clause).is_some() {
                 false
             } else {
                 // One derivation of the instances (FR-125); none to read
@@ -991,7 +989,7 @@ fn reduced<S>(cause: ZoneReduction) -> ZoneCheckOutcome<S> {
 fn judge_plan<'r, S>(
     request: &ZoneCheckRequest<'r, '_, '_, S>,
     instances: Vec<ModelInstance>,
-    cancel: &Cancel,
+    _cancel: &Cancel,
     budget: &Budget,
 ) -> Result<(Judged<'r>, Option<WindowClaim>, Option<PositionAutomaton>), ZoneCheckRefusal> {
     let mut window = None;
@@ -1004,7 +1002,7 @@ fn judge_plan<'r, S>(
             // decided on the liveness product, whatever its form.
             let fair = !clause.fairness().is_empty();
             if let Some(atom) =
-                fsl_eval::automaton::invariant_atom(&evaluator_clause).filter(|_| !fair)
+                fsl_eval::automaton::invariant_atom(evaluator_clause).filter(|_| !fair)
             {
                 if !matches!(
                     clause.profile(),
@@ -1049,7 +1047,7 @@ fn judge_plan<'r, S>(
                 // decides: both are `UnsupportedForm`, as the FR-245
                 // checker reads them (`UnsupportedItem`).
                 let automaton =
-                    position_automaton(&evaluator_clause, max_automaton_states, budget.meter())
+                    position_automaton(evaluator_clause, max_automaton_states, budget.meter())
                         .map_err(|error| match error {
                             AutomatonError::ProfileNotTranslated { .. }
                             | AutomatonError::RepeatedPunctualInterval
@@ -1109,9 +1107,8 @@ fn renamed_zone(
     let images = subject
         .place_images(permutation)
         .ok_or(ZoneCheckRefusal::Fault("clock-image"))?;
-    Ok(zone
-        .renamed(&images)
-        .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?)
+    zone.renamed(&images)
+        .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))
 }
 
 /// A run's outcome before its certificate names the item's obligation.
@@ -2068,7 +2065,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         }
         let steps = self.timed(self.timed.guarded_expansion(state))?;
         #[cfg(test)]
-        let steps = crate::model_check::scripted::apply_guarded(state, steps);
+        let steps = crate::model_check::scripted::apply_guarded_for_test(state, steps);
         let mut steps = steps;
         if matches!(self.judged, Judged::StateGraph) {
             // The state-graph route retains the undefined guard and
@@ -3363,7 +3360,7 @@ fn flat_window(
         return Ok(None);
     }
     let formula = clause.formula();
-    match WindowClaim::new(&formula, instances, period, max_states) {
+    match WindowClaim::new(formula, instances, period, max_states) {
         Ok(claim) => Ok(Some(claim)),
         Err(WindowRefusal::NestedWindow) => Ok(None),
         Err(refusal) => Err(refusal.into()),

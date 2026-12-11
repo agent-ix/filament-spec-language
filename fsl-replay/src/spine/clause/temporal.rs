@@ -691,7 +691,7 @@ fn ordered_timestamped_positions<'a>(
 #[derive(Clone, Debug)]
 pub struct OverObject {
     /// The population identity.
-    pub population: String,
+    pub population: fsl_semantics::model::key::PopulationKey,
     /// The object's declared key.
     pub key: String,
 }
@@ -1049,7 +1049,7 @@ impl OverMiss {
             Self::Missing => refused(
                 "wrong-role-mapping",
                 BTreeMap::from([
-                    ("population", over.population.clone()),
+                    ("population", over.population.to_string()),
                     ("object", over.key.clone()),
                 ]),
             ),
@@ -1123,11 +1123,7 @@ pub(crate) fn complete_population_over_failure_from_resolution(
     match resolved {
         Ok(_) | Err(OverMiss::NotReference) => None,
         Err(OverMiss::Universe(failure)) => Some(failure),
-        Err(OverMiss::Missing)
-            if environment.population_complete(
-                &fsl_semantics::model::key::PopulationKey::decode(over.population.clone()),
-            ) =>
-        {
+        Err(OverMiss::Missing) if environment.population_complete(&over.population) => {
             let disposition = OverMiss::Missing.disposition(over);
             let ClauseDisposition::Admit(failure) = &disposition else {
                 unreachable!("a missing over object has an admission disposition")
@@ -1346,7 +1342,7 @@ fn authenticate_trace(
             filament_semantic_value::catalog::InternalFault::new("FR-050", what),
         ))
     };
-    let Some(declaration) = clock_rows.declaration(&node.identity(), node.claim().ordinal()) else {
+    let Some(declaration) = clock_rows.declaration(node.identity(), node.claim().ordinal()) else {
         return Err(fault("emitted-temporal-declaration-retains-checked-id"));
     };
     let subject = fsl_package::checked_views::temporal_subject(admitted_package, declaration)
@@ -1398,7 +1394,7 @@ pub fn clause_trace_binding(
         .find(|node| node.clause().name() == name)?;
     let declaration = authentication
         .clock_rows
-        .declaration(&node.identity(), node.claim().ordinal())?;
+        .declaration(node.identity(), node.claim().ordinal())?;
     let subject =
         fsl_package::checked_views::temporal_subject(authentication.admitted_package, declaration)
             .ok()?;
@@ -1679,7 +1675,7 @@ pub fn run_package_valuation(
     let mut meter = Meter::new(request.accounting);
     fsl_eval::temporal::package_observed_valuation(
         request.evaluator.as_inner(),
-        &evaluator_clause,
+        evaluator_clause,
         key,
         &samples,
         shape,
@@ -1700,7 +1696,7 @@ pub fn run_package_valuation(
             }
             fsl_eval::temporal::ValuationStop::Letter(
                 fsl_eval::temporal::LetterStop::FamilyIncomplete(cause),
-            ) => ClauseDisposition::Temporal(TemporalVerdict::FamilyIncomplete(*cause)),
+            ) => ClauseDisposition::Temporal(TemporalVerdict::FamilyIncomplete(Box::new(*cause))),
             fsl_eval::temporal::ValuationStop::Letter(_)
             | fsl_eval::temporal::ValuationStop::Refused(_) => ClauseDisposition::EvaluateFault(
                 filament_semantic_value::catalog::InternalFault::new(
@@ -1959,7 +1955,7 @@ fn evaluate_sampled(
         fsl_eval::temporal::evaluate_package_positions_with_aggregates(
             fsl_eval::temporal::PackagePositionsInput {
                 evaluator: request.evaluator.as_inner(),
-                clause: &evaluator_clause,
+                clause: evaluator_clause,
                 key,
                 positions: fsl_eval::temporal::PackagePositions::Samples(&samples),
                 trace: shape,
@@ -1987,7 +1983,7 @@ fn evaluate_sampled(
         {
             fsl_eval::temporal::evaluate_package_timed_for_use(
                 request.evaluator.as_inner(),
-                &evaluator_clause,
+                evaluator_clause,
                 key,
                 positions,
                 (
@@ -2012,7 +2008,7 @@ fn evaluate_sampled(
             fsl_eval::temporal::evaluate_package_positions_for_use(
                 fsl_eval::temporal::PackagePositionsInput {
                     evaluator: request.evaluator.as_inner(),
-                    clause: &evaluator_clause,
+                    clause: evaluator_clause,
                     key,
                     positions: fsl_eval::temporal::PackagePositions::Samples(&samples),
                     trace: shape,
@@ -2035,7 +2031,7 @@ fn evaluate_sampled(
         {
             fsl_eval::temporal::evaluate_package_timed(
                 request.evaluator.as_inner(),
-                &evaluator_clause,
+                evaluator_clause,
                 key,
                 positions,
                 (
@@ -2057,7 +2053,7 @@ fn evaluate_sampled(
         } else {
             fsl_eval::temporal::evaluate_package_positions(
                 request.evaluator.as_inner(),
-                &evaluator_clause,
+                evaluator_clause,
                 key,
                 &samples,
                 shape,
@@ -2356,7 +2352,7 @@ fn run_temporal_meter(
                 || usize::try_from(missing.atom).ok().is_none_or(|atom| {
                     !matches!(
                         clause.formula().nodes().get(atom),
-                        Some(FormulaNode::Holds { .. } | FormulaNode::Aggregate { .. })
+                        Some(FormulaNode::Holds | FormulaNode::Aggregate)
                     )
                 })
         }) {
@@ -2443,9 +2439,9 @@ fn run_temporal_meter(
             };
             let evaluator_clause = clause;
             let facts = if tape.is_some_and(|tape| tape.open_aggregates) {
-                fsl_eval::temporal::evidence::ClauseFacts::of_checked_letters(&evaluator_clause)
+                fsl_eval::temporal::evidence::ClauseFacts::of_checked_letters(evaluator_clause)
             } else {
-                fsl_eval::temporal::evidence::ClauseFacts::of_checked(&evaluator_clause)
+                fsl_eval::temporal::evidence::ClauseFacts::of_checked(evaluator_clause)
             };
             // FR-820: a carried state's trace admits only the positions added
             // since its last run.
@@ -2788,7 +2784,7 @@ fn run_temporal_meter(
             Err(fsl_eval::temporal::ValuationStop::Letter(
                 fsl_eval::temporal::LetterStop::FamilyIncomplete(cause),
             )) => late(ClauseDisposition::Temporal(
-                TemporalVerdict::FamilyIncomplete(*cause),
+                TemporalVerdict::FamilyIncomplete(Box::new(*cause)),
             )),
             Err(
                 fsl_eval::temporal::ValuationStop::Letter(_)
@@ -3242,7 +3238,7 @@ fn run_finite_window(
 ) -> WindowRun {
     let classes = atom_classes(run, node);
     let result: Result<WindowRun, std::convert::Infallible> = run_finite_window_core(
-        (node.clause(), &node.identity()),
+        (node.clause(), node.identity()),
         (input, screened),
         &classes,
         admission,
@@ -3443,7 +3439,7 @@ fn run_finite_window_core<E>(
     let mut window = evaluate(&trace, &absent, meter)?;
     if let (Some(screened), Some(report)) = (screened, window.report.as_mut()) {
         let reach = match fsl_eval::temporal::window_reach(
-            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&clause),
+            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(clause),
         ) {
             Ok(reach) => reach,
             Err(_) => return fault("finite-window-reach-fits"),
@@ -3846,7 +3842,7 @@ pub(crate) fn with_decisive_by<C>(
         }
         Some(Err(DecisiveStop::FamilyIncomplete(cause))) => {
             return stopped(ClauseDisposition::Temporal(
-                TemporalVerdict::FamilyIncomplete(*cause),
+                TemporalVerdict::FamilyIncomplete(Box::new(*cause)),
             ));
         }
         Some(Err(DecisiveStop::Encoding(error))) => {
@@ -3889,7 +3885,7 @@ fn decisive_record(
     if silent_from.is_some_and(|first| position >= first)
         || !matches!(
             node.clause().formula().nodes().get(atom.atom.index()),
-            Some(FormulaNode::Holds { .. })
+            Some(FormulaNode::Holds)
         )
     {
         return Ok(None);
@@ -4176,7 +4172,7 @@ fn atom_classes(
     let nodes = node.clause().formula().nodes();
     (0..nodes.len())
         .map(|index| {
-            if !matches!(nodes.get(index), Some(FormulaNode::Holds { .. })) {
+            if !matches!(nodes.get(index), Some(FormulaNode::Holds)) {
                 return index;
             }
             let key = node.formula_nodes().get(index);
@@ -4291,7 +4287,7 @@ fn evidence_key(
     run: &CompiledRun<'_>,
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> Result<super::correction::EvidenceKey, Box<RunRefusal>> {
-    let clause = fsl_foundation::node_wire::node_key_to_text(&node.identity()).map_err(|_| {
+    let clause = fsl_foundation::node_wire::node_key_to_text(node.identity()).map_err(|_| {
         Box::new(RunRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new(
                 "temporal",
@@ -4466,7 +4462,9 @@ fn window_verdict<E>(
         }
         WindowVerdict::Undefined(undefined) => verdict_of_undefined(undefined),
         WindowVerdict::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete),
-        WindowVerdict::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(*cause),
+        WindowVerdict::FamilyIncomplete(cause) => {
+            TemporalVerdict::FamilyIncomplete(Box::new(*cause))
+        }
         WindowVerdict::WindowLimitReached(reached) => TemporalVerdict::WindowLimitReached {
             limit: "max_window_values",
             value: reached.limit,
@@ -4938,7 +4936,9 @@ pub(crate) fn verdict(outcome: TemporalOutcome) -> TemporalVerdict {
             TemporalVerdict::MissingFairnessPremise { constraint }
         }
         TemporalOutcome::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete),
-        TemporalOutcome::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(*cause),
+        TemporalOutcome::FamilyIncomplete(cause) => {
+            TemporalVerdict::FamilyIncomplete(Box::new(*cause))
+        }
         TemporalOutcome::FamilyIncompleteShared(cause) => {
             TemporalVerdict::SharedFamilyIncomplete(cause)
         }

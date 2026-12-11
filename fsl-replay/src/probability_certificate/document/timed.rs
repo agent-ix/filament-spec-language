@@ -97,7 +97,7 @@ pub(super) fn check(
     if objective.chain.is_some() {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    let timed = fsl_eval::simulation::model::TimedSystem::for_subject(system, &claim.subject())
+    let timed = fsl_eval::simulation::model::TimedSystem::for_subject(system, claim.subject())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let value_free_elapsed = objective.form == TimedProbabilityForm::ElapsedQuantile
         && document.values.is_empty()
@@ -525,15 +525,15 @@ pub(super) fn formula_keys_admitted(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityDocumentError> {
+    let mut admission =
+        ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
     fields_admitted(
         graph.states.keys(),
         values.iter().map(|row| &row.state),
         [5],
         KeyField::Formula,
         limits,
-        cancel,
-        meter,
-        storage,
+        &mut admission,
     )
 }
 
@@ -547,15 +547,15 @@ pub(super) fn pending_keys_admitted<'a, 'b>(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityDocumentError> {
+    let mut admission =
+        ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
     fields_admitted(
         graph_keys,
         keys,
         [1, 4, 7],
         KeyField::Pending,
         limits,
-        cancel,
-        meter,
-        storage,
+        &mut admission,
     )
 }
 
@@ -566,26 +566,23 @@ fn fields_admitted<'a, 'b, const N: usize>(
     positions: [usize; N],
     kind: KeyField,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
+    admission: &mut ProbabilityKeyAdmission<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     use filament_exact::{IntegerDecimalBudget, Reservation};
     use fsl_eval::simulation::model::ModelKeyError;
-    let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
     let mut identities: Vec<[Vec<u8>; N]> = Vec::new();
     let mut plain = false;
     for key in graph_keys {
-        poll(cancel)?;
+        poll(admission.cancel())?;
         // The parse of one key is working storage freed before the next key;
         // only the identity fields kept in `identities` stay reserved.
         let mark = admission.storage_mark();
-        let Some(fields) = key_fields(key, positions, kind, limits, &mut admission)? else {
+        let Some(fields) = key_fields(key, positions, kind, limits, admission)? else {
             admission.release_to(mark);
             plain = true;
             continue;
         };
-        let Err(index) = fields_index(&identities, &fields, &mut admission)? else {
+        let Err(index) = fields_index(&identities, &fields, admission)? else {
             admission.release_to(mark);
             continue;
         };
@@ -604,7 +601,7 @@ fn fields_admitted<'a, 'b, const N: usize>(
                 .checked_sub(capacity)
                 .and_then(|added| added.checked_mul(std::mem::size_of::<[Vec<u8>; N]>()))
                 .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
-            Reservation::reserve(&mut admission, requested)
+            Reservation::reserve(admission, requested)
                 .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
             identities
                 .try_reserve_exact(grown - identities.len())
@@ -626,11 +623,11 @@ fn fields_admitted<'a, 'b, const N: usize>(
         identities.insert(index, fields);
     }
     for key in keys {
-        poll(cancel)?;
+        poll(admission.cancel())?;
         let mark = admission.storage_mark();
-        match key_fields(key, positions, kind, limits, &mut admission)? {
+        match key_fields(key, positions, kind, limits, admission)? {
             Some(fields) => {
-                if fields_index(&identities, &fields, &mut admission)?.is_err() {
+                if fields_index(&identities, &fields, admission)?.is_err() {
                     return Ok(false);
                 }
             }
@@ -711,16 +708,22 @@ mod formula_admission_tests {
         let cancel = Cancel::new();
         let mut meter = Meter::new(limits.accounting);
         let mut storage = 0;
-        let admitted = fields_admitted(
-            keys.iter(),
-            std::iter::empty(),
-            [5],
-            KeyField::Formula,
-            limits,
-            &cancel,
-            &mut meter,
-            &mut storage,
-        )?;
+        let admitted = {
+            let mut admission = ProbabilityKeyAdmission::new(
+                &mut meter,
+                &mut storage,
+                limits.storage_bytes,
+                &cancel,
+            );
+            fields_admitted(
+                keys.iter(),
+                std::iter::empty(),
+                [5],
+                KeyField::Formula,
+                limits,
+                &mut admission,
+            )?
+        };
         assert!(admitted);
         Ok(storage)
     }
@@ -765,15 +768,15 @@ mod formula_admission_tests {
         limits.storage_bytes = peak - 1;
         let mut meter = Meter::new(limits.accounting);
         let mut storage = 0;
+        let mut admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, &cancel);
         let refused = fields_admitted(
             [key.clone()].iter(),
             std::iter::empty(),
             [5],
             KeyField::Formula,
             limits,
-            &cancel,
-            &mut meter,
-            &mut storage,
+            &mut admission,
         );
         assert!(
             matches!(
@@ -966,7 +969,7 @@ pub(super) fn check_measure(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let timed = TimedSystem::for_subject(system, &claim.subject())
+    let timed = TimedSystem::for_subject(system, claim.subject())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let route = admission::certificate_route(system, &timed, claim, limits, cancel)?;
     if route != TimedProbabilityRoute::Digital {
@@ -1221,7 +1224,7 @@ pub(super) fn check_chain_refutation(
             crate::probability_certificate::ChainRefusal::ExtraEvidence,
         ));
     }
-    let timed = TimedSystem::for_subject(system, &claim.subject())
+    let timed = TimedSystem::for_subject(system, claim.subject())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let route = admission::certificate_route(system, &timed, claim, limits, cancel)?;
     // A chain states exact delays: its scale is the plain FR-196 LCD, with no
@@ -3247,7 +3250,7 @@ fn deadline_event(
     if !interval.lower().is_zero() || !interval.lower_closed() || !interval.upper_closed() {
         return None;
     }
-    let filament_checked::model::temporal::FormulaNode::Holds { .. } =
+    let filament_checked::model::temporal::FormulaNode::Holds =
         formula.formula().nodes().get(operand.index())?
     else {
         return None;
@@ -3315,7 +3318,7 @@ fn window_written<'a>(
         match task {
             Task::Visit(index) => match formula.formula().nodes().get(index)? {
                 FormulaNode::Constant(value) => results.push(Written::Truth(*value)),
-                FormulaNode::Holds { .. } => {
+                FormulaNode::Holds => {
                     predicates.push(formula.condition(index)?);
                     results.push(Written::Predicate {
                         index: predicates.len() - 1,
@@ -3405,7 +3408,7 @@ fn plain_window(formula: &filament_checked::model::probabilistic::CheckedTempora
     use filament_checked::model::temporal::UnaryTemporal;
     let nodes = formula.formula().nodes();
     let holds = |id: &filament_checked::model::temporal::FormulaNodeId| {
-        matches!(nodes.get(id.index()), Some(FormulaNode::Holds { .. }))
+        matches!(nodes.get(id.index()), Some(FormulaNode::Holds))
     };
     // One closed `[0, D]` window: an open end or a later start is a window
     // formula (FR-204 "Form shapes").
@@ -3556,7 +3559,7 @@ use filament_checked::model::probabilistic::ProbForm;
     let horizon = time_units(timed_horizon, scale)?;
     let condition = |index: usize| formula.condition(index);
     let direct_holds = |index: usize| {
-        matches!(checked.nodes().get(index), Some(FormulaNode::Holds { .. }))
+        matches!(checked.nodes().get(index), Some(FormulaNode::Holds))
             .then(|| condition(index))
             .flatten()
     };
@@ -9836,7 +9839,7 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
     if !claim.fairness().is_empty() {
         return Err(unsupported());
     }
-    let timed = TimedSystem::for_subject(system, &claim.subject()).map_err(|_| unsupported())?;
+    let timed = TimedSystem::for_subject(system, claim.subject()).map_err(|_| unsupported())?;
     let route = admission::certificate_route(
         system,
         &timed,
@@ -10524,9 +10527,9 @@ pub(in crate::probability_certificate) fn is_timed_witness_claim(
     claim: &CheckedProbabilisticClaim,
 ) -> bool {
     if elapsed::query(claim).is_some() || window::claim_measure(claim).is_some() {
-        return TimedSystem::for_subject(system, &claim.subject()).is_ok();
+        return TimedSystem::for_subject(system, claim.subject()).is_ok();
     }
-    TimedSystem::for_subject(system, &claim.subject())
+    TimedSystem::for_subject(system, claim.subject())
         .ok()
         .is_some_and(|timed| {
             // A window form takes the region route (FR-204 "Form shapes").
@@ -10589,7 +10592,7 @@ pub(crate) fn digital_key_clocks(
     }
     let scale = whole_number(keyed.get(3)?)?;
     let listed = keyed.get(4)?.as_array()?;
-    let timed = TimedSystem::for_subject(system, &claim.subject()).ok()?;
+    let timed = TimedSystem::for_subject(system, claim.subject()).ok()?;
     if listed.len() != timed.places().len() {
         return None;
     }

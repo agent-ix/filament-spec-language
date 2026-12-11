@@ -173,13 +173,6 @@ impl TemporalSmtOutcomeEvidence {
         &self.smt_encoding
     }
 
-    pub(crate) fn settlement(&self) -> Option<&SmtProofSettlement> {
-        match &self.value {
-            TemporalSmtEvidenceValue::Proof(settlement) => Some(&**settlement),
-            TemporalSmtEvidenceValue::NonProof(_) => None,
-        }
-    }
-
     pub(crate) fn non_proof_status(&self) -> Option<SolverStatus> {
         match &self.value {
             TemporalSmtEvidenceValue::Proof(_) => None,
@@ -219,7 +212,6 @@ impl TemporalSmtOutcomeEvidence {
 /// # Errors
 /// Preserves the original settlement failure or certificate rejection together
 /// with the request-owned output admission refusal.
-#[must_use]
 #[implements("FR-290-AC-16")]
 pub fn temporal_smt_outcome_evidence(
     request: &BoundSmtProofRequest<'_>,

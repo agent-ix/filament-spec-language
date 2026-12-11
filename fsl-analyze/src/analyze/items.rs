@@ -1783,7 +1783,7 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
                         cancel,
                     ) {
                         Ok(output) => output,
-                        Err(refusal) => return Ok(EngineReport::Refused(refusal)),
+                        Err(refusal) => return Ok(EngineReport::Refused(*refusal)),
                     },
                     None => None,
                 };
@@ -1804,7 +1804,7 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
 pub(super) fn zone_refusal(refusal: ZoneCheckRefusal) -> Result<Refusal, AnalyzeRefusal> {
     Ok(match refusal {
         ZoneCheckRefusal::ReplayMaterialization(original) => {
-            return Err(AnalyzeRefusal::ReplayMaterialization(*original))
+            return Err(AnalyzeRefusal::ReplayMaterialization(original))
         }
 
         ZoneCheckRefusal::SourceKey { original, code } => {
@@ -1942,6 +1942,7 @@ pub(crate) fn admission(failure: &AdmissionFailure) -> Refusal {
 /// Preserve the native snapshot refusal as an item-level diagnostic while
 /// retaining the existing terminal refusal and its FR-272 detail.
 #[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
+#[cfg(test)]
 pub(crate) fn selected_snapshot_admission(
     failure: &AdmissionFailure,
     document: &fsl_semantics::model::observation::DocumentRef,
@@ -1967,12 +1968,12 @@ pub(crate) fn selected_snapshot_admission(
         decline,
         record.catalog,
         Box::new(detail),
-        fsl_replay::OutcomeDiagnostic::from_snapshot_admission(
+        Box::new(fsl_replay::OutcomeDiagnostic::from_snapshot_admission(
             record,
             document,
             path,
             failure.to_string(),
-        ),
+        )),
     )
 }
 

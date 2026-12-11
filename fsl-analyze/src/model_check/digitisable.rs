@@ -10,11 +10,11 @@
 
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_checked::model::state_graph::StateGraphFormView;
+use filament_checked::model::temporal::BinaryTemporal;
+use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::UnaryTemporal;
-use filament_checked::model::temporal::BinaryTemporal;
-use filament_checked::model::temporal::CheckedInterval;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::TemporalUpper;
 use fsl_eval::simulation::model::{SearchItem, TimedSystem, EN1_DIGITAL};
@@ -134,9 +134,7 @@ pub(crate) fn digitisation_decline(
             }
         };
         match node {
-            FormulaNode::Constant(_)
-            | FormulaNode::Holds { .. }
-            | FormulaNode::Aggregate { .. } => {}
+            FormulaNode::Constant(_) | FormulaNode::Holds | FormulaNode::Aggregate => {}
             FormulaNode::Not(operand) => pending.push((*operand, !negated, nested)),
             FormulaNode::And(left, right) | FormulaNode::Or(left, right) => {
                 pending.push((*left, negated, nested));
@@ -210,7 +208,8 @@ pub(crate) fn digitisation_decline(
     // (f): a disabled constrained operation can be a strict clock region the
     // integer grid misses.
     let fair = !clause.fairness().is_empty() || !clause.protocol_fairness().is_empty();
-    if fair && !crate::exact_probabilistic::model_constraints::model_constraints(subject).is_empty() {
+    if fair && !crate::exact_probabilistic::model_constraints::model_constraints(subject).is_empty()
+    {
         return Ok(Some(NotDigitisable {
             rule: NotDigitisableRule::FairnessOverClockConstraint,
             span: facts.first_fairness_span().ok_or(NO_SPAN)?,

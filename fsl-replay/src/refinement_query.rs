@@ -22,6 +22,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::smt::{self, RefinementCertificateRequest};
 use fsl_foundation::bound::ProofBound;
+use fsl_foundation::ident::PopulationName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
@@ -93,11 +94,11 @@ pub struct RefinementQuerySubject<'a> {
 impl RefinementUniverse {
     /// The universe of `keys` for the population `population` declared in
     /// `package`, by declared name.
-    pub fn for_population(package: &str, population: &str, keys: Vec<String>) -> Self {
+    pub fn for_population(package: &str, population: &PopulationName, keys: Vec<String>) -> Self {
         Self::new(
             DeclarationKey {
                 package: package.to_owned(),
-                node: format!("ix://{package}/{population}"),
+                node: format!("ix://{package}/{}", population.as_str()),
             },
             keys,
         )

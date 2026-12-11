@@ -573,7 +573,7 @@ impl OperatorParityResult {
                 TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(refusal.code()))
             }
             Self::Incomplete(_) => TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
-            Self::Refused(refusal) => TerminalValue::from_replay_refusal(refusal),
+            Self::Refused(refusal) => TerminalValue::from(&**refusal),
         }
     }
 }

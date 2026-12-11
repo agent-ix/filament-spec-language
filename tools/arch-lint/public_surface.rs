@@ -16,7 +16,7 @@ const BASELINE: &str = include_str!("public-surface.baseline");
 // The origin inventory was re-frozen once, under QSL-4462. It is not re-frozen
 // again: from that inventory the baseline only shrinks.
 const ORIGIN_FINGERPRINT: u64 = 0x91aa513ae3d4eec5;
-const ACTIVE_FINGERPRINT: u64 = 0x7e41e8abb78cdc70;
+const ACTIVE_FINGERPRINT: u64 = 0x775370109acb6240;
 
 /// Generated baseline contents and the fingerprints the caller must pin.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -247,20 +247,13 @@ fn same_replacement_item(key: &ApiKey, origin: &ApiKey) -> bool {
     if key.kind != origin.kind {
         return false;
     }
-    if key.path == origin.path {
-        return true;
-    }
-    matches!(
-        (method_identity(&key.path), method_identity(&origin.path)),
-        (Some(key), Some(origin)) if key == origin
-    )
-}
-
-fn method_identity(path: &str) -> Option<(&str, &str)> {
-    let mut parts = path.rsplit("::");
-    let last = parts.next()?;
-    let owner = parts.next()?;
-    Some((owner, last))
+    key.path == origin.path
+        // This method moved from the checked_v2 module into read_limits with
+        // NativeJoinLimits. Keep the one known path move explicit so a matching
+        // owner/member suffix in an unrelated module or type cannot be accepted.
+        || (key.kind == "method"
+            && key.path == "read_limits::NativeJoinLimits::budget"
+            && origin.path == "checked_v2::NativeJoinLimits::budget")
 }
 
 /// Create the initial baseline for the current unused public items.
@@ -2280,7 +2273,10 @@ fn fingerprint(text: &str, section: &str) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_fingerprints, check_with_baseline, fingerprint, scan_public_surface};
+    use super::{
+        check_fingerprints, check_with_baseline, fingerprint, same_replacement_item,
+        scan_public_surface, ApiKey,
+    };
     use ix_trace_rs::trace;
     use std::fs;
     use std::io::Write;
@@ -2382,6 +2378,25 @@ mod tests {
             report.contains("not an allowed same-crate or planned extraction replacement"),
             "{report}"
         );
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn cross_crate_method_replacement_requires_the_exact_module_move() {
+        let api = |package: &str, path: &str| ApiKey {
+            package: package.to_owned(),
+            kind: "method".to_owned(),
+            path: path.to_owned(),
+        };
+        let target = api("fsl-package-base", "read_limits::NativeJoinLimits::budget");
+        let origin = api("fsl-package", "checked_v2::NativeJoinLimits::budget");
+        assert!(same_replacement_item(&target, &origin));
+
+        let wrong_module = api("fsl-package", "other::NativeJoinLimits::budget");
+        assert!(!same_replacement_item(&target, &wrong_module));
+
+        let wrong_type = api("fsl-package", "checked_v2::DifferentLimits::budget");
+        assert!(!same_replacement_item(&target, &wrong_type));
     }
 
     fn fixture() -> tempfile::TempDir {

@@ -459,17 +459,8 @@ fn run_digital(
         Ok(timed) => timed,
         Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
     };
-    if let Some(refusal) = digital_closed_refusal(&timed) {
+    if let Err(refusal) = digital_state_graph_precheck(read, &timed) {
         return EngineReport::Refused(refusal);
-    }
-    // FR-243: `always possible` and `unique path` quantify over timed states
-    // the integer-clock reading does not visit.
-    match digitisation_decline(DigitalItem::StateGraph(read.claim, read.claim_span())) {
-        Ok(None) => {}
-        Ok(Some(declined)) => {
-            return EngineReport::Refused(super::digital_item::not_digitisable(declined));
-        }
-        Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
     }
     let initial_count = match timed.initial() {
         Ok(initials) => initials.len(),
@@ -594,7 +585,7 @@ fn run_digital(
         if let Some(constraint) = read.form.reductions.constraint.as_deref() {
             match digital_constraint_undefined(&system, &graph.nodes, constraint) {
                 Ok(found) => undefined_candidates.extend(found),
-                Err(refusal) => return EngineReport::Refused(refusal),
+                Err(refusal) => return EngineReport::Refused(*refusal),
             }
         }
         let decision = prefer_digital_undefined(&graph, decision, undefined_candidates);
@@ -692,7 +683,7 @@ fn run_digital(
                 Ok(replay) if matches!(replay.settlement, GraphReplaySettlement::Reproduced) => {}
                 Err(refusal) => {
                     if super::is_replay_materialization_failure(refusal.as_ref()) {
-                        return EngineReport::Refused(Refusal::ReplayMaterialization(*refusal));
+                        return EngineReport::Refused(Refusal::ReplayMaterialization(refusal));
                     }
                     let allocation = super::document::effect_decision::ReplayAllocation::default();
                     let _: Result<(), _> = allocation.capture(Err(*refusal));
@@ -779,6 +770,22 @@ fn run_digital(
     super::reference_output::graph(&system, combined_report(read, fold), cancel)
 }
 
+fn digital_state_graph_precheck(
+    read: &Run<'_, '_>,
+    timed: &TimedSystem<'_, '_>,
+) -> Result<(), Refusal> {
+    if let Some(refusal) = digital_closed_refusal(timed) {
+        return Err(refusal);
+    }
+    // FR-243: `always possible` and `unique path` quantify over timed states
+    // the integer-clock reading does not visit.
+    match digitisation_decline(DigitalItem::StateGraph(read.claim, read.claim_span())) {
+        Ok(None) => Ok(()),
+        Ok(Some(declined)) => Err(super::digital_item::not_digitisable(declined)),
+        Err(_) => Err(Refusal::Failed(super::items::BROKEN)),
+    }
+}
+
 type DigitalPredicateValues = (Vec<bool>, Vec<(usize, fsl_replay::GraphUndefined)>);
 
 /// EN-6's timed state-graph route. The zone certificate is checked by the
@@ -837,7 +844,7 @@ fn digital_constraint_undefined(
     system: &ModelSystem<'_>,
     nodes: &[TimedState],
     constraint: &str,
-) -> Result<Vec<(usize, fsl_replay::GraphUndefined)>, Refusal> {
+) -> Result<Vec<(usize, fsl_replay::GraphUndefined)>, Box<Refusal>> {
     let mut undefined = Vec::new();
     for (node, timed) in nodes.iter().enumerate() {
         let value = system
@@ -1570,7 +1577,7 @@ fn run_timed(
                 Ok(replay) if matches!(replay.settlement, GraphReplaySettlement::Reproduced) => {}
                 Err(refusal) => {
                     if super::is_replay_materialization_failure(refusal.as_ref()) {
-                        return EngineReport::Refused(Refusal::ReplayMaterialization(*refusal));
+                        return EngineReport::Refused(Refusal::ReplayMaterialization(refusal));
                     }
                     let allocation = super::document::effect_decision::ReplayAllocation::default();
                     let _: Result<(), _> = allocation.capture(Err(*refusal));
@@ -1968,7 +1975,7 @@ fn resolved_constraint(
 ) -> Option<fsl_package::CheckedNodeId> {
     let name = read.form.reductions.constraint.as_deref()?;
     let key = system.constraint_node(name)?;
-    Some(fsl_package_base::wire_id::structural_id(&key))
+    Some(fsl_package::wire_id::structural_id(&key))
 }
 
 /// The FSpec FR-393 document of `evidence`: the one writer both the record and

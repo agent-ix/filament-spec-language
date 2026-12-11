@@ -56,15 +56,7 @@ pub(super) fn run_in_scope(
     let ProbForm::LongRunFraction { bound, weight, .. } = &claim.form() else {
         return not_yet(NOT_YET);
     };
-    let delay_weight = matches!(
-        weight,
-        Some(filament_checked::model::probabilistic::Weighting::Delay)
-    );
-    let weight = match weight {
-        Some(filament_checked::model::probabilistic::Weighting::Reward(name)) => Some(name),
-        Some(filament_checked::model::probabilistic::Weighting::Delay) => None,
-        None => None,
-    };
+    let (delay_weight, weight) = long_run_weighting(weight);
     if !matches!(
         fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity()),
         Some(
@@ -121,7 +113,7 @@ pub(super) fn run_in_scope(
     // a timed product; use the scoped retaining builder for this undefined-only
     // pass. An untimed every-scheduler weighted claim is decided below (FR-199).
     let timed_subject =
-        fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject()).is_ok();
+        fsl_eval::simulation::model::TimedSystem::for_subject(&system, claim.subject()).is_ok();
     if delay_weight || (every && weight.is_some() && timed_subject) {
         return match build_retaining_monitor_in_scope(
             accounting::product(accounting, request),
@@ -245,7 +237,7 @@ pub(super) fn run_in_scope(
     }
     if let Some(weight) = weight {
         let rewards = product.edges.iter().map(|edge| edge.rewards.as_slice());
-        if let Err(error) = admit_weights(rewards, &weight, document_limits, &mut candidate) {
+        if let Err(error) = admit_weights(rewards, weight, document_limits, &mut candidate) {
             return document_failure(error, subject);
         }
     }
@@ -539,6 +531,20 @@ pub(super) fn run_in_scope(
         &system,
         cancel,
     )
+}
+
+fn long_run_weighting(
+    weight: &Option<filament_checked::model::probabilistic::Weighting>,
+) -> (bool, Option<&filament_exact::Identifier>) {
+    let delay = matches!(
+        weight,
+        Some(filament_checked::model::probabilistic::Weighting::Delay)
+    );
+    let reward = match weight {
+        Some(filament_checked::model::probabilistic::Weighting::Reward(name)) => Some(name),
+        Some(filament_checked::model::probabilistic::Weighting::Delay) | None => None,
+    };
+    (delay, reward)
 }
 
 /// What an every-scheduler long-run solve reads (FR-411 "Long-run fractions").
@@ -1115,7 +1121,7 @@ fn fair_randomized_refutation(
     };
     let mut reached = vec![false; chain.states.len()];
     let mut pending = Vec::new();
-    let [(_, _, initial)] = chain.initial.as_slice() else {
+    let Some((_, _, initial)) = single_initial(&chain.initial) else {
         return not_yet(NOT_YET);
     };
     reached[initial.index()] = true;
@@ -1204,7 +1210,7 @@ fn fair_randomized_refutation(
             return EngineReport::Refused(crate::analyze::items::native_construction(stop))
         }
     };
-    let [first] = initial_model.as_slice() else {
+    let Some(first) = single_initial(initial_model.as_slice()) else {
         return not_yet(NOT_YET);
     };
     let initial_key = match key(*initial, budget) {

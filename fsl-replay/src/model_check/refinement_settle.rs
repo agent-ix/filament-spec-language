@@ -41,10 +41,11 @@ use crate::execute::ReplayRefusal;
 use crate::model_check::counterexample::TemporalCounterexample;
 use crate::model_check::limits::ModelCheckLimits;
 use crate::model_check::outcome::{ModelCheckOutcome, UndecidedCause};
-use crate::model_check::refinement_replay::{
-    ProtocolAssumptionReplaySettlement, RefinementTraceSettlement, RetainedRefinementReplayParity,
-};
+use crate::model_check::refinement_replay::ProtocolAssumptionReplaySettlement;
 use crate::model_check::settle::{ModelCheckRecord, Row, EXPLICIT_STATE};
+use crate::proof_result::refinement_values::{
+    RefinementTraceSettlement, RetainedRefinementReplayParity,
+};
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
 };
@@ -152,7 +153,7 @@ pub enum RefinementHalfValue {
     /// The selected half's value is already owned by [`RefinementRecord::record`].
     InRecord,
     /// The other half's distinct value.
-    Value(TerminalValue),
+    Value(Box<TerminalValue>),
 }
 
 impl RefinementRecord {
@@ -161,7 +162,7 @@ impl RefinementRecord {
         self.safety.as_ref().map(|value| {
             (match value {
                 RefinementHalfValue::InRecord => &self.record.value,
-                RefinementHalfValue::Value(value) => value,
+                RefinementHalfValue::Value(value) => value.as_ref(),
             })
             .native_value()
         })
@@ -172,7 +173,7 @@ impl RefinementRecord {
         self.liveness.as_ref().map(|value| {
             (match value {
                 RefinementHalfValue::InRecord => &self.record.value,
-                RefinementHalfValue::Value(value) => value,
+                RefinementHalfValue::Value(value) => value.as_ref(),
             })
             .native_value()
         })
@@ -300,7 +301,7 @@ fn refinement_record(
 ) -> RefinementRecord {
     match liveness {
         Some(liveness) if safety.value.proof_view().is_some() => RefinementRecord {
-            safety: Some(RefinementHalfValue::Value(safety.into_value())),
+            safety: Some(RefinementHalfValue::Value(Box::new(safety.into_value()))),
             liveness: Some(RefinementHalfValue::InRecord),
             fault: None,
             replay_settlement,
@@ -308,7 +309,7 @@ fn refinement_record(
         },
         Some(liveness) => RefinementRecord {
             safety: Some(RefinementHalfValue::InRecord),
-            liveness: Some(RefinementHalfValue::Value(liveness.into_value())),
+            liveness: Some(RefinementHalfValue::Value(Box::new(liveness.into_value()))),
             fault: None,
             replay_settlement,
             record: safety,

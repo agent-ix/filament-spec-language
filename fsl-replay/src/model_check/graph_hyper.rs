@@ -32,7 +32,6 @@ use ix_trace_rs::implements;
 use crate::execute::ReplayRefusal;
 use crate::model_check::counterexample::Lasso;
 use crate::model_check::graph_replay::{inconclusive, replay_path, result, Position};
-use crate::model_check::graph_settle::{GraphReplayResult, GraphReplaySettlement};
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::{
     close_loop, fault, refused, unfair_constraint, LoopState, ModelTraceRefusal,
@@ -41,6 +40,7 @@ use crate::model_check::replay::{
 use crate::model_check::state_graph::{
     GraphEvidence, ModelLasso, ModelPath, TrapClosure, WitnessPath,
 };
+use crate::proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
 
 /// Replay HP-5's lasso witnesses or product trap using the body automaton and
 /// fairness filter that FR-181 assigns to those evidence arms.
@@ -70,7 +70,7 @@ pub(super) fn replay_evidence<S>(
     };
     let evaluator_clause = clause;
     let bindings = hyper_bindings(system, clause, evidence.over())?;
-    let letters = CheckedHyperLetters::for_evaluator(evaluator, &evaluator_clause, vec![system])
+    let letters = CheckedHyperLetters::for_evaluator(evaluator, evaluator_clause, vec![system])
         .map_err(|_| fault("the-HP-5-letters-match-the-subject"))?;
     match evidence {
         GraphEvidence::Witness { paths, .. } => {
@@ -102,7 +102,7 @@ pub(super) fn replay_evidence<S>(
                     &letters,
                     &bindings,
                     lasso,
-                    &quantifier.variable(),
+                    quantifier.variable(),
                     accounting,
                     cancel,
                 )? {
@@ -325,7 +325,7 @@ fn replay_lasso(
         system,
         &loop_states,
         trace_lasso.clone(),
-        &clause.quantifiers()[0].fairness(),
+        clause.quantifiers()[0].fairness(),
     )?
     .is_some()
     {
@@ -353,7 +353,7 @@ fn replay_lasso(
     let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
     let evaluator_clause = clause;
     match evaluate_tuple(
-        &evaluator_clause,
+        evaluator_clause,
         &[component],
         &mut tuple_letters,
         &mut meter,
@@ -460,7 +460,7 @@ fn replay_undefined(
     let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
     for (position_index, (state, _)) in positions.iter().enumerate() {
         for (index, node) in clause.formula().nodes().iter().enumerate() {
-            if !matches!(node, FormulaNode::Holds { .. }) {
+            if !matches!(node, FormulaNode::Holds) {
                 continue;
             }
             let atom = clause

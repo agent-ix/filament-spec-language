@@ -519,7 +519,7 @@ fn current_selection(
                 name: "validate".to_owned(),
             },
             self_object: self_key.map(|key| SelectedObject {
-                population: POPULATION.to_owned(),
+                population: fsl_semantics::model::key::PopulationKey::decode(POPULATION.to_owned()),
                 key: key.to_owned(),
             }),
         },
@@ -565,7 +565,9 @@ fn run_state(case: &Value) -> Result<Settled, String> {
             let argument = |parameter: &str, key: &Value| ClauseArgument {
                 parameter: parameter.to_owned(),
                 value: ClauseArgumentValue::Reference {
-                    population: POPULATION.to_owned(),
+                    population: fsl_semantics::model::key::PopulationKey::decode(
+                        POPULATION.to_owned(),
+                    ),
                     key: key.as_str().unwrap_or_default().to_owned(),
                 },
             };

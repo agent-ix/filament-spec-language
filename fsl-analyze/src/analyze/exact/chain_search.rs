@@ -310,7 +310,7 @@ impl Query<'_, '_, '_> {
                     work.charge(1)?;
                     let Some(delayed) = self
                         .timed
-                        .delay(&state, &delay)
+                        .delay(&state, delay)
                         .map_err(|_| Stop::Declined)?
                     else {
                         break;

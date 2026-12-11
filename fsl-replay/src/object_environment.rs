@@ -233,7 +233,9 @@ impl ObjectEnvironmentDocument {
 ///         identity: "test/graph".to_owned(),
 ///     },
 ///     &[EnvironmentPopulation {
-///         population: "ix://test/graph/G".to_owned(),
+///         population: fsl_semantics::model::key::PopulationKey::decode(
+///             "ix://test/graph/G".to_owned(),
+///         ),
 ///         complete: true,
 ///         objects: vec![node],
 ///     }],

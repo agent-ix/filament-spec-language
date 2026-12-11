@@ -196,18 +196,11 @@ pub fn replay_state_clause(
         compiled,
         sources,
         selection,
-        check,
+        mut check,
         mut output_admission,
     } = prepare_state_clause(wire, packages, envelope, replay_limits)?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
-    let ClauseCheck {
-        report,
-        documents: read_documents,
-        observations,
-        mut meter,
-        stopped_call: _,
-    } = check;
 
     let fault = |invariant| {
         Err(ReplayRefusal::Fault(InternalFault::new(
@@ -217,13 +210,13 @@ pub fn replay_state_clause(
     // FR-106 check 6.5: a post-state integer outside its declared range is
     // the witness of a violation of the operation's contract, whatever the
     // clause does over the exact value.
-    let range_violations: Vec<OutOfRange> = observations
+    let range_violations: Vec<OutOfRange> = check
+        .observations
         .as_ref()
         .and_then(|observed| observed.post.as_ref())
         .map(|post| post.out_of_range.clone())
         .unwrap_or_default();
-    let mut report = report;
-    let (replayed, mut value) = match &mut report.disposition {
+    let (replayed, mut value) = match &mut check.report.disposition {
         // The violation stands even when the clause's own evaluation broke
         // on the exact value: only the clause's outcome is lost.
         ClauseDisposition::EvaluateFault(_) if !range_violations.is_empty() => {
@@ -257,7 +250,8 @@ pub fn replay_state_clause(
         }
         ClauseDisposition::Admit(_) | ClauseDisposition::SnapshotAdmission { .. } => {
             return Err(ReplayRefusal::Admission(
-                report
+                check
+                    .report
                     .disposition
                     .take_admission()
                     .expect("matched admission disposition"),
@@ -265,7 +259,8 @@ pub fn replay_state_clause(
         }
         ClauseDisposition::EvaluateFault(_) => {
             return Err(ReplayRefusal::Fault(
-                report
+                check
+                    .report
                     .disposition
                     .take_fault()
                     .expect("matched fault disposition"),
@@ -296,7 +291,7 @@ pub fn replay_state_clause(
         }
     };
     if !range_violations.is_empty() {
-        let charges = consumed(&meter);
+        let charges = consumed(&check.meter);
         let result = match envelope.source() {
             EnvelopeSource::Witness(_) => ReplayResult::Witness(
                 WitnessArmResult::settle_range_violation(value, Vec::new(), charges),
@@ -314,7 +309,7 @@ pub fn replay_state_clause(
             clause_node: envelope.clause_node().clone(),
             occurrence_key: envelope.occurrence_key().clone(),
             observation: payload.observation.clone(),
-            documents: read_documents,
+            documents: check.documents,
             range_violations,
         });
     }
@@ -322,20 +317,12 @@ pub fn replay_state_clause(
     // FR-268: an agreeing verdict compares the payload's record with the
     // re-derived one, then checks the record separates the clause.
     let witness = if value == Some(EvaluatedValue::Boolean(false)) {
-        let observations = observations.as_ref().ok_or_else(|| {
-            ReplayRefusal::Fault(InternalFault::new(
-                "replay",
-                "evaluated-clause-was-admitted",
-            ))
-        })?;
         match compare_witness(
             compiled.checked.package(),
             &selection.name,
-            observations,
+            &mut check,
             payload.witness.as_ref(),
-            report.witness.as_ref(),
             &sources,
-            &mut meter,
             &mut output_admission,
         )? {
             Some(check) => check,
@@ -349,7 +336,7 @@ pub fn replay_state_clause(
     } else {
         WitnessCheck::Agrees(None)
     };
-    let charges = consumed(&meter);
+    let charges = consumed(&check.meter);
     let result = match envelope.source() {
         EnvelopeSource::Witness(_) => ReplayResult::Witness(WitnessArmResult::settle(
             proved,
@@ -379,7 +366,7 @@ pub fn replay_state_clause(
         clause_node: envelope.clause_node().clone(),
         occurrence_key: envelope.occurrence_key().clone(),
         observation: payload.observation.clone(),
-        documents: read_documents,
+        documents: check.documents,
         range_violations: Vec::new(),
     })
 }
@@ -551,13 +538,24 @@ fn check_identities(
 fn compare_witness(
     package: &fsl_package::CheckedPackage,
     clause: &str,
-    observations: &AdmittedObservations,
+    check: &mut ClauseCheck,
     given: Option<&SeparatingWitnessRecord>,
-    derived: Option<&SeparatingWitnessRecord>,
     sources: &[Source],
-    meter: &mut Meter,
     output_admission: &mut OutputAdmission,
 ) -> Result<Option<WitnessCheck>, ReplayRefusal> {
+    let ClauseCheck {
+        report,
+        observations,
+        meter,
+        ..
+    } = check;
+    let observations = observations.as_ref().ok_or_else(|| {
+        ReplayRefusal::Fault(InternalFault::new(
+            "replay",
+            "evaluated-clause-was-admitted",
+        ))
+    })?;
+    let derived = report.witness.as_ref();
     match (given, derived) {
         (None, None) => Ok(Some(WitnessCheck::Agrees(None))),
         (None, Some(derived_record)) if derived_record.deciding_comparison.is_some() => {

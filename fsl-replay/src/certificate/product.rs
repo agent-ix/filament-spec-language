@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Hyper product closure evidence and independent core checking (FR-163).
 
-use crate::model_check::hyper_replay::matcher::{has_existential_match, has_universal_match};
+use crate::certificate::hyper_match::{has_existential_match, has_universal_match};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_checked::model::hyper::CheckedHyperClause;
@@ -603,7 +603,7 @@ fn checked_hyper(
             Ok(ProductClosureCheck::Stopped { cause, tuple: None })
         }
         Ok(TemporalCertificateCheck::FamilyIncomplete(cause)) => {
-            Ok(ProductClosureCheck::FamilyIncomplete(cause))
+            Ok(ProductClosureCheck::FamilyIncomplete(*cause))
         }
         Err(ProductClosureRefusal::FamilyIncomplete(cause)) => {
             Ok(ProductClosureCheck::FamilyIncomplete(*cause))

@@ -1498,7 +1498,7 @@ fn replay_from_checked_package(
         .with_read_storage_limit(u64::MAX);
     let (admitted, dependencies) = supply.admit_package(
         request.package().bytes(),
-        &packages,
+        packages,
         read_limits,
         &mut budget,
     )?;
@@ -1615,7 +1615,7 @@ fn replay_from_checked_package(
             .map(|parameter| parameter.value_type.clone())
             .collect(),
     };
-    let claim = strict_function_claim(&bare, &projection, &call, target, &function_name)?;
+    let claim = strict_function_claim(&bare, &projection, &call, target, function_name)?;
     if matches!(claim, FunctionClaim::Predicate)
         && reader_function.result_type != &ValueType::Boolean
     {
@@ -1636,7 +1636,7 @@ fn replay_from_checked_package(
     let model_selection =
         fsl_semantics::model::observation::ModelSelections::from(selections.as_slice());
     let model =
-        argument::ReferenceModel::from_selections(model_selection, &packages, caller.spine.model);
+        argument::ReferenceModel::from_selections(model_selection, packages, caller.spine.model);
     let enums = checked_package_enum_declarations(&root_identities, &dependencies);
     let claim_free_plain_call = matches!(request.source(), ReplaySource::ClaimFree)
         && call.parameters.is_empty()
@@ -1654,10 +1654,8 @@ fn replay_from_checked_package(
         |references| {
             object_environment::admit_from_projection(
                 &request,
-                fsl_semantics::model::observation::ModelSelections::from(selections.as_slice()),
                 world.types(),
-                &packages,
-                caller.spine.model,
+                &model,
                 call.identity.clone(),
                 references,
                 &caller,
@@ -1842,7 +1840,13 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
                     },
                 ));
             }
-            _ => {}
+            ReplaySource::Witness(_)
+            | ReplaySource::Input(_)
+            | ReplaySource::ObservedTemporal(_)
+            | ReplaySource::Hybrid(_)
+            | ReplaySource::ModelGraph(_)
+            | ReplaySource::ModelTrace
+            | ReplaySource::ProtocolAnalysis(_) => {}
         }
     }
     let function = match request.source() {
@@ -2102,7 +2106,7 @@ fn replay_function(
     }
     let model = compiled.reference_model(package);
     replay_selected_function(
-        &request,
+        request,
         &call,
         &claim,
         claim_free_plain_call,
@@ -2113,12 +2117,12 @@ fn replay_function(
         cancel,
         |references| {
             object_environment::admit(
-                &request,
-                &compiled,
+                request,
+                compiled,
                 declaring,
                 call.identity.clone(),
                 references,
-                &caller,
+                caller,
             )
         },
         |location| {
@@ -2199,7 +2203,7 @@ where
         Ok(evaluation) => evaluation,
         // A supplied-phase stop is the run's full record, whatever arm the
         // checked call gave it; anything else is the call's own failure.
-        Err(failure) => return after_call_failure(&request, &run, failure),
+        Err(failure) => return after_call_failure(request, &run, failure),
     };
     if let Some(cause) = cancel.tripped() {
         return Err(ReplayRefusal::Cancelled(cause));
@@ -3423,7 +3427,7 @@ fn run_spine_units<C: ParseCallCounter>(
             pointer: None,
         }
     })?;
-    let models = spine::select_units(&admitted, &packages, limits.model, limits.source, &cancel)
+    let models = spine::select_units(&admitted, packages, limits.model, limits.source, &cancel)
         .map_err(&refusal)?
         .into_value();
     let check_selections: Vec<_> = match clocks {

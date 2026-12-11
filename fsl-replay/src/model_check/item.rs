@@ -482,7 +482,7 @@ impl ModelCheckItem<'_> {
                     )?,
                     (None, Some(admitted)) => ClauseIdentity::of_admitted(
                         &fsl_package::BarePackage::new(admitted),
-                        &clause,
+                        clause,
                     )?,
                     (None, None) => {
                         return Err(ItemRefusal::Fault(InternalFault::new(
@@ -519,7 +519,7 @@ impl ModelCheckItem<'_> {
                             _ => Vec::new(),
                         };
                         let context = StateContext::clause(
-                            &evaluator_clause,
+                            evaluator_clause,
                             clause_identity.occurrence().clone(),
                             binding,
                         );
@@ -540,14 +540,14 @@ impl ModelCheckItem<'_> {
                                 .collect::<Result<Vec<_>, _>>()?;
                             Translation::Monitored(
                                 SafetyStates::clause_with_limits(
-                                    &evaluator_clause,
+                                    evaluator_clause,
                                     &context,
                                     tp4.map_or(SubjectKind::Ordinary, |tp4| tp4.subject_kind),
                                     identity,
                                 )?
                                 .with_capture_nodes(capture_nodes),
                             )
-                        } else if closure_shape(&evaluator_clause).is_some() {
+                        } else if closure_shape(evaluator_clause).is_some() {
                             // FR-338: a protocol subject's steps do not all
                             // count, so its bounded `on each` has no
                             // canonical translation (the producer refuses it
@@ -558,7 +558,7 @@ impl ModelCheckItem<'_> {
                                 return Err(TranslationRefusal::NotTranslated(NotTranslated).into());
                             }
                             Translation::Bounded(BoundedTranslation::clause_with_limits(
-                                &evaluator_clause,
+                                evaluator_clause,
                                 &context,
                                 identity,
                             )?)
@@ -567,12 +567,12 @@ impl ModelCheckItem<'_> {
                         {
                             let automaton = match tp4.subject_kind {
                                 SubjectKind::Ordinary => translate(
-                                    &evaluator_clause,
+                                    evaluator_clause,
                                     tp4.max_automaton_states,
                                     automaton_meter(cancel),
                                 ),
                                 SubjectKind::Protocol => translate_counted(
-                                    &evaluator_clause,
+                                    evaluator_clause,
                                     tp4.max_automaton_states,
                                     automaton_meter(cancel),
                                 ),
@@ -580,7 +580,7 @@ impl ModelCheckItem<'_> {
                             .map_err(ItemRefusal::Automaton)?;
                             if automaton.kind() == AutomatonKind::Liveness {
                                 let keys = BuchiStates::clause_with_limits(
-                                    &evaluator_clause,
+                                    evaluator_clause,
                                     &context,
                                     tp4.subject_kind,
                                     identity,
@@ -596,21 +596,21 @@ impl ModelCheckItem<'_> {
                                 // fragment; its replay form is the safety one.
                                 Translation::Safety(
                                     SafetyTranslation::reachable_invariant_with_limits(
-                                        &evaluator_clause,
+                                        evaluator_clause,
                                         &context,
                                         identity,
                                     )?,
                                 )
                             }
                         } else if let Some(tp4) = tp4.filter(|_| {
-                            invariant_atom(&evaluator_clause).is_none()
-                                && is_safety_translated(&evaluator_clause)
+                            invariant_atom(evaluator_clause).is_none()
+                                && is_safety_translated(evaluator_clause)
                         }) {
                             // An infinite-trace TP-3 clause under either
                             // activation, over either subject kind.
                             Translation::Monitored(
                                 SafetyStates::clause_with_limits(
-                                    &evaluator_clause,
+                                    evaluator_clause,
                                     &context,
                                     tp4.subject_kind,
                                     identity,
@@ -619,7 +619,7 @@ impl ModelCheckItem<'_> {
                             )
                         } else {
                             Translation::Safety(SafetyTranslation::reachable_invariant_with_limits(
-                                &evaluator_clause,
+                                evaluator_clause,
                                 &context,
                                 identity,
                             )?)

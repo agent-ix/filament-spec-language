@@ -2077,9 +2077,19 @@ fn nested_run_merge_stops_at_each_cancelled_charge() {
     };
     let (cancel, polls) = cancel_after_polls(2);
     let mut calls = 8;
+    let choice_event = structure
+        .event(&decision)
+        .expect("the decision names a structure event");
 
     assert_eq!(
-        structure.merge_with_cancel(&role, &decision, first, second, 64, &mut calls, &cancel),
+        structure.merge_with_cancel(
+            &role,
+            choice_event,
+            [first, second],
+            64,
+            &mut calls,
+            &cancel,
+        ),
         Err(CancelCause::Requested)
     );
     assert_eq!(polls.load(std::sync::atomic::Ordering::Relaxed), 2);

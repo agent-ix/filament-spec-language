@@ -23,8 +23,8 @@ use ix_trace_rs::implements;
 
 use super::{
     broken, build_refusal, check_subject, checked_report_in, document_failure, finish_replay,
-    graph_failure, settled, EngineReport, ExactReport, ProductRefusal, ProductRequest, Refusal,
-    ReplayWitness,
+    graph_failure, settled, single_initial, EngineReport, ExactReport, ProductRefusal,
+    ProductRequest, Refusal, ReplayWitness,
 };
 
 #[implements(
@@ -331,7 +331,7 @@ fn finish_undefined(
 ) -> EngineReport {
     match replayed {
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(token)) => {
-            let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(&claim.form())
+            let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(claim.form())
             else {
                 return super::not_yet(NOT_YET);
             };
@@ -696,7 +696,7 @@ fn on_each_window_document(
                     fsl_replay::ProbabilityDocumentError::Unsupported,
                 ));
             };
-            let [(_, _, initial_id)] = product.initial.as_slice() else {
+            let Some((_, _, initial_id)) = single_initial(&product.initial) else {
                 return Err(WindowDocumentFailure::Document(
                     fsl_replay::ProbabilityDocumentError::Malformed,
                 ));

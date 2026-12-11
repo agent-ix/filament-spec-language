@@ -15,7 +15,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::task::Workload;
@@ -170,7 +169,7 @@ fn infinite_trace(claim: fsl_replay::ClaimRef<'_>) -> bool {
 fn untimed(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     matches!(
-        TimedSystem::for_subject(system, &claim.subject()),
+        TimedSystem::for_subject(system, claim.subject()),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     )
 }
@@ -456,7 +455,7 @@ pub(super) fn reward_objective(
     storage: &mut u64,
 ) -> Result<fsl_replay::ProbabilityRewardObjective, ProbabilityDocumentError> {
     let value_type = system
-        .reward_value_type(&claim.subject(), name.as_str())
+        .reward_value_type(claim.subject(), name.as_str())
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     charge(storage, limits.storage_bytes, name.as_str().len() as u64)?;
     let unit = match value_type {

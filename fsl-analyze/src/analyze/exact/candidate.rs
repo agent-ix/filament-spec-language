@@ -419,11 +419,7 @@ pub(super) fn ranks_where(
             {
                 let targets = &mut reverse[step.to.index()];
                 if targets.len() == targets.capacity() {
-                    let capacity = targets
-                        .capacity()
-                        .checked_mul(2)
-                        .unwrap_or(usize::MAX)
-                        .max(1);
+                    let capacity = targets.capacity().saturating_mul(2).max(1);
                     let requested = capacity
                         .checked_mul(std::mem::size_of::<usize>())
                         .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;

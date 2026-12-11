@@ -3531,10 +3531,10 @@ fn outcome_item(
             backend: backend.clone(),
         },
         GenerateRecord::RouteDisposition { diagnostic } => GenerateItemRecord::Disposition {
-            diagnostic: diagnostic.as_ref().clone(),
+            diagnostic: Box::new(diagnostic.as_ref().clone()),
         },
         GenerateRecord::Diagnostics { first } => GenerateItemRecord::Disposition {
-            diagnostic: first.as_ref().clone(),
+            diagnostic: Box::new(first.as_ref().clone()),
         },
     };
     let artifacts = artifacts

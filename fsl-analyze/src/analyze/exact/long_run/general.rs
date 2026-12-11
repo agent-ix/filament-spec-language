@@ -10,7 +10,6 @@ use crate::exact_probabilistic::{
     UnboundedObjective,
 };
 use crate::exact_probabilistic::{ProbProduct, ProductAction};
-use filament_checked::model::probabilistic::ClaimActivation;
 use filament_checked::model::temporal::TemporalProfile;
 use fsl_eval::simulation::model::RegionCause;
 use fsl_replay::{write_general_long_run_probability_certificate, ProbabilitySubsystemCertificate};
@@ -189,7 +188,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
-    let timed = match TimedSystem::for_subject(&system, &claim.subject()) {
+    let timed = match TimedSystem::for_subject(&system, claim.subject()) {
         Ok(timed) => timed,
         Err(_) => return unavailable(),
     };
@@ -365,7 +364,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
                 else {
                     return None;
                 };
-                (!holds(&bound, value)).then_some((part, *state))
+                (!holds(bound, value)).then_some((part, *state))
             })
     });
     let checker = match check_subject(&simulation, cancel) {

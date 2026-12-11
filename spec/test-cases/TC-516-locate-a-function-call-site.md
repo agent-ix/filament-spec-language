@@ -104,9 +104,11 @@ FR-121-AC-32 to FR-121-AC-36.
     `function` with every `ClauseSite` `node` of steps 6 and 8.
 16. Map `ReplayRefusal::UnboundParameter` and the two fault refusals
     (`ReplayRefusal::Fault`, `ReplayRefusal::Admission` carrying
-    `AdmissionFailure::Fault`) through `TerminalValue::from_replay_refusal`.
+    `AdmissionFailure::Fault`) through the `From<&ReplayRefusal>` conversion to
+    `TerminalValue`.
 17. Map a `CallSiteRefusal::Compile`, a `CallSiteRefusal::UnknownFunction` and
-    a `CallSiteRefusal::Fault` through `TerminalValue::from_call_site_refusal`.
+    a `CallSiteRefusal::Fault` through the `From<&CallSiteRefusal>` conversion
+    to `TerminalValue`.
 18. Add `Sub`, a subtype of `ConfigVersion` declaring `zeta` then `alpha`,
     to the step 3 domain package, and an invariant on `Config::Sub` to the
     step 3 unit. Select `parent` and `versionNumber` through
@@ -162,8 +164,8 @@ FR-121-AC-32 to FR-121-AC-36.
 30. Over step 27's unit, select `{ test/other, big }` with `test/other`
     supplied but not imported and `{ test/absent, big }`; build a unit
     importing only `test/wrap`, whose source imports `test/units`, and select
-    `{ test/units, big }`. Map each refusal through
-    `TerminalValue::from_call_site_refusal`.
+    `{ test/units, big }`. Map each refusal through the
+    `From<&CallSiteRefusal>` conversion to `TerminalValue`.
 31. Over step 27's unit, select `{ test/units, nope }`; add a record `R` and
     `function pick using v(r: R): Boolean pure { true }` to `test/units` and select
     `{ test/units, pick }`.

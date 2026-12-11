@@ -34,10 +34,6 @@ use crate::claim_family::claim_family;
 use crate::model_check::manifest as en1;
 use crate::model_check::ModelCheckRequest;
 
-/// The witness transcript of a derived deadlock-freedom counterexample: it
-/// carries no values, the payload being the finite prefix (FR-128).
-pub(super) const DEADLOCK_TRANSCRIPT: &str = "<<<assertion|model_check|deadlock|>>>";
-
 /// The synthetic function name retained for protocol/function replay routes;
 /// model-derived deadlock replay uses `ModelSubjectTarget` directly.
 const DERIVED_TARGET: &str = "derived_item";

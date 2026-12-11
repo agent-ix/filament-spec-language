@@ -538,7 +538,7 @@ fn subsystem_base(
         event,
         failures,
         reward,
-        optimization: claim_objective(&claim.scheduler(), bound),
+        optimization: claim_objective(claim.scheduler(), bound),
         timed: None,
         values: Vec::new(),
         ranking: Vec::new(),

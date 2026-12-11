@@ -674,7 +674,7 @@ fn is_unbounded_eventually_formula(
     };
     matches!(
         formula.nodes().get(operand.index()),
-        Some(FormulaNode::Holds { .. })
+        Some(FormulaNode::Holds)
     )
 }
 
@@ -710,7 +710,7 @@ fn is_origin_bounded_always_formula(claim: fsl_replay::ClaimRef<'_>) -> bool {
         )
         && matches!(
             formula.nodes().get(operand.index()),
-            Some(FormulaNode::Holds { .. })
+            Some(FormulaNode::Holds)
         )
 }
 
@@ -1057,7 +1057,7 @@ fn is_nested_timed_profile(
         && inner.upper().is_some_and(|upper| upper == inner.lower())
         && inner.lower_closed()
         && inner.upper_closed()
-        && matches!(nodes.get(atom.index()), Some(FormulaNode::Holds { .. }))
+        && matches!(nodes.get(atom.index()), Some(FormulaNode::Holds))
 }
 
 /// A dense exact linear system that would not fit the working-storage ceiling:
@@ -1230,7 +1230,7 @@ fn unsupported_graph_failure(
         ExactProbabilityGraphError::UnsupportedDraw => Some("multi-state-draw"),
         ExactProbabilityGraphError::UnsupportedBinding => Some("over-binding"),
         ExactProbabilityGraphError::UnsupportedClaimForm => {
-            claim.map(|claim| claim_form_name(&claim.form()))
+            claim.map(|claim| claim_form_name(claim.form()))
         }
         _ => None,
     };
@@ -1245,7 +1245,7 @@ fn unsupported_graph_failure(
             return Some(broken());
         };
         let mut detail = serde_json::Map::new();
-        detail.insert("claim".to_owned(), claim.name().clone().into());
+        detail.insert("claim".to_owned(), claim.name().into());
         detail.insert("form".to_owned(), form.into());
         detail.insert("locus".to_owned(), locus);
         return Some(EngineReport::Refused(Refusal::unsupported_with_detail(
@@ -1366,7 +1366,7 @@ fn run_timed(
                     timed_horizon,
                     ..
                 },
-        } if timed_horizon.is_some() || is_nested_timed_profile(&formula) => bound,
+        } if timed_horizon.is_some() || is_nested_timed_profile(formula) => bound,
         ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. } if window => {
             bound
         }
@@ -1403,7 +1403,7 @@ fn run_timed(
         None => return broken(),
     };
     let timed =
-        match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject()) {
+        match fsl_eval::simulation::model::TimedSystem::for_subject(&system, claim.subject()) {
             Ok(timed) => timed,
             Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
         };
@@ -1534,14 +1534,14 @@ fn run_timed(
         crate::exact_probabilistic::decide_terminal_values(
             &product,
             &terminal,
-            &bound,
+            bound,
             accounting::bounded_solver(accounting, &limits),
             cancel,
         )
     } else {
         decide_bounded_event(
             &product,
-            &bound,
+            bound,
             accounting::bounded_solver(accounting, &limits),
             cancel,
         )
@@ -1680,7 +1680,7 @@ fn run_timed(
                 identity: &identity,
                 product: &product,
                 start,
-                bound: &bound,
+                bound,
                 targets,
                 binding: binding.as_ref().map(|binding| &binding.reference),
                 values: &values,
@@ -1707,7 +1707,7 @@ fn run_timed(
             &product,
             &policy,
             start,
-            &bound,
+            bound,
             binding.as_ref().map(|binding| &binding.reference),
             &limits,
             cancel,
@@ -1816,7 +1816,7 @@ fn run_timed(
                     &identity,
                     &bytes,
                     side.map_or(fsl_replay::CertificateRole::Claim, |side| {
-                        interval_role(side, &bound)
+                        interval_role(side, bound)
                     }),
                     limits,
                     cancel,
@@ -1880,7 +1880,7 @@ fn run_timed(
                         Some(side),
                         accounting::document(accounting, interval_limits),
                     );
-                    if interval_role(side, &bound) == fsl_replay::CertificateRole::Claim {
+                    if interval_role(side, bound) == fsl_replay::CertificateRole::Claim {
                         extremum = extremum_of(optimization);
                     }
                     documents.push(checked.map(|check| (certificate, check)));
@@ -1891,7 +1891,7 @@ fn run_timed(
                 };
                 finish_interval(
                     IntervalSettlement {
-                        bound: &bound,
+                        bound,
                         limits: &limits,
                         claim,
                         lower,
@@ -1993,7 +1993,7 @@ pub(super) fn on_each_window_document(
     let ProbBuild::Built(product) = built else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
-    let [(_, _, initial)] = product.initial.as_slice() else {
+    let Some((_, _, initial)) = single_initial(&product.initial) else {
         return Err(ProbabilityDocumentError::Malformed);
     };
     let window_initial = product.states[initial.index()]
@@ -2578,26 +2578,21 @@ fn run_timed_mean(
         None => return broken(),
     };
     let timed =
-        match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject()) {
+        match fsl_eval::simulation::model::TimedSystem::for_subject(&system, claim.subject()) {
             Ok(timed) => timed,
             Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
         };
-    let region = match region_of(decided, &system, &timed, claim, &limits, cancel, accounting) {
-        Ok(region) => region,
-        Err(stop) => return settled(stop_issue(stop), subject),
+    let (region, scale) = match timed_mean_configuration(
+        decided, &system, &timed, claim, &limits, cancel, accounting, subject,
+    ) {
+        Ok(configuration) => configuration,
+        Err(report) => return report,
     };
     let route = if region {
         TimedProbabilityRoute::Region
     } else {
         TimedProbabilityRoute::Digital
     };
-    let scale =
-        match crate::exact_probabilistic::timed_certificate_scale(&system, &timed, claim, region) {
-            Ok(scale) => scale,
-            Err(refusal) => {
-                return build_refusal(refusal, subject);
-            }
-        };
     let (built, monitor) = match build_retaining_monitor_routed(
         accounting::timed_product(
             accounting,
@@ -3022,6 +3017,24 @@ fn run_timed_mean(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+fn timed_mean_configuration(
+    decided: Option<bool>,
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
+    claim: fsl_replay::ClaimRef<'_>,
+    limits: &fsl_replay::ExactProbLimits,
+    cancel: &Cancel,
+    accounting: &mut accounting::Capture,
+    subject: SubjectLimits<'_>,
+) -> Result<(bool, u64), EngineReport> {
+    let region = region_of(decided, system, timed, claim, limits, cancel, accounting)
+        .map_err(|stop| settled(stop_issue(stop), subject))?;
+    let scale = crate::exact_probabilistic::timed_certificate_scale(system, timed, claim, region)
+        .map_err(|refusal| build_refusal(refusal, subject))?;
+    Ok((region, scale))
+}
+
 /// ADR-038 RL-3: a timed claim the route admission table takes off digital
 /// clocks, whose region process is not built, settles `incomplete` before any
 /// route reads a digital value or calls the form unsupported. `None` for
@@ -3064,7 +3077,7 @@ fn region_not_built(
     let Ok(system) = ModelSystem::new_with_cancel(simulation, cancel) else {
         return Ok(None);
     };
-    let Ok(timed) = TimedSystem::for_subject(&system, &request.claim.subject()) else {
+    let Ok(timed) = TimedSystem::for_subject(&system, request.claim.subject()) else {
         return Ok(None);
     };
     let issue = match timed_route(&system, &timed, request.claim, &request.limits, cancel) {
@@ -3081,7 +3094,7 @@ fn region_not_built(
                 ProbForm::Probability {
                     event: Event::Formula { formula, timed_horizon: None, .. },
                     ..
-                } if is_unbounded_eventually_formula(&formula)
+                } if is_unbounded_eventually_formula(formula)
             )) && !crate::exact_probabilistic::every_delay_given(&system, request.claim)
                 && !crate::exact_probabilistic::every_delay_free(&system, request.claim) =>
         {
@@ -3353,7 +3366,7 @@ fn run(
                 ..
             },
             ..
-        } if timed_horizon.is_some() || is_nested_timed_profile(&formula)
+        } if timed_horizon.is_some() || is_nested_timed_profile(formula)
     ) {
         return run_timed(request, cancel, region, tamper, tamper_witness, accounting);
     }
@@ -3800,7 +3813,7 @@ fn build_product(
         use crate::exact_probabilistic::{
             build_retaining_monitor_with_budget_in_scope, BudgetedProductError,
         };
-        record_work_checkpoint(ExactWorkPhase::ProofOnlyBuild, &work, false);
+        record_work_checkpoint(ExactWorkPhase::ProofOnlyBuild, work, false);
         let identity = budget.identity;
         let mut admission = budget.admission();
         let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
@@ -3823,7 +3836,7 @@ fn build_product(
                 ));
             }
             Err(BudgetedProductError::Undefined(_)) => {
-                record_work_checkpoint(ExactWorkPhase::ProofOnlyBuild, &work, true);
+                record_work_checkpoint(ExactWorkPhase::ProofOnlyBuild, work, true);
                 // The proof-only budgeted builder does not retain a failing path.
                 // Re-explore only that case under the same finite state, edge,
                 // expansion and evaluation limits; keys are bounded by the
@@ -3836,7 +3849,7 @@ fn build_product(
                     claim,
                     limits,
                 };
-                record_work_checkpoint(ExactWorkPhase::UndefinedReexploration, &work, false);
+                record_work_checkpoint(ExactWorkPhase::UndefinedReexploration, work, false);
                 let result = build_retaining_monitor_in_scope(
                     accounting::product(accounting, undefined_request),
                     work.clone(),
@@ -3844,7 +3857,7 @@ fn build_product(
                 );
                 record_work_checkpoint(
                     ExactWorkPhase::UndefinedReexploration,
-                    &work,
+                    work,
                     result.is_ok(),
                 );
                 match result {
@@ -4106,7 +4119,7 @@ fn solve_fair(
     let fair = match crate::exact_probabilistic::decide_fair_reachability_with_budget(
         solve_product,
         None,
-        &target,
+        target,
         objective,
         accounting::solver(accounting, &solve_limits),
         cancel,
@@ -4174,7 +4187,7 @@ fn solve_bounded(
     let mut interval: Option<Interval> = None;
     let outcome = if bounded_fair {
         crate::exact_probabilistic::decide_fair_bounded_event(
-            &product,
+            product,
             bound,
             accounting::bounded_solver(accounting, &limits),
             cancel,
@@ -4182,7 +4195,7 @@ fn solve_bounded(
         .map(|result| result.outcome)
     } else {
         decide_bounded_event(
-            &product,
+            product,
             bound,
             accounting::bounded_solver(accounting, &limits),
             cancel,
@@ -4257,7 +4270,7 @@ fn solve_unbounded(
                 .collect::<Vec<_>>();
             decide_until_with_budget(
                 solve_product,
-                &target,
+                target,
                 &until,
                 objective,
                 accounting::solver(accounting, &limits),
@@ -4270,7 +4283,7 @@ fn solve_unbounded(
             ..
         } => decide_always_with_budget(
             solve_product,
-            &target,
+            target,
             objective,
             accounting::solver(accounting, &limits),
             cancel,
@@ -4278,7 +4291,7 @@ fn solve_unbounded(
         ),
         ProbForm::ExpectedReward { reward, .. } => decide_expected_reward_with_budget(
             solve_product,
-            &target,
+            target,
             reward.as_str(),
             objective,
             accounting::solver(accounting, &limits),
@@ -4287,7 +4300,7 @@ fn solve_unbounded(
         ),
         _ => decide_reachability_with_budget(
             solve_product,
-            &target,
+            target,
             objective,
             accounting::solver(accounting, &limits),
             cancel,
@@ -4378,7 +4391,7 @@ fn solve_cyclic_interval(
                 .collect::<Vec<_>>();
             crate::exact_probabilistic::decide_until_threshold(
                 solve_product,
-                &target,
+                target,
                 &until,
                 objective,
                 threshold,
@@ -4446,7 +4459,7 @@ fn solve_cyclic_interval(
         ProbForm::ExpectedReward { reward, .. } => {
             match crate::exact_probabilistic::decide_expected_reward_threshold(
                 solve_product,
-                &target,
+                target,
                 reward.as_str(),
                 objective,
                 threshold,
@@ -4479,7 +4492,7 @@ fn solve_cyclic_interval(
         }
         _ => crate::exact_probabilistic::decide_reachability_threshold(
             solve_product,
-            &target,
+            target,
             objective,
             threshold,
             accounting::interval_solver(accounting, &limits),
@@ -4863,12 +4876,11 @@ fn settle_fair_proved(
                     .iter()
                     .map(|end| ExtRational::Finite(end.rational()))
                     .collect::<Vec<_>>();
-                let certificate =
-                    candidate::values(&product, &bindings, &values, candidate_budget)?;
+                let certificate = candidate::values(product, bindings, &values, candidate_budget)?;
                 let document = proof_document::probability_proof_document(
-                    &system,
+                    system,
                     claim,
-                    &item,
+                    item,
                     &certificate,
                     accounting::document(accounting, document_limits),
                     cancel,
@@ -4884,12 +4896,12 @@ fn settle_fair_proved(
                 )?;
                 let check = checker.check_document_as_with_work_scope(
                     claims,
-                    &item,
+                    item,
                     &bytes,
                     interval_role(side, bound),
                     accounting::document(accounting, document_limits),
                     cancel,
-                    &work,
+                    work,
                 )?;
                 Ok::<_, ProbabilityDocumentError>((certificate, check))
             };
@@ -4908,7 +4920,7 @@ fn settle_fair_proved(
                         method: interval.method,
                     },
                     subject,
-                    &system,
+                    system,
                     cancel,
                 ) {
                     Ok(report) => report,
@@ -4921,14 +4933,14 @@ fn settle_fair_proved(
         let Some(candidate_budget) = candidate_budget.as_mut() else {
             return Some(broken());
         };
-        let certificate = match candidate::values(&product, &bindings, &values, candidate_budget) {
+        let certificate = match candidate::values(product, bindings, values, candidate_budget) {
             Ok(certificate) => certificate,
             Err(error) => return Some(document_failure_at_claim(error, subject, claim)),
         };
         let checked = proof_document::probability_proof_document(
-            &system,
+            system,
             claim,
-            &item,
+            item,
             &certificate,
             accounting::document(accounting, document_limits),
             cancel,
@@ -4939,18 +4951,18 @@ fn settle_fair_proved(
                 &document,
                 accounting::document(accounting, document_limits),
                 cancel,
-                &work,
+                work,
             )
         })
         .and_then(|bytes| {
             checker.check_document_as_with_work_scope(
                 claims,
-                &item,
+                item,
                 &bytes,
                 fsl_replay::CertificateRole::Claim,
                 accounting::document(accounting, document_limits),
                 cancel,
-                &work,
+                work,
             )
         });
         return Some(proof_output(
@@ -4962,7 +4974,7 @@ fn settle_fair_proved(
                 subject,
                 claim,
             ),
-            &system,
+            system,
             cancel,
         ));
     }
@@ -5015,9 +5027,9 @@ fn settle_partial_lower(
         };
         let checked = (|| {
             let mut certificate = certificate_of(
-                &product,
+                product,
                 reference,
-                &values,
+                values,
                 accounting::io(accounting, io),
                 cancel,
             )?;
@@ -5025,9 +5037,9 @@ fn settle_partial_lower(
                 tamper(&mut certificate);
             }
             let document = partial_document::partial_lower_proof_document(
-                &system,
+                system,
                 claim,
-                &item,
+                item,
                 &certificate,
                 accounting::document(accounting, document_limits),
                 cancel,
@@ -5044,12 +5056,12 @@ fn settle_partial_lower(
             )?;
             let check = checker.check_document_as_with_work_scope(
                 claims,
-                &item,
+                item,
                 &bytes,
                 fsl_replay::CertificateRole::Claim,
                 accounting::document(accounting, document_limits),
                 cancel,
-                &work,
+                work,
             )?;
             Ok::<_, ProbabilityDocumentError>((certificate, check))
         })();
@@ -5060,7 +5072,7 @@ fn settle_partial_lower(
         let ExactProbabilityCertificateCheck::Accepted(accepted) = &check else {
             return Some(proof_output(
                 checked_report_at_claim(Ok(check), certificate, binding, extremum, subject, claim),
-                &system,
+                system,
                 cancel,
             ));
         };
@@ -5094,7 +5106,7 @@ fn settle_partial_lower(
                 binding,
                 evidence,
             })),
-            &system,
+            system,
             cancel,
         ));
     }
@@ -5154,14 +5166,14 @@ fn refute<'s>(
         // FR-200, FR-413: replay checks every bottom component of the
         // induced randomized chain, including cyclic subjects.
         return replay_fair_refutation(ReplayFairRefutation {
-            system: &system,
-            checker: &checker,
+            system,
+            checker,
             claim,
-            product: &product,
+            product,
             policy: fair_policy,
             initial: start,
-            values: &values,
-            target: &target,
+            values,
+            target,
             bound,
             binding: reference,
             limits: &limits,
@@ -5169,13 +5181,13 @@ fn refute<'s>(
             subject,
             monitor: bounded_monitor.as_ref(),
             tamper: tamper_witness,
-            work: &work,
+            work,
             accounting,
         });
     }
     let mut own_budget = candidate::CandidateBudget::new(
         accounting::candidate(accounting, document_limits),
-        &work,
+        work,
         cancel,
     );
     let mut subsystem_refutation = || {
@@ -5184,13 +5196,13 @@ fn refute<'s>(
             None => &mut own_budget,
         };
         subsystem::refute(
-            &system,
-            &checker,
+            system,
+            checker,
             claim,
-            &product,
-            &policy,
+            product,
+            policy,
             start,
-            &values,
+            values,
             witness_reference,
             &limits,
             cancel,
@@ -5224,20 +5236,20 @@ fn refute<'s>(
         Err(report) => return *report,
     };
     replay_refutation(ReplayRefutation {
-        system: &system,
-        checker: &checker,
+        system,
+        checker,
         claim,
-        product: &product,
-        policy: &policy,
+        product,
+        policy,
         initial: start,
-        target: &target,
+        target,
         binding: reference,
         monitor: bounded_monitor.as_ref(),
         limits: &limits,
         cancel,
         subject,
         tamper: tamper_witness,
-        work: &work,
+        work,
         accounting,
     })
 }
@@ -5302,7 +5314,7 @@ fn settle_interval_claim(
     };
     if subject_of.monitor.is_some() {
         return raise_until_accepted(
-            &product,
+            product,
             bound,
             &limits,
             cancel,
@@ -7502,6 +7514,15 @@ fn untimed_model_state_matches(key: &crate::exact_probabilistic::ProbKey, actual
     key.model == actual
 }
 
+/// The initial state when there is exactly one, for a producer route that
+/// does not support several; each caller reports its own refusal.
+fn single_initial<T>(initials: &[T]) -> Option<&T> {
+    match initials {
+        [only] => Some(only),
+        _ => None,
+    }
+}
+
 /// The checker's own subject over the package `simulation` is over
 /// (FR-1051 "No producer objects"): the producer hands the checker the
 /// package and the request's inputs, and the checker builds its own
@@ -7588,7 +7609,7 @@ fn finish_replay(
     match replayed {
         Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
             let input = system.input();
-            let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(&claim.form())
+            let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(claim.form())
             else {
                 return not_yet(NOT_YET);
             };
@@ -8275,7 +8296,7 @@ fn timed_step_for(
             .ok_or(TimedStepFailure::Unbuilt)?,
     };
     let timed =
-        TimedSystem::for_subject(system, &claim.subject()).map_err(TimedStepFailure::Subject)?;
+        TimedSystem::for_subject(system, claim.subject()).map_err(TimedStepFailure::Subject)?;
     type First = Option<(
         filament_semantic_value::model_transition::ModelTransition,
         fsl_eval::simulation::model::ModelSimState,

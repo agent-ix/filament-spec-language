@@ -244,7 +244,7 @@ pub(super) fn hybrid_item<'a>(
                                 match plugin_trust(settled.value) {
                                     Ok(value) => value,
                                     Err(original) => {
-                                        settled.value = original;
+                                        settled.value = *original;
                                         return Err(
                                             super::AnalyzeRefusal::HybridCertificationPhase(
                                                 Box::new(settled),
@@ -405,7 +405,7 @@ fn emitted_bytes(package: &CheckedPackage, spelling: Spelling<'_>) -> Option<Vec
 /// `trusted`, not the first-party `uncertified` (FR-290, FSpec FR-331
 /// "Certification"); a `certified` proof stays so.
 #[implements("FR-290-AC-18")]
-fn plugin_trust(value: TerminalValue) -> Result<TerminalValue, TerminalValue> {
+fn plugin_trust(value: TerminalValue) -> Result<TerminalValue, Box<TerminalValue>> {
     if matches!(&value, TerminalValue::Shared(_))
         && matches!(
             value.native_value(),
@@ -415,7 +415,7 @@ fn plugin_trust(value: TerminalValue) -> Result<TerminalValue, TerminalValue> {
             }
         )
     {
-        return Err(value);
+        return Err(Box::new(value));
     }
     Ok(match value {
         TerminalValue::Proved {
@@ -490,7 +490,7 @@ mod tests {
         let original = std::sync::Arc::new(proof(Certification::Uncertified));
         let returned = plugin_trust(TerminalValue::Shared(std::sync::Arc::clone(&original)))
             .expect_err("a proof shared before the owning trust phase retains its exact source");
-        let TerminalValue::Shared(source) = returned else {
+        let TerminalValue::Shared(source) = *returned else {
             panic!("the original source is preserved");
         };
         assert!(std::sync::Arc::ptr_eq(&source, &original));

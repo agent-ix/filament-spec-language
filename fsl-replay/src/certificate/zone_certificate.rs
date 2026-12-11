@@ -101,7 +101,7 @@ use std::fmt;
 
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_checked::model::state_graph::{CheckedStatePredicateView, StateGraphFormView};
-use filament_checked::model::task::ClockOp;
+use filament_checked::model::task::ClockOp as CheckedClockOp;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimedPropertyForm;
@@ -114,7 +114,7 @@ use fsl_eval::automaton::{
 };
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
-    claim_start, GuardedStep, ModelSimState, ModelSystem, PlaceConstraint, TerminalClass,
+    claim_start, ClockOp, GuardedStep, ModelSimState, ModelSystem, PlaceConstraint, TerminalClass,
     TimedSubjectRefusal, TimedSystem, TimedVacuity,
 };
 use fsl_eval::temporal::AtomReading;
@@ -1379,7 +1379,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             // A clause declaring a fairness is read on the liveness
             // product, which alone reads one (FR-240).
             let fair = !clause.fairness().is_empty();
-            let atom = super::automaton::shape::invariant_atom(&evaluator_clause).filter(|_| !fair);
+            let atom = super::automaton::shape::invariant_atom(evaluator_clause).filter(|_| !fair);
             // A TT-2 window nesting no interval operator under another has
             // FR-242's horizon automaton; any other clause is read on the
             // liveness product.
@@ -1416,7 +1416,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             } else {
                 // FR-240: any other clause, on the liveness product.
                 let mut automaton = match position_automaton(
-                    &evaluator_clause,
+                    evaluator_clause,
                     limits.max_automaton_states,
                     Meter::new(crate::spine::default_accounting(u64::MAX))
                         .with_cancel(cancel.clone()),
@@ -1681,10 +1681,7 @@ struct Piece {
 }
 
 /// The atomic comparisons whose disjunction negates `op`.
-fn negated(
-    op: filament_checked::model::task::ClockOp,
-) -> Vec<filament_checked::model::task::ClockOp> {
-    use filament_checked::model::task::ClockOp;
+fn negated(op: ClockOp) -> Vec<ClockOp> {
     match op {
         ClockOp::Less => vec![ClockOp::GreaterOrEqual],
         ClockOp::LessOrEqual => vec![ClockOp::Greater],
@@ -1694,12 +1691,7 @@ fn negated(
     }
 }
 
-fn evaluator_clock_op_holds(
-    op: filament_checked::model::task::ClockOp,
-    value: &Rational,
-    bound: &Rational,
-) -> bool {
-    use filament_checked::model::task::ClockOp;
+fn evaluator_clock_op_holds(op: ClockOp, value: &Rational, bound: &Rational) -> bool {
     match op {
         ClockOp::Less => value < bound,
         ClockOp::LessOrEqual => value <= bound,
@@ -2343,22 +2335,14 @@ impl<O> Checker<'_, '_, O> {
             let bound = self.scaled(constraint.bound())?;
             let below = bound.neg();
             match constraint.op() {
-                filament_checked::model::task::ClockOp::Less => {
-                    zone.constrain(clock, 0, &bound, true)?
-                }
-                filament_checked::model::task::ClockOp::LessOrEqual => {
-                    zone.constrain(clock, 0, &bound, false)?
-                }
-                filament_checked::model::task::ClockOp::Equal => {
+                ClockOp::Less => zone.constrain(clock, 0, &bound, true)?,
+                ClockOp::LessOrEqual => zone.constrain(clock, 0, &bound, false)?,
+                ClockOp::Equal => {
                     zone.constrain(clock, 0, &bound, false)?;
                     zone.constrain(0, clock, &below, false)?;
                 }
-                filament_checked::model::task::ClockOp::GreaterOrEqual => {
-                    zone.constrain(0, clock, &below, false)?
-                }
-                filament_checked::model::task::ClockOp::Greater => {
-                    zone.constrain(0, clock, &below, true)?
-                }
+                ClockOp::GreaterOrEqual => zone.constrain(0, clock, &below, false)?,
+                ClockOp::Greater => zone.constrain(0, clock, &below, true)?,
             }
         }
         Ok(())
@@ -4319,9 +4303,7 @@ impl<O> Checker<'_, '_, O> {
                 .filter(|bound| {
                     matches!(
                         bound.op(),
-                        filament_checked::model::task::ClockOp::Less
-                            | filament_checked::model::task::ClockOp::LessOrEqual
-                            | filament_checked::model::task::ClockOp::Equal
+                        ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal
                     )
                 })
                 .map(PlaceConstraint::place)
@@ -4749,11 +4731,7 @@ impl<O> Checker<'_, '_, O> {
                 for (place, reset) in step.resets() {
                     if invariants.iter().any(|invariant| {
                         invariant.place() == *place
-                            && matches!(
-                                invariant.op(),
-                                filament_checked::model::task::ClockOp::Less
-                                    | filament_checked::model::task::ClockOp::LessOrEqual
-                            )
+                            && matches!(invariant.op(), ClockOp::Less | ClockOp::LessOrEqual)
                             && invariant.bound() > reset
                     }) {
                         return Ok(true);
@@ -4767,11 +4745,7 @@ impl<O> Checker<'_, '_, O> {
                 continue;
             };
             for constraint in constraints {
-                if matches!(
-                    constraint.op(),
-                    filament_checked::model::task::ClockOp::Less
-                        | filament_checked::model::task::ClockOp::LessOrEqual
-                ) {
+                if matches!(constraint.op(), ClockOp::Less | ClockOp::LessOrEqual) {
                     continue;
                 }
                 // The last reset of the clock before this guard, going back
@@ -4858,17 +4832,20 @@ fn computed_bounds(
     let fields = model.clocks().len();
     let mut lower: Vec<Vec<Rational>> = vec![Vec::new(); fields];
     let mut upper: Vec<Vec<Rational>> = vec![Vec::new(); fields];
-    let mut record = |clock: usize, op: ClockOp, bound: &Rational| {
+    let mut record = |clock: usize, op: CheckedClockOp, bound: &Rational| {
         if clock >= fields {
             return;
         }
         if matches!(
             op,
-            ClockOp::Greater | ClockOp::GreaterOrEqual | ClockOp::Equal
+            CheckedClockOp::Greater | CheckedClockOp::GreaterOrEqual | CheckedClockOp::Equal
         ) {
             lower[clock].push(bound.clone());
         }
-        if matches!(op, ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal) {
+        if matches!(
+            op,
+            CheckedClockOp::Less | CheckedClockOp::LessOrEqual | CheckedClockOp::Equal
+        ) {
             upper[clock].push(bound.clone());
         }
     };
@@ -4881,7 +4858,7 @@ fn computed_bounds(
     }
     for resets in model.resets() {
         for reset in resets.resets() {
-            record(reset.clock().index(), ClockOp::Equal, reset.value());
+            record(reset.clock().index(), CheckedClockOp::Equal, reset.value());
         }
     }
     // Every constant, not only the largest, must be exact at the scale: a

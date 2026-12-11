@@ -186,7 +186,7 @@ impl Unit {
         let found = semantic
             .nodes()
             .find(|node| {
-                equality_operator(node).is_some() && in_body(semantic, &identity, node.key())
+                equality_operator(node).is_some() && in_body(semantic, identity, node.key())
             })
             .expect("the function applies an equality");
         found.key().clone()
@@ -201,7 +201,7 @@ impl Unit {
         let key = semantic
             .nodes()
             .find(|node| {
-                equality_operator(node).is_some() && in_body(semantic, &identity, node.key())
+                equality_operator(node).is_some() && in_body(semantic, identity, node.key())
             })
             .expect("the function applies an equality")
             .key();

@@ -148,7 +148,7 @@ fn carried(
                     continue;
                 }
                 let value = kept
-                    .get(&at, &row.field())
+                    .get(&at, row.field())
                     .cloned()
                     .unwrap_or_else(|| row.initial().clone());
                 entries.insert((at.clone(), row.field().to_owned()), value);
@@ -179,7 +179,7 @@ fn update_of<'r>(
     filament_semantic_value::catalog::CatalogCode,
 > {
     for update in row.updates() {
-        let text = operation_identity_text(&update.operation()).map_err(|stop| stop.cause)?;
+        let text = operation_identity_text(update.operation()).map_err(|stop| stop.cause)?;
         if text == transition.operation() {
             return Ok(Some(update));
         }

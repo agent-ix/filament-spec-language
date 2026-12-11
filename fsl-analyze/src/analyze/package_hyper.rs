@@ -283,7 +283,7 @@ impl<'a> PackageHyperSubject<'a> {
                         cancel,
                     ) {
                         Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
-                        Err(cause) => EngineReport::Refused(cause),
+                        Err(cause) => EngineReport::Refused(*cause),
                     }
                 }
                 Err(fsl_replay::HyperSettleRefusal::Settlement(original)) => {
@@ -423,7 +423,7 @@ impl<'a> PackageHyperSubject<'a> {
                 let reference = match (
                     source_clause
                         .parameters()
-                        .get(0)
+                        .first()
                         .map(|parameter| parameter.object()),
                     evidence.over().first(),
                 ) {

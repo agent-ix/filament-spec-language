@@ -26,6 +26,7 @@ use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::CapacityBinding;
 use fsl_eval::simulation::protocol::{capacity_value, CapacityRefusal};
+use fsl_foundation::ident::PopulationName;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{BackendId, RequestIndex, WorkflowInstanceKey};
 use fsl_package::CheckedPackage;
@@ -36,6 +37,7 @@ use fsl_replay::{
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{CandidateOutcome, EvidenceKind, ItemEvidence, Registry};
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -109,7 +111,7 @@ fn unique_source_population(
     let declarations: BTreeSet<_> = declarations.into_iter().collect();
     if declarations.len() > 1 {
         return Err(AmbiguousSourcePopulation {
-            population: population.to_owned(),
+            population: PopulationName::decode(population.to_owned()),
             declarations: declarations.into_iter().collect(),
         });
     }
@@ -129,7 +131,7 @@ pub struct OverSelection {
 #[serde(deny_unknown_fields)]
 pub struct ReferenceSelection {
     /// The population identity.
-    pub population: String,
+    pub population: PopulationKey,
     /// The object key.
     pub key: String,
 }
@@ -392,7 +394,7 @@ impl ProtocolSelection {
             protocol: self.protocol.clone(),
             over: self.over.as_ref().map(|over| {
                 (
-                    over.reference.population.clone(),
+                    over.reference.population.to_string(),
                     over.reference.key.clone(),
                 )
             }),
@@ -566,11 +568,11 @@ impl SubjectSelection {
                 // A hyper subject can share one snapshot across selected
                 // models. Its `model` header names one model, while each
                 // population identity names its own declaring package.
-                let source_declaration = if population.population.starts_with("ix://") {
+                let source_declaration = if population.population.as_str().starts_with("ix://") {
                     None
                 } else {
                     unique_source_population(
-                        &population.population,
+                        population.population.as_str(),
                         source_packages
                             .iter()
                             .flat_map(|source| &source.records)
@@ -588,16 +590,17 @@ impl SubjectSelection {
                 };
                 let declaration = population
                     .population
+                    .as_str()
                     .strip_prefix("ix://")
                     .and_then(|identity| identity.rsplit_once('/'))
                     .map(|(package, _)| DeclarationKey {
                         package: package.to_owned(),
-                        node: population.population.clone(),
+                        node: population.population.to_string(),
                     })
                     .or(source_declaration)
                     .unwrap_or_else(|| DeclarationKey {
                         package: read.model.identity.clone(),
-                        node: population.population.clone(),
+                        node: population.population.to_string(),
                     });
                 let (keys, seen) = universes.entry(declaration).or_default();
                 for object in &population.objects {
@@ -674,7 +677,7 @@ impl SubjectSelection {
 #[error("source population `{population}` is ambiguous among {declarations:?}")]
 pub struct AmbiguousSourcePopulation {
     /// The population name from the snapshot.
-    pub population: String,
+    pub population: PopulationName,
     /// The declarations and source identities that share that name.
     pub declarations: Vec<DeclarationKey>,
 }
@@ -693,7 +696,7 @@ impl AmbiguousSourcePopulation {
         fsl_semantics::model::observation::AdmissionRecord {
             catalog: CatalogCode::new("ambiguous_declaration", "ambiguous-name"),
             fields: BTreeMap::from([
-                ("population", self.population.clone()),
+                ("population", self.population.to_string()),
                 ("declarations", declarations),
             ]),
             path: Vec::new(),
@@ -724,7 +727,8 @@ mod source_population_resolution_tests {
         let refusal = unique_source_population("lamps", declarations.clone())
             .expect_err("multiple source declarations must not be resolved by order");
 
-        assert_eq!(refusal.population, "lamps");
+        assert_eq!(refusal.population.as_str(), "lamps");
+        assert_eq!(refusal.population.to_string(), "lamps");
         assert_eq!(refusal.declarations, declarations);
         let rendered = refusal.to_string();
         assert!(rendered.contains("unit-a"), "{rendered}");
@@ -750,7 +754,7 @@ pub enum UniverseRefusal {
     #[error("population {population} of a universe snapshot is incomplete")]
     Incomplete {
         /// The population's declaration identity.
-        population: String,
+        population: PopulationKey,
     },
 }
 
@@ -783,7 +787,7 @@ struct SnapshotAnchor {
 
 #[derive(Deserialize)]
 struct SnapshotPopulation {
-    population: String,
+    population: PopulationKey,
     complete: bool,
     #[serde(default)]
     objects: Vec<SnapshotObject>,
@@ -2842,7 +2846,7 @@ fn resolve_one_at_occurrence(
     let protocol_claim = package.graph().protocols().iter().any(|protocol| {
         package
             .graph()
-            .protocol_node_keys(&protocol.name())
+            .protocol_node_keys(protocol.name())
             .and_then(|keys| keys.clause())
             == Some(claim.node())
     });
@@ -3018,7 +3022,7 @@ fn resolve_one_at_occurrence(
         let owner = package.graph().protocols().iter().find(|protocol| {
             package
                 .graph()
-                .protocol_node_keys(&protocol.name())
+                .protocol_node_keys(protocol.name())
                 .and_then(|keys| keys.clause())
                 == Some(claim.node())
         });
@@ -5135,14 +5139,17 @@ impl RecordingPreparationFailure {
             .and_then(super::RecordingSettlement::preparation_source)
     }
 
+    /// The request item whose recording preparation was refused.
     #[implements("FR-621-AC-42")]
     pub fn request_index(&self) -> RequestIndex {
         self.request_index
     }
+    /// The terminal records the run held when preparation was refused.
     #[implements("FR-621-AC-42")]
     pub fn records(&self) -> &[TerminalRecord] {
         &self.records
     }
+    /// The recording settlements the run held when preparation was refused.
     #[implements("FR-621-AC-42")]
     pub fn recording_settlements(&self) -> &[super::RecordingSettlement] {
         &self.recording_settlements
@@ -5169,14 +5176,14 @@ pub enum AnalyzeDocumentError {
     RecordingPreparation(#[from] RecordingPreparationFailure),
     /// Original native physical failure, retaining its available expression point.
     #[error("native construction failed: {0:?}")]
-    NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
+    NativeConstruction(Box<fsl_eval::simulation::model::ClauseOutcome>),
     /// Original native physical failure retained by a shared simulation finding.
     #[error("native construction failed: {0:?}")]
     NativeConstructionShared(std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>),
     /// The shared subject or source provision was refused before any item
     /// ran (FR-624).
     #[error(transparent)]
-    Refused(#[from] super::AnalyzeRefusal),
+    Refused(Box<super::AnalyzeRefusal>),
     /// The actual runtime's reference catalog or output policy refused.
     #[error(transparent)]
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
@@ -5194,10 +5201,16 @@ pub enum AnalyzeDocumentError {
     IncompleteProjection(fsl_foundation::semantic_incomplete::IncompleteProjectionState),
     /// A funded projection's native allocation failed.
     #[error("semantic-incomplete projection allocation failed: {requested}")]
-    IncompleteProjectionAllocation { requested: usize },
+    IncompleteProjectionAllocation {
+        /// The size of the native allocation that failed.
+        requested: usize,
+    },
     /// A funded projection's native layout exceeded addressable capacity.
     #[error("semantic-incomplete projection capacity failed: {requested}")]
-    IncompleteProjectionCapacity { requested: usize },
+    IncompleteProjectionCapacity {
+        /// The requested size that exceeded addressable capacity.
+        requested: usize,
+    },
     /// An internal fault stopped the run.
     #[error("the analyze run faulted")]
     Fault,
@@ -5207,6 +5220,12 @@ pub enum AnalyzeDocumentError {
     /// A temporal SMT outcome could not be joined with the negotiated run.
     #[error(transparent)]
     TemporalSmtOutcome(#[from] TemporalSmtOutcomeRefusal),
+}
+
+impl From<super::AnalyzeRefusal> for AnalyzeDocumentError {
+    fn from(refusal: super::AnalyzeRefusal) -> Self {
+        Self::Refused(Box::new(refusal))
+    }
 }
 
 /// Retain the native error from the request-funded item projection boundary.
@@ -5221,7 +5240,7 @@ fn outcome_item_document_error(error: fsl_replay::OutcomeItemError) -> AnalyzeDo
             original => AnalyzeDocumentError::CauseCodec(original),
         },
         fsl_replay::OutcomeItemError::PathComparison(original) => {
-            AnalyzeDocumentError::Refused(super::AnalyzeRefusal::ProtocolComparison(
+            AnalyzeDocumentError::from(super::AnalyzeRefusal::ProtocolComparison(
                 fsl_replay::ReplayRefusal::RuntimeValuePathComparison(original),
             ))
         }
@@ -5396,6 +5415,7 @@ impl RegistryEntry {
 /// counterexamples, each item's FR-621 entry, the registry, the FR-621
 /// document over them and its FR-285 exit code.
 pub struct SettledRun {
+    /// The recording-item settlements, with their accounting and assessments.
     pub recording_settlements: Vec<super::RecordingSettlement>,
     /// One terminal record per item, in request-index order.
     pub records: Vec<TerminalRecord>,
@@ -5596,7 +5616,7 @@ fn with_settlement<'a, R>(
         Vec<String>,
         BTreeMap<RequestIndex, super::ItemRoute>,
         BTreeMap<RequestIndex, bool>,
-        Option<&fsl_package_base::Emission>,
+        Option<&fsl_package::Emission>,
         fsl_eval::simulation::model::ReferenceBudget,
         Box<dyn FnOnce() -> Result<SettledRun, AnalyzeDocumentError> + '_>,
     ) -> R,
@@ -5616,7 +5636,7 @@ fn with_settlement<'a, R>(
     limits
         .engines
         .admit_source_items(package, &binding, selections, &items)
-        .map_err(AnalyzeDocumentError::Refused)?;
+        .map_err(AnalyzeDocumentError::from)?;
     refuse_clock_claim_items(package, &items)?;
     let source_read = crate::provider::read_package_with_graph(
         package,
@@ -5627,12 +5647,12 @@ fn with_settlement<'a, R>(
     );
     let source_read = match source_read {
         (Err(crate::provider::NotAdmitted::Refused(refusal)), _) => {
-            return Err(AnalyzeDocumentError::Refused(
-                super::AnalyzeRefusal::Package(refusal),
-            ));
+            return Err(AnalyzeDocumentError::from(super::AnalyzeRefusal::Package(
+                refusal,
+            )));
         }
         (Err(crate::provider::NotAdmitted::HostAllocationFailed(failure)), _) => {
-            return Err(AnalyzeDocumentError::Refused(
+            return Err(AnalyzeDocumentError::from(
                 super::AnalyzeRefusal::HostAllocationFailed(failure),
             ));
         }
@@ -5653,9 +5673,7 @@ fn with_settlement<'a, R>(
     analysis
         .model
         .prepare_normalized_models(binding.packages, limits.normalization)
-        .map_err(|failure| {
-            AnalyzeDocumentError::Refused(super::AnalyzeRefusal::Binding(failure))
-        })?;
+        .map_err(|failure| AnalyzeDocumentError::from(super::AnalyzeRefusal::Binding(failure)))?;
     let requires_function_invocation = items.iter().any(|item| match item {
         ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(
             &analysis.model,
@@ -5670,12 +5688,12 @@ fn with_settlement<'a, R>(
     if requires_function_invocation {
         match invocation.as_ref() {
             None => {
-                return Err(AnalyzeDocumentError::Refused(
+                return Err(AnalyzeDocumentError::from(
                     super::AnalyzeRefusal::InvocationRequired,
                 ));
             }
             Some(reference) if !reference.is_named() => {
-                return Err(AnalyzeDocumentError::Refused(
+                return Err(AnalyzeDocumentError::from(
                     super::AnalyzeRefusal::InvocationInvalid,
                 ));
             }
@@ -5683,12 +5701,12 @@ fn with_settlement<'a, R>(
         }
         match source_observation.as_ref() {
             None => {
-                return Err(AnalyzeDocumentError::Refused(
+                return Err(AnalyzeDocumentError::from(
                     super::AnalyzeRefusal::SourceObservationRequired,
                 ));
             }
             Some(reference) if reference.authority.is_empty() || reference.identity.is_empty() => {
-                return Err(AnalyzeDocumentError::Refused(
+                return Err(AnalyzeDocumentError::from(
                     super::AnalyzeRefusal::SourceObservationInvalid,
                 ));
             }
@@ -6120,7 +6138,7 @@ fn with_settlement<'a, R>(
                         Err(super::simulation_item::SimulationFault::NativeConstruction(
                             outcome,
                         )) => {
-                            return Err(AnalyzeDocumentError::NativeConstruction(outcome));
+                            return Err(AnalyzeDocumentError::NativeConstruction(Box::new(outcome)));
                         }
                         Err(super::simulation_item::SimulationFault::NativeConstructionShared(
                             outcome,
@@ -6128,7 +6146,7 @@ fn with_settlement<'a, R>(
                             return Err(AnalyzeDocumentError::NativeConstructionShared(outcome));
                         }
                         Err(super::simulation_item::SimulationFault::Binding(failure)) => {
-                            return Err(AnalyzeDocumentError::Refused(
+                            return Err(AnalyzeDocumentError::from(
                                 super::AnalyzeRefusal::Binding(failure),
                             ));
                         }
@@ -6205,7 +6223,7 @@ fn analysis_failure(
 ) -> AnalyzeDocumentError {
     match failure {
         fsl_foundation::diagnostic::StageFailure::Refused(refusal) => {
-            AnalyzeDocumentError::Refused(refusal)
+            AnalyzeDocumentError::from(refusal)
         }
         _ => AnalyzeDocumentError::Fault,
     }
@@ -6620,7 +6638,7 @@ fn negotiate_items(
         reads
             .engines
             .apply_to(&mut item)
-            .map_err(AnalyzeDocumentError::Refused)?;
+            .map_err(AnalyzeDocumentError::from)?;
         if let Err(refused) = admitted {
             let record = match refused {
                 super::reduction_item::ReductionIssue::UnknownConstraint(name) => {
@@ -8108,7 +8126,7 @@ mod graph_failure_tests {
     #[test]
     fn a_cause_less_emission_failure_keeps_its_original_typed_representation() {
         let cause = super::super::GraphUnavailable::EmitRefused(Box::new(
-            fsl_package_base::EmitRefusal::SourceMapInvariant,
+            fsl_package::EmitRefusal::SourceMapInvariant,
         ));
         let error = unavailable_graph_record(RequestIndex::new(0), &cause)
             .expect_err("there is no published item catalog cause to invent");

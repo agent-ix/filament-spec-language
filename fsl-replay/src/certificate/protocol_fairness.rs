@@ -34,7 +34,7 @@ use ix_trace_rs::implements;
 
 use crate::certificate::fairness::enablement_constraint;
 use crate::certificate::subject::SubjectPackage;
-use crate::refinement::ProtocolClassKey;
+use crate::refinement::failure::ProtocolClassKey;
 use fsl_semantics::model::object_environment::StepPosition;
 
 /// Whether `member` is the visibility member of the `ra` model.
@@ -303,7 +303,7 @@ impl<'a> ProtocolRouteName<'a> {
 impl ProtocolRoute<'_> {
     fn name(&self) -> ProtocolRouteName<'_> {
         match self {
-            Self::Source(protocol) => ProtocolRouteName::Source(&protocol.name()),
+            Self::Source(protocol) => ProtocolRouteName::Source(protocol.name()),
             Self::Package { view, .. } => ProtocolRouteName::Package(&view.name),
         }
     }

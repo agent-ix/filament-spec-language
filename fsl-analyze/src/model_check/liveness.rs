@@ -152,11 +152,12 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::ample::{Atoms, Por};
-use super::fair_walk::LoopEdge;
-use crate::model_check::refusal::LivenessRefusal;
-use super::check::{atom_refusal, claim_bindings, empty_cause, not_simulated, precheck, refuse_capture_read, Admitted, ModelCheckRequest, BOUND_POSITIONS, EN1_STATE_OVERHEAD_BYTES};
-use crate::model_check::refusal::ModelCheckRefusal;
+use super::check::{
+    atom_refusal, claim_bindings, empty_cause, not_simulated, precheck, refuse_capture_read,
+    Admitted, ModelCheckRequest, BOUND_POSITIONS, EN1_STATE_OVERHEAD_BYTES,
+};
 use super::concretise::{Lift, LiftStop, PermuterOf};
+use super::fair_walk::LoopEdge;
 use super::fair_walk::{fairness_constraints, tree_path, FairModel, RetainedFairGraph};
 use super::graph::{
     retain_reduced_with_key_with_accounting, Ample, Choice, GraphExploration, ProductStateId,
@@ -170,6 +171,8 @@ use super::quotient::{
     QuotientStop,
 };
 use super::reduce;
+use crate::model_check::refusal::LivenessRefusal;
+use crate::model_check::refusal::ModelCheckRefusal;
 
 mod component;
 
@@ -212,7 +215,7 @@ pub(super) fn check<'a>(
             cancel,
         ),
         (None, Some(admitted)) => {
-            ClauseIdentity::of_admitted(&fsl_package::BarePackage::new(admitted), &clause)
+            ClauseIdentity::of_admitted(&fsl_package::BarePackage::new(admitted), clause)
         }
         (None, None) => return Err(fault("liveness-reads-a-package")),
     };
@@ -403,7 +406,7 @@ where
             cancel,
         ),
         (None, Some(admitted)) => {
-            ClauseIdentity::of_admitted(&fsl_package::BarePackage::new(admitted), &clause)
+            ClauseIdentity::of_admitted(&fsl_package::BarePackage::new(admitted), clause)
         }
         (None, None) => return Err(fault("liveness-reads-a-package")),
     };
@@ -884,7 +887,7 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         }
         .map(|expansion| (expansion, Cut::default()));
         #[cfg(test)]
-        let expanded = super::scripted::apply(state, expanded);
+        let expanded = super::scripted::apply_for_test(state, expanded);
         expanded.map_err(Into::into)
     }
 
@@ -3989,9 +3992,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let max_automaton_states = self.request.limits.max_automaton_states;
         let meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
         let translated = if S::COUNTED_STEPS {
-            translate_counted(&evaluator_clause, max_automaton_states, meter)
+            translate_counted(evaluator_clause, max_automaton_states, meter)
         } else {
-            translate(&evaluator_clause, max_automaton_states, meter)
+            translate(evaluator_clause, max_automaton_states, meter)
         };
         let mut automaton = match translated {
             Ok(automaton) => automaton,
@@ -5151,7 +5154,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                         run.product.identity,
                     ) {
                         Ok(image) => image,
-                        Err(stop) => return Ok(Err(QuotientStop::Rename(stop.into()))),
+                        Err(stop) => return Ok(Err(QuotientStop::Rename(stop))),
                     };
                     if identities.insert(image.clone()) {
                         queue.push_back(image);
@@ -5238,9 +5241,7 @@ fn fair_product_graph<'g, S: LiveSubject>(
         .transitions()
         .iter()
         .map(|transition| match transition {
-            ProductTransition::Model(transition) => {
-                identity(transition).map(EdgeLabel::Transition)
-            }
+            ProductTransition::Model(transition) => identity(transition).map(EdgeLabel::Transition),
             ProductTransition::TerminalStutter | ProductTransition::StutterClosure => {
                 Ok(EdgeLabel::Stutter)
             }

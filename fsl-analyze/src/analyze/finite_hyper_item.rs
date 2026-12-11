@@ -81,10 +81,10 @@ pub(super) fn item<'a>(
             let invalid_at = |pointer: String, message: String| {
                 invalid_population(Some(reference), Some(pointer), message)
             };
-            if document.format != fsl_foundation::wire_format::WireFormat::TracePopulation.as_str()
-                || !matches!(document.closure.as_str(), "closed" | "open")
-                || document.record_type != record_type_name(package, form.clause.record())
-            {
+            if !population_header_is_valid(
+                &document,
+                record_type_name(package, form.clause.record()),
+            ) {
                 return invalid_at(
                     String::new(),
                     "finite trace population header is invalid".to_owned(),
@@ -311,24 +311,7 @@ pub(super) fn item<'a>(
                     return invalid_at(pointer, message);
                 }
             };
-            let quantifiers: Vec<_> = form
-                .clause
-                .quantifiers()
-                .iter()
-                .map(|quantifier| {
-                    (
-                        match quantifier.kind {
-                            fsl_semantics::check::QuantifierKind::Forall => {
-                                FiniteQuantifier::Forall
-                            }
-                            fsl_semantics::check::QuantifierKind::Exists => {
-                                FiniteQuantifier::Exists
-                            }
-                        },
-                        quantifier.variable.clone(),
-                    )
-                })
-                .collect();
+            let quantifiers = finite_quantifiers(&form);
             let mut meter = Meter::new(limits.accounting);
             let mut meter_stop = None;
             let evaluated =
@@ -489,6 +472,28 @@ pub(super) fn item<'a>(
     .at_claim(package, fsl_route::request::ItemKind::Formula, &item.claim)
 }
 
+fn population_header_is_valid(document: &PopulationDocument, expected_record_type: String) -> bool {
+    document.format == fsl_foundation::wire_format::WireFormat::TracePopulation.as_str()
+        && matches!(document.closure.as_str(), "closed" | "open")
+        && document.record_type == expected_record_type
+}
+
+fn finite_quantifiers(form: &FiniteHyperItem) -> Vec<(FiniteQuantifier, String)> {
+    form.clause
+        .quantifiers()
+        .iter()
+        .map(|quantifier| {
+            (
+                match quantifier.kind {
+                    fsl_semantics::check::QuantifierKind::Forall => FiniteQuantifier::Forall,
+                    fsl_semantics::check::QuantifierKind::Exists => FiniteQuantifier::Exists,
+                },
+                quantifier.variable.clone(),
+            )
+        })
+        .collect()
+}
+
 #[implements("FR-898-AC-8")]
 fn canonical_read_refusal(refusal: Box<fsl_replay::spine::RunRefusal>) -> Refusal {
     use filament_semantic_value::catalog::Category;
@@ -598,7 +603,7 @@ fn invalid_population(
         cause,
         decline,
         invalid_population_code(),
-        diagnostic,
+        Box::new(diagnostic),
     ))
 }
 

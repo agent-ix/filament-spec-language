@@ -227,7 +227,7 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
         Vec::new(),
         &ProviderOptions::default(),
         &fsl_replay::Cancel::new(),
-        &inspect,
+        inspect,
     )
     .expect("actual original native admission");
     let path = package_path;
@@ -239,7 +239,7 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
         Vec::new(),
         &ProviderOptions::default(),
         &fsl_replay::Cancel::new(),
-        &inspect,
+        inspect,
     )
     .expect("genuine admitted package owns the same composition and original context");
     assert_eq!(
@@ -309,7 +309,7 @@ fn admitted_request(
     bytes: &[u8],
 ) -> Result<
     fsl_replay::planner::SettlementRequest,
-    fsl_analyze::analyze::document::CompositionSettlementRefusal,
+    Box<fsl_analyze::analyze::document::CompositionSettlementRefusal>,
 > {
     let limits = fsl_replay::planner::ReadLimits::default();
     let budget = fsl_replay::planner::Budget::default();
@@ -321,6 +321,7 @@ fn admitted_request(
             .admitted
             .read_admitted_composition_for_authoring(0, package, graphs, bytes, &limits, budget),
     }
+    .map_err(Box::new)
 }
 
 #[test]
@@ -403,12 +404,16 @@ fn composition_original_allowance_continues_after_binding_and_admission() {
                         panic!("original stage wrapper")
                     };
                     let fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(
-                        fsl_replay::planner::RequestRefusal::Native {
-                            locus: Some(locus),
-                            attempted_total,
-                            ..
-                        },
+                        request,
                     ) = refusal.as_ref()
+                    else {
+                        panic!("original first unpaid native charge: {refusal:?}")
+                    };
+                    let fsl_replay::planner::RequestRefusal::Native {
+                        locus: Some(locus),
+                        attempted_total,
+                        ..
+                    } = request.as_ref()
                     else {
                         panic!("original first unpaid native charge: {refusal:?}")
                     };

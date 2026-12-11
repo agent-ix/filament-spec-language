@@ -4,7 +4,9 @@
 use filament_canonical::{Encode, Error, Sink, Writer};
 use filament_exact::{Integer, Rational};
 use fsl_eval::probabilistic::key::MeasureProductKey;
-use fsl_eval::probabilistic::{Accumulator, Amount, MeasurePhase, MonitorState};
+use fsl_eval::probabilistic::{
+    Accumulator, Amount, MeasurePhase, MonitorState, ProbabilisticKeyBudget,
+};
 use fsl_eval::simulation::model::ModelKeyError;
 use ix_trace_rs::implements;
 
@@ -145,8 +147,8 @@ impl CheckedKeyDefect {
 }
 
 #[implements("FR-196-AC-6", "FR-196-AC-7")]
-pub(in crate::probability_certificate) fn validate(
-    key: &MeasureProductKey<'_, '_>,
+pub(in crate::probability_certificate) fn validate<B: ProbabilisticKeyBudget>(
+    key: &MeasureProductKey<'_, '_, B>,
 ) -> Result<(), CheckedKeyDefect> {
     match (key.control, key.accumulator) {
         (MonitorState::Measure { .. }, Accumulator::Steps { .. } | Accumulator::Reward { .. })
@@ -174,11 +176,16 @@ impl From<CheckedKeyDefect> for ModelKeyError {
 
 /// A borrowed view supplies the checker's Encode implementation without a
 /// second product type or a second copy of any native field.
-pub(in crate::probability_certificate) struct Encoding<'a, 'source, 'budget> {
-    pub(in crate::probability_certificate) source: &'a MeasureProductKey<'source, 'budget>,
+pub(in crate::probability_certificate) struct Encoding<
+    'a,
+    'source,
+    'budget,
+    B: ProbabilisticKeyBudget,
+> {
+    pub(in crate::probability_certificate) source: &'a MeasureProductKey<'source, 'budget, B>,
 }
 
-impl Encode for Encoding<'_, '_, '_> {
+impl<B: ProbabilisticKeyBudget> Encode for Encoding<'_, '_, '_, B> {
     #[implements("FR-196-AC-6", "FR-196-AC-7")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         let key = self.source;
@@ -269,23 +276,17 @@ impl Encode for Encoding<'_, '_, '_> {
 }
 
 #[implements("FR-196-AC-6", "FR-196-AC-7", "FR-196-AC-9")]
-fn integer<S: Sink + ?Sized>(
-    key: &MeasureProductKey<'_, '_>,
+fn integer<B: ProbabilisticKeyBudget, S: Sink + ?Sized>(
+    key: &MeasureProductKey<'_, '_, B>,
     value: &Integer,
     writer: &mut Writer<'_, S>,
 ) -> Result<(), Error> {
-    let text = {
-        let mut budget = key.budget.borrow_mut();
-        budget
-            .integer(value)
-            .map_err(|_| Error::ReservationDenied { requested: 0 })?;
-        fsl_foundation::scalar_wire::integer_text(value, key.max_bytes, Some(&mut **budget))?
-    };
+    let text = key.budget.borrow_mut().integer_text(value, key.max_bytes)?;
     writer.string(&text)
 }
 
-fn rational<S: Sink + ?Sized>(
-    key: &MeasureProductKey<'_, '_>,
+fn rational<B: ProbabilisticKeyBudget, S: Sink + ?Sized>(
+    key: &MeasureProductKey<'_, '_, B>,
     value: &Rational,
     writer: &mut Writer<'_, S>,
 ) -> Result<(), Error> {
@@ -295,8 +296,8 @@ fn rational<S: Sink + ?Sized>(
     writer.end_array()
 }
 
-fn amount<S: Sink + ?Sized>(
-    key: &MeasureProductKey<'_, '_>,
+fn amount<B: ProbabilisticKeyBudget, S: Sink + ?Sized>(
+    key: &MeasureProductKey<'_, '_, B>,
     value: &Amount,
     steps: bool,
     writer: &mut Writer<'_, S>,
@@ -316,8 +317,8 @@ fn amount<S: Sink + ?Sized>(
     }
 }
 
-fn reward<S: Sink + ?Sized>(
-    key: &MeasureProductKey<'_, '_>,
+fn reward<B: ProbabilisticKeyBudget, S: Sink + ?Sized>(
+    key: &MeasureProductKey<'_, '_, B>,
     writer: &mut Writer<'_, S>,
 ) -> Result<(), Error> {
     let reward = key

@@ -51,9 +51,8 @@ use fsl_eval::model_subject::{
     CapacityBinding, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject, RoleBinding,
 };
 use fsl_eval::simulation::model::{
-    ClaimInstances, ClauseLetters, DecisiveObservation, ExpansionLimits, ModelSimState,
-    ModelSimulationRequest, ModelSystem, NoClaimInstances, PopulationUniverse, ReferenceBudget,
-    TerminalClass,
+    ClaimInstances, ClauseLetters, DecisiveObservation, ModelSimState, ModelSimulationRequest,
+    ModelSystem, NoClaimInstances, ReferenceBudget, TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
     live_instance_bound, CarriedComponent, MemoryModel, ProtocolFairness, ProtocolFairnessError,
@@ -72,7 +71,6 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::{TerminalKeys, TerminalMismatch};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
-use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
 #[cfg(test)]
@@ -83,12 +81,15 @@ mod native_wire;
 mod task_product;
 mod timed;
 mod undefined;
+use crate::proof_result::native_prefix_refusal::{
+    NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
+};
 pub use native_wire::{
     clone_recording_read_json, materialize_recording_read_json,
     materialize_recording_read_json_with_ordinary_items, project_native_protocol_node_text,
     project_native_protocol_output, read_native_protocol_node_key, read_native_protocol_step_owned,
     replay_model_wire, replay_protocol_wire, with_native_protocol_prefix, CheckedItemSource,
-    NativeProtocolPrefixMember, NativeProtocolPrefixRefusal, NativeProtocolPrefixView,
+    NativeProtocolPrefixView,
 };
 pub(crate) use native_wire::{
     project_native_protocol_effective_text, project_native_protocol_recording_witness,
@@ -103,7 +104,7 @@ mod qsl_2204_tc1070;
 pub(super) use self::timed::timed_prefix;
 
 use crate::bounds::ReplayLimits;
-use crate::certificate::subject::{CheckedSubject, SubjectPackage};
+use crate::certificate::subject::{CheckedSubject, ModelTraceSubject, SubjectPackage, TimedReplay};
 use crate::execute::{recompile_with_temporal_selections, request_limits, ReplayRefusal};
 use crate::model_check::counterexample::{
     ClosureStutter, CounterexampleKind, Lasso, StepSite, TemporalCounterexample,
@@ -116,46 +117,6 @@ use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::target::{ModelSubjectTarget, ReplayTarget};
 use crate::witness::{FamilyPayload, WitnessEnvelope};
-
-/// The subject members FR-128's request names beside FR-098's: the initial
-/// states (documents of the byte provision), the universes, and the
-/// per-expansion candidate bound the subject was checked under.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ModelTraceSubject {
-    /// The subject's initial-state snapshots, in subject order.
-    pub initial: Vec<DocumentRef>,
-    /// The subject's universes.
-    pub universes: Vec<PopulationUniverse>,
-    /// The subject's expansion limits.
-    pub expansion: ExpansionLimits,
-    /// FR-237: the timed reading the counterexample was found under; `None`
-    /// for an untimed subject, whose replay refuses every delay.
-    pub timed: Option<TimedReplay>,
-    /// The item's selected `stutter_closure` (FSpec FR-368), read from the
-    /// admitted item's obligation identity: the only authority for accepting
-    /// FSpec FR-364's `closure-stutter` step. An untimed ordinary model
-    /// subject of a liveness item sets it; every other subject leaves it
-    /// `false`.
-    pub stutter_closure: bool,
-}
-
-/// FR-237: the timed reading of a model subject a replay re-executes.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TimedReplay {
-    /// The alias of the model whose time source and timed model the
-    /// subject is read under (FR-230), as `TimedSystem::new` names it.
-    pub model: String,
-    /// The bounds of the fresh exploration of a finite violation's endpoint
-    /// or a non-local time-lock (FR-101's `max_states` and
-    /// `max_transitions`).
-    pub exploration: fsl_eval::simulation::ExplorationLimits,
-    /// The bound on a state's live clocks the counterexample was found
-    /// under (FSpec FR-415, `model_check.max_clocks`).
-    pub max_clocks: std::num::NonZeroU64,
-    /// Whether the evidence was produced by the integer-clock reading
-    /// selected by EN-1's `digital-clocks` method.
-    pub digital: bool,
-}
 
 /// What forbids a delay in a timed counterexample (FR-231 "Delay").
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1536,7 +1497,7 @@ fn replay_model_trace_from_package_with_target<
             .with_read_storage_limit(u64::MAX);
         let (admitted, dependencies) = supply.admit_package(
             request.package().bytes(),
-            &packages,
+            packages,
             read_limits,
             &mut budget,
         )?;
@@ -1586,12 +1547,9 @@ fn replay_model_trace_from_package_with_target<
         // A timed model-class clause is read only under the original ledger that
         // admitted the package: the caller's own ledger when it supplies one,
         // else the one this replay admitted the package under.
-        let mut input = fsl_eval::simulation::model::PackageModelInput::of(
-            &bare,
-            &packages,
-            limits.spine.model,
-        )
-        .map_err(|_| fault("package-route-input"))?;
+        let mut input =
+            fsl_eval::simulation::model::PackageModelInput::of(&bare, packages, limits.spine.model)
+                .map_err(|_| fault("package-route-input"))?;
         input = match reference_budget {
             Some((budget, identity)) => input.with_reference_budget(budget, identity),
             None => input.with_reference_budget(
@@ -1617,7 +1575,7 @@ fn replay_model_trace_from_package_with_target<
         let meter = request.accounting_limits();
         let admission = ModelSimulationRequest {
             input: input.input(),
-            packages: &packages,
+            packages: packages,
             normalization: limits.spine.model,
             snapshots: &documents,
             initial: subject.initial.clone(),
@@ -1849,8 +1807,7 @@ fn replay_model_trace_with_target<P: FamilyPayload + Borrow<TemporalCounterexamp
             wire,
             packages,
             reference_budget,
-            model_target,
-            Some(subject),
+            model_target.zip(Some(subject)),
             temporal_selections,
             replay_limits,
             |package, simulation, meter| {
@@ -2117,7 +2074,7 @@ pub fn replay_checked_source_model_trace<P: FamilyPayload + Borrow<TemporalCount
         poll_cancel(cancel)?;
         let letters = own_clause_letters(&system, clause, envelope.occurrence_key())?;
         let formula = Some(FormulaReplay {
-            clause: &evaluator_clause,
+            clause: evaluator_clause,
             letters: &letters,
             meter: subject.limits.meter,
         });
@@ -2376,8 +2333,7 @@ fn replay_protocol_trace_with_target<
         wire,
         packages,
         reference_budget,
-        model_subject_target,
-        typed_target.then_some(&subject.model),
+        model_subject_target.zip(typed_target.then_some(&subject.model)),
         temporal_selections,
         replay_limits,
         |package, simulation, meter| {
@@ -2614,7 +2570,7 @@ fn replay_protocol_trace_from_package_with_target<
         .with_read_storage_limit(u64::MAX);
     let (admitted, dependencies) = supply.admit_package(
         request.package().bytes(),
-        &packages,
+        packages,
         read_limits,
         &mut budget,
     )?;
@@ -2657,7 +2613,7 @@ fn replay_protocol_trace_from_package_with_target<
         validate_model_subject_selection(target, &read)?;
     }
     let mut input =
-        fsl_eval::simulation::model::PackageModelInput::of(&bare, &packages, limits.spine.model)
+        fsl_eval::simulation::model::PackageModelInput::of(&bare, packages, limits.spine.model)
             .map_err(|_| fault("package-route-input"))?;
     if let Some((budget, identity)) = reference_budget {
         input = input.with_reference_budget(budget, identity);
@@ -2670,7 +2626,7 @@ fn replay_protocol_trace_from_package_with_target<
     let model_input = input.input();
     let simulation = ModelSimulationRequest {
         input: model_input.clone(),
-        packages: &packages,
+        packages: packages,
         normalization: limits.spine.model,
         snapshots: &documents,
         initial: subject.model.initial.clone(),
@@ -3083,8 +3039,7 @@ fn replay_on(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
     reference_budget: Option<ReferenceBudget>,
-    model_subject_target: Option<ModelSubjectTarget>,
-    model_subject: Option<&ModelTraceSubject>,
+    typed_subject: Option<(ModelSubjectTarget, &ModelTraceSubject)>,
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
     replay: impl for<'p> FnOnce(
@@ -3093,6 +3048,10 @@ fn replay_on(
         ScalarLimits,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let (model_subject_target, model_subject) = match typed_subject {
+        Some((target, subject)) => (Some(target), Some(subject)),
+        None => (None, None),
+    };
     let request = match model_subject_target {
         Some(target) => ReplayRequest::decode_model_subject(wire, target, replay_limits, false)?,
         None => ReplayRequest::decode(wire, replay_limits)?,

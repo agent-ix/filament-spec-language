@@ -121,13 +121,32 @@ impl Admission<'_> {
         origin: &CheckedBodyLocationOrigin,
         path: &[CheckedKeyOrdinal],
     ) -> Result<Location, BuildError> {
+        self.location_sharing(origin, path, &mut Vec::new())
+    }
+    /// [`Self::location`], sharing with `built` (the previous location's
+    /// chain, one entry per path step) every leading step the two paths have
+    /// in common, so consecutive cursor rows hold one parent chain instead of
+    /// a copy each. The charges are those of building the whole path.
+    #[implements("FR-226-AC-13")]
+    fn location_sharing(
+        &self,
+        origin: &CheckedBodyLocationOrigin,
+        path: &[CheckedKeyOrdinal],
+        built: &mut Vec<(usize, Location)>,
+    ) -> Result<Location, BuildError> {
         let CheckedBodyLocationOrigin::FunctionBody { name, index, .. } = origin;
         let index = usize::try_from(*index).map_err(|_| fault("body-index-fits"))?;
-        let mut location = Location::root(Origin::Body {
+        let root = Location::root(Origin::Body {
             function: self.text(name)?,
             index,
         });
-        for ordinal in path {
+        if built
+            .first()
+            .is_some_and(|(_, first)| first.origin != root.origin)
+        {
+            built.clear();
+        }
+        for (step, ordinal) in path.iter().enumerate() {
             self.work(1)?;
             let index = match ordinal {
                 CheckedKeyOrdinal::Safe(value) => usize::try_from(*value).ok(),
@@ -137,14 +156,28 @@ impl Admission<'_> {
                 }
             }
             .ok_or_else(|| fault("body-location-coordinates-fit"))?;
-            location = LocationAdmission {
+            let parent = match step.checked_sub(1) {
+                Some(above) => &built[above].1,
+                None => &root,
+            };
+            let mut admission = LocationAdmission {
                 caller: None,
                 provision: self.caller,
+            };
+            if built.get(step).is_some_and(|(held, _)| *held == index) {
+                admission
+                    .charge_child(parent)
+                    .map_err(|original| self.wire(original))?;
+            } else {
+                let child = admission
+                    .child(parent, index)
+                    .map_err(|original| self.wire(original))?;
+                built.truncate(step);
+                built.push((index, child));
             }
-            .child(&location, index)
-            .map_err(|original| self.wire(original))?;
         }
-        Ok(location)
+        built.truncate(path.len());
+        Ok(built.last().map_or(root, |(_, location)| location.clone()))
     }
 }
 
@@ -293,9 +326,11 @@ pub(in crate::reader_protocol_projection) fn locate(
         let body_root = admission.location(root, &[])?;
         let mut cursor = Cursor::new(package, &function.node, &admission)?;
         let mut captured = Vec::new();
+        let mut built = Vec::new();
         while let Some(view) = cursor.next(&admission)? {
             admission.work(1)?;
-            let location = admission.location(&view.row.location.origin, view.path)?;
+            let location =
+                admission.location_sharing(&view.row.location.origin, view.path, &mut built)?;
             let application = admission.copy_id(&view.row.application)?;
             admission.push(
                 &mut captured,

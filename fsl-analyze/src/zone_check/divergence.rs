@@ -25,7 +25,7 @@ use num_bigint::BigInt;
 
 use super::search::{Halt, Run};
 use super::{Bound, Dbm};
-use crate::model_check::try_component_groups;
+use fsl_engine_kernel::model_check::scc::try_component_groups;
 
 /// A node of the divergence graph.
 struct Node {

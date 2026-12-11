@@ -640,6 +640,50 @@ impl Encode for DeclaredMeaning<'_> {
     }
 }
 
+impl Encode for Meaning<'_> {
+    #[implements("FR-620-AC-19")]
+    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        writer.begin_object()?;
+        macro_rules! field { ($($name:ident),+ $(,)?) => { $(
+            writer.name(stringify!($name))?;
+            writer.serialize(&self.$name)?;
+        )+ }; }
+        field!(
+            package,
+            dependencies,
+            sources,
+            documents,
+            settings,
+            required,
+            require_certified,
+            fingerprint,
+            spill,
+            subject,
+            memory,
+            invocation,
+            diagnostics,
+            selected,
+            routes,
+            operation_deadline_ms,
+            frontend_deadline_ms,
+            provider_limits
+        );
+        writer.name("requests")?;
+        writer.begin_array()?;
+        for request in self.requests {
+            request.encode_into(writer)?;
+        }
+        writer.end_array()?;
+        writer.name("declared")?;
+        writer.begin_array()?;
+        for selection in &self.declared {
+            selection.encode_into(writer)?;
+        }
+        writer.end_array()?;
+        writer.end_object()
+    }
+}
+
 #[cfg(test)]
 mod recording_selection_meaning_tests {
     use super::*;
@@ -708,49 +752,5 @@ mod recording_selection_meaning_tests {
         );
         selected["execution_instance"]["identity"][2] = json!(129);
         assert_ne!(meaning(&selected), original);
-    }
-}
-
-impl Encode for Meaning<'_> {
-    #[implements("FR-620-AC-19")]
-    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
-        writer.begin_object()?;
-        macro_rules! field { ($($name:ident),+ $(,)?) => { $(
-            writer.name(stringify!($name))?;
-            writer.serialize(&self.$name)?;
-        )+ }; }
-        field!(
-            package,
-            dependencies,
-            sources,
-            documents,
-            settings,
-            required,
-            require_certified,
-            fingerprint,
-            spill,
-            subject,
-            memory,
-            invocation,
-            diagnostics,
-            selected,
-            routes,
-            operation_deadline_ms,
-            frontend_deadline_ms,
-            provider_limits
-        );
-        writer.name("requests")?;
-        writer.begin_array()?;
-        for request in self.requests {
-            request.encode_into(writer)?;
-        }
-        writer.end_array()?;
-        writer.name("declared")?;
-        writer.begin_array()?;
-        for selection in &self.declared {
-            selection.encode_into(writer)?;
-        }
-        writer.end_array()?;
-        writer.end_object()
     }
 }

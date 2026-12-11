@@ -9,11 +9,12 @@ use ix_trace_rs::implements;
 
 use super::existential_outcome::{ExistentialInstanceOutcome, ExistentialOutcome};
 use super::graph_hyper::atom_location;
-use super::graph_settle::{GraphReplaySettlement, StateGraphMethod, StateGraphRecord};
+use super::graph_settle::{StateGraphMethod, StateGraphRecord};
 use super::settle::Row;
 use super::state_graph::{
     GraphEvidence, GraphUndefined, RunEnd, TrapClosure, WitnessPath, WitnessSource,
 };
+use crate::proof_result::graph_replay_values::GraphReplaySettlement;
 use crate::proof_result::SharedCertificateLocus;
 use crate::{
     Certification, IncompleteCause, InconclusiveCause, ProductClosureCheck, ProductClosureRefusal,
@@ -526,9 +527,9 @@ fn settle_closed(
         })
         .collect();
     let letters =
-        CheckedHyperLetters::for_evaluator(request.evaluator(), &evaluator_clause, vec![system])
+        CheckedHyperLetters::for_evaluator(request.evaluator(), evaluator_clause, vec![system])
             .map_err(|_| ProductClosureRefusal::Input("HP-5-letters"))?;
-    let matcher = CheckedStepMatch::for_evaluator(request.evaluator(), &evaluator_clause);
+    let matcher = CheckedStepMatch::for_evaluator(request.evaluator(), evaluator_clause);
     let depth =
         horizon(evaluator_clause.formula()).ok_or(ProductClosureRefusal::Input("HP-5-horizon"))?;
     let mut evidence = None;
@@ -573,7 +574,7 @@ fn settle_closed(
         ),
         Ok(executions) => {
             let inputs = ClosedInputs {
-                clause: &evaluator_clause,
+                clause: evaluator_clause,
                 instance: &binding,
                 letters: &letters,
                 matcher: &matcher,

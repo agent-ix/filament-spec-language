@@ -13,6 +13,7 @@ use fsl_eval::value::input_refusal_code;
 use fsl_package_base::ObligationIdentity;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::{AdmissionFailure, ObservationForm};
+use ix_trace_rs::implements;
 
 use super::{
     ClauseIdentityMismatch, DependencySelectionsCause, FrameIdentityMismatch, LimitAboveReader,
@@ -21,6 +22,7 @@ use super::{
 };
 use crate::hybrid_replay::TraceRefusal;
 use crate::identity::ProfileSelection;
+use crate::proof_result::{InconclusiveCause, TerminalValue};
 use crate::request::ReplayRequestRefusal;
 use crate::shared_wire::LocatedReason;
 use crate::spine::{self, CompileRefusal, DependencyInputRefusal};
@@ -625,6 +627,67 @@ pub enum ReplayRefusal {
     /// An executor or S6a invariant broke.
     #[error("internal fault in {}: {}", .0.stage(), .0.invariant())]
     Fault(InternalFault),
+}
+
+// The envelopes carry a refusal's code and limit, not `ReplayRefusal`, so
+// the conversions live with the refusal (ADR-039 criterion 2).
+
+/// The cause of a refused replay: `replay_refused` with the refusal's code,
+/// naming the cause and the setting when the run's `replay.input_bytes` bound
+/// refused it (FR-940-AC-22).
+impl From<&ReplayRefusal> for InconclusiveCause {
+    #[implements("FR-940-AC-22")]
+    fn from(refusal: &ReplayRefusal) -> Self {
+        match refusal {
+            ReplayRefusal::Request(ReplayRequestRefusal::BoundExceeded(exceeded)) => {
+                Self::ReplayRefusedAtBound {
+                    code: refusal.code(),
+                    cause: "input-bytes-exceeded",
+                    setting: "replay.input_bytes",
+                    exceeded: *exceeded,
+                }
+            }
+            ReplayRefusal::Package(admission)
+            | ReplayRefusal::PackageWithIdentity {
+                refusal: admission, ..
+            } => match admission.limit() {
+                Some(limit) => Self::ReplayRefusedAtLimit {
+                    code: refusal.code(),
+                    limit: Box::new(limit),
+                },
+                None => Self::ReplayRefused(refusal.code()),
+            },
+            ReplayRefusal::Recompile {
+                refusal: compile, ..
+            } => match &**compile {
+                CompileRefusal::Limit(limit) => Self::ReplayRefusedAtLimit {
+                    code: refusal.code(),
+                    limit: Box::new(limit.clone()),
+                },
+                _ => Self::ReplayRefused(refusal.code()),
+            },
+            _ => Self::ReplayRefused(refusal.code()),
+        }
+    }
+}
+
+/// ADR-013 C-09's replay-refusal row, for a refusal of a counterexample's E9
+/// replay (a refusal after a backend run): `Inconclusive` with `ReplayRefused`
+/// carrying the refusal's code, or [`TerminalValue::Failed`] when the refusal
+/// is a fault ([`ReplayRefusal::Fault`], or [`ReplayRefusal::Admission`] with
+/// [`AdmissionFailure::Fault`]), so a defect stays a tool failure. A refusal
+/// before any backend run is no replay refusal: it settles `declined`
+/// (FR-121).
+impl From<&ReplayRefusal> for TerminalValue {
+    #[implements("FR-121-AC-16")]
+    fn from(refusal: &ReplayRefusal) -> Self {
+        match refusal {
+            ReplayRefusal::Fault(_) | ReplayRefusal::Admission(AdmissionFailure::Fault(_)) => {
+                Self::Failed
+            }
+            _ => Self::Inconclusive(InconclusiveCause::from(refusal)),
+        }
+    }
 }
 
 /// Builds a source-free replay fault with the stable SV identity.

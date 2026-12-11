@@ -715,11 +715,13 @@ pub fn replay_projection_counterexample(
                 }
             }
             let mut unlimited = u64::MAX;
+            let choice_event = structure
+                .event(&choice_port)
+                .ok_or(WalkDisagreement::UnknownChoice)?;
             match structure.merge(
                 &ce.role,
-                &choice_port,
-                &cases[0],
-                &cases[1],
+                choice_event,
+                [&cases[0], &cases[1]],
                 max_depth,
                 &mut unlimited,
             ) {

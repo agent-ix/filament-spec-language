@@ -10,7 +10,6 @@ use std::rc::Rc;
 use ix_trace_rs::implements;
 
 use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::ClaimActivation;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::Weighting;
@@ -1819,10 +1818,13 @@ where
                     if self.timed.broken_invariant(&post)?.is_some() {
                         continue;
                     }
-                    if matches!(use_, LawUse::Potential) {
-                        physical_classes.push(step);
-                    } else if matches!(self.claim.scheduler(), ProbScheduler::Workload(_))
-                        && self.physical_class_is_distinct(geometry, &physical_classes, step)?
+                    if matches!(use_, LawUse::Potential)
+                        || (matches!(self.claim.scheduler(), ProbScheduler::Workload(_))
+                            && self.physical_class_is_distinct(
+                                geometry,
+                                &physical_classes,
+                                step,
+                            )?)
                     {
                         physical_classes.push(step);
                     }

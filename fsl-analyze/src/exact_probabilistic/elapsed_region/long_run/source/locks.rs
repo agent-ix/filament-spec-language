@@ -68,10 +68,10 @@ where
             }
         }
         let bad = support_predecessors(&self.source.product, bad, |_| true, &mut self.admission)?;
-        for at in 0..count {
+        for (at, &is_bad) in bad[..count].iter().enumerate() {
             self.work(1)?;
             let state = ProbStateId(at);
-            if !bad[at]
+            if !is_bad
                 && !self
                     .source
                     .product

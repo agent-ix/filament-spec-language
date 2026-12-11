@@ -64,8 +64,8 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::NotSimulated;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
-use fsl_foundation::source::Span;
 use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::source::Span;
 use fsl_foundation::{Setting, SettingLimits};
 use fsl_replay::{Combined, InstanceFold, InstanceRecordStep, InstanceVerdict, NotDigitisable};
 use std::num::NonZeroUsize;
@@ -221,10 +221,7 @@ pub fn check_digital<L: ModelLetters>(
     if !request.letters.captured_reads().is_empty() {
         return Err(DigitalRefusal::UnsupportedForm);
     }
-    if let Some(strict) = strict_element(
-        request.subject,
-        (request.clause, request.model_facts),
-    ) {
+    if let Some(strict) = strict_element(request.subject, (request.clause, request.model_facts)) {
         return Err(DigitalRefusal::Strict(strict));
     }
     if let Some(declined) = digitisation_decline(DigitalItem::Temporal {
@@ -240,7 +237,7 @@ pub fn check_digital<L: ModelLetters>(
     let meter = request.subject.system().meter_limits();
     let budget = Budget::from_settings(&request.limits, meter, cancel);
     let mut automaton = match position_automaton(
-        &evaluator_clause,
+        evaluator_clause,
         budget.bound(Setting::ModelCheckMaxAutomatonStates),
         Meter::new(meter).with_cancel(cancel.clone()),
     ) {
@@ -305,8 +302,7 @@ pub fn check_digital<L: ModelLetters>(
         | ModelCheckOutcome::StoppedShared { .. }
         | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
         | ModelCheckOutcome::BoundReached { .. }
-        | ModelCheckOutcome::Stopped { .. }
-        | ModelCheckOutcome::StoppedShared { .. } => None,
+        | ModelCheckOutcome::Stopped { .. } => None,
     };
     Ok(DigitalCheckOutcome { outcome, non_zeno })
 }
@@ -315,11 +311,17 @@ pub fn check_digital<L: ModelLetters>(
 /// order, then the first strict timed interval of the claim.
 fn strict_element(
     timed: &TimedSystem<'_, '_>,
-    (clause, model_facts): (&CheckedTemporalClause, &fsl_semantics::source::TimedModelFacts),
+    (clause, model_facts): (
+        &CheckedTemporalClause,
+        &fsl_semantics::source::TimedModelFacts,
+    ),
 ) -> Option<Strict> {
-    let constraint = crate::exact_probabilistic::model_constraints::model_constraint_sites(timed.model(), model_facts)
-        .into_iter()
-        .find(|(constraint, _)| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater));
+    let constraint = crate::exact_probabilistic::model_constraints::model_constraint_sites(
+        timed.model(),
+        model_facts,
+    )
+    .into_iter()
+    .find(|(constraint, _)| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater));
     if let Some((_, site)) = constraint {
         return Some(match site {
             fsl_semantics::source::TimedSite::Source(span) => Strict::Constraint(*span),
@@ -493,7 +495,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             |_, _| Ok::<(), ()>(()),
         )
         .expect("an unbudgeted clock grid cannot be refused");
-        let unit = digital_grid::unit(scale).map_err(|_| DigitalRefusal::Fault("digital-scale"))?;
+        let unit = digital_grid::unit(scale).ok_or(DigitalRefusal::Fault("digital-scale"))?;
         let most = |values: &[Rational]| values.iter().cloned().max().unwrap_or_else(zero);
         let cap = digital_grid::rational_cap(&most(&model_constants), &unit);
         let automaton_cap = digital_grid::rational_cap(&most(&claim_constants), &unit);
@@ -812,21 +814,21 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             return Ok(None);
         }
         let limits = self.request.limits;
-    let automaton_states = u64::try_from(vertex.q.index())
-        .unwrap_or(u64::MAX)
-        .saturating_add(1);
-    if let Err(stop) = self
-        .budget
-        .admit_size(Setting::ModelCheckMaxAutomatonStates, automaton_states)
-    {
-        if matches!(stop, BudgetStop::Cancelled(_)) {
-            return Err(self.cancelled());
+        let automaton_states = u64::try_from(vertex.q.index())
+            .unwrap_or(u64::MAX)
+            .saturating_add(1);
+        if let Err(stop) = self
+            .budget
+            .admit_size(Setting::ModelCheckMaxAutomatonStates, automaton_states)
+        {
+            if matches!(stop, BudgetStop::Cancelled(_)) {
+                return Err(self.cancelled());
+            }
+            return Err(self.limit(
+                ModelCheckLimit::MaxAutomatonStates,
+                limits.max_automaton_states,
+            ));
         }
-        return Err(self.limit(
-            ModelCheckLimit::MaxAutomatonStates,
-            limits.max_automaton_states,
-        ));
-    }
         if let Err(stop) = self.budget.charge(Setting::ModelCheckMaxStates, 1) {
             if matches!(stop, BudgetStop::Cancelled(_)) {
                 return Err(self.cancelled());
@@ -1253,7 +1255,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     ) -> Result<Option<TemporalCounterexample>, Halt> {
         let evaluator_clause = self.request.clause;
         let property = match translate_position_clause(
-            &evaluator_clause,
+            evaluator_clause,
             self.request.limits.max_automaton_states,
             Meter::new(self.timed().system().meter_limits()).with_cancel(self.cancel.clone()),
         ) {
@@ -1378,7 +1380,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         // counted over what this instance's walk touches (arch ruling Q6).
         let evaluator_clause = self.request.clause;
         let mut automaton = match position_automaton(
-            &evaluator_clause,
+            evaluator_clause,
             self.request.limits.max_automaton_states,
             Meter::new(self.timed().system().meter_limits()).with_cancel(self.cancel.clone()),
         ) {

@@ -62,9 +62,13 @@ use super::package_value::{
 };
 use operation_contract::PackageOperationContractInput;
 mod operation_contract;
+mod recording_activation;
+use recording_activation::recording_activation;
+mod resolution_helpers;
 #[cfg(feature = "test-support")]
 pub use operation_contract::simulation_extents;
 pub use operation_contract::OperationContractFact;
+use resolution_helpers::{declaration_pending_family, protocol_parallel_name};
 mod probability;
 mod schedule;
 
@@ -1186,7 +1190,7 @@ fn with_package_settlement<R>(
             .as_ref()
             .is_none_or(|reference| !reference.is_named())
     {
-        return Err(AnalyzeDocumentError::Refused(if invocation.is_some() {
+        return Err(AnalyzeDocumentError::from(if invocation.is_some() {
             super::super::AnalyzeRefusal::InvocationInvalid
         } else {
             super::super::AnalyzeRefusal::InvocationRequired
@@ -1198,14 +1202,12 @@ fn with_package_settlement<R>(
             reference.authority.trim().is_empty() || reference.identity.trim().is_empty()
         })
     {
-        return Err(
-            AnalyzeDocumentError::Refused(if source_observation.is_some() {
-                super::super::AnalyzeRefusal::SourceObservationInvalid
-            } else {
-                super::super::AnalyzeRefusal::SourceObservationRequired
-            })
-            .into(),
-        );
+        return Err(AnalyzeDocumentError::from(if source_observation.is_some() {
+            super::super::AnalyzeRefusal::SourceObservationInvalid
+        } else {
+            super::super::AnalyzeRefusal::SourceObservationRequired
+        })
+        .into());
     }
     // As the source route, before any item runs; the package route's one
     // model input says whether its claims read a timed model.
@@ -1215,7 +1217,7 @@ fn with_package_settlement<R>(
     limits
         .engines
         .admit_items(items, &resolved, |_| timed)
-        .map_err(AnalyzeDocumentError::Refused)?;
+        .map_err(AnalyzeDocumentError::from)?;
     let admit = |item: &mut ClaimItem| match &model_input {
         Some(model) => super::admit_reductions(model, &binding, &limits, item),
         None => Ok(()),
@@ -1302,7 +1304,7 @@ fn with_package_settlement<R>(
             model, &binding, &limits,
         ))
         .map_err(|failure| {
-            AnalyzeDocumentError::Refused(super::super::AnalyzeRefusal::Binding(failure))
+            AnalyzeDocumentError::from(super::super::AnalyzeRefusal::Binding(failure))
         })?;
     }
     let selected = negotiated
@@ -1402,7 +1404,7 @@ fn with_package_settlement<R>(
             limits.diagnostics,
             &mut output_admission,
         )
-        .map_err(|refusal| AnalyzeDocumentError::Refused(refusal))?;
+        .map_err(AnalyzeDocumentError::from)?;
         let details = records
             .iter_mut()
             .map(super::super::ItemDetail::of)
@@ -1467,12 +1469,12 @@ fn with_package_settlement<R>(
                     Ok(written) => simulated.push(written),
                     Err(super::super::simulation_item::SimulationFault::NativeConstruction(
                         outcome,
-                    )) => return Err(AnalyzeDocumentError::NativeConstruction(outcome).into()),
+                    )) => return Err(AnalyzeDocumentError::NativeConstruction(Box::new(outcome)).into()),
                     Err(super::super::simulation_item::SimulationFault::NativeConstructionShared(
                         outcome,
                     )) => return Err(AnalyzeDocumentError::NativeConstructionShared(outcome).into()),
                     Err(super::super::simulation_item::SimulationFault::Binding(failure)) => {
-                        return Err(AnalyzeDocumentError::Refused(
+                        return Err(AnalyzeDocumentError::from(
                             super::super::AnalyzeRefusal::Binding(failure),
                         )
                         .into());
@@ -1772,17 +1774,7 @@ fn resolve_names<'s>(
         let resolved = (|| {
             let index = RequestIndex::new(position);
             let pending = |family| pending(Some(index), family);
-            let on_each = if selection.recording.is_some()
-                || selection.execution_instance.is_some()
-                || selection.workflow_bindings.is_some()
-            {
-                match selection.claim.as_deref() {
-                    Some(name) => recording_activation(view, name)?,
-                    None => None,
-                }
-            } else {
-                None
-            };
+            let on_each = selection_on_each(view, selection)?;
             if let Some((member, cause)) = selection.recording_selection_member(on_each) {
                 return Ok(Named::Settled(super::invalid_member_cause(
                     index,
@@ -2169,53 +2161,21 @@ fn resolve_names<'s>(
     Ok(named)
 }
 
-#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
-fn recording_activation(
+fn selection_on_each(
     view: &BarePackage<'_>,
-    name: &str,
+    selection: &ItemSelection,
 ) -> Result<Option<bool>, PackageRunError> {
-    let fault = || PackageRunError::Document(AnalyzeDocumentError::Fault);
-    let Some(protocol) = view.protocol_execution_named(name).map_err(|_| fault())? else {
-        return Ok(None);
-    };
-    let clause = view
-        .package()
-        .resolved_graph()
-        .nodes
-        .iter()
-        .find(|node| &node.node_id == protocol.protocol.clause())
-        .ok_or_else(fault)?;
-    fsl_package::protocol_view::clause_activation(clause)
-        .map(|activation| Some(activation == fsl_package::protocol_view::ClauseActivation::Each))
-        .map_err(|_| fault())
-}
-
-/// Refine only the pending diagnostic of an already resolved declaration.
-fn declaration_pending_family(view: &dyn AnalysisView, node: &CheckedNodeId) -> PendingFamily {
-    if matches!(
-        view.package().node_kind(node),
-        Some(filament_contract_model::CheckedNodeKind::Correspondence(
-            filament_contract_model::CorrespondenceForm::ComponentComposition
-        ))
-    ) {
-        PendingFamily::CompositionOwningWorkPermission
+    if selection.recording.is_some()
+        || selection.execution_instance.is_some()
+        || selection.workflow_bindings.is_some()
+    {
+        match selection.claim.as_deref() {
+            Some(name) => recording_activation(view, name),
+            None => Ok(None),
+        }
     } else {
-        PendingFamily::Declaration
+        Ok(None)
     }
-}
-
-/// The protocol name of `name` when it names one of the package protocol's
-/// memory-governed parallel controls (`Protocol::path`).
-fn protocol_parallel_name(view: &dyn AnalysisView, name: &str) -> Option<String> {
-    let (protocol, path) = name.split_once("::")?;
-    let form = view.protocol_execution_named(protocol).ok().flatten()?;
-    form.controls
-        .iter()
-        .any(|control| {
-            control.operation == fsl_package::protocol_view::ControlOperation::Parallel
-                && control.path.join("::") == path
-        })
-        .then(|| protocol.to_owned())
 }
 
 fn protocol_member<'a>(
@@ -2293,7 +2253,7 @@ fn protocol_binding(
         protocol: selection.protocol.clone(),
         over: selection.over.as_ref().map(|over| {
             (
-                over.reference.population.clone(),
+                over.reference.population.to_string(),
                 over.reference.key.clone(),
             )
         }),
@@ -2726,7 +2686,6 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 limits: form.limits.limits,
                 max_depth: form.max_depth,
                 max_candidates: form.max_candidates,
-                ..ClauseExplorationLimits::default()
             },
         )
         .map_err(|refusal| match refusal {
@@ -4599,7 +4558,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     Some(recording_identity) => {
                         let subject = match item.form.as_ref() {
                             Some(ItemForm::Temporal(form)) => match crate::protocol_analysis::conformance::recording_subject(
-                                &self.input.input(), &self.binding, &self.limits, form,
+                                &self.input.input(), self.binding, &self.limits, form,
                             ) {
                                 Ok(subject) => subject,
                                 Err(refusal) => return crate::protocol_analysis::conformance::recording_subject_refusal(
@@ -5088,11 +5047,11 @@ fn composition_facts(
 ) -> Result<super::composition_item::CompositionFacts, PackageRunError> {
     let refused = |refusal| PackageRunError::Composition {
         node: node.clone(),
-        refusal: Box::new(refusal),
+        refusal,
     };
     let view = package
         .composition_with_budget(node, budget)
-        .map_err(|refusal| refused(refusal.into()))?;
+        .map_err(|refusal| refused(Box::new(refusal.into())))?;
     super::composition_item::CompositionFacts::of_admitted(package, &view, budget).map_err(refused)
 }
 

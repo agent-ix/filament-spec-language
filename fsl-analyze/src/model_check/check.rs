@@ -318,7 +318,7 @@ fn read_system<'a>(request: &ModelCheckRequest<'a>) -> Result<ModelSystem<'a>, A
         .with_proof_bounds(&request.subject.proof_bounds))
 }
 
-#[implements("FSpec-FR-828-AC-6")]
+#[implements("FSpec-FR-828-AC-6", "FR-503-AC-7")]
 fn unavailable_protocol_step_read(
     reads: &StepReads,
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
@@ -338,12 +338,14 @@ fn unavailable_protocol_step_read(
                     return Some(format!("{reads:?}"))
                 }
             };
+            // `reads.protocols` holds declaration indices, which count the
+            // refused declarations `protocols()` leaves out.
             let selected_protocol = input
                 .source_package()?
                 .graph()
-                .protocols()
+                .protocol_order()
                 .iter()
-                .position(|candidate| candidate.name() == protocol)?;
+                .position(|name| name == protocol)?;
             reads
                 .protocols
                 .iter()
@@ -392,9 +394,9 @@ enum Item<'a> {
         /// instance order.
         bindings: Vec<ModelInstance>,
         letters: &'a dyn ModelLetters,
-        fairness: Vec<FairnessConstraint>,
+        fairness: Box<[FairnessConstraint]>,
         /// Authored targets over protocol identities.
-        protocol_fairness: Vec<filament_checked::model::protocol::CheckedProtocolFairness>,
+        protocol_fairness: Box<[filament_checked::model::protocol::CheckedProtocolFairness]>,
         /// The `holds` atom each letter atom reads: atom `i` is `atoms[i]`.
         atoms: Vec<FormulaNodeId>,
         /// Anchor reads derived from each checked atom; `None` when an atom
@@ -629,7 +631,7 @@ pub(super) const EN1_STATE_OVERHEAD_BYTES: u64 = 256;
 enum Finish {
     Violated(Box<Violation>),
     Undecided(UndecidedCause),
-    Stopped(IncompleteCause, Option<ReachedLimit>),
+    Stopped(Box<IncompleteCause>, Option<ReachedLimit>),
     Memory(MemoryCause),
 }
 
@@ -647,10 +649,11 @@ impl Finish {
     /// (ADR-023 HV-8).
     #[implements("FR-126-AC-27", "FR-126-AC-28")]
     fn yields_to_refutation(&self) -> bool {
-        !matches!(
-            self,
-            Self::Violated(_) | Self::Stopped(IncompleteCause::Cancelled { .. }, _)
-        )
+        match self {
+            Self::Violated(_) => false,
+            Self::Stopped(cause, _) => !matches!(**cause, IncompleteCause::Cancelled { .. }),
+            Self::Undecided(_) | Self::Memory(_) => true,
+        }
     }
 
     fn violated(kind: CounterexampleKind, at: usize, binding: Option<ModelInstance>) -> Self {
@@ -923,26 +926,6 @@ fn published_budget(subject: &ModelSubject<'_>, cancel: &Cancel) -> Budget {
     published_item_budget(subject.simulation.meter, cancel)
 }
 
-/// Decide one model item, optionally adding the unfair self-loop at every
-/// state required by FR-380's liveness premise form.
-pub(crate) fn check_model_with_stutter_closure(
-    request: ModelCheckRequest<'_>,
-    cancel: &Cancel,
-    stutter_closure: bool,
-    retained: &Budget,
-) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    check_model_with_probe(
-        request,
-        cancel,
-        stutter_closure,
-        retained,
-        #[cfg(feature = "engine-probe")]
-        None,
-        None,
-    )
-    .map(|run| run.outcome)
-}
-
 /// A model outcome paired with the actual runtime selected by the instance
 /// fold. An earlier retry that does not replace a refutation retains its owner.
 pub(crate) struct ModelCheckRun<'a> {
@@ -957,25 +940,6 @@ impl ModelCheckRun<'_> {
             system: None,
         }
     }
-}
-
-/// The analysis adapter keeps the chosen native runtime through spelling.
-#[implements("FR-940-AC-61")]
-pub(crate) fn check_model_retaining_system<'a>(
-    request: ModelCheckRequest<'a>,
-    cancel: &Cancel,
-    stutter_closure: bool,
-    retained: &Budget,
-) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
-    check_model_with_probe(
-        request,
-        cancel,
-        stutter_closure,
-        retained,
-        #[cfg(feature = "engine-probe")]
-        None,
-        None,
-    )
 }
 
 /// Retain the original model runtime and actual search accounting through native failures.
@@ -1669,27 +1633,6 @@ pub(crate) fn check_protocol_retaining(
     )
 }
 
-/// Decide a protocol while retaining actual entered-search metadata through native failures.
-#[implements("FR-621-AC-37")]
-pub(crate) fn check_protocol_retaining_with_accounting(
-    request: ProtocolCheckRequest<'_>,
-    reductions: &Reductions,
-    cancel: &Cancel,
-    retained: &Budget,
-    accounting: &mut Result<ItemAccounting, AccountingError>,
-) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
-    let constraint = request.constraint;
-    check_protocol_finalizing_with_accounting(
-        request,
-        constraint,
-        reductions,
-        cancel,
-        retained,
-        &mut OutcomeOnly,
-        Some(accounting),
-    )
-}
-
 /// [`check_protocol`] with the item's identity reads supplied rather than
 /// derived from the item, for a test that holds a read set the item does not
 /// yet express. Test-support only: a read set narrower than the item's true
@@ -1863,7 +1806,7 @@ pub(crate) fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
 #[implements("FR-226-AC-9", "FSpec-FR-828-AC-6")]
 fn check_protocol_prepared<F: ProtocolFinalizer>(
     request: ProtocolCheckRequest<'_>,
-    constraint: Option<&str>,
+    _constraint: Option<&str>,
     reductions: &Reductions,
     reads: &StepReads,
     cancel: &Cancel,
@@ -2451,7 +2394,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                         retained,
                     },
                     cancel,
-                    accounting.as_deref_mut(),
+                    accounting,
                 );
                 let outcome = match outcome {
                     Err(ModelCheckRefusal::Protocol(refusal)) => construction_refusal(
@@ -2987,7 +2930,7 @@ fn check_reduced<'a>(
                         }),
                         Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
                             Ok(ModelCheckOutcome::Stopped {
-                                cause,
+                                cause: *cause,
                                 limit,
                                 stats: total,
                             })
@@ -3016,7 +2959,7 @@ fn check_reduced<'a>(
                 }
                 Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
                     return Ok(ModelCheckOutcome::Stopped {
-                        cause,
+                        cause: *cause,
                         limit,
                         stats: total,
                     });
@@ -3038,7 +2981,7 @@ fn check_reduced<'a>(
                         }),
                         Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
                             Ok(ModelCheckOutcome::Stopped {
-                                cause,
+                                cause: *cause,
                                 limit,
                                 stats: total,
                             })
@@ -3548,7 +3491,7 @@ pub(super) fn protocol_anchor_reads(
         .all(|atom| {
             matches!(
                 clause.formula().nodes().get(atom.index()),
-                Some(FormulaNode::Constant(_) | FormulaNode::Holds { .. })
+                Some(FormulaNode::Constant(_) | FormulaNode::Holds)
             )
         })
         .then(BTreeSet::new)
@@ -3811,16 +3754,16 @@ fn prepare(
     let automaton =
         if lanes && matches!(clause.activation(), Activation::Each { guarded: false }) {
             translate_per_activation(
-                &evaluator_clause,
+                evaluator_clause,
                 counting == Counting::ByKind,
                 max_automaton_states,
                 meter,
             )
         } else {
             match counting {
-                Counting::Every => translate(&evaluator_clause, max_automaton_states, meter),
+                Counting::Every => translate(evaluator_clause, max_automaton_states, meter),
                 Counting::ByKind => {
-                    translate_counted(&evaluator_clause, max_automaton_states, meter)
+                    translate_counted(evaluator_clause, max_automaton_states, meter)
                 }
             }
         }
@@ -3843,12 +3786,12 @@ fn prepare(
     // before the run settles `Holds` (`zero_progress`), so its certificate is
     // one the checker accepts only when that search finds none.
     let monitored = form == Some(PropertyForm::Safety)
-        && invariant_atom(&evaluator_clause).is_none()
-        && is_safety_translated(&evaluator_clause);
+        && invariant_atom(evaluator_clause).is_none()
+        && is_safety_translated(evaluator_clause);
     let certified = (!guarded
         && form == Some(PropertyForm::ReachableInvariant)
         && clause.profile() == TemporalProfile::InfiniteTrace)
-        || (closure_shape(&evaluator_clause).is_some() && (!each || counting == Counting::Every))
+        || (closure_shape(evaluator_clause).is_some() && (!each || counting == Counting::Every))
         || monitored;
     // Capture lanes with the obligation suffix algebra carry certificates.
     // TP-2 capture certification and capture-bearing past/window forms stay
@@ -3860,7 +3803,7 @@ fn prepare(
     };
     let last_read = match clause.activation() {
         Activation::Origin if bounded => clause.horizon(),
-        Activation::Origin => closure_shape(&evaluator_clause).map(|(_, upper, _)| upper),
+        Activation::Origin => closure_shape(evaluator_clause).map(|(_, upper, _)| upper),
         Activation::Each { .. } => None,
     };
     let atoms: Vec<_> = automaton
@@ -3872,8 +3815,8 @@ fn prepare(
     let prepared = Item::Clause {
         bindings: Vec::new(),
         letters,
-        fairness: clause.fairness().to_vec(),
-        protocol_fairness: evaluator_clause.protocol_fairness().to_vec(),
+        fairness: clause.fairness().into(),
+        protocol_fairness: evaluator_clause.protocol_fairness().into(),
         atoms,
         anchor_reads,
         when: automaton.when(),
@@ -4152,13 +4095,17 @@ where
             .map(|((position, state), result)| {
                 #[cfg(test)]
                 let result = match result {
-                    Ok(value) => {
-                        super::scripted::apply(system.atom_state(&state).as_ref(), Ok(value))
-                            .map_err(Into::into)
-                    }
+                    Ok(value) => super::scripted::apply_for_test(
+                        system.atom_state(&state).as_ref(),
+                        Ok(value),
+                    )
+                    .map_err(Into::into),
                     Err(ModelKeyExpansionError::Expansion(stop)) => {
-                        super::scripted::apply(system.atom_state(&state).as_ref(), Err(stop))
-                            .map_err(Into::into)
+                        super::scripted::apply_for_test(
+                            system.atom_state(&state).as_ref(),
+                            Err(stop),
+                        )
+                        .map_err(Into::into)
                     }
                     Err(error) => Err(error),
                 };
@@ -4639,7 +4586,10 @@ where
     fn poll(&self) -> Result<(), Finish> {
         if self.cancel.poll() {
             if let Some(source) = self.cancel.cause() {
-                return Err(Finish::Stopped(IncompleteCause::Cancelled { source }, None));
+                return Err(Finish::Stopped(
+                    Box::new(IncompleteCause::Cancelled { source }),
+                    None,
+                ));
             }
         }
         Ok(())
@@ -4647,7 +4597,7 @@ where
 
     fn stopped(limit: ModelCheckLimit, value: u64) -> Finish {
         Finish::Stopped(
-            IncompleteCause::ResourceExhausted,
+            Box::new(IncompleteCause::ResourceExhausted),
             Some(ReachedLimit { limit, value }),
         )
     }
@@ -4679,7 +4629,7 @@ where
             )
             .into()),
             Err(AtomReadingCacheStop::Budget(BudgetStop::Cancelled(source))) => {
-                Err(Finish::Stopped(IncompleteCause::Cancelled { source }, None).into())
+                Err(Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into())
             }
             Err(AtomReadingCacheStop::Budget(BudgetStop::Accounting(_))) => {
                 Err(fault("a-byte-charge-is-no-kernel-charge").into())
@@ -4703,7 +4653,7 @@ where
             )
             .into(),
             AutomatonError::Cancelled(source) => {
-                Finish::Stopped(IncompleteCause::Cancelled { source }, None).into()
+                Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into()
             }
             AutomatonError::AtomOutOfRange { .. }
             | AutomatonError::UnknownState { .. }
@@ -4810,7 +4760,7 @@ where
                         Err(Halt::Refusal(refusal)) => return Err(refusal),
                         Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
                             return Ok(ModelCheckOutcome::Stopped {
-                                cause,
+                                cause: *cause,
                                 limit,
                                 stats: self.stats(),
                             });
@@ -4937,7 +4887,7 @@ where
                 stats: self.stats(),
             }),
             Err(Halt::Finish(Finish::Stopped(cause, limit))) => Ok(ModelCheckOutcome::Stopped {
-                cause,
+                cause: *cause,
                 limit,
                 stats: self.stats(),
             }),
@@ -4952,7 +4902,7 @@ where
                     Err(Halt::Refusal(refusal)) => return Err(refusal),
                     Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
                         return Ok(ModelCheckOutcome::Stopped {
-                            cause,
+                            cause: *cause,
                             limit,
                             stats: self.stats(),
                         });
@@ -4980,7 +4930,7 @@ where
             Err(Halt::Refusal(refusal)) => return Err(refusal),
             Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
                 return Ok(ModelCheckOutcome::Stopped {
-                    cause,
+                    cause: *cause,
                     limit,
                     stats: self.stats(),
                 });
@@ -5135,9 +5085,9 @@ where
                         }
                         Failure::FamilyIncomplete(cause) => {
                             return Err(Finish::Stopped(
-                                IncompleteCause::SharedFamilySemanticIncomplete(
+                                Box::new(IncompleteCause::SharedFamilySemanticIncomplete(
                                     std::sync::Arc::clone(cause),
-                                ),
+                                )),
                                 None,
                             )
                             .into());
@@ -5475,7 +5425,7 @@ where
             }),
             Err(Halt::Refusal(refusal)) => return Err(refusal),
             Err(Halt::Finish(Finish::Stopped(cause, limit))) => Some(ModelCheckOutcome::Stopped {
-                cause,
+                cause: *cause,
                 limit,
                 stats: self.stats(),
             }),
@@ -5596,7 +5546,9 @@ where
             ZeroProgressError::Encoding(refusal) => refusal.into(),
             ZeroProgressError::Fairness(error) => ModelCheckRefusal::from(error).into(),
             ZeroProgressError::Cancelled => match self.cancel.cause() {
-                Some(source) => Finish::Stopped(IncompleteCause::Cancelled { source }, None).into(),
+                Some(source) => {
+                    Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into()
+                }
                 None => fault("a-cancelled-run-has-a-cause").into(),
             },
             ZeroProgressError::Graph => fault("the-zero-progress-graph-is-built-from-nodes").into(),
@@ -5617,7 +5569,6 @@ where
             graph,
             constraints,
             component,
-            fair_vertices: _,
             removed,
             entry,
             transitions,
@@ -5854,7 +5805,7 @@ where
                     }
                     Ok(ConstraintValue::FamilyIncomplete(cause)) => {
                         return Err(Finish::Stopped(
-                            IncompleteCause::FamilySemanticIncomplete(cause),
+                            Box::new(IncompleteCause::FamilySemanticIncomplete(cause)),
                             None,
                         )
                         .into());
@@ -6002,7 +5953,7 @@ where
             )
             .into()),
             Err(BudgetStop::Cancelled(source)) => {
-                Err(Finish::Stopped(IncompleteCause::Cancelled { source }, None).into())
+                Err(Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into())
             }
             Err(BudgetStop::Accounting(_)) => {
                 Err(fault("a-byte-charge-is-no-kernel-charge").into())
@@ -6489,7 +6440,7 @@ where
             }
             Ok(ConstraintValue::FamilyIncomplete(cause)) => {
                 return Err(Finish::Stopped(
-                    IncompleteCause::FamilySemanticIncomplete(cause),
+                    Box::new(IncompleteCause::FamilySemanticIncomplete(cause)),
                     None,
                 )
                 .into());
@@ -6580,7 +6531,7 @@ where
         #[cfg(test)]
         WORKER_TEST_MERGE.with(|merge| WORKER_TEST_STOP_MERGE.set(merge.get()));
         match expansion_stopped(stop, &self.meter, self.max_candidates) {
-            Ok(Some((cause, limit))) => Finish::Stopped(cause, limit).into(),
+            Ok(Some((cause, limit))) => Finish::Stopped(Box::new(cause), limit).into(),
             Ok(None) => fault("model-expansion-invariant").into(),
             Err(refusal) => refusal.into(),
         }

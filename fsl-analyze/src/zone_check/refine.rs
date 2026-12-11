@@ -53,9 +53,8 @@ use std::collections::{BTreeMap, VecDeque};
 use crate::model_check::refinement_kernel::{
     check_initial, check_step, open_systems, physical_clock_block_count, RefinementSystems,
 };
-use filament_checked::model::task::ClockOp;
 use filament_exact::{Cancel, Rational};
-use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::simulation::model::ClockOp;
 use fsl_eval::simulation::model::{
     check_model_bounds, GuardedStep, ModelSimState, ModelSimulationRequest, ModelSystem,
     PlaceConstraint, TimedSubjectRefusal, TimedSystem,
@@ -63,12 +62,11 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::BOUND_POSITIONS;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    CandidateStep, CertifiedPosition, ConcreteStep, CounterexampleKind, ReachedLimit,
+    CandidateStep, CertifiedPosition, ConcreteStep, CounterexampleKind,
     RefinementFailure, RefinementPart, RefinementPosition, SilentMove, StepVerdict, SubjectRefusal,
-    Taken, TemporalCounterexample, UndefinedEvaluation, Undetermined, ZoneCertificate,
+    Taken, TemporalCounterexample, UndefinedEvaluation,
 };
 use fsl_route::deadlock::ItemObligation;
-use filament_checked::model::refinement::CheckedRefinement;
 use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::model::state::ModelState;
 
@@ -77,7 +75,7 @@ use super::concretise::{concretise, Stage, Target};
 use super::divergence::{Escape, EscapeWitness};
 use super::search::{
     not_simulated, widen, ZoneArrival, Halt, Inserted, Judged, Run, Searched, ZoneCheckLimit,
-    ZoneCheckLimits, ZoneCheckRefusal, ZoneStats, ZoneStop, ZoneUndecided,
+    ZoneCheckLimits, ZoneCheckRefusal, ZoneStop, ZoneUndecided,
 };
 
 use super::Dbm;
@@ -296,7 +294,11 @@ fn check_refinement_with_time_source<'a, S>(
                 }
             },
         };
-        let liveness = if refinement.facts().abstract_operation_fairness().next().is_some()
+        let liveness = if refinement
+            .facts()
+            .abstract_operation_fairness()
+            .next()
+            .is_some()
             && matches!(safety, TimedSafetyOutcome::Holds { .. })
         {
             Some(TimedLivenessHalf::Checked(liveness(

@@ -15,18 +15,6 @@ use fsl_eval::hyper::{
 use fsl_eval::simulation::model::{verdict, ClauseEvaluationVerdict, ClauseOutcome};
 use ix_trace_rs::implements;
 
-/// Whether `clause` has a `match` conjunct that reads universal variables
-/// only, source-checked or read from a package.
-pub(crate) fn has_universal_match(clause: &CheckedHyperClause) -> bool {
-    !clause.mu_universal().is_empty() || !clause.package_steps().mu_universal().is_empty()
-}
-
-/// Whether `clause` has a `match` conjunct that reads an existential
-/// variable, source-checked or read from a package.
-pub(crate) fn has_existential_match(clause: &CheckedHyperClause) -> bool {
-    !clause.mu_existential().is_empty() || !clause.package_steps().mu_existential().is_empty()
-}
-
 pub(crate) struct MatchReader<'r, 'p> {
     package: &'r SubjectPackage<'p>,
     clause: &'r CheckedHyperClause,
@@ -281,7 +269,7 @@ mod tests {
             read: None,
         };
         let cancel = Cancel::new();
-        let reader = MatchReader::new(&package, &clause, &cancel);
+        let reader = MatchReader::new(&package, clause, &cancel);
         let mut meter =
             Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
         assert!(matches!(
@@ -331,7 +319,7 @@ mod tests {
                 read: None,
             };
             let cancel = Cancel::new();
-            let reader = MatchReader::new(&package, &clause, &cancel);
+            let reader = MatchReader::new(&package, clause, &cancel);
             let mut meter =
                 Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
             assert!(matches!(
@@ -433,7 +421,7 @@ mod tests {
             package: &unit.package,
             read: None,
         };
-        let source_reader = MatchReader::new(&source, &clause, &cancel);
+        let source_reader = MatchReader::new(&source, clause, &cancel);
         let mut source_meter =
             Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
         let expected = source_reader

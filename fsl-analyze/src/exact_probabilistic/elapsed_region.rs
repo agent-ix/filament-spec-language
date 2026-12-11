@@ -14,7 +14,7 @@ use fsl_replay::ProbabilityKeyAdmission;
 use ix_trace_rs::implements;
 use serde_json::{json, Value as JsonValue};
 
-use crate::model_check::{walk_components, Walk};
+use fsl_engine_kernel::model_check::scc::{walk_components, Walk};
 
 use super::{
     configured, fault, lattice_undefined, one, zero, Builder, DState, ExactProbLimits, Form, Halt,
@@ -703,7 +703,7 @@ impl SourceGraph {
                     )
                 }
             })?;
-        let timed = TimedSystem::for_subject(&scoped, &claim.subject())
+        let timed = TimedSystem::for_subject(&scoped, claim.subject())
             .map_err(|_| fault("elapsed-source-timed-system"))?;
         if timed.carries_clocks() {
             return Err(ProductRefusal::TimedFormShape {
@@ -851,7 +851,7 @@ impl SourceGraph {
 
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-877-AC-21")]
     fn build(builder: &Builder<'_, '_, '_>) -> super::Step<Self> {
-        let timed = TimedSystem::for_subject(builder.system, &builder.claim.subject())
+        let timed = TimedSystem::for_subject(builder.system, builder.claim.subject())
             .map_err(|_| Halt::from(fault("elapsed-source-timed-system")))?;
         // Continuation is genuinely dense even for a digitally admitted
         // objective. Its private progress clock needs the joint rank cells,

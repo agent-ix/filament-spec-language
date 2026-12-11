@@ -23,6 +23,7 @@ use fsl_route::deadlock::ObligationKind;
 use fsl_semantics::check::PredicateRole;
 
 use crate::bounds::ReplayLimits;
+use crate::certificate::subject::{ModelTraceSubject, TimedReplay};
 use crate::certificate::zone_certificate::{
     check_state_graph_certificate, CertifiedItem, StateGraphCertificateDecision,
     ZoneCertificateRequest, ZoneCertificateVerdict,
@@ -32,16 +33,15 @@ use crate::model_check::counterexample::ModelStep;
 use crate::model_check::graph_evidence_read::{
     invalid, read_graph_evidence, EvidenceForm, EvidenceSubject, OccurrenceTable,
 };
-use crate::model_check::graph_settle::{GraphReplayResult, GraphReplaySettlement};
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::identity::{confirms_hyper, confirms_state_graph};
 use crate::model_check::replay::{
     fault, handoff_identities_refusal, handoff_join_refusal, refused, ModelTraceRefusal,
 };
-use crate::model_check::replay::{ModelTraceSubject, TimedReplay};
 use crate::model_check::state_graph::{
     GraphEvidence, GraphEvidenceEnvelope, ModelPath, TrapClosure, WitnessPath,
 };
+use crate::proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::witness::ReplaySource;
@@ -367,7 +367,7 @@ pub fn replay_model_graph_from_package(
         .with_read_storage_limit(u64::MAX);
     let (admitted, dependencies) = supply.admit_package(
         request.package().bytes(),
-        &packages,
+        packages,
         read_limits,
         &mut budget,
     )?;
@@ -393,7 +393,7 @@ pub fn replay_model_graph_from_package(
         })
         .map_err(|refusal| handoff_join_refusal(refusal, &budget))?;
     let input =
-        fsl_eval::simulation::model::PackageModelInput::of(&bare, &packages, caller.spine.model)
+        fsl_eval::simulation::model::PackageModelInput::of(&bare, packages, caller.spine.model)
             .map_err(|_| fault("package-route-input"))?;
     let claim = input
         .state_graph_claim(
@@ -406,7 +406,7 @@ pub fn replay_model_graph_from_package(
     let documents = request.byte_provision().snapshots();
     let simulation = ModelSimulationRequest {
         input: input.input(),
-        packages: &packages,
+        packages: packages,
         normalization: caller.spine.model,
         snapshots: &documents,
         initial: subject.initial.clone(),

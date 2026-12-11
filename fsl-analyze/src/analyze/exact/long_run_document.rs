@@ -9,13 +9,12 @@
 //! written here is acceptance.
 
 use filament_checked::model::probabilistic::Bound;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_exact::{Cancel, Meter, ObjectReference, WorkScope};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
-use fsl_package_base::ObligationIdentity;
+use fsl_package::ObligationIdentity;
 use fsl_replay::{
     ExactProbabilityGraphError, ExactProbabilityValue, LongRunOptimization,
     LongRunProbabilityComponent, LongRunProbabilityDocument, ProbabilityDocumentError,
@@ -162,7 +161,7 @@ fn document(
     Ok((
         LongRunProbabilityDocument {
             identity: item.clone(),
-            optimization: optimization(&claim.scheduler(), bound),
+            optimization: optimization(claim.scheduler(), bound),
             fairness,
             predicate_states,
             values,

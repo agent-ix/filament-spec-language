@@ -136,27 +136,9 @@ pub struct PackageSourceAttributionFailure {
 /// argument refusals of FR-650; and the call's own failures, as [`super::run`]
 /// returns them.
 pub fn run_package(request: PackageRun<'_, '_>) -> PackageCallResult {
-    let PackageRun {
-        package,
-        call,
-        objects,
-        views,
-        joins,
-        sources,
-        cancel,
-    } = request;
     let attribution = std::cell::RefCell::new(None);
     let usage = std::cell::RefCell::new(None);
-    let outcome = run_package_resolving(
-        package,
-        call,
-        objects,
-        (views, joins),
-        sources,
-        cancel,
-        &attribution,
-        &usage,
-    );
+    let outcome = run_package_resolving(request, &attribution, &usage);
     PackageCallResult {
         outcome,
         attribution: attribution.into_inner(),
@@ -166,18 +148,19 @@ pub fn run_package(request: PackageRun<'_, '_>) -> PackageCallResult {
 
 #[implements("FR-945-AC-1")]
 fn run_package_resolving(
-    package: &BarePackage<'_>,
-    call: &Call,
-    objects: &ObjectEnvironment,
-    (source, mut joins): (
-        PackageViews<'_>,
-        Option<&mut filament_contract_model::NativeJoinBudget>,
-    ),
-    sources: &[fsl_foundation::Source],
-    cancel: &Cancel,
+    request: PackageRun<'_, '_>,
     attribution: &std::cell::RefCell<Option<PackageSourceAttributionFailure>>,
     usage: &std::cell::RefCell<Option<EvaluationUsage>>,
 ) -> Result<CallOutcome, Box<RunRefusal>> {
+    let PackageRun {
+        package,
+        call,
+        objects,
+        views: source,
+        mut joins,
+        sources,
+        cancel,
+    } = request;
     let views = match source {
         PackageViews::Snapshot(views) => Some(views),
         PackageViews::Domain(_) => None,

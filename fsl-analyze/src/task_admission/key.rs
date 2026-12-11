@@ -123,16 +123,6 @@ impl TaskProductKey {
         Ok(key)
     }
 
-    /// The source model state's key.
-    pub(crate) fn source(&self) -> &StateKey {
-        &self.source
-    }
-
-    /// The scheduler control.
-    pub(crate) fn control(&self) -> &TaskSchedulerControl {
-        &self.control
-    }
-
     /// The key's canonical octets: the source key in lowercase hex, then the
     /// scheduler control as `write_task_control` writes it, without the
     /// clock-valued fields.
@@ -187,18 +177,6 @@ impl TaskProductKey {
         write_task_control(&mut text, &key_control)
             .map_err(|_| TaskProductKeyRefusal::Transition)?;
         Ok(StateKey::from_canonical_bytes(text.into_bytes()))
-    }
-
-    /// FSpec FR-331's State locus `{key}` of this key: the unpadded
-    /// base64url of [`Self::octets`], the spelling `task_search` nodes use.
-    ///
-    /// # Errors
-    ///
-    /// [`TaskProductKeyRefusal::Transition`] when the octets cannot be
-    /// written.
-    pub(crate) fn wire(&self) -> Result<serde_json::Value, TaskProductKeyRefusal> {
-        let octets = self.octets()?;
-        fsl_replay::state_key_wire(&octets).map_err(|_| TaskProductKeyRefusal::Transition)
     }
 }
 
@@ -271,7 +249,7 @@ mod tests {
                 source().hex()
             )
         );
-        let wire = key.wire().expect("wire");
+        let wire = fsl_replay::state_key_wire(&octets).expect("wire");
         use base64::Engine as _;
         let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .decode(wire["key"].as_str().expect("key"))

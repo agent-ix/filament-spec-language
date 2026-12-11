@@ -2,8 +2,8 @@
 //! A sufficient lock proof from one preserved, uniformly bounded source clock.
 
 use super::*;
-use filament_checked::model::task::ClockOp;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval::simulation::model::ClockOp;
 use ix_trace_rs::implements;
 
 /// Inspect every original frame/post, including inactive and P-false frames.
@@ -203,7 +203,7 @@ mod tests {
             .iter()
             .find(|claim| claim.name() == "Upper")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = filament_exact::Cancel::new();
         let limits = crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
@@ -264,7 +264,7 @@ mod tests {
                 .iter()
                 .find(|claim| claim.name() == "Upper")
                 .unwrap();
-            let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
+            let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
             let cancel = filament_exact::Cancel::new();
             let limits =
                 crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(

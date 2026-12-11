@@ -715,7 +715,7 @@ mod collected_tests {
     fn member(key: &[u8]) -> WitnessMember {
         WitnessMember::restored(
             Vec::new(),
-            StateId::new(0),
+            StateId(0),
             Rc::new(Partner::Initial {
                 indices: Vec::new(),
                 state_keys: vec![crate::simulation::StateKey::from_canonical_bytes(

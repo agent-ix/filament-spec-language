@@ -14,12 +14,6 @@
 //! cyclic-DTMC profile of the producer's reward admission.
 
 #[cfg(feature = "test-support")]
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-#[cfg(feature = "test-support")]
-use filament_checked::model::probabilistic::ProbForm;
-#[cfg(feature = "test-support")]
-use filament_checked::model::probabilistic::ReachTarget;
-#[cfg(feature = "test-support")]
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::Rational;
 #[cfg(feature = "test-support")]
@@ -34,6 +28,11 @@ use fsl_replay::{
     ExactProbabilityGraphError, ProbabilityDocumentError, ProbabilityDocumentLimit,
     ProbabilityDocumentLimits,
 };
+#[cfg(feature = "test-support")]
+#[cfg(feature = "test-support")]
+use filament_checked::model::probabilistic::ProbForm;
+#[cfg(feature = "test-support")]
+use filament_checked::model::probabilistic::ReachTarget;
 
 use super::model_graph::Built;
 #[cfg(feature = "test-support")]

@@ -366,7 +366,7 @@ pub(crate) fn digital_clock_valuation(
     let encoded_clocks = digital.get(4)?.as_array()?;
     // The checker's `digital_key_clocks` resolves the subject the same way,
     // package identity included.
-    let timed = TimedSystem::for_subject(system, &claim.subject()).ok()?;
+    let timed = TimedSystem::for_subject(system, claim.subject()).ok()?;
     if encoded_clocks.len() != timed.places().len() {
         return None;
     }

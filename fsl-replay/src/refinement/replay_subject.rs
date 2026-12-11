@@ -93,7 +93,7 @@ pub(crate) fn with_systems_accounted<R: ReplayCompletion>(
     })?;
     let refinement: &dyn RefinementRead = match &declared {
         Declared::Source(_, refinement) => &*refinement,
-        Declared::Package(_, refinement) => refinement,
+        Declared::Package(_, refinement) => refinement.as_ref(),
     };
     let abstract_world: &dyn RefinementWorld = match &declared {
         Declared::Source(package, _) => *package,
@@ -140,8 +140,7 @@ fn with_world_accounted<R: ReplayCompletion>(
                 concrete,
                 abstract_world,
                 request.subject.abstract_initial.clone(),
-                binding.over.clone(),
-                &binding.capacities,
+                binding,
                 Some(request.limits.limits.max_states),
                 |systems| read_opened(request, refinement, systems, read),
             )

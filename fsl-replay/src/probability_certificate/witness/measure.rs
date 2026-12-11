@@ -53,18 +53,15 @@ fn key(
     storage: &mut u64,
     cancel: &Cancel,
 ) -> Result<ProbabilityProductKey, ProbabilityWitnessError> {
-    let raw = {
-        let mut admission =
-            ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
-        system
-            .state_key_bytes_with_budget(
-                state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                cancel,
-            )
-            .map_err(|error| bounded::document_error(admission.refusal(error)))?
-    };
+    let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+    let raw = system
+        .state_key_bytes_with_budget(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &mut admission,
+            cancel,
+        )
+        .map_err(|error| bounded::document_error(admission.refusal(error)))?;
     measure_probability_product_key(
         binding,
         &raw,
@@ -73,9 +70,7 @@ fn key(
         None,
         reward,
         limits,
-        cancel,
-        meter,
-        storage,
+        &mut admission,
     )
     .map_err(bounded::document_error)
 }
@@ -172,7 +167,6 @@ fn residual_choice(
             cancel,
         )
         .map_err(|error| bounded::document_error(admission.refusal(error)))?;
-    drop(admission);
     let pending = measure_probability_product_key(
         reference,
         &raw,
@@ -181,9 +175,7 @@ fn residual_choice(
         Some(&pending),
         reward,
         limits,
-        cancel,
-        meter,
-        storage,
+        &mut admission,
     )
     .map_err(bounded::document_error)?;
     bounded::admit_state(&pending, seen, storage, execution)?;

@@ -126,8 +126,6 @@ pub(crate) struct TlSubject<'a> {
 /// that holds the clause.
 #[derive(Clone, Copy)]
 pub(crate) enum NativeValuation<'a> {
-    /// No valuation: the clause alone.
-    None,
     /// The source route's valuation run.
     Source(&'a TemporalValuation),
     /// The package route's sampled positions and behaviours.
@@ -144,7 +142,6 @@ impl<'a> NativeValuation<'a> {
     /// produced them ran to its end.
     fn traces(self) -> Option<(Vec<&'a fsl_replay::spine::ObservedValuation>, bool)> {
         let (positions, behaviours) = match self {
-            Self::None => return None,
             Self::Source(valuation) => {
                 (valuation.positions.as_ref(), valuation.behaviours.as_ref())
             }
@@ -402,8 +399,8 @@ pub(crate) fn lowering_record(
                 interval
             }
             FormulaNode::Constant(_)
-            | FormulaNode::Holds { .. }
-            | FormulaNode::Aggregate { .. }
+            | FormulaNode::Holds
+            | FormulaNode::Aggregate
             | FormulaNode::Not(_)
             | FormulaNode::And(..)
             | FormulaNode::Or(..)
@@ -470,9 +467,7 @@ pub(crate) fn lowering_record(
         (None, NativeValuation::Source(valuation)) => {
             canonical::source_labels(valuation).map_err(TlLoweringError::Atom)?
         }
-        (None, NativeValuation::None | NativeValuation::Package { .. }) => {
-            return Err(TlLoweringError::NoAtomLabels)
-        }
+        (None, NativeValuation::Package { .. }) => return Err(TlLoweringError::NoAtomLabels),
     };
     let mut lowered = Lowered::default();
     if let NativeValuation::Source(valuation) = subject.native {
@@ -595,7 +590,6 @@ pub fn lower_package_clause(
                 .ok_or_else(|| fault("a formula operand is in range"))
         };
         let interval = package_interval(entry.interval.as_ref())?;
-        let span = fsl_foundation::Span { start: 0, end: 0 };
         let unary = |operator, interval| -> Result<FormulaNode, TlLoweringError> {
             Ok(FormulaNode::Unary {
                 operator,
@@ -639,7 +633,7 @@ pub fn lower_package_clause(
     let declared = bare.declared_composites();
     let mut labels = BTreeMap::new();
     for (arena, position) in first_uses.iter().enumerate() {
-        if !matches!(nodes.get(arena), Some(FormulaNode::Holds { .. })) {
+        if !matches!(nodes.get(arena), Some(FormulaNode::Holds)) {
             continue;
         }
         let term = bare
@@ -934,11 +928,11 @@ impl filament_walk::Walk for Lower<'_, '_> {
         flow(match node {
             FormulaNode::Constant(true) => Ok(Lowering::Leaf(NodeKind::True)),
             FormulaNode::Constant(false) => Ok(Lowering::Leaf(NodeKind::False)),
-            FormulaNode::Holds { .. } => self
+            FormulaNode::Holds => self
                 .lowered
                 .proposition(id, self.labels)
                 .map(Lowering::Leaf),
-            FormulaNode::Aggregate { .. } => Err(TlLoweringError::WindowAggregate),
+            FormulaNode::Aggregate => Err(TlLoweringError::WindowAggregate),
             FormulaNode::Not(operand) => {
                 children.push(*operand);
                 Ok(Lowering::Not)

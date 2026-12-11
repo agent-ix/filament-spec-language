@@ -696,7 +696,7 @@ impl CallerLimits {
     /// result's [`Self::accounting`] is those with each counter a
     /// `stage_limits` entry names replaced (FR-255 Behavior 10).
     pub(crate) fn for_request(
-        stage_limits: &crate::request::StageLimits,
+        stage_limits: &spine_limits::StageLimits,
         accounting: ScalarLimits,
         replay: ReplayLimits,
     ) -> Self {
@@ -775,8 +775,8 @@ mod tests {
     use fsl_foundation::UsageCause;
     use ix_trace_rs::trace;
 
+    use super::spine_limits::StageLimits;
     use super::*;
-    use crate::request::StageLimits;
 
     const COMMAND_OWNED_SETTINGS: [Setting; 8] = [
         Setting::GenerateOutputBytes,
@@ -1002,7 +1002,7 @@ mod tests {
         // A replay encodes no SMT query: a request refuses the entry.
         assert_eq!(
             StageLimits::default().with_named("smt_encoding.max_constants", 8),
-            Err(crate::request::StageLimitNameRefusal {
+            Err(super::spine_limits::StageLimitNameRefusal {
                 name: "smt_encoding.max_constants".to_owned()
             })
         );

@@ -40,7 +40,7 @@ pub(super) fn search_parameters(
         core.set_limit("max_candidates", simulation.expansion.max_candidates)?;
         if let Some(constraint) = constraint.and_then(|name| simulation.input.constraint_node(name))
         {
-            core.set_constraint(fsl_package_base::wire_id::structural_id(&constraint))?;
+            core.set_constraint(fsl_package::wire_id::structural_id(&constraint))?;
         }
         Ok(())
     });
@@ -125,14 +125,14 @@ pub(super) fn hyper_item<'a>(
                     }
                     let letters = match CheckedHyperLetters::for_evaluator(
                         input.evaluator,
-                        &evaluator_clause,
+                        evaluator_clause,
                         systems.clone(),
                     ) {
                         Ok(letters) => letters,
                         Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                     };
                     let matcher =
-                        CheckedStepMatch::for_evaluator(input.evaluator, &evaluator_clause);
+                        CheckedStepMatch::for_evaluator(input.evaluator, evaluator_clause);
                     // An HP-5 clause is decided by its own engine: lasso-and-product
                     // closure, or closed finite executions under the event-position
                     // profile (FR-173).
@@ -150,7 +150,7 @@ pub(super) fn hyper_item<'a>(
                         return single(
                             package,
                             clause,
-                            &evaluator_clause,
+                            evaluator_clause,
                             alone,
                             system,
                             &letters,
@@ -179,7 +179,7 @@ pub(super) fn hyper_item<'a>(
                                 .model_check_search
                                 .spill_memory_ceiling_bytes,
                             clause,
-                            evaluator_clause: &evaluator_clause,
+                            evaluator_clause,
                             facts,
                             subjects: clause
                                 .identity()
@@ -277,7 +277,7 @@ pub(super) fn hyper_item<'a>(
                                 cancel,
                             ) {
                                 Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
-                                Err(cause) => EngineReport::Refused(cause),
+                                Err(cause) => EngineReport::Refused(*cause),
                             }
                         }
                         Err(fsl_replay::HyperSettleRefusal::Settlement(original)) => {
@@ -493,7 +493,7 @@ fn single(
                     Err(original)
                         if super::is_replay_materialization_failure(original.as_ref()) =>
                     {
-                        return Err(super::AnalyzeRefusal::ReplayMaterialization(*original))
+                        return Err(super::AnalyzeRefusal::ReplayMaterialization(original))
                     }
                     Ok(false) | Err(_) => {
                         return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)))
@@ -556,7 +556,7 @@ fn item_binding(
         clause.parameters().first(),
         clause
             .parameters()
-            .get(0)
+            .first()
             .map(|parameter| parameter.object()),
         instance.first(),
     ) else {
@@ -885,7 +885,7 @@ fn run_relation(
                     cancel,
                 ) {
                     Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
-                    Err(cause) => EngineReport::Refused(cause),
+                    Err(cause) => EngineReport::Refused(*cause),
                 }
             }
             Err(fsl_replay::HyperSettleRefusal::Settlement(original)) => {
@@ -899,7 +899,7 @@ fn run_relation(
                     failure,
                 });
             }
-            Err(refusal) => EngineReport::Refused(Refusal::Failed(BROKEN)),
+            Err(_refusal) => EngineReport::Refused(Refusal::Failed(BROKEN)),
         })
     })();
     report.map(|report| report.with_accounting(accounting))
@@ -1041,7 +1041,7 @@ impl ReplayEnvelope<'_, '_> {
         let package = super::clause_item::read_package(emission.package().bytes(), &self.limits)
             .inspect_err(|error| capture_replay_stop(accounting, error))
             .map_err(Box::new)?;
-        let obligation = fsl_package_base::ObligationIdentity::new(node.clone(), None, 0);
+        let obligation = fsl_package::ObligationIdentity::new(node.clone(), None, 0);
         let identity = SubjectIdentity::of(&ModelSubject {
             simulation: self.simulation.clone(),
             proof_bounds: self.form.proof_bounds.clone(),

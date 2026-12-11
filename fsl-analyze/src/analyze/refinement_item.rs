@@ -280,7 +280,7 @@ fn run(
                 output,
                 settled.replay_settlement,
             ),
-            Err(cause) => EngineReport::Refused(cause),
+            Err(cause) => EngineReport::Refused(*cause),
         })
     })();
     Ok(report?.with_accounting(accounting))
@@ -436,7 +436,7 @@ impl<'a> PackageRefinementSubject<'a> {
             over: super::protocol_item::over_instance(
                 &self.binding,
                 &(
-                    over.reference.population.clone(),
+                    over.reference.population.to_string(),
                     over.reference.key.clone(),
                 ),
             ),

@@ -30,6 +30,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, RequestIndex};
+use fsl_package::wire_id::WireGraph;
 use fsl_package::{EmitLimits, EmittedPackage};
 use fsl_replay::planner::{interface_mismatch, InterfaceMismatch};
 use fsl_replay::value_check::{ValueCheckSelection, ValueTarget};
@@ -761,16 +762,21 @@ pub enum ScalarQueryInconclusiveCause {
 pub enum ScalarQuerySettlement {
     /// The primary invocation returned unsat; this remains uncertified.
     Proved {
+        /// The status of the Z3 cross-check run, when one was supplied.
         z3: Option<fsl_replay::SolverStatus>,
     },
     /// Native replay reproduced the decoded assignment's selected violation.
     Refuted {
+        /// The decoded parameter values, in parameter order.
         assignment: Vec<Value>,
+        /// The status of the Z3 cross-check run, when one was supplied.
         z3: Option<fsl_replay::SolverStatus>,
     },
     /// No proof or refutation is authorized by the captured evidence.
     Inconclusive {
+        /// Why the evidence did not settle the query.
         cause: ScalarQueryInconclusiveCause,
+        /// The status of the Z3 cross-check run, when one was supplied.
         z3: Option<fsl_replay::SolverStatus>,
     },
 }
@@ -820,7 +826,7 @@ pub fn settle_scalar_smt_query(
     let primary_invocation = primary.invocation();
     let primary_bound = primary_invocation.matches(selection, query)
         && primary_invocation.role() == ScalarSmtInvocationRole::Primary;
-    let z3_bound = z3.map_or(true, |run| {
+    let z3_bound = z3.is_none_or(|run| {
         let invocation = run.invocation();
         invocation.matches(selection, query)
             && invocation.role() == ScalarSmtInvocationRole::Z3
@@ -880,8 +886,7 @@ pub fn settle_scalar_smt_query(
             }
             let replay_assignment_bytes = assignment
                 .len()
-                .checked_mul(std::mem::size_of::<Value>())
-                .unwrap_or(usize::MAX);
+                .saturating_mul(std::mem::size_of::<Value>());
             output_admission.admit_output_materialization(replay_assignment_bytes)?;
             match selection.target().evaluate(&assignment, cancel) {
                 Ok(fsl_replay::value_check::ValueCheckVerdict::Violated(violation)) => {
@@ -1147,9 +1152,7 @@ fn decode_scalar_model(
     };
     let scan_work = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     owner.admit_work(scan_work)?;
-    let tree_bytes = node_bound
-        .checked_mul(std::mem::size_of::<ScalarSexp<'_>>() * 3)
-        .unwrap_or(usize::MAX);
+    let tree_bytes = node_bound.saturating_mul(std::mem::size_of::<ScalarSexp<'_>>() * 3);
     owner.admit_output_materialization(tree_bytes)?;
     let text = match std::str::from_utf8(bytes) {
         Ok(text) => text,
@@ -1183,8 +1186,7 @@ fn decode_scalar_model(
     let parameters = selection.target().parameters();
     let assignment_bytes = parameters
         .len()
-        .checked_mul(std::mem::size_of::<Value>() + std::mem::size_of::<bool>())
-        .unwrap_or(usize::MAX);
+        .saturating_mul(std::mem::size_of::<Value>() + std::mem::size_of::<bool>());
     owner.admit_output_materialization(assignment_bytes)?;
     let mut assignment = Vec::with_capacity(parameters.len());
     let mut seen = vec![false; parameters.len()];
@@ -1283,14 +1285,11 @@ fn parse_scalar_integer(
     }
     let limbs = digits
         .len()
-        .checked_mul(10)
-        .unwrap_or(usize::MAX)
+        .saturating_mul(10)
         .div_ceil(3)
         .div_ceil(32)
         .max(1);
-    let initialized = limbs
-        .checked_mul(std::mem::size_of::<u32>())
-        .unwrap_or(usize::MAX);
+    let initialized = limbs.saturating_mul(std::mem::size_of::<u32>());
     owner.admit_work(u64::try_from(digits.len().saturating_mul(limbs)).unwrap_or(u64::MAX))?;
     owner.admit_output_materialization(initialized)?;
     let magnitude = match digits.parse::<filament_exact::Integer>() {
@@ -2945,7 +2944,7 @@ pub(crate) fn finish(
                     engine.id().clone(),
                 ) {
                     Ok(report) => account_report(report, accounting),
-                    Err(refusal) => EngineReport::Refused(refusal),
+                    Err(refusal) => EngineReport::Refused(*refusal),
                 }
             }
             ProviderPluginInput::Diagnostic(diagnostic) => {
@@ -2981,7 +2980,7 @@ pub(crate) fn finish(
             | ProviderPluginInput::EntryRefusal { .. }) => {
                 match settle_plugin_input(input, index, engine.id().clone()) {
                     Ok(report) => account_report(report, accounting),
-                    Err(refusal) => EngineReport::Refused(refusal),
+                    Err(refusal) => EngineReport::Refused(*refusal),
                 }
             }
         };
@@ -3112,24 +3111,23 @@ fn settle_plugin_terminal(
     diagnostic: Option<fsl_replay::OutcomeDiagnostic>,
     index: RequestIndex,
     backend: BackendId,
-) -> Result<ProviderReport, Refusal> {
+) -> Result<ProviderReport, Box<Refusal>> {
     if matches!(
         value.native_value(),
         fsl_replay::TerminalValue::Declined { .. }
     ) && diagnostic.is_none()
     {
-        return Err(Refusal::Failed(
+        return Err(Box::new(Refusal::Failed(
             InternalFault::new("external-provider", "decline-diagnostic-missing").catalog_code(),
-        ));
+        )));
     }
-    let record = TerminalRecord::from_plugin_refusal_value(index, backend, value).map_err(
-        |_| {
+    let record =
+        TerminalRecord::from_plugin_refusal_value(index, backend, value).map_err(|_| {
             Refusal::Failed(
                 InternalFault::new("external-provider", "plugin-terminal-not-a-refusal")
                     .catalog_code(),
             )
-        },
-    )?;
+        })?;
     Ok(admitted_owner_result(record, diagnostic))
 }
 
@@ -3137,7 +3135,7 @@ fn settle_plugin_input(
     plugin: ProviderPluginInput,
     index: RequestIndex,
     backend: BackendId,
-) -> Result<ProviderReport, Refusal> {
+) -> Result<ProviderReport, Box<Refusal>> {
     match plugin {
         ProviderPluginInput::ResultRefusal {
             refusal,
@@ -3433,9 +3431,9 @@ fn read_contract(
     request: crate::contract_check::ContractRequest<'_>,
     received: &fsl_replay::contract_check::ContractCounterexampleDocument,
 ) -> EngineReport {
+    use crate::contract_check::ContractOutcome;
     use crate::contract_check::ContractRefusal;
     use crate::contract_check::{read_received, ContractReport, ReceivedContract};
-    use crate::contract_check::ContractOutcome;
     let found = |outcome| EngineReport::Provider(Box::new(ProviderReport::Contract(outcome)));
     match read_received(request, received) {
         Ok(ReceivedContract::Reproduced(reproduced, wire)) => found(ContractReport::Found(

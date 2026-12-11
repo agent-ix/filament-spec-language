@@ -787,12 +787,12 @@ fn a_candidates_precondition_is_the_units_pre_clauses_not_the_domain_requires() 
         panic!("one table for the one called operation");
     };
     assert!(table
-        .linked_for(&a)
+        .linked_for(a)
         .expect("A links")
         .precondition()
         .is_some());
     assert!(table
-        .linked_for(&b)
+        .linked_for(b)
         .expect("B links")
         .precondition()
         .is_none());
@@ -809,7 +809,7 @@ fn a_candidates_precondition_is_the_units_pre_clauses_not_the_domain_requires() 
     };
     for subtype in [a, b] {
         assert!(table
-            .linked_for(&subtype)
+            .linked_for(subtype)
             .expect("links")
             .precondition()
             .is_none());

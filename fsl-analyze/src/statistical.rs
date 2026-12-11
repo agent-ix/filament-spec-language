@@ -261,7 +261,7 @@ pub enum SampleHalt {
     /// The expansion stopped.
     Expansion(ExpansionStop),
     /// A semantic family stopped independently of the meter.
-    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original semantic family cause retained by its producing request.
     FamilyIncompleteShared(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The sampler is not `filament.simulation.sampler/v1`.
@@ -1049,7 +1049,7 @@ impl Plan<'_> {
                             }
                             Err(_) => None,
                         };
-                        let completed = matches!(&drawn, Ok(_));
+                        let completed = drawn.is_ok();
                         // Preserve a completed result and its size accounting
                         // in the ordered prefix before honoring cancellation.
                         if let Some(sample_steps) = sample_steps {
@@ -1190,7 +1190,6 @@ impl Plan<'_> {
     ) -> Result<TestEnd, StatisticalRefusal> {
         let claim = self.request.claim;
         let iota = claim.confidence().indifference();
-        let limits = self.request.limits;
         let budget = self.budget();
         let trace = u64::from(index);
         let mut walk = sampler.walk(subject, self.request.seed, trace);

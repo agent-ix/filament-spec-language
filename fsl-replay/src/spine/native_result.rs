@@ -1517,7 +1517,7 @@ mod refusal_locus_tests {
             path: Some("request.json".to_owned()),
             pointer: "/model/version".to_owned(),
             object: Some(DocumentObjectLocus {
-                population: "orders".to_owned(),
+                population: fsl_semantics::model::key::PopulationKey::decode("orders".to_owned()),
                 key: "42".to_owned(),
             }),
             member: Some("version".to_owned()),

@@ -852,7 +852,7 @@ impl Shared<'_, '_, '_> {
         }
         let last = run.run.last();
         let window = horizon.sub(last.stamp());
-        let readings = self.readings_at(last.state(), binding, &[&fraction.predicate()])?;
+        let readings = self.readings_at(last.state(), binding, &[fraction.predicate()])?;
         Ok(readings
             .first()
             .ok_or_else(broken)?
@@ -1090,7 +1090,7 @@ impl Shared<'_, '_, '_> {
         });
         let evaluator_formula = formula.formula();
         let outcome = evaluate_timed_formula_at(
-            &evaluator_formula,
+            evaluator_formula,
             &timed,
             TemporalPosition::new(0),
             &mut letters,
@@ -1116,7 +1116,7 @@ impl Shared<'_, '_, '_> {
             | TemporalOutcome::Incomplete(_)
             | TemporalOutcome::WindowLimitReached(_) => return Err(broken()),
             TemporalOutcome::FamilyIncomplete(cause) => {
-                return Err(SampleHalt::FamilyIncomplete(*cause));
+                return Err(SampleHalt::FamilyIncomplete(cause));
             }
             TemporalOutcome::FamilyIncompleteShared(cause) => {
                 return Err(SampleHalt::FamilyIncompleteShared(cause))
@@ -1190,7 +1190,7 @@ impl Fold for IdleValue<'_, '_> {
         let node = self.0.node(id).map_err(IdleStop::Halt)?;
         let (connective, operands) = match node {
             FormulaNode::Constant(value) => return Ok(Entered::Done(*value)),
-            FormulaNode::Holds { .. } => {
+            FormulaNode::Holds => {
                 return match (self.0.holds)(id) {
                     Ok(Some(value)) => Ok(Entered::Done(value)),
                     Ok(None) => Err(IdleStop::Undecided),
@@ -1201,9 +1201,9 @@ impl Fold for IdleValue<'_, '_> {
             FormulaNode::And(left, right) => (Connective::And, [Some(*left), Some(*right)]),
             FormulaNode::Or(left, right) => (Connective::Or, [Some(*left), Some(*right)]),
             FormulaNode::Implies(left, right) => (Connective::Implies, [Some(*left), Some(*right)]),
-            FormulaNode::Aggregate { .. }
-            | FormulaNode::Unary { .. }
-            | FormulaNode::Binary { .. } => return Err(IdleStop::Undecided),
+            FormulaNode::Aggregate | FormulaNode::Unary { .. } | FormulaNode::Binary { .. } => {
+                return Err(IdleStop::Undecided)
+            }
         };
         kids.extend(operands.into_iter().flatten());
         Ok(Entered::Open(connective))
@@ -1255,7 +1255,7 @@ impl Fold for TailInvariant<'_> {
     ) -> Result<Entered<Passes, bool>, SampleHalt> {
         let node = self.idle.node(id)?;
         Ok(match node {
-            FormulaNode::Constant(_) | FormulaNode::Holds { .. } => Entered::Done(true),
+            FormulaNode::Constant(_) | FormulaNode::Holds => Entered::Done(true),
             FormulaNode::Not(operand) => {
                 kids.push(*operand);
                 Entered::Open(Passes::Through)
@@ -1281,9 +1281,9 @@ impl Fold for TailInvariant<'_> {
                     _ => !tail,
                 })
             }
-            FormulaNode::Aggregate { .. }
-            | FormulaNode::Unary { .. }
-            | FormulaNode::Binary { .. } => Entered::Done(false),
+            FormulaNode::Aggregate | FormulaNode::Unary { .. } | FormulaNode::Binary { .. } => {
+                Entered::Done(false)
+            }
         })
     }
 

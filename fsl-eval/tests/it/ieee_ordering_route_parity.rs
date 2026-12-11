@@ -1510,8 +1510,8 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_limi
         Some(0)
     );
 
-    let intake = include_str!("../../../fsl-semantics/src/model/intake.rs");
-    let selected_models = include_str!("../../../fsl-semantics/src/model/intake/unit.rs");
+    let intake = include_str!("../../../fsl-semantics-model/src/model/intake.rs");
+    let selected_models = include_str!("../../../fsl-semantics-model/src/model/intake/unit.rs");
     let package_source = include_str!("../../../fsl-package/src/bare.rs");
     let evidence = include_str!("../../../fsl-eval/src/temporal/evidence/package.rs");
     let evaluator = include_str!("../../../fsl-eval/src/value/expression/bare.rs");

@@ -18,8 +18,12 @@ description = "ADR-011 §6.1 layer A: in-process analysis engines, including ret
 [dependencies]
 fsl-eval = { path = "../fsl-eval" }
 fsl-model-intake = { path = "../fsl-model-intake" }
+# ADR-040 D-1: shared producer-side engine machinery.
+fsl-engine-kernel = { path = "../fsl-engine-kernel" }
 # ADR-040 D-2/D-10: FR-650 engine implementation; this crate keeps facade modules.
 fsl-engine-plan = { path = "../fsl-engine-plan" }
+# ADR-040 D-2/D-10: runtime monitors live in the rank-A1 producer crate.
+fsl-monitor = { path = "../fsl-monitor" }
 fsl-cst = { path = "../fsl-cst" }
 # ADR-011 §6.1 layer H: the reference hybrid provider (FR-1019) this crate
 # registers as `Engine::hybrid_reference`.
@@ -69,9 +73,11 @@ tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c86
 # and the candidate that `Por::ample` decides on. Only the dev-dependency on
 # this crate enables the feature; no shipped build has the methods.
 [features]
-test-support = ["fsl-eval/test-support", "fsl-replay/test-support"]
+test-support = ["fsl-eval/test-support", "fsl-replay/test-support", "fsl-engine-kernel/test-support"]
 engine-probe = ["fsl-eval/engine-probe"]
 [dev-dependencies]
+# Unit tests exercise the shared producer kernel's scripted test seam.
+fsl-engine-kernel = { path = "../fsl-engine-kernel", features = ["test-support"] }
 fsl-forms = { path = "../fsl-forms" }
 # Isolate scratch-lifecycle observations from concurrent test processes.
 tempfile = "3.27.0"

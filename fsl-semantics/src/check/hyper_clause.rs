@@ -306,7 +306,8 @@ impl PackageHyperForm {
     #[implements("FR-172-AC-10")]
     pub fn bind_populations(&mut self, model: &StateModel) {
         for parameter in &mut self.parameters {
-            parameter.populations = model.overlapping_populations(parameter.object.clone());
+            parameter.populations =
+                crate::check::overlapping_populations(model, parameter.object.clone());
         }
     }
 }
@@ -768,6 +769,7 @@ pub fn package_hyper_clause(
     } else {
         CopyGroup::default()
     };
+    let atom_spans = super::temporal_clause::package::package_atom_spans(&form.formula);
     let draft = HyperClauseDraft {
         name: form.name,
         profile: form.profile,
@@ -796,6 +798,7 @@ pub fn package_hyper_clause(
             universal: Vec::new(),
             existential: Vec::new(),
             operators,
+            atom_spans,
             fairness_spans,
         },
         atom_data: BTreeMap::new(),
@@ -1833,6 +1836,7 @@ fn check_behaviours<'a>(
             universal: universal.facts,
             existential: existential.facts,
             operators,
+            atom_spans: super::temporal_clause::atom_spans(&form.body),
             fairness_spans,
         },
         atom_data,
@@ -3985,7 +3989,7 @@ fn relation_component_reads(
         .enumerate()
         .map(|(index, execution)| (execution.variable.name.as_str(), index))
         .collect();
-    let observations = crate::model::footprint::observations_of(
+    let observations = crate::check::observations_of(
         typed_body.root(),
         Observation::Current,
         parameter_count,

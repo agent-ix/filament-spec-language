@@ -51,6 +51,11 @@ enum SelectedWorkflow {
     OnEach(Option<super::RecordingWorkflowBindings>),
 }
 
+/// The native-join storage one assessment's prepared handles are charged.
+const PREPARED_HANDLES_STORAGE: u128 = (std::mem::size_of::<super::RecordingAssessment>()
+    + std::mem::size_of::<RecordingNativeFacts>()
+    + 4 * std::mem::size_of::<usize>()) as u128;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum NativeAuthority {
     Incomplete {
@@ -83,11 +88,6 @@ impl RecordingNativeFacts {
     pub(super) fn admitted_recording(&self) -> Option<&AdmittedRecording> {
         self.admitted.as_ref()
     }
-    pub(super) fn original_observation_indices(&self) -> Option<&[usize]> {
-        self.admitted
-            .as_ref()
-            .and_then(|admitted| admitted.original_indices.as_deref())
-    }
     pub(super) fn original_observation_count(&self) -> usize {
         self.original_count
     }
@@ -111,12 +111,14 @@ impl RecordingNativeFacts {
         }
     }
 
+    /// The original refusal classified as stopped.
     pub fn stopped(&self) -> Option<&fsl_replay::NativeProtocolPrefixRefusal> {
         match &self.authority {
             NativeAuthority::OriginalStopped(error) => Some(error),
             _ => None,
         }
     }
+    /// The owner refusal that stopped recording preparation, if one did.
     pub fn owner_refusal(&self) -> Option<&RecordingRefusal> {
         match &self.authority {
             NativeAuthority::OwnerRefused(error) => Some(error),
@@ -194,7 +196,7 @@ pub(super) struct PreparedLifecycle {
     /// Full original indices; no prefix slicing rewrites this correspondence.
     pub by_observation: Vec<Option<usize>>,
     pub binding_positions: Vec<Option<usize>>,
-    pub evidence: EvidenceIndex,
+    evidence: EvidenceIndex,
 }
 
 impl PartialEq for PreparedLifecycle {
@@ -628,6 +630,12 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
     use serde_json::json;
+
+    #[trace("FR-895-AC-58")]
+    #[test]
+    fn prepared_handles_storage_charge_is_unchanged() {
+        assert_eq!(PREPARED_HANDLES_STORAGE, 1128);
+    }
 
     fn admitted(value: Value) -> AdmittedRecording {
         let input_bytes = serde_json::to_vec(&value).unwrap().len();
@@ -1706,8 +1714,7 @@ fn inspect_origin<'p, M: MemoryModel>(
     protocol: &super::CheckedProtocol<'_>,
     document: &AdmittedRecording,
     closure: &super::RecordingClosure,
-    original_indices: &[usize],
-    original_count: usize,
+    (original_indices, original_count): (&[usize], usize),
     prepared: &PreparedLifecycle,
 ) -> Result<NativeAuthority, NativeProtocolPrefixRefusal> {
     if document.observations.len() != original_count || protocol.on_each {
@@ -1746,7 +1753,7 @@ fn inspect_origin<'p, M: MemoryModel>(
         for index in 0..protocol.obligations.compensations.len() {
             prefix.admit_work(1)?;
             let definition = original_definition(prefix, protocol, index)?;
-            let expected = prefix.node_key_json(&definition)?;
+            let expected = prefix.node_key_json(definition)?;
             if prefix.wire_value_matches(evidence.definition(), &expected)? {
                 belongs = true;
                 break;
@@ -1795,18 +1802,17 @@ fn inspect_origin<'p, M: MemoryModel>(
             .ok_or(NativeProtocolPrefixRefusal::Fault(
                 "bound native transition",
             ))?;
-        if observation.kind != ObservationKind::Activate {
-            if !physical_kind(observation.kind, transition.kind())
-                || !node_matches(system, prefix, protocol, step, instance, observation)?
-            {
-                return evidence_invalid_at(
-                    prefix,
-                    "/lifecycle/bindings",
-                    prepared.binding_positions[original]
-                        .ok_or(NativeProtocolPrefixRefusal::Fault("binding position"))?,
-                    "transition",
-                );
-            }
+        if observation.kind != ObservationKind::Activate
+            && (!physical_kind(observation.kind, transition.kind())
+                || !node_matches(system, prefix, protocol, step, instance, observation)?)
+        {
+            return evidence_invalid_at(
+                prefix,
+                "/lifecycle/bindings",
+                prepared.binding_positions[original]
+                    .ok_or(NativeProtocolPrefixRefusal::Fault("binding position"))?,
+                "transition",
+            );
         }
         if observation.kind == ObservationKind::Attempt
             && observation
@@ -1822,13 +1828,7 @@ fn inspect_origin<'p, M: MemoryModel>(
         {
             return evidence_invalid_at(prefix, "/observations", original, "instance");
         }
-        let (matches, admitted) = record_matches(
-            system,
-            prefix,
-            protocol,
-            step,
-            observation,
-        )?;
+        let (matches, admitted) = record_matches(system, prefix, protocol, step, observation)?;
         match matches {
             None => return Ok(incomplete()),
             Some(false) => return evidence_invalid_at(prefix, "/observations", original, "record"),
@@ -1857,10 +1857,10 @@ fn inspect_origin<'p, M: MemoryModel>(
                 return evidence_invalid_at(prefix, "/observations", original, "occurrence/path");
             }
         }
-        if observation.kind == ObservationKind::CompensationAttempt {
-            if observation.outcome.as_deref() != transition.compensation_outcome() {
-                return evidence_invalid_at(prefix, "/observations", original, "outcome");
-            }
+        if observation.kind == ObservationKind::CompensationAttempt
+            && observation.outcome.as_deref() != transition.compensation_outcome()
+        {
+            return evidence_invalid_at(prefix, "/observations", original, "outcome");
         }
         if !matches!(
             observation.kind,
@@ -1893,7 +1893,7 @@ fn inspect_origin<'p, M: MemoryModel>(
     }
     let mut generations = Vec::<Generation<'p>>::new();
     let mut finished = None;
-    for step in 0..prefix.len() {
+    for (step, bound) in by_step.iter().enumerate() {
         prefix.admit_work(1)?;
         let transition = prefix
             .transition(step)
@@ -1921,8 +1921,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                 prefix,
                 protocol,
                 instance,
-                document,
-                original_indices,
+                (document, original_indices),
                 prepared,
                 step,
             )?,
@@ -1933,14 +1932,14 @@ fn inspect_origin<'p, M: MemoryModel>(
             return Ok(incomplete());
         }
         if !covered_internal
-            && by_step[step]
+            && bound
                 .iter()
                 .all(|position| document.observations[*position].kind == ObservationKind::Activate)
         {
             return Ok(incomplete());
         }
-        for (index, left) in by_step[step].iter().enumerate() {
-            for right in by_step[step].iter().skip(index + 1) {
+        for (index, left) in bound.iter().enumerate() {
+            for right in bound.iter().skip(index + 1) {
                 prefix.admit_work(1)?;
                 let a = &document.observations[*left];
                 let b = &document.observations[*right];
@@ -2002,7 +2001,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                 }
             };
             if closes
-                && !by_step[step].iter().any(|position| {
+                && !bound.iter().any(|position| {
                     document.observations[*position].kind == ObservationKind::Commit
                 })
             {
@@ -2035,7 +2034,7 @@ fn inspect_origin<'p, M: MemoryModel>(
             }
             let definition = original_definition(prefix, protocol, current.template_index())?;
             if let Some(actual) = current.template_identity() {
-                let expected = prefix.node_key_json(&definition)?;
+                let expected = prefix.node_key_json(definition)?;
                 if !prefix.wire_value_matches(actual, &expected)? {
                     return Err(NativeProtocolPrefixRefusal::Fault(
                         "native template belongs to original checked declaration",
@@ -2052,7 +2051,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                 {
                     return Ok(incomplete());
                 }
-                let Some(effect_observation) = by_step[step]
+                let Some(effect_observation) = bound
                     .iter()
                     .find(|position| {
                         document.observations[**position].kind == ObservationKind::Effect
@@ -2088,9 +2087,9 @@ fn inspect_origin<'p, M: MemoryModel>(
             if previous.is_some_and(|old| old.status() == Status::Registered)
                 && current.status() == Status::Activated
             {
-                let expected_definition = prefix.node_key_json(&definition)?;
+                let expected_definition = prefix.node_key_json(definition)?;
                 let mut activation = None;
-                for position in by_step[step].iter().copied() {
+                for position in bound.iter().copied() {
                     prefix.admit_work(prepared.evidence.len() as u128 + 1)?;
                     let Some(Evidence::Activation {
                         definition: offered,
@@ -2103,7 +2102,12 @@ fn inspect_origin<'p, M: MemoryModel>(
                         continue;
                     }
                     if let Some(label) = generation.registration_label {
-                        prefix.admit_work(super::key_units(document, label, position, "registration"))?;
+                        prefix.admit_work(super::key_units(
+                            document,
+                            label,
+                            position,
+                            "registration",
+                        ))?;
                         if document.observations[label].keys.get("registration")
                             != document.observations[position].keys.get("registration")
                         {
@@ -2176,9 +2180,9 @@ fn inspect_origin<'p, M: MemoryModel>(
             if let Some(outcome) = recovery_outcome(current.status())
                 .filter(|_| previous.is_some_and(|old| old.status() == Status::Activated))
             {
-                let expected_definition = prefix.node_key_json(&definition)?;
+                let expected_definition = prefix.node_key_json(definition)?;
                 let mut recovery = None;
-                for position in by_step[step].iter().copied() {
+                for position in bound.iter().copied() {
                     prefix.admit_work(prepared.evidence.len() as u128 + 1)?;
                     let Some(Evidence::Recovery {
                         definition: offered,
@@ -2191,7 +2195,12 @@ fn inspect_origin<'p, M: MemoryModel>(
                         continue;
                     }
                     if let Some(label) = generation.registration_label {
-                        prefix.admit_work(super::key_units(document, label, position, "registration"))?;
+                        prefix.admit_work(super::key_units(
+                            document,
+                            label,
+                            position,
+                            "registration",
+                        ))?;
                         if document.observations[label].keys.get("registration")
                             != document.observations[position].keys.get("registration")
                         {
@@ -2270,7 +2279,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                 ) {
                     return Ok(incomplete());
                 }
-                let Some(position) = by_step[step].iter().copied().find(|position| {
+                let Some(position) = bound.iter().copied().find(|position| {
                     document.observations[*position].kind == ObservationKind::CompensationAttempt
                         && document.observations[*position].compensation_definition
                             == Some(current.template_index())
@@ -2645,7 +2654,11 @@ fn node_matches<M: MemoryModel>(
     }
     // The original checked by-role table is retained on both facades.
     prefix.admit_work(protocol.owners.len() as u128)?;
-    if let Some(owner) = protocol.owners.iter().find(|owner| owner.node() == expected) {
+    if let Some(owner) = protocol
+        .owners
+        .iter()
+        .find(|owner| owner.node() == expected)
+    {
         let role = protocol
             .roles
             .get(owner.role())
@@ -2678,7 +2691,7 @@ fn selected_invalid<M: MemoryModel>(
 fn fanout_observation_reaches_join<M: MemoryModel>(
     prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     protocol: &super::CheckedProtocol<'_>,
-    document: &AdmittedRecording,
+    _document: &AdmittedRecording,
     closure: &super::RecordingClosure,
     observation: &Observation,
     instance: Option<&fsl_foundation::WorkflowInstanceKey>,
@@ -2690,7 +2703,8 @@ fn fanout_observation_reaches_join<M: MemoryModel>(
         return Ok(false);
     }
     prefix.admit_work(
-        (protocol.controls.controls().len() + protocol.owners.len() + closure.premises.len()) as u128
+        (protocol.controls.controls().len() + protocol.owners.len() + closure.premises.len())
+            as u128
             + 1,
     )?;
     prefix.admit_work(
@@ -2737,9 +2751,8 @@ fn inspect_on_each<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     protocol: &super::CheckedProtocol<'_>,
-    document: &AdmittedRecording,
+    (document, original_indices): (&AdmittedRecording, &[usize]),
     closure: &super::RecordingClosure,
-    original_indices: &[usize],
     prepared: &PreparedLifecycle,
     selected: Option<&super::RecordingWorkflowBindings>,
 ) -> Result<NativeAuthority, NativeProtocolPrefixRefusal> {
@@ -2815,15 +2828,7 @@ fn inspect_on_each<M: MemoryModel>(
         {
             return evidence_invalid_at(prefix, "/lifecycle/bindings", entry, "transition");
         }
-        match record_matches(
-            system,
-            prefix,
-            protocol,
-            step,
-            observation,
-        )?
-        .0
-        {
+        match record_matches(system, prefix, protocol, step, observation)?.0 {
             None => return Ok(incomplete()),
             Some(false) => {
                 return evidence_invalid_at(prefix, "/observations", original, "record");
@@ -3050,7 +3055,7 @@ fn inspect_on_each<M: MemoryModel>(
 
     let mut summaries = Vec::new();
     prefix.reserve_items(&mut summaries, lifetimes.len())?;
-    for (_, instance, key, finish) in &lifetimes {
+    for (_, _instance, key, finish) in &lifetimes {
         let finish = finish.ok_or(NativeProtocolPrefixRefusal::Fault(
             "selected on-each finish",
         ))?;
@@ -3321,15 +3326,18 @@ pub(super) fn original_definition_text<'a>(
 }
 
 fn prepare_native<M: MemoryModel>(
-    system: &ProtocolSystem<'_, M>,
-    original: &ReferenceBudget,
-    cancel: &Cancel,
-    locus: NativeJoinLocus,
+    native: super::NativeSubject<'_, '_, M>,
     bytes: &[u8],
     document: &mut AdmittedRecording,
     indices: &[usize],
     count: usize,
 ) -> Result<Option<PreparedLifecycle>, RecordingRefusal> {
+    let super::NativeSubject {
+        system,
+        original,
+        cancel,
+        locus,
+    } = native;
     let mut charge = |kind, amount| {
         fsl_replay::protocol_analysis::admit_native_protocol_charge(
             system, original, cancel, kind, amount, locus,
@@ -3664,13 +3672,9 @@ pub(super) fn deciding_key_legacy<'a>(
         | Subject::Compensation { effect: node, .. } => &node.anchor,
         Subject::Channel(key) | Subject::Requirement(key) | Subject::ClosureFact(key) => key,
         Subject::Closure => {
-            let Some((finish, _)) = protocol.finish.as_ref() else {
-                return None;
-            };
+            let (finish, _) = protocol.finish.as_ref()?;
             let controls = protocol.order_keys.control_subjects();
-            let Some(subject) = controls.get(finish) else {
-                return None;
-            };
+            let subject = controls.get(finish)?;
             &subject.anchor
         }
     };
@@ -3758,17 +3762,12 @@ fn remap_assessment_to_original(
 /// Admission fields remain absent until their actual retained storage is paid.
 #[implements("FR-895-AC-58", "FR-895-AC-61", "FR-895-AC-5")]
 pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
-    input: &super::CheckedPackage<'a, '_>,
-    protocol: &super::CheckedProtocol<'a>,
+    (input, protocol): (&super::CheckedPackage<'a, '_>, &super::CheckedProtocol<'a>),
     mut assessment: super::RecordingAssessment,
     mut document: AdmittedRecording,
     original_indices: Option<(Vec<usize>, usize)>,
-    selected_execution: Option<&fsl_foundation::WorkflowInstanceKey>,
-    selected_carrier: Option<&super::RecordingWorkflowBindings>,
-    system: &ProtocolSystem<'a, M>,
-    original: &ReferenceBudget,
-    cancel: &Cancel,
-    locus: NativeJoinLocus,
+    selection: super::RecordingSelection<'_>,
+    native: super::NativeSubject<'_, 'a, M>,
     before_prefix: impl FnOnce(
         &super::RecordingAssessment,
         &AdmittedRecording,
@@ -3778,6 +3777,12 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         RecordingRefusal,
     >,
 ) -> Result<Arc<super::RecordingAssessment>, RecordingRefusal> {
+    let super::NativeSubject {
+        system,
+        original,
+        cancel,
+        locus,
+    } = native;
     if !same_original_scope(input, &document.protocol, system) {
         return Err(RecordingRefusal::fault(
             "recording-original-native-scope",
@@ -3792,12 +3797,7 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
     };
     // Both handles must exist to preserve the prepared safe rows if later
     // ownership admission fails. No payload is retained by these empty slots.
-    charge(
-        NativeJoinChargeKind::Storage,
-        (std::mem::size_of::<super::RecordingAssessment>()
-            + std::mem::size_of::<RecordingNativeFacts>()
-            + 4 * std::mem::size_of::<usize>()) as u128,
-    )?;
+    charge(NativeJoinChargeKind::Storage, PREPARED_HANDLES_STORAGE)?;
     let count = original_indices
         .as_ref()
         .map_or(document.observations.len(), |(_, count)| *count);
@@ -3861,8 +3861,8 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
             original,
             cancel,
             locus,
-            selected_execution,
-            selected_carrier,
+            selection.execution_instance,
+            selection.workflow_bindings,
             protocol.on_each,
         )?;
         if document.original_indices.is_none() {
@@ -3970,10 +3970,12 @@ pub(super) fn qualify_native<'a, M: MemoryModel + 'static>(
         closure,
         protocol,
         bytes,
-        system,
-        original,
-        cancel,
-        locus,
+        super::NativeSubject {
+            system,
+            original,
+            cancel,
+            locus,
+        },
         &mut document,
         &indices,
     );
@@ -3987,28 +3989,22 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
     closure: &super::RecordingClosure,
     protocol: &super::CheckedProtocol<'a>,
     bytes: &[u8],
-    system: &ProtocolSystem<'a, M>,
-    original: &ReferenceBudget,
-    cancel: &Cancel,
-    locus: NativeJoinLocus,
+    native: super::NativeSubject<'_, 'a, M>,
     document: &mut AdmittedRecording,
     indices: &[usize],
 ) -> Result<(), RecordingRefusal> {
+    let super::NativeSubject {
+        system,
+        original,
+        cancel,
+        locus,
+    } = native;
     // Full N/final L is the only authority scope. A cut folded step does not
     // become a new native step, nor expose a future observation relationship.
     if document.observations.len() != facts.original_count {
         return Ok(());
     }
-    let prepared = match prepare_native(
-        system,
-        original,
-        cancel,
-        locus,
-        bytes,
-        document,
-        indices,
-        facts.original_count,
-    ) {
+    let prepared = match prepare_native(native, bytes, document, indices, facts.original_count) {
         Ok(prepared) => prepared,
         Err(error) => {
             facts.authority = if error.is_lifecycle_evidence() {
@@ -4071,7 +4067,13 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
         |prefix| {
             if protocol.on_each {
                 inspect_on_each(
-                    &system, &prefix, protocol, document, closure, indices, prepared, carrier,
+                    system,
+                    &prefix,
+                    protocol,
+                    (document, indices),
+                    closure,
+                    prepared,
+                    carrier,
                 )
             } else {
                 inspect_origin(
@@ -4080,8 +4082,7 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
                     protocol,
                     document,
                     closure,
-                    indices,
-                    facts.original_count,
+                    (indices, facts.original_count),
                     prepared,
                 )
             }
@@ -4136,16 +4137,16 @@ fn native_delivery<'p, M: MemoryModel>(
         return Ok(None);
     };
     prefix.admit_work(instance_upper as u128 + 1)?;
-    let Some(mut queues) = system.recording_queued_entries(after, instance) else {
+    let Some(queues) = system.recording_queued_entries(after, instance) else {
         return Ok(None);
     };
     // The exact upper includes empty queue containers. Each inner iterator's
     // original length then covers its own entries before any next operation.
     prefix.admit_work(queue_count as u128 + 1)?;
     let mut found = None;
-    while let Some(mut entries) = queues.next() {
+    for mut entries in queues {
         prefix.admit_work(entries.len() as u128 + 1)?;
-        while let Some((actual_message, delivery, bytes)) = entries.next() {
+        for (actual_message, delivery, bytes) in entries.by_ref() {
             prefix.admit_work(bytes.len() as u128 + flow.entry.len() as u128 + 1)?;
             if bytes == flow.entry && same_message(prefix, actual_message, message)? {
                 if found.is_some() {
@@ -4235,8 +4236,7 @@ fn timeout_covered<M: MemoryModel>(
     prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     protocol: &super::CheckedProtocol<'_>,
     instance: u64,
-    document: &AdmittedRecording,
-    indices: &[usize],
+    (document, indices): (&AdmittedRecording, &[usize]),
     prepared: &PreparedLifecycle,
     step: usize,
 ) -> Result<bool, NativeProtocolPrefixRefusal> {
