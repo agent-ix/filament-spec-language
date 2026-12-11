@@ -262,10 +262,23 @@ fsl-forms = { path = "fsl-forms" }
 # (QSL-1472 measured fsl-eval at opt-level 1 at 1.8x LT-16's instructions).
 # fsl-semantics-check, the checker, compiles at opt-level 1: at opt-level 0
 # its frames overflow the 512 KiB stacks of the deep-input tests (QSL-4514).
+# fsl-semantics-value, -model, -library and fsl-model-intake hold code moved out
+# of fsl-semantics, and fsl-eval-kernel code moved out of fsl-eval; each keeps
+# the level that code had there (QSL-4432).
 # fsl-foundation and the dependencies without an explicit level above stay at
 # opt-level 0. Debug assertions stay on.
+[profile.dev.package.fsl-semantics-value]
+opt-level = 1
+[profile.dev.package.fsl-semantics-model]
+opt-level = 1
+[profile.dev.package.fsl-semantics-library]
+opt-level = 1
 [profile.dev.package.fsl-semantics-check]
 opt-level = 1
+[profile.dev.package.fsl-model-intake]
+opt-level = 1
+[profile.dev.package.fsl-eval-kernel]
+opt-level = 3
 [profile.dev.package.fsl-eval]
 opt-level = 3
 
