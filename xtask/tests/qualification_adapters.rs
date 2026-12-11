@@ -287,8 +287,7 @@ fn native_outcome_assessment_preserves_fifty_thousand_deep_oracle_on_a_bounded_s
             let document = OutcomeDocument::new(Operation::Analyze, None, Category::Unsupported)
                 .with_empty_analyze_members()
                 .with_items(vec![item]);
-            let shallow = document
-                .to_bytes()
+            let shallow = fsl_command::outcome_format::outcome_document_bytes(&document)
                 .expect("the public analyze outcome writes");
             fsl_replay::read_outcome_document(&shallow)
                 .expect("the public shallow analyze outcome is a genuine native carrier");
@@ -1804,9 +1803,10 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
     fixture.value["vectors"][0]["expected"] =
         json!({"disposition":"value", "value":{"results":[row]}});
     fixture.expected_output = Some(
-        fsl_replay::OutcomeDocument::from_replay_with_row(&native, row)
-            .to_bytes()
-            .unwrap(),
+        fsl_command::outcome_format::outcome_document_bytes(
+            &fsl_replay::OutcomeDocument::from_replay_with_row(&native, row),
+        )
+        .unwrap(),
     );
     fixture.native_replay = Some(native_request);
     fixture.value["vectors"][0]["input"]["files"] = json!([]);
@@ -2974,9 +2974,10 @@ fn genuine_witness_replay_retains_record_absence_regions_and_disagreement() {
     assert_eq!(passed.outcome.code, 0, "{}", passed.outcome.stdout);
     assert_eq!(
         passed.outputs["V1-TOOL-004-operation"],
-        fsl_replay::OutcomeDocument::from_replay_with_row(&native, row.clone())
-            .to_bytes()
-            .unwrap()
+        fsl_command::outcome_format::outcome_document_bytes(
+            &fsl_replay::OutcomeDocument::from_replay_with_row(&native, row.clone())
+        )
+        .unwrap()
     );
     for (member, incorrect) in [
         ("record", json!({"invented":true})),
