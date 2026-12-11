@@ -163,6 +163,7 @@ impl<'a> RecordedWarningView<TransitionIdentity<'a>> {
 
 impl TerminalRecord {
     /// The warning of a record settled with no cross-check.
+    #[implements("FR-290-AC-16")]
     pub fn cross_check_warning(&self) -> Option<RecordedWarning> {
         match &self.cross_check {
             Some(CrossCheckRun::Absent { tool }) => {
