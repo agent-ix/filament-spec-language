@@ -16,10 +16,23 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::node_wire::WireNodeId;
 use fsl_foundation::serde_object::required_nullable;
 use fsl_semantics::check::AbstractionKey;
+use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::model::state::ModelState;
 use serde::{Deserialize, Serialize};
 
 use crate::proof_result::claim_forms::{ContractCheckUnsupported, ContractForm};
+use crate::CheckedSubject;
+
+/// The checked package and native subject bindings for an operation-contract
+/// claim. Replay derives its selected clause and model systems from these inputs.
+pub struct ContractReplayRequest<'p> {
+    /// The original checked package, subject bindings and resource ledger.
+    pub subject: CheckedSubject<'p>,
+    /// The exact contract claim occurrence.
+    pub claim: OccurrenceKey,
+    /// The abstract subject's admitted initial snapshots for a simulation item.
+    pub abstract_initial: Vec<DocumentRef>,
+}
 
 /// Why a claim selects no checkable target.
 #[derive(Clone, Debug, Eq, PartialEq)]

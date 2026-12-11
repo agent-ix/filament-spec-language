@@ -53,14 +53,13 @@ use ix_trace_rs::implements;
 mod entry;
 pub mod state_read;
 mod vocabulary;
-pub use entry::{
-    read_contract_counterexample_document, replay_contract_counterexample, ContractReplayRequest,
-};
+pub use entry::{read_contract_counterexample_document, replay_contract_counterexample};
 pub use vocabulary::{
     CaseVerdict, ContractCase, ContractClaim, ContractCounterexample,
     ContractCounterexampleDocument, ContractCounterexampleTag, ContractExecution,
     ContractExecutionDocument, ContractObligation, ContractOperationIdentity, ContractRefusal,
-    ContractSelection, ContractSubject, DocumentArgument, DocumentLocus, DocumentOccurrence,
+    ContractReplayRequest, ContractSelection, ContractSubject, DocumentArgument, DocumentLocus,
+    DocumentOccurrence,
 };
 
 use fsl_eval::simulation::model::{ContractExecutionSource, ContractStateError};
