@@ -13,6 +13,11 @@
 //! `fsl-analyze`'s; nothing here names it.
 
 pub(crate) mod counterexample;
+mod derivation;
+pub(crate) use derivation::Derived;
+pub(crate) use derivation::{decisive_package_stop, decisive_stop};
+pub(crate) use derivation::{derive_package_separating_witness, derive_separating_witness};
+pub use derivation::{derive_state_clause_witness, DerivationRefusal};
 pub(crate) mod digital_state_graph;
 pub(crate) mod existential_outcome;
 pub(crate) mod existential_settle;
