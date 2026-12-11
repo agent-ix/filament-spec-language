@@ -12,15 +12,6 @@ use fsl_foundation::source::provenance::SourceRegion;
 
 use crate::spine::ClauseRunStage;
 
-/// Trace-refusal reasons accepted by the evaluated-record form of the
-/// native result reader. Admission records retain their generic fields.
-pub(crate) const REASONS: [&str; 4] = [
-    "trace-kind-mismatch",
-    "empty-finite-trace",
-    "empty-lasso-loop",
-    "ledger-without-progress",
-];
-
 /// A refusal of the shape or the fit of a supplied trace (FR-645).
 #[derive(Clone, Debug)]
 pub struct TraceRefusal {

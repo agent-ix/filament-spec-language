@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use filament_exact::{Cancel, CancelCause};
 use fsl_replay::{
     replay, CallSiteUnit, CanonicalAssignment, DependencyInput, Identifier, QualifiedName,
-    ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource, RequestClocks,
-    RequestTargetWire, SourceIdentity, StateEnvironment, WitnessValue,
+    ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequest, ReplayRequestWire, ReplaySource,
+    RequestClocks, RequestTargetWire, SourceIdentity, StateEnvironment, WitnessValue,
 };
 use ix_trace_rs::trace;
 
@@ -98,7 +98,7 @@ fn replay_denies_a_pre_cancelled_request_before_evaluation() {
         );
         let refusal = replay(
             fsl_replay::ReplayJob::new(
-                wire.clone(),
+                ReplayRequest::decode(wire.clone(), ReplayLimits::default()),
                 &fsl_semantics::model::intake::ModelPackageInput::new(),
                 ReplayLimits::default(),
                 &mut output_owner,
@@ -108,4 +108,34 @@ fn replay_denies_a_pre_cancelled_request_before_evaluation() {
         assert!(matches!(refusal, Err(ReplayRefusal::Cancelled(found)) if found == cause));
         assert_eq!(output_owner.work_units(), 0);
     }
+
+    let mut malformed = wire;
+    malformed.backend.clear();
+    let admission = ReplayRequest::decode(malformed, ReplayLimits::default());
+    assert!(matches!(
+        admission,
+        Err(fsl_replay::ReplayRequestRefusal::EmptyBackendIdentity)
+    ));
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: u64::MAX,
+            output_bytes: u64::MAX,
+        },
+    );
+    let refusal = replay(
+        fsl_replay::ReplayJob::new(
+            admission,
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            ReplayLimits::default(),
+            &mut output_owner,
+        )
+        .with_cancel(&cancel),
+    );
+    assert!(matches!(
+        refusal,
+        Err(ReplayRefusal::Cancelled(CancelCause::Requested))
+    ));
+    assert_eq!(output_owner.work_units(), 0);
 }

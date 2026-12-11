@@ -28,7 +28,8 @@ use crate::certificate::zone_certificate::{
     check_state_graph_certificate, CertifiedItem, StateGraphCertificateDecision,
     ZoneCertificateRequest, ZoneCertificateVerdict,
 };
-use crate::execute::{recompile_with_temporal_selections, request_limits, ReplayRefusal};
+use crate::execute::recompile::{recompile_with_temporal_selections, request_limits};
+use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::ModelStep;
 use crate::model_check::graph_evidence_read::{
     invalid, read_graph_evidence, EvidenceForm, EvidenceSubject, OccurrenceTable,
@@ -517,11 +518,10 @@ fn state_graph_truth<S>(
         let over = graph_over(system, claim, evidence)?;
         let (verdict, decision) = check_state_graph_certificate(
             ZoneCertificateRequest {
-                subject: crate::checked_subject(&simulation, Vec::new()).ok_or(
-                    ReplayRefusal::ModelGraphMismatch {
+                subject: crate::certificate::subject::checked_subject(&simulation, Vec::new())
+                    .ok_or(ReplayRefusal::ModelGraphMismatch {
                         member: "zone_subject",
-                    },
-                )?,
+                    })?,
                 model: &reading.model,
                 max_clocks: reading.max_clocks,
                 item: CertifiedItem::StateGraph {

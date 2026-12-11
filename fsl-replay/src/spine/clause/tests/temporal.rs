@@ -1010,7 +1010,12 @@ fn replay_observed(
         route: crate::ReplayRoute::Source {
             temporal_selections: &temporal_selections,
         },
-        ..crate::ReplayJob::new(wire, &packages, replay_limits, &mut output_owner)
+        ..crate::ReplayJob::new(
+            crate::ReplayRequest::decode(wire, replay_limits),
+            &packages,
+            replay_limits,
+            &mut output_owner,
+        )
     })
 }
 
@@ -2896,7 +2901,8 @@ fn window_report(report: &ClauseRunReport) -> crate::spine::FiniteWindowReport {
 fn snapshot_window_report(
     view: &crate::spine::clause::FiniteWindowReportView,
 ) -> crate::spine::FiniteWindowReport {
-    use crate::spine::clause::{FiniteWindowAssessment, FiniteWindowReportView, TimestampedCover};
+    use crate::spine::clause::{FiniteWindowAssessment, FiniteWindowReportView};
+    use crate::spine::TimestampedCover;
     match view {
         FiniteWindowReportView::Owned(report) => report.clone(),
         FiniteWindowReportView::Shared(report) => {

@@ -226,8 +226,8 @@ mod tests {
     #[test]
     #[trace("FR-356-AC-14", "FR-643-AC-12")]
     fn native_construction_extraction_keeps_the_leaf_through_consuming_slots() {
-        use crate::spine::clause::NativeConstructionFailure as ClauseOutcome;
-        use crate::spine::clause::TemporalTraceRefusal;
+        use crate::spine::NativeConstructionFailure as ClauseOutcome;
+        use crate::spine::TemporalTraceRefusal;
 
         for depth in [0, 1, 4] {
             let mut disposition = ClauseDisposition::TemporalRefusal(
@@ -261,9 +261,8 @@ mod tests {
     #[test]
     #[trace("FR-356-AC-14")]
     fn owned_extraction_keeps_fault_admission_and_original_progress_payloads() {
-        use crate::spine::clause::{
-            ContradictedDimension, ProgressContradiction, ProgressRefusal, ProgressValue,
-        };
+        use crate::spine::ProgressRefusal;
+        use crate::spine::{ContradictedDimension, ProgressContradiction, ProgressValue};
         use filament_semantic_value::catalog::InternalFault;
         use fsl_semantics::model::observation::AdmissionFailure;
 

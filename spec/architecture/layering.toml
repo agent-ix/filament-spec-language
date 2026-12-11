@@ -60,6 +60,7 @@ normal = [
     "fsl-analyze",
     "fsl-command",
     "fsl-cst",
+    "fsl-engine-kernel",
     "fsl-forms",
     "fsl-foundation",
     "fsl-hybrid-reference",
@@ -560,7 +561,7 @@ sideways = 0
 [[module_rules]]
 name = "fsl-replay"
 plan = "spec/architecture/replay-split.toml"
-upward = 66
+upward = 59
 sideways = 5
 
 [[module_rules]]
@@ -663,6 +664,8 @@ normal = [
     "fsl-engine-kernel",
     "fsl-engine-explicit",
     "fsl-engine-plan",
+    "fsl-engine-probabilistic",
+    "fsl-engine-statistical",
     "fsl-engine-zone",
     "fsl-monitor",
     "fsl-model-intake",
@@ -727,6 +730,51 @@ exact_normal = [
     "fsl-semantics",
     "ix-trace-rs",
     "serde_json",
+]
+
+[[packages]]
+name = "fsl-engine-probabilistic"
+layer = "A"
+core = false
+normal = [
+    "filament-canonical",
+    "filament-checked",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-engine-kernel",
+    "fsl-eval",
+    "fsl-foundation",
+    "fsl-replay",
+    "fsl-route",
+    "fsl-semantics",
+]
+dev = [
+    "fsl-cst",
+    "fsl-forms",
+    "fsl-model-intake",
+    "fsl-package",
+    "fsl-semantics",
+]
+build = []
+exact_normal = [
+    "filament-canonical",
+    "filament-checked",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-engine-kernel",
+    "fsl-eval",
+    "fsl-foundation",
+    "fsl-replay",
+    "fsl-route",
+    "fsl-semantics",
+    "ix-trace-rs",
+    "num-bigint",
+    "num-integer",
+    "num-traits",
+    "serde_json",
+    "thiserror",
 ]
 
 [[packages]]
@@ -896,10 +944,24 @@ dev = [
 ]
 
 [[packages]]
-name = "fsl-engine-zone"
+name = "fsl-engine-statistical"
 layer = "A"
 core = false
 normal = [
+    "filament-checked",
+    "filament-exact",
+    "filament-semantic-value",
+    "fsl-engine-kernel",
+    "fsl-eval",
+    "fsl-foundation",
+    "fsl-package",
+    "fsl-replay",
+    "fsl-route",
+    "fsl-semantics",
+]
+dev = ["filament-canonical"]
+build = []
+exact_normal = [
     "filament-checked",
     "filament-exact",
     "filament-semantic-value",
@@ -914,8 +976,24 @@ normal = [
     "num-bigint",
     "num-integer",
     "num-traits",
-    "serde_json",
     "thiserror",
+]
+
+[[packages]]
+name = "fsl-engine-zone"
+layer = "A"
+core = false
+normal = [
+    "filament-checked",
+    "filament-exact",
+    "filament-semantic-value",
+    "fsl-engine-kernel",
+    "fsl-eval",
+    "fsl-foundation",
+    "fsl-package",
+    "fsl-replay",
+    "fsl-route",
+    "fsl-semantics",
 ]
 dev = [
     "filament-canonical",
@@ -930,8 +1008,6 @@ dev = [
     "fsl-package",
     "fsl-replay",
     "fsl-semantics",
-    "base64",
-    "serde_json",
 ]
 build = []
 exact_normal = [

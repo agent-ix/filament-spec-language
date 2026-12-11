@@ -27,12 +27,12 @@ use fsl_semantics::model::intake::ModelPackageInput;
 use super::argument::{self, Stopped};
 use super::composite_domain::derive;
 use super::composite_site::{locate, Operand, Site};
-use super::operator_parity::ScalarIdentityMismatch;
 use super::parity_identity::{
     parity_obligation, BoundEntries, Domain, ParityArgument, ParityPreimage,
 };
 use super::refusal::fault;
 use super::scalar_site::operand_identities;
+use super::ScalarIdentityMismatch;
 use super::{consumed, function_target, recompile, request_limits, Recompiled, ReplayRefusal};
 use crate::bounds::ReplayLimits;
 use crate::composite::{
@@ -359,7 +359,7 @@ fn admit(prepared: &Prepared, operands: &[WitnessValue; 2]) -> Result<Admission,
             std::slice::from_ref(witness),
             &limits,
             &mut run,
-            &prepared.compiled.reference_model(package),
+            &super::argument::reference_model(&prepared.compiled, package),
         ) {
             Ok(converted) => converted,
             Err(Stopped::Refusal(refusal)) => match *refusal {

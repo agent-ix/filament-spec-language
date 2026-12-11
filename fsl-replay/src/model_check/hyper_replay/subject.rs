@@ -10,7 +10,7 @@ use fsl_eval::simulation::model::ModelSystem;
 use ix_trace_rs::implements;
 
 use crate::certificate::subject::{CheckedProductSubject, SubjectPackage};
-use crate::execute::ReplayRefusal;
+use crate::execute::refusal::ReplayRefusal;
 
 use super::{shape_error, HyperReplay};
 

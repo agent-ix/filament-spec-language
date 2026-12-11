@@ -101,7 +101,7 @@ use std::fmt;
 
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_checked::model::state_graph::{CheckedStatePredicateView, StateGraphFormView};
-use filament_checked::model::task::ClockOp as CheckedClockOp;
+use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimedPropertyForm;
@@ -114,7 +114,7 @@ use fsl_eval::automaton::{
 };
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
-    claim_start, ClockOp, GuardedStep, ModelSimState, ModelSystem, PlaceConstraint, TerminalClass,
+    claim_start, GuardedStep, ModelSimState, ModelSystem, PlaceConstraint, TerminalClass,
     TimedSubjectRefusal, TimedSystem, TimedVacuity,
 };
 use fsl_eval::temporal::AtomReading;
@@ -4832,20 +4832,17 @@ fn computed_bounds(
     let fields = model.clocks().len();
     let mut lower: Vec<Vec<Rational>> = vec![Vec::new(); fields];
     let mut upper: Vec<Vec<Rational>> = vec![Vec::new(); fields];
-    let mut record = |clock: usize, op: CheckedClockOp, bound: &Rational| {
+    let mut record = |clock: usize, op: ClockOp, bound: &Rational| {
         if clock >= fields {
             return;
         }
         if matches!(
             op,
-            CheckedClockOp::Greater | CheckedClockOp::GreaterOrEqual | CheckedClockOp::Equal
+            ClockOp::Greater | ClockOp::GreaterOrEqual | ClockOp::Equal
         ) {
             lower[clock].push(bound.clone());
         }
-        if matches!(
-            op,
-            CheckedClockOp::Less | CheckedClockOp::LessOrEqual | CheckedClockOp::Equal
-        ) {
+        if matches!(op, ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal) {
             upper[clock].push(bound.clone());
         }
     };
@@ -4858,7 +4855,7 @@ fn computed_bounds(
     }
     for resets in model.resets() {
         for reset in resets.resets() {
-            record(reset.clock().index(), CheckedClockOp::Equal, reset.value());
+            record(reset.clock().index(), ClockOp::Equal, reset.value());
         }
     }
     // Every constant, not only the largest, must be exact at the scale: a

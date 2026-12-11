@@ -29,7 +29,7 @@ use fsl_eval::temporal::{
 };
 use ix_trace_rs::implements;
 
-use crate::execute::ReplayRefusal;
+use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::Lasso;
 use crate::model_check::graph_replay::{inconclusive, replay_path, result, Position};
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};

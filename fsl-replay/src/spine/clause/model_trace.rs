@@ -26,7 +26,7 @@ use fsl_semantics::model::observation::{admit_trace_snapshot, AdmissionUsage};
 use ix_trace_rs::implements;
 use serde::Deserialize;
 
-use super::temporal::{decisive_over, observed_disposition, refused, OverObject, TraceInput};
+use super::temporal::{decisive_over, observed_disposition, refused};
 use super::trace_refusal::{ClauseSite, TraceSite};
 use super::NativeConstructionFailure;
 use super::{ClauseDisposition, ClauseRunUsage, CompiledRun};
@@ -37,7 +37,7 @@ use crate::model_check::counterexample::{
 use crate::model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::{ModelTraceEnd, ModelTraceRefusal, ModelTraceRun};
 use crate::model_check::trace_engine::evaluate_model_trace;
-use crate::spine::{TemporalUndefinedCause, TemporalVerdict};
+use crate::spine::{OverObject, TemporalUndefinedCause, TemporalVerdict, TraceInput};
 
 /// The `UndefinedEvaluation` of a replayed behaviour whose `outcome` is
 /// undefined at the position of `site`, with the steps reaching it.
@@ -375,9 +375,9 @@ pub(super) fn run_model(
                 ));
             }
             Some(Err(DecisiveStop::Encoding(error))) => {
-                disposition = ClauseDisposition::TemporalRefusal(super::temporal::trace_refusal(
-                    TemporalRefusal::Encoding(error),
-                ));
+                disposition = ClauseDisposition::TemporalRefusal(
+                    crate::spine::temporal_verdict::trace_refusal(TemporalRefusal::Encoding(error)),
+                );
             }
             Some(Err(DecisiveStop::Fault(internal))) => {
                 disposition = ClauseDisposition::EvaluateFault(internal);

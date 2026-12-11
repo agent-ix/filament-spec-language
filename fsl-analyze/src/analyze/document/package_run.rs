@@ -4537,17 +4537,18 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                         Err(crate::protocol_analysis::TraceDefect::unreadable()),
                         crate::protocol_analysis::SuppliedTrace::read,
                     );
-                crate::protocol_analysis::finite_replay::package_finite_replay_item(
+                crate::protocol_analysis::package_finite_replay_item(
                     item.request_index,
                     crate::protocol_analysis::finite_replay::PackageFiniteReplay {
                         package: self.input,
                         binding: self.binding.clone(),
-                        limits: self.limits,
+                        limits: crate::protocol_analysis::finite_replay_limits(self.limits),
                         bytes: self.package_bytes,
                         supply: self.supply,
                         invocation: self.invocation.cloned(),
                         source_observation: self.source_observation.cloned(),
                     },
+                    self.limits,
                     protocol,
                     trace,
                 )

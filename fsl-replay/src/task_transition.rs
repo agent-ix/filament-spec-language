@@ -45,6 +45,30 @@ pub(crate) fn action_name(action: TaskTransitionAction) -> &'static str {
         .map_or("", |(name, _)| name)
 }
 
+/// The finite identity used on task-product certificate edges and
+/// bounded-subtraction rows (FSpec FR-418). Exact job occurrence and
+/// generation remain on [`TaskTransitionIdentity`] in replay.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TaskTransitionTemplate {
+    /// The scheduler action.
+    pub action: TaskTransitionAction,
+    /// The task-set name.
+    pub task_set: String,
+    /// The task name.
+    pub task: String,
+    /// Canonical rank among this task's live jobs.
+    pub job_rank: u64,
+    /// The finite slot bound to `job_rank`.
+    pub slot: u64,
+    /// The source release operation identity.
+    pub release: ModelTransition,
+    /// The source operation enabling this task action, absent for autonomous
+    /// scheduler actions.
+    pub source_transition: Option<ModelTransition>,
+    /// The declared priority, omitted for tasks without one.
+    pub priority: Option<u64>,
+}
+
 /// Exact identity and provenance of one derived task-scheduler step
 /// (FSpec FR-181/FR-419).
 ///

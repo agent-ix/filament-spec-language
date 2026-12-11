@@ -14,8 +14,9 @@ use fsl_forms::cst::ParserContext;
 pub use fsl_foundation::IntakeLimits;
 use fsl_semantics::model::intake::meaning;
 pub use fsl_semantics::model::intake::{ModelPackageDocument, ModelPackageInput};
+use fsl_semantics::model::normalize::ModelRefusal;
+pub use fsl_semantics::model::normalize::ModelRefusalCause;
 use fsl_semantics::model::normalize::Refusals;
-pub use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
 use ix_trace_rs::implements;
 
 /// Lower Quire flow reports into generated native model inputs.
