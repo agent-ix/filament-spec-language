@@ -18,7 +18,6 @@ fsl-conformance/tests/it/catalog_coverage.rs
 fsl-conformance/tests/it/main.rs
 fsl-hybrid-reference/Cargo.toml
 fsl-inspect/Cargo.toml
-fsl-package/src/emit/tests.rs
 fsl-replay/Cargo.toml
 fsl-semantics-model/src/model/observation.rs
 fsl-semantics/tests/it/state_clauses.rs

@@ -12,8 +12,9 @@ use filament_exact::{Integer, Rational};
 use fsl_semantics::check::{CheckedHybridClaim, CompareOp, HybridActivation};
 use ix_trace_rs::implements;
 
+use super::super::counterexample::TermLocus;
 use super::super::exact::{signal_of, Converter, Formula};
-use super::super::expand::{result_kind, Exp, ResultKind, TermLocus};
+use super::super::expand::{result_kind, Exp, ResultKind};
 use super::super::interval::{Interval, Tri};
 use super::super::real::ExactReal;
 use super::super::signal::{partition, Piece, Signal, Span, Timeline};

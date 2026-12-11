@@ -517,10 +517,10 @@ pub use model_check::hyper_settle::{
     settle_model_relation_check, settle_package_hyper_check, HyperRecord, HyperSettleRefusal,
     LimitOrigin, ProductMember, SettledHyperCheck, UsedLimit,
 };
-pub use model_check::hyper_smt_outcome::{HyperSmtOutcome, HyperSmtResult, SmtMethod};
-pub use model_check::hyper_smt_query::{
-    encode_hyper_query, HyperProductIdentity, HyperQuery, HyperQueryRequest,
+pub use model_check::hyper_smt_outcome::{
+    HyperProductIdentity, HyperQueryRequest, HyperSmtOutcome, HyperSmtResult, SmtMethod,
 };
+pub use model_check::hyper_smt_query::{encode_hyper_query, HyperQuery};
 pub use proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
 pub use settle::exact_probabilistic::settle_exact_prob_build_issue;
 pub use spine::EmittedUnit;

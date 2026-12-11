@@ -34825,7 +34825,6 @@ baseline	fsl-replay	enum	spine::bind::OperandSource
 origin	fsl-replay	enum	spine::call::CallOutcome
 baseline	fsl-replay	enum	spine::call::CallOutcome
 origin	fsl-replay	enum	spine::call::CallRefusal
-baseline	fsl-replay	enum	spine::call::CallRefusal
 origin	fsl-replay	enum	spine::call::CallValue
 baseline	fsl-replay	enum	spine::call::CallValue
 origin	fsl-replay	enum	spine::call::RunRefusal
@@ -36529,15 +36528,15 @@ baseline	fsl-replay	field	model_check::hyper_smt_query::HyperQuery::product
 origin	fsl-replay	field	model_check::hyper_smt_query::HyperQuery::script
 baseline	fsl-replay	field	model_check::hyper_smt_query::HyperQuery::script
 origin	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::clause
-baseline	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::clause
+baseline	fsl-replay	field	model_check::hyper_smt_outcome::HyperQueryRequest::clause	replaces	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::clause
 origin	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::encoding
-baseline	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::encoding
+baseline	fsl-replay	field	model_check::hyper_smt_outcome::HyperQueryRequest::encoding	replaces	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::encoding
 origin	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::instance
-baseline	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::instance
+baseline	fsl-replay	field	model_check::hyper_smt_outcome::HyperQueryRequest::instance	replaces	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::instance
 origin	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::meter
-baseline	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::meter
+baseline	fsl-replay	field	model_check::hyper_smt_outcome::HyperQueryRequest::meter	replaces	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::meter
 origin	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::subjects
-baseline	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::subjects
+baseline	fsl-replay	field	model_check::hyper_smt_outcome::HyperQueryRequest::subjects	replaces	fsl-replay	field	model_check::hyper_smt_query::HyperQueryRequest::subjects
 origin	fsl-replay	field	model_check::item::Instance::binding
 baseline	fsl-replay	field	model_check::item::Instance::binding
 origin	fsl-replay	field	model_check::item::Instance::translation
@@ -38761,13 +38760,11 @@ baseline	fsl-replay	field	spine::call::CallArgument::parameter
 origin	fsl-replay	field	spine::call::CallArgument::value
 baseline	fsl-replay	field	spine::call::CallArgument::value
 origin	fsl-replay	field	spine::call::CallIncomplete::location
-baseline	fsl-replay	field	spine::call::CallIncomplete::location
+baseline	fsl-replay	field	outcome::call_record::CallIncomplete::location	replaces	fsl-replay	field	spine::call::CallIncomplete::location
 origin	fsl-replay	field	spine::call::CallIncomplete::record
-baseline	fsl-replay	field	spine::call::CallIncomplete::record
+baseline	fsl-replay	field	outcome::call_record::CallIncomplete::record	replaces	fsl-replay	field	spine::call::CallIncomplete::record
 origin	fsl-replay	field	spine::call::CallLocus::file
-baseline	fsl-replay	field	spine::call::CallLocus::file
 origin	fsl-replay	field	spine::call::CallLocus::span
-baseline	fsl-replay	field	spine::call::CallLocus::span
 origin	fsl-replay	field	spine::call::CallSnapshot::admission_limits
 baseline	fsl-replay	field	spine::call::CallSnapshot::admission_limits
 origin	fsl-replay	field	spine::call::CallSnapshot::limits
@@ -41719,13 +41716,13 @@ baseline	fsl-replay	method	model_check::hyper_settle::SettledHyperCheck::record
 origin	fsl-replay	method	model_check::hyper_smt_outcome::SmtMethod::as_str
 baseline	fsl-replay	method	model_check::hyper_smt_outcome::SmtMethod::as_str
 origin	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::clause
-baseline	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::clause
+baseline	fsl-replay	method	model_check::hyper_smt_outcome::HyperProductIdentity::clause	replaces	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::clause
 origin	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::instance
-baseline	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::instance
+baseline	fsl-replay	method	model_check::hyper_smt_outcome::HyperProductIdentity::instance	replaces	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::instance
 origin	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::of
-baseline	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::of
+baseline	fsl-replay	method	model_check::hyper_smt_outcome::HyperProductIdentity::of	replaces	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::of
 origin	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::subjects
-baseline	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::subjects
+baseline	fsl-replay	method	model_check::hyper_smt_outcome::HyperProductIdentity::subjects	replaces	fsl-replay	method	model_check::hyper_smt_query::HyperProductIdentity::subjects
 origin	fsl-replay	method	model_check::identity::ClauseHyperIdentity::occurrence
 baseline	fsl-replay	method	model_check::identity::ClauseHyperIdentity::occurrence
 origin	fsl-replay	method	model_check::identity::ClauseHyperIdentity::resolve
@@ -43828,17 +43825,17 @@ baseline	fsl-replay	method	spine::bind::BoundScalarOperands::values
 origin	fsl-replay	method	spine::call::Call::new
 baseline	fsl-replay	method	spine::call::Call::new
 origin	fsl-replay	method	spine::call::CallIncomplete::counter
-baseline	fsl-replay	method	spine::call::CallIncomplete::counter
+baseline	fsl-replay	method	outcome::call_record::CallIncomplete::counter	replaces	fsl-replay	method	spine::call::CallIncomplete::counter
 origin	fsl-replay	method	spine::call::CallIncomplete::limits_field
-baseline	fsl-replay	method	spine::call::CallIncomplete::limits_field
+baseline	fsl-replay	method	outcome::call_record::CallIncomplete::limits_field	replaces	fsl-replay	method	spine::call::CallIncomplete::limits_field
 origin	fsl-replay	method	spine::call::CallIncomplete::setting
-baseline	fsl-replay	method	spine::call::CallIncomplete::setting
+baseline	fsl-replay	method	outcome::call_record::CallIncomplete::setting	replaces	fsl-replay	method	spine::call::CallIncomplete::setting
 origin	fsl-replay	method	spine::call::CallIncomplete::setting_name
-baseline	fsl-replay	method	spine::call::CallIncomplete::setting_name
+baseline	fsl-replay	method	outcome::call_record::CallIncomplete::setting_name	replaces	fsl-replay	method	spine::call::CallIncomplete::setting_name
 origin	fsl-replay	method	spine::call::CallOutcome::category
 baseline	fsl-replay	method	spine::call::CallOutcome::category
 origin	fsl-replay	method	spine::call::CallRefusal::category
-baseline	fsl-replay	method	spine::call::CallRefusal::category
+baseline	fsl-replay	method	outcome::call_record::CallRefusal::category	replaces	fsl-replay	method	spine::call::CallRefusal::category
 origin	fsl-replay	method	spine::call::CallValue::form
 baseline	fsl-replay	method	spine::call::CallValue::form
 origin	fsl-replay	method	spine::call::RunRefusal::cancel_cause
@@ -53233,11 +53230,11 @@ baseline	fsl-replay	struct	model_check::hyper_settle::UsedLimit
 origin	fsl-replay	struct	model_check::hyper_smt_outcome::HyperSmtOutcome
 baseline	fsl-replay	struct	model_check::hyper_smt_outcome::HyperSmtOutcome
 origin	fsl-replay	struct	model_check::hyper_smt_query::HyperProductIdentity
-baseline	fsl-replay	struct	model_check::hyper_smt_query::HyperProductIdentity
+baseline	fsl-replay	struct	model_check::hyper_smt_outcome::HyperProductIdentity	replaces	fsl-replay	struct	model_check::hyper_smt_query::HyperProductIdentity
 origin	fsl-replay	struct	model_check::hyper_smt_query::HyperQuery
 baseline	fsl-replay	struct	model_check::hyper_smt_query::HyperQuery
 origin	fsl-replay	struct	model_check::hyper_smt_query::HyperQueryRequest
-baseline	fsl-replay	struct	model_check::hyper_smt_query::HyperQueryRequest
+baseline	fsl-replay	struct	model_check::hyper_smt_outcome::HyperQueryRequest	replaces	fsl-replay	struct	model_check::hyper_smt_query::HyperQueryRequest
 origin	fsl-replay	struct	model_check::identity::ClauseHyperIdentity
 baseline	fsl-replay	struct	model_check::identity::ClauseHyperIdentity
 origin	fsl-replay	struct	model_check::identity::StateGraphIdentity
@@ -53863,9 +53860,7 @@ baseline	fsl-replay	struct	spine::call::Call
 origin	fsl-replay	struct	spine::call::CallArgument
 baseline	fsl-replay	struct	spine::call::CallArgument
 origin	fsl-replay	struct	spine::call::CallIncomplete
-baseline	fsl-replay	struct	spine::call::CallIncomplete
 origin	fsl-replay	struct	spine::call::CallLocus
-baseline	fsl-replay	struct	spine::call::CallLocus
 origin	fsl-replay	struct	spine::call::CallSnapshot
 baseline	fsl-replay	struct	spine::call::CallSnapshot
 origin	fsl-replay	struct	spine::call::RunRequest
@@ -58477,9 +58472,7 @@ baseline	fsl-replay	variant	spine::call::CallOutcome::RelationshipLimit
 origin	fsl-replay	variant	spine::call::CallOutcome::Undefined
 baseline	fsl-replay	variant	spine::call::CallOutcome::Undefined
 origin	fsl-replay	variant	spine::call::CallRefusal::Family
-baseline	fsl-replay	variant	spine::call::CallRefusal::Family
 origin	fsl-replay	variant	spine::call::CallRefusal::Record
-baseline	fsl-replay	variant	spine::call::CallRefusal::Record
 origin	fsl-replay	variant	spine::call::CallValue::Boolean
 baseline	fsl-replay	variant	spine::call::CallValue::Boolean
 origin	fsl-replay	variant	spine::call::CallValue::Integer
