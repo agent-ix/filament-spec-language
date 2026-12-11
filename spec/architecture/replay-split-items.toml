@@ -130,18 +130,6 @@ held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "proof_result::cross_check::RecordedWarning"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle"
-
-[[item]]
-item = "proof_result::cross_check::RecordedWarningView"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> settle"
-
-[[item]]
 item = "refinement::protocol_witness::RefinementWitness"
 class = "move-down"
 held_by = []
