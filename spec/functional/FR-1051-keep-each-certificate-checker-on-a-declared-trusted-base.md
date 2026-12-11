@@ -207,7 +207,7 @@ sides carry; each side checks every row and entry against hand-written
 expectations (FR-921-AC-5). The locked-run mapping is on main since the
 admission table of QSL-3494 (FSL PR #4079): `LOCKED_RUN_TERMINAL` in
 `fsl_eval::simulation::model` (B-6), whose value type
-`fsl_eval::probabilistic::MonitorVerdict`, an enum, is the item the check's
+`fsl_eval_kernel::probabilistic::MonitorVerdict`, an enum, is the item the check's
 data records under B-10.
 
 The parts above are shared with producer code by design. A defect in them is
@@ -320,20 +320,20 @@ interface data definition:
 - `fsl_eval::smt::refusal::Measure`
 - `fsl_eval::smt::refusal::Refusal`
 - `fsl_eval::smt::refusal::SmtEncodingRefusal`
-- `fsl_eval::probabilistic::MeasurePlan`
-- `fsl_eval::probabilistic::MeasurePayoff`
-- `fsl_eval::probabilistic::MeasureComparison`
-- `fsl_eval::probabilistic::MeasureError`
-- `fsl_eval::probabilistic::MonitorState`
-- `fsl_eval::probabilistic::FormulaState`
-- `fsl_eval::probabilistic::DeadlineKind`
-- `fsl_eval::probabilistic::DeadlinePhase`
-- `fsl_eval::probabilistic::TimedOperatorState`
-- `fsl_eval::probabilistic::MeasurePhase`
-- `fsl_eval::probabilistic::Accumulator`
-- `fsl_eval::probabilistic::Amount`
-- `fsl_eval::probabilistic::key::MeasureProductKey`
-- `fsl_eval::probabilistic::key::RewardKey`
+- `fsl_eval_kernel::probabilistic::MeasurePlan`
+- `fsl_eval_kernel::probabilistic::MeasurePayoff`
+- `fsl_eval_kernel::probabilistic::MeasureComparison`
+- `fsl_eval_kernel::probabilistic::MeasureError`
+- `fsl_eval_kernel::probabilistic::MonitorState`
+- `fsl_eval_kernel::probabilistic::FormulaState`
+- `fsl_eval_kernel::probabilistic::DeadlineKind`
+- `fsl_eval_kernel::probabilistic::DeadlinePhase`
+- `fsl_eval_kernel::probabilistic::TimedOperatorState`
+- `fsl_eval_kernel::probabilistic::MeasurePhase`
+- `fsl_eval_kernel::probabilistic::Accumulator`
+- `fsl_eval_kernel::probabilistic::Amount`
+- `fsl_eval_kernel::probabilistic::key::MeasureProductKey`
+- `fsl_eval_kernel::probabilistic::key::RewardKey`
 - `fsl_eval::simulation::model::task_automaton::AutomatonClock`
 - `fsl_eval::simulation::model::task_automaton::AutomatonDiagonal`
 - `fsl_eval::simulation::model::task_automaton::BoundedSubtraction`

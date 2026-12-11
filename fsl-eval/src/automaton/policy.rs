@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Canonical, caller-metered source-policy states for step-counting plans.
 
-use std::cell::RefCell;
-
 use filament_canonical::{Error, Limits, Node, NodeRef, Sink, Writer};
 use filament_checked::model::temporal::{
     Activation, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
@@ -14,7 +12,7 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use ix_trace_rs::implements;
 
-use crate::policy_budget::{Budget, Output, Provision};
+use fsl_eval_kernel::policy_budget::{Budget, Output, Provision};
 
 use super::{
     closure_shape, invariant_atom, BoundedKind, BoundedState, SafetyState, AUTOMATON_STATE_KEY_V1,
@@ -330,7 +328,7 @@ fn key(
         writer.end_array()?;
         writer.finish().map(|_| ())
     })();
-    if let Some(error) = budget.stopped.borrow_mut().take() {
+    if let Some(error) = budget.take_stopped() {
         return Err(error);
     }
     encoded.map_err(|error| match error {
@@ -403,10 +401,7 @@ impl StepPolicy {
         if states.len() != instance_count {
             return Err(PolicyStateError::Invalid);
         }
-        let budget = Budget {
-            meter: RefCell::new(meter),
-            stopped: RefCell::new(None),
-        };
+        let budget = Budget::new(meter);
         budget.work(1)?;
         let mut output = Vec::new();
         budget.copy(&mut output, version)?;
@@ -459,10 +454,7 @@ impl StepPolicy {
             Kind::Bounded { upper, .. } if upper <= BOUNDED_COMPACT_UPPER => BOUNDED_MONITOR_V1,
             Kind::Bounded { .. } => return Err(PolicyStateError::Invalid),
         };
-        let budget = Budget {
-            meter: RefCell::new(meter),
-            stopped: RefCell::new(None),
-        };
+        let budget = Budget::new(meter);
         let expected_len = version
             .len()
             .checked_add(8)
@@ -563,11 +555,7 @@ impl StepPolicy {
         if before.is_some_and(|state| !self.owns(state)) {
             return Err(PolicyStateError::Invalid);
         }
-        Budget {
-            meter: RefCell::new(meter),
-            stopped: RefCell::new(None),
-        }
-        .pay(Charge::new(ChargePoint::TemporalVisit))?;
+        Budget::new(meter).pay(Charge::new(ChargePoint::TemporalVisit))?;
         Ok(match (self.kind, before) {
             (Kind::Safety, None) => PolicyState::Safety(SafetyState::read(None, holds)),
             (Kind::Safety, Some(PolicyState::Safety(before))) => {
@@ -617,11 +605,7 @@ impl StepPolicy {
         if !self.owns(value) {
             return Err(PolicyStateError::Invalid);
         }
-        Budget {
-            meter: RefCell::new(meter),
-            stopped: RefCell::new(None),
-        }
-        .pay(Charge::new(ChargePoint::TemporalVisit))?;
+        Budget::new(meter).pay(Charge::new(ChargePoint::TemporalVisit))?;
         Ok(match value {
             PolicyState::Safety(SafetyState::Carried)
             | PolicyState::Eventually(true)
@@ -649,10 +633,7 @@ impl StepPolicy {
         right: &[Vec<u8>],
         meter: &mut Meter,
     ) -> Result<std::cmp::Ordering, PolicyStateError> {
-        let budget = Budget {
-            meter: RefCell::new(meter),
-            stopped: RefCell::new(None),
-        };
+        let budget = Budget::new(meter);
         for (left, right) in left.iter().zip(right) {
             budget.work(1)?;
             for (left, right) in left.iter().zip(right) {
@@ -680,10 +661,7 @@ impl StepPolicy {
         monitors: &[Vec<u8>],
         meter: &mut Meter,
     ) -> Result<Vec<Vec<u8>>, PolicyStateError> {
-        let budget = Budget {
-            meter: RefCell::new(meter),
-            stopped: RefCell::new(None),
-        };
+        let budget = Budget::new(meter);
         let mut output = Vec::new();
         budget.growth(&mut output, monitors.len())?;
         for monitor in monitors {
@@ -706,10 +684,7 @@ impl StepPolicy {
         states: &[PolicyState],
         meter: &mut Meter,
     ) -> Result<Vec<u8>, PolicyStateError> {
-        let budget = Budget {
-            meter: RefCell::new(meter),
-            stopped: RefCell::new(None),
-        };
+        let budget = Budget::new(meter);
         budget.work(1)?;
         if contexts.len() != states.len() {
             return Err(PolicyStateError::Invalid);
@@ -751,10 +726,7 @@ impl StepPolicy {
         bytes: &[u8],
         meter: &mut Meter,
     ) -> Result<Vec<PolicyState>, PolicyStateError> {
-        let budget = Budget {
-            meter: RefCell::new(meter),
-            stopped: RefCell::new(None),
-        };
+        let budget = Budget::new(meter);
         let mut input = bytes;
         if take_count(&mut input, &budget)? != contexts.len() {
             return Err(PolicyStateError::Invalid);
@@ -770,7 +742,7 @@ impl StepPolicy {
                 IdentityLimits::default().input_bytes,
                 &mut Provision(&budget),
             );
-            if let Some(error) = budget.stopped.borrow_mut().take() {
+            if let Some(error) = budget.take_stopped() {
                 return Err(error);
             }
             let document = document.map_err(|error| match error {

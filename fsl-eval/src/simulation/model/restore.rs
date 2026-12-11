@@ -46,17 +46,58 @@ impl ModelRestoreBudget for ReconstructionBudget {
 
 /// Adapts the model's caller-owned key budget to the source-free probabilistic
 /// key writer interface.
-pub(crate) struct ProbabilisticKeyBudgetAdapter<'a> {
-    budget: &'a mut dyn ModelKeyBudget,
+pub struct ProbabilisticKeyBudgetAdapter<'a, 'budget> {
+    budget: &'a std::cell::RefCell<&'budget mut dyn ModelKeyBudget>,
 }
 
-impl<'a> ProbabilisticKeyBudgetAdapter<'a> {
-    pub(crate) fn new(budget: &'a mut dyn ModelKeyBudget) -> Self {
+impl<'a, 'budget> ProbabilisticKeyBudgetAdapter<'a, 'budget> {
+    /// Wrap the same caller budget used by the surrounding key writer.
+    pub fn new(budget: &'a std::cell::RefCell<&'budget mut dyn ModelKeyBudget>) -> Self {
         Self { budget }
     }
 }
 
-impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget for ProbabilisticKeyBudgetAdapter<'_> {
+impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget
+    for ProbabilisticKeyBudgetAdapter<'_, '_>
+{
+    #[implements("FR-196-AC-6", "FR-196-AC-9")]
+    fn integer_text(
+        &mut self,
+        value: &Integer,
+        max_bytes: u64,
+    ) -> Result<String, filament_canonical::Error> {
+        let mut budget = self.budget.borrow_mut();
+        budget
+            .integer(value)
+            .map_err(|_| filament_canonical::Error::ReservationDenied { requested: 0 })?;
+        fsl_foundation::scalar_wire::integer_text(value, max_bytes, Some(&mut **budget))
+    }
+
+    #[implements("FR-196-AC-6", "FR-196-AC-9")]
+    fn encode_reference<S: filament_canonical::Sink + ?Sized>(
+        &mut self,
+        reference: &filament_exact::ObjectReference,
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
+        super::encode::encode_reference(reference, writer)
+    }
+}
+
+/// Adapts the model's restoration budget to the source-free fraction decoder.
+pub struct ProbabilisticRestoreBudgetAdapter<'a> {
+    budget: &'a mut dyn ModelRestoreBudget,
+}
+
+impl<'a> ProbabilisticRestoreBudgetAdapter<'a> {
+    /// Wrap the caller's existing key budget and exact arithmetic meter.
+    pub fn new(budget: &'a mut dyn ModelRestoreBudget) -> Self {
+        Self { budget }
+    }
+}
+
+impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget
+    for ProbabilisticRestoreBudgetAdapter<'_>
+{
     #[implements("FR-196-AC-6", "FR-196-AC-9")]
     fn integer_text(
         &mut self,
@@ -67,6 +108,48 @@ impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget for ProbabilisticKey
             .integer(value)
             .map_err(|_| filament_canonical::Error::ReservationDenied { requested: 0 })?;
         fsl_foundation::scalar_wire::integer_text(value, max_bytes, Some(&mut *self.budget))
+    }
+
+    #[implements("FR-196-AC-6", "FR-196-AC-9")]
+    fn encode_reference<S: filament_canonical::Sink + ?Sized>(
+        &mut self,
+        reference: &filament_exact::ObjectReference,
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
+        super::encode::encode_reference(reference, writer)
+    }
+}
+
+impl fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudget
+    for ProbabilisticRestoreBudgetAdapter<'_>
+{
+    fn work(
+        &mut self,
+        units: u64,
+    ) -> Result<(), fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError> {
+        IntegerDecimalBudget::work(&mut *self.budget, units)
+            .map_err(|_| fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError::Denied)
+    }
+
+    fn reserve(
+        &mut self,
+        bytes: usize,
+    ) -> Result<(), fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError> {
+        Reservation::reserve(&mut *self.budget, bytes)
+            .map_err(|_| fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError::Denied)
+    }
+
+    fn integer(
+        &mut self,
+        value: &Integer,
+    ) -> Result<(), fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError> {
+        self.budget
+            .integer(value)
+            .map_err(|_| fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError::Denied)
+    }
+
+    fn meter(&mut self) -> &mut Meter {
+        self.budget.meter()
     }
 }
 
@@ -88,6 +171,18 @@ pub enum ModelRestoreError {
     /// A scalar value admission exhausted the actual caller meter.
     #[error("model restoration scalar admission stopped: {0:?}")]
     Accounting(Box<filament_exact::Incomplete>),
+}
+
+impl From<fsl_eval_kernel::probabilistic::ProbabilisticRestoreError> for ModelRestoreError {
+    fn from(error: fsl_eval_kernel::probabilistic::ProbabilisticRestoreError) -> Self {
+        use fsl_eval_kernel::probabilistic::ProbabilisticRestoreError as KernelError;
+        match error {
+            KernelError::Malformed(reason) => Self::Malformed(reason),
+            KernelError::Denied => ModelKeyError::Denied.into(),
+            KernelError::SizeOverflow => ModelKeyError::SizeOverflow.into(),
+            KernelError::Accounting(error) => Self::Accounting(error),
+        }
+    }
 }
 #[implements("FR-120-AC-42", "FR-259-AC-7")]
 fn read_error(error: filament_canonical::ReadError, identity: IdentityLimits) -> ModelRestoreError {

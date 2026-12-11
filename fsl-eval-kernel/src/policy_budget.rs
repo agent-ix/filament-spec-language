@@ -5,12 +5,21 @@ use filament_canonical::{Error, Reservation, ReservationDenied, Sink};
 use filament_exact::{Charge, ChargePoint, Integer, Meter};
 use std::cell::RefCell;
 use std::mem::size_of;
-pub(crate) struct Budget<'a> {
-    pub(crate) meter: RefCell<&'a mut Meter>,
-    pub(crate) stopped: RefCell<Option<PolicyStateError>>,
+pub struct Budget<'a> {
+    meter: RefCell<&'a mut Meter>,
+    stopped: RefCell<Option<PolicyStateError>>,
 }
 impl Budget<'_> {
-    pub(crate) fn pay(&self, charge: Charge) -> Result<(), PolicyStateError> {
+    /// Create a policy budget over the caller's existing meter.
+    pub fn new(meter: &mut Meter) -> Budget<'_> {
+        Budget {
+            meter: RefCell::new(meter),
+            stopped: RefCell::new(None),
+        }
+    }
+
+    /// Admit one charge against the caller's existing meter.
+    pub fn pay(&self, charge: Charge) -> Result<(), PolicyStateError> {
         let mut meter = self.meter.borrow_mut();
         if let Some(cause) = meter.cancel().and_then(filament_exact::Cancel::cause) {
             return Err(PolicyStateError::Cancelled(cause));
@@ -25,21 +34,20 @@ impl Budget<'_> {
             ),
         }
     }
-    pub(crate) fn work(&self, units: usize) -> Result<(), PolicyStateError> {
+    /// Admit model work units.
+    pub fn work(&self, units: usize) -> Result<(), PolicyStateError> {
         self.pay(Charge::new(ChargePoint::ModelCandidate).work(Integer::from(units)))
     }
-    pub(crate) fn reserve(&self, bytes: usize) -> Result<(), PolicyStateError> {
+    /// Reserve retained bytes.
+    pub fn reserve(&self, bytes: usize) -> Result<(), PolicyStateError> {
         self.pay(
             Charge::new(ChargePoint::ModelCandidate)
                 .work(Integer::zero())
                 .results(u64::try_from(bytes).map_err(|_| PolicyStateError::Invalid)?),
         )
     }
-    pub(crate) fn growth<T>(
-        &self,
-        values: &mut Vec<T>,
-        extra: usize,
-    ) -> Result<(), PolicyStateError> {
+    /// Admit and perform vector growth before inserting `extra` values.
+    pub fn growth<T>(&self, values: &mut Vec<T>, extra: usize) -> Result<(), PolicyStateError> {
         let needed = values
             .len()
             .checked_add(extra)
@@ -58,13 +66,15 @@ impl Budget<'_> {
         }
         Ok(())
     }
-    pub(crate) fn copy(&self, output: &mut Vec<u8>, bytes: &[u8]) -> Result<(), PolicyStateError> {
+    /// Account for and append a byte slice.
+    pub fn copy(&self, output: &mut Vec<u8>, bytes: &[u8]) -> Result<(), PolicyStateError> {
         self.work(bytes.len())?;
         self.growth(output, bytes.len())?;
         output.extend_from_slice(bytes);
         Ok(())
     }
-    pub(crate) fn compare_bytes(
+    /// Compare byte slices while charging each compared byte.
+    pub fn compare_bytes(
         &self,
         left: &[u8],
         right: &[u8],
@@ -79,7 +89,8 @@ impl Budget<'_> {
         self.work(1)?;
         Ok(left.len().cmp(&right.len()))
     }
-    pub(crate) fn compare_declarations(
+    /// Compare declaration identities in their established order.
+    pub fn compare_declarations(
         &self,
         left: &filament_checked::key::DeclarationKey,
         right: &filament_checked::key::DeclarationKey,
@@ -91,13 +102,15 @@ impl Budget<'_> {
         }
         self.compare_bytes(left.node.as_bytes(), right.node.as_bytes())
     }
-    pub(crate) fn text(&self, text: &str) -> Result<String, PolicyStateError> {
+    /// Copy text into caller-budgeted owned storage.
+    pub fn text(&self, text: &str) -> Result<String, PolicyStateError> {
         let mut bytes = Vec::new();
         self.copy(&mut bytes, text.as_bytes())?;
         self.work(bytes.len())?;
         String::from_utf8(bytes).map_err(|_| PolicyStateError::Invalid)
     }
-    pub(crate) fn compare_effectives(
+    /// Compare effective identities in their established order.
+    pub fn compare_effectives(
         &self,
         left: &filament_exact::EffectiveId,
         right: &filament_exact::EffectiveId,
@@ -121,7 +134,8 @@ impl Budget<'_> {
         }
         Ok(std::cmp::Ordering::Equal)
     }
-    pub(crate) fn equal_effectives(
+    /// Test effective identity equality while charging traversal.
+    pub fn equal_effectives(
         &self,
         left: &filament_exact::EffectiveId,
         right: &filament_exact::EffectiveId,
@@ -142,7 +156,8 @@ impl Budget<'_> {
         }
         Ok(true)
     }
-    pub(crate) fn effective(
+    /// Clone an effective identity under the existing caller's budget.
+    pub fn effective(
         &self,
         effective: &filament_exact::EffectiveId,
     ) -> Result<filament_exact::EffectiveId, PolicyStateError> {
@@ -161,17 +176,28 @@ impl Budget<'_> {
                 }
             })
     }
-    pub(crate) fn bridge(&self, error: PolicyStateError) -> Error {
+    /// Preserve the first policy failure while unwinding through a writer.
+    pub fn bridge(&self, error: PolicyStateError) -> Error {
         if self.stopped.borrow().is_none() {
             *self.stopped.borrow_mut() = Some(error);
         }
         Error::ReservationDenied { requested: 0 }
     }
-    pub(crate) fn event(&self, units: usize) -> Result<(), Error> {
+    /// Admit an event and map refusal to the canonical writer error.
+    pub fn event(&self, units: usize) -> Result<(), Error> {
         self.work(units).map_err(|error| self.bridge(error))
     }
+
+    /// Take the first policy error retained while a writer unwound.
+    pub fn take_stopped(&self) -> Option<PolicyStateError> {
+        self.stopped.borrow_mut().take()
+    }
 }
-pub(crate) struct Provision<'a, 'm>(pub(crate) &'a Budget<'m>);
+/// Reservation adapter that charges the policy budget.
+pub struct Provision<'a, 'm>(
+    /// The shared policy budget.
+    pub &'a Budget<'m>,
+);
 impl Reservation for Provision<'_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         self.0.reserve(bytes).map_err(|error| {
@@ -180,9 +206,12 @@ impl Reservation for Provision<'_, '_> {
         })
     }
 }
-pub(crate) struct Output<'a, 'm> {
-    pub(crate) budget: &'a Budget<'m>,
-    pub(crate) bytes: Vec<u8>,
+/// Canonical byte sink backed by policy-budgeted storage.
+pub struct Output<'a, 'm> {
+    /// The shared policy budget used by this output.
+    pub budget: &'a Budget<'m>,
+    /// Bytes accepted by the output sink.
+    pub bytes: Vec<u8>,
 }
 impl Sink for Output<'_, '_> {
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
@@ -193,7 +222,7 @@ impl Sink for Output<'_, '_> {
 }
 
 /// Borrow the existing FR-181 declaration projection for ordering instances.
-pub(crate) fn declaration_bytes(
+pub fn declaration_bytes(
     key: &filament_checked::key::DeclarationKey,
     budget: &Budget<'_>,
 ) -> Result<Vec<u8>, PolicyStateError> {

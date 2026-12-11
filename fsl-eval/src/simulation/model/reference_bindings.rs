@@ -487,7 +487,7 @@ impl ReferenceBindings {
         &self,
         graph: &CheckedGraph,
         clause: &CheckedTemporalClauseNode,
-        budget: &crate::policy_budget::Budget<'_>,
+        budget: &fsl_eval_kernel::policy_budget::Budget<'_>,
     ) -> Result<bool, crate::automaton::PolicyStateError> {
         let mut complete = true;
         temporal_roots(clause, &mut || budget.work(1), &mut |root| {
@@ -528,7 +528,7 @@ impl ReferenceBindings {
         populations: &[StatePopulation],
         universes: &BTreeMap<filament_checked::key::DeclarationKey, Vec<String>>,
         initial: &[ModelSimState],
-        budget: &crate::policy_budget::Budget<'_>,
+        budget: &fsl_eval_kernel::policy_budget::Budget<'_>,
     ) -> Result<Self, super::letters::LettersPreparationError> {
         // ModelSystem stores a base admission; per-clause overlays never replace it.
         debug_assert!(self.additional.is_empty());
@@ -692,7 +692,7 @@ fn temporal_roots<'a, E>(
 fn literal_refs<'a>(
     graph: &'a CheckedGraph,
     root: CheckedNode<'a>,
-    budget: &crate::policy_budget::Budget<'_>,
+    budget: &fsl_eval_kernel::policy_budget::Budget<'_>,
 ) -> Result<Vec<(&'a EffectiveId, &'a [u8])>, crate::automaton::PolicyStateError> {
     let mut visited = Vec::new();
     let mut pending = Vec::new();
@@ -773,7 +773,7 @@ fn resolve_literals(
     Ok(bindings)
 }
 
-struct Preparation<'b, 'm>(Option<&'b crate::policy_budget::Budget<'m>>);
+struct Preparation<'b, 'm>(Option<&'b fsl_eval_kernel::policy_budget::Budget<'m>>);
 impl Preparation<'_, '_> {
     fn work_units(&self, units: u64) -> Result<(), crate::automaton::PolicyStateError> {
         self.work(usize::try_from(units).map_err(|_| crate::automaton::PolicyStateError::Invalid)?)
@@ -880,7 +880,7 @@ fn resolve_literal(
     populations: &[StatePopulation],
     universes: &BTreeMap<filament_checked::key::DeclarationKey, Vec<String>>,
     initial: &[ModelSimState],
-    budget: Option<&crate::policy_budget::Budget<'_>>,
+    budget: Option<&fsl_eval_kernel::policy_budget::Budget<'_>>,
 ) -> Result<ReferenceBinding, super::letters::LettersPreparationError> {
     let prep = Preparation(budget);
     prep.work(literal.identity.len())?;

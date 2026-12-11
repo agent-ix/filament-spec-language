@@ -151,8 +151,10 @@ pub fn from_canonical_bytes_with_budget(
 pub(crate) mod probabilistic;
 mod reference_bindings;
 mod restore;
-pub(crate) use restore::ProbabilisticKeyBudgetAdapter;
-pub use restore::{ModelRestoreBudget, ModelRestoreError};
+pub use restore::{
+    ModelRestoreBudget, ModelRestoreError, ProbabilisticKeyBudgetAdapter,
+    ProbabilisticRestoreBudgetAdapter,
+};
 mod refine;
 mod state_predicate;
 mod symbolic;
@@ -296,7 +298,7 @@ impl<'k> SelectedKeys<'k> for BTreeSet<&'k str> {
 /// The selected keys of a metered listing: each inspection and byte
 /// comparison is charged, and capacity is reserved before it grows.
 struct MeteredKeys<'k, 'b, 'm> {
-    budget: &'b crate::policy_budget::Budget<'m>,
+    budget: &'b fsl_eval_kernel::policy_budget::Budget<'m>,
     keys: Vec<&'k str>,
 }
 
@@ -5736,11 +5738,8 @@ impl<'a> ModelSystem<'a> {
         meter: &mut Meter,
     ) -> Result<Vec<ModelInstance>, crate::automaton::PolicyStateError> {
         use crate::automaton::PolicyStateError;
-        use crate::policy_budget::{declaration_bytes, Budget};
-        let budget = Budget {
-            meter: std::cell::RefCell::new(meter),
-            stopped: std::cell::RefCell::new(None),
-        };
+        use fsl_eval_kernel::policy_budget::{declaration_bytes, Budget};
+        let budget = Budget::new(meter);
         budget.work(0)?;
         let ValueType::Reference(parameter) = over else {
             return Ok(Vec::new());
@@ -5851,7 +5850,7 @@ impl<'a> ModelSystem<'a> {
     fn universe_with_budget(
         &self,
         population: &DeclarationKey,
-        budget: &crate::policy_budget::Budget<'_>,
+        budget: &fsl_eval_kernel::policy_budget::Budget<'_>,
     ) -> Result<Option<&Vec<String>>, crate::automaton::PolicyStateError> {
         for (candidate, keys) in &self.universes {
             budget.work(1)?;
@@ -5866,7 +5865,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         population: &fsl_semantics::model::state::StatePopulation,
         parameter: &EffectiveId,
-        budget: &crate::policy_budget::Budget<'_>,
+        budget: &fsl_eval_kernel::policy_budget::Budget<'_>,
     ) -> Result<bool, crate::automaton::PolicyStateError> {
         for member in &population.member_types {
             budget.work(1)?;

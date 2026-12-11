@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Canonical eight-member bounded-measure product keys (FR-196).
 
-use super::{Accumulator, Amount, MeasurePhase, MonitorState};
-use crate::simulation::model::ModelKeyBudget;
+use super::{
+    Accumulator, Amount, MeasurePhase, MonitorState, ProbabilisticKeyBudget,
+    ProbabilisticRestoreBudget, ProbabilisticRestoreBudgetError, ProbabilisticRestoreError,
+};
 use filament_canonical::{Encode, Error, NodeRef, Sink, Writer};
 use filament_exact::{Integer, NodeKey, ObjectReference, UnitId};
-use fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget;
 use ix_trace_rs::implements;
 use std::cell::RefCell;
 
@@ -23,7 +24,7 @@ pub struct RewardKey<'a> {
 /// Borrowed canonical key source. The model is the parsed complete simulation
 /// state body; the caller admits its bytes through the model identity owner.
 /// Null instance, activation and pending select an origin, resolved position.
-pub struct MeasureProductKey<'a, 'budget> {
+pub struct MeasureProductKey<'a, 'budget, B: ProbabilisticKeyBudget> {
     /// The actual claim binding, absent when the claim has none.
     pub binding: Option<&'a ObjectReference>,
     /// Complete parsed model-state body.
@@ -37,7 +38,7 @@ pub struct MeasureProductKey<'a, 'budget> {
     /// Checked reward descriptor, present exactly for reward/weighted forms.
     pub reward: Option<RewardKey<'a>>,
     /// Cumulative caller work, representation and storage admission.
-    pub budget: &'a RefCell<&'budget mut dyn ModelKeyBudget>,
+    pub budget: &'a RefCell<&'budget mut B>,
     /// Actual raw identity byte ceiling for decimal rendering.
     pub max_bytes: u64,
 }
@@ -63,7 +64,7 @@ impl MeasureKeyDefect {
     }
 }
 
-impl MeasureProductKey<'_, '_> {
+impl<B: ProbabilisticKeyBudget> MeasureProductKey<'_, '_, B> {
     /// Validate structural control and reward members before budgeted encoding.
     ///
     /// # Errors
@@ -97,10 +98,9 @@ impl MeasureProductKey<'_, '_> {
         writer: &mut Writer<'_, S>,
     ) -> Result<(), Error> {
         let text = {
-            let mut budget = self.budget.borrow_mut();
-            let mut adapter =
-                crate::simulation::model::ProbabilisticKeyBudgetAdapter::new(&mut **budget);
-            adapter.integer_text(value, self.max_bytes)?
+            self.budget
+                .borrow_mut()
+                .integer_text(value, self.max_bytes)?
         };
         writer.string(&text)
     }
@@ -148,7 +148,7 @@ impl MeasureProductKey<'_, '_> {
     }
 }
 
-impl Encode for MeasureProductKey<'_, '_> {
+impl<B: ProbabilisticKeyBudget> Encode for MeasureProductKey<'_, '_, B> {
     #[implements("FR-196-AC-6", "FR-196-AC-9")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         self.validate()
@@ -156,7 +156,7 @@ impl Encode for MeasureProductKey<'_, '_> {
         writer.begin_array()?;
         writer.string("filament.probability-product-key/v1")?;
         match self.binding {
-            Some(binding) => crate::simulation::model::encode_reference(binding, writer)?,
+            Some(binding) => self.budget.borrow_mut().encode_reference(binding, writer)?,
             None => writer.null()?,
         }
         writer.null()?;
@@ -243,13 +243,13 @@ impl super::MeasurePlan<'_> {
         &self,
         control: NodeRef<'_>,
         accumulator: NodeRef<'_>,
-        budget: &mut dyn crate::simulation::model::ModelRestoreBudget,
-    ) -> Result<(MonitorState, Accumulator), crate::simulation::model::ModelRestoreError> {
-        use crate::simulation::model::ModelRestoreError as Stop;
+        budget: &mut dyn ProbabilisticRestoreBudget,
+    ) -> Result<(MonitorState, Accumulator), ProbabilisticRestoreError> {
         use filament_canonical::Node;
         use filament_exact::{
             OrderedOperands, OrderingOperator, Outcome, Rational, RationalArithmetic,
         };
+        use ProbabilisticRestoreError as Stop;
         let malformed = || Stop::Malformed("control");
         fn parts<const N: usize>(node: NodeRef<'_>) -> Result<[NodeRef<'_>; N], Stop> {
             let Node::Array(items) = node.node() else {
@@ -278,25 +278,22 @@ impl super::MeasurePlan<'_> {
         }
         fn rational(
             node: NodeRef<'_>,
-            budget: &mut dyn crate::simulation::model::ModelRestoreBudget,
+            budget: &mut dyn ProbabilisticRestoreBudget,
         ) -> Result<Rational, Stop> {
             let [n, d] = parts::<2>(node)?;
             let mut read = |node| -> Result<Integer, Stop> {
                 let text = text(node)?;
                 budget
                     .work(
-                        u64::try_from(text.len().saturating_mul(text.len())).map_err(|_| {
-                            Stop::Key(crate::simulation::model::ModelKeyError::SizeOverflow)
-                        })?,
+                        u64::try_from(text.len().saturating_mul(text.len()))
+                            .map_err(|_| Stop::SizeOverflow)?,
                     )
-                    .map_err(|_| Stop::Key(crate::simulation::model::ModelKeyError::Denied))?;
+                    .map_err(|_| Stop::Denied)?;
                 budget
                     .reserve(text.len().saturating_mul(4))
-                    .map_err(|_| Stop::Key(crate::simulation::model::ModelKeyError::Denied))?;
+                    .map_err(|_| Stop::Denied)?;
                 let value = text.parse().map_err(|_| Stop::Malformed("accumulator"))?;
-                budget
-                    .integer(&value)
-                    .map_err(|_| Stop::Key(crate::simulation::model::ModelKeyError::Denied))?;
+                budget.integer(&value).map_err(|_| Stop::Denied)?;
                 Ok(value)
             };
             let n = Rational::from_integer(read(n)?);
@@ -310,12 +307,10 @@ impl super::MeasurePlan<'_> {
         let super::MeasurePlan::Fraction { window, weight } = self else {
             return Err(malformed());
         };
-        budget
-            .work(1)
-            .map_err(|_| Stop::Key(crate::simulation::model::ModelKeyError::Denied))?;
+        budget.work(1).map_err(|_| Stop::Denied)?;
         budget
             .reserve(16 * std::mem::size_of::<NodeRef<'_>>())
-            .map_err(|_| Stop::Key(crate::simulation::model::ModelKeyError::Denied))?;
+            .map_err(|_| Stop::Denied)?;
         let [tag, remaining, phase] = parts::<3>(control)?;
         if text(tag)? != "fraction" {
             return Err(malformed());

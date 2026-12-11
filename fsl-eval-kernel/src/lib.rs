@@ -5,6 +5,7 @@ pub mod automaton;
 mod encoding;
 pub mod fairness;
 mod key;
+pub mod policy_budget;
 pub mod probabilistic;
 pub mod timed;
 

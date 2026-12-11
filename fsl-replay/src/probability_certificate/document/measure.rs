@@ -510,6 +510,9 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
                     .map_err(|error| key_parse_error(error, identity))
                 })
                 .transpose()?;
+            let mut key_budget_adapter =
+                fsl_eval::simulation::model::ProbabilisticKeyBudgetAdapter::new(&scope);
+            let key_budget = RefCell::new(&mut key_budget_adapter);
             let key = fsl_eval::probabilistic::key::MeasureProductKey {
                 binding,
                 model: model.root(),
@@ -521,7 +524,7 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
                     name: &reward.name,
                     unit: reward.unit.as_ref(),
                 }),
-                budget: &scope,
+                budget: &key_budget,
                 max_bytes: identity.input_bytes,
             };
             independent::key::validate(&key)?;

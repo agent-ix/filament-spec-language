@@ -17,13 +17,20 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use filament_canonical::{Reservation, ReservationDenied};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Meter, ObjectReference, WorkScope};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::probabilistic::key::{MeasureProductKey, RewardKey};
 use fsl_eval::probabilistic::{Accumulator, MeasureComparison, MeasurePayoff, MonitorState};
-use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, ModelSystem};
+use fsl_eval::simulation::model::{
+    ModelKeyBudget, ModelKeyError, ModelSystem, ProbabilisticKeyBudgetAdapter,
+};
 use fsl_eval::simulation::EncodingRefusal;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
@@ -32,11 +39,6 @@ use fsl_replay::{
     ProbabilityDocumentLimits, ProbabilityKeyAdmission, ProbabilityObjective,
     ProbabilityProductKey, ProbabilityRewardObjective,
 };
-use filament_checked::model::probabilistic::Bound;
-use filament_checked::model::probabilistic::BoundedMeasure;
-use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;
@@ -279,6 +281,8 @@ fn measure_product_key(
             let pending = pending
                 .map(|bytes| parse(bytes, identity, &budget))
                 .transpose()?;
+            let mut key_budget_adapter = ProbabilisticKeyBudgetAdapter::new(&budget);
+            let key_budget = RefCell::new(&mut key_budget_adapter);
             let key = MeasureProductKey {
                 binding,
                 model: model.root(),
@@ -290,7 +294,7 @@ fn measure_product_key(
                     name: &reward.name,
                     unit: reward.unit.as_ref(),
                 }),
-                budget: &budget,
+                budget: &key_budget,
                 max_bytes: identity.input_bytes,
             };
             key.validate()
