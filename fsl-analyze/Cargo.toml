@@ -75,7 +75,7 @@ tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c86
 # and the candidate that `Por::ample` decides on. Only the dev-dependency on
 # this crate enables the feature; no shipped build has the methods.
 [features]
-test-support = ["fsl-eval/test-support", "fsl-replay/test-support", "fsl-engine-kernel/test-support"]
+test-support = ["fsl-eval/test-support", "fsl-replay/test-support", "fsl-engine-kernel/test-support", "fsl-engine-arms/test-support"]
 engine-probe = ["fsl-eval/engine-probe"]
 [dev-dependencies]
 # Unit tests exercise the shared producer kernel's scripted test seam.
