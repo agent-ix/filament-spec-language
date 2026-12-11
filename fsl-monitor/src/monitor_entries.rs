@@ -687,27 +687,23 @@ pub fn spec_from_plan(plan: &TimedMonitorPlan) -> Result<EntrySpec, EntryRefusal
 
 /// The outcome codes the entries keep in a cell's `rep` and an activation's
 /// status.
-pub mod code {
-    /// Nothing reported yet.
-    pub const NONE: i64 = 0;
+pub(crate) mod code {
     /// `True`.
-    pub const TRUE: i64 = 1;
+    pub(crate) const TRUE: i64 = 1;
     /// `False`.
-    pub const FALSE: i64 = 2;
+    pub(crate) const FALSE: i64 = 2;
     /// `Pending`.
-    pub const PENDING: i64 = 3;
+    pub(crate) const PENDING: i64 = 3;
     /// `Indeterminate`.
-    pub const INDETERMINATE: i64 = 4;
-    /// `Failed(ReadingGapExceeded)`.
-    pub const FAILED: i64 = 6;
+    pub(crate) const INDETERMINATE: i64 = 4;
     /// `Incomplete(LimitReached{activation})`.
-    pub const ACTIVATION: i64 = 7;
+    pub(crate) const ACTIVATION: i64 = 7;
     /// An `Incomplete(LimitReached{atom_projection})` outcome is this plus
     /// the atom's formula index (FSpec FR-487-AC-12).
-    pub const ATOM_BASE: i64 = 1_000;
+    pub(crate) const ATOM_BASE: i64 = 1_000;
     /// An `Incomplete(LimitReached{event_buffer})` outcome is this plus the
     /// buffer capacity.
-    pub const BUFFER_BASE: i64 = 2_000;
+    pub(crate) const BUFFER_BASE: i64 = 2_000;
 }
 
 /// The identifiers of the generated declarations.
@@ -717,13 +713,13 @@ pub mod names {
     /// The inputs record.
     pub const INPUTS: &str = "Inputs";
     /// The record of atom truths a cell keeps.
-    pub const ATOMS: &str = "Atoms";
+    pub(crate) const ATOMS: &str = "Atoms";
     /// The scope record.
     pub const SCOPE: &str = "Scope";
     /// The result record.
     pub const RESULT: &str = "Result";
     /// The outcome union.
-    pub const OUTCOME: &str = "Outcome";
+    pub(crate) const OUTCOME: &str = "Outcome";
     /// The `init` entry.
     pub const INIT: &str = "monitorInit";
     /// The `on_event` entry.

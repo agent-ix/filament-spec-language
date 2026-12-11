@@ -1225,8 +1225,11 @@ dependencies = [
  "fsl-command",
  "fsl-cst",
  "fsl-definitional-reference",
+ "fsl-engine-arms",
+ "fsl-engine-explicit",
  "fsl-engine-kernel",
  "fsl-engine-plan",
+ "fsl-engine-zone",
  "fsl-eval",
  "fsl-forms",
  "fsl-foundation",
@@ -1405,6 +1408,57 @@ dependencies = [
 ]
 
 [[package]]
+name = "fsl-engine-arms"
+version = "0.2.4"
+dependencies = [
+ "filament-checked",
+ "filament-exact",
+ "filament-semantic-value",
+ "fsl-engine-kernel",
+ "fsl-eval",
+ "fsl-foundation",
+ "fsl-package",
+ "fsl-replay",
+ "fsl-route",
+ "fsl-semantics",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "serde_json",
+]
+
+[[package]]
+name = "fsl-engine-explicit"
+version = "0.2.4"
+dependencies = [
+ "filament-canonical",
+ "filament-checked",
+ "filament-contract-model",
+ "filament-exact",
+ "filament-semantic-value",
+ "filament-specification-qualification",
+ "filament-walk",
+ "fsl-cst",
+ "fsl-engine-kernel",
+ "fsl-eval",
+ "fsl-forms",
+ "fsl-foundation",
+ "fsl-model-intake",
+ "fsl-package",
+ "fsl-package-base",
+ "fsl-replay",
+ "fsl-route",
+ "fsl-semantics",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
+ "serde",
+ "serde_json",
+ "sha2",
+ "smallvec",
+ "thiserror",
+]
+
+[[package]]
 name = "fsl-engine-kernel"
 version = "0.2.4"
 dependencies = [
@@ -1451,6 +1505,35 @@ dependencies = [
  "fsl-replay",
  "fsl-semantics",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "fsl-engine-zone"
+version = "0.2.4"
+dependencies = [
+ "base64 0.22.1",
+ "filament-canonical",
+ "filament-checked",
+ "filament-exact",
+ "filament-semantic-value",
+ "fsl-certificate-mutation",
+ "fsl-cst",
+ "fsl-definitional-reference",
+ "fsl-engine-kernel",
+ "fsl-eval",
+ "fsl-forms",
+ "fsl-foundation",
+ "fsl-model-intake",
+ "fsl-package",
+ "fsl-replay",
+ "fsl-route",
+ "fsl-semantics",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
  "serde_json",
  "thiserror",
 ]
@@ -1793,6 +1876,7 @@ dependencies = [
  "fsl-inspect",
  "fsl-model-intake",
  "fsl-package",
+ "fsl-package-base",
  "fsl-replay",
  "fsl-route",
  "fsl-semantics",
@@ -4242,6 +4326,7 @@ dependencies = [
  "fsl-jit",
  "fsl-model-intake",
  "fsl-package",
+ "fsl-package-base",
  "fsl-qualification",
  "fsl-replay",
  "fsl-route",

@@ -436,12 +436,6 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> settle, spine -> settle"
 
 [[item]]
-item = "scalar::ScalarAgreement"
-class = "invert"
-held_by = []
-note = "envelopes -> engine"
-
-[[item]]
 item = "spine::call::CallIncomplete"
 class = "move-down"
 held_by = ["#4555", "#4939"]

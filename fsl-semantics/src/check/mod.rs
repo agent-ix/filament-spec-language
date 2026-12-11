@@ -181,52 +181,39 @@ mod graph_publish;
 mod observations;
 pub(crate) use observations::observations_of;
 
-/// The selected model population covering `object` by conformance.
-///
-/// # Errors
-/// Returns the ascending declaration keys when several populations cover the object.
-#[implements("FR-104-AC-5")]
-pub fn covering_population(
-    model: &fsl_semantics_model::model::state::StateModel,
-    object: filament_exact::EffectiveId,
-) -> Result<
-    Option<filament_checked::model::population::PopulationDomain>,
-    Vec<filament_checked::key::DeclarationKey>,
-> {
+/// Establish and retain the selected population domains once for later model
+/// reads. Runtime lookup still chooses domains using its evaluation-time type.
+#[implements("FR-104-AC-5", "FR-336-AC-7")]
+pub fn retain_model_population_domains(
+    model: &mut fsl_semantics_model::model::state::StateModel,
+) {
     let tables = fsl_semantics_model::model::state::selected_declaration_tables(model);
-    let no_bounds = std::collections::BTreeMap::new();
-    let tables: Vec<_> = tables.iter().map(|table| (table, &no_bounds)).collect();
-    fsl_semantics_model::model::state::population_candidates(
-        &tables,
-        object,
-        model.type_environment(),
-    )
-    .map(|candidate| {
-        candidate.map(|(member, ordinal, maximum)| {
-            filament_checked::construct::population_domain(member, ordinal, maximum)
+    let mut package_roots = std::collections::BTreeSet::new();
+    let domains = tables
+        .iter()
+        .filter(|table| package_roots.insert(table.selection.identity.as_str()))
+        .flat_map(|table| {
+            table
+                .population_domains()
+                .filter_map(|(ordinal, population, canonical)| {
+                    let members = population
+                        .member_types
+                        .iter()
+                        .filter_map(|member| {
+                            table.types.iter().find_map(|(identity, declared)| {
+                                (declared == member).then(|| identity.clone())
+                            })
+                        })
+                        .collect();
+                    Some((
+                        population.key.clone(),
+                        members,
+                        filament_checked::construct::population_domain(canonical, ordinal, None),
+                    ))
+                })
         })
-    })
-}
-
-/// The selected model populations whose member types overlap `object`.
-#[implements("FR-336-AC-7")]
-pub fn overlapping_populations(
-    model: &fsl_semantics_model::model::state::StateModel,
-    object: filament_exact::EffectiveId,
-) -> Vec<filament_checked::model::population::PopulationDomain> {
-    let tables = fsl_semantics_model::model::state::selected_declaration_tables(model);
-    let no_bounds = std::collections::BTreeMap::new();
-    let tables: Vec<_> = tables.iter().map(|table| (table, &no_bounds)).collect();
-    fsl_semantics_model::model::state::overlapping_population_candidates(
-        &tables,
-        object,
-        model.type_environment(),
-    )
-    .into_iter()
-    .map(|(member, ordinal, maximum)| {
-        filament_checked::construct::population_domain(member, ordinal, maximum)
-    })
-    .collect()
+        .collect();
+    model.retain_population_domains(domains);
 }
 mod hybrid;
 mod hybrid_locus;
@@ -255,9 +242,8 @@ mod references;
 mod refinement;
 mod refusal;
 mod region;
-#[macro_use]
 mod retaining;
-use retaining::{CheckRun, Cx, ProtocolRefusals, StateClauseRefusals};
+use retaining::{CheckRun, ProtocolRefusals, StateClauseRefusals};
 mod reward_validation;
 pub(crate) mod step_read;
 #[cfg(any(test, feature = "test-support"))]
@@ -1225,9 +1211,8 @@ pub struct SourceCheckedGraph {
     /// FR-230/FR-251: exact checked time-unit scales used for timed clauses.
     time_units: time_units::TimeUnits,
     /// The FSL facts of each state clause, by its identity and claim.
-    state_clause_facts: std::sync::Arc<
-        BTreeMap<(filament_exact::NodeKey, filament_exact::Origin), source_facts::StateClauseFacts>,
-    >,
+    state_clause_facts:
+        std::sync::Arc<BTreeMap<source_facts::StateClauseKey, source_facts::StateClauseFacts>>,
     /// The FSL facts of each kept operation clause.
     operation_clause_facts: std::sync::Arc<
         BTreeMap<source_facts::OperationClauseKey, source_facts::OperationClauseFacts>,
@@ -2356,14 +2341,22 @@ impl PackageDeclarations {
             },
             &run,
         )?;
-        let mut cx = Cx::new(remaining, run, protocol_check_refusals);
-        cx.take_environment(claimed.environment, spans);
-        cx.take_functions(functions, budget);
-        cx.take_protocols(recorded.protocols, recorded.clauses, checked.unit_refusals);
-        cx.take_claims(recorded.claims, claimed.task_sets);
-        cx.take_lowered(lowered.lowered, lowered.time_sources);
-        cx.take_records(recorded.records);
-        retaining::stage_assemble_graph(&mut cx)
+        retaining::assembly::assemble(
+            retaining::assembly::Input {
+                remaining,
+                environment: claimed.environment,
+                spans,
+                functions,
+                budget,
+                task_sets: claimed.task_sets,
+                lowered: lowered.lowered,
+                time_sources: lowered.time_sources,
+                recorded,
+                unit_refusals: checked.unit_refusals,
+            },
+            &run,
+            protocol_check_refusals,
+        )
     }
 }
 

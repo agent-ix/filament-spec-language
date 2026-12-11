@@ -199,9 +199,9 @@ fn identities(
 ) -> Result<fsl_package::ReadIdentityRows> {
     fsl_package::ReadIdentityRows::read(bytes, package, budget).map_err(|error| {
         let native = match &error {
-            fsl_package::IdentityFileRefusal::Native(native) => {
-                Some(fsl_package_base::NativeJoinFailure::from((**native).clone()))
-            }
+            fsl_package::IdentityFileRefusal::Native(native) => Some(
+                fsl_package_base::NativeJoinFailure::from((**native).clone()),
+            ),
             fsl_package::IdentityFileRefusal::Rows(rows) => {
                 Some(fsl_package_base::NativeJoinFailure::from(*rows))
             }
@@ -212,7 +212,12 @@ fn identities(
         }) {
             return RunCause::AnalyzePackage {
                 code: fsl_foundation::Code::StageLimitExceeded,
-                cause: Some(denial.limit.kind().catalog_cause().to_owned()),
+                cause: Some(
+                    fsl_package_base::internal::native_join_limit_error_limit(&denial)
+                        .kind()
+                        .catalog_cause()
+                        .to_owned(),
+                ),
                 pointer: None,
                 message: format!("{file}: {denial:?}"),
             };
@@ -926,7 +931,10 @@ mod tests {
                 .limit()
                 .expect("the native owner attaches its typed stage limit");
             assert!(
-                matches!(refusal.native, fsl_package_base::NativeJoinFailure::Limit(_)),
+                matches!(
+                    refusal.native,
+                    fsl_package_base::NativeJoinFailure::Limit(_)
+                ),
                 "{refusal:?}"
             );
             assert_eq!(refusal.native.setting(), Some(setting), "{refusal:?}");
@@ -945,7 +953,8 @@ mod tests {
             );
             // The closure holds no enum rows, so the pass ends in the
             // identity/type projection, which owns the last charge.
-            let fsl_package_base::NativeJoinFailure::Projection(projection) = refusal.native.native()
+            let fsl_package_base::NativeJoinFailure::Projection(projection) =
+                refusal.native.native()
             else {
                 panic!("the original projection owner is preserved: {refusal:?}");
             };

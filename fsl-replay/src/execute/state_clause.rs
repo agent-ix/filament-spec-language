@@ -373,7 +373,7 @@ pub(crate) fn prepare_state_clause(
     )?;
     let output_admission = OutputAdmission::new(OutputAdmissionLimits {
         work_units: request.accounting_limits().work_units,
-        output_bytes: limits.spine.package.emit().output_bytes,
+        output_bytes: fsl_package_base::internal::emit_limit_values(&limits.spine.package.emit()).0,
     });
     let compiled = recompile(&request, packages, &limits)?;
     let package_name = compiled.package.clone();

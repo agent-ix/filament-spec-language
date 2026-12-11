@@ -30,6 +30,7 @@ fsl-foundation = { path = "../fsl-foundation" }
 fsl-inspect = { path = "../fsl-inspect" }
 fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-package = { path = "../fsl-package" }
+fsl-package-base = { workspace = true }
 fsl-replay = { path = "../fsl-replay" }
 fsl-route = { path = "../fsl-route" }
 fsl-semantics = { path = "../fsl-semantics" }

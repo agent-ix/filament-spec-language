@@ -1585,13 +1585,14 @@ fn the_package_form_of_each_temporal_clause_equals_its_source_form() {
         .expect("the handoff's supply joins the package");
     let world = bare.world().expect("the package's declarations read");
     let selections = fsl_package::AnalysisView::model_selections(&bare);
-    let model = fsl_semantics::model::state::StateModel::new(
+    let mut model = fsl_semantics::model::state::StateModel::new(
         fsl_semantics::model::observation::ModelSelections::new(&selections, &[]),
         world.types(),
         handoff.compiled.packages(),
         ModelNormalizationLimits::default(),
     )
     .expect("the supplied domain package admits");
+    fsl_semantics::check::retain_model_population_domains(&mut model);
     let clauses = handoff.compiled.checked().checked().temporal_clauses();
     assert_eq!(clauses.len(), 4);
     for source in clauses {
@@ -1602,7 +1603,7 @@ fn the_package_form_of_each_temporal_clause_equals_its_source_form() {
             ))
             .unwrap_or_else(|refusal| panic!("{}: {refusal:?}", source.clause().name()));
         if let filament_exact::ValueType::Reference(object) = &form.over.1 {
-            form.populations = fsl_semantics::check::overlapping_populations(&model, object.clone());
+            form.populations = model.overlapping_populations(object.clone());
         }
         let (package, package_facts) = fsl_semantics::source::package_clause(
             form,

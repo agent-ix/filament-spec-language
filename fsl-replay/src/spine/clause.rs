@@ -2985,7 +2985,7 @@ fn run_compiled_value_invariants(
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: request.accounting.work_units,
-            output_bytes: compiled.emit.output_bytes,
+            output_bytes: fsl_package_base::internal::emit_limit_values(&compiled.emit).0,
         },
     );
     let package = compiled.program.checked.package();

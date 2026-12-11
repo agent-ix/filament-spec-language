@@ -602,13 +602,17 @@ impl CheckedHandoffSelection {
                     None if clocked => derived
                         .iter()
                         .find(|held| {
-                            held.declaration_span == hyper_facts.span()
-                                && held.trace.as_deref() == Some(quantifier.variable())
+                            let (_, _, _, span, trace) =
+                                fsl_package_base::internal::temporal_clock_selection_fields(held);
+                            span == hyper_facts.span()
+                                && trace.map(Box::as_ref) == Some(quantifier.variable())
                         })
                         .map(|held| {
+                            let (clock, _, _, _, _) =
+                                fsl_package_base::internal::temporal_clock_selection_fields(held);
                             clock_name().map(|clock_name| BindingRow {
                                 clock_name,
-                                clock: held.clock.clone(),
+                                clock: clock.clone(),
                             })
                         })
                         .transpose()?,

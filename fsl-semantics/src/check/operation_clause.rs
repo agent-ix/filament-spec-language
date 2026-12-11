@@ -16,6 +16,8 @@
 //! [`OperationContractClause`]: crate::model::domain_package::OperationContractClause
 //! [`SelectedModel::operation_clauses`]: crate::model::intake::SelectedModel::operation_clauses
 
+use std::collections::BTreeMap;
+
 use filament_checked::model::operation::ClauseOperation;
 use filament_exact::EffectiveId;
 use filament_semantic_value::location::{
@@ -93,12 +95,15 @@ pub(crate) fn operation_clause_key(
 }
 
 /// Build the provider clause of a kept operation contract (FR-702) and record
-/// its FSL facts. A kept clause is not a declaration in the emitted checked
+/// its FSL facts in `facts`. A kept clause is not a declaration in the emitted checked
 /// package.
 pub(crate) fn checked_operation_clause(
     declaration: &OperationClauseDeclaration,
     typed: TypedStateClause,
-    facts: &super::source_facts::SourceFactsCell,
+    facts: &mut BTreeMap<
+        super::source_facts::OperationClauseKey,
+        super::source_facts::OperationClauseFacts,
+    >,
 ) -> CheckedOperationClause {
     let TypedStateClause {
         parameters,
@@ -120,7 +125,7 @@ pub(crate) fn checked_operation_clause(
         slots,
         has_result,
     );
-    facts.set_operation_clause_facts(
+    facts.insert(
         operation_clause_key(&clause),
         super::source_facts::OperationClauseFacts {
             artifact: declaration.clause.artifact.clone(),

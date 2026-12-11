@@ -286,7 +286,8 @@ fn add_covering_population(
     object: EffectiveId,
     domains: &mut Domains,
 ) -> Result<(), OperationContractFact> {
-    let population = fsl_semantics::check::covering_population(model, object.clone())
+    let population = model
+        .covering_population(object.clone())
         .map_err(|_| OperationContractFact::AmbiguousSimulationPopulation)?;
     let Some(population) = population else {
         return Ok(());

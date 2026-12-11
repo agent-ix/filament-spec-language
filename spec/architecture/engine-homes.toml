@@ -30,7 +30,7 @@ max_lines = 73
 [ratchet]
 upward = 0
 sideways = 0
-scc_modules = 10
+scc_modules = 9
 
 [[crates]]
 name = "fsl-engine-kernel"
@@ -66,7 +66,9 @@ paths = ["exact_probabilistic"]
 [[crates]]
 name = "fsl-engine-zone"
 rank = 2
-paths = ["zone_check", "schedulability", "task_admission", "tie_rule"]
+# Implementations live in the producer crate; fsl-analyze keeps these names
+# only as public facade modules.
+paths = []
 
 [[crates]]
 name = "fsl-engine-statistical"
@@ -105,6 +107,7 @@ paths = [
     "hybrid_plan_adapter", "hybrid_plan_rendering", "plan_adapter",
     "tl_adapter", "tl_lowering_result", "transfer_adapter",
     "plan_search", "plan_source",
+    "schedulability", "task_admission", "tie_rule", "zone_check",
     # ADR-040 D-6: the protocol module root is the facade over the engine
     # files above and these adapter files.
     "protocol_analysis", "protocol_analysis::item",
