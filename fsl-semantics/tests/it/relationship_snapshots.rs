@@ -21,6 +21,7 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::relationship_extent::Resolution;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::key::PopulationKey;
@@ -29,7 +30,6 @@ use fsl_semantics::model::observation::{
     ClauseFacts, ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationLimits,
     ObservationRole, Provisions, SelectedAnchor, SelectedObject,
 };
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -409,7 +409,7 @@ fn set_instances(document: &mut Value, relationship: &str, instances: Vec<Value>
 // ---------------------------------------------------------------------------
 
 struct Admission {
-    graph: CheckedGraph,
+    graph: SourceCheckedGraph,
     packages: fsl_semantics::model::intake::ModelPackageInput,
 }
 

@@ -79,7 +79,7 @@ pub(crate) fn evidence_document(
 
 /// The facts the graph keeps beside the temporal clause `node`.
 pub(crate) fn temporal_facts<'g>(
-    graph: &'g fsl_semantics::CheckedGraph,
+    graph: &'g fsl_semantics::check::SourceCheckedGraph,
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> &'g fsl_semantics::source::TemporalClauseFacts {
     graph
@@ -94,7 +94,7 @@ pub(crate) fn temporal_facts<'g>(
 
 /// The facts the graph keeps beside the timed model `model`.
 pub(crate) fn timed_facts<'g>(
-    graph: &'g fsl_semantics::CheckedGraph,
+    graph: &'g fsl_semantics::check::SourceCheckedGraph,
     model: &filament_checked::model::timed::CheckedTimedModel,
 ) -> &'g fsl_semantics::source::TimedModelFacts {
     graph
@@ -109,7 +109,7 @@ pub(crate) fn timed_facts<'g>(
 
 /// The span of the declaration of state-graph claim `claim` of `graph`.
 pub(crate) fn state_graph_span(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
 ) -> fsl_foundation::Span {
     graph

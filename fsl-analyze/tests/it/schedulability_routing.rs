@@ -12,9 +12,9 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::schedulability::manifest;
 use fsl_route::request::items_from_requirements;
 use fsl_route::{CandidateOutcome, ProviderOrigin, Registry};
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{RequirementMap, RequirementRecord, SemanticCheckRefusal};
 use fsl_semantics::family::{ClaimExtent, Requirements};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 /// The requirements the checker routes every schedulability claim by.
@@ -83,7 +83,7 @@ pub(crate) struct RoutingExtra {
 /// provision of its one source.
 pub(crate) type World = crate::shared_world::World<RoutingExtra>;
 
-fn checked_graph(source: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn checked_graph(source: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     shared_world::declarations(
         source,

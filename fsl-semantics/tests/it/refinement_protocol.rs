@@ -16,11 +16,11 @@ use filament_exact::ValueType;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::Code;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     AbstractSide, CheckCause, RefinementCatalogNode, RefinementCause, RefinementSupport,
     SemanticCheckRefusal,
 };
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -132,7 +132,7 @@ fn check_over(
     body: &str,
     internals: Option<Value>,
     support: RefinementSupport,
-) -> Result<CheckedGraph, Vec<Found>> {
+) -> Result<SourceCheckedGraph, Vec<Found>> {
     let (spec, cas) = counters();
     let models: [(&str, &str, &[u8]); 2] = [(alias, SPEC, &spec), ("Impl", CAS, &cas)];
     let (text, declarations) = assemble(PROFILES, &models, body);
@@ -173,11 +173,11 @@ fn check(
     body: &str,
     internals: Option<Value>,
     support: RefinementSupport,
-) -> Result<CheckedGraph, Vec<Found>> {
+) -> Result<SourceCheckedGraph, Vec<Found>> {
     check_over("Spec", body, internals, support)
 }
 
-fn checked(body: &str, internals: Option<Value>) -> CheckedGraph {
+fn checked(body: &str, internals: Option<Value>) -> SourceCheckedGraph {
     check(body, internals, RefinementSupport::BUILD).unwrap_or_else(|found| {
         panic!(
             "{body}: {:?}",
@@ -203,7 +203,7 @@ fn only(found: &[Found]) -> &Found {
     only
 }
 
-fn the_refinement(graph: &CheckedGraph) -> Refinement<'_> {
+fn the_refinement(graph: &SourceCheckedGraph) -> Refinement<'_> {
     let all = refinements(graph);
     let [refinement] = all[..] else {
         panic!("one refinement: {:?}", graph.checked().refinements());
@@ -781,7 +781,7 @@ fn a_build_without_the_protocol_side_refuses_it_at_the_protocol_name() {
 #[trace("TC-552", "FR-147-AC-9")]
 #[test]
 fn the_internal_list_changes_the_node_body_and_not_its_key() {
-    let node_of = |graph: &CheckedGraph| {
+    let node_of = |graph: &SourceCheckedGraph| {
         let refinement = the_refinement(graph);
         let identity = keyed_refinement_node(refinement, "CasTwice");
         let written: Vec<String> = spellings(refinement)
@@ -1843,7 +1843,7 @@ fn memory_protocol(models: &[&str]) -> String {
 }
 
 /// The `(class, memory_model, drain)` memory entries of the concrete side.
-fn memory_entries(graph: &CheckedGraph) -> Vec<(String, String, Option<&'static str>)> {
+fn memory_entries(graph: &SourceCheckedGraph) -> Vec<(String, String, Option<&'static str>)> {
     the_refinement(graph)
         .class_catalog()
         .expect("protocol subject contributes a class catalog")
@@ -1891,7 +1891,7 @@ fn entry(class: &str, model: &str, drain: bool) -> (String, String, Option<&'sta
     )
 }
 
-fn memory_graph(models: &[&str]) -> CheckedGraph {
+fn memory_graph(models: &[&str]) -> SourceCheckedGraph {
     checked(
         &format!(
             "{}{}{}{}",

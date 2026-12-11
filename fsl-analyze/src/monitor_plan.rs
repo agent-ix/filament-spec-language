@@ -27,8 +27,8 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::CheckedBody;
 use filament_semantic_value::bound::TemporalUpper;
 use fsl_semantics::check::CheckedOperator;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 /// The FR-251 default event rate, `one event / microsecond`, expressed per
@@ -371,7 +371,7 @@ fn call_closure<'b>(
     roots: impl Iterator<Item = &'b CheckedBody>,
 ) -> Result<BTreeMap<NodeKey, CheckedBody>, MonitorPlanRefusal> {
     let mut helpers = BTreeMap::new();
-    let mut pending: Vec<(&CheckedGraph, CheckedBody)> = roots
+    let mut pending: Vec<(&SourceCheckedGraph, CheckedBody)> = roots
         .map(|body| (package.checker_record(), body.clone()))
         .collect();
     while let Some((graph, body)) = pending.pop() {
@@ -383,7 +383,7 @@ fn call_closure<'b>(
                 continue;
             }
             walk.extend(node.children());
-            let mut callees: Vec<(&CheckedGraph, usize)> = Vec::new();
+            let mut callees: Vec<(&SourceCheckedGraph, usize)> = Vec::new();
             match node.kind() {
                 NodeKind::Call { function, .. } => callees.push((graph, *function)),
                 NodeKind::ImportedCall {

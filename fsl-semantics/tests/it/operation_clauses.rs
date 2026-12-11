@@ -65,7 +65,7 @@ fn with_clauses(document: Vec<u8>, clauses: Vec<Value>) -> Vec<u8> {
 fn check(
     requires: &[(&str, &str)],
     ensures: &[(&str, &str)],
-) -> Result<fsl_semantics::CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let mut bump = operation("bump", json!([]), None, empty_frame());
     let mut clauses = Vec::new();
     let pre = clause_ref_entries("ConfigVersion", "Requires", requires, &mut clauses);
@@ -84,14 +84,14 @@ fn check(
 
 fn check_optional_parameter_clause(
     clause: &str,
-) -> Result<fsl_semantics::CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     check_optional_parameter_clause_with_type(clause, "ix://filament/native/Integer")
 }
 
 fn check_optional_parameter_clause_with_type(
     clause: &str,
     type_ref: &str,
-) -> Result<fsl_semantics::CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let mut bump = operation(
         "bump",
         json!([operation_parameter("bump", "amount", type_ref)]),

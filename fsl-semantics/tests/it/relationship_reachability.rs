@@ -11,6 +11,7 @@ use filament_checked::node::{EndSide, NodeKind};
 use filament_exact::{Presence, ValueType};
 use filament_semantic_value::declaration::FieldRef;
 use fsl_foundation::diagnostic::Code;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckCause, MemberCandidate, SemanticCheckRefusal};
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity,
@@ -18,7 +19,6 @@ use fsl_semantics::model::domain_package::{
     RelationshipEnd, RelationshipRecord, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
 };
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use RelationshipDirection::{Bidirectional, SourceToTarget, TargetToSource, Undirected};
@@ -272,11 +272,11 @@ pub(crate) fn package(extra: &[(&str, &str)]) -> DomainPackage {
 fn check_with(
     extra: &[(&str, &str)],
     declarations: &str,
-) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     crate::relationship_navigation::check_declarations(package(extra), declarations)
 }
 
-fn check(declarations: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check(declarations: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     check_with(&[], declarations)
 }
 
@@ -290,7 +290,7 @@ pub(crate) fn clause(kind: &str, operation: &str, body: &str) -> String {
 
 /// Each end-reachability node of clause `I`: its static type, relationship and
 /// role.
-fn reachabilities(graph: &CheckedGraph) -> Vec<(ValueType, DeclarationKey, String)> {
+fn reachabilities(graph: &SourceCheckedGraph) -> Vec<(ValueType, DeclarationKey, String)> {
     let body = graph
         .checked()
         .state_clause("I")
@@ -737,7 +737,7 @@ fn c15_the_walked_population_is_added_once_and_two_cover_ambiguously() {
 }
 
 /// The population domains the `claim` occurrence of the checked clause names.
-fn claim_domains(graph: &CheckedGraph) -> usize {
+fn claim_domains(graph: &SourceCheckedGraph) -> usize {
     use fsl_semantics::family::ClaimExtent;
     let counts: Vec<usize> = graph
         .requirements()

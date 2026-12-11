@@ -607,7 +607,8 @@ fn check_unit(
     source_identity: &str,
     checked_package: &str,
     emission_owner: Option<&mut fsl_package::UseEmissionBudget>,
-) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>
+{
     let mut declarations = shared_world::declarations(
         unit,
         &UnitSource {

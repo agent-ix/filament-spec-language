@@ -19,9 +19,9 @@ use fsl_package::CheckedPackage;
 use fsl_route::request::{items_from_requirements, ExtentClassification, RequestWriter};
 use fsl_route::routing::{route, RouteDisposition};
 use fsl_route::{CandidateOutcome, Registry};
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{AssemblyCause, AssemblyRefusal, PackageDeclarations, TypeFormFault};
 use fsl_semantics::family::{ClaimExtent, Requirements};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use super::request_builder::{check, package, registry, HEADER};
@@ -49,7 +49,7 @@ fn try_assemble(declarations: &str) -> Result<PackageDeclarations, AssemblyRefus
 }
 
 /// The parameter node `index` of function `name`.
-fn parameter(graph: &CheckedGraph, name: &str, index: usize) -> NodeKey {
+fn parameter(graph: &SourceCheckedGraph, name: &str, index: usize) -> NodeKey {
     graph
         .semantic_graph()
         .node(
@@ -63,7 +63,7 @@ fn parameter(graph: &CheckedGraph, name: &str, index: usize) -> NodeKey {
 }
 
 /// The type node of parameter `index` of function `name`.
-fn parameter_type(graph: &CheckedGraph, name: &str, index: usize) -> NodeKey {
+fn parameter_type(graph: &SourceCheckedGraph, name: &str, index: usize) -> NodeKey {
     graph
         .semantic_graph()
         .node(parameter(graph, name, index))
@@ -72,12 +72,12 @@ fn parameter_type(graph: &CheckedGraph, name: &str, index: usize) -> NodeKey {
 }
 
 /// The semantic form of node `key`, and its body as printed.
-fn form_and_body(graph: &CheckedGraph, key: NodeKey) -> (&'static str, String) {
+fn form_and_body(graph: &SourceCheckedGraph, key: NodeKey) -> (&'static str, String) {
     let node = graph.semantic_graph().node(key).expect("a graph node");
     (node.semantic_form(), format!("{:?}", node.body()))
 }
 
-fn has_collection_bounds(graph: &CheckedGraph) -> bool {
+fn has_collection_bounds(graph: &SourceCheckedGraph) -> bool {
     graph
         .semantic_graph()
         .nodes()
@@ -85,7 +85,7 @@ fn has_collection_bounds(graph: &CheckedGraph) -> bool {
 }
 
 /// The S4 document, including its structural node ids.
-fn emitted(graph: CheckedGraph) -> serde_json::Value {
+fn emitted(graph: SourceCheckedGraph) -> serde_json::Value {
     let emission = fsl_package::emit(
         &CheckedPackage::link(graph),
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
@@ -113,7 +113,7 @@ fn emitted_type<'a>(document: &'a serde_json::Value, form: &str) -> &'a serde_js
 }
 
 /// A ConfigVersion unit used by the published population type vectors.
-fn config_graph(declaration: &str) -> CheckedGraph {
+fn config_graph(declaration: &str) -> SourceCheckedGraph {
     let packages = fsl_model_intake::package_input([
         crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
     ])
@@ -356,7 +356,7 @@ const UNBOUNDED_CLAIM: &str =
     "function f using v(s: Set<Int[0, 9999]>): Integer pure { size(s) + 1 }";
 
 /// The domain key of parameter 0 of `f`.
-fn domain_of_parameter(graph: &CheckedGraph) -> DomainKey {
+fn domain_of_parameter(graph: &SourceCheckedGraph) -> DomainKey {
     DomainKey::Node {
         node: parameter(graph, "f", 0),
         path: Vec::new(),

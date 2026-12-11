@@ -8,10 +8,10 @@ use filament_checked::model::timed::{ClockCollectionShape, ClockPlaceStep};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::declaration::CompositeShape;
 use fsl_foundation::diagnostic::Code;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     BindingValue, BodyTerm, LeafTerm, LiteralValue, MemberTerm, NodeRef, NodeTag,
 };
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -2279,7 +2279,7 @@ fn a_population_clock_presence_read_uses_the_visited_reference() {
 }
 
 /// The arguments of every application of `identity` in `graph`.
-fn applications_of(graph: &CheckedGraph, identity: &str) -> Vec<Vec<MemberTerm>> {
+fn applications_of(graph: &SourceCheckedGraph, identity: &str) -> Vec<Vec<MemberTerm>> {
     graph
         .semantic_graph()
         .nodes()
@@ -2293,7 +2293,7 @@ fn applications_of(graph: &CheckedGraph, identity: &str) -> Vec<Vec<MemberTerm>>
 }
 
 /// The semantic form of the node a leaf reference `member` names.
-fn form_of(graph: &CheckedGraph, member: &MemberTerm) -> String {
+fn form_of(graph: &SourceCheckedGraph, member: &MemberTerm) -> String {
     let MemberTerm::Leaf(LeafTerm::Reference { target }) = member else {
         panic!("expected a node reference: {member:?}");
     };
@@ -2306,7 +2306,7 @@ fn form_of(graph: &CheckedGraph, member: &MemberTerm) -> String {
 }
 
 /// The name of the `parameter` node a leaf reference `member` names.
-fn parameter_name(graph: &CheckedGraph, member: &MemberTerm) -> String {
+fn parameter_name(graph: &SourceCheckedGraph, member: &MemberTerm) -> String {
     assert_eq!(form_of(graph, member), "parameter", "{member:?}");
     let MemberTerm::Leaf(LeafTerm::Reference { target }) = member else {
         panic!("expected a node reference: {member:?}");

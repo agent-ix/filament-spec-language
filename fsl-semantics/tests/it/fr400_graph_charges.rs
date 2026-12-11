@@ -6,8 +6,8 @@ use std::fmt::Write as _;
 
 use filament_exact::{NodeKey, Reservation, ReservationDenied};
 use filament_semantic_value::location::ExpressionLocation;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::footprint::{FootprintBudget, GraphFootprint};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use crate::imported_call::{admitted_library, compile, HEADER};
@@ -103,7 +103,7 @@ fn runs(log: &[String]) -> String {
     text
 }
 
-fn keys(graph: &CheckedGraph) -> Vec<NodeKey> {
+fn keys(graph: &SourceCheckedGraph) -> Vec<NodeKey> {
     graph
         .semantic_graph()
         .nodes()
@@ -111,7 +111,7 @@ fn keys(graph: &CheckedGraph) -> Vec<NodeKey> {
         .collect()
 }
 
-fn locations(graph: &CheckedGraph) -> Vec<ExpressionLocation> {
+fn locations(graph: &SourceCheckedGraph) -> Vec<ExpressionLocation> {
     let mut locations: Vec<_> = graph
         .occurrences()
         .map(|(_, _, location)| location.clone())
@@ -122,7 +122,10 @@ fn locations(graph: &CheckedGraph) -> Vec<ExpressionLocation> {
 }
 
 /// Every point of `graph`: the selections, then the log.
-fn walk(graph: &CheckedGraph, budget: &mut Recorder<'_>) -> Result<Vec<String>, ReservationDenied> {
+fn walk(
+    graph: &SourceCheckedGraph,
+    budget: &mut Recorder<'_>,
+) -> Result<Vec<String>, ReservationDenied> {
     let keys = keys(graph);
     let mut points = Vec::new();
     let mut adapter = GraphFootprint(budget);
@@ -144,7 +147,7 @@ fn walk(graph: &CheckedGraph, budget: &mut Recorder<'_>) -> Result<Vec<String>, 
     Ok(points)
 }
 
-fn record(out: &mut String, name: &str, graph: &CheckedGraph) {
+fn record(out: &mut String, name: &str, graph: &SourceCheckedGraph) {
     let keys = keys(graph);
     writeln!(out, "== {name}: {} nodes", keys.len()).unwrap();
     let mut budget = Recorder::new(&keys);
@@ -172,7 +175,7 @@ fn record(out: &mut String, name: &str, graph: &CheckedGraph) {
 }
 
 /// The join-function and body-authentication lookups of every function.
-fn record_functions(out: &mut String, graph: &CheckedGraph) {
+fn record_functions(out: &mut String, graph: &SourceCheckedGraph) {
     let keys = keys(graph);
     for function in graph.checked().functions().functions() {
         let log = std::cell::RefCell::new(Vec::new());
@@ -212,7 +215,7 @@ fn record_functions(out: &mut String, graph: &CheckedGraph) {
     }
 }
 
-fn corpus() -> Vec<(&'static str, CheckedGraph)> {
+fn corpus() -> Vec<(&'static str, SourceCheckedGraph)> {
     let functions = compile(&format!("{HEADER}{FUNCTIONS}"), Vec::new()).expect("functions check");
     let quantified = compile(
         &format!(
@@ -227,7 +230,7 @@ fn corpus() -> Vec<(&'static str, CheckedGraph)> {
 
 /// A unit that imports `test/geometry` under two qualifiers and `test/other`,
 /// which exports the same callee, between them in qualifier order.
-fn importer() -> CheckedGraph {
+fn importer() -> SourceCheckedGraph {
     const F: &str = "function f using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
     let geometry = admitted_library("test/geometry", F, &["f"]).expect("geometry checks");
     let other = admitted_library(
@@ -249,7 +252,7 @@ fn importer() -> CheckedGraph {
     .expect("the importer checks")
 }
 
-fn record_imports(out: &mut String, graph: &CheckedGraph) {
+fn record_imports(out: &mut String, graph: &SourceCheckedGraph) {
     writeln!(out, "== imports").unwrap();
     let scope = graph.checked().scope();
     let declares_marker = |imported: &filament_checked::CheckedGraph| {

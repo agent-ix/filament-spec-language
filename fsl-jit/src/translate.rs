@@ -32,7 +32,7 @@ use filament_semantic_value::declaration::CheckedEquality;
 use filament_semantic_value::declaration::EqualityOperand;
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_eval::execution::{PrepareFailure, PrepareMeter};
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::exec::{Shim, Signature, ARGUMENTS_OFFSET, FAILED_OFFSET, RESULT_OFFSET};
@@ -438,7 +438,7 @@ struct EvaluationFrame {
 pub(crate) struct Compiler<'a, 'm> {
     module: &'a mut JITModule,
     shim: FuncId,
-    graph: &'a CheckedGraph,
+    graph: &'a SourceCheckedGraph,
     coverage: &'a fsl_eval::execution::BackendCoverage,
     ops: &'a mut Vec<Op>,
     meter: &'a mut PrepareMeter<'m>,
@@ -451,7 +451,7 @@ pub(crate) struct Compiler<'a, 'm> {
 struct Emitter<'a, 'b, 'm> {
     builder: FunctionBuilder<'b>,
     module: &'a mut JITModule,
-    graph: &'a CheckedGraph,
+    graph: &'a SourceCheckedGraph,
     shim: FuncId,
     context: Clif,
     exit: Block,
@@ -484,7 +484,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
     pub(crate) fn new(
         module: &'a mut JITModule,
         shim: &Shim,
-        graph: &'a CheckedGraph,
+        graph: &'a SourceCheckedGraph,
         coverage: &'a fsl_eval::execution::BackendCoverage,
         ops: &'a mut Vec<Op>,
         meter: &'a mut PrepareMeter<'m>,

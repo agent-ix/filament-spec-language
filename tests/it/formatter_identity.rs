@@ -816,7 +816,7 @@ fn state_fixture_identity(case: usize) {
     .unwrap_or_else(|refusal| panic!("state fixture {case}: formatter spine: {refusal:?}"));
 }
 
-fn subtype_fixture_diagnostics(graph: &fsl_semantics::CheckedGraph, source: &str) {
+fn subtype_fixture_diagnostics(graph: &fsl_semantics::check::SourceCheckedGraph, source: &str) {
     use filament_semantic_value::location::{
         ExpressionLocation as Location, ExpressionOwner as Origin,
     };

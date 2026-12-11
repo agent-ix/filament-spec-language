@@ -757,13 +757,13 @@ fn declaration_uri(owner: &SourceOwner, name: &[filament_exact::Identifier]) -> 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
+    use crate::check::SourceCheckedGraph;
     use crate::check::{test_support::ZeroRewardEvaluator, PackageDeclarations};
     use crate::model::intake::SelectedModels;
-    use crate::CheckedGraph;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use ix_trace_rs::trace;
 
-    fn source_graph() -> CheckedGraph {
+    fn source_graph() -> SourceCheckedGraph {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let text = "language \"ix:native\" edition \"1-draft\";
             profile t = \"filament.temporal.complete/v1\";

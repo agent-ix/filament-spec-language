@@ -2436,10 +2436,10 @@ mod float_members {
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use filament_semantic_value::declaration::CompositeShape;
     use fsl_foundation::Code;
+    use fsl_semantics::check::SourceCheckedGraph;
     use fsl_semantics::check::{CheckCause, PackageDeclarations};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::intake::{admit_unit, meaning};
-    use fsl_semantics::CheckedGraph;
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 
@@ -2789,7 +2789,7 @@ mod float_members {
     /// for acceptance assertions that depend on their provenance.
     fn check_clause_with_diagnostics(
         clause: &str,
-    ) -> Result<CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+    ) -> Result<SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
         let body =
             format!("invariant I using v on Config::ConfigVersion at current {{ {clause} }}\n");
         let declarations = admit_and_assemble_with_body(&rule_document(), &body)
@@ -2801,12 +2801,12 @@ mod float_members {
         )
     }
 
-    fn graph_for_clause(clause: &str) -> CheckedGraph {
+    fn graph_for_clause(clause: &str) -> SourceCheckedGraph {
         check_clause_with_diagnostics(clause)
             .unwrap_or_else(|refusals| panic!("{clause} checks: {refusals:?}"))
     }
 
-    fn applications(graph: &CheckedGraph) -> Vec<&fsl_semantics::check::ApplicationTerm> {
+    fn applications(graph: &SourceCheckedGraph) -> Vec<&fsl_semantics::check::ApplicationTerm> {
         graph
             .semantic_graph()
             .nodes()
@@ -2817,7 +2817,7 @@ mod float_members {
             .collect()
     }
 
-    fn assert_ieee_law(graph: &CheckedGraph) {
+    fn assert_ieee_law(graph: &SourceCheckedGraph) {
         let apps = applications(graph);
         assert!(
             apps.iter().any(

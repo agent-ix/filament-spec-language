@@ -30,10 +30,10 @@ use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_package::CheckedPackage;
 use fsl_replay::TemporalCounterexample;
 
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
-use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
 
 type Population<'a> = (&'a str, &'a str, &'a [(&'a str, Json)]);
@@ -287,7 +287,7 @@ impl World {
     pub(crate) fn with_edited_graph(
         domain: Domain,
         body: &str,
-        edit: fn(&mut CheckedGraph),
+        edit: fn(&mut SourceCheckedGraph),
         profile: &str,
         clauses: &[Clause<'_>],
         start: &[(&str, Json)],
@@ -326,7 +326,7 @@ impl World {
     fn build(
         domain: Domain,
         body: &str,
-        (functions, mode, edit): (&str, CheckMode, fn(&mut CheckedGraph)),
+        (functions, mode, edit): (&str, CheckMode, fn(&mut SourceCheckedGraph)),
         profile: &str,
         clauses: &[Clause<'_>],
         start: &[(&str, Json)],

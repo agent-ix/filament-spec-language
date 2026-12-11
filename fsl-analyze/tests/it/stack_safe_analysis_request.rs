@@ -81,7 +81,7 @@ fn descriptor() -> fsl_route::BackendDescriptor {
 }
 
 /// The graph of `text`, checked.
-fn checked(name: &str, text: &str) -> fsl_semantics::CheckedGraph {
+fn checked(name: &str, text: &str) -> fsl_semantics::check::SourceCheckedGraph {
     let context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &context,

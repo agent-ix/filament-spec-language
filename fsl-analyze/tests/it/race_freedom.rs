@@ -58,7 +58,7 @@ use crate::weak_memory_support::{load_ordered, select, steps, Case};
 /// The checked protocol `name` of `graph` with the facts the checker keeps
 /// beside it.
 fn protocol_of<'g>(
-    graph: &'g fsl_semantics::CheckedGraph,
+    graph: &'g fsl_semantics::check::SourceCheckedGraph,
     name: &str,
 ) -> (
     &'g filament_checked::model::protocol::CheckedProtocol,

@@ -25,10 +25,10 @@ use filament_semantic_value::location::{
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{AssemblyCause, AssemblyError, CheckCause, SemanticCheckRefusal};
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::key::PopulationKey;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use crate::model_operations::{
@@ -55,7 +55,10 @@ use serde_json::json;
 /// observations, definedness), whichever stage caught it: both report the
 /// same closed catalog codes (`AssemblyCause`/`CheckCause`'s own
 /// `code()`/`cause()`), so a test asserts one shape regardless of stage.
-fn check(document: &[u8], body: &str) -> Result<CheckedGraph, Vec<(Code, Option<&'static str>)>> {
+fn check(
+    document: &[u8],
+    body: &str,
+) -> Result<SourceCheckedGraph, Vec<(Code, Option<&'static str>)>> {
     let declarations = match admit_and_assemble_with_body(document, body) {
         Ok(declarations) => declarations,
         Err(refusal) => {
@@ -85,7 +88,10 @@ fn check(document: &[u8], body: &str) -> Result<CheckedGraph, Vec<(Code, Option<
 /// refusal it wants is `check`'s own: `CheckCause::UnanchoredResult`'s
 /// payload (FR-104-AC-2), or a refusal's own `location.path` (FR-096;
 /// empty at the checked declaration's root, non-empty at a subexpression).
-fn check_refusals(document: &[u8], body: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check_refusals(
+    document: &[u8],
+    body: &str,
+) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let declarations = admit_and_assemble_with_body(document, body)
         .unwrap_or_else(|refusal| panic!("assembly refused: {refusal:?}"));
     declarations.check(

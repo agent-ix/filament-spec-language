@@ -15,10 +15,10 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckCause, SemanticCheckRefusal, StateGraphCause};
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::source::state_graph_requirements;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -49,14 +49,14 @@ fn document() -> Vec<u8> {
 
 /// The checked graph of `body`'s claims, or every refusal with the source
 /// text range each names.
-fn check(body: &str) -> Result<CheckedGraph, Vec<(SemanticCheckRefusal, Option<String>)>> {
+fn check(body: &str) -> Result<SourceCheckedGraph, Vec<(SemanticCheckRefusal, Option<String>)>> {
     check_under(body, CheckingLimits::default())
 }
 
 fn check_under(
     body: &str,
     limits: CheckingLimits,
-) -> Result<CheckedGraph, Vec<(SemanticCheckRefusal, Option<String>)>> {
+) -> Result<SourceCheckedGraph, Vec<(SemanticCheckRefusal, Option<String>)>> {
     let document = document();
     let (unit, _) = config_unit_with_body(&document, body);
     let declarations = admit_and_assemble_with_body(&document, body)
@@ -82,7 +82,7 @@ fn check_under(
         })
 }
 
-fn claim<'g>(graph: &'g CheckedGraph, name: &str) -> &'g CheckedStateGraphClaim {
+fn claim<'g>(graph: &'g SourceCheckedGraph, name: &str) -> &'g CheckedStateGraphClaim {
     graph
         .checked()
         .state_graph_claims()

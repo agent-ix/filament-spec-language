@@ -27,12 +27,12 @@ use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, Popul
 use fsl_eval::value::S6aRewardEvaluator;
 use fsl_package::CheckedPackage;
 use fsl_replay::ModelCheckLimits;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{declared_type_universe_for, ObservationLimits};
 use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
-use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
 
 /// Cancel a request at its first dense elimination poll, after row conversion.

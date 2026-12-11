@@ -7,11 +7,11 @@ use filament_exact::{DivisionProfile, IntegerInterval, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     CheckCause, CheckingLimitKind, Obligation, PackageDeclarations, SemanticCheckRefusal,
 };
 use fsl_semantics::model::intake::SelectedModels;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const VALUE: &str = "profile v = \"filament.value.complete/v1\";\n";
@@ -118,7 +118,7 @@ fn check(
     headers: &str,
     declarations: &str,
     mode: CheckMode,
-) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     assemble(headers, declarations)
         .unwrap_or_else(|refusal| panic!("assembly succeeds: {refusal}"))
         .check(

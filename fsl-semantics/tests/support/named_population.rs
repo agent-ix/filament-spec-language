@@ -17,11 +17,11 @@ use filament_checked::model::probabilistic::CheckedReward;
 use filament_exact::{Integer, Meter, Value};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageDocument, ModelPackageInput};
 use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
-use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
 
 struct PopulationFixtureRewardEvaluator;
@@ -199,7 +199,7 @@ pub(crate) struct Refused {
 /// The checked unit and the packages it was checked against.
 pub(crate) struct Checked {
     /// The checked graph.
-    pub graph: CheckedGraph,
+    pub graph: SourceCheckedGraph,
     /// The domain package, by declared identity.
     pub packages: fsl_semantics::model::intake::ModelPackageInput,
 }
@@ -236,7 +236,7 @@ pub(crate) fn check_with_checker(
     check: impl FnOnce(
         PackageDeclarations,
         &dyn RewardEvaluator,
-    ) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>>,
+    ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>>,
 ) -> Result<Checked, Vec<Refused>> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = document(archive);

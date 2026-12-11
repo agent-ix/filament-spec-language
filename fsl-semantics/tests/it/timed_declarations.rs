@@ -1053,7 +1053,8 @@ const SECONDS_AND_MILLISECONDS: &str =
 fn check_delays(
     timed: bool,
     declarations: &str,
-) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>
+{
     check_delays_under(
         if timed {
             "time Config dense unit ms;\n"
@@ -1068,7 +1069,8 @@ fn check_delays(
 fn check_delays_under(
     time: &str,
     declarations: &str,
-) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>
+{
     let body = format!("{SECONDS_AND_MILLISECONDS}{time}{declarations}\n");
     admit_and_assemble_with_profiles(
         &document(),
@@ -1429,7 +1431,10 @@ fn check_selected(
     body: &str,
 ) -> (
     String,
-    Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>,
+    Result<
+        fsl_semantics::check::SourceCheckedGraph,
+        Vec<fsl_semantics::check::SemanticCheckRefusal>,
+    >,
 ) {
     let (text, assembled) = assemble_selected(packages, body);
     let checked = assembled
@@ -1459,7 +1464,10 @@ fn check_two(
     body: &str,
 ) -> (
     String,
-    Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>,
+    Result<
+        fsl_semantics::check::SourceCheckedGraph,
+        Vec<fsl_semantics::check::SemanticCheckRefusal>,
+    >,
 ) {
     check_selected(&[rpc(body), flow()], body)
 }

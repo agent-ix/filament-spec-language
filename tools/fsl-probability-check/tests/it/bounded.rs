@@ -24,7 +24,7 @@ use serde_json::{json, Value};
 
 /// The claim named `name` with the facts the graph keeps beside it.
 pub(crate) fn claim_named<'g>(
-    graph: &'g fsl_semantics::CheckedGraph,
+    graph: &'g fsl_semantics::check::SourceCheckedGraph,
     name: &str,
 ) -> fsl_replay::ClaimRef<'g> {
     graph

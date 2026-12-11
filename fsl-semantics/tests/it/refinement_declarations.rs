@@ -16,6 +16,7 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_foundation::Code;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     AssemblyRefusal, BindingValue, BodyTerm, CheckCause, KeyedRefinementRows, LeafTerm,
     LiteralValue, MemberTerm, PackageDeclarations, RefinementCause, RowClass, SemanticCheckRefusal,
@@ -23,7 +24,6 @@ use fsl_semantics::check::{
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageInput};
 use fsl_semantics::source::RefinementFacts;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -584,7 +584,7 @@ pub(crate) fn check_with(
     profiles: &str,
     models: &[(&str, &str, &[u8])],
     body: &str,
-) -> Result<CheckedGraph, Vec<Refused>> {
+) -> Result<SourceCheckedGraph, Vec<Refused>> {
     let (text, declarations) = assemble(profiles, models, body);
     let declarations =
         declarations.unwrap_or_else(|refusal| panic!("{body}: the unit assembles: {refusal:?}"));
@@ -594,7 +594,7 @@ pub(crate) fn check_with(
 fn check_declarations(
     text: &str,
     declarations: PackageDeclarations,
-) -> Result<CheckedGraph, Vec<Refused>> {
+) -> Result<SourceCheckedGraph, Vec<Refused>> {
     let declarations = declarations.with_unwritten_refinements();
     let regions = declarations.regions();
     declarations
@@ -646,7 +646,7 @@ pub(crate) fn counters() -> (Vec<u8>, Vec<u8>) {
     (counter_spec(), counter_cas())
 }
 
-pub(crate) fn checked_counter(body: &str) -> CheckedGraph {
+pub(crate) fn checked_counter(body: &str) -> SourceCheckedGraph {
     let (spec, cas) = counters();
     check_with("", &[("Spec", SPEC, &spec), ("Impl", CAS, &cas)], body).unwrap_or_else(|refusals| {
         panic!(
@@ -831,7 +831,7 @@ impl<'g> Refinement<'g> {
 }
 
 /// Every checked refinement of `graph`, each with its facts.
-pub(crate) fn refinements(graph: &CheckedGraph) -> Vec<Refinement<'_>> {
+pub(crate) fn refinements(graph: &SourceCheckedGraph) -> Vec<Refinement<'_>> {
     graph
         .checked()
         .refinements()
@@ -841,7 +841,7 @@ pub(crate) fn refinements(graph: &CheckedGraph) -> Vec<Refinement<'_>> {
         .collect()
 }
 
-pub(crate) fn only_refinement(graph: &CheckedGraph) -> Refinement<'_> {
+pub(crate) fn only_refinement(graph: &SourceCheckedGraph) -> Refinement<'_> {
     let all = refinements(graph);
     let [refinement] = all[..] else {
         panic!("one refinement: {:?}", graph.checked().refinements());

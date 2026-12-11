@@ -30,6 +30,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{claim_exact_only, package_probabilistic_model};
 use fsl_semantics::check::{
     BindingValue, BodyTerm, CheckCause, CheckingLimitKind, GroupMember, LeafTerm, MemberTerm,
@@ -40,7 +41,6 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use fsl_semantics::source::ClaimFacts;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -79,7 +79,7 @@ impl ModelQueries for CheckedProbabilisticModel {
 }
 
 /// The facts of the claim `name`.
-fn facts_of<'g>(graph: &'g CheckedGraph, name: &str) -> &'g ClaimFacts {
+fn facts_of<'g>(graph: &'g SourceCheckedGraph, name: &str) -> &'g ClaimFacts {
     let index = graph
         .checked()
         .probabilistic_model()
@@ -459,7 +459,7 @@ fn assemble_over(document: &[u8], body: &str) -> PackageDeclarations {
     .unwrap_or_else(|refusal| panic!("{body}: the unit assembles: {refusal:?}"))
 }
 
-fn checked(body: &str) -> CheckedGraph {
+fn checked(body: &str) -> SourceCheckedGraph {
     assemble(body)
         .check(
             CheckMode::Linked,
@@ -469,11 +469,11 @@ fn checked(body: &str) -> CheckedGraph {
         .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"))
 }
 
-fn semantic_nodes(graph: &CheckedGraph) -> Vec<SemanticNode> {
+fn semantic_nodes(graph: &SourceCheckedGraph) -> Vec<SemanticNode> {
     graph.semantic_graph().nodes().cloned().collect()
 }
 
-fn checked_timed_service(body: &str) -> CheckedGraph {
+fn checked_timed_service(body: &str) -> SourceCheckedGraph {
     assemble_over(&timed_service_document(), body)
         .check(
             CheckMode::Linked,
@@ -1696,7 +1696,7 @@ fn a_checked_claim_and_a_reward_are_both_lowered() {
 }
 
 /// The checked claim `C` of `body`.
-fn claim_of(graph: &CheckedGraph) -> &CheckedProbabilisticClaim {
+fn claim_of(graph: &SourceCheckedGraph) -> &CheckedProbabilisticClaim {
     graph
         .checked()
         .probabilistic_model()

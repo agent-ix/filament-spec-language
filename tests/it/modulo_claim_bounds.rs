@@ -16,10 +16,10 @@ use fsl_replay::{
 };
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     BindingValue, BodyTerm, LeafTerm, LiteralValue, MemberTerm, NodeTag, PackageDeclarations,
 };
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
 
@@ -56,7 +56,7 @@ fn interval(lower: i64, upper: i64) -> ValueType {
     ValueType::Int(IntegerInterval::new(lower.into(), upper.into()).expect("valid interval"))
 }
 
-fn graph_type(graph: &CheckedGraph, key: NodeKey) -> ValueType {
+fn graph_type(graph: &SourceCheckedGraph, key: NodeKey) -> ValueType {
     let node = graph
         .semantic_graph()
         .node(key)

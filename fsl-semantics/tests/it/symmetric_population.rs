@@ -12,13 +12,13 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::Span;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     CheckCause, IdentityForm, IdentityNode, IdentityObserving, SemanticCheckRefusal,
 };
 use fsl_semantics::model::domain_package::DomainPackageRecord;
 use fsl_semantics::model::intake::{read_records, ModelPackageDocument};
 use fsl_semantics::model::refusal::{MemberSegment, ModelRefusalCause};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -174,7 +174,7 @@ fn with_drafts(document: &[u8]) -> Vec<u8> {
     serde_json::to_vec(&envelope).expect("valid JSON")
 }
 
-fn check(document: &[u8], body: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check(document: &[u8], body: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     admit_and_assemble_with_body(document, body)
         .unwrap_or_else(|refusal| panic!("{body}: the unit assembles: {refusal:?}"))
         .check(

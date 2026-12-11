@@ -24,7 +24,6 @@
 pub mod check;
 mod fault;
 pub use check::PackageDeclarations;
-pub use check::SourceCheckedGraph as CheckedGraph;
 pub use model::clock_reference::clock_reference_target;
 pub mod family;
 pub mod library;

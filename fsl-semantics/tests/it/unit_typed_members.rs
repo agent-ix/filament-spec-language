@@ -848,7 +848,7 @@ fn unit_bounds_reach_records_aliases_of_aliases_and_every_node() {
 fn bounds_after(
     edit: impl FnOnce(&mut Vec<Value>),
 ) -> (
-    fsl_semantics::CheckedGraph,
+    fsl_semantics::check::SourceCheckedGraph,
     Vec<fsl_semantics::model::state::MemberBound>,
 ) {
     use fsl_semantics::model::state::StateModel;

@@ -21,7 +21,7 @@ use fsl_replay::{
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
 use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::trace;
 
 const K: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -74,7 +74,10 @@ fn members(function: &str) -> Vec<(OccurrenceKey, usize)> {
         .collect()
 }
 
-fn check(text: &str, packages: &fsl_semantics::model::intake::ModelPackageInput) -> CheckedGraph {
+fn check(
+    text: &str,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+) -> SourceCheckedGraph {
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "test:call-requirements"),

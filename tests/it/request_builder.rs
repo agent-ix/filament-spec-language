@@ -19,8 +19,8 @@ use fsl_route::request::{
     items_from_requirements, ExtentClassification, RequestWriter, RequirementItem,
 };
 use fsl_route::{BackendDescriptor, Candidate, CandidateOutcome, Mode, ProviderOrigin, Registry};
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{ApplicationTerm, BodyTerm, LeafTerm, MemberTerm, PackageDeclarations};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 pub(super) const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -49,7 +49,7 @@ const TWO_CALLEES: &str = "function g using v(p: Int[0, 10]): Boolean pure { tru
 
 /// `declarations` checked through S1, S2 and S3.
 /// Trace: FR-003-AC-9
-pub(super) fn check(declarations: &str) -> CheckedGraph {
+pub(super) fn check(declarations: &str) -> SourceCheckedGraph {
     let text = format!("{HEADER}{declarations}\n");
     crate::support::front_end::emitted_with_default_clocks(
         SourceIdentity::new("a", "u"),
@@ -126,7 +126,7 @@ fn int(lower: i64, upper: i64) -> ValueType {
 /// 0, 1 and 2; the two `+` items share one node and have distinct keys;
 /// each is `value-validity`, `bounded`, with no unbounded domain, its
 /// record's result bound and the one backend as its candidate set. The
-/// records `CheckedPackage::graph()` reaches are S3's.
+/// records `CheckedPackage::checker_record()` reaches are S3's.
 #[trace("TC-449", "FR-075-AC-8", "TC-160", "FR-062-AC-13")]
 #[test]
 fn tc_449_one_item_per_record_in_key_order() {

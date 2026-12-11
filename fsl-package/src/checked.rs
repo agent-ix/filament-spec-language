@@ -739,12 +739,6 @@ impl CheckedPackage {
         &self.graph
     }
 
-    /// TEMPORARY (QSL-4446): [`Self::checker_record`] under its earlier
-    /// name, removed once no crate calls it.
-    pub fn graph(&self) -> &SourceCheckedGraph {
-        &self.graph
-    }
-
     /// FR-400: the evaluation-visible content of this package's check.
     #[implements("FR-400-AC-68")]
     pub fn checked(&self) -> &Arc<filament_checked::CheckedGraph> {
@@ -1031,7 +1025,7 @@ mod tests {
     /// FR-094 (TC-417), through the layer-4 `CheckedPackage`: `check` is
     /// the model correspondence's only writer. A function over a
     /// `Reference<M::A>` parameter keys `model.A`'s model node and records
-    /// it, read back through `CheckedPackage::graph().resolve_declaration`
+    /// it, read back through `CheckedPackage::checker_record().resolve_declaration`
     /// (FR-088-AC-2, ADR-013 O-04: "Consumers read the correspondence from
     /// the `CheckedPackage`"). It lives here, in layer-4 `fsl-package`: a
     /// layer-3 test cannot name `CheckedPackage` (X-6a).

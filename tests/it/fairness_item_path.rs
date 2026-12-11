@@ -16,7 +16,7 @@ use fsl_semantics::check::PackageDeclarations;
 use ix_trace_rs::trace;
 
 /// The ConfigVersion unit with one infinite-trace clause whose body is `body`.
-pub(crate) fn graph_of(body: &str) -> fsl_semantics::CheckedGraph {
+pub(crate) fn graph_of(body: &str) -> fsl_semantics::check::SourceCheckedGraph {
     let document = crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes();
     let packages = fsl_model_intake::package_input([document]).unwrap();
     let text = format!(

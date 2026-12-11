@@ -2139,7 +2139,10 @@ pub(super) fn contract_checker_bound<'a>(
 /// occurrence none of that node's declarations owns. Structurally equal
 /// declarations share one node, so the whole key (node, `claim`, ordinal)
 /// is matched against every declaration of the node, never the first.
-fn names_other_occurrence(graph: &fsl_semantics::CheckedGraph, claim: &OccurrenceKey) -> bool {
+fn names_other_occurrence(
+    graph: &fsl_semantics::check::SourceCheckedGraph,
+    claim: &OccurrenceKey,
+) -> bool {
     let temporal = || {
         graph
             .checked()

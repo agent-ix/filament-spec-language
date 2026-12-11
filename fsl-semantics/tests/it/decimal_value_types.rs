@@ -11,13 +11,13 @@ use filament_exact::{DecimalType, Integer, RoundingMode, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, ModelPackageInput, UnitIntakeCause};
 use fsl_semantics::model::observation::{
     admit_current_snapshot, AdmissionFailure, DocumentRef, ObservationLimits,
 };
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -38,7 +38,7 @@ fn unit_text(package: &str, alias: &str, body: &str) -> String {
 /// The golden package, checked: its declarations, graph and package input.
 struct Checked {
     declarations: PackageDeclarations,
-    graph: CheckedGraph,
+    graph: SourceCheckedGraph,
     packages: ModelPackageInput,
 }
 

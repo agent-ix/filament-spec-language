@@ -9,18 +9,21 @@ use filament_semantic_value::location::ExpressionOwner as Origin;
 use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::admit_integer_division;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     CheckCause, MeasureObligation, Obligation, PackageDeclarations, SemanticCheckRefusal,
 };
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::value::DefinitionRole;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
                       profile v = \"filament.value.complete/v1\";\n";
 
-fn check(declarations: &str, mode: CheckMode) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check(
+    declarations: &str,
+    mode: CheckMode,
+) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),

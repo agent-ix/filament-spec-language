@@ -6,13 +6,13 @@ use filament_exact::{TextProfile, TextType, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_forms::{build_unit, BuiltinType, Expression, TypeForm};
 use fsl_foundation::{Code, SourceIdentity};
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     ApplicationTerm, AssemblyRefusal, BodyTerm, LawRole, LeafTerm, MemberTerm, OperationMode,
     PackageDeclarations, SemanticCheckRefusal, SemanticNode,
 };
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::value::{DefinitionRole, Member};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const UNITS: &str =
@@ -48,7 +48,7 @@ fn assemble(declarations: &str) -> Result<PackageDeclarations, AssemblyRefusal> 
     )
 }
 
-fn check(declarations: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check(declarations: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     assemble(declarations)
         .unwrap_or_else(|refusal| panic!("assembly succeeds: {refusal:?}"))
         .check(
@@ -67,11 +67,11 @@ fn assert_refused(declarations: &str, code: Code, cause: &str) {
     assert_eq!(refusal.cause.cause(), Some(cause), "{refusal:?}");
 }
 
-fn nodes(graph: &CheckedGraph) -> Vec<&SemanticNode> {
+fn nodes(graph: &SourceCheckedGraph) -> Vec<&SemanticNode> {
     graph.semantic_graph().nodes().collect()
 }
 
-fn applications(graph: &CheckedGraph) -> Vec<&ApplicationTerm> {
+fn applications(graph: &SourceCheckedGraph) -> Vec<&ApplicationTerm> {
     nodes(graph)
         .into_iter()
         .filter_map(|node| match node.body() {

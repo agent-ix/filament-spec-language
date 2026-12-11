@@ -21,6 +21,7 @@ use fsl_forms::build_unit;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::{IntakeLimits, SourceIdentity};
 use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::intake::{admit, admit_unit, read_domain_package};
@@ -30,7 +31,6 @@ use fsl_semantics::model::observation::{
     DocumentRef, FrameChange, FrameFacts, FrameVerdict, ObservationLimits, OperationFacts,
     PathStep, Provisions,
 };
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -468,7 +468,7 @@ fn prohibited_record_forms_refuse_and_a_finite_recursive_record_is_retained() {
 
 struct World {
     declarations: PackageDeclarations,
-    graph: CheckedGraph,
+    graph: SourceCheckedGraph,
     packages: fsl_semantics::model::intake::ModelPackageInput,
 }
 

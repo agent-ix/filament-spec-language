@@ -18,6 +18,7 @@ use filament_semantic_value::temporal::StateClauseKind;
 use fsl_forms::build_unit;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{
@@ -27,7 +28,6 @@ use fsl_semantics::model::observation::{
     FrameChange, FrameFacts, FrameVerdict, NativeKind, ObservationLimits, OperationFacts, PathStep,
     PostStateRange, Provisions, RawNativeKind, SelectedObject, SnapshotValue,
 };
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -89,7 +89,7 @@ fn identity_json(reference: &DocumentRef) -> Value {
 /// The fixture's package selected as model `Config`, checked.
 struct Replay {
     declarations: PackageDeclarations,
-    graph: CheckedGraph,
+    graph: SourceCheckedGraph,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     model: Value,
     /// The field values of `Item.i1` in the base snapshot.

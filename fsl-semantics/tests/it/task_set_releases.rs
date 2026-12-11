@@ -9,8 +9,8 @@
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckCause, SemanticCheckRefusal, TemporalCause, TimedConstruct};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -41,7 +41,7 @@ fn unit_text(declarations: &str) -> String {
     format!("{SET}{declarations}\n")
 }
 
-fn check(declarations: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check(declarations: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     admit_and_assemble_with_profiles(&document(), PROFILES, &unit_text(declarations))
         .expect("S2 keeps the release declarations")
         .check(
@@ -51,7 +51,7 @@ fn check(declarations: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> 
         )
 }
 
-fn checked(declarations: &str) -> CheckedGraph {
+fn checked(declarations: &str) -> SourceCheckedGraph {
     check(declarations).unwrap_or_else(|refusals| panic!("{declarations}: {refusals:?}"))
 }
 

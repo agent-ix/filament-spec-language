@@ -13,10 +13,10 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::location::ExpressionOwner as Origin;
 use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckCause, NodeTag, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -65,7 +65,7 @@ fn assemble_document(document: &Value, alias: &str, declarations: &str) -> Packa
     .unwrap_or_else(|refusal| panic!("assembly succeeds: {refusal:?}"))
 }
 
-fn check(declarations: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check(declarations: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     assemble_as("M", declarations).check(
         CheckMode::Linked,
         CheckingLimits::default(),
@@ -340,7 +340,7 @@ fn owner_view(node: &fsl_semantics::check::SemanticNode) -> Value {
     serde_json::json!({"owner": serde_json::to_value(node.owner()).expect("an owner is JSON")})
 }
 
-fn model_nodes(graph: &CheckedGraph) -> Vec<(NodeTag, &'static str, Value)> {
+fn model_nodes(graph: &SourceCheckedGraph) -> Vec<(NodeTag, &'static str, Value)> {
     graph
         .semantic_graph()
         .nodes()

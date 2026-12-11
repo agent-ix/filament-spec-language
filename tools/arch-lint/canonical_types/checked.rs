@@ -47,7 +47,7 @@ pub(super) struct Allowed {
     pub(super) expires: Option<(i64, u32, u32)>,
 }
 
-pub(super) const ALLOWED: [Allowed; 33] = [
+pub(super) const ALLOWED: [Allowed; 32] = [
     Allowed {
         file: "fsl-analyze/src/exact_probabilistic.rs",
         name: "PredicateRole",
@@ -71,12 +71,6 @@ pub(super) const ALLOWED: [Allowed; 33] = [
         name: "Operator",
         reason: "the dense export lowering's temporal operator, not an application operator; another concept, QSL-4446",
         expires: None,
-    },
-    Allowed {
-        file: "fsl-semantics/src/lib.rs",
-        name: "CheckedGraph",
-        reason: "temporary name of the checker record while consumers move to checked(); removed in the same change, QSL-4446",
-        expires: Some((2026, 12, 31)),
     },
     Allowed {
         file: "fsl-analyze/src/analyze/exact/model_graph.rs",

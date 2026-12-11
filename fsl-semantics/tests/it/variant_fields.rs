@@ -13,13 +13,13 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::CompositeShape;
 use fsl_forms::{build_unit, BinaryOperator, BinderQuery, Expression};
 use fsl_foundation::SourceIdentity;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     AssemblyLimits, CheckCause, PackageDeclarations, SemanticCheckRefusal, VariantTypeDeclaration,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ValueTypeRef};
 use fsl_semantics::model::intake::{admit_unit, admit_units_with_cancel};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -701,7 +701,7 @@ fn a_variant_case_through_another_units_alias_refuses_missing_name() {
 /// The checked graph of `declarations` over the FR-360 package, and the
 /// types a check below needs.
 struct Checked {
-    graph: CheckedGraph,
+    graph: SourceCheckedGraph,
     tier: ValueType,
     level: ValueType,
     settings: ValueType,
@@ -1313,7 +1313,7 @@ fn document_ref(label: &str) -> DocumentRef {
 /// graph of a unit that names no variant type.
 struct Replay {
     declarations: PackageDeclarations,
-    graph: CheckedGraph,
+    graph: SourceCheckedGraph,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     model: serde_json::Value,
 }
