@@ -4028,6 +4028,18 @@ fn candidate_identity_relation<'a>(
     relation
 }
 
+/// The checker's class key of the producer's class `class`.
+fn class_key(class: fsl_eval::simulation::protocol::ProtocolClass) -> fsl_replay::ProtocolClassKey {
+    use fsl_eval::simulation::protocol::ProtocolClass;
+    match class {
+        ProtocolClass::Whole => fsl_replay::ProtocolClassKey::Whole,
+        ProtocolClass::Application(transition) => {
+            fsl_replay::ProtocolClassKey::Application(transition)
+        }
+        ProtocolClass::Thread(thread) => fsl_replay::ProtocolClassKey::Thread(thread),
+    }
+}
+
 #[cfg(test)]
 #[path = "../../../tests/support/refinement_cas.rs"]
 mod cas_fixture;
@@ -4104,16 +4116,4 @@ mod tests {
     include!("refine_tests/second_phase_fault.rs");
 
     include!("refine_tests/failing_compensation.rs");
-}
-
-/// The checker's class key of the producer's class `class`.
-fn class_key(class: fsl_eval::simulation::protocol::ProtocolClass) -> fsl_replay::ProtocolClassKey {
-    use fsl_eval::simulation::protocol::ProtocolClass;
-    match class {
-        ProtocolClass::Whole => fsl_replay::ProtocolClassKey::Whole,
-        ProtocolClass::Application(transition) => {
-            fsl_replay::ProtocolClassKey::Application(transition)
-        }
-        ProtocolClass::Thread(thread) => fsl_replay::ProtocolClassKey::Thread(thread),
-    }
 }

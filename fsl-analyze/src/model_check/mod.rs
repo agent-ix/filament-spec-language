@@ -3,7 +3,7 @@
 
 #[cfg(feature = "test-support")]
 pub(crate) use fsl_engine_explicit::model_check::check_protocol_finalizing;
-#[cfg(feature = "test-support")]
+#[cfg(all(test, feature = "test-support"))]
 pub(crate) use fsl_engine_explicit::model_check::scripted;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use fsl_engine_explicit::model_check::ProtocolFinalizer;

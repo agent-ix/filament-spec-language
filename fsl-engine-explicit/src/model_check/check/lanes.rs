@@ -529,6 +529,10 @@ where
     /// `lane` after reading `node`'s position, and the finding of an
     /// undefined atom. The lane reads every step identity as `none` unless
     /// it is bound to the live instance the step belongs to.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each argument is one lane input retained by the extracted engine"
+    )]
     fn step_lane(
         &mut self,
         node: &Node<S::State, S::TransitionId>,

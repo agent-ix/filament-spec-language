@@ -36,6 +36,10 @@ macro_rules! test_support_public {
 pub mod model_check;
 
 #[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "shared analyzer fixtures serve only a subset of engine unit tests"
+)]
 #[path = "../../fsl-analyze/tests/support/counter.rs"]
 mod counter;
 #[cfg(test)]

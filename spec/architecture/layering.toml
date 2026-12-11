@@ -361,6 +361,19 @@ normal = [
     "filament-checked",
     "filament-walk",
     "fsl-forms",
+]
+dev = []
+build = []
+exact_normal = [
+    "filament-exact",
+    "filament-semantic-value",
+    "fsl-foundation",
+    "fsl-semantics-value",
+    "filament-canonical",
+    "filament-contract-model",
+    "filament-checked",
+    "filament-walk",
+    "fsl-forms",
     "ix-trace-rs",
     "serde",
     "serde_json",
@@ -369,8 +382,6 @@ normal = [
     "unicode-ident",
     "unicode-normalization",
 ]
-dev = []
-build = []
 
 [[packages]]
 name = "fsl-semantics-value"
@@ -581,6 +592,7 @@ core = false
 # result, `fsl-cst` for the caller-owned `ParserContext`; `fsl-forms` is dev only.
 normal = [
     "fsl-engine-kernel",
+    "fsl-engine-explicit",
     "fsl-engine-plan",
     "fsl-monitor",
     "fsl-model-intake",
@@ -664,6 +676,7 @@ name = "fsl-engine-explicit"
 layer = "A"
 core = false
 normal = [
+    "filament-canonical",
     "filament-checked",
     "filament-contract-model",
     "filament-exact",
@@ -677,7 +690,15 @@ normal = [
     "fsl-route",
     "fsl-semantics",
 ]
-dev = ["filament-specification-qualification", "fsl-cst", "fsl-forms", "fsl-model-intake"]
+dev = [
+    "filament-canonical",
+    "filament-specification-qualification",
+    "fsl-cst",
+    "fsl-forms",
+    "fsl-model-intake",
+    "fsl-package",
+    "fsl-semantics",
+]
 build = []
 
 [[packages]]

@@ -41,6 +41,10 @@ mod relation;
 mod request;
 mod state_graph;
 #[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "the collision fixture tests this standalone index helper"
+)]
 mod state_key_index;
 mod zero_progress;
 
@@ -50,9 +54,6 @@ pub use check::check_model_with_probe_counters;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use check::check_protocol_finalizing;
-#[cfg(all(test, not(feature = "test-support")))]
-#[doc(hidden)]
-pub(crate) use check::check_protocol_finalizing;
 #[cfg(feature = "test-support")]
 pub use check::choose_protocol_ample_for_test;
 #[cfg(not(feature = "test-support"))]

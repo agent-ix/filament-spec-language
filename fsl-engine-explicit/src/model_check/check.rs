@@ -1822,6 +1822,10 @@ pub fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
 #[implements("FR-1048-AC-5")]
 #[implements("FR-126-AC-33", "FR-126-AC-34")]
 #[implements("FR-226-AC-9", "FSpec-FR-828-AC-6")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the prepared check forwards distinct accounting and finalizer inputs"
+)]
 fn check_protocol_prepared<F: ProtocolFinalizer>(
     request: ProtocolCheckRequest<'_>,
     _constraint: Option<&str>,
@@ -2209,6 +2213,10 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
 #[implements("FR-126-AC-34")]
 #[implements("FR-226-AC-9")]
 #[implements("FR-621-AC-37")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the liveness phase keeps its independent request, fairness, and accounting inputs"
+)]
 fn check_protocol_liveness<F: ProtocolFinalizer>(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
