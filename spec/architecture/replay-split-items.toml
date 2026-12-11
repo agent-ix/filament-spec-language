@@ -88,12 +88,6 @@ held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "execute::ReplayRefusal"
-class = "invert"
-held_by = ["#4555", "#4939"]
-note = "certificate -> engine, envelopes -> engine, spine -> engine"
-
-[[item]]
 item = "hybrid_replay::HybridCounterexample"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -104,6 +98,12 @@ item = "hybrid_replay::trace::HybridWireRefusal"
 class = "move-down"
 held_by = ["#4555"]
 note = "envelopes -> certificate"
+
+[[item]]
+item = "model_check::settle::ResultLabel"
+class = "move-down"
+held_by = ["#4555", "#4939"]
+note = "engine -> settle"
 
 [[item]]
 item = "proof_result::state_graph_record::StateGraphRecord"
@@ -122,18 +122,6 @@ item = "model_check::ModelCheckLimit"
 class = "move-down"
 held_by = []
 note = "envelopes -> engine"
-
-[[item]]
-item = "model_check::replay::native_wire::clone_recording_read_json"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> engine; function or constant, body not checked"
-
-[[item]]
-item = "model_check::replay::native_wire::project_native_protocol_output"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> engine; function or constant, body not checked"
 
 [[item]]
 item = "model_check::replay::native_wire::project_native_protocol_recording_witness"
@@ -164,36 +152,6 @@ item = "proof_result::verdict_label::Truth"
 class = "move-down"
 held_by = ["#4555"]
 note = "Base-owned verdict vocabulary; compatibility re-export remains at model_check::settle."
-
-[[item]]
-item = "outcome::accounting::AccountingError"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> settle"
-
-[[item]]
-item = "outcome::accounting::AccountingSettlement"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle"
-
-[[item]]
-item = "outcome::accounting::ItemAccounting"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle"
-
-[[item]]
-item = "outcome::accounting::OutcomeAccounting"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> settle"
-
-[[item]]
-item = "outcome::accounting::RecordedRecordingAccounting"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> settle"
 
 [[item]]
 item = "probability_certificate::ExactProbabilityCertificate"
@@ -254,12 +212,6 @@ item = "proof_result::plugin_replay::PluginReplayRefusal"
 class = "move-down"
 held_by = ["#4555", "#4556", "#4939"]
 note = "envelopes -> settle"
-
-[[item]]
-item = "protocol_analysis::admit_native_protocol_charge"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> engine; function or constant, body not checked"
 
 [[item]]
 item = "protocol_analysis::ProtocolAnalysisEvidence"
@@ -334,12 +286,6 @@ held_by = []
 note = "certificate -> engine; re-export, leaves with the facade at extraction"
 
 [[item]]
-item = "request::ReplayRequestRefusal"
-class = "move-down"
-held_by = ["#4555", "#4556", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
 item = "result::wire::expression_location_json"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -356,12 +302,6 @@ item = "spine::call::kernel_undefined_reason"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> spine; function or constant, body not checked"
-
-[[item]]
-item = "spine::CallOutcome"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
 
 [[item]]
 item = "spine::CallRefusal"
@@ -515,9 +455,9 @@ note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::ClauseRunReport"
-class = "invert"
+class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "envelopes -> clause, spine -> clause"
+note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::ClauseRunUsage"
@@ -982,25 +922,7 @@ held_by = ["#4555"]
 note = "spine -> clause"
 
 [[item]]
-item = "spine::ClauseDisposition"
-class = "invert"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
 item = "spine::CompileRefusal"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::filament_fences::FenceReport"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::filament_fences::FilamentFenceCheckCause"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
@@ -1012,63 +934,9 @@ held_by = []
 note = "envelopes -> spine; function or constant, body not checked"
 
 [[item]]
-item = "spine::lifecycle::CheckedUnit"
-class = "invert"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::lifecycle::EmittedUnit"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::lifecycle::FrontEndFailure"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::lifecycle::ParsedUnitSource"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::native_fences::NativeFenceReport"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::native_result::item_record"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine; function or constant, body not checked"
-
-[[item]]
-item = "spine::native_result::NativeRunResultError"
-class = "invert"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::native_result::OutcomeDiagnosticRead"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
 item = "spine::native_result::protocol::ProtocolAnalysisRecord"
 class = "move-down"
 note = "spine -> engine"
-
-[[item]]
-item = "spine::native_result::read_outcome_diagnostics"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine; function or constant, body not checked"
 
 [[item]]
 item = "spine::native_result::temporal::FairnessRead"
@@ -1129,36 +997,6 @@ item = "spine::protocol_structure::StructureError"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> engine"
-
-[[item]]
-item = "spine::ReasonWire"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::refinement::classify_clause_run"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine; function or constant, body not checked"
-
-[[item]]
-item = "spine::RunRefusal"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::TemporalUndefinedCause"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::TemporalVerdict"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
 
 [[item]]
 item = "statistical::Decision"

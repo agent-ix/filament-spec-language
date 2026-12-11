@@ -66,6 +66,11 @@ pub use run_vocabulary::{
 };
 #[cfg(feature = "filament-extraction")]
 mod filament_fences;
+mod front_end_report;
+pub(crate) use front_end_report::{
+    cancelled_diagnostic, check_category_and_diagnostics, fault_diagnostic,
+    front_end_failure_report,
+};
 mod lifecycle;
 #[cfg(feature = "filament-extraction")]
 mod native_fences;
