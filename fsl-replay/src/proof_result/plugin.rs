@@ -285,3 +285,6 @@ mod retained_cause_tests {
         assert_eq!(certification, super::super::Certification::Trusted);
     }
 }
+
+#[cfg(test)]
+mod tests;

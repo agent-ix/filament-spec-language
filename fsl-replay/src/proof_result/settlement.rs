@@ -422,3 +422,11 @@ pub enum HyperTerminalRetentionError {
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
 }
+
+#[cfg(test)]
+mod graph_retention_tests;
+#[cfg(test)]
+mod hyper_retention_tests;
+
+#[cfg(test)]
+mod verdict_cancellation_tests;

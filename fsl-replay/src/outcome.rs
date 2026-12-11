@@ -52,9 +52,11 @@ pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
 mod recording;
 pub(crate) mod recording_vocabulary;
 pub use recording_vocabulary::{
-    ConformanceClosureOutput, ConformanceInstanceRecoveryOutput, ConformanceObligationOutput,
-    ConformanceRecordingIdentity, ConformanceRecoveryOutcome, OutcomeReadError,
-    RecordingResultCause,
+    ConformanceClosureOutput, ConformanceGlobalOutput, ConformanceInstanceRecoveryOutput,
+    ConformanceMessageBoundOutput, ConformanceObligationOutput, ConformanceProjectionOutput,
+    ConformanceRecordingIdentity, ConformanceRecoveryOutcome, ConformanceReplayOutput, NoPrefix,
+    OutcomeReadError, ProtocolConformanceFrame, PublishedGlobal, PublishedPrefix,
+    PublishedRecording, RecordingConformanceOutput, RecordingResultCause,
 };
 mod recording_header;
 mod schema;
@@ -1826,38 +1828,25 @@ impl<D> OutcomeItem<D> {
     }
 }
 
-/// The extra FSpec FR-059 result members of a `global-conformance` item.
-#[derive(Debug)]
-pub struct ProtocolConformanceOutput {
-    /// One result per protocol obligation.
-    pub obligations: Vec<ConformanceObligationOutput>,
-    /// The complete-global-conformance closure record.
-    pub closure: ConformanceClosureOutput,
-    /// The result joined from the obligations and closure.
-    pub global: Option<ConformanceGlobalOutput>,
-    /// Final native lifecycle summaries, absent when authority is unavailable.
-    pub instance_recovery: Option<Vec<ConformanceInstanceRecoveryOutput>>,
-    /// The protocol's per-channel `max_messages` bound and whether a send
-    /// reached it, when the run has a channel (FR-225, FR-636).
-    pub max_messages: Option<ConformanceMessageBoundOutput>,
-    /// Per-role projection results, absent in recording mode.
-    pub projections: Option<Vec<ConformanceProjectionOutput>>,
-    /// The provisioned FR-737 recording identity, present in recording mode.
-    pub recording: Option<ConformanceRecordingIdentity>,
-    /// Whether the global counterexample replay reproduced its violation.
-    pub replay: Option<ConformanceReplayOutput>,
-    /// One assessment per observation prefix of an `incremental` recording
-    /// assessment (FR-896).
-    pub prefixes: Option<Vec<ConformancePrefixOutput>>,
+/// The ordinary conformance members of an outcome item.
+pub type ProtocolConformanceOutput = ProtocolConformanceFrame<ConformancePrefixOutput>;
+
+/// FR-1052's proof-withholding policy over the ordinary conformance members.
+pub trait WithholdConformanceProofs {
+    /// For a request that requires certified proofs, and an item whose record
+    /// is not a certified proof, every label that would read `proved` reads
+    /// `inconclusive`. Obligation verdicts and the closure record are
+    /// the evidence the engine computed and stay.
+    fn withhold_proofs(&mut self);
 }
 
-impl ProtocolConformanceOutput {
+impl WithholdConformanceProofs for ProtocolConformanceOutput {
     /// For a request that requires certified proofs, and an item whose record
     /// is not a certified proof, every label that would read `proved` reads
     /// `inconclusive`. Obligation verdicts and the closure record are
     /// the evidence the engine computed and stay.
     #[implements("FR-1052-AC-9")]
-    pub fn withhold_proofs(&mut self) {
+    fn withhold_proofs(&mut self) {
         let proved = |label: &str| label == ResultLabel::Proved.as_str();
         let inconclusive = || ResultLabel::Inconclusive.as_str().to_owned();
         if let Some(global) = self.global.as_mut().filter(|global| proved(&global.label)) {
@@ -2511,7 +2500,7 @@ impl RecordingFailureStorage {
     pub fn attach_original_rows(
         &mut self,
         index: RequestIndex,
-        row: std::sync::Arc<ProtocolConformanceOutput>,
+        row: std::sync::Arc<RecordingConformanceOutput>,
     ) -> bool {
         let Some(row) = SharedRecordingOutput::try_new(row) else {
             return false;
@@ -2722,7 +2711,7 @@ impl RecordingDiagnosticStorage {
     pub fn finish_prefix(
         self,
         observations: usize,
-        raw: std::sync::Arc<ProtocolConformanceOutput>,
+        raw: std::sync::Arc<RecordingConformanceOutput>,
         terminal: &TerminalRecord,
         summaries: Option<std::sync::Arc<Vec<ConformanceInstanceRecoveryOutput>>>,
     ) -> Option<SharedConformancePrefixOutput> {
@@ -2746,7 +2735,7 @@ impl RecordingDiagnosticStorage {
 /// publication supplements. This representation grants no assessment authority.
 #[derive(Clone, Debug)]
 pub struct SharedRecordingOutput {
-    raw: std::sync::Arc<ProtocolConformanceOutput>,
+    raw: std::sync::Arc<RecordingConformanceOutput>,
     global: Option<std::sync::Arc<ConformanceGlobalOutput>>,
     summaries: Option<std::sync::Arc<Vec<ConformanceInstanceRecoveryOutput>>>,
     prefixes: Option<std::sync::Arc<Vec<SharedConformancePrefixOutput>>>,
@@ -2756,7 +2745,7 @@ impl SharedRecordingOutput {
     /// Create a shared view when `output` contains only raw recording rows.
     /// Returns `None` when the recording rows are absent or supplemental output is already present.
     #[implements("FR-621-AC-42")]
-    pub fn try_new(output: std::sync::Arc<ProtocolConformanceOutput>) -> Option<Self> {
+    pub fn try_new(output: std::sync::Arc<RecordingConformanceOutput>) -> Option<Self> {
         if output.recording.is_none()
             || output.global.is_some()
             || output.instance_recovery.is_some()
@@ -2774,14 +2763,48 @@ impl SharedRecordingOutput {
             withheld: false,
         })
     }
+    /// What this publication shows, as base data for the engine's
+    /// original-entry reader. It borrows the rows and metadata.
+    #[implements("FR-990-AC-19", "FR-1052-AC-9")]
+    pub fn published(
+        &self,
+    ) -> PublishedRecording<'_, impl ExactSizeIterator<Item = PublishedPrefix<'_>>> {
+        let global = match (
+            self.global_label(),
+            self.global_basis(),
+            self.global_complete(),
+        ) {
+            (Some(label), Some(basis), Some(complete)) => Some(PublishedGlobal {
+                label,
+                basis,
+                complete,
+                cause: self.global_cause(),
+            }),
+            _ => None,
+        };
+        PublishedRecording {
+            rows: self.output(),
+            summaries: self.summaries(),
+            global,
+            prefixes: self.prefixes().map(|prefixes| {
+                prefixes
+                    .iter()
+                    .enumerate()
+                    .map(|(index, prefix)| PublishedPrefix {
+                        rows: prefix.output(),
+                        label: self.published_prefix_label(index),
+                    })
+            }),
+        }
+    }
     /// The unchanged raw rows, suitable for an acquisition-failure view.
     #[implements("FR-621-AC-42")]
-    pub fn output(&self) -> &ProtocolConformanceOutput {
+    pub fn output(&self) -> &RecordingConformanceOutput {
         &self.raw
     }
     /// Borrow the shared handle to the unchanged raw conformance output.
     #[implements("FR-621-AC-42")]
-    pub fn raw_handle(&self) -> &std::sync::Arc<ProtocolConformanceOutput> {
+    pub fn raw_handle(&self) -> &std::sync::Arc<RecordingConformanceOutput> {
         &self.raw
     }
     /// Caller establishes opaque Complete authority separately. Both supplemental
@@ -2897,68 +2920,23 @@ impl SharedRecordingOutput {
 impl serde::Serialize for SharedRecordingOutput {
     #[implements("FR-621-AC-42", "FR-990-AC-19", "FR-1052-AC-9")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.raw.serialize_publication(
+        let global = self
+            .global
+            .as_deref()
+            .map(|global| ConformanceGlobalPublication(global, self.withheld));
+        let prefixes = self
+            .prefixes
+            .as_deref()
+            .map(|prefixes| SharedPrefixPublications(prefixes, self.withheld));
+        self.raw.serialize_members(
             serializer,
-            self.global.as_deref(),
+            global.as_ref(),
             self.summaries.as_deref().map(Vec::as_slice),
-            self.prefixes.as_deref().map(Vec::as_slice),
-            self.withheld,
+            prefixes.as_ref(),
         )
     }
 }
 
-impl serde::Serialize for ProtocolConformanceOutput {
-    #[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-19")]
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.serialize_publication(
-            serializer,
-            self.global.as_ref(),
-            self.instance_recovery.as_deref(),
-            None,
-            false,
-        )
-    }
-}
-impl ProtocolConformanceOutput {
-    #[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-19", "FR-1052-AC-9")]
-    fn serialize_publication<S: serde::Serializer>(
-        &self,
-        serializer: S,
-        global: Option<&ConformanceGlobalOutput>,
-        summaries: Option<&[ConformanceInstanceRecoveryOutput]>,
-        prefixes: Option<&[SharedConformancePrefixOutput]>,
-        withheld: bool,
-    ) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
-        let mut output = serializer.serialize_map(None)?;
-        output.serialize_entry("obligations", &self.obligations)?;
-        output.serialize_entry("closure", &self.closure)?;
-        if let Some(global) = global {
-            output.serialize_entry("global", &ConformanceGlobalPublication(global, withheld))?;
-        }
-        if let Some(summaries) = summaries {
-            output.serialize_entry("instance_recovery", summaries)?;
-        }
-        if let Some(value) = &self.max_messages {
-            output.serialize_entry("max_messages", value)?;
-        }
-        if let Some(value) = &self.projections {
-            output.serialize_entry("projections", value)?;
-        }
-        if let Some(value) = &self.recording {
-            output.serialize_entry("recording", value)?;
-        }
-        if let Some(value) = &self.replay {
-            output.serialize_entry("replay", value)?;
-        }
-        if let Some(prefixes) = prefixes {
-            output.serialize_entry("prefixes", &SharedPrefixPublications(prefixes, withheld))?;
-        } else if let Some(value) = &self.prefixes {
-            output.serialize_entry("prefixes", value)?;
-        }
-        output.end()
-    }
-}
 // The original global type's field writer applies the existing certification
 // policy using static labels; no post-denial String replacement is required.
 struct ConformanceGlobalPublication<'a>(&'a ConformanceGlobalOutput, bool);
@@ -2992,7 +2970,7 @@ impl serde::Serialize for ConformanceGlobalPublication<'_> {
 #[derive(Debug)]
 pub struct SharedConformancePrefixOutput {
     observations: usize,
-    raw: std::sync::Arc<ProtocolConformanceOutput>,
+    raw: std::sync::Arc<RecordingConformanceOutput>,
     label: Option<ItemLabel>,
     cause: Option<Box<ItemCause>>,
     diagnostic: Option<ItemDiagnostic>,
@@ -3007,7 +2985,7 @@ impl SharedConformancePrefixOutput {
     #[implements("FR-990-AC-19", "FR-621-AC-42")]
     pub fn from_terminal(
         observations: usize,
-        raw: std::sync::Arc<ProtocolConformanceOutput>,
+        raw: std::sync::Arc<RecordingConformanceOutput>,
         terminal: &TerminalRecord,
         cause: Option<Box<ItemCause>>,
         diagnostic: Option<ItemDiagnostic>,
@@ -3043,7 +3021,7 @@ impl SharedConformancePrefixOutput {
 
     /// Borrow this prefix's original raw owner.
     #[implements("FR-990-AC-19", "FR-621-AC-42")]
-    pub fn output(&self) -> &ProtocolConformanceOutput {
+    pub fn output(&self) -> &RecordingConformanceOutput {
         &self.raw
     }
 
@@ -3722,48 +3700,6 @@ impl ConformancePrefixOutput {
         self.instance_recovery = None;
         Some(self)
     }
-}
-
-/// The per-channel `max_messages` method bound a protocol run used.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-pub struct ConformanceMessageBoundOutput {
-    /// The configured bound (4 when unset).
-    pub value: u64,
-    /// Whether an offered send reached the bound.
-    pub reached: bool,
-}
-
-/// The in-process replay result for a global-conformance counterexample.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct ConformanceReplayOutput {
-    /// Whether replay reproduced the claimed violation.
-    pub reproduced: bool,
-}
-
-/// The joined FR-990 global result.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct ConformanceGlobalOutput {
-    /// The FSpec FR-360 result label.
-    pub label: String,
-    /// The basis of the result.
-    pub basis: String,
-    /// Whether the global result is complete success.
-    pub complete: bool,
-    /// The cause for an inconclusive or incomplete result.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cause: Option<String>,
-}
-
-/// One FR-890 projection result beside, and independent from, conformance.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct ConformanceProjectionOutput {
-    /// The role the projection is over.
-    pub role: String,
-    /// The projection's FSpec FR-360 result label.
-    pub label: String,
-    /// The projection's counterexample, when refuted.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub counterexample: Option<serde_json::Value>,
 }
 
 /// A reached state-graph limit on FR-331's accounting record.
@@ -11192,3 +11128,6 @@ mod tests {
 
 #[cfg(test)]
 mod shared_recording_publication_tests;
+
+#[cfg(test)]
+mod record_wire_tests;

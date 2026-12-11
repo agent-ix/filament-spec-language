@@ -10,7 +10,7 @@ use ix_trace_rs::implements;
 use super::{RecordedWarning, TerminalRecord, TerminalValue};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// A warning on an EN-1 terminal record's `warnings` (FSpec FR-331).
 pub type RecordWarning = fsl_foundation::diagnostic::LoadBufferingWarning<ModelTransition>;
@@ -135,7 +135,7 @@ impl RecordWarnings {
 
 impl RetainedWarningSource {
     #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
-    pub(super) fn iter(&self) -> impl Iterator<Item = RecordedWarning> + '_ {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = RecordedWarning> + '_ {
         (0..self.0.len()).map(|index| {
             RecordedWarning::RetainedLoadBuffering(RetainedLoadBufferingWarning {
                 source: self.clone(),
@@ -148,7 +148,7 @@ impl RetainedWarningSource {
 impl RetainedLoadBufferingWarning {
     /// Borrow the exact original pair; the private index is checked at creation.
     #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
-    pub(super) fn pair(&self) -> (&ModelTransition, &ModelTransition) {
+    pub(crate) fn pair(&self) -> (&ModelTransition, &ModelTransition) {
         let RecordWarning::LoadBufferingShape { load, store } = self
             .source
             .0

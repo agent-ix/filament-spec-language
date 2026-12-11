@@ -227,3 +227,22 @@ pub fn verify_statistical_result_bound(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod located_reason_tests {
+    use super::StatisticalVerdictReadError;
+    use crate::shared_wire::LocatedReason;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("TC-3306", "FR-1067-AC-6")]
+    fn a_statistical_schema_violation_renders_pointer_then_message_and_names_its_wire_path() {
+        let error =
+            StatisticalVerdictReadError::Schema(LocatedReason::new("/decision", "no spelling"));
+        assert_eq!(
+            error.to_string(),
+            "FR-410 schema violation at /decision: no spelling"
+        );
+        assert_eq!(error.wire_path(), "/decision");
+    }
+}
