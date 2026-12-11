@@ -69,8 +69,8 @@ use super::{
     RegenerationWalk, Sample, SampleHalt, SampledRequest, StatisticalClaim, TestSubject,
     UnitFraction, WalkStep, Weight,
 };
-use crate::engine_kernel::formula_monitor::{read_letter, PlanFault};
-use crate::model_check::false_extension::false_extension_rejects;
+use fsl_engine_kernel::engine_kernel::formula_monitor::{read_letter, PlanFault};
+use fsl_engine_kernel::model_check::false_extension::false_extension_rejects;
 use fsl_engine_kernel::model_check::reduce::admit;
 use fsl_eval::probabilistic::{FormulaState, MonitorVerdict};
 use fsl_route::reductions::SymmetryDeclaration;
@@ -119,7 +119,7 @@ fn read_on_each(
     claim: fsl_replay::ClaimRef<'_>,
     cancel: &Cancel,
 ) -> OnEachRead {
-    if let Err(error) = crate::engine_kernel::claim_identity::claim_identity(claim) {
+    if let Err(error) = fsl_engine_kernel::engine_kernel::claim_identity::claim_identity(claim) {
         return OnEachRead::Document(error.into());
     }
     let admitted = ModelSystem::new_with_cancel(simulation, cancel);
@@ -130,14 +130,16 @@ fn read_on_each(
         Ok(system) => system,
         Err(failure) => return OnEachRead::Admission(Box::new(failure)),
     };
-    match crate::engine_kernel::on_each_instancing::on_each_has_instance(&system, claim, cancel) {
-        Ok(crate::engine_kernel::on_each_instancing::OnEachInstances::NoInitialState) => {
-            OnEachRead::NoInitialState
-        }
-        Ok(crate::engine_kernel::on_each_instancing::OnEachInstances::NoInstance) => {
+    match fsl_engine_kernel::engine_kernel::on_each_instancing::on_each_has_instance(
+        &system, claim, cancel,
+    ) {
+        Ok(
+            fsl_engine_kernel::engine_kernel::on_each_instancing::OnEachInstances::NoInitialState,
+        ) => OnEachRead::NoInitialState,
+        Ok(fsl_engine_kernel::engine_kernel::on_each_instancing::OnEachInstances::NoInstance) => {
             OnEachRead::NoInstance
         }
-        Ok(crate::engine_kernel::on_each_instancing::OnEachInstances::Some) => {
+        Ok(fsl_engine_kernel::engine_kernel::on_each_instancing::OnEachInstances::Some) => {
             OnEachRead::Unimplemented
         }
         Err(error) => OnEachRead::Document(error),
@@ -172,21 +174,28 @@ pub fn check_statistical(
 
 /// The references written for one statistical run.
 #[derive(Default)]
-pub(crate) struct StatisticalOutput {
-    pub(crate) verdict: Option<fsl_replay::ReferenceOutput>,
-    pub(crate) transition: Option<fsl_replay::ReferenceOutput>,
+pub struct StatisticalOutput {
+    /// The optional sampled verdict reference.
+    pub verdict: Option<fsl_replay::ReferenceOutput>,
+    /// The optional reference to the sampled transition system.
+    pub transition: Option<fsl_replay::ReferenceOutput>,
 }
 
 /// Backend output keeps the engine's native refusal distinct from a typed
 /// reference conversion refusal made against that engine's actual runtime.
-pub(crate) enum StatisticalOutputRefusal {
+pub enum StatisticalOutputRefusal {
+    /// EN-4 refused the statistical claim or its execution.
     Statistical(StatisticalRefusal),
+    /// Writing sampled references refused a native value.
     Reference(fsl_replay::ReferenceOutputError),
+    /// Encoding sampled evidence refused the wire value.
     Wire(fsl_replay::CounterexampleWireError),
 }
 
+/// Check a statistical request while retaining the references needed by the
+/// analysis adapter to settle its result.
 #[implements("FR-940-AC-61", "FR-741-AC-1")]
-pub(crate) fn check_statistical_with_references(
+pub fn check_statistical_with_references(
     request: StatisticalRequest<'_>,
     cancel: &Cancel,
 ) -> Result<(StatisticalOutcome, StatisticalOutput), StatisticalOutputRefusal> {
@@ -204,27 +213,32 @@ pub(crate) fn check_statistical_with_references(
         } else {
             None
         };
-        converted = crate::engine_kernel::reference_system::with_system(system, cancel, |scope| {
-            let mut output = StatisticalOutput::default();
-            if let Some(verdict) = &verdict {
-                output.verdict =
-                    Some(scope.retain_output(verdict, ReferenceOutputKind::StatisticalVerdict)?);
-            }
-            if let StatisticalOutcome::Unsupported { cause, .. } = &*outcome {
-                use fsl_replay::statistical::StatisticalUnsupported;
-                output.transition = match cause {
-                    StatisticalUnsupported::NotMarkov(cause) => {
-                        Some(scope.retain_transition(&cause.drawn_transition)?)
-                    }
-                    StatisticalUnsupported::NotStochastic { identity, .. } => {
-                        Some(scope.retain_transition(identity)?)
-                    }
-                    StatisticalUnsupported::TotalAboveDrawRange { .. }
-                    | StatisticalUnsupported::NotStochasticIdleTail { .. } => None,
-                };
-            }
-            Ok(output)
-        })
+        converted = fsl_engine_kernel::engine_kernel::reference_system::with_system(
+            system,
+            cancel,
+            |scope| {
+                let mut output = StatisticalOutput::default();
+                if let Some(verdict) = &verdict {
+                    output.verdict = Some(
+                        scope.retain_output(verdict, ReferenceOutputKind::StatisticalVerdict)?,
+                    );
+                }
+                if let StatisticalOutcome::Unsupported { cause, .. } = &*outcome {
+                    use fsl_replay::statistical::StatisticalUnsupported;
+                    output.transition = match cause {
+                        StatisticalUnsupported::NotMarkov(cause) => {
+                            Some(scope.retain_transition(&cause.drawn_transition)?)
+                        }
+                        StatisticalUnsupported::NotStochastic { identity, .. } => {
+                            Some(scope.retain_transition(identity)?)
+                        }
+                        StatisticalUnsupported::TotalAboveDrawRange { .. }
+                        | StatisticalUnsupported::NotStochasticIdleTail { .. } => None,
+                    };
+                }
+                Ok(output)
+            },
+        )
         .map(Option::unwrap_or_default)
         .map_err(StatisticalOutputRefusal::Reference);
     };

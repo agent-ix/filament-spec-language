@@ -310,6 +310,7 @@ const CLASSES: Classes = Classes {
         "fsl-engine-kernel",
         "fsl-engine-explicit",
         "fsl-engine-plan",
+        "fsl-engine-statistical",
         "fsl-engine-zone",
         "fsl-monitor",
         "fsl-hybrid-reference",
