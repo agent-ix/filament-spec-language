@@ -649,7 +649,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::model_check::replay::native_wire::materialize_recording_read_json", "C-1"),
     ("fsl_replay::model_check::replay::native_wire::materialize_recording_read_json_with_ordinary_items", "C-1"),
     ("fsl_replay::model_check::replay::native_wire::project_native_protocol_node_text", "C-1"),
-    ("fsl_replay::model_check::replay::native_wire::project_native_protocol_recording_witness", "C-2"),
+    ("fsl_replay::result::SeparatingWitnessRecord::recording_wire_funded", "C-2"),
     ("fsl_replay::model_check::replay::native_wire::clone_recording_read_json", "C-2"),
     ("fsl_replay::fault::contract", "C-4"),
     ("fsl_replay::fault::identity", "C-4"),
