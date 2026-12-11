@@ -10,12 +10,6 @@ use fsl_foundation::bound::{FiniteBound, FiniteBoundKind, ProofBound};
 use ix_trace_rs::trace;
 
 use super::*;
-use crate::{
-    CompositeParityClaim, CompositeParityReport, CompositeParityResult, EqualityOutcome,
-    FalsifiedParity, IncompleteStage, NativeCause, NativeParityObservation, Refinement,
-    VerifiedShadow, VerifiedShadowReport, VerifiedShadowResult,
-};
-use crate::{identity_tie, parity_preimage};
 use crate::execute::composite_site::locate;
 use crate::execute::parity_identity::parity_obligation;
 use crate::execute::scalar_site::{equality_operator, in_body};
@@ -24,6 +18,12 @@ use crate::identity::DeclaredDomain;
 use crate::scalar::{OperandIdentity, ScalarClaim};
 use crate::witness::{WitnessField, WitnessSlot};
 use crate::ScalarAgreementView;
+use crate::{identity_tie, parity_preimage};
+use crate::{
+    CompositeParityClaim, CompositeParityReport, CompositeParityResult, EqualityOutcome,
+    FalsifiedParity, IncompleteStage, NativeCause, NativeParityObservation, Refinement,
+    VerifiedShadow, VerifiedShadowReport, VerifiedShadowResult,
+};
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::{SuppliedLimitKind, SuppliedLimits};
 

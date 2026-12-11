@@ -398,9 +398,7 @@ pub use compile_entry::{
     compile_package,
 };
 pub use composite::{
-    CompositeEvidence, CompositeIdentity, CompositeParityClaim, CompositeParityReport,
-    CompositeParityResult, EqualityOutcome, FalsifiedParity, IncompleteStage, NativeCause,
-    NativeParityObservation, Refinement, VerifiedShadow, VerifiedShadowReport,
+    CompositeParityReport, CompositeParityResult, IncompleteStage, VerifiedShadowReport,
     VerifiedShadowResult,
 };
 pub use exact_probabilistic::ExactProbBuildIssue;
@@ -892,9 +890,11 @@ pub use target::{
 pub use fsl_foundation::node_wire::NodeWireError;
 pub use fsl_foundation::witness::SeparationStep;
 pub use scalar::{
-    GeneratedFault, NativeOutcome, OperandIdentity, OperandRefusal, OperatorClaim,
-    OperatorIdentity, OperatorParityReport, OperatorParityResult, ScalarAgreementView, ScalarClaim,
-    ScalarOperand, ScalarOperation, ScalarOperator, ScalarOutcome, ValueClaim, ValueIdentity,
+    CompositeEvidence, CompositeIdentity, CompositeParityClaim, EqualityOutcome, FalsifiedParity,
+    GeneratedFault, NativeCause, NativeOutcome, NativeParityObservation, OperandIdentity,
+    OperandRefusal, OperatorClaim, OperatorIdentity, OperatorParityReport, OperatorParityResult,
+    Refinement, ScalarAgreementView, ScalarClaim, ScalarOperand, ScalarOperation, ScalarOperator,
+    ScalarOutcome, ValueClaim, ValueIdentity, VerifiedShadow,
 };
 pub use spine::clause::{
     derive_state_clause_witness, replay_frame, replay_state_clause, DerivationRefusal,

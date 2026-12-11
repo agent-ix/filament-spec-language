@@ -24,6 +24,11 @@ use filament_semantic_value::supplied_stop::{
 };
 use fsl_semantics::model::intake::ModelPackageInput;
 
+use super::{
+    CompositeParityReport, CompositeParityResult, IncompleteStage, VerifiedShadowReport,
+    VerifiedShadowResult,
+};
+use crate::bounds::ReplayLimits;
 use crate::execute::argument::{self, Stopped};
 use crate::execute::composite_domain::derive;
 use crate::execute::composite_site::{locate, Operand, Site};
@@ -33,17 +38,14 @@ use crate::execute::parity_identity::{
 use crate::execute::refusal::fault;
 use crate::execute::scalar_site::operand_identities;
 use crate::execute::ScalarIdentityMismatch;
-use crate::execute::{consumed, function_target, recompile, request_limits, Recompiled, ReplayRefusal};
-use crate::bounds::ReplayLimits;
-use super::{
-    CompositeEvidence, CompositeIdentity, CompositeParityClaim, CompositeParityReport,
-    CompositeParityResult, EqualityOutcome, FalsifiedParity, IncompleteStage,
-    NativeParityObservation, Refinement, VerifiedShadow, VerifiedShadowReport,
-    VerifiedShadowResult,
+use crate::execute::{
+    consumed, function_target, recompile, request_limits, Recompiled, ReplayRefusal,
 };
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::scalar::{
-    scalar_agreement, OperandIdentity, OperandRefusal, ScalarClaim, ScalarOutcome,
+    scalar_agreement, CompositeEvidence, CompositeIdentity, CompositeParityClaim, EqualityOutcome,
+    FalsifiedParity, NativeParityObservation, OperandIdentity, OperandRefusal, Refinement,
+    ScalarClaim, ScalarOutcome, VerifiedShadow,
 };
 use crate::target::ReplayEntry;
 use crate::witness::WitnessValue;
