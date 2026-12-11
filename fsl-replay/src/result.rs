@@ -29,6 +29,7 @@ use fsl_foundation::witness::SeparationStep;
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::hybrid_replay::HybridCounterexample;
 use crate::model_check::counterexample::ObservedTemporalKind;
+use crate::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal;
 
 mod cause_codec;
 mod wire;
@@ -766,7 +767,7 @@ impl SeparatingWitnessRecord {
         original: &fsl_eval::simulation::model::ReferenceBudget,
         cancel: &filament_exact::Cancel,
         locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<serde_json::Value, crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<serde_json::Value, NativeProtocolPrefixRefusal> {
         crate::model_check::replay::project_native_protocol_recording_witness(
             system,
             original,

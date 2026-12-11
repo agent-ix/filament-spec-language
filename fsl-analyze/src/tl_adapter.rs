@@ -399,8 +399,8 @@ pub(crate) fn lowering_record(
                 interval
             }
             FormulaNode::Constant(_)
-            | FormulaNode::Holds { .. }
-            | FormulaNode::Aggregate { .. }
+            | FormulaNode::Holds
+            | FormulaNode::Aggregate
             | FormulaNode::Not(_)
             | FormulaNode::And(..)
             | FormulaNode::Or(..)
@@ -633,7 +633,7 @@ pub fn lower_package_clause(
     let declared = bare.declared_composites();
     let mut labels = BTreeMap::new();
     for (arena, position) in first_uses.iter().enumerate() {
-        if !matches!(nodes.get(arena), Some(FormulaNode::Holds { .. })) {
+        if !matches!(nodes.get(arena), Some(FormulaNode::Holds)) {
             continue;
         }
         let term = bare
@@ -928,11 +928,11 @@ impl filament_walk::Walk for Lower<'_, '_> {
         flow(match node {
             FormulaNode::Constant(true) => Ok(Lowering::Leaf(NodeKind::True)),
             FormulaNode::Constant(false) => Ok(Lowering::Leaf(NodeKind::False)),
-            FormulaNode::Holds { .. } => self
+            FormulaNode::Holds => self
                 .lowered
                 .proposition(id, self.labels)
                 .map(Lowering::Leaf),
-            FormulaNode::Aggregate { .. } => Err(TlLoweringError::WindowAggregate),
+            FormulaNode::Aggregate => Err(TlLoweringError::WindowAggregate),
             FormulaNode::Not(operand) => {
                 children.push(*operand);
                 Ok(Lowering::Not)

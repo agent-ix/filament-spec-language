@@ -997,32 +997,6 @@ pub(super) fn ordered_tree(
     }
 }
 
-/// Complete all positive draws at their actual points. Distinct causal post
-/// selections are existential alternatives, never independent law samples.
-#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
-pub(super) fn ordered_trees_at_point(
-    cell: LawCell,
-    frame: &Frame,
-    point: &TimedState,
-    ages: &[law_cell::Age],
-    original: &[Schedule],
-    choices: &[super::PhysicalChoice],
-    source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
-) -> Result<Vec<LawCell>, Error> {
-    ordered_trees_with(
-        cell,
-        frame,
-        Some(point),
-        None,
-        ages,
-        original,
-        Some(choices),
-        source,
-        budget,
-    )
-}
-
 /// Complete an already policy-restricted original law at the actual Ready
 /// fiber, leaving winner and proposals existential throughout the same stack.
 #[implements(
@@ -1036,15 +1010,17 @@ pub(super) fn ordered_trees_at_point(
 pub(super) fn ordered_trees_at_ready(
     cell: LawCell,
     ready: &Frame,
-    actual_ready: &TimedState,
+    symbolic: (
+        &TimedState,
+        &[PhysicalChoice],
+        &filament_checked::model::probabilistic::ProbScheduler,
+    ),
     ages: &[law_cell::Age],
     due: &[Schedule],
-    inventory: &[PhysicalChoice],
-    scheduler: &filament_checked::model::probabilistic::ProbScheduler,
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<LawCell>, Error> {
-    super::plans::authenticate_ready(ready, actual_ready, source, budget)?;
+    super::plans::authenticate_ready(ready, symbolic.0, source, budget)?;
     if due.is_empty() {
         return Err(unavailable());
     }
@@ -1053,7 +1029,7 @@ pub(super) fn ordered_trees_at_ready(
         cell,
         ready,
         None,
-        Some((actual_ready, inventory, scheduler)),
+        Some(symbolic),
         ages,
         due,
         None,
@@ -1121,7 +1097,7 @@ fn fork_point(
     "FSpec-FR-725-AC-20",
     "FR-204-AC-45"
 )]
-fn ordered_trees_with(
+pub(super) fn ordered_trees_with(
     cell: LawCell,
     frame: &Frame,
     actual: Option<&TimedState>,

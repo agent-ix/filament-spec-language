@@ -24,6 +24,12 @@ fn key(tag: u8) -> ProbabilityProductKey {
     let cancel = Cancel::new();
     let mut meter = filament_exact::Meter::new(limits().accounting);
     let mut storage = 0;
+    let mut admission = ProbabilityKeyAdmission::new(
+        &mut meter,
+        &mut storage,
+        limits().storage_bytes,
+        &cancel,
+    );
     measure_probability_product_key(
         None,
         MODEL,
@@ -38,9 +44,7 @@ fn key(tag: u8) -> ProbabilityProductKey {
         None,
         None,
         limits(),
-        &cancel,
-        &mut meter,
-        &mut storage,
+        &mut admission,
     )
     .unwrap()
 }

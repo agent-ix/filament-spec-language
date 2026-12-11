@@ -81,12 +81,15 @@ mod native_wire;
 mod task_product;
 mod timed;
 mod undefined;
+use crate::proof_result::native_prefix_refusal::{
+    NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
+};
 pub use native_wire::{
     clone_recording_read_json, materialize_recording_read_json,
     materialize_recording_read_json_with_ordinary_items, project_native_protocol_node_text,
     project_native_protocol_output, read_native_protocol_node_key, read_native_protocol_step_owned,
     replay_model_wire, replay_protocol_wire, with_native_protocol_prefix, CheckedItemSource,
-    NativeProtocolPrefixMember, NativeProtocolPrefixRefusal, NativeProtocolPrefixView,
+    NativeProtocolPrefixView,
 };
 pub(crate) use native_wire::{
     project_native_protocol_effective_text, project_native_protocol_recording_witness,
@@ -1544,12 +1547,9 @@ fn replay_model_trace_from_package_with_target<
         // A timed model-class clause is read only under the original ledger that
         // admitted the package: the caller's own ledger when it supplies one,
         // else the one this replay admitted the package under.
-        let mut input = fsl_eval::simulation::model::PackageModelInput::of(
-            &bare,
-            packages,
-            limits.spine.model,
-        )
-        .map_err(|_| fault("package-route-input"))?;
+        let mut input =
+            fsl_eval::simulation::model::PackageModelInput::of(&bare, packages, limits.spine.model)
+                .map_err(|_| fault("package-route-input"))?;
         input = match reference_budget {
             Some((budget, identity)) => input.with_reference_budget(budget, identity),
             None => input.with_reference_budget(
@@ -1807,8 +1807,7 @@ fn replay_model_trace_with_target<P: FamilyPayload + Borrow<TemporalCounterexamp
             wire,
             packages,
             reference_budget,
-            model_target,
-            Some(subject),
+            model_target.zip(Some(subject)),
             temporal_selections,
             replay_limits,
             |package, simulation, meter| {
@@ -2334,8 +2333,7 @@ fn replay_protocol_trace_with_target<
         wire,
         packages,
         reference_budget,
-        model_subject_target,
-        typed_target.then_some(&subject.model),
+        model_subject_target.zip(typed_target.then_some(&subject.model)),
         temporal_selections,
         replay_limits,
         |package, simulation, meter| {
@@ -3041,8 +3039,7 @@ fn replay_on(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
     reference_budget: Option<ReferenceBudget>,
-    model_subject_target: Option<ModelSubjectTarget>,
-    model_subject: Option<&ModelTraceSubject>,
+    typed_subject: Option<(ModelSubjectTarget, &ModelTraceSubject)>,
     temporal_selections: &[fsl_package::TemporalClockSelection],
     replay_limits: ReplayLimits,
     replay: impl for<'p> FnOnce(
@@ -3051,6 +3048,10 @@ fn replay_on(
         ScalarLimits,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let (model_subject_target, model_subject) = match typed_subject {
+        Some((target, subject)) => (Some(target), Some(subject)),
+        None => (None, None),
+    };
     let request = match model_subject_target {
         Some(target) => ReplayRequest::decode_model_subject(wire, target, replay_limits, false)?,
         None => ReplayRequest::decode(wire, replay_limits)?,

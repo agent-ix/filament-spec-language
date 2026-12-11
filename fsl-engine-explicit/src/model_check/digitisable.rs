@@ -137,9 +137,7 @@ pub fn digitisation_decline(
             }
         };
         match node {
-            FormulaNode::Constant(_)
-            | FormulaNode::Holds { .. }
-            | FormulaNode::Aggregate { .. } => {}
+            FormulaNode::Constant(_) | FormulaNode::Holds | FormulaNode::Aggregate => {}
             FormulaNode::Not(operand) => pending.push((*operand, !negated, nested)),
             FormulaNode::And(left, right) | FormulaNode::Or(left, right) => {
                 pending.push((*left, negated, nested));

@@ -66,42 +66,6 @@ use crate::timed::explore::{explore, widen, Closure};
 
 type TimedPosition = (usize, Vec<u8>, Vec<ModelTransition>);
 
-/// The original inconclusive replay shared with its native report.
-/// Cloning this handle never copies the settlement or its disagreement.
-#[derive(Clone, Debug)]
-pub struct RetainedRefinementReplayParity {
-    original: std::sync::Arc<RefinementTraceSettlement>,
-}
-
-impl RetainedRefinementReplayParity {
-    /// Check an already shared source without allocating. The source owner
-    /// must admit its storage before creating the Arc. This constructor does
-    /// not allocate or charge an owner. Other variants are returned unchanged
-    /// rather than reclassified as replay parity.
-    #[implements("FR-630-AC-14")]
-    pub(crate) fn new(
-        original: std::sync::Arc<RefinementTraceSettlement>,
-    ) -> Result<Self, std::sync::Arc<RefinementTraceSettlement>> {
-        if matches!(
-            original.as_ref(),
-            RefinementTraceSettlement::Inconclusive(_)
-        ) {
-            Ok(Self { original })
-        } else {
-            Err(original)
-        }
-    }
-
-    /// Borrow the disagreement from the checked original settlement.
-    #[implements("FR-630-AC-14")]
-    pub fn cause(&self) -> &DisagreementCause {
-        match self.original.as_ref() {
-            RefinementTraceSettlement::Inconclusive(cause) => cause,
-            _ => unreachable!("the retained source was checked before construction"),
-        }
-    }
-}
-
 /// FR-145's settlement of an assumption-relation witness.
 #[derive(Debug)]
 pub enum ProtocolAssumptionReplaySettlement {
@@ -1625,6 +1589,7 @@ fn settle_positions(
             );
         }
         let walk = Walk {
+            lasso: lasso.clone(),
             positions,
             trail,
             taken_by,
@@ -1634,7 +1599,6 @@ fn settle_positions(
             refinement,
             systems,
             payload,
-            lasso.clone(),
             walk,
             found,
             merge_candidate_states,
@@ -1763,6 +1727,8 @@ fn protocol_relation_edges(
 
 /// What replay recomputed along a lasso's prefix and one pass of its loop.
 struct Walk<'p> {
+    /// The checked loop location and terminal-stutter status for this walk.
+    lasso: Lasso,
     /// The concrete positions, re-executed.
     positions: &'p [Position],
     /// The refinement position at each concrete position.
@@ -1781,12 +1747,12 @@ fn replay_lasso(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
     payload: &TemporalCounterexample,
-    lasso: Lasso,
     mut walk: Walk<'_>,
     found: Found,
     merge_candidate_states: bool,
     cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
+    let lasso = walk.lasso;
     match found {
         Found::Nothing => {}
         Found::Failed(_) | Found::Undefined(_) => {

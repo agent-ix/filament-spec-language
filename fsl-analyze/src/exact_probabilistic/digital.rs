@@ -138,7 +138,7 @@ fn lattice_undefined(
     cancel: &Cancel,
     decided: Option<bool>,
 ) -> Result<Option<ProbBuild>, ProductRefusal> {
-    let Ok(timed) = TimedSystem::for_subject(system, &claim.subject()) else {
+    let Ok(timed) = TimedSystem::for_subject(system, claim.subject()) else {
         return Ok(None);
     };
     let Ok(mut builder) = configured(system, timed, claim, limits, cancel, decided) else {
@@ -1009,7 +1009,7 @@ fn window_form<'c>(
                     horizon,
                     reads: vec![(
                         UndefinedRead::Predicate(super::PredicateRole::Target),
-                        &fraction.predicate(),
+                        fraction.predicate(),
                     )],
                     reward: name,
                     on_each: claim.activation().is_each(),
@@ -1037,7 +1037,7 @@ fn window_form<'c>(
                 horizon,
                 reads: vec![(
                     UndefinedRead::Predicate(super::PredicateRole::Target),
-                    &fraction.predicate(),
+                    fraction.predicate(),
                 )],
                 reward: name,
                 on_each: claim.activation().is_each(),
@@ -1361,7 +1361,7 @@ impl<'c> Form<'c> {
                 let root_at = checked.root().index();
                 let root = nodes.get(root_at).ok_or_else(|| shape_at(&[root_at]))?;
                 let holds = |id: filament_checked::model::temporal::FormulaNodeId| {
-                    matches!(nodes.get(id.index()), Some(FormulaNode::Holds { .. }))
+                    matches!(nodes.get(id.index()), Some(FormulaNode::Holds))
                         .then(|| formula.condition(id.index()).map(|p| (id, p)))
                         .flatten()
                 };
@@ -1601,7 +1601,7 @@ impl<'c, P, C: Fn(usize) -> Option<&'c P>> Fold for ShapeOf<'_, '_, 'c, P, C> {
                 self.chain.pop();
                 return Ok(Entered::Done(WindowShape::Constant(*value)));
             }
-            FormulaNode::Holds { .. } => {
+            FormulaNode::Holds => {
                 let Some(predicate) = (self.condition)(at) else {
                     return Err(self.chain.clone());
                 };
@@ -1614,7 +1614,7 @@ impl<'c, P, C: Fn(usize) -> Option<&'c P>> Fold for ShapeOf<'_, '_, 'c, P, C> {
                 self.chain.pop();
                 return Ok(Entered::Done(WindowShape::Atom(self.reads.len() - 1)));
             }
-            FormulaNode::Aggregate { .. } => return Err(self.chain.clone()),
+            FormulaNode::Aggregate => return Err(self.chain.clone()),
             FormulaNode::Not(inner) => {
                 kids.push(inner.index());
                 ShapeOp::Not
@@ -1946,7 +1946,7 @@ pub(super) fn timed_measure_objective(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<(TimedProbabilityObjective, u64), ProductRefusal> {
-    let timed = TimedSystem::for_subject(system, &claim.subject())
+    let timed = TimedSystem::for_subject(system, claim.subject())
         .map_err(|_| fault("timed-subject-admitted"))?;
     let form = Form::of(claim)?;
     let Form::Window(window) = &form else {
@@ -2179,7 +2179,7 @@ fn caps_of_in(
             }
         }
     }
-    if let Some(budget) = admission.as_deref_mut() {
+    if let Some(budget) = admission {
         let cancel = budget.cancel();
         timed
             .raise_clock_caps_with_budget(&mut largest, budget, cancel)
@@ -4127,7 +4127,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// delay is a whole number of base units, so it keeps every fraction class
     /// and every tie among the clocks.
     fn drawn_units(&self, elapsed: u64) -> Step<u64> {
-        if elapsed % self.subdivisions != 0 {
+        if !elapsed.is_multiple_of(self.subdivisions) {
             return Err(fault("a-drawn-window-delay-is-whole-base-units").into());
         }
         Ok(elapsed / self.subdivisions)
@@ -7605,7 +7605,7 @@ impl<'c> Builder<'_, '_, 'c> {
         rest: &[ScheduledIdentity],
     ) -> Step<Vec<ScheduledIdentity>> {
         if rest.is_empty() {
-            return Ok(self.source_buffer(0)?);
+            return self.source_buffer(0);
         }
         let local = self.local(&state.model)?;
         let enabled = self.enabled(&local, &state.model, &state.clocks)?;

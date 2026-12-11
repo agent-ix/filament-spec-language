@@ -102,10 +102,10 @@ pub(super) fn alias_system_for_clause<'p>(
     match facts.package_subject_models() {
         Some(models) => ModelSystem::for_hyper_alias_with_package_models(
             request,
-            &evaluator_clause,
+            evaluator_clause,
             alias,
             models,
         ),
-        None => ModelSystem::for_hyper_alias(request, &evaluator_clause, alias),
+        None => ModelSystem::for_hyper_alias(request, evaluator_clause, alias),
     }
 }

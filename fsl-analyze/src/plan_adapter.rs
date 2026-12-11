@@ -25,13 +25,22 @@ pub enum ValueForm {
     /// Integer result.
     Integer,
     /// Decimal result retaining the declared maximum scale.
-    Decimal { scale: u32 },
+    Decimal {
+        /// The declared maximum number of fractional digits.
+        scale: u32,
+    },
     /// Normalized rational result.
     Rational,
     /// Quantity result with its source unit name.
-    Quantity { unit: String },
+    Quantity {
+        /// The unit name as written in the source.
+        unit: String,
+    },
     /// IEEE result represented by exact interchange bits.
-    Float { width: IeeeWidth },
+    Float {
+        /// The IEEE 754 interchange width of the bits.
+        width: IeeeWidth,
+    },
 }
 
 impl ValueForm {
@@ -629,7 +638,7 @@ pub fn execute_plan_with<T, E>(
         universes: model.universes.clone(),
         expansion: model.expansion,
         observation: model.observation,
-        emit: model.emit.clone(),
+        emit: model.emit,
     };
     let system =
         admit_plan_model(package, synthesis, model).map_err(PlanRenderFailure::analysis)?;

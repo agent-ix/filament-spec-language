@@ -242,11 +242,9 @@ impl ClaimItem {
         let occurs = graph
             .occurrences()
             .any(|(node, origin, _)| node == *claim.node() && origin == *claim.origin())
-            || graph
-                .task_sets()
-                .claims()
-                .iter()
-                .any(|checked| fsl_semantics::source::schedule_claim_occurrence(checked).as_ref() == Some(&claim));
+            || graph.task_sets().claims().iter().any(|checked| {
+                fsl_semantics::source::schedule_claim_occurrence(checked).as_ref() == Some(&claim)
+            });
         let wrong_authored_occurrence = names_other_occurrence(graph, &claim)
             || graph
                 .finite_hyper_clauses()
@@ -1453,7 +1451,7 @@ fn work<'a>(
                 let protocol = package.graph().protocols().iter().find(|protocol| {
                     package
                         .graph()
-                        .protocol_node_keys(&protocol.name())
+                        .protocol_node_keys(protocol.name())
                         .and_then(|keys| keys.clause())
                         == Some(item.claim.node())
                 });
@@ -1476,7 +1474,7 @@ fn work<'a>(
                         if let Some(role) = missing_role {
                             crate::protocol_analysis::conformance::missing_role_item(
                                 item.request_index,
-                                &role.name(),
+                                role.name(),
                             )
                         } else {
                             let recording = item
@@ -1687,7 +1685,6 @@ fn work<'a>(
                     limits: form.limits.limits,
                     max_depth: form.max_depth,
                     max_candidates: form.max_candidates,
-                    ..super::ClauseExplorationLimits::default()
                 },
                 form.proof_bounds.clone(),
             ) {
@@ -1788,7 +1785,7 @@ fn work<'a>(
             let protocol = package.graph().protocols().iter().find(|protocol| {
                 package
                     .graph()
-                    .protocol_node_keys(&protocol.name())
+                    .protocol_node_keys(protocol.name())
                     .and_then(|keys| keys.clause())
                     == Some(item.claim.node())
             });

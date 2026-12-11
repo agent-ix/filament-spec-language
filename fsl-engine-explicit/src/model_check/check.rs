@@ -318,7 +318,7 @@ fn read_system<'a>(request: &ModelCheckRequest<'a>) -> Result<ModelSystem<'a>, A
         .with_proof_bounds(&request.subject.proof_bounds))
 }
 
-#[implements("FSpec-FR-828-AC-6")]
+#[implements("FSpec-FR-828-AC-6", "FR-503-AC-7")]
 fn unavailable_protocol_step_read(
     reads: &StepReads,
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
@@ -338,12 +338,14 @@ fn unavailable_protocol_step_read(
                     return Some(format!("{reads:?}"))
                 }
             };
+            // `reads.protocols` holds declaration indices, which count the
+            // refused declarations `protocols()` leaves out.
             let selected_protocol = input
                 .source_package()?
                 .graph()
-                .protocols()
+                .protocol_order()
                 .iter()
-                .position(|candidate| candidate.name() == protocol)?;
+                .position(|name| name == protocol)?;
             reads
                 .protocols
                 .iter()
@@ -2410,7 +2412,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                         retained,
                     },
                     cancel,
-                    accounting.as_deref_mut(),
+                    accounting,
                 );
                 let outcome = match outcome {
                     Err(ModelCheckRefusal::Protocol(refusal)) => construction_refusal(
@@ -3507,7 +3509,7 @@ pub(super) fn protocol_anchor_reads(
         .all(|atom| {
             matches!(
                 clause.formula().nodes().get(atom.index()),
-                Some(FormulaNode::Constant(_) | FormulaNode::Holds { .. })
+                Some(FormulaNode::Constant(_) | FormulaNode::Holds)
             )
         })
         .then(BTreeSet::new)
@@ -3770,16 +3772,16 @@ fn prepare(
     let automaton =
         if lanes && matches!(clause.activation(), Activation::Each { guarded: false }) {
             translate_per_activation(
-                &evaluator_clause,
+                evaluator_clause,
                 counting == Counting::ByKind,
                 max_automaton_states,
                 meter,
             )
         } else {
             match counting {
-                Counting::Every => translate(&evaluator_clause, max_automaton_states, meter),
+                Counting::Every => translate(evaluator_clause, max_automaton_states, meter),
                 Counting::ByKind => {
-                    translate_counted(&evaluator_clause, max_automaton_states, meter)
+                    translate_counted(evaluator_clause, max_automaton_states, meter)
                 }
             }
         }
@@ -3802,12 +3804,12 @@ fn prepare(
     // before the run settles `Holds` (`zero_progress`), so its certificate is
     // one the checker accepts only when that search finds none.
     let monitored = form == Some(PropertyForm::Safety)
-        && invariant_atom(&evaluator_clause).is_none()
-        && is_safety_translated(&evaluator_clause);
+        && invariant_atom(evaluator_clause).is_none()
+        && is_safety_translated(evaluator_clause);
     let certified = (!guarded
         && form == Some(PropertyForm::ReachableInvariant)
         && clause.profile() == TemporalProfile::InfiniteTrace)
-        || (closure_shape(&evaluator_clause).is_some() && (!each || counting == Counting::Every))
+        || (closure_shape(evaluator_clause).is_some() && (!each || counting == Counting::Every))
         || monitored;
     // Capture lanes with the obligation suffix algebra carry certificates.
     // TP-2 capture certification and capture-bearing past/window forms stay
@@ -3819,7 +3821,7 @@ fn prepare(
     };
     let last_read = match clause.activation() {
         Activation::Origin if bounded => clause.horizon(),
-        Activation::Origin => closure_shape(&evaluator_clause).map(|(_, upper, _)| upper),
+        Activation::Origin => closure_shape(evaluator_clause).map(|(_, upper, _)| upper),
         Activation::Each { .. } => None,
     };
     let atoms: Vec<_> = automaton

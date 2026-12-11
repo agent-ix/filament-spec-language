@@ -12,7 +12,9 @@
 //! FR-331 request item ([`ClaimItem::request_item_wire`]) so it can be
 //! requested again exactly.
 
-use fsl_semantics::check::{capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES};
+use fsl_semantics::check::{
+    capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU32, NonZeroU64};
 
@@ -36,13 +38,15 @@ use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{CandidateOutcome, EvidenceKind, ItemEvidence, Registry};
 use fsl_semantics::model::key::PopulationKey;
-use fsl_semantics::model::observation::{DocumentProvision};
+use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 pub use crate::engine_kernel::document_selection::DocumentSelection;
-pub use crate::protocol_analysis::recording_request::{ActivatedRoleMember, ActivatedRolePopulation};
+pub use crate::protocol_analysis::recording_request::{
+    ActivatedRoleMember, ActivatedRolePopulation,
+};
 
 use super::request::ProtocolAnalysisSelection;
 use super::{
@@ -2161,8 +2165,7 @@ fn hyper_clause_extent(
     else {
         return Ok(None);
     };
-    let facts =
-        package.graph().hyper_clause_facts_of(clause).ok_or(())?;
+    let facts = package.graph().hyper_clause_facts_of(clause).ok_or(())?;
     let metadata = fsl_semantics::source::hyper_clause_metadata(clause, facts, claim.node());
     metadata
         .requirements()
@@ -2196,7 +2199,12 @@ fn value_clause_claim_extent(
     };
     let roots: Vec<(filament_exact::NodeKey, &filament_exact::ValueType)> = parameters
         .into_iter()
-        .zip(callable.parameters().iter().map(|(_, value_type)| value_type))
+        .zip(
+            callable
+                .parameters()
+                .iter()
+                .map(|(_, value_type)| value_type),
+        )
         .collect();
     fsl_semantics::family::requirements::classify_extent(&roots, graph.scope().types(), u64::MAX)
         .ok()
@@ -2809,7 +2817,9 @@ fn resolve_one_at_occurrence(
     let probabilistic = if let Some(value) = probabilistic_member {
         let checked = package.graph().probabilistic_claim_at(&claim);
         let default_evidence = match checked {
-            Some(checked) if fsl_semantics::check::claim_exact_only(checked.claim()) => EvidenceKind::Exact,
+            Some(checked) if fsl_semantics::check::claim_exact_only(checked.claim()) => {
+                EvidenceKind::Exact
+            }
             _ => EvidenceKind::Statistical,
         };
         let long_run = checked.is_some_and(|checked| {
@@ -2836,7 +2846,7 @@ fn resolve_one_at_occurrence(
     let protocol_claim = package.graph().protocols().iter().any(|protocol| {
         package
             .graph()
-            .protocol_node_keys(&protocol.name())
+            .protocol_node_keys(protocol.name())
             .and_then(|keys| keys.clause())
             == Some(claim.node())
     });
@@ -2878,8 +2888,9 @@ fn resolve_one_at_occurrence(
         None if protocol_analysis_kind => ExtentClassification::Unbounded {
             finite_bound_available: false,
         },
-        None if kind == Capability::ProbabilisticSatisfaction => {
-            package.graph().probabilistic_claim_at(&claim)
+        None if kind == Capability::ProbabilisticSatisfaction => package
+            .graph()
+            .probabilistic_claim_at(&claim)
             .map(|checked| {
                 ExtentClassification::of(
                     fsl_semantics::check::probabilistic_claim_requirements(
@@ -2889,8 +2900,7 @@ fn resolve_one_at_occurrence(
                     .extent(),
                 )
             })
-            .unwrap_or(ExtentClassification::Bounded)
-        }
+            .unwrap_or(ExtentClassification::Bounded),
         None if kind == Capability::ValueValidity => {
             value_clause_extent(package, name, &node, &claim)
         }
@@ -3012,7 +3022,7 @@ fn resolve_one_at_occurrence(
         let owner = package.graph().protocols().iter().find(|protocol| {
             package
                 .graph()
-                .protocol_node_keys(&protocol.name())
+                .protocol_node_keys(protocol.name())
                 .and_then(|keys| keys.clause())
                 == Some(claim.node())
         });
@@ -3788,16 +3798,17 @@ fn resolve_protocol_freedom(
         ItemKind::LoopInvariant | ItemKind::LoopTermination => {
             let (_, path) = name.split_once("::")?;
             let path = path.split("::").collect::<Vec<_>>();
-            let control = checked
-                .controls()
-                .controls()
-                .iter()
-                .find(|control| control.path().iter().map(String::as_str).eq(path.iter().copied()))?;
-            let repeat = checked
-                .slots()
-                .repeats()
-                .iter()
-                .find(|repeat| repeat.node() == control.node() && repeat.loop_proof().is_some())?;
+            let control = checked.controls().controls().iter().find(|control| {
+                control
+                    .path()
+                    .iter()
+                    .map(String::as_str)
+                    .eq(path.iter().copied())
+            })?;
+            let repeat =
+                checked.slots().repeats().iter().find(|repeat| {
+                    repeat.node() == control.node() && repeat.loop_proof().is_some()
+                })?;
             if kind == ItemKind::LoopTermination && repeat.maximum().is_some() {
                 return Some(invalid_kind(index, Some(name), "inapplicable-kind"));
             }
@@ -3939,7 +3950,9 @@ pub(super) fn claim_timed(
         .graph()
         .temporal_clauses()
         .iter()
-        .find(|clause| &OccurrenceKey::new(clause.identity().clone(), clause.claim().clone()) == claim)
+        .find(|clause| {
+            &OccurrenceKey::new(clause.identity().clone(), clause.claim().clone()) == claim
+        })
         .and_then(|clause| match &clause.clause().over().1 {
             filament_exact::ValueType::Reference(object) => {
                 Some(object.original().package().to_owned())
@@ -4389,7 +4402,8 @@ fn append_hyper_subject_items(
         {
             aliases.extend(
                 clause
-                    .identity().aliases()
+                    .identity()
+                    .aliases()
                     .iter()
                     .map(|alias| alias.as_str().to_owned()),
             );
@@ -5125,14 +5139,17 @@ impl RecordingPreparationFailure {
             .and_then(super::RecordingSettlement::preparation_source)
     }
 
+    /// The request item whose recording preparation was refused.
     #[implements("FR-621-AC-42")]
     pub fn request_index(&self) -> RequestIndex {
         self.request_index
     }
+    /// The terminal records the run held when preparation was refused.
     #[implements("FR-621-AC-42")]
     pub fn records(&self) -> &[TerminalRecord] {
         &self.records
     }
+    /// The recording settlements the run held when preparation was refused.
     #[implements("FR-621-AC-42")]
     pub fn recording_settlements(&self) -> &[super::RecordingSettlement] {
         &self.recording_settlements
@@ -5184,10 +5201,16 @@ pub enum AnalyzeDocumentError {
     IncompleteProjection(fsl_foundation::semantic_incomplete::IncompleteProjectionState),
     /// A funded projection's native allocation failed.
     #[error("semantic-incomplete projection allocation failed: {requested}")]
-    IncompleteProjectionAllocation { requested: usize },
+    IncompleteProjectionAllocation {
+        /// The size of the native allocation that failed.
+        requested: usize,
+    },
     /// A funded projection's native layout exceeded addressable capacity.
     #[error("semantic-incomplete projection capacity failed: {requested}")]
-    IncompleteProjectionCapacity { requested: usize },
+    IncompleteProjectionCapacity {
+        /// The requested size that exceeded addressable capacity.
+        requested: usize,
+    },
     /// An internal fault stopped the run.
     #[error("the analyze run faulted")]
     Fault,
@@ -5392,6 +5415,7 @@ impl RegistryEntry {
 /// counterexamples, each item's FR-621 entry, the registry, the FR-621
 /// document over them and its FR-285 exit code.
 pub struct SettledRun {
+    /// The recording-item settlements, with their accounting and assessments.
     pub recording_settlements: Vec<super::RecordingSettlement>,
     /// One terminal record per item, in request-index order.
     pub records: Vec<TerminalRecord>,

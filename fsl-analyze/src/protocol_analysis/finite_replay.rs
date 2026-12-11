@@ -7,8 +7,9 @@
 //! step records. It builds no transition system of its own; the one
 //! `fsl-eval` protocol system steps the trace.
 
-use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use crate::analyze::NoLetters;
+use filament_checked::model::protocol::CheckedProtocol;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_exact::{Identifier, ScalarLimits};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{
@@ -30,7 +31,6 @@ use fsl_replay::{
     ModelTraceSubject, ProtocolTraceEnd, ProtocolTraceSubject, QualifiedName, ReplayTargetMembers,
     RequestTargetWire, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use filament_checked::model::protocol::CheckedProtocol;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -450,7 +450,7 @@ fn read_clause<M: MemoryModel>(
     .map_err(ReplayFault::letters)?;
     let evaluator_clause = node.clause();
     let evaluated =
-        evaluate_protocol_trace(system, payload, &evaluator_clause, &letters, accounting);
+        evaluate_protocol_trace(system, payload, evaluator_clause, &letters, accounting);
     if let Some(failure) = letters.take_use_failure() {
         return Err(ReplayFault::PackageUse(Box::new(failure)));
     }
@@ -807,9 +807,7 @@ impl<'a> ReplaySubject<'a, '_> {
                     .ok_or(ReplayFault::Broken)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        required.sort_by_cached_key(|node| {
-            fsl_package::wire_id::structural_id(&node.identity())
-        });
+        required.sort_by_cached_key(|node| fsl_package::wire_id::structural_id(node.identity()));
         Ok(required)
     }
 
@@ -1161,7 +1159,7 @@ impl Run<'_, '_> {
         let record = record.map_err(RefutationRefusal::Settlement)?;
         let on_each = self.protocol_activates_on_each();
         let wire = record.counterexample.as_ref().and_then(|_| {
-            over_reference(self.subject.simulation(), &self.protocol.name(), &over).map(|over| {
+            over_reference(self.subject.simulation(), self.protocol.name(), &over).map(|over| {
                 ProtocolWire {
                     protocol: self.protocol.name().to_owned(),
                     over,
@@ -1299,7 +1297,7 @@ pub(crate) fn finite_replay_item<'a>(
     let source_observation = analysis.source_observation.clone();
     let input = input.clone();
     let diagnostics =
-        trace.is_ok() && crate::analyze::diagnostics::requires_grant(&input, &protocol.name(), &[]);
+        trace.is_ok() && crate::analyze::diagnostics::requires_grant(&input, protocol.name(), &[]);
     AnalyzeItem::new_with_output_admission(
         index,
         Capability::FiniteReplay,
@@ -1377,7 +1375,7 @@ pub(crate) fn finite_replay_item<'a>(
                             let node = deciding.and_then(|index| required.get(index)).copied();
                             match run.refute(over, counterexample, node, output_owner, cancel) {
                                 Ok(refuted) => Some(refuted),
-                                Err(error) => return Ok(refutation_report(error)?),
+                                Err(error) => return refutation_report(error),
                             }
                         }
                         None => None,
@@ -1895,7 +1893,7 @@ pub(crate) fn package_finite_replay_item<'a>(
                                 cancel,
                             ) {
                                 Ok(refuted) => Some(refuted),
-                                Err(error) => return Ok(refutation_report(error)?),
+                                Err(error) => return refutation_report(error),
                             },
                             None => None,
                         };
