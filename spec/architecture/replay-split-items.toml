@@ -646,36 +646,6 @@ held_by = ["#4555"]
 note = "spine -> clause"
 
 [[item]]
-item = "spine::protocol_proof::ProtocolProofCause"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine"
-
-[[item]]
-item = "spine::protocol_proof::ProtocolProofCorrespondence"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine"
-
-[[item]]
-item = "spine::protocol_proof::ProtocolProofDisposition"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine"
-
-[[item]]
-item = "spine::protocol_proof::ProtocolProofRequest"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine"
-
-[[item]]
-item = "spine::protocol_proof::ProtocolProofResult"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> engine"
-
-[[item]]
 item = "spine::protocol_structure::arena_names"
 class = "move-down"
 held_by = ["#4555"]
