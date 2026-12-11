@@ -7,7 +7,8 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 
-use crate::execute::{self, ReplayRefusal};
+use crate::execute::recompile;
+use crate::execute::refusal::ReplayRefusal;
 use crate::{
     ClosedFormCheck, ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, ReplayRequest,
     ScheduleSubject, TaskSet, TaskSetRefusal,
@@ -73,14 +74,14 @@ pub fn check_closed_form(
             claim: claim_identity,
         });
     }
-    let caller = execute::request_limits(
+    let caller = recompile::request_limits(
         request.stage_limits(),
         request.accounting_limits(),
         request.limits(),
     )
     .map_err(CertificateRefusal::Recompile)?;
     let recompiled =
-        execute::recompile(&request, packages, &caller).map_err(CertificateRefusal::Recompile)?;
+        recompile::recompile(&request, packages, &caller).map_err(CertificateRefusal::Recompile)?;
     let checked = recompiled.checked.package();
     let model = checked.checked().task_sets();
     let checked_claim = model
