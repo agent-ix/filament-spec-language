@@ -507,8 +507,8 @@ fn a_scheduled_identity_writes_operation_by_the_one_rule() {
         let scheduled = fsl_eval::simulation::model::ScheduledIdentity {
             operation: identity.to_owned(),
             receiver: filament_exact::ObjectReference::new(
-                crate::fixture_universe(1),
-                crate::fixture_effective(2),
+                crate::test_support::fixture_universe(1),
+                crate::test_support::fixture_effective(2),
                 filament_exact::ObjectId::new("n").expect("a key"),
             ),
             arguments: Vec::new(),
@@ -527,8 +527,8 @@ fn a_scheduled_identity_writes_operation_by_the_one_rule() {
 fn probabilistic_bindings_write_the_actual_reference_identity_as_hex() {
     for (identity, expected) in [("m", "6d"), ("é", "c3a9"), ("6d", "3664")] {
         let bound = ObjectReference::new(
-            crate::fixture_universe(1),
-            crate::fixture_effective(2),
+            crate::test_support::fixture_universe(1),
+            crate::test_support::fixture_effective(2),
             filament_exact::ObjectId::new(identity).unwrap(),
         );
         let raw = engine_reference(&bound).unwrap();
@@ -549,13 +549,13 @@ fn a_scheduled_receiver_is_written_as_the_hex_reference() {
     let scheduled = fsl_eval::simulation::model::ScheduledIdentity {
         operation: r#""tick""#.to_owned(),
         receiver: filament_exact::ObjectReference::new(
-            crate::fixture_universe(1),
-            crate::fixture_effective(2),
+            crate::test_support::fixture_universe(1),
+            crate::test_support::fixture_effective(2),
             filament_exact::ObjectId::new("n").expect("a key"),
         ),
         arguments: vec![Value::Reference(filament_exact::ObjectReference::new(
-            crate::fixture_universe(1),
-            crate::fixture_effective(2),
+            crate::test_support::fixture_universe(1),
+            crate::test_support::fixture_effective(2),
             filament_exact::ObjectId::new("o").expect("a key"),
         ))],
     };
@@ -567,8 +567,8 @@ fn a_scheduled_receiver_is_written_as_the_hex_reference() {
     assert_eq!(wire["receiver"]["type"], "reference", "{wire}");
     assert_eq!(wire["receiver"]["identity"], "6e", "{wire}");
     let typed = typed_reference(&ObjectReference::new(
-        crate::fixture_universe(1),
-        crate::fixture_effective(2),
+        crate::test_support::fixture_universe(1),
+        crate::test_support::fixture_effective(2),
         filament_exact::ObjectId::new("n").expect("a key"),
     ))
     .expect("spelled");
@@ -1172,7 +1172,10 @@ fn task_transition_wire_preserves_optional_priority() {
 }
 
 fn claim() -> OccurrenceKey {
-    OccurrenceKey::new(crate::fixture_node(7), Origin::new(Role::new("claim"), 2))
+    OccurrenceKey::new(
+        crate::test_support::fixture_node(7),
+        Origin::new(Role::new("claim"), 2),
+    )
 }
 
 fn undefined_at(time: bool) -> CounterexampleKind {

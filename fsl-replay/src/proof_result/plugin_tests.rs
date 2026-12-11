@@ -497,7 +497,7 @@ fn tc_774_cause_reader_accepts_the_plugin_spellings() {
 #[test]
 fn the_cause_reader_reads_hypotheses_not_established() {
     let node = |ordinal: u64| json!({"package": "fixture", "path": ["clause"], "ordinal": ordinal});
-    let hypothesis = crate::fixture_node(0xdc);
+    let hypothesis = crate::test_support::fixture_node(0xdc);
     let wire = fsl_foundation::node_wire::node_key_to_json(&hypothesis).unwrap();
     assert_plugin_cause(
         &(read_plugin_inconclusive_cause(&json!({
@@ -667,13 +667,14 @@ fn entry(values: Value) -> Value {
 #[trace("TC-774", "FR-290-AC-10")]
 #[test]
 fn tc_774_assignment_reader_reads_and_refuses_in_order() {
-    let parameter = fsl_foundation::node_wire::node_key_to_json(&crate::fixture_node(0x11))
-        .expect("a fixture node spells");
+    let parameter =
+        fsl_foundation::node_wire::node_key_to_json(&crate::test_support::fixture_node(0x11))
+            .expect("a fixture node spells");
     let value = json!({"type": "integer", "value": "0"});
     assert_eq!(
         read_plugin_assignments(&entry(json!([{"parameter": parameter, "value": value}]))),
         Ok(vec![CanonicalAssignment {
-            parameter: crate::fixture_node(0x11),
+            parameter: crate::test_support::fixture_node(0x11),
             value: WitnessValue::ExactInteger(Integer::from(0_i64)),
         }])
     );
@@ -1307,7 +1308,7 @@ fn tc_774_limits_flow_into_the_request_and_refusals_are_ordered() {
 
     // An unknown key comes before NotReplayable; duplicate bounds come last.
     let unknown_key = OccurrenceKey::new(
-        crate::fixture_node(0x99),
+        crate::test_support::fixture_node(0x99),
         Origin::new(Role::new("declaration"), 0),
     );
     assert_eq!(
