@@ -4671,3 +4671,7 @@ mod deep_type_tests {
 
 #[cfg(test)]
 mod located_reason_tests;
+#[cfg(test)]
+mod reference_codec_output_tests;
+#[cfg(test)]
+pub(crate) mod reference_codec_tests;

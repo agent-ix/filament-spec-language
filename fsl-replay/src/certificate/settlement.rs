@@ -93,4 +93,6 @@ impl From<ExpansionStop> for ModelCheckSettlementError {
 }
 
 #[cfg(test)]
+mod reference_codec_tests;
+#[cfg(test)]
 mod terminal_record_tests;
