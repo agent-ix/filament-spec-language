@@ -307,6 +307,17 @@ builds the token (criterion 3). `ContractClaim::refusal` stays written in
 `contract_check`; at extraction it is an extension trait or free function of
 the certificate crate.
 
+**Package-refinement and plan data (QSL-4419).**
+`refinement::package::vocabulary` holds the rows read from an admitted package
+and `PackageRefinementRefusal`; it stays FR-1051 checker code
+(`refinement/**`). Their row interfaces stay in `refinement::read`, which the
+certificate crate implements for the base types. `PackageRefinement::read`
+stays written in `refinement::package`; at extraction it is a free function of
+the certificate crate. `plan_certificate::types::vocabulary` holds the plan
+data that holds no rule and stays FR-1051 producer code. `PlanStep`,
+`RetainedPlanSemanticIncomplete`, and `PlanView` and `RuleStop` which hold
+them, do not move: their constructors guard what they retain.
+
 **Hybrid evidence below the checker.** The certificate rank names these
 crate-private items of the base modules of `hybrid_replay`. Each is widened at
 extraction (criterion 3); until then no visibility changes and no `widened`
