@@ -54,6 +54,8 @@ use std::process::{Command, Stdio};
 
 use ix_trace_rs::string_edge;
 
+mod facade;
+
 use crate::error::{Error, Result};
 use crate::feature_scope::{
     decide, settle, skipped, Decision, KeepReason, Resolution, TreeFeatures, Verdict,
@@ -300,16 +302,8 @@ const WORKSPACE_EMPTY: &[EmptySuite] = &[
         kind: SuiteKind::Doctests,
         reason: NO_DOC_EXAMPLE,
     },
-    EmptySuite {
-        source: "fsl-semantics/src/lib.rs",
-        kind: SuiteKind::Tests,
-        reason: "the facade holds named re-exports only; its tests are the tests/ targets",
-    },
-    EmptySuite {
-        source: "fsl-semantics/src/lib.rs",
-        kind: SuiteKind::Doctests,
-        reason: NO_DOC_EXAMPLE,
-    },
+    facade::TESTS,
+    facade::DOCTESTS,
 ];
 
 /// The root library's doctests sit in the `checked-handoff` feature, so the
@@ -319,21 +313,6 @@ const ROOT_DOCTESTS_EMPTY: &[EmptySuite] = &[EmptySuite {
     kind: SuiteKind::Doctests,
     reason: "no doc example without the `checked-handoff` feature",
 }];
-
-/// The `fsl-semantics` facade holds named re-exports only (ADR-041), so its
-/// own library has no unit tests and no doc example.
-const FSL_SEMANTICS_FACADE_EMPTY: &[EmptySuite] = &[
-    EmptySuite {
-        source: "fsl-semantics/src/lib.rs",
-        kind: SuiteKind::Tests,
-        reason: "the facade holds named re-exports only; its tests are the tests/ targets",
-    },
-    EmptySuite {
-        source: "fsl-semantics/src/lib.rs",
-        kind: SuiteKind::Doctests,
-        reason: NO_DOC_EXAMPLE,
-    },
-];
 
 /// `default-fsl-cst` selects only this package; its library has no doctests.
 const FSL_CST_DOCTESTS_EMPTY: &[EmptySuite] = &[EmptySuite {
@@ -353,7 +332,7 @@ pub const LANES: &[Lane] = &[
     Lane {
         name: "default-fsl-semantics",
         empty: &[],
-        extra: FSL_SEMANTICS_FACADE_EMPTY,
+        extra: &[facade::TESTS, facade::DOCTESTS],
     },
     Lane {
         name: "default-fsl-cst",

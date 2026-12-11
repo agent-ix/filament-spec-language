@@ -1199,18 +1199,6 @@ const RULES: &[Rule] = &[
         threads: None,
     },
     Rule {
-        prefix: "fsl-semantics/src/",
-        package: Some("fsl-semantics"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: TIMED_CONSUMER,
-        large_input: &[],
-        note: Some(
-            "unknown fsl-semantics source path: add a consumer route after reviewing its tests",
-        ),
-        skips: &[],
-        threads: None,
-    },
-    Rule {
         prefix: "xtask/",
         package: Some("xtask"),
         lib: Some(LibRule::NamedModules),
@@ -3289,12 +3277,7 @@ fn apply_crate_fallback(path: &str, workspace_root: &Path, recipe: &mut Recipe) 
     }
     if matches!(
         package,
-        "fsl-analyze"
-            | "fsl-package"
-            | "fsl-replay"
-            | "fsl-semantics"
-            | "fsl-semantics-check"
-            | "fsl-command"
+        "fsl-analyze" | "fsl-package" | "fsl-replay" | "fsl-semantics-check" | "fsl-command"
     ) {
         match package {
             "fsl-analyze" => {
@@ -3320,16 +3303,6 @@ fn apply_crate_fallback(path: &str, workspace_root: &Path, recipe: &mut Recipe) 
                 }
                 apply_it_filters(workspace_root, &[PROBABILITY_CHECK_MODULES], None, recipe)?;
                 add_library(recipe, package, "execute::".to_owned(), true);
-            }
-            "fsl-semantics" => {
-                if let Some(rule) = matching_rule("fsl-semantics/src/fallback.rs") {
-                    apply_rule(
-                        workspace_root,
-                        "fsl-semantics/src/fallback.rs",
-                        rule,
-                        recipe,
-                    )?;
-                }
             }
             "fsl-semantics-check" => {
                 if let Some(rule) = matching_rule("fsl-semantics-check/src/fallback.rs") {
@@ -3358,10 +3331,7 @@ fn apply_crate_fallback(path: &str, workspace_root: &Path, recipe: &mut Recipe) 
     } {
         add_named_library_modules(workspace_root, recipe, package)?;
         apply_it_filters(workspace_root, consumers, None, recipe)?;
-    } else if matches!(
-        package,
-        "fsl-eval" | "fsl-semantics" | "fsl-semantics-check"
-    ) {
+    } else if matches!(package, "fsl-eval" | "fsl-semantics-check") {
         add_library(
             recipe,
             package,

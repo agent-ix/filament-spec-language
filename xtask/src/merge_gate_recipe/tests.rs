@@ -1950,12 +1950,13 @@ fn empty_unknown_manifest_fixture_deleted_and_root_paths_have_fallbacks() {
         .notes
         .iter()
         .any(|note| note.contains("unknown fsl-eval")));
-    assert!(
-        plan(workspace_root(), &["fsl-semantics/src/new_unknown.rs"])
-            .notes
-            .iter()
-            .any(|note| note.contains("unknown fsl-semantics"))
-    );
+    assert!(plan(
+        workspace_root(),
+        &["fsl-semantics-check/src/new_unknown.rs"]
+    )
+    .notes
+    .iter()
+    .any(|note| note.contains("unknown fsl-semantics-check")));
     assert!(plan(workspace_root(), &["xtask/src/new_task.rs"])
         .selectors
         .iter()
