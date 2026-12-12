@@ -65,6 +65,7 @@ pub enum BareTimedModelFailure {
 }
 
 impl BarePackage<'_> {
+    #[implements("FR-940-AC-29", "FR-940-AC-39")]
     fn timed_model_nodes(&self) -> Vec<CheckedNodeId> {
         self.package()
             .resolved_graph()

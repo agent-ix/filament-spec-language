@@ -155,6 +155,7 @@ fn slot(name: &str) -> Option<(String, String)> {
 }
 
 impl BarePackage<'_> {
+    #[implements("FR-173-AC-3", "FR-940-AC-16")]
     fn hyper_subjects<'a>(
         &self,
         claim: &OccurrenceKey,

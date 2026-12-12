@@ -3748,6 +3748,7 @@ fn checked_equality_term_data(
     }))
 }
 
+#[implements("FSpec-FR-322-AC-288")]
 fn checked_equality_wire_metadata(
     row: &EqualityProducerEmissionRow,
     compared_type_keys: &[NodeKey],
@@ -11599,6 +11600,7 @@ type TemporalSelectionKey = (
     Option<Box<str>>,
 );
 
+#[implements("FR-621-AC-31")]
 fn selected_clock_selections(
     selections: &[TemporalClockSelection],
 ) -> Result<BTreeMap<TemporalSelectionKey, &TemporalClockSelection>, EmitRefusal> {
