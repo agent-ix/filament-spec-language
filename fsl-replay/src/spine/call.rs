@@ -20,9 +20,9 @@
 use std::collections::BTreeMap;
 
 use crate::backends::ExecutionSupply;
+use crate::spine::compile::CompileUnit;
 pub(super) use crate::outcome::call_record::{CallIncomplete, CallLocus, CallRefusal};
 use crate::outcome::label::kernel_undefined_reason;
-use crate::spine::compile::CompileUnit;
 use filament_eval::{FamilyOutcome, FamilyResult, SessionLimits};
 use filament_exact::{
     Cancel, CancelCause, Integer, Meter, Outcome, Refusal, ScalarLimits, Value, ValueType,

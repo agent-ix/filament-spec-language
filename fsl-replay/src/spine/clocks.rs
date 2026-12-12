@@ -26,8 +26,8 @@ use fsl_package::{
 use fsl_package_base::ClockSelectionCause;
 use ix_trace_rs::implements;
 
-use super::{region, CheckedUnit, CompileRefusal, ParsedUnitSource};
 use crate::shared_wire::request_clocks::{InvalidClock, RequestClocks};
+use super::{region, CheckedUnit, CompileRefusal, ParsedUnitSource};
 
 #[derive(Clone, Copy)]
 enum MissingSelections {

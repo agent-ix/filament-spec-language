@@ -43965,9 +43965,9 @@ baseline	fsl-replay	method	spine::trace_input::TraceInput::request_pointer	repla
 origin	fsl-replay	method	spine::clause::trace_refusal::TraceRefusal::record_fields
 baseline	fsl-replay	method	spine::clause::trace_refusal::TraceRefusal::record_fields
 origin	fsl-replay	method	spine::clocks::RequestClocks::available_package_selections
-baseline	fsl-replay	method	spine::clocks::RequestClocks::available_package_selections
+baseline	fsl-replay	function	spine::clocks::request_available_package_selections	replaces	fsl-replay	method	spine::clocks::RequestClocks::available_package_selections
 origin	fsl-replay	method	spine::clocks::RequestClocks::check_selections
-baseline	fsl-replay	method	spine::clocks::RequestClocks::check_selections
+baseline	fsl-replay	function	spine::clocks::request_check_selections	replaces	fsl-replay	method	spine::clocks::RequestClocks::check_selections
 origin	fsl-replay	method	spine::clocks::RequestClocks::for_replay
 baseline	fsl-replay	method	spine::clocks::RequestClocks::for_replay
 origin	fsl-replay	method	spine::clocks::RequestClocks::get
@@ -43977,11 +43977,11 @@ baseline	fsl-replay	method	spine::clocks::RequestClocks::is_empty
 origin	fsl-replay	method	spine::clocks::RequestClocks::iter
 baseline	fsl-replay	method	spine::clocks::RequestClocks::iter
 origin	fsl-replay	method	spine::clocks::RequestClocks::model_selections
-baseline	fsl-replay	method	spine::clocks::RequestClocks::model_selections
+baseline	fsl-replay	function	spine::clocks::request_model_selections	replaces	fsl-replay	method	spine::clocks::RequestClocks::model_selections
 origin	fsl-replay	method	spine::clocks::RequestClocks::new
 baseline	fsl-replay	method	spine::clocks::RequestClocks::new
 origin	fsl-replay	method	spine::clocks::RequestClocks::package_selections
-baseline	fsl-replay	method	spine::clocks::RequestClocks::package_selections
+baseline	fsl-replay	function	spine::clocks::request_package_selections	replaces	fsl-replay	method	spine::clocks::RequestClocks::package_selections
 origin	fsl-replay	method	spine::crate::outcome::OutcomeDiagnostic::from_source_diagnostic
 origin	fsl-replay	method	spine::filament_fences::FilamentFenceCheckCause::code
 baseline	fsl-replay	method	spine::filament_fences::FilamentFenceCheckCause::code

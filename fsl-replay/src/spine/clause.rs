@@ -94,6 +94,7 @@ use super::{
     NativeConstructionFailure, ProgressLedger, ProgressRefusal, TemporalIndeterminateReason,
     TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict,
 };
+use fsl_foundation::progress::ProgressContradiction;
 use super::{
     ClauseRunStage, CompileRefusal, DependencyInput, OperationName, RequestClocks, SpineLimits,
 };
@@ -104,7 +105,6 @@ pub use fsl_foundation::consequent::{
     ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservationLimits,
     ConsequentState,
 };
-use fsl_foundation::progress::ProgressContradiction;
 
 /// The number of clauses an extracted unit declares, or `None` for a program
 /// source. A clause is a state clause or a temporal clause. It reads the
@@ -1673,7 +1673,7 @@ fn run_compiling(
             .into_value();
         let by_name = temporal_selections.is_empty();
         let check_selections = if by_name {
-            super::request_check_selections(request.clocks, &parsed)
+            super::request_check_selections(&request.clocks, &parsed)
         } else {
             temporal_selections.to_vec()
         };
@@ -1697,7 +1697,7 @@ fn run_compiling(
         )?
         .into_value();
         let package_selections = if by_name {
-            super::request_package_selections(request.clocks, &checked, &[&parsed])
+            super::request_package_selections(&request.clocks, &checked, &[&parsed])
                 .map_err(front_end::FrontEndFailure::Refused)?
         } else {
             temporal_selections.to_vec()
