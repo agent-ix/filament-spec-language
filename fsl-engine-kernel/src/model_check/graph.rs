@@ -25,7 +25,7 @@ use ix_trace_rs::implements;
 use super::fingerprint::{fingerprint, FingerprintOptions};
 use super::spill::{Frontier, SeenSet, SpillStorageError};
 use crate::model_check::refusal::ModelCheckRefusal;
-use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
+use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 
 /// The successors a state is expanded through under partial-order reduction.
 pub enum Choice<T> {

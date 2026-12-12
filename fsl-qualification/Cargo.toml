@@ -6,7 +6,6 @@ edition = "2021"
 rust-version = "1.98"
 license = "AGPL-3.0-or-later"
 description = "Product qualification APIs shared by FSL and its driver."
-build = "build.rs"
 
 [features]
 default = []
@@ -50,9 +49,6 @@ fsl-package = { path = "../fsl-package", features = ["test-support"] }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 fsl-replay = { path = "../fsl-replay" }
 serde_json_canonicalizer = "0.3.2"
-
-[build-dependencies]
-toml = "0.8.23"
 
 [lints.rust]
 unsafe_code = "forbid"

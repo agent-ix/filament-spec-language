@@ -112,7 +112,7 @@ fn request<'a>(
         sampler,
         limits: StatisticalLimits::default(),
         max_witnesses: DEFAULT_MAX_WITNESSES,
-        timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        timed_sampling: TimedSampling::default(),
     }
 }
 

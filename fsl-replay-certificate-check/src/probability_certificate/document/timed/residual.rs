@@ -1842,6 +1842,7 @@ mod tests {
     //! Each test reads the hand vectors itself; none uses the producer.
 
     use super::*;
+    use crate::probability_certificate::region_key::NativeRegionKey;
     use ix_trace_rs::trace;
 
     #[test]

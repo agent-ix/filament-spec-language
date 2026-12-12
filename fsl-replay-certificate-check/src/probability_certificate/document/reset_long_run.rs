@@ -2,6 +2,7 @@
 //! FR-920's reset-position wire owner and FR-921's independent ratio checker.
 
 use super::*;
+use crate::probability_certificate::region_key::NativeRegionKey;
 mod ordered_node;
 use crate::{ProductAction, Schedule};
 use ix_trace_rs::implements;

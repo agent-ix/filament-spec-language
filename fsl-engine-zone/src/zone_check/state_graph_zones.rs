@@ -30,7 +30,8 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     GuardedStep, ModelSimState, PlaceConstraint, TimedStop, TimedSystem,
 };
-use fsl_replay::{ModelPath, ModelStep};
+use fsl_replay_base::model_check::counterexample::ModelStep;
+use fsl_replay_base::model_check::state_graph::ModelPath;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -483,17 +484,22 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
     fn outside(&mut self, zone: &Dbm, held: &[Dbm]) -> Result<Vec<Dbm>, ZoneCheckRefusal> {
         let room = self.limits.max_symbolic_states.saturating_sub(self.stored);
         let states = self.limits.max_symbolic_states;
-        subtract(zone, held, &mut |split| match split {
-            Split::Read => self.charge_step(),
-            Split::Piece(pieces) => {
-                if u64::try_from(pieces).map_or(true, |pieces| pieces > room) {
-                    return Err(ZoneCheckRefusal::Stopped(ZoneStop::LimitReached(
-                        ZoneCheckLimit::MaxSymbolicStates(states),
-                    )));
+        subtract(
+            zone,
+            held,
+            &mut |split| match split {
+                Split::Read => self.charge_step(),
+                Split::Piece(pieces) => {
+                    if u64::try_from(pieces).map_or(true, |pieces| pieces > room) {
+                        return Err(ZoneCheckRefusal::Stopped(ZoneStop::LimitReached(
+                            ZoneCheckLimit::MaxSymbolicStates(states),
+                        )));
+                    }
+                    self.charge_step()
                 }
-                self.charge_step()
-            }
-        }, |_| ZoneCheckRefusal::Fault("dbm-shape"))
+            },
+            |_| ZoneCheckRefusal::Fault("dbm-shape"),
+        )
     }
 
     /// Whether some zone of `zones` meets one the forward search reached at
@@ -649,12 +655,10 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
                 }
                 let mut covered = false;
                 for &other in &at_state[target] {
-                    if next.alu_covered_by(
-                        &reached[other].zone,
-                        &self.graph.lower,
-                        &self.graph.upper,
-                    )
-                    .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))? {
+                    if next
+                        .alu_covered_by(&reached[other].zone, &self.graph.lower, &self.graph.upper)
+                        .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?
+                    {
                         covered = true;
                         break;
                     }
@@ -966,17 +970,27 @@ mod tests {
         // and nothing is split.
         let held: Vec<Dbm> = (0..100_000).map(|index| unit(2 * index + 1)).collect();
         let point = Dbm::zero(2);
-        let rest = subtract(&point, &held, &mut |_| Ok::<_, ZoneCheckRefusal>(() ), |_| ZoneCheckRefusal::Fault("dbm-shape"));
+        let rest = subtract(
+            &point,
+            &held,
+            &mut |_| Ok::<_, ZoneCheckRefusal>(()),
+            |_| ZoneCheckRefusal::Fault("dbm-shape"),
+        );
         assert_eq!(
             rest.expect("the nonintersecting held zones leave the point"),
             vec![point]
         );
         // 12,000 held zones that each split the rest stop at the cap.
         let held: Vec<Dbm> = (0..12_000).map(|index| unit(2 * index + 1)).collect();
-        let rest = subtract(&Dbm::universe(2), &held, &mut |split| match split {
-            Split::Piece(pieces) if pieces > 100 => Err(stopped()),
-            Split::Piece(_) | Split::Read => Ok(()),
-        }, |_| ZoneCheckRefusal::Fault("dbm-shape"));
+        let rest = subtract(
+            &Dbm::universe(2),
+            &held,
+            &mut |split| match split {
+                Split::Piece(pieces) if pieces > 100 => Err(stopped()),
+                Split::Piece(_) | Split::Read => Ok(()),
+            },
+            |_| ZoneCheckRefusal::Fault("dbm-shape"),
+        );
         assert!(matches!(
             rest,
             Err(ZoneCheckRefusal::Stopped(ZoneStop::LimitReached(

@@ -979,6 +979,7 @@ fn version_emits_the_build_inventory_and_kind_selects_one_list() {
     let output = driver_version(&["--format", "json"]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let document: Value = serde_json::from_slice(&output.stdout).expect("one JSON document");
+    assert_eq!(document["application"]["version"], filament_spec_language::VERSION);
     assert_eq!(
         document["format"], "filament.build-inventory/v1",
         "{document}"
@@ -1008,6 +1009,7 @@ fn version_emits_the_build_inventory_and_kind_selects_one_list() {
         .collect();
     members.sort_unstable();
     assert_eq!(members, ["application", "format", "profiles"]);
+    assert_eq!(selected["application"], document["application"]);
 
     let refused = driver_version(&["--kind", "widgets"]);
     assert_eq!(refused.status.code(), Some(20), "{refused:?}");

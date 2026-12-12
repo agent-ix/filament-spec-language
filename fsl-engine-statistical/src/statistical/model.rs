@@ -51,15 +51,22 @@ use fsl_eval::simulation::{
 };
 use fsl_eval::temporal::UndefinedCause;
 use fsl_package::CheckedPackage;
-use fsl_replay::statistical::{
-    ClaimForm, MeasureHorizon, MeasureValue, OnEachRead, RecordedReading, SampledWitness,
-    StatisticalConfidence, StatisticalLimits, StatisticalMethod, StatisticalOutcome,
-    StatisticalRefusal, TestProvenance, TimedSampling, WitnessReadStop, WitnessReader,
-    WitnessReading, WitnessValue,
-};
-use fsl_replay::{
+use fsl_replay_base::limits::model_check_limits::DEFAULT_MAX_AUTOMATON_STATES;
+use fsl_replay_base::limits::statistical_limits::{StatisticalLimits, TimedSampling};
+use fsl_replay_base::model_check::counterexample::{
     ClaimPredicate, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
-    DEFAULT_MAX_AUTOMATON_STATES,
+};
+use fsl_replay_base::statistical::claim::{
+    ClaimForm, MeasureHorizon, MeasureValue, StatisticalMethod,
+};
+use fsl_replay_base::statistical::verdict::{
+    SampledWitness, StatisticalConfidence, TestProvenance, WitnessValue,
+};
+use fsl_replay_base::statistical::vocabulary::{
+    OnEachRead, StatisticalOutcome, StatisticalRefusal,
+};
+use fsl_replay_base::statistical::witness::vocabulary::{
+    RecordedReading, WitnessReadStop, WitnessReader, WitnessReading,
 };
 use ix_trace_rs::implements;
 
@@ -85,7 +92,7 @@ pub struct StatisticalRequest<'a> {
     /// FR-125's model subject.
     pub subject: ModelSubject<'a>,
     /// FR-186's checked claim: under a workload, with confidence parameters.
-    pub claim: fsl_replay::ClaimRef<'a>,
+    pub claim: fsl_semantics::source::ClaimRef<'a>,
     /// The method.
     pub method: StatisticalMethod,
     /// The seed.
@@ -116,7 +123,7 @@ pub struct StatisticalRequest<'a> {
 #[implements("FR-875-AC-1", "FR-875-AC-5")]
 fn read_on_each(
     simulation: ModelSimulationRequest<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     cancel: &Cancel,
 ) -> OnEachRead {
     if let Err(error) = fsl_engine_kernel::engine_kernel::claim_identity::claim_identity(claim) {
@@ -176,9 +183,9 @@ pub fn check_statistical(
 #[derive(Default)]
 pub struct StatisticalOutput {
     /// The optional sampled verdict reference.
-    pub verdict: Option<fsl_replay::ReferenceOutput>,
+    pub verdict: Option<fsl_replay_base::reference_codec::ReferenceOutput>,
     /// The optional reference to the sampled transition system.
-    pub transition: Option<fsl_replay::ReferenceOutput>,
+    pub transition: Option<fsl_replay_base::reference_codec::ReferenceOutput>,
 }
 
 /// Backend output keeps the engine's native refusal distinct from a typed
@@ -187,9 +194,9 @@ pub enum StatisticalOutputRefusal {
     /// EN-4 refused the statistical claim or its execution.
     Statistical(StatisticalRefusal),
     /// Writing sampled references refused a native value.
-    Reference(fsl_replay::ReferenceOutputError),
+    Reference(fsl_replay_base::reference_codec::ReferenceOutputError),
     /// Encoding sampled evidence refused the wire value.
-    Wire(fsl_replay::CounterexampleWireError),
+    Wire(fsl_replay_base::outcome::counterexample::CounterexampleWireError),
 }
 
 /// Check a statistical request while retaining the references needed by the
@@ -199,11 +206,11 @@ pub fn check_statistical_with_references(
     request: StatisticalRequest<'_>,
     cancel: &Cancel,
 ) -> Result<(StatisticalOutcome, StatisticalOutput), StatisticalOutputRefusal> {
-    use fsl_replay::ReferenceOutputKind;
+    use fsl_replay_base::reference_codec::ReferenceOutputKind;
     let mut converted = Ok(StatisticalOutput::default());
     let mut write = |system: &ModelSystem<'_>, outcome: &mut StatisticalOutcome| {
         let verdict = if let StatisticalOutcome::Completed(verdict) = &*outcome {
-            match fsl_replay::statistical_verdict_wire(verdict) {
+            match fsl_replay_base::outcome::statistical_wire::statistical_verdict_wire(verdict) {
                 Ok(wire) => Some(wire),
                 Err(cause) => {
                     converted = Err(StatisticalOutputRefusal::Wire(cause));
@@ -224,7 +231,7 @@ pub fn check_statistical_with_references(
                     );
                 }
                 if let StatisticalOutcome::Unsupported { cause, .. } = &*outcome {
-                    use fsl_replay::statistical::StatisticalUnsupported;
+                    use fsl_replay_base::statistical::vocabulary::StatisticalUnsupported;
                     output.transition = match cause {
                         StatisticalUnsupported::NotMarkov(cause) => {
                             Some(scope.retain_transition(&cause.drawn_transition)?)
@@ -517,15 +524,17 @@ fn check_statistical_inner(
     if let StatisticalOutcome::Completed(verdict) = &mut outcome {
         // A witness's values are spelled here, where the subject's
         // declarations are held.
-        use fsl_replay::WitnessDeclarations;
-        let spelling = fsl_replay::outcome::SampledSpelling::new(&system);
+        use fsl_replay_base::outcome::counterexample::WitnessDeclarations;
+        let spelling = fsl_replay_base::outcome::counterexample::SampledSpelling::new(&system);
         for test in &mut verdict.provenance.tests {
             test.binding_wire = test.reference.as_ref().and_then(|reference| {
                 spelling.typed_value(&filament_exact::Value::Reference(reference.clone()))
             });
         }
         for witness in &mut verdict.witnesses {
-            witness.wire = Some(fsl_replay::sampled_witness_wire(witness, &spelling));
+            witness.wire = Some(
+                fsl_replay_base::outcome::counterexample::sampled_witness_wire(witness, &spelling),
+            );
         }
     }
     if let Some(output) = output {
@@ -540,7 +549,7 @@ fn check_statistical_inner(
 fn open<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
     _package: &'s CheckedPackage,
-    claim: fsl_replay::ClaimRef<'c>,
+    claim: fsl_semantics::source::ClaimRef<'c>,
     reading: Reading<'c>,
     sampler: &DefinitionRef,
     timed_sampling: TimedSampling,
@@ -613,7 +622,7 @@ fn open<'s, 'a, 'c>(
 #[allow(clippy::too_many_arguments)] // each argument is a distinct shared input; a struct would add churn
 fn open_worker<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
-    claim: fsl_replay::ClaimRef<'c>,
+    claim: fsl_semantics::source::ClaimRef<'c>,
     reading: Reading<'c>,
     sampler: &DefinitionRef,
     timed_sampling: TimedSampling,
@@ -786,7 +795,7 @@ type Binding = (Option<ModelInstance>, Option<ObjectReference>);
 #[implements("FR-125-AC-9")]
 fn bindings(
     system: &ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
 ) -> Result<Vec<Binding>, StatisticalRefusal> {
     let Some(over) = &claim.over() else {
         return Ok(vec![(None, None)]);
@@ -1132,7 +1141,7 @@ fn measure_of(measure: &BoundedMeasure) -> Option<Measure<'_>> {
 
 /// `claim` as the statistics decide it, and what each sample reads.
 fn reduce(
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
 ) -> Result<(StatisticalClaim, Reading<'_>), StatisticalRefusal> {
     let claim = claim.claim();
     let confidence = claim
@@ -1321,7 +1330,7 @@ fn model_worker_ceiling() -> usize {
 struct WorkerFactory<'a, 'c> {
     simulation: ModelSimulationRequest<'a>,
     scope: filament_exact::WorkScope,
-    claim: fsl_replay::ClaimRef<'c>,
+    claim: fsl_semantics::source::ClaimRef<'c>,
     reading: Reading<'c>,
     sampler: DefinitionRef,
     timed_sampling: TimedSampling,
@@ -1747,8 +1756,10 @@ impl<'c> Shared<'_, '_, 'c> {
             *compiled = Some(compile(
                 formula,
                 *profile,
-                filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX))
-                    .with_cancel(self.cancel.clone()),
+                filament_exact::Meter::new(
+                    fsl_replay_base::limits::spine_limits::default_accounting(u64::MAX),
+                )
+                .with_cancel(self.cancel.clone()),
             )?);
         }
         let reads = compiled.as_ref().ok_or_else(broken)?.reads.clone();
@@ -2270,10 +2281,12 @@ impl ModelWalk<'_, '_, '_> {
                             state_key: discrete.1,
                             locus: UndefinedLocus::ClaimPredicate(ClaimPredicate::Target),
                             transition: None,
-                            time: Some(Box::new(fsl_replay::TimedPoint {
-                                stamp: walk.stamp.clone(),
-                                clocks: walk.state.clocks().values().to_vec(),
-                            })),
+                            time: Some(Box::new(
+                                fsl_replay_base::model_check::counterexample::TimedPoint {
+                                    stamp: walk.stamp.clone(),
+                                    clocks: walk.state.clocks().values().to_vec(),
+                                },
+                            )),
                         },
                         cause: cause.clone(),
                     },
@@ -2484,7 +2497,7 @@ pub struct ModelWitnessReader<'s, 'a, 'c> {
 pub fn witness_reader<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
     package: &'s CheckedPackage,
-    claim: fsl_replay::ClaimRef<'c>,
+    claim: fsl_semantics::source::ClaimRef<'c>,
     sampler: &DefinitionRef,
     cancel: &'s Cancel,
 ) -> Result<ModelWitnessReader<'s, 'a, 'c>, StatisticalRefusal> {
@@ -2504,7 +2517,7 @@ pub fn witness_reader<'s, 'a, 'c>(
 pub fn witness_reader_with_timed_sampling<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
     package: &'s CheckedPackage,
-    claim: fsl_replay::ClaimRef<'c>,
+    claim: fsl_semantics::source::ClaimRef<'c>,
     sampler: &DefinitionRef,
     timed_sampling: TimedSampling,
     cancel: &'s Cancel,

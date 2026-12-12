@@ -37,9 +37,10 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
-use fsl_replay::{
-    TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskSchedulerControl, TaskTransitionTemplate,
+use fsl_replay_base::certificate::task_product::key::{
+    TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskSchedulerControl,
 };
+use fsl_replay_base::task_transition::TaskTransitionTemplate;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -1271,7 +1272,7 @@ fn identity_of(edge: &TaskEdge) -> SymbolicIdentity {
 /// spelling.
 fn identity_key(identity: &SymbolicIdentity) -> Option<IdentityKey> {
     let spelled = |transition: &filament_semantic_value::model_transition::ModelTransition| {
-        fsl_replay::task_source_transition_wire(transition)
+        fsl_replay_base::outcome::counterexample::task_source_transition_wire(transition)
             .ok()
             .map(|wire| wire.to_string())
     };

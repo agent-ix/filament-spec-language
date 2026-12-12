@@ -5,7 +5,7 @@
 
 use filament_exact::{Charge, ChargePoint, Integer, Meter, Rational};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_replay::statistical::{Decision, UndecidedCause};
+use fsl_replay_base::shared_wire::bound::verdict::{Decision, UndecidedCause};
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::{One, ToPrimitive, Zero};

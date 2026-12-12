@@ -2,15 +2,33 @@
 //! Original Ready shares through one observed native due episode.
 
 use super::*;
-use ix_trace_rs::trace;
+use crate::exact_probabilistic::private_scenarios::Scenario;
+use crate::exact_probabilistic::route::ProbabilityOperations;
+use ix_trace_rs::{implements, trace};
+
+pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &mut S) -> bool {
+    match name {
+        "dynamic_native_due_episode_keeps_original_denominators_and_b_last_one_sixth" => {
+            dynamic_native_due_episode_keeps_original_denominators_and_b_last_one_sixth(scenario)
+        }
+        "dynamic_native_due_episode_rechecks_disable_reenable_before_each_positive_choice" => {
+            dynamic_native_due_episode_rechecks_disable_reenable_before_each_positive_choice(
+                scenario,
+            )
+        }
+        _ => return false,
+    }
+    true
+}
 
 fn fraction(numerator: u64, denominator: u64) -> Rational {
     Rational::new(numerator.into(), denominator.into()).unwrap()
 }
 
-fn episode(world: &crate::timed_world::World, name: &str) -> Vec<Planned> {
-    let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.checker_record(), name);
+#[implements("FR-204-AC-20", "FR-196-AC-13")]
+fn episode<'model, S: Scenario<'model>>(index: usize, scenario: &mut S) -> Vec<Planned> {
+    let (request, claim, _) = scenario.fixture(index);
+    let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let initial = timed
         .initial()
@@ -22,10 +40,10 @@ fn episode(world: &crate::timed_world::World, name: &str) -> Vec<Planned> {
         &system,
         timed,
         claim,
-        &ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         Some(false),
-        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        scenario.operations(),
     )
     .unwrap();
     let mut state = DState {
@@ -113,13 +131,16 @@ fn episode(world: &crate::timed_world::World, name: &str) -> Vec<Planned> {
 }
 
 #[trace("FR-204-AC-20", "FR-196-AC-13", "FR-202-AC-25")]
-#[test]
-fn dynamic_native_due_episode_keeps_original_denominators_and_b_last_one_sixth() {
-    for outside_positive in [false, true] {
-        let world = crate::timed_world::ready_zero_share_world(outside_positive, false);
+fn dynamic_native_due_episode_keeps_original_denominators_and_b_last_one_sixth<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    for outside in 0..2 {
         let mut distributions = Vec::new();
-        for name in ["ZeroLaw", "UnitLaw"] {
-            let planned = episode(&world, name);
+        for claim_index in 0..2 {
+            let planned = episode(outside * 2 + claim_index, scenario);
             assert_eq!(
                 planned.len(),
                 5,
@@ -186,10 +207,13 @@ fn dynamic_native_due_episode_keeps_original_denominators_and_b_last_one_sixth()
 }
 
 #[trace("FR-204-AC-20", "FR-204-AC-21", "FR-196-AC-13")]
-#[test]
-fn dynamic_native_due_episode_rechecks_disable_reenable_before_each_positive_choice() {
-    let world = crate::timed_world::ready_zero_share_world(false, true);
-    let planned = episode(&world, "ZeroLaw");
+fn dynamic_native_due_episode_rechecks_disable_reenable_before_each_positive_choice<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    let planned = episode(0, scenario);
     assert_eq!(
         planned.len(),
         3,

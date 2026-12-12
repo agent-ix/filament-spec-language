@@ -60,6 +60,18 @@ called by both a producer and a checker: the checker SHALL re-derive every
 derived member it compares, with its own code. Sharing the function would
 make the comparison agree with itself.
 
+ADR-040's producer sublayers impose a narrower dependency boundary on its
+eight engine crates: within the replay split they depend only on
+`fsl-replay-base`, under the existing layering permissions, and never on the
+facade or a higher replay crate through normal, development or build
+dependencies. A source alias is resolved to its defining owner; it cannot
+turn higher behavior into base vocabulary. The analyzer supplies native
+operations through the engines' required interfaces while evidence
+construction and settlement stay with their higher owners. Such a binding
+is a trusted producer capability, not authentication of an arbitrary
+implementation. Sharing canonical data types does not admit sharing the
+producer's and checker's decisions or change the trusted-base rows below.
+
 ### Where the item lists live
 
 This requirement states the rules, the classes of code, the trusted base by

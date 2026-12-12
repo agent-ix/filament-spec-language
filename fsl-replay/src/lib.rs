@@ -1487,6 +1487,7 @@ pub use probability_certificate::{
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{LongRunProbabilityPhase, ProbabilityWitnessSemanticPhase};
+pub use probability_certificate::{NativeGeneralLongRunControl, NativeRegionKey};
 pub use probability_certificate::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 pub use probability_certificate_wire::{
     check_probability_certificate, CertificateCheck, ProbabilityCertificateWireError,

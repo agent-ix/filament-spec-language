@@ -10,7 +10,10 @@ use fsl_eval::simulation::model::{
     TaskKeyPending,
 };
 use fsl_eval::simulation::StateKey;
-use fsl_replay::{TaskArrivalPhase, TaskJobPhase, TaskProductKeyRefusal, TaskSchedulerControl};
+use fsl_replay_base::certificate::task_product::key::{
+    TaskArrivalPhase, TaskJobPhase, TaskSchedulerControl,
+};
+use fsl_replay_base::proof_result::certificate_refusals::TaskProductKeyRefusal;
 use ix_trace_rs::implements;
 
 /// The job's rank among preceding jobs of its task, without a saturating cast.
@@ -183,7 +186,7 @@ impl TaskProductKey {
 #[cfg(test)]
 mod tests {
     use filament_semantic_value::model_transition::ModelTransition;
-    use fsl_replay::{TaskLiveJob, TaskPendingBudgetChange};
+    use fsl_replay_base::certificate::task_product::key::{TaskLiveJob, TaskPendingBudgetChange};
     use ix_trace_rs::trace;
 
     use super::*;
@@ -249,7 +252,7 @@ mod tests {
                 source().hex()
             )
         );
-        let wire = fsl_replay::state_key_wire(&octets).expect("wire");
+        let wire = fsl_replay_base::outcome::counterexample::state_key_wire(&octets).expect("wire");
         use base64::Engine as _;
         let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .decode(wire["key"].as_str().expect("key"))

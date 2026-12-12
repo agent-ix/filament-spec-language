@@ -336,7 +336,7 @@ use ix_trace_rs::trace;
 use serde_json::json;
 
 use crate::counter::UNLIMITED;
-use crate::model_world::{self, Domain, World};
+use crate::plan_search_world::{self as model_world, Domain, World};
 
 type NativePayloadObserver = Box<dyn FnMut(&PlanStep)>;
 type PopulationRows<'a> = &'a [(&'a str, &'a str, &'a [(&'a str, serde_json::Value)])];

@@ -15,7 +15,7 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::UnaryTemporal;
 use filament_exact::{Integer, Rational};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
-use fsl_replay::statistical::{MeasureHorizon, MeasureValue};
+use fsl_replay_base::statistical::claim::{MeasureHorizon, MeasureValue};
 
 use ix_trace_rs::implements;
 

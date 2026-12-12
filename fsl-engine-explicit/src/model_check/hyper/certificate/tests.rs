@@ -9,7 +9,7 @@ use fsl_eval::fairness::{Graph, Identity, Vertex};
 use ix_trace_rs::trace;
 
 use super::{components_of, ProductStateKey, Refined, Shape};
-use fsl_replay::ComponentWitness;
+use fsl_replay_base::proof_result::proof_certificate::ComponentWitness;
 
 /// An analysis of one state whose refinement is another analysis.
 struct Level {

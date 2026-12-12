@@ -3,11 +3,11 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
+use filament_checked::model::probabilistic::Bound;
 use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use fsl_foundation::budget::Budget;
-use fsl_replay::ExactProbLimits;
-use filament_checked::model::probabilistic::Bound;
+use fsl_replay_base::limits::model_check_limits::ExactProbLimits;
 use ix_trace_rs::implements;
 
 use super::rows::Evaluation;

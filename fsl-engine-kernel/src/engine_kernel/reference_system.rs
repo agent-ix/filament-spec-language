@@ -3,7 +3,7 @@
 
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_replay::{ReferenceCodecError, ReferenceOutputError, ReferenceScope};
+use fsl_replay_base::reference_codec::{ReferenceCodecError, ReferenceOutputError, ReferenceScope};
 use ix_trace_rs::implements;
 
 /// Borrow the shared output context and return the writer's value when admission succeeds.
@@ -12,7 +12,7 @@ pub fn with_system_context<T>(
     cancel: &Cancel,
     action: impl FnOnce(&mut ReferenceScope<'_, '_, '_, '_>) -> T,
 ) -> Result<Option<T>, ReferenceOutputError> {
-    fsl_replay::with_model_output_context(system, cancel, action)
+    fsl_replay_base::reference_codec::with_model_output_context(system, cancel, action)
 }
 
 /// Borrow the shared output context and convert the writer's codec refusal.
