@@ -2905,7 +2905,7 @@ fn run_clause_batch_refuses_an_extracted_body_declaring_two_clauses() {
 #[test]
 fn run_trace_subject_clause_refuses_an_extracted_body_declaring_two_clauses() {
     let (_, packages) = unit_and_packages();
-    let report = fsl_replay_spine::spine::run_trace_subject_clause(fsl_replay_spine::spine::TraceSubjectClauseRequest {
+    let report = super::run_trace_subject_clause(super::TraceSubjectClauseRequest {
         source: ClauseRunSource::Extracted(extracted::two_clause_body()),
         package_name: "fixture".to_owned(),
         packages,
