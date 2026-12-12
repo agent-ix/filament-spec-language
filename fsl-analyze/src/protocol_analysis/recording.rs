@@ -471,7 +471,7 @@ mod tests {
             "Flow",
             b"{}",
             RecordingSelection {
-                monitor_requirement: monitor_requirement,
+                monitor_requirement: super::monitor_requirement,
                 population: None,
                 capacities: &[],
                 compensation_limits: &limits,
