@@ -5,7 +5,7 @@
 #![forbid(unsafe_code)]
 
 /// FSL release version recorded in qualification reports.
-pub const VERSION: &str = env!("FSL_VERSION");
+pub const VERSION: &str = fsl_foundation::APPLICATION_VERSION;
 
 mod call_input;
 mod cases;
