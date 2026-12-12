@@ -330,12 +330,19 @@ struct PendingReachability {
     target_candidates: Vec<Vec<Reference>>,
 }
 
+#[derive(Clone, Debug)]
+struct PendingReturnType {
+    function: ApiKey,
+    candidates: Vec<Reference>,
+}
+
 #[implements("FR-060-AC-11")]
 fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
     let workspace_root = absolute_root(workspace_root)?;
     let packages = packages(&workspace_root)?;
     let mut items = BTreeMap::<ApiKey, ApiItem>::new();
     let mut pending_reachability = Vec::new();
+    let mut pending_return_types = Vec::new();
     for package in &packages {
         if let Some(root) = &package.lib_root {
             collect_api_items(
@@ -344,6 +351,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 root,
                 &mut items,
                 &mut pending_reachability,
+                &mut pending_return_types,
             )?;
         }
     }
@@ -373,7 +381,8 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
             glob: false,
         })
         .collect();
-    let function_return_types = function_return_types(&reachability, &type_paths);
+    let function_return_types =
+        resolve_function_return_types(&items, pending_return_types, &type_paths);
     for consumer in &packages {
         let mut aliases = consumer.dependencies.clone();
         aliases.extend(consumer.dev_dependencies.clone());
@@ -474,46 +483,52 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
 }
 
 #[implements("FR-060-AC-11")]
-fn function_return_types(
-    reachability: &BTreeMap<ApiKey, BTreeSet<ApiKey>>,
+fn resolve_function_return_types(
+    items: &BTreeMap<ApiKey, ApiItem>,
+    pending: Vec<PendingReturnType>,
     type_paths: &BTreeSet<Reference>,
 ) -> BTreeMap<Reference, Vec<Reference>> {
-    reachability
-        .keys()
-        .filter(|item| matches!(item.kind.as_str(), "function" | "reexport"))
-        .filter_map(|function| {
-            let mut reachable = BTreeSet::new();
-            let mut pending = vec![function.clone()];
-            while let Some(item) = pending.pop() {
-                if !reachable.insert(item.clone()) {
-                    continue;
-                }
-                if let Some(targets) = reachability.get(&item) {
-                    pending.extend(targets.iter().cloned());
-                }
-            }
-            let return_types: Vec<_> = reachable
-                .into_iter()
-                .filter_map(|target| {
-                    let reference = Reference {
-                        package: target.package,
-                        path: target.path.split("::").map(str::to_owned).collect(),
-                        glob: false,
-                    };
-                    type_paths.contains(&reference).then_some(reference)
+    let mut resolved = BTreeMap::<ApiKey, Reference>::new();
+    for relation in pending {
+        if let Some(return_type) = relation.candidates.into_iter().find(|candidate| {
+            type_paths.contains(candidate)
+                && items.values().any(|item| {
+                    item.key.package == candidate.package
+                        && item.path == candidate.path
+                        && matches!(
+                            item.key.kind.as_str(),
+                            "struct" | "enum" | "union" | "type" | "reexport"
+                        )
                 })
-                .collect();
-            if return_types.is_empty() {
-                return None;
+        }) {
+            resolved.insert(relation.function, return_type);
+        }
+    }
+    loop {
+        let mut changed = false;
+        for item in items.values() {
+            let Some(target) = &item.alias_of else {
+                continue;
+            };
+            if let Some(return_type) = resolved.get(target).cloned() {
+                changed |= resolved.insert(item.key.clone(), return_type).is_none();
             }
-            Some((
+        }
+        if !changed {
+            break;
+        }
+    }
+    resolved
+        .into_iter()
+        .map(|(function, return_type)| {
+            (
                 Reference {
-                    package: function.package.clone(),
+                    package: function.package,
                     path: function.path.split("::").map(str::to_owned).collect(),
                     glob: false,
                 },
-                return_types,
-            ))
+                vec![return_type],
+            )
         })
         .collect()
 }
@@ -701,6 +716,7 @@ fn collect_api_items(
     lib_root: &Path,
     items: &mut BTreeMap<ApiKey, ApiItem>,
     pending_reachability: &mut Vec<PendingReachability>,
+    pending_return_types: &mut Vec<PendingReturnType>,
 ) -> Result<(), String> {
     let src_root = lib_root.parent().unwrap_or(&package.root);
     let sources = source_files(workspace_root, src_root, false)?
@@ -735,6 +751,7 @@ fn collect_api_items(
             test_support: false,
             items,
             pending_reachability,
+            pending_return_types,
             dependencies: &package.dependencies,
             local_aliases: &imports.local_aliases,
             reexports: &mut reexports,
@@ -1335,6 +1352,7 @@ struct ExportCollector<'a> {
     test_support: bool,
     items: &'a mut BTreeMap<ApiKey, ApiItem>,
     pending_reachability: &'a mut Vec<PendingReachability>,
+    pending_return_types: &'a mut Vec<PendingReturnType>,
     dependencies: &'a BTreeMap<String, String>,
     local_aliases: &'a BTreeMap<String, Reference>,
     reexports: &'a mut Vec<Reexport>,
@@ -1404,6 +1422,23 @@ impl ExportCollector<'_> {
     }
 
     #[implements("FR-060-AC-11")]
+    fn relate_return_type(&mut self, function: ApiKey, ty: &syn::Type) {
+        let Some(path) = outer_type_path(ty) else {
+            return;
+        };
+        let segments = path
+            .path
+            .segments
+            .iter()
+            .map(|segment| segment.ident.to_string())
+            .collect::<Vec<_>>();
+        self.pending_return_types.push(PendingReturnType {
+            function,
+            candidates: self.resolve_type_path(&segments),
+        });
+    }
+
+    #[implements("FR-060-AC-11")]
     fn resolve_type_path(&self, path: &[String]) -> Vec<Reference> {
         let Some(first) = path.first() else {
             return Vec::new();
@@ -1460,6 +1495,16 @@ impl ExportCollector<'_> {
     }
 }
 
+fn outer_type_path(ty: &syn::Type) -> Option<&syn::TypePath> {
+    match ty {
+        syn::Type::Path(path) if path.qself.is_none() => Some(path),
+        syn::Type::Reference(reference) => outer_type_path(&reference.elem),
+        syn::Type::Paren(paren) => outer_type_path(&paren.elem),
+        syn::Type::Group(group) => outer_type_path(&group.elem),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 struct TypePathCollector {
     paths: Vec<Vec<String>>,
@@ -1501,14 +1546,13 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
                 self.test_support || has_test_support(&item.attrs),
             );
             if let syn::ReturnType::Type(_, ty) = &item.sig.output {
-                self.relate_type(
-                    ApiKey {
-                        package: self.package.to_owned(),
-                        kind: "function".to_owned(),
-                        path: function_path.join("::"),
-                    },
-                    ty,
-                );
+                let function = ApiKey {
+                    package: self.package.to_owned(),
+                    kind: "function".to_owned(),
+                    path: function_path.join("::"),
+                };
+                self.relate_type(function.clone(), ty);
+                self.relate_return_type(function, ty);
             }
         }
         syn::visit::visit_item_fn(self, item);
@@ -2013,6 +2057,9 @@ impl UseVisitor<'_> {
     fn resolve_type(&self, ty: &syn::Type) -> Option<Reference> {
         match ty {
             syn::Type::Path(path) => self.resolve_path(&path.path),
+            syn::Type::Reference(reference) => self.resolve_type(&reference.elem),
+            syn::Type::Paren(paren) => self.resolve_type(&paren.elem),
+            syn::Type::Group(group) => self.resolve_type(&group.elem),
             syn::Type::TraitObject(object) => object.bounds.iter().find_map(|bound| {
                 let syn::TypeParamBound::Trait(bound) = bound else {
                     return None;
@@ -2024,11 +2071,16 @@ impl UseVisitor<'_> {
     }
 
     fn local_type_from_type(&self, ty: &syn::Type) -> Option<String> {
-        let syn::Type::Path(path) = ty else {
-            return None;
-        };
-        let name = path.path.segments.last()?.ident.to_string();
-        self.local_struct_fields.contains_key(&name).then_some(name)
+        match ty {
+            syn::Type::Path(path) => {
+                let name = path.path.segments.last()?.ident.to_string();
+                self.local_struct_fields.contains_key(&name).then_some(name)
+            }
+            syn::Type::Reference(reference) => self.local_type_from_type(&reference.elem),
+            syn::Type::Paren(paren) => self.local_type_from_type(&paren.elem),
+            syn::Type::Group(group) => self.local_type_from_type(&group.elem),
+            _ => None,
+        }
     }
 
     fn local_type_from_expr(&self, expression: &syn::Expr) -> Option<String> {
@@ -2825,7 +2877,7 @@ mod tests {
         );
         write(
             "provider/src/carrier.rs",
-            "pub struct Carrier { pub used: usize, pub dormant: usize }\nimpl Carrier {\n    pub(crate) fn new() -> Self { Self { used: 1, dormant: 0 } }\n}\n",
+            "pub struct Carrier { pub used: usize, pub borrowed: usize, pub dormant: usize }\nimpl Carrier {\n    pub(crate) fn new() -> Self { Self { used: 1, borrowed: 2, dormant: 0 } }\n}\n",
         );
         write(
             "consumer/Cargo.toml",
@@ -2833,7 +2885,7 @@ mod tests {
         );
         write(
             "consumer/src/lib.rs",
-            "pub fn consume() -> usize { provider::make().used }\n",
+            "pub fn consume() -> usize { provider::make().used }\npub fn borrow(c: &provider::Carrier) -> usize { c.borrowed }\n",
         );
         let scan = scan_public_surface(root.path()).expect("source scan");
         let factory = ApiKey {
@@ -2874,6 +2926,15 @@ mod tests {
             !scan.unused.contains_key(&used_field),
             "the consumer reads the public field"
         );
+        let borrowed_field = ApiKey {
+            package: "provider".to_owned(),
+            kind: "field".to_owned(),
+            path: "carrier::Carrier::borrowed".to_owned(),
+        };
+        assert!(
+            !scan.unused.contains_key(&borrowed_field),
+            "a borrowed public parameter exposes its read field"
+        );
         let dormant_field = ApiKey {
             package: "provider".to_owned(),
             kind: "field".to_owned(),
@@ -2895,6 +2956,65 @@ mod tests {
             wrongly_unused.is_empty(),
             "the consumer constructs and reads the factory's public return carrier: {wrongly_unused:?}"
         );
+    }
+
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn a_generic_factory_field_access_uses_the_outer_carrier_field() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let write = |relative: &str, contents: &str| {
+            let path = root.path().join(relative);
+            fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+            fs::write(path, contents).expect("fixture file");
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"provider\", \"consumer\"]\nresolver = \"2\"\n",
+        );
+        write(
+            "provider/Cargo.toml",
+            "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write(
+            "provider/src/lib.rs",
+            "pub struct Apple { pub value: usize }\npub struct Wrapper<T> { pub value: T }\npub fn make() -> Wrapper<Apple> { Wrapper { value: Apple { value: 1 } } }\n",
+        );
+        write(
+            "consumer/Cargo.toml",
+            "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nprovider = { path = \"../provider\" }\n",
+        );
+        write(
+            "consumer/src/lib.rs",
+            "pub fn consume() { let _apple = provider::make().value; }\n",
+        );
+
+        let scan = scan_public_surface(root.path()).expect("source scan");
+        for (path, expected_unused) in [
+            ("Wrapper", false),
+            ("Wrapper::value", false),
+            ("Apple", false),
+            ("Apple::value", true),
+        ] {
+            let key = ApiKey {
+                package: "provider".to_owned(),
+                kind: if path.contains("::") {
+                    "field"
+                } else {
+                    "struct"
+                }
+                .to_owned(),
+                path: path.to_owned(),
+            };
+            assert!(
+                scan.items.contains(&key),
+                "API item must be inventoried: {key}"
+            );
+            assert_eq!(
+                scan.unused.contains_key(&key),
+                expected_unused,
+                "unexpected reachability for {key}"
+            );
+        }
     }
 
     #[trace("FR-060-AC-11")]
