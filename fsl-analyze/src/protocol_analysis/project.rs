@@ -6,12 +6,12 @@ use filament_exact::{Cancel, CancelCause};
 use fsl_engine_protocol::protocol_analysis::project::{ProjectionOperations, ProjectionRoleEvents};
 use fsl_package::protocol_view::PortRef;
 use fsl_replay::protocol_analysis::{
-    protocol_premises_from_view, replay_projection_counterexample, Action, AssessedRoot,
+    replay_projection_counterexample, Action, AssessedRoot,
     AssessedRootDraft, BranchMerge, ChoiceBasis, DecisionKind, GlobalEvent, GlobalEventKind,
     GlobalStructure, MissingMember, ProjectionCounterexample, RunBudget, RunLimit,
     WalkDisagreement,
 };
-use fsl_replay::spine::StructureError;
+use fsl_replay::spine::{protocol_premises_from_view, StructureError};
 use fsl_replay::SeparatingWitnessRecord;
 use ix_trace_rs::implements;
 

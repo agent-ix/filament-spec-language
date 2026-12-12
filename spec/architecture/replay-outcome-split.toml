@@ -1,0 +1,16 @@
+# ADR-039 rank-5 physical outcome ownership.
+version = 1
+source = "fsl-replay-outcome/src"
+
+[ratchet]
+upward = 0
+sideways = 0
+scc_modules = 1
+items_upward = 0
+items_sideways = 0
+
+[[crates]]
+name = "outcome"
+package = "fsl-replay-outcome"
+rank = 5
+paths = ["outcome"]

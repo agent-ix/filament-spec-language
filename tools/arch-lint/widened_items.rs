@@ -19,6 +19,8 @@ use syn::visit::Visit;
 use crate::walk;
 
 mod boundary;
+mod preexisting;
+pub use preexisting::PreexistingPublic;
 
 pub use boundary::{check_outside_dependencies, check_replay_boundary};
 
@@ -102,6 +104,7 @@ pub fn check(
         ranks,
         facade_ranks,
         rows,
+        &[],
     )?);
     Ok(problems)
 }
@@ -115,8 +118,14 @@ pub fn check_widened(
     ranks: &BTreeMap<String, u8>,
     facade_ranks: &BTreeMap<Vec<String>, u8>,
     rows: &[WidenedRow],
+    preserved: &[(&str, &PreexistingPublic)],
 ) -> Result<Vec<String>, String> {
-    check_items(&packages(root)?.members, facade, ranks, facade_ranks, rows)
+    let mut original = Vec::new();
+    for (item, evidence) in preserved {
+        evidence.verify(root, facade, item)?;
+        original.push((segments(item), evidence.original()));
+    }
+    check_items(&packages(root)?.members, facade, ranks, facade_ranks, rows, &original)
 }
 
 #[implements("FR-059-AC-25")]
@@ -126,6 +135,7 @@ fn check_items(
     ranks: &BTreeMap<String, u8>,
     facade_ranks: &BTreeMap<Vec<String>, u8>,
     rows: &[WidenedRow],
+    original: &[(Vec<String>, Vec<String>)],
 ) -> Result<Vec<String>, String> {
     let prefix = format!("{facade}-");
     let mut problems = Vec::new();
@@ -193,8 +203,16 @@ fn check_items(
                 .map(|(_, rank)| (*rank, references))
         })
         .collect();
-    let listed: BTreeSet<Vec<String>> = rows.iter().map(|row| segments(&row.item)).collect();
+    let mut listed: BTreeSet<Vec<String>> = rows.iter().map(|row| segments(&row.item)).collect();
     let hidden: BTreeSet<&Vec<String>> = scans.values().flat_map(|scan| &scan.hidden).collect();
+    for (item, old_path) in original {
+        if !hidden.contains(item)
+            || !facade_scan.reexports.get(old_path).is_some_and(|path| follow(&reexports, path) == *item)
+            || !listed.insert(item.clone())
+        {
+            problems.push(format!("{}: pre-existing public item needs one hidden definition and its original facade export", item.join("::")));
+        }
+    }
     for item in &hidden {
         if !listed.contains(*item) {
             problems.push(format!(
@@ -262,6 +280,134 @@ fn check_items(
 
 fn segments(path: &str) -> Vec<String> {
     path.split("::").map(str::to_owned).collect()
+}
+
+/// Reuse the package reader and alias/re-export resolver for the closed
+/// test-support contract, without changing normal widening semantics.
+#[implements("FR-059-AC-25")]
+pub(crate) fn test_support_context(
+    root: &Path,
+    facade: &str,
+    item: &str,
+) -> Result<(BTreeMap<String, PathBuf>, Vec<String>), String> {
+    let packages = packages(root)?.members;
+    let mut scans = Vec::new();
+    let mut reexports = BTreeMap::new();
+    for (name, package) in &packages {
+        // Only the facade has approved callers. Its registered test tree
+        // is checked separately. All other roots include gated code here.
+        let scan = scan_sources(&name.replace('-', "_"), &package.root, name != facade)?;
+        reexports.extend(scan.aliases.clone());
+        reexports.extend(scan.reexports.clone());
+        scans.push((name, scan));
+    }
+    let target = segments(item);
+    let mut problems = Vec::new();
+    for (name, scan) in scans {
+        if name == facade
+            && scan
+                .reexports
+                .values()
+                .chain(&scan.globs)
+                .any(|path| target.starts_with(&follow(&reexports, path)))
+        {
+            problems.push(format!("{item}: facade re-exports test support"));
+        }
+        if scan.callers.values().any(|references| {
+            references
+                .named
+                .iter()
+                .any(|path| follow(&reexports, path).starts_with(&target))
+        }) {
+            problems.push(format!("{item}: production caller in {name}"));
+        }
+    }
+    Ok((
+        packages
+            .into_iter()
+            .map(|(name, package)| (name, package.root))
+            .collect(),
+        problems,
+    ))
+}
+
+/// Resolve facade exports for the separate test-support contract, including
+/// gated exports. Normal widening keeps its existing test exclusions.
+#[implements("FR-059-AC-25")]
+pub(crate) fn test_support_facade(
+    facade: &str,
+    item: &str,
+    uses: &[(Vec<String>, syn::ItemUse)],
+    functions: &[(Vec<String>, &syn::ItemFn)],
+) -> (bool, BTreeSet<Vec<String>>) {
+    let krate = facade.replace('-', "_");
+    let mut scan = Scan::default();
+    for (module, item) in uses {
+        let mut absolute = vec![krate.clone()];
+        absolute.extend(module.iter().cloned());
+        let mut item = item.clone();
+        // This separate contract forbids facade exports even behind cfg.
+        item.attrs.clear();
+        Collector {
+            include_gated: true,
+            krate: &krate,
+            module: absolute,
+            caller: module.clone(),
+            owner: None,
+            bindings: BTreeMap::new(),
+            scan: &mut scan,
+        }
+        .visit_item_use(&item);
+    }
+    for (module, function) in functions {
+        let mut bindings = Bindings::default();
+        for (_, item) in uses.iter().filter(|(scope, _)| scope == module) {
+            bindings.visit_item_use(item);
+        }
+        bindings.visit_item_fn(function);
+        let mut absolute = vec![krate.clone()];
+        absolute.extend(module.iter().cloned());
+        let mut caller = module.clone();
+        caller.push(function.sig.ident.to_string());
+        Collector {
+            include_gated: true,
+            krate: &krate,
+            module: absolute,
+            caller,
+            owner: None,
+            bindings: bindings.0,
+            scan: &mut scan,
+        }
+        .visit_block(&function.block);
+    }
+    let mut reexports = scan.aliases.clone();
+    reexports.extend(scan.reexports.clone());
+    let target = segments(item);
+    let exported = scan
+        .reexports
+        .values()
+        .chain(&scan.globs)
+        .any(|path| target.starts_with(&follow(&reexports, path)));
+    let callers = scan
+        .callers
+        .iter()
+        .filter(|(_, references)| {
+            references
+                .named
+                .iter()
+                .any(|path| follow(&reexports, path).starts_with(&target))
+        })
+        .map(|(caller, _)| caller.clone())
+        .collect();
+    (exported, callers)
+}
+
+/// The canonical workspace package reader for the closed scenario inventory.
+pub(crate) fn test_support_package_roots(root: &Path) -> Result<BTreeMap<String, PathBuf>, String> {
+    Ok(packages(root)?.members
+        .into_iter()
+        .map(|(name, package)| (name, package.root))
+        .collect())
 }
 
 /// `path` with every re-exported prefix replaced by what it names.
@@ -349,7 +495,7 @@ fn packages(root: &Path) -> Result<WorkspacePackages, String> {
     })
 }
 
-fn sources(source_root: &Path) -> Result<Vec<Source>, String> {
+fn sources(source_root: &Path, include_gated: bool) -> Result<Vec<Source>, String> {
     if !source_root.is_dir() {
         return Ok(Vec::new());
     }
@@ -365,7 +511,7 @@ fn sources(source_root: &Path) -> Result<Vec<Source>, String> {
             .iter()
             .map(|part| part.to_string_lossy().into_owned())
             .collect();
-        if module
+        if !include_gated && module
             .iter()
             .any(|part| part == "tests" || part.ends_with("_tests"))
         {
@@ -387,13 +533,19 @@ fn sources(source_root: &Path) -> Result<Vec<Source>, String> {
 }
 
 fn scan(krate: &str, root: &Path) -> Result<Scan, String> {
+    scan_sources(krate, root, false)
+}
+
+#[implements("FR-059-AC-25")]
+fn scan_sources(krate: &str, root: &Path, include_gated: bool) -> Result<Scan, String> {
     let mut scan = Scan::default();
-    for source in sources(&root.join("src"))? {
+    for source in sources(&root.join("src"), include_gated)? {
         let mut module = vec![krate.to_owned()];
         module.extend(source.module.iter().cloned());
         let mut bindings = Bindings::default();
         bindings.visit_file(&source.file);
         Collector {
+            include_gated,
             krate,
             module,
             caller: source.module.clone(),
@@ -455,6 +607,7 @@ fn doc_hidden(attributes: &[syn::Attribute]) -> bool {
 }
 
 struct Collector<'a> {
+    include_gated: bool,
     krate: &'a str,
     module: Vec<String>,
     caller: Vec<String>,
@@ -511,7 +664,7 @@ macro_rules! declared {
     ($($visit:ident: $item:ty, $name:ident . $($ident:ident).+;)*) => {$(
         #[implements("FR-059-AC-25")]
         fn $visit(&mut self, item: &'ast $item) {
-            if walk::test_only(&item.attrs) {
+            if !self.include_gated && walk::test_only(&item.attrs) {
                 return;
             }
             self.declare(&item.vis, &item.attrs, &item.$($ident).+);
@@ -528,7 +681,7 @@ macro_rules! scoped {
     ($($visit:ident: $item:ty, $name:ident . $($ident:ident).+;)*) => {$(
         #[implements("FR-059-AC-25")]
         fn $visit(&mut self, item: &'ast $item) {
-            if walk::test_only(&item.attrs) {
+            if !self.include_gated && walk::test_only(&item.attrs) {
                 return;
             }
             self.caller.push(item.$($ident).+.to_string());
@@ -551,7 +704,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
 
     #[implements("FR-059-AC-25")]
     fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
-        if walk::test_only(&item.attrs) {
+        if !self.include_gated && walk::test_only(&item.attrs) {
             return;
         }
         self.declare(&item.vis, &item.attrs, &item.ident);
@@ -561,10 +714,10 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             .items
             .iter()
             .filter_map(|member| match member {
-                syn::TraitItem::Fn(function) if !walk::test_only(&function.attrs) => {
+                syn::TraitItem::Fn(function) if self.include_gated || !walk::test_only(&function.attrs) => {
                     Some(function.sig.ident.to_string())
                 }
-                syn::TraitItem::Const(constant) if !walk::test_only(&constant.attrs) => {
+                syn::TraitItem::Const(constant) if self.include_gated || !walk::test_only(&constant.attrs) => {
                     Some(constant.ident.to_string())
                 }
                 _ => None,
@@ -578,7 +731,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
 
     #[implements("FR-059-AC-25")]
     fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
-        if walk::test_only(&item.attrs) {
+        if !self.include_gated && walk::test_only(&item.attrs) {
             return;
         }
         self.declare(&item.vis, &item.attrs, &item.ident);
@@ -586,7 +739,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
         let previous = self.owner.replace(item.ident.to_string());
         for field in &item.fields {
             if let Some(name) = &field.ident {
-                if !walk::test_only(&field.attrs) {
+                if self.include_gated || !walk::test_only(&field.attrs) {
                     self.declare(&field.vis, &field.attrs, name);
                 }
             }
@@ -622,7 +775,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
 
     #[implements("FR-059-AC-25")]
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        if walk::test_only(&item.attrs) {
+        if !self.include_gated && walk::test_only(&item.attrs) {
             return;
         }
         self.declare(&item.vis, &item.attrs, &item.ident);
@@ -635,7 +788,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
 
     #[implements("FR-059-AC-25")]
     fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
-        if walk::test_only(&item.attrs) {
+        if !self.include_gated && walk::test_only(&item.attrs) {
             return;
         }
         let owner = match item.self_ty.as_ref() {
@@ -657,7 +810,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
     }
 
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
-        if walk::test_only(&item.attrs) {
+        if !self.include_gated && walk::test_only(&item.attrs) {
             return;
         }
         let public = matches!(item.vis, syn::Visibility::Public(_));

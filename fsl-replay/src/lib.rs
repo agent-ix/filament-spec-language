@@ -608,30 +608,36 @@ mod application;
 use fsl_replay_base::bounds;
 pub use fsl_replay_spine::backends;
 use fsl_replay_spine::build_inventory;
-mod call_replay_context;
+use fsl_replay_settle::call_replay_context;
 /// Canonical checked-expression atom labels shared by lowering and reporting.
-pub mod canonical_atom;
+pub use fsl_replay_clause::canonical_atom;
 use fsl_replay_certificate_check::certificate;
-mod clause_evaluation;
-mod compile_entry;
-mod composite;
+use fsl_replay_clause::clause_evaluation;
+use fsl_replay_engine::compile_entry;
+use fsl_replay_engine::composite;
 pub use fsl_replay_certificate_check::contract_check;
 use fsl_replay_base::exact_probabilistic;
-mod execute;
+use fsl_replay_engine::execute;
 #[cfg(test)]
 use fsl_replay_base::heavy_test;
 use fsl_replay_certificate_check::hybrid;
 #[cfg(test)]
 mod hybrid_outcome_tests;
+#[cfg(test)]
+mod replay_funding_outcome_tests;
+#[cfg(test)]
+mod replay_complete_package_tests;
+#[cfg(test)]
+mod replay_composite_wire_tests;
 use fsl_replay_certificate_check::hybrid_replay;
 use fsl_replay_base::id_text;
 use fsl_replay_base::identity;
-mod instance_records;
+use fsl_replay_engine::instance_records;
 use fsl_replay_base::limits;
 mod model_check;
 use fsl_replay_spine::replay_model_input;
 pub use replay_model_input::{PackageEvaluator, PackageModelCheckInput, PackageWindowEvaluation};
-mod scalar_smt;
+use fsl_replay_engine::scalar_smt;
 use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
@@ -642,7 +648,7 @@ pub use model_check::digital_state_graph::{
 };
 pub use solver_status::SolverStatus;
 pub use task_transition::TaskTransitionTemplate;
-mod monitor_plan;
+use fsl_replay_engine::monitor_plan;
 use fsl_replay_certificate_check::not_digitisable;
 use fsl_replay_spine::object_environment;
 use fsl_replay_spine::object_reference_witness;
@@ -650,18 +656,18 @@ pub mod outcome;
 
 /// FR-286: the typed refusal pairs produced by replay and its spine.
 pub use fsl_replay_base::CATALOG_PAIRS;
-pub mod plan_certificate;
+pub use fsl_replay_planner::plan_certificate;
 pub use certificate::plan::{
     check_plan_certificate, PlanCertificateCheckFailure, PlanCertificateCheckRequest,
     PlanCertificateCheckStop, PlanCertificateOutcome, PlanCertificateRule,
 };
 pub use fsl_replay_base::plan_certificate_transport;
-pub mod planner;
+pub use fsl_replay_planner::planner;
 use fsl_replay_certificate_check::probability_certificate;
 use fsl_replay_certificate_check::probability_certificate_wire;
 use fsl_replay_base::product_action;
 mod proof_result;
-pub mod protocol_analysis;
+pub use fsl_replay_engine::protocol_analysis;
 /// Public refinement paths for checker operations and producer witnesses.
 pub mod refinement {
     mod checker;
@@ -669,11 +675,11 @@ pub mod refinement {
     pub use checker::*;
 }
 
-mod protocol_witness;
+use fsl_replay_engine::protocol_witness;
 pub use protocol_witness::{RefinementWitness, RefinementWitnessError};
 pub use refinement::data as refinement_data;
 pub use refinement::ClaimRef;
-mod refinement_query;
+use fsl_replay_engine::refinement_query;
 #[cfg(not(test))]
 use fsl_replay_certificate_check::request;
 #[cfg(test)]
@@ -689,7 +695,7 @@ mod request {
     mod facade_tests;
 }
 mod result;
-mod scalar;
+use fsl_replay_engine::scalar;
 /// Wire values shared by the replay readers and writers.
 pub mod shared_wire {
     pub(crate) use fsl_replay_base::shared_wire::{
@@ -806,7 +812,7 @@ pub mod spine {
         check_native_fences, CheckLimits, NativeFenceDiagnostic, NativeFenceReport,
         NativeFenceRequest, NativeFenceResult, NativeFenceUnit,
     };
-    pub(crate) mod clause;
+    pub(crate) use fsl_replay_clause::spine::clause;
     pub use clause::{
         admit_progress, assertion_json, assertion_of, authenticate_emission,
         authenticate_package_trace, clause_trace_binding, disposition_report, incomplete_json,
@@ -834,13 +840,14 @@ pub mod spine {
         TraceSubjectClauseRequest, ValueInvariantsBatchFailure, ValueInvariantsBatchOutcome,
         ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT,
     };
-    pub(crate) mod protocol_premises;
-    mod protocol_structure;
+    pub(crate) use fsl_replay_engine::spine::protocol_premises;
+    pub use protocol_premises::protocol_premises_from_view;
+    use fsl_replay_engine::spine::protocol_structure;
     pub use protocol_structure::{arena_names, replay_protocol_analysis, ProtocolReplayRefusal};
     #[cfg(test)]
     pub(crate) mod call_site;
-    mod native_result;
-    mod refinement;
+    use fsl_replay_clause::spine::native_result;
+    use fsl_replay_clause::spine::refinement;
     #[cfg(not(test))]
     use fsl_replay_spine::spine::bind;
     #[cfg(not(test))]
@@ -909,10 +916,7 @@ pub mod spine {
     #[cfg(test)]
     pub(crate) use call_fixtures::bounded_record_fixture;
     #[cfg(test)]
-    #[path = "../../../fsl-replay-spine/src/spine/composition_fixture.rs"]
-    mod composition_fixture;
-    #[cfg(test)]
-    pub(crate) use composition_fixture::{compose, compose_in_mode, composed_declaration, ComposeModes, ComposedUnit};
+    pub(crate) use crate::composition_fixture::{compose, compose_in_mode, composed_declaration, ComposeModes, ComposedUnit};
     pub(crate) use fsl_replay_base::{
         limits::spine_limits::ExternalPackageBytes,
         outcome::label::kernel_undefined_reason,
@@ -937,7 +941,7 @@ pub mod statistical;
 use fsl_replay_base::supplied_limits;
 use fsl_replay_base::target;
 use fsl_replay_base::timed;
-pub mod value_check;
+pub use fsl_replay_engine::value_check;
 use fsl_replay_base::witness;
 use fsl_replay_base::witness_entry_name;
 use fsl_replay_base::written_operation;
@@ -947,44 +951,23 @@ use fsl_package::{ModelIdentity, ObligationIdentity};
 use ix_trace_rs::implements;
 
 #[cfg(test)]
-pub(crate) fn package_input_for_wire(
-    wire: &ReplayRequestWire,
-) -> fsl_semantics::model::intake::ModelPackageInput {
-    fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
-        .expect("fixture domain-package documents admit")
-}
-
+#[path = "../../tests/support/replay_packages.rs"]
+mod replay_packages;
 #[cfg(test)]
-pub(crate) fn package_input_for_request(
-    request: &ReplayRequest,
-) -> fsl_semantics::model::intake::ModelPackageInput {
-    let documents: Vec<_> = request.byte_provision().package_documents().collect();
-    fsl_model_intake::package_input_from_documents(
-        documents.iter().map(|document| document.as_slice()),
-    )
-    .expect("fixture domain-package documents admit")
-}
-
+#[path = "../../tests/support/replay_execution.rs"]
+mod replay_execution;
 #[cfg(test)]
-pub(crate) fn replay_with_fixture_packages(
-    wire: ReplayRequestWire,
-    limits: ReplayLimits,
-) -> Result<ReplayResult, ReplayRefusal> {
-    let packages = package_input_for_wire(&wire);
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
-            output_bytes: u64::MAX,
-        },
-    );
-    let request = crate::request::decoder::decode(wire, limits);
-    replay(crate::ReplayJob::new(
-        request,
-        &packages,
-        limits,
-        &mut output_owner,
-    ))
-}
+#[path = "../../tests/support/replay_jobs.rs"]
+mod replay_jobs;
+#[cfg(test)]
+#[path = "../../tests/support/replay_composite.rs"]
+mod replay_composite;
+#[cfg(test)]
+#[path = "../../tests/support/outcome_diagnostic.rs"]
+mod outcome_diagnostic_fixture;
+#[cfg(test)]
+#[path = "../../fsl-replay-spine/src/spine/composition_fixture.rs"]
+mod composition_fixture;
 
 pub use crate::proof_result::certificate_refusals::CheckerResourceRefusal;
 pub use crate::proof_result::certificate_refusals::ExactProbabilityGraphError;
@@ -1110,7 +1093,7 @@ pub use limits::model_check_limits::ProbabilityDocumentIoLimits;
 pub use limits::spine_limits::{StageLimitNameRefusal, StageLimits};
 pub use limits::CertificateCheckLimits;
 pub use proof_result::certificate_locus::{CertificateLocus, QueryPart};
-pub use proof_result::plugin_replay::ReplayRunToken;
+pub use fsl_replay_settle::settle::plugin_replay::ReplayRunToken;
 pub use spine::call_requirements::{
     call_requirements_for, run_with_requirements, CallRequirement, CallRequirements,
     RunWithRequirements,
@@ -1140,15 +1123,13 @@ pub use compile_entry::{
     acquire_checked_closure, acquire_checked_closure_with_integer_division, compile_admitted,
     compile_package,
 };
-#[cfg(test)]
-pub(crate) use composite::parity::{identity_tie, parity_preimage};
 pub use composite::{replay_composite_parity, settle_verified_shadow};
 pub use composite::{
     CompositeParityReport, CompositeParityResult, IncompleteStage, VerifiedShadowReport,
     VerifiedShadowResult,
 };
 pub use exact_probabilistic::ExactProbBuildIssue;
-pub use execute::refusal::causes::{
+pub use fsl_replay_certificate_check::execute::refusal::causes::{
     DependencySelectionsCause, FrameIdentityMismatch, MalformedOperationReason, PackageReadRefusal,
     ParityBoundRefusal, ScalarIdentityMismatch,
 };
@@ -1242,8 +1223,8 @@ pub use model_check::hyper_smt_outcome::{
 };
 pub use model_check::hyper_smt_query::{encode_hyper_query, HyperQuery};
 pub use proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
-pub use settle::exact_probabilistic::settle_exact_prob_build_issue;
-pub use settle::exact_probabilistic::ExactProbBuildRecord;
+pub use fsl_replay_settle::settle::exact_probabilistic::settle_exact_prob_build_issue;
+pub use fsl_replay_settle::settle::exact_probabilistic::ExactProbBuildRecord;
 pub use spine::compile::{CompileRequest, CompileUnit};
 pub use spine::EmittedUnit;
 /// The SMT replay API for HP-2 products, kept together as the replay module's
@@ -1308,7 +1289,7 @@ pub use model_check::replay::{
     ModelTraceValue, NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun,
     ProtocolTraceSubject, StrongFairnessHint,
 };
-pub use model_check::settle::record::ModelCheckRecord;
+pub use fsl_replay_base::model_check::settle::record::ModelCheckRecord;
 pub use model_check::settle::{
     cancelled_model_terminal, model_terminal, model_terminal_with_owner,
     move_model_diagnostics_to_terminal, retain_model_terminal, settle_model_check,
@@ -1420,11 +1401,11 @@ pub use instance_records::{Combined, InstanceRecordStep, InstanceVerdict};
 pub use not_digitisable::{
     digital_closed_constraint, not_digitisable_from_state_graph, NotDigitisable, NotDigitisableRule,
 };
-pub use outcome::diagnostic::OutcomeDiagnostic;
-pub use outcome::label::{undefined_reason, ItemLabel, Operation, OUTCOME_FORMAT};
-pub use outcome::locus::OutcomeLocus;
+pub use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+pub use fsl_replay_base::outcome::label::{undefined_reason, ItemLabel, Operation, OUTCOME_FORMAT};
+pub use fsl_replay_base::outcome::locus::OutcomeLocus;
 pub use outcome::move_load_buffering_diagnostics_to_outcome;
-pub use outcome::wire_values::StateGraphInstance;
+pub use fsl_replay_base::outcome::wire_values::StateGraphInstance;
 pub use outcome::{
     assignments_wire, assignments_wire_with_enum_members, certificate_identity_wire,
     claim_locus_wire, graph_evidence_wire, graph_evidence_wire_for_parameters,
@@ -1525,11 +1506,11 @@ pub use proof_result::plugin_read::{
     read_plugin_hybrid_counterexample_over, read_plugin_inconclusive_cause,
     read_plugin_inconclusive_cause_over,
 };
-pub use proof_result::plugin_replay::{
+pub use fsl_replay_settle::settle::plugin_replay::{
     PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal,
 };
 pub use proof_result::scalar_agreement::ScalarAgreement;
-pub use proof_result::settlement::HyperTerminalRetentionError;
+pub use fsl_replay_settle::settle::settlement::HyperTerminalRetentionError;
 pub use proof_result::warning_retention::RecordWarning;
 pub use proof_result::{
     read_backend_provider_envelope, read_backend_provider_envelope_with_diagnostics,
@@ -1611,7 +1592,7 @@ pub use filament_semantic_value::call::InputRefusal;
 // `FiniteBound::cardinality`/`integer_range`/`depth`, `IntegerInterval::new` and `Integer`'s `From`
 // conversions -- and the refusals they return. None is a T-12-governed
 // constructor (ADR-011 §3 FB-05).
-pub use execute::refusal::causes::{ObjectEnvironmentFailure, Unresolved};
+pub use fsl_replay_certificate_check::execute::refusal::causes::{ObjectEnvironmentFailure, Unresolved};
 pub use filament_checked::model::domain_package::DomainPackageRef;
 pub use filament_exact::{EmptyInterval, Incomplete, Integer, IntegerInterval};
 pub use filament_semantic_value::bound::DomainKey;
@@ -1660,61 +1641,17 @@ pub use target::{
 // through this crate (ADR-011 FB-05).
 pub use fsl_foundation::node_wire::NodeWireError;
 pub use fsl_foundation::witness::SeparationStep;
+pub use fsl_replay_engine::execute::{OperatorParityReport, OperatorParityResult};
 pub use scalar::{
     CompositeEvidence, CompositeIdentity, CompositeParityClaim, EqualityOutcome, FalsifiedParity,
     GeneratedFault, NativeCause, NativeOutcome, NativeParityObservation, OperandIdentity,
-    OperandRefusal, OperatorClaim, OperatorIdentity, OperatorParityReport, OperatorParityResult,
+    OperandRefusal, OperatorClaim, OperatorIdentity,
     Refinement, ScalarAgreementView, ScalarClaim, ScalarOperand, ScalarOperation, ScalarOperator,
     ScalarOutcome, ValueClaim, ValueIdentity, VerifiedShadow,
 };
 pub use spine::clause::{DerivationRefusal, FrameReplayResult, StateClauseReplayResult};
 
-/// Decode a frame replay request before passing typed request data to the spine.
-#[implements("FR-116-AC-1")]
-pub fn replay_frame(
-    wire: ReplayRequestWire,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    envelope: &WitnessEnvelope<FrameCounterexample>,
-    replay_limits: ReplayLimits,
-) -> Result<FrameReplayResult, ReplayRefusal> {
-    let request = crate::request::decoder::decode(wire, replay_limits)?;
-    spine::clause::frame_replay::replay_frame(request, packages, envelope, replay_limits)
-}
-
-/// Decode a state-clause replay request before passing typed request data to the spine.
-#[implements("FR-122-AC-1")]
-pub fn replay_state_clause(
-    wire: ReplayRequestWire,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    envelope: &WitnessEnvelope<StateClauseCounterexample>,
-    replay_limits: ReplayLimits,
-) -> Result<StateClauseReplayResult, ReplayRefusal> {
-    let request = crate::request::decoder::decode(wire, replay_limits)?;
-    spine::clause::state_clause_replay::replay_state_clause(
-        request,
-        packages,
-        envelope,
-        replay_limits,
-    )
-}
-
-/// Decode a state-clause request before deriving its settled witness.
-#[implements("FR-269-AC-1")]
-pub fn derive_state_clause_witness(
-    wire: ReplayRequestWire,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    envelope: &WitnessEnvelope<StateClauseCounterexample>,
-    replay_limits: ReplayLimits,
-) -> Result<Option<SeparatingWitnessRecord>, DerivationRefusal> {
-    let request =
-        crate::request::decoder::decode(wire, replay_limits).map_err(ReplayRefusal::Request)?;
-    spine::clause::derive_state_clause_witness_from_request(
-        request,
-        packages,
-        envelope,
-        replay_limits,
-    )
-}
+pub use fsl_replay_clause::{derive_state_clause_witness, replay_frame, replay_state_clause};
 pub use witness::{
     CanonicalAssignment, ClaimedChange, DecodeRefusal, EntryFault, EnvelopeSource, FamilyPayload,
     FrameCounterexample, FrameOperation, MalformedTranscript, NoPayload, ObservedTemporalEnvelope,
@@ -1738,7 +1675,7 @@ pub use fsl_semantics::model::observation::{
 // result, and the FR-106 observation types a payload is built from and a
 // refusal names, re-exported so CG can name and build them through this
 // crate (ADR-011 FB-05).
-pub use execute::refusal::causes::ClauseIdentityMismatch;
+pub use fsl_replay_certificate_check::execute::refusal::causes::ClauseIdentityMismatch;
 pub use filament_semantic_value::temporal::StateClauseKind;
 pub use fsl_semantics::model::observation::{
     AnchorKind, ClauseSelectionInput, ObservationForm, ObservationLimits, SelectedAnchor,
@@ -1845,3 +1782,71 @@ mod redaction_tests {
             .any(|(name, _)| name == marker));
     }
 }
+
+#[cfg(test)]
+mod model_diagnostic_ownership_tests;
+
+#[cfg(test)]
+mod statistical_outcome_tests;
+
+#[cfg(test)]
+mod exact_probabilistic_outcome_tests;
+
+#[cfg(test)]
+#[path = "../../tests/support/replay_config_version.rs"]
+mod config_version_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_clause_request.rs"]
+mod clause_request_fixture;
+#[cfg(test)]
+mod clause_accounting_outcome_tests;
+#[cfg(test)]
+#[path = "../../tests/support/replay_nodes_fixture.rs"]
+mod nodes_fixture;
+#[cfg(test)]
+mod clause_observation_outcome_tests;
+#[cfg(test)]
+mod clause_function_outcome_tests;
+#[cfg(test)]
+#[path = "../../tests/support/replay_frame_fixture.rs"]
+mod frame_fixture;
+#[cfg(test)]
+mod clause_frame_outcome_tests;
+#[cfg(test)]
+#[path = "../../tests/support/replay_clause_compile.rs"]
+mod clause_compile_fixture;
+#[cfg(test)]
+mod clause_path_outcome_tests;
+#[cfg(test)]
+#[path = "../../tests/support/replay_history_fixture.rs"]
+mod history_fixture;
+#[cfg(test)]
+mod clause_witness_outcome_tests;
+#[cfg(test)]
+#[path = "../../fsl-replay-clause/src/temporal_fixture.rs"]
+mod temporal_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_temporal_inputs.rs"]
+mod temporal_input_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_witness_fixture.rs"]
+mod witness_fixture;
+#[cfg(test)]
+mod clause_temporal_outcome_tests;
+
+#[cfg(test)]
+mod clause_malformed_trace_outcome_tests;
+
+#[cfg(test)]
+#[path = "../../tests/support/replay_graph_fixture.rs"]
+mod graph_fixture;
+#[cfg(test)]
+mod clause_item_cause_tests;
+#[cfg(test)]
+#[path = "../../tests/support/replay_wire_fixture.rs"]
+mod wire_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_observed_temporal.rs"]
+mod observed_temporal_fixture;
+#[cfg(test)]
+mod observed_temporal_settlement_tests;

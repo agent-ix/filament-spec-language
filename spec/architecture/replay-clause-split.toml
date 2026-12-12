@@ -1,0 +1,16 @@
+# ADR-039 rank-4 physical clause ownership; no settlement dependency.
+version = 1
+source = "fsl-replay-clause/src"
+
+[ratchet]
+upward = 0
+sideways = 0
+scc_modules = 1
+items_upward = 0
+items_sideways = 0
+
+[[crates]]
+name = "clause"
+package = "fsl-replay-clause"
+rank = 4
+paths = ["canonical_atom", "clause_evaluation", "spine", "wire_replay", "temporal_fixture", "test_support"]

@@ -19,7 +19,7 @@ use fsl_replay_spine::{execute::scalar_site::walk::applies, scalar::operator::Sc
 
 use super::*;
 use fsl_replay_spine::spine::call_site::value_identity::callable_parameter_keys;
-use crate::execute::scalar_site::equality_operator;
+
 use crate::spine::call_fixtures::{lookup_driver_context, lookup_driver_fixture};
 use crate::spine::{
     check, default_accounting, package as emit, parse, run, select as select_models, CallArgument,
@@ -652,7 +652,7 @@ fn tc_1053_step_4_occurrence_identity_refusals() {
     assert_eq!(bound(&unit, &under_other, &other).values(), [7, 2]);
 
     // A node outside the called function's body.
-    let equality = occurrences_in(&unit, "eq", |node| equality_operator(node).is_some());
+    let equality = occurrences_in(&unit, "eq", |node| node.body().application_term().is_some_and(|term| term.operation.identity() == "filament.op.integer.eq"));
     assert_eq!(equality.len(), 1);
     let outside = ScalarOccurrence {
         function: "sub".to_owned(),
@@ -1005,7 +1005,7 @@ fn node_unit(
     functions: &str,
     items: &[i64],
 ) -> (Unit, ObjectEnvironment, filament_exact::ObjectReference) {
-    use crate::execute::tests::object_environment::{domain_document, PACKAGE};
+    use crate::graph_fixture::{domain_document, PACKAGE};
     use fsl_model_intake::package_input;
 
     use filament_semantic_value::object_closure::ObjectClosure;

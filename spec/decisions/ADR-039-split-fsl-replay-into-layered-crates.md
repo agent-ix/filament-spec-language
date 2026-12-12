@@ -97,12 +97,17 @@ names nothing above base once it reads `hybrid_replay::counterexample`. Only
 `result::wire::replay`, which serializes a replay result through the spine and
 protocol analysis writers, remains in settle.
 
-The clause-specific replay callers in `execute/frame.rs` and
-`execute/state_clause.rs`, together with `prepare_state_clause` and the
-state-clause outcome derivation in `model_check/derivation.rs`, belong to the
-clause rank. Engine code retains only its independent separation and witness
-helpers. This is a module ownership cut; the moved bodies and facade paths do
-not change.
+The clause-specific frame and state-clause replay adapters live in
+`fsl-replay-clause::wire_replay`, with their original bodies and facade
+signatures. Clause report assembly belongs to the clause rank. The shared
+witness walk in `fsl-replay-engine::model_check::derivation` also serves
+`execute::state_clause`, so its derivation and decisive-stop operations stay
+at engine rank. Clause callers consume that same walk through the minimum
+criterion-3 interface; they do not copy it or introduce an upward engine edge.
+`Derived` keeps its fields private and transfers its existing basis and record
+through one consuming operation. The engine retains its independent separation
+helpers. Clause and settlement remain equal rank, with no dependency between
+them, including test dependencies.
 
 The verdict vocabulary (`Execution`, `ResultLabel`, and `Truth`) is base-owned
 data in `proof_result::verdict_label`; `model_check::settle` retains its facade
@@ -312,7 +317,7 @@ reading settlement.
 | Item | Step that removes it |
 | --- | --- |
 | `result::wire::decode_state_value`, `result::wire::encode_state_value` | The state value codec moves to the base crate |
-| `witness::derivation::Derived`, `decisive_stop`, `decisive_package_stop`, `derive_separating_witness`, `derive_package_separating_witness` | `witness::derivation` calls `execute`, so it cannot move below the clause runner. The clause runner is ranked above settle when it is extracted (measured: sideways 0, upward unchanged) |
+| `model_check::derivation::Derived`, `decisive_stop`, `decisive_package_stop`, `derive_separating_witness`, `derive_package_separating_witness` | The shared engine witness walk serves engine separation and clause reports. Its single definition stays at rank 3; the clause at rank 4 calls the criterion-3 interface directly. Clause and settle stay at the same rank and have no edge between them. |
 
 **The outcome split inside `fsl-replay`.** The base vocabulary is in
 `outcome::{call_record, call_site_refusal, counterexample, diagnostic,

@@ -2,6 +2,9 @@
 #![forbid(unsafe_code)]
 //! ADR-039 rank 0: replay envelopes, shared vocabulary and wire codecs.
 
+#[cfg(test)]
+extern crate self as fsl_replay_base;
+
 macro_rules! test_support_public {
     ($fallback:vis, $(#[$attr:meta])* enum $($item:tt)*) => {
         #[cfg(feature = "test-support")]
