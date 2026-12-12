@@ -46,11 +46,10 @@ use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, Permutation, StateKey,
 use fsl_replay::outcome::accounting::{AccountingError, AccountingMethod, ItemAccounting};
 use fsl_replay::ReplayRefusal;
 use fsl_replay::{
-    settle_state_graph, AppliedReduction, GraphReplayResult, GraphUndefined, IncompleteCause,
-    ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, OpenCause, Proviso, ReachedLimit, RunEnd,
+    AppliedReduction, GraphReplayResult, GraphUndefined, IncompleteCause, ModelCheckLimit,
+    ModelCheckLimits, ModelCheckOutcome, OpenCause, Proviso, ReachedLimit, RunEnd,
     StateGraphInstanceOutcome, StateGraphMethod, StateGraphOutcome, StateGraphRecord,
-    StateGraphSettlementContext,
-    DEFAULT_WITNESS_SEED,
+    StateGraphSettlementContext, DEFAULT_WITNESS_SEED,
 };
 use fsl_route::reductions::Reductions;
 use fsl_semantics::model::footprint::SymbolicLocation;
@@ -1123,10 +1122,32 @@ pub enum StateGraphPipelineRefusal {
     HorizonOutOfRange,
 }
 
+/// The caller's settlement operation over native state-graph evidence.
+/// Each invocation borrows the original output owner and replay callback only
+/// for that call; the owned instance returns on either success or refusal.
+pub type StateGraphSettlement =
+    for<'context, 'subject, 'owner, 'cancel, 'callback, 'environment> fn(
+        StateGraphInstanceOutcome,
+        StateGraphSettlementContext<'context, 'subject>,
+        &'owner mut OutputAdmission,
+        &'cancel Cancel,
+        &'callback mut (dyn FnMut(
+            &StateGraphInstanceOutcome,
+            &mut OutputAdmission,
+        ) -> Result<GraphReplayResult, ReplayRefusal>
+                            + 'environment),
+    ) -> Result<
+        (StateGraphRecord, StateGraphInstanceOutcome),
+        (
+            StateGraphInstanceOutcome,
+            fsl_replay::ModelCheckSettlementError,
+        ),
+    >;
+
 /// Run FR-166–FR-168 and settle every state-graph item instance under FR-169.
 ///
 /// `replay` is called only for evidence rows whose verdict requires replay;
-/// certificate checks remain in the core settlement map.
+/// `settle` supplies the settlement map and its certificate check.
 /// The optional deadlock-freedom result remains on `run` for its own FR-127
 /// settlement path.
 #[implements("FSpec-FR-331-AC-87")]
@@ -1135,6 +1156,7 @@ pub enum StateGraphPipelineRefusal {
     reason = "the refusal preserves native settlement evidence and its original owner record"
 )]
 pub fn check_and_settle_state_graph(
+    settle: StateGraphSettlement,
     request: StateGraphRequest<'_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
@@ -1143,7 +1165,7 @@ pub fn check_and_settle_state_graph(
         &mut OutputAdmission,
     ) -> Result<GraphReplayResult, ReplayRefusal>,
 ) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal> {
-    check_and_settle_state_graph_until(request, output_owner, cancel, replay, None)
+    check_and_settle_state_graph_until(settle, request, output_owner, cancel, replay, None)
 }
 
 /// Settle one native analyzer item while retaining actual producer metadata even on a later refusal.
@@ -1157,6 +1179,7 @@ pub fn check_and_settle_state_graph(
     reason = "accounting uses the same evidence-preserving native refusal as the main path"
 )]
 pub fn check_and_settle_state_graph_with_accounting(
+    settle: StateGraphSettlement,
     request: StateGraphRequest<'_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
@@ -1166,7 +1189,14 @@ pub fn check_and_settle_state_graph_with_accounting(
     ) -> Result<GraphReplayResult, ReplayRefusal>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
 ) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal> {
-    check_and_settle_state_graph_until(request, output_owner, cancel, replay, Some(accounting))
+    check_and_settle_state_graph_until(
+        settle,
+        request,
+        output_owner,
+        cancel,
+        replay,
+        Some(accounting),
+    )
 }
 
 /// The native item's local resource stop ends settlement immediately after
@@ -1179,6 +1209,7 @@ pub fn check_and_settle_state_graph_with_accounting(
     reason = "settlement keeps the original replay refusal with its native instance evidence"
 )]
 fn check_and_settle_state_graph_until(
+    settle: StateGraphSettlement,
     request: StateGraphRequest<'_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
@@ -1228,7 +1259,7 @@ fn check_and_settle_state_graph_until(
             let original_last = instances.len() - 1;
             let instance = instances.swap_remove(index);
             let mut replay_admission = None;
-            let record = settle_state_graph(
+            let record = settle(
                 instance,
                 StateGraphSettlementContext::new(
                     &method,
@@ -1238,7 +1269,7 @@ fn check_and_settle_state_graph_until(
                 ),
                 output_owner,
                 cancel,
-                |instance, loan| {
+                &mut |instance, loan| {
                     let result = replay(instance, loan);
                     if let Err(ReplayRefusal::Admission(failure)) = &result {
                         if failure.allocation_requested().is_some() {
