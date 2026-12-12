@@ -3,7 +3,7 @@
 //! discharged from its operation's unit preconditions and from difference
 //! bounds between stable paths, over the `test/bank` fixture.
 //!
-//! Every compile of the bank unit goes through `crate::call_site` with the
+//! Every compile of the bank unit goes through `fsl_replay_spine::spine::call_site` with the
 //! `Bank::Account::withdraw` operation selection; the two function units
 //! (steps 3 and 12) go through it with a function selection.
 
@@ -12,7 +12,8 @@ use super::frame_replay::unit_for;
 use super::state_clause_replay;
 use super::*;
 use fsl_replay_spine::spine::{CallOutcome, CallRefusal, OperationName};
-use crate::{call_site, CallSite, CallSiteRefusal, OperationSite, QualifiedName};
+use fsl_replay_spine::spine::call_site::{call_site, CallSite, CallSiteRefusal, OperationSite};
+use fsl_foundation::QualifiedName;
 use filament_exact::{Integer, ValueType};
 
 const BANK: &str = "test/bank";
@@ -293,11 +294,11 @@ fn bank_site(bank: Bank, unit: &str) -> Result<CallSite<OperationSite>, Box<Call
     call_site(
         &fsl_cst::ParserContext::new(),
         source(),
-        crate::CallSiteUnit::new("fixture".to_owned(), "bank.native", unit.as_bytes()),
+        fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), "bank.native", unit.as_bytes()),
         &fsl_model_intake::package_input([bank.document().as_slice()])
             .expect("fixture model packages admit"),
         &DependencyInput::default(),
-        &crate::RequestClocks::default(),
+        &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
         &withdraw(),
     )
 }
@@ -467,14 +468,14 @@ fn without_the_precondition_the_difference_is_refused_with_operand_and_intervals
 fn function_site(
     unit: &str,
     name: &str,
-) -> Result<CallSite<crate::FunctionSite>, Box<CallSiteRefusal>> {
+) -> Result<CallSite<fsl_replay_spine::spine::call_site::FunctionSite>, Box<CallSiteRefusal>> {
     call_site(
         &fsl_cst::ParserContext::new(),
         source(),
-        crate::CallSiteUnit::new("fixture".to_owned(), "function.native", unit.as_bytes()),
+        fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), "function.native", unit.as_bytes()),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
-        &crate::RequestClocks::default(),
+        &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
         &QualifiedName::new(vec![identifier(name)]).expect("one segment"),
     )
 }
@@ -975,7 +976,7 @@ fn a_replay_outside_the_precondition_refuses_integer_out_of_domain_and_is_inconc
     let result = state_clause_replay::replay(state_clause_replay::case(unit, "Debited", documents))
         .expect("the replay settles");
     let arm = state_clause_replay::witness_arm(&result);
-    assert_eq!(arm.settlement(), crate::WitnessSettlement::Inconclusive);
+    assert_eq!(arm.settlement(), fsl_replay_base::result::WitnessSettlement::Inconclusive);
     assert_eq!(
         arm.category(),
         filament_semantic_value::catalog::Category::Refusal
@@ -983,7 +984,7 @@ fn a_replay_outside_the_precondition_refuses_integer_out_of_domain_and_is_inconc
     assert!(
         matches!(
             arm.disagreement(),
-            Some(crate::DisagreementCause::NoValue { .. })
+            Some(fsl_replay_base::result::DisagreementCause::NoValue { .. })
         ),
         "{:?}",
         arm.disagreement()

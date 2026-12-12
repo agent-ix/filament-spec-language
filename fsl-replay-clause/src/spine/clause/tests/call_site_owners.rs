@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! TC-1162 (FR-121-AC-25 to AC-27): `crate::call_site`'s operation selection
+//! TC-1162 (FR-121-AC-25 to AC-27): `fsl_replay_spine::spine::call_site`'s operation selection
 //! over an owner that is a process or a state machine, and its refusals of
 //! an owner that declares no operations and of an ambiguous operation name.
 //!
@@ -11,10 +11,10 @@
 use super::frame::identifier;
 use super::*;
 use fsl_replay_spine::spine::OperationName;
-use crate::{
-    call_site, CallSite, CallSiteRefusal, DeclineCode, FrameOperation, OperationSite,
-    ProofRefusalCause, QualifiedName, TerminalValue,
-};
+use fsl_replay_spine::spine::call_site::{call_site, CallSite, CallSiteRefusal, OperationSite};
+use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause, TerminalValue};
+use fsl_replay_base::target::FrameOperation;
+use fsl_foundation::QualifiedName;
 
 const PACKAGE: &str = CONFIG_VERSION_PACKAGE_IDENTITY;
 
@@ -328,14 +328,14 @@ fn locate(
     call_site(
         &fsl_cst::ParserContext::new(),
         source(),
-        crate::CallSiteUnit::new(
+        fsl_replay_spine::spine::call_site::CallSiteUnit::new(
             "fixture".to_owned(),
             "call-site-owners.native",
             unit.as_bytes(),
         ),
         &fsl_model_intake::package_input([document]).expect("fixture model packages admit"),
         &DependencyInput::default(),
-        &crate::RequestClocks::default(),
+        &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
         selection,
     )
 }
@@ -366,7 +366,7 @@ fn clause_names(site: &OperationSite) -> Vec<&str> {
 
 /// The `semantic_form` of the node `site.anchor` is the operation anchor of
 /// (its `context`), in the graph compiled from `unit`.
-fn anchor_context_form(unit: &str, document: &[u8], anchor: crate::NodeKey) -> String {
+fn anchor_context_form(unit: &str, document: &[u8], anchor: filament_exact::NodeKey) -> String {
     let packages = fsl_model_intake::package_input([document]).unwrap();
     let compiled = compile_config_version_unit(unit, &packages);
     let graph = compiled.package.checker_record();
@@ -412,9 +412,9 @@ fn assert_generated_frame(unit: &str, document: &[u8], site: &OperationSite, own
     );
     assert_eq!(
         site.frame_occurrence.clone(),
-        crate::OccurrenceKey::new(
+        filament_semantic_value::provenance::OccurrenceKey::new(
             site.frame.clone(),
-            crate::Origin::new(crate::Role::new("generated"), 0)
+            filament_exact::Origin::new(filament_exact::Role::new("generated"), 0)
         )
     );
 }
@@ -570,7 +570,8 @@ fn call_site_refuses_a_non_owner_and_an_ambiguous_operation() {
 #[test]
 fn a_call_site_frame_operation_resolves_as_a_replay_frame_target() {
     use crate::spine::clause::frame_replay::resolve_target;
-    use crate::{MalformedOperationReason, ReplayRefusal};
+    use fsl_replay_base::execute::refusal::causes::vocabulary::MalformedOperationReason;
+    use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 
     let document = owners_document(false);
     let unit = owners_unit(&document, &format!("{FLOW_CLAUSES}\n{LIFECYCLE_CLAUSES}"));
@@ -620,7 +621,7 @@ fn a_field_of_a_process_or_state_machine_is_not_selectable() {
     let document = owners_document(false);
     let unit = owners_unit(&document, FLOW_CLAUSES);
     for (owner, field) in [("Flow", "n"), ("OrderLifecycle", "placed")] {
-        let wanted = crate::FieldName {
+        let wanted = fsl_replay_base::outcome::call_site_refusal::FieldName {
             model: identifier("Config"),
             object: identifier(owner),
             field: identifier(field),
@@ -628,7 +629,7 @@ fn a_field_of_a_process_or_state_machine_is_not_selectable() {
         let refusal = call_site(
             &fsl_cst::ParserContext::new(),
             source(),
-            crate::CallSiteUnit::new(
+            fsl_replay_spine::spine::call_site::CallSiteUnit::new(
                 "fixture".to_owned(),
                 "call-site-owners.native",
                 unit.as_bytes(),
@@ -636,7 +637,7 @@ fn a_field_of_a_process_or_state_machine_is_not_selectable() {
             &fsl_model_intake::package_input([document.as_slice()])
                 .expect("fixture model packages admit"),
             &DependencyInput::default(),
-            &crate::RequestClocks::default(),
+            &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
             &wanted,
         )
         .expect_err("fields are selected on object types only");

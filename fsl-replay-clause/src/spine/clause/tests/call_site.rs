@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! TC-516 (FR-121): `crate::call_site`'s operation and clause selections
+//! TC-516 (FR-121): `fsl_replay_spine::spine::call_site`'s operation and clause selections
 //! over FR-108's ConfigVersion unit, with the `test/config-version` domain
 //! package as its package input. `VersionUnchanged` is the unit's one
 //! clause naming `attemptUpdate`; `ParentOrder` and `NoCycle` are
@@ -16,11 +16,13 @@
 use super::frame::identifier;
 use super::*;
 use fsl_replay_spine::spine::OperationName;
-use crate::FrameOperation;
-use crate::{
-    call_site, CallSite, CallSiteRefusal, ClauseName, ClauseSite, NodeKey, OccurrenceKey,
-    OperationSite, Origin, QualifiedName, Role,
+use fsl_replay_base::target::FrameOperation;
+use fsl_replay_spine::spine::call_site::{
+    call_site, CallSite, CallSiteRefusal, ClauseName, ClauseSite, OperationSite,
 };
+use filament_exact::{NodeKey, Origin, Role};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::QualifiedName;
 
 fn wire(node: NodeKey) -> NodeKey {
     node.clone()
@@ -53,7 +55,7 @@ fn operation_site(
     call_site(
         &fsl_cst::ParserContext::new(),
         source(),
-        crate::CallSiteUnit::new(
+        fsl_replay_spine::spine::call_site::CallSiteUnit::new(
             "fixture".to_owned(),
             "clause-run-config-version.native",
             unit.as_bytes(),
@@ -61,7 +63,7 @@ fn operation_site(
         &fsl_model_intake::package_input([document.as_slice()])
             .expect("fixture model packages admit"),
         &DependencyInput::default(),
-        &crate::RequestClocks::default(),
+        &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
         &operation,
     )
 }
@@ -134,7 +136,7 @@ fn two_population_unit_and_packages() -> (String, fsl_semantics::model::intake::
 }
 
 /// `call_site` over `unit` with `document` supplied, selecting `selection`.
-fn locate<S: crate::CallSiteSelection>(
+fn locate<S: fsl_replay_spine::spine::call_site::CallSiteSelection>(
     unit: &str,
     document: &[u8],
     selection: &S,
@@ -142,10 +144,10 @@ fn locate<S: crate::CallSiteSelection>(
     call_site(
         &fsl_cst::ParserContext::new(),
         source(),
-        crate::CallSiteUnit::new("fixture".to_owned(), "call-site.native", unit.as_bytes()),
+        fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), "call-site.native", unit.as_bytes()),
         &fsl_model_intake::package_input([document]).expect("fixture model packages admit"),
         &DependencyInput::default(),
-        &crate::RequestClocks::default(),
+        &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
         selection,
     )
 }
@@ -198,7 +200,7 @@ fn call_site_locates_an_operations_anchor_frame_and_clauses() {
         operation
             .obligation_identity()
             .model()
-            .map(crate::ModelIdentity::as_str),
+            .map(fsl_package::ModelIdentity::as_str),
         Some(CONFIG_VERSION_PACKAGE_IDENTITY)
     );
 
@@ -372,7 +374,7 @@ fn call_site_locates_a_state_clause_by_name() {
     .expect("attemptUpdate is named");
     assert_eq!(attempt.site.clauses[1], post.site);
 
-    let function = crate::QualifiedName::new(vec![identifier("sameIdentity")]).unwrap();
+    let function = fsl_foundation::QualifiedName::new(vec![identifier("sameIdentity")]).unwrap();
     locate(&unit, &document, &function).expect("sameIdentity is a declared function");
     for name in ["Absent", "sameIdentity"] {
         let selection = ClauseName(identifier(name));
@@ -430,11 +432,11 @@ fn function_site_names_its_function_node_and_declaration_occurrence() {
         call_site(
             &fsl_cst::ParserContext::new(),
             source(),
-            crate::CallSiteUnit::new("fixture".to_owned(), "pq.native", unit.as_bytes()),
+            fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), "pq.native", unit.as_bytes()),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
-            &crate::RequestClocks::default(),
-            &crate::QualifiedName::new(vec![identifier(name)]).unwrap(),
+            &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
+            &fsl_foundation::QualifiedName::new(vec![identifier(name)]).unwrap(),
         )
         .unwrap_or_else(|refusal| panic!("{name} is declared: {refusal:?}"))
         .site
@@ -486,7 +488,7 @@ fn function_site_names_its_function_node_and_declaration_occurrence() {
     let same_identity = locate(
         &unit,
         &document,
-        &crate::QualifiedName::new(vec![identifier("sameIdentity")]).unwrap(),
+        &fsl_foundation::QualifiedName::new(vec![identifier("sameIdentity")]).unwrap(),
     )
     .expect("sameIdentity is declared")
     .site;
@@ -533,10 +535,10 @@ fn call_site_refuses_an_unsupplied_domain_package_as_model_intake() {
     let refusal = call_site(
         &fsl_cst::ParserContext::new(),
         source(),
-        crate::CallSiteUnit::new("fixture".to_owned(), "call-site.native", unit.as_bytes()),
+        fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), "call-site.native", unit.as_bytes()),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
-        &crate::RequestClocks::default(),
+        &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
         &ClauseName(identifier("ParentOrder")),
     )
     .expect_err("no domain package is supplied");
@@ -572,10 +574,10 @@ fn call_site_refusal_codes_for_operations_clauses_and_intake() {
     let refusal = call_site(
         &fsl_cst::ParserContext::new(),
         source(),
-        crate::CallSiteUnit::new("fixture".to_owned(), "call-site.native", unit.as_bytes()),
+        fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), "call-site.native", unit.as_bytes()),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
-        &crate::RequestClocks::default(),
+        &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
         &ClauseName(identifier("ParentOrder")),
     )
     .expect_err("no domain package is supplied");
@@ -587,21 +589,21 @@ fn call_site_refusal_codes_for_operations_clauses_and_intake() {
         unit.as_bytes(),
         &document,
         &[],
-        crate::ReplayTarget::function(
-            crate::QualifiedName::new(vec![
+        fsl_replay_base::target::ReplayTarget::function(
+            fsl_foundation::QualifiedName::new(vec![
                 filament_exact::Identifier::new("attemptUpdate").unwrap()
             ])
             .unwrap(),
             Some(fsl_replay_base::target::test_key()),
         ),
     );
-    wire.invocation = Some(crate::test_invocation_ref());
-    let observation = crate::ObservationIdentity {
+    wire.invocation = Some(fsl_replay_base::test_support::test_invocation_ref());
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
         authority: "test".to_owned(),
         identity: "frame-replay-function-observation".to_owned(),
     };
     wire.observation = Some(observation.clone());
-    wire.source_invocation = Some(crate::test_invocation_ref());
+    wire.source_invocation = Some(fsl_replay_base::test_support::test_invocation_ref());
     wire.documents.clear();
     wire.documents
         .extend(fsl_replay_base::test_support::function_source_documents(
@@ -610,10 +612,10 @@ fn call_site_refusal_codes_for_operations_clauses_and_intake() {
                 .expect("the invocation is set"),
             &observation,
         ));
-    let replayed = crate::replay_packages::replay_with_fixture_packages(wire, crate::ReplayLimits::default())
+    let replayed = crate::replay_packages::replay_with_fixture_packages(wire, fsl_replay_base::bounds::ReplayLimits::default())
         .expect_err("no domain package is provided");
     assert!(
-        matches!(replayed, crate::ReplayRefusal::Recompile { .. }),
+        matches!(replayed, fsl_replay_certificate_check::execute::refusal::ReplayRefusal::Recompile { .. }),
         "{replayed:?}"
     );
     assert_eq!(refusal.code(), replayed.code());
@@ -656,8 +658,8 @@ fn sub_with_fields_document() -> Vec<u8> {
     envelope.to_string().into_bytes()
 }
 
-fn field(model: &str, object: &str, field: &str) -> crate::FieldName {
-    crate::FieldName {
+fn field(model: &str, object: &str, field: &str) -> fsl_replay_base::outcome::call_site_refusal::FieldName {
+    fsl_replay_base::outcome::call_site_refusal::FieldName {
         model: identifier(model),
         object: identifier(object),
         field: identifier(field),
@@ -708,21 +710,21 @@ fn call_site_keys_a_state_field_under_its_declaring_type_by_name_ordinal() {
     };
     assert_eq!(
         key("ConfigVersion", "parent"),
-        crate::DomainKey::Node {
+        filament_semantic_value::bound::DomainKey::Node {
             node: config_version.clone(),
             path: vec![0, 0]
         }
     );
     assert_eq!(
         key("ConfigVersion", "versionNumber"),
-        crate::DomainKey::Node {
+        filament_semantic_value::bound::DomainKey::Node {
             node: config_version.clone(),
             path: vec![0, 1]
         }
     );
     assert_eq!(
         key("Sub", "versionNumber"),
-        crate::DomainKey::Node {
+        filament_semantic_value::bound::DomainKey::Node {
             node: config_version,
             path: vec![0, 1]
         },
@@ -730,14 +732,14 @@ fn call_site_keys_a_state_field_under_its_declaring_type_by_name_ordinal() {
     );
     assert_eq!(
         key("Sub", "alpha"),
-        crate::DomainKey::Node {
+        filament_semantic_value::bound::DomainKey::Node {
             node: sub.clone(),
             path: vec![0, 0]
         }
     );
     assert_eq!(
         key("Sub", "zeta"),
-        crate::DomainKey::Node {
+        filament_semantic_value::bound::DomainKey::Node {
             node: sub,
             path: vec![0, 1]
         }
@@ -797,7 +799,7 @@ fn call_site_keys_a_field_of_a_type_no_clause_names() {
     .expect("Sub.alpha resolves")
     .site
     .domain;
-    let crate::DomainKey::Node { node: ref sub, .. } = unminted else {
+    let filament_semantic_value::bound::DomainKey::Node { node: ref sub, .. } = unminted else {
         panic!("a field key is a node key: {unminted:?}");
     };
     let compiled = compile_config_version_unit(&unit, &packages);
@@ -822,11 +824,11 @@ fn a_field_key_and_a_population_key_with_one_ordinal_are_distinct() {
     let compiled = config_version_compiled();
     let graph = compiled.package.checker_record();
     let config_version = wire(config_version_node_key(graph));
-    let population = crate::DomainKey::Population {
+    let population = filament_semantic_value::bound::DomainKey::Population {
         member_type: config_version.clone(),
         ordinal: 0,
     };
-    let recorded: Vec<&crate::DomainKey> = graph
+    let recorded: Vec<&filament_semantic_value::bound::DomainKey> = graph
         .requirements()
         .values()
         .filter_map(|record| match record.requirements().extent() {
@@ -852,7 +854,7 @@ fn a_field_key_and_a_population_key_with_one_ordinal_are_distinct() {
     .domain;
     assert_eq!(
         parent,
-        crate::DomainKey::Node {
+        filament_semantic_value::bound::DomainKey::Node {
             node: config_version,
             path: vec![0, 0]
         }
@@ -889,8 +891,8 @@ fn two_population_document() -> Vec<u8> {
     envelope.to_string().into_bytes()
 }
 
-fn population(model: &str, population: &str) -> crate::PopulationRef {
-    crate::PopulationRef {
+fn population(model: &str, population: &str) -> fsl_foundation::PopulationRef {
+    fsl_foundation::PopulationRef {
         model: identifier(model),
         population: identifier(population),
     }
@@ -911,7 +913,7 @@ fn call_site_keys_a_population_as_its_requirement_records_do() {
     };
     let compiled = compile_config_version_unit(&unit, &packages);
     let graph = compiled.package.checker_record();
-    let recorded: BTreeSet<&crate::DomainKey> = graph
+    let recorded: BTreeSet<&filament_semantic_value::bound::DomainKey> = graph
         .requirements()
         .values()
         .filter_map(|record| match record.requirements().extent() {
@@ -932,7 +934,7 @@ fn call_site_keys_a_population_as_its_requirement_records_do() {
     let config_version = wire(config_version_node_key(graph));
     assert_eq!(
         history,
-        crate::DomainKey::Population {
+        filament_semantic_value::bound::DomainKey::Population {
             member_type: config_version,
             ordinal: 1
         }
@@ -946,7 +948,7 @@ fn call_site_keys_a_population_as_its_requirement_records_do() {
     .expect("aaa_subs resolves")
     .site
     .domain;
-    let crate::DomainKey::Node { node: sub, .. } = locate(
+    let filament_semantic_value::bound::DomainKey::Node { node: sub, .. } = locate(
         &unit,
         &document.to_json_bytes(),
         &field("Config", "Sub", "alpha"),
@@ -959,7 +961,7 @@ fn call_site_keys_a_population_as_its_requirement_records_do() {
     };
     assert_eq!(
         subs,
-        crate::DomainKey::Population {
+        filament_semantic_value::bound::DomainKey::Population {
             member_type: sub,
             ordinal: 0
         }
