@@ -64,8 +64,8 @@ fn assert_same_bound_model(actual: &ModelCheckRecord, expected: &ModelCheckRecor
     assert!(expected.warnings.is_empty());
     assert!(actual.load_buffering_diagnostics.is_none());
     assert!(expected.load_buffering_diagnostics.is_none());
-    assert!(actual.verdict_cancellation.is_none());
-    assert!(expected.verdict_cancellation.is_none());
+    assert!(actual.verdict_cancellation().is_none());
+    assert!(expected.verdict_cancellation().is_none());
     assert!(actual.memory_bound.is_none());
     assert!(expected.memory_bound.is_none());
     assert!(actual.instance_bound.is_none());

@@ -10,7 +10,7 @@
 use crate::proof_result::InconclusiveCause;
 use crate::refinement::failure::undetermined_cause;
 
-mod vocabulary;
+use fsl_replay_base::refinement::outcome::vocabulary;
 pub use vocabulary::{LivenessHalf, RefinementOutcome, SafetyOutcome, SafetyUndecided};
 
 /// The cause the item settles `inconclusive` with.

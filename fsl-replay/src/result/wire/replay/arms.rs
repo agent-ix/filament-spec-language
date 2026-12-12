@@ -80,7 +80,7 @@ pub(super) fn hybrid(result: &HybridReplayResult) -> Result<String, CauseCodecEr
                 "static": static_wire(&replay.static_outcome),
                 "exact": {"outcome": "reproduced"},
             })),
-            result.counterexample_wire.clone(),
+            fsl_replay_base::result::hybrid_counterexample(result).cloned(),
             None,
             None,
         ),
@@ -90,7 +90,7 @@ pub(super) fn hybrid(result: &HybridReplayResult) -> Result<String, CauseCodecEr
                 "static": static_wire(&replay.static_outcome),
                 "exact": {"outcome": "not-exact"},
             })),
-            result.counterexample_wire.clone(),
+            fsl_replay_base::result::hybrid_counterexample(result).cloned(),
             None,
             None,
         ),
@@ -113,7 +113,7 @@ pub(super) fn hybrid(result: &HybridReplayResult) -> Result<String, CauseCodecEr
                     "cause": "hybrid-trace",
                     "disagreement": {
                         "type": disagreement_type,
-                        "counterexample": result.counterexample_wire.clone().unwrap_or(Value::Null),
+                        "counterexample": fsl_replay_base::result::hybrid_counterexample(result).cloned().unwrap_or(Value::Null),
                     }
                 })),
                 None,

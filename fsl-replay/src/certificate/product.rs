@@ -23,7 +23,7 @@ use fsl_foundation::budget::OutputAdmissionFailure;
 use ix_trace_rs::implements;
 
 mod relation;
-pub(crate) mod vocabulary;
+pub(crate) use fsl_replay_base::certificate::product::vocabulary;
 pub use crate::model_check::outcome::{
     HyperExecutionEdges, HyperSubjectClosure, HyperTransitionEdge, HyperTransitionTuple,
     ProductClosure, ProductClosureCertificate, ProductStateKey,

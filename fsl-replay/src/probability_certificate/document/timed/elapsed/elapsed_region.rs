@@ -2,6 +2,7 @@
 //! Independent symbolic elapsed regions, continuation analysis and cyclic values.
 //! FR-877, ADR-038 L/LC. No producer abstraction is read here.
 
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::super::region::CheckerRegion;
 use super::super::*;
 use super::Query;

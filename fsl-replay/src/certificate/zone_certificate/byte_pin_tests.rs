@@ -139,5 +139,5 @@ fn an_envelope_retains_its_certificate_at_its_node_and_edge_sizes() {
     let retaining = envelope().with_zone_certificate(stored(unit_obligation()));
 
     assert_eq!(std::mem::size_of::<GraphEvidenceEnvelope>(), 456);
-    assert_eq!(retaining.measured_bytes() - plain.measured_bytes(), 528);
+    assert_eq!(retaining.fixture_measured_bytes() - plain.fixture_measured_bytes(), 528);
 }

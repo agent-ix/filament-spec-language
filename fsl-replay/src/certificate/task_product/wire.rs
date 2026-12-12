@@ -8,6 +8,7 @@
 //! certificate's `malformed` rule at the `task_product` member. It checks
 //! wire shape only; recomputing the product is the checker's work.
 
+use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use filament_canonical::Limits;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -262,7 +263,8 @@ impl TaskTransitionTemplateWire for TaskTransitionTemplate {
     #[implements("FSpec-FR-418-AC-11")]
     fn to_wire(&self) -> Result<Value, TaskProductWireError> {
         let mut map = Map::new();
-        map.insert("action".to_owned(), json!(action_name(self.action)));
+        let action = action_name(self.action);
+        map.insert("action".to_owned(), json!(action));
         map.insert("job_rank".to_owned(), json!(self.job_rank));
         if let Some(priority) = self.priority {
             map.insert("priority".to_owned(), json!(priority));

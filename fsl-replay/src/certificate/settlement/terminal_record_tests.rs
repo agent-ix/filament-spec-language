@@ -16,7 +16,7 @@ fn certificate_rejections_keep_every_rule_and_complete_typed_locus() {
     let mut owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: 90,
-            output_bytes: u64::try_from(90 * SharedCertificateLocus::retained_bytes())
+            output_bytes: u64::try_from(90 * SharedCertificateLocus::fixture_retained_bytes())
                 .expect("the ninety fixture points fit the budget"),
         },
     );

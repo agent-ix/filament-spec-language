@@ -5,7 +5,7 @@
 mod family_incomplete_call_wire_tests {
     use crate::proof_result::SettlementBasis;
     use crate::spine::clause::ClauseRunReport;
-    use crate::spine::native_result::{
+    use crate::spine::{
         read_native_run_result, write_clause_run_result, NativeRunOutcome, NativeRunResult,
     };
     use crate::spine::{
@@ -55,15 +55,13 @@ mod family_incomplete_call_wire_tests {
         let mut usage_only = refused(9, 10);
         usage_only.usage.trace_positions = 3;
         usage_only.usage.evaluation_admissions = 7;
-        assert!(crate::spine::native_result::same_clause_run_disposition(
-            &before,
-            &usage_only,
-            None
-        )
-        .expect("valid public reports"));
+        assert!(
+            crate::spine::same_clause_run_disposition(&before, &usage_only, None)
+                .expect("valid public reports")
+        );
         let changed = refused(10, 11);
         assert!(
-            !crate::spine::native_result::same_clause_run_disposition(&before, &changed, None)
+            !crate::spine::same_clause_run_disposition(&before, &changed, None)
                 .expect("valid public refusal fields")
         );
         let before_wire: serde_json::Value = serde_json::from_slice(

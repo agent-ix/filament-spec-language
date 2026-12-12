@@ -3,6 +3,11 @@
 //! request's limits, the recompile of its source unit against its
 //! dependency input, and the recorded check modes it must reproduce.
 
+use fsl_replay_spine::spine::DependencyInputExt as _;
+use fsl_replay_base::limits::CallerLimitsExt as _;
+use fsl_replay_base::request::ByteProvisionExt as _;
+use fsl_replay_base::request::ReplayRequestExt as _;
+use fsl_replay_base::request::package::ReplayPackageExt as _;
 use super::refusal::{DependencySelectionsCause, ReplayRefusal};
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::identity::DefinitionSourceRef;

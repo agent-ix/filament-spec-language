@@ -14,7 +14,7 @@ use super::types::{
     RetainedPlanSemanticIncomplete, RuleStop,
 };
 
-mod vocabulary;
+use fsl_replay_base::certificate::plan::checker::vocabulary;
 pub use vocabulary::{
     PlanCertificateCheckFailure, PlanCertificateCheckRequest, PlanCertificateCheckStop,
     PlanCertificateOutcome, PlanCertificateRule,
@@ -317,19 +317,16 @@ fn check_with_rules<R: PlanRules>(
                 "plan certificate limits must be positive".to_owned(),
             ))
         })?;
-    let mut limits = PlanSearchLimits {
+    let limits: PlanSearchLimits = fsl_replay_base::limits::PlanCheckerBounds {
         max_states: Setting::PlanSearchMaxStates.default_bound().unwrap_or(0),
         max_work: Setting::PlanSearchMaxWork.default_bound().unwrap_or(0),
         max_certificate_entries: Setting::PlanSearchMaxCertificateEntries
             .default_bound()
             .unwrap_or(0),
-        max_check_work: Setting::PlanSearchMaxCheckWork.default_bound().unwrap_or(0),
-        max_state_key_bytes: Setting::PlanSearchMaxStateKeyBytes
-            .default_bound()
-            .unwrap_or(0),
-    };
-    limits.max_state_key_bytes = max_state_key_bytes.get();
-    limits.max_check_work = max_check_work.get();
+        max_check_work,
+        max_state_key_bytes,
+    }
+    .into();
     let certificate = Certificate::from_transport(transport);
     super::algorithm::check(super::algorithm::CheckRequest {
         system,
@@ -370,17 +367,7 @@ mod tests {
     };
 
     fn default_checker_limits() -> PlanSearchLimits {
-        PlanSearchLimits {
-            max_states: Setting::PlanSearchMaxStates.default_bound().unwrap_or(0),
-            max_work: Setting::PlanSearchMaxWork.default_bound().unwrap_or(0),
-            max_certificate_entries: Setting::PlanSearchMaxCertificateEntries
-                .default_bound()
-                .unwrap_or(0),
-            max_check_work: Setting::PlanSearchMaxCheckWork.default_bound().unwrap_or(0),
-            max_state_key_bytes: Setting::PlanSearchMaxStateKeyBytes
-                .default_bound()
-                .unwrap_or(0),
-        }
+        PlanSearchLimits::default()
     }
 
     struct EmptyRules {

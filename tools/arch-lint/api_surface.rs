@@ -1357,10 +1357,11 @@ pub(crate) fn evaluate(
 /// extracted ADR-011 §6.1 layer crate's `src/`: `fsl-foundation`
 /// (ADR-011 §7.3 X-2), `fsl-cst` (X-3), `fsl-source` (X-4), `fsl-forms`
 /// (X-5), `fsl-semantics` (X-6, with its check member crate), `fsl-package` (X-7), `fsl-eval` (X-8), `fsl-route` (X-9),
-/// `fsl-replay` (X-10) and `fsl-analyze` (X-12, layer A). A module path is relative to its own
-/// crate's
+/// the three replay crates (X-10) and `fsl-analyze` (X-12, layer A).
+/// Each module path is relative to its own crate's
 /// `src/`, so `check` (T12-G) names `fsl-semantics-check`'s module. Each later
 /// layer crate joins this list when it is extracted.
+#[implements("FR-060-AC-2", "FR-060-AC-3")]
 pub(crate) fn fsl_scan_src_roots(role: Role, scan_root: &Path) -> Vec<PathBuf> {
     match role {
         Role::Cg => vec![scan_root.join("src")],
@@ -1377,6 +1378,8 @@ pub(crate) fn fsl_scan_src_roots(role: Role, scan_root: &Path) -> Vec<PathBuf> {
             "fsl-eval/src",
             "fsl-route/src",
             "fsl-replay/src",
+            "fsl-replay-base/src",
+            "fsl-replay-spine/src",
             "fsl-analyze/src",
         ]
         .into_iter()
@@ -1505,7 +1508,16 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
         aliases
     }
 
-    let mut files = vec![fsl_replay_src.join("spine.rs")];
+    let mut files = Vec::new();
+    let original = fsl_replay_src.join("spine.rs");
+    if original.is_file() {
+        files.push(original);
+    } else {
+        let split = fsl_replay_src.join("../../fsl-replay-spine/src").canonicalize()
+            .map_err(|error| Error::io(fsl_replay_src, error))?;
+        files.push(split.join("spine.rs"));
+        collect_spine_files(&split.join("spine"), &mut files)?;
+    }
     let spine_dir = fsl_replay_src.join("spine");
     if spine_dir.is_dir() {
         collect_spine_files(&spine_dir, &mut files)?;
@@ -1672,7 +1684,11 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
         };
     let mut lib_aliases = type_aliases;
     lib_aliases.extend(use_aliases(&parsed));
-    for item in &parsed.items {
+    let inline = parsed.items.iter().filter_map(|item| match item {
+        syn::Item::Mod(module) if module.ident == "spine" => module.content.as_ref(),
+        _ => None,
+    }).flat_map(|(_, items)| items);
+    for item in parsed.items.iter().chain(inline) {
         if let syn::Item::Use(use_item) = item {
             if is_pub(&use_item.vis)
                 && names_fsl_eval(&lib_aliases, |finder| finder.visit_item_use(use_item))
@@ -1735,6 +1751,8 @@ mod tests {
             "fsl-eval/src",
             "fsl-route/src",
             "fsl-replay/src",
+            "fsl-replay-base/src",
+            "fsl-replay-spine/src",
             "fsl-analyze/src",
         ] {
             fs::create_dir_all(root.join(relative)).unwrap();
@@ -2121,7 +2139,7 @@ mod tests {
 
     /// tc_arch_lint_api_surface_018 (ADR-011 §7.3 X-10, X-4,
     /// X-5, X-6, X-9): a `Role::Fsl` rule
-    /// scans `fsl-replay/src/`, `fsl-source/src/`, `fsl-forms/src/`,
+    /// scans the three replay roots, `fsl-source/src/`, `fsl-forms/src/`,
     /// `fsl-semantics/src/` and `fsl-route/src/` too, the same way tc_arch_lint_api_surface_014/016
     /// cover `fsl-foundation/src/` and `fsl-cst/src/`. Each crate gets its
     /// own checkout so one crate's violation cannot stand in for the other's.
@@ -2129,7 +2147,9 @@ mod tests {
     #[test]
     fn tc_arch_lint_api_surface_018_fsl_replay_and_fsl_source_crates_are_scanned() {
         for (file, module) in [
-            ("fsl-replay/src/identity.rs", "identity"),
+            ("fsl-replay/src/execute.rs", "execute"),
+            ("fsl-replay-base/src/identity.rs", "identity"),
+            ("fsl-replay-spine/src/application.rs", "application"),
             ("fsl-source/src/preflight.rs", "preflight"),
             ("fsl-forms/src/dispatch.rs", "dispatch"),
             (
@@ -2167,6 +2187,8 @@ mod tests {
     fn tc_arch_lint_api_surface_019_missing_fsl_replay_or_fsl_source_crate_is_an_error() {
         for missing in [
             "fsl-replay/src",
+            "fsl-replay-base/src",
+            "fsl-replay-spine/src",
             "fsl-analyze/src",
             "fsl-source/src",
             "fsl-forms/src",

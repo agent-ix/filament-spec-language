@@ -260,7 +260,7 @@ fn run_api_surface(mut args: Vec<String>) -> Result<(String, bool)> {
     // *caller* of one of FSL's own constructors, so it is evaluated
     // separately rather than as one more `Rule` entry.
     let fsl_replay_src = fsl.join("fsl-replay/src");
-    if fsl_replay_src.join("spine.rs").is_file() {
+    if fsl_replay_src.join("spine.rs").is_file() || fsl.join("fsl-replay-spine/src/spine.rs").is_file() {
         let findings = api_surface::spine_surface_fsl_eval_findings(&fsl_replay_src)?;
         if findings.is_empty() {
             summary.push_str("  FR-100-AC-8 [fsl_replay::spine names no fsl_eval path]: PASS\n");
@@ -274,7 +274,7 @@ fn run_api_surface(mut args: Vec<String>) -> Result<(String, bool)> {
     } else {
         summary.push_str(
             "  FR-100-AC-8 [fsl_replay::spine names no fsl_eval path]: NOT EVALUATED -- \
-             fsl-replay/src/spine.rs is absent from the --fsl tree\n",
+             the replay spine is absent from the --fsl tree\n",
         );
     }
     if !missing_flags.is_empty() {
@@ -952,6 +952,8 @@ mod tests {
             "fsl-package/src",
             "fsl-route/src",
             "fsl-eval/src",
+            "fsl-replay-base/src",
+            "fsl-replay-spine/src",
             "fsl-analyze/src",
         ] {
             fs::create_dir_all(root.join(relative)).unwrap();

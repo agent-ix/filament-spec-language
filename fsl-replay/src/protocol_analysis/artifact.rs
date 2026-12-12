@@ -8,7 +8,7 @@ use filament_exact::ObjectReference;
 use fsl_package::protocol_view::PortRef;
 use ix_trace_rs::implements;
 
-pub(super) mod vocabulary;
+pub(super) use fsl_replay_base::protocol_analysis::artifact::vocabulary;
 pub use vocabulary::{
     AssessedRootDraft, AssessedRootMember, Correspondence, JoinPolicy, LocalEvent, LocalEventId,
     LocalEventKind, LocalGraph, MergeEvidence, OutstandingPolicy, ProjectionWitness,

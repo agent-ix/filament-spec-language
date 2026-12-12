@@ -8,6 +8,7 @@
 //! captures]`, so an activation variable and a capture read as ordinary
 //! variables of the extended box.
 
+use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
 use filament_exact::{Integer, Rational};
 use fsl_semantics::check::{CheckedHybridClaim, CompareOp, HybridActivation};
 use ix_trace_rs::implements;

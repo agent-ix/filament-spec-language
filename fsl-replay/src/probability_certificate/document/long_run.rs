@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independent gain–bias checking of the closed DTMC long-run profiles.
 
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::*;
 use filament_canonical::{Encode, Error, Sink, Writer};
 use ix_trace_rs::implements;

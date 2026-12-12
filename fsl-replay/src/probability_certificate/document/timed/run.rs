@@ -10,6 +10,7 @@
 //! compares the members the clocks decide. Written separately from the
 //! producer's realiser, none of which is read here.
 
+use fsl_replay_base::probability_certificate::vocabulary::DigitalTailExt as _;
 use super::*;
 use fsl_eval::simulation::model::{same_values, ScheduledIdentity};
 use ix_trace_rs::implements;

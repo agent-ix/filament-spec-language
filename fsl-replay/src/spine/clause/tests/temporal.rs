@@ -7,6 +7,7 @@
 //! Each clause below is the spec's, with `Counters::Counter` for the model
 //! alias and `noop` for the fairness operation.
 
+use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 use crate::settle::replay_result_function_json;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
@@ -1799,8 +1800,7 @@ fn a_window_aggregate_over_a_model_subject_is_refused_at_compile() {
     let request = finite(Unit::AggregateModel, "Window", &[0, 1, 2]);
     let text = match &request.source {
         ClauseRunSource::Program { bytes, .. } => String::from_utf8(bytes.clone()).expect("utf-8"),
-        #[cfg(feature = "filament-extraction")]
-        ClauseRunSource::Extracted(_) => panic!("a program source"),
+        _ => panic!("a program source"),
     };
     let report = run_clause(request).expect("a well-formed request always reports");
     assert_eq!(report.disposition.stage(), ClauseRunStage::Compile);
@@ -2824,8 +2824,7 @@ fn a_guarded_on_each_clause_over_a_finite_trace_is_evaluated_at_its_guard() {
 fn program_source_bytes(request: &mut ClauseRunRequest) -> &mut Vec<u8> {
     match &mut request.source {
         ClauseRunSource::Program { bytes, .. } => bytes,
-        #[cfg(feature = "filament-extraction")]
-        ClauseRunSource::Extracted(_) => panic!("a program source"),
+        _ => panic!("a program source"),
     }
 }
 

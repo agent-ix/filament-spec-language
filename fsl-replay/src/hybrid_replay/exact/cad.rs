@@ -15,6 +15,7 @@
 //! <https://www.cl.cam.ac.uk/~lp15/papers/Formath/LiRealAlgebraicNumbers.pdf>,
 //! section 3.2, for the specialization and signed-remainder distinction.
 
+use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 

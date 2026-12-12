@@ -11,6 +11,7 @@
 //! earlier result of the instance is told apart from one naming no result
 //! held at all.
 
+use fsl_replay_spine::spine::evidence_ledger::{CorrectionRefusalExt as _, LedgerView as _, EvidenceKeyView as _};
 use std::borrow::Cow;
 use std::cmp::Ordering;
 
@@ -95,7 +96,7 @@ fn correction(
     let input = window.identity();
     let key = window.key();
     let supplied = ledger.is_some();
-    let rows = ledger.map_or(&[][..], |ledger| ledger.results.as_slice());
+    let rows = ledger.map_or(&[][..], |ledger| ledger.rows());
     let held = find_entry(rows, key, owner)?;
     let (lineage, previous) = match relation.predecessor() {
         None => (0, None),
@@ -107,10 +108,10 @@ fn correction(
                 .ok()
                 .and_then(|index| rows.get(index))
                 .ok_or_else(|| CorrectionRefusal::of("predecessor-unknown", "relation"))?;
-            admit_comparison(&entry.result_identity, previous, owner)?;
-            if entry.result_identity != previous {
+            admit_comparison(entry.result_identity(), previous, owner)?;
+            if entry.result_identity() != previous {
                 let mut was_superseded = false;
-                for earlier in &entry.superseded {
+                for earlier in entry.superseded() {
                     admit_comparison(earlier, previous, owner)?;
                     if earlier == previous {
                         was_superseded = true;
@@ -124,17 +125,17 @@ fn correction(
                 };
                 return Err(CorrectionRefusal::of(cause, "relation").into());
             }
-            admit_comparison(&entry.input_identity, input, owner)?;
-            if entry.input_identity == input {
+            admit_comparison(entry.input_identity(), input, owner)?;
+            if entry.input_identity() == input {
                 return Err(CorrectionRefusal::of("unchanged-input", "relation").into());
             }
             // A run result echoes no correspondence (FR-516), so a
             // predecessor written under one is another correspondence.
-            if entry.correspondence.is_some() {
+            if entry.has_correspondence() {
                 return Err(CorrectionRefusal::of("correspondence-changed", "relation").into());
             }
             let lineage = entry
-                .lineage
+                .lineage()
                 .checked_add(1)
                 .filter(|lineage| *lineage <= LINEAGE_CEILING)
                 .ok_or_else(|| CorrectionRefusal::of("lineage", "relation"))?;
@@ -159,7 +160,7 @@ fn correction(
         superseded: SupersededProjection { previous },
     };
     let projected = LedgerProjection {
-        format: ledger.map_or(EVIDENCE_LEDGER_FORMAT, |ledger| ledger.format.as_str()),
+        format: ledger.map_or(EVIDENCE_LEDGER_FORMAT, |ledger| ledger.format_tag()),
         results: LedgerRowsProjection { rows, held, entry },
     };
     let ledger = materialize_ledger(&projected, owner)?;
@@ -275,14 +276,7 @@ fn compare_key(
     right: &EvidenceKey,
     owner: &mut OutputAdmission,
 ) -> Result<Ordering, NativeRunResultError> {
-    for (left, right) in [
-        (left.package.as_str(), right.package.as_str()),
-        (left.clause.as_str(), right.clause.as_str()),
-        (
-            left.occurrence.role.as_str(),
-            right.occurrence.role.as_str(),
-        ),
-    ] {
+    for (left, right) in left.labels().into_iter().zip(right.labels()) {
         admit_comparison(left, right, owner)?;
         let order = left.cmp(right);
         if order != Ordering::Equal {
@@ -292,14 +286,14 @@ fn compare_key(
     owner
         .admit_work(1)
         .map_err(crate::CauseCodecError::OutputAdmission)?;
-    let order = left.occurrence.ordinal.cmp(&right.occurrence.ordinal);
+    let order = left.ordinal().cmp(&right.ordinal());
     if order != Ordering::Equal {
         return Ok(order);
     }
     owner
         .admit_work(1)
         .map_err(crate::CauseCodecError::OutputAdmission)?;
-    Ok(match (&left.trigger, &right.trigger) {
+    Ok(match (left.trigger(), right.trigger()) {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Less,
         (Some(_), None) => Ordering::Greater,
@@ -320,7 +314,7 @@ fn find_entry(
     let mut end = rows.len();
     while start < end {
         let middle = start + (end - start) / 2;
-        match compare_key(&rows[middle].key, key, owner)? {
+        match compare_key(rows[middle].key(), key, owner)? {
             Ordering::Less => start = middle + 1,
             Ordering::Equal => return Ok(Ok(middle)),
             Ordering::Greater => end = middle,
@@ -360,14 +354,14 @@ impl Serialize for SupersededProjection<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let length = self
             .previous
-            .map_or(Some(0), |previous| previous.superseded.len().checked_add(1))
+            .map_or(Some(0), |previous| previous.superseded().len().checked_add(1))
             .ok_or_else(|| serde::ser::Error::custom("correction lineage size overflow"))?;
         let mut sequence = serializer.serialize_seq(Some(length))?;
         if let Some(previous) = self.previous {
-            for earlier in &previous.superseded {
+            for earlier in previous.superseded() {
                 sequence.serialize_element(earlier)?;
             }
-            sequence.serialize_element(&previous.result_identity)?;
+            sequence.serialize_element(previous.result_identity())?;
         }
         sequence.end()
     }
@@ -517,14 +511,14 @@ mod tests {
         });
         let source_bytes = serde_json::to_vec(&source).unwrap();
         let ledger = read_evidence_ledger(&source_bytes).unwrap();
-        let previous = &ledger.results[0];
+        let previous = &ledger.rows()[0];
         let projection = LedgerProjection {
-            format: &ledger.format,
+            format: ledger.format_tag(),
             results: LedgerRowsProjection {
-                rows: &ledger.results,
+                rows: ledger.rows(),
                 held: Ok(0),
                 entry: LedgerResultProjection {
-                    key: &previous.key,
+                    key: previous.key(),
                     result_identity: "r2",
                     input_identity: "changed-input",
                     correspondence: None,

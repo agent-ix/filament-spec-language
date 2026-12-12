@@ -4,6 +4,7 @@
 //! (`fsl_forms::build_unit`), the assembler, then
 //! `PackageDeclarations::check`.
 
+use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
 use filament_exact::Rational;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;

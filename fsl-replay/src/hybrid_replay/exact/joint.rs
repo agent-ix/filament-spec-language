@@ -686,6 +686,7 @@ mod tests {
 
 #[cfg(test)]
 mod nonlinear_tests {
+use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
     use super::super::super::counterexample::TermLocus;
     use super::*;
     use fsl_semantics::check::LogicOp;

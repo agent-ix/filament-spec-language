@@ -13,6 +13,8 @@ const MAXIMUM_ALLOW_COUNT: usize = 450;
 
 const CRATES: &[&str] = &[
     "fsl-replay",
+    "fsl-replay-base",
+    "fsl-replay-spine",
     "fsl-eval",
     "fsl-analyze",
     "fsl-semantics",
@@ -51,9 +53,8 @@ fn too_many_arguments_allows_stay_under_the_audited_baseline() {
         .expect("arch-lint's parent directory is the repository root");
     // This counts each `too_many_arguments` token in `.rs` files below each
     // production `src/`, matching `rg -o 'too_many_arguments' --glob '*.rs'
-    // <crate>/src | wc -l` for fsl-replay, fsl-eval, fsl-analyze and
-    // fsl-semantics.
-    let count = repository_allow_count(repository).expect("scan the four production source trees");
+    // <crate>/src | wc -l` across all replay, evaluation, analyzer and semantics roots.
+    let count = repository_allow_count(repository).expect("scan the production source trees");
 
     assert!(MAXIMUM_ALLOW_COUNT < TICKET_BASELINE);
     assert!(

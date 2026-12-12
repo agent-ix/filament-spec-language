@@ -189,11 +189,10 @@ Accepted with these three cuts, taken from ADR-040 and ADR-043:
 3. The certified item carries the emitted package, so that
    `zone_certificate.rs` stops calling `emit_checked` (QSL-4442, QSL-4425).
 
-The `pub use clause::{..}` and `pub use protocol_structure::{..}` statements
-of `spine.rs` are treated like the two `refinement.rs` lines of cut 1: they are
-facade re-exports, still counted, until the `fsl-replay-spine` extraction
-(QSL-4421, slice F). In that change they are removed or become the crate's real
-root items. The count does not rise and no new name appears before slice F.
+The facade owns the 95 clause exports and the three protocol structure
+exports in its inline `spine` module. The rank-1 crate depends on neither
+higher module. The two remaining upward references in `refinement.rs`
+name three items and stay classified in the facade plan.
 
 ### Criteria for placing a boundary
 
@@ -242,7 +241,57 @@ crate, when `fsl-replay` re-exports a widened item, when a widened item has no
 caller in the crate its row names, and when a widened item is not listed as a
 row of `replay-split-items.toml` with that crate.
 
+During a staged extraction, higher code still physically in `fsl-replay`
+uses that actual package name in its widened row. The guard resolves each
+non-test caller's lexical module and item against the selected ownership
+plan's longest prefix and requires a rank above the defining split crate.
+This includes inline modules and item-specific base prefixes inside a higher
+parent; a facade import alone does not establish a caller. No rank is assigned
+to the facade as a whole, and unclassified callers cannot justify widening.
+Hidden definitions still belong to physical split crates, and the facade
+must not re-export them. Existing bare-name method and field matching remains
+unchanged, subject to the occurrence's rank when it is in the facade.
+
 ### Extraction plan (QSL-4421)
+
+The base and spine extractions form one change. Its first extraction commit
+registers the base package and leaves the base and retained facade independently
+compiling. The spine follows in the same change, with the base, spine and facade
+each independently compiling under their own default features. The lower roots
+register defining modules; the existing public facade paths are preserved by
+explicit exports, never by copying the facade export list into a lower root.
+
+The physical move starts only when the four source checks on landed code find
+no higher inherent blocks on base types, no engine-used data outside its base
+owner, no base test modules naming higher items, and no base references through
+higher root exports. Affected source claims must also be released. Preparing
+manifests, module registrations and inactive guard data does not establish any
+of those conditions or activate an empty package.
+
+At the base cut, compiler privacy errors identify the crate-private items
+actually used by higher code. That evidence produces one machine-readable
+list, used both for the guard's widened-item rows and for the change's evidence;
+each row names the item and its actual higher calling package. Regenerate the
+list from the compiler evidence rather than maintaining a preliminary private
+inventory or editing its rows by hand. State its count in the change. Widen
+only those items under criterion 3; an item without a higher user stays
+crate-private. Checker-only evidence construction remains above the payload
+boundary.
+
+Test fixtures stay with their owning tests. Helpers needed across the new
+boundary are exposed only through the existing explicit `test-support` feature,
+never by enabling test support in shipped dependency edges. Forward the
+facade's existing extraction feature to its spine owner without enabling it
+by default. Source, fixture includes, manifests, layering and split ownership
+data change with their definitions. The base and spine have zero upward and
+sideways cross-boundary references. Measure the largest strongly connected
+component separately in each crate root. A module cycle cannot cross the
+crate boundary. Use the measured size in each root, check its membership
+against the original 19 modules and remove newly cyclic modules in the cut.
+Transfer existing size allowances by path only with the sites that moved.
+No root-surface snapshots, fingerprint pins or relocation inventories are
+introduced by this extraction. The live path-consumer check and the public
+facade guarantee remain in force.
 
 **Sideways references left by the outcome split.** All are the clause runner
 reading settlement.
@@ -319,7 +368,7 @@ order and rules. No constructor, field or lower callable visibility widens.
 | `TerminalRecord::proved_by_smt_proof`, `from_smt_settlement` | `SmtProofSettlement` | Settle, with the cross-check table |
 | `TerminalRecord::{with_cross_check, settle_beside, settled_beside_handed_cross_check}` | the FR-290 table | Settle, as the extension trait `TerminalRecordCrossCheck` that `fsl_replay::settle` exports, which also carries `proved_by_smt_proof` and `from_smt_settlement`. `settle_beside` and `settled_beside_handed_cross_check` are private free functions that set the cross-check and write the disagreement record through the kit's `set_cross_check` and `cross_check_disagreement`. The accessors and the data types stay in base |
 | `TerminalRecord::of_protocol_analysis` | `ProtocolAnalysisSettlement` | Stays in base and takes the settlement's `TerminalValue`; it reads no other member of the settlement |
-| `ProtocolAnalysisSettlement::of` | `ProtocolAnalysisResult` | Stays written in `protocol_analysis::settle`; at extraction a free function or extension trait in the engine crate. The tests in `spine::native_result::protocol::tests` that call it, and that use `crate::protocol_analysis::*`, move up or change |
+| `ProtocolAnalysisSettlement::of` | `ProtocolAnalysisResult` | The engine-rank extension trait `SettleProtocolAnalysis` in `protocol_analysis::settle` supplies the operation. The native protocol settlement tests stay with the facade. |
 | `TerminalRecord::of_model_settlement` | `TemporalCounterexample` | Free function in the crate that owns the argument |
 | `TerminalRecord::from_plugin_counterexample` | `ReplayRefusal` | Now the free function `plugin_counterexample_record`, written in `proof_result::plugin` and exported as `settle::plugin_counterexample_record`. It builds its record through the settling kit (below): `refuted_record` when the replay reproduced the violation, which also keeps the replay result, and `settled_record` for every other value. Neither `with_backend` nor the `replay` field is widened |
 | `TerminalRecord::{from_plugin_proof, from_plugin_inconclusive}` and the `trusted_proof` that they and the hybrid proof share | base only | Moved down to `proof_result::plugin_refusal` (base), beside their refusal types, because the certificate rank (`hybrid::process_request`) calls `from_plugin_inconclusive`. The inherent `trusted_proof` stays `pub(crate)` in base; `hybrid` calls the kit's free function `trusted_proof`, which wraps it. The FR-1051 class stays settling |

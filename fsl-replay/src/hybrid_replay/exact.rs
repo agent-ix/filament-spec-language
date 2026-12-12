@@ -4,6 +4,8 @@
 //! instant that makes a reproduced trace a `formula` or an
 //! `undefined-evaluation` counterexample.
 
+use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
+use fsl_replay_base::hybrid_replay::trace::HybridTraceExt as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::{fmt, marker::PhantomData};
 

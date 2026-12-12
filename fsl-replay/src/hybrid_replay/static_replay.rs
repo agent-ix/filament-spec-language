@@ -4,6 +4,7 @@
 //! by the trace's `delta`. A check fails only when its value is definitely
 //! false, and the outcome names the first failing check in trace order.
 
+use fsl_replay_base::hybrid_replay::trace::HybridTraceExt as _;
 use filament_exact::Rational;
 use fsl_foundation::diagnostic::JsonPointer;
 use fsl_semantics::check::{CheckedHybridModel, CompareOp, HybridTerm};

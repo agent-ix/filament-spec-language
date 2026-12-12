@@ -37,6 +37,7 @@
 //! `p(u, .)` by counting them with a Sturm-Tarski query, not by a squarefree
 //! reduction.
 
+use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 

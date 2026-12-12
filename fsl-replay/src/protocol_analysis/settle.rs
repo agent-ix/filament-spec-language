@@ -6,6 +6,7 @@
 //! counterexample replayed: each engine settles a refutation whose replay
 //! disagrees `inconclusive` before returning it.
 
+use ix_trace_rs::implements;
 use super::{AnalysisOutcome, ProtocolAnalysisKey, ProtocolAnalysisResult};
 use crate::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use crate::proof_result::{
@@ -14,10 +15,16 @@ use crate::proof_result::{
 };
 use crate::spine::ProtocolAnalysisSettlement;
 
-impl ProtocolAnalysisSettlement {
-    /// The settlement of `result` (FR-573's map).
+/// The FR-573 settlement map for a completed protocol analysis.
+pub trait SettleProtocolAnalysis: Sized {
+    /// Apply the native-engine settlement rules to either analysis kind.
     #[must_use]
-    pub fn of<A, C>(result: &ProtocolAnalysisResult<A, C>) -> Self {
+    fn of<A, C>(result: &ProtocolAnalysisResult<A, C>) -> Self;
+}
+
+impl SettleProtocolAnalysis for ProtocolAnalysisSettlement {
+    #[implements("FR-573-AC-1", "FR-573-AC-2", "FR-573-AC-4", "FR-573-AC-5", "FR-573-AC-6", "FR-573-AC-7")]
+    fn of<A, C>(result: &ProtocolAnalysisResult<A, C>) -> Self {
         match &result.outcome {
             AnalysisOutcome::Proved(_) => Self {
                 // No core checker exists for either engine (ADR-018 PC-1).

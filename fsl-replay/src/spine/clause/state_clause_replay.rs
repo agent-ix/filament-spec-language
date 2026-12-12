@@ -13,6 +13,7 @@
 //! evaluation `run_clause`'s `Clause` selection runs (FR-109) -- and
 //! settles an FR-072 result on the envelope's arm.
 
+use fsl_replay_base::request::ByteProvisionExt as _;
 use crate::execute::ClauseIdentityMismatch;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::NodeKey;

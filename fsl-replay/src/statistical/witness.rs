@@ -27,7 +27,7 @@ use fsl_eval::simulation::{
 use fsl_semantics::check::NegotiationOutcome;
 use ix_trace_rs::implements;
 
-pub(super) mod vocabulary;
+pub(super) use fsl_replay_base::statistical::witness::vocabulary;
 use vocabulary::WitnessReader;
 pub use vocabulary::{RecordedReading, WitnessReadStop, WitnessReading};
 

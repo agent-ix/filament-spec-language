@@ -35,7 +35,7 @@ use fsl_foundation::Setting;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
-pub(crate) mod vocabulary;
+pub(crate) use fsl_replay_base::refinement::step::vocabulary;
 pub use vocabulary::{
     ConcreteStep, ProtocolRelationError, ProtocolStateRelation, RefinementPosition,
 };
@@ -3027,10 +3027,8 @@ mod tests {
     }
 
     fn retained_budget(bound: u64) -> Budget {
-        let limits = crate::limits::EngineLimits {
-            analysis_retained_bytes: bound,
-            ..crate::limits::EngineLimits::default()
-        };
+        let mut limits = crate::limits::EngineLimits::default();
+        limits.analysis_retained_bytes = bound;
         Budget::from_settings(
             &limits,
             filament_exact::ScalarLimits {

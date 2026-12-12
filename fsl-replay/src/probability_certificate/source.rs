@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-282 source-backed probability certificate checking without an analyzer.
 
+use fsl_replay_base::request::ByteProvisionExt as _;
 use super::document::{ProbabilityDocumentError, ProbabilityDocumentLimits};
 use super::{
     CertificateRole, ExactProbabilityCertificateCheck, ObligationIdentity, ProbabilityCheckSubject,

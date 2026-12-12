@@ -1,0 +1,56 @@
+[package]
+name = "fsl-replay-spine"
+version = "0.1.0"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+description = "ADR-039 rank 1: source compilation, request admission and unit lifecycle."
+
+[features]
+default = []
+test-support = ["fsl-replay-base/test-support", "fsl-package/test-support"]
+filament-extraction = ["dep:fsl-source", "fsl-source/filament-extraction"]
+
+[dependencies]
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+fsl-replay-base = { workspace = true }
+fsl-cst = { path = "../fsl-cst" }
+fsl-eval = { path = "../fsl-eval" }
+fsl-forms = { path = "../fsl-forms" }
+fsl-foundation = { path = "../fsl-foundation" }
+fsl-package = { path = "../fsl-package" }
+fsl-package-base = { workspace = true, features = ["std"] }
+fsl-route = { path = "../fsl-route" }
+fsl-semantics = { path = "../fsl-semantics" }
+fsl-source = { path = "../fsl-source", optional = true }
+filament-canonical = { workspace = true, features = ["serde_json"] }
+filament-checked = { workspace = true }
+filament-contract-model = { workspace = true }
+filament-eval = { workspace = true }
+filament-exact = { workspace = true }
+filament-observation = { workspace = true }
+filament-semantic-value = { workspace = true }
+quire-rs = { workspace = true }
+base64 = "0.22"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.151", features = ["raw_value"] }
+serde_path_to_error = "0.1.20"
+thiserror = "2.0.20"
+
+[dev-dependencies]
+fsl-replay-base = { workspace = true, features = ["test-support"] }
+fsl-model-intake = { path = "../fsl-model-intake" }
+fsl-package = { path = "../fsl-package", features = ["test-support"] }
+fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
+filament-checked = { workspace = true, features = ["test-support"] }
+filament-specification = { workspace = true }
+jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)", "cfg(seam_probe_downstream)", "cfg(seam_probe_eval_downstream)", "cfg(seam_probe_spine_downstream)", "cfg(kani)"] }
+
+[lints.clippy]
+all = "deny"

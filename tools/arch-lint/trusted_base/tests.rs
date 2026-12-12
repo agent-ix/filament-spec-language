@@ -132,6 +132,27 @@ impl Fixture {
             .write("fsl-replay/src/certificate.rs", source)
     }
 
+    /// A facade checker reading a module owned by the replay base.
+    fn replay_base(&self, module: &str, contents: &str) {
+        self.write(
+            "Cargo.toml",
+            r#"[workspace]
+members = ["fsl-foundation", "fsl-eval", "fsl-replay", "fsl-replay-base", "fsl-analyze"]
+resolver = "2"
+"#,
+        );
+        self.package("fsl-replay-base", "");
+        self.package(
+            "fsl-replay",
+            "fsl-replay-base = { path = \"../fsl-replay-base\" }\n",
+        );
+        self.write(
+            "fsl-replay-base/src/lib.rs",
+            &format!("pub mod {module};\n"),
+        )
+        .write(&format!("fsl-replay-base/src/{module}.rs"), contents);
+    }
+
     fn analyze(&self, source: &str) -> &Self {
         self.write("fsl-analyze/src/lib.rs", source)
     }
@@ -342,12 +363,12 @@ pub fn f(_: BTreeMap<StateKey, Integer>) -> Option<ModelSystem> { None }
 #[trace("FR-1051-AC-1", "FR-1051-AC-8")]
 #[test]
 fn supplied_schedule_codec_does_not_admit_source_or_action_derivation() {
-    const CODEC: &str = "fsl_replay::product_action::Schedule::read_canonical";
-    const BUDGETED: &str = "fsl_replay::product_action::Schedule::read_canonical_with_budget";
+    const CODEC: &str = "fsl_replay_base::product_action::Schedule::read_canonical";
+    const BUDGETED: &str = "fsl_replay_base::product_action::Schedule::read_canonical_with_budget";
     const ACTION_DATA: &[BaseRow] = &[BaseRow {
         id: "B-12",
         modules: &["product_action"],
-        prefix: "fsl_replay::",
+        prefix: "fsl_replay_base::",
         extent: Extent::TypeItems,
         except: &[],
         recorded: &[],
@@ -356,12 +377,8 @@ fn supplied_schedule_codec_does_not_admit_source_or_action_derivation() {
     assert!(data::FSL.codec.contains(&(CODEC, "C-1")));
     assert!(data::FSL.codec.contains(&(BUDGETED, "C-1")));
     let fixture = Fixture::new();
-    fixture.write("fsl-replay/src/product_action.rs", "pub struct Schedule; impl Schedule { pub fn read_canonical() {} pub fn read_canonical_with_budget() {} pub fn of() {} } pub struct ProductAction; impl ProductAction { pub fn parse() {} }");
-    fixture.checker("use crate::product_action::{Schedule,ProductAction}; fn read() { Schedule::read_canonical(); Schedule::read_canonical_with_budget(); Schedule::of(); ProductAction::parse(); }");
-    fixture.write(
-        "fsl-replay/src/lib.rs",
-        "pub mod certificate; pub mod product_action;",
-    );
+    fixture.replay_base("product_action", "pub struct Schedule; impl Schedule { pub fn read_canonical() {} pub fn read_canonical_with_budget() {} pub fn of() {} } pub struct ProductAction; impl ProductAction { pub fn parse() {} }");
+    fixture.checker("use fsl_replay_base::product_action::{Schedule,ProductAction}; fn read() { Schedule::read_canonical(); Schedule::read_canonical_with_budget(); Schedule::of(); ProductAction::parse(); }");
     let outcome = fixture.run(&Policy {
         base: ACTION_DATA,
         codec: &[(CODEC, "C-1"), (BUDGETED, "C-1")],
@@ -399,14 +416,14 @@ fn supplied_schedule_codec_does_not_admit_source_or_action_derivation() {
 #[test]
 fn supplied_model_selectors_do_not_admit_occurrence_or_target_derivation() {
     const TYPES: &[&str] = &[
-        "fsl_replay::target::ModelSubjectTarget",
-        "fsl_replay::target::ReplayTarget",
+        "fsl_replay_base::target::ModelSubjectTarget",
+        "fsl_replay_base::target::ReplayTarget",
     ];
-    const ROOT: &str = "fsl_replay::target::ModelSubjectTarget::model_root";
+    const ROOT: &str = "fsl_replay_base::target::ModelSubjectTarget::model_root";
     const TARGET_DATA: &[BaseRow] = &[BaseRow {
         id: "B-12",
         modules: &[],
-        prefix: "fsl_replay::",
+        prefix: "fsl_replay_base::",
         extent: Extent::TypeItems,
         except: &[],
         recorded: &[],
@@ -420,12 +437,8 @@ fn supplied_model_selectors_do_not_admit_occurrence_or_target_derivation() {
     }
     assert!(data::FSL.codec.contains(&(ROOT, "C-3")));
     let fixture = Fixture::new();
-    fixture.write("fsl-replay/src/target.rs", "pub struct ModelSubjectTarget; impl ModelSubjectTarget { pub fn model_root() {} pub fn from_occurrence() {} } pub enum ReplayTarget { ModelSubject(ModelSubjectTarget) } impl ReplayTarget { pub fn derive() {} } pub struct TargetMember;");
-    fixture.checker("use crate::target::{ModelSubjectTarget,ReplayTarget,TargetMember}; fn read(_:ModelSubjectTarget,_:ReplayTarget,_:TargetMember) { ModelSubjectTarget::model_root(); ModelSubjectTarget::from_occurrence(); ReplayTarget::derive(); }");
-    fixture.write(
-        "fsl-replay/src/lib.rs",
-        "pub mod certificate; pub mod target;",
-    );
+    fixture.replay_base("target", "pub struct ModelSubjectTarget; impl ModelSubjectTarget { pub fn model_root() {} pub fn from_occurrence() {} } pub enum ReplayTarget { ModelSubject(ModelSubjectTarget) } impl ReplayTarget { pub fn derive() {} } pub struct TargetMember;");
+    fixture.checker("use fsl_replay_base::target::{ModelSubjectTarget,ReplayTarget,TargetMember}; fn read(_:ModelSubjectTarget,_:ReplayTarget,_:TargetMember) { ModelSubjectTarget::model_root(); ModelSubjectTarget::from_occurrence(); ReplayTarget::derive(); }");
     let outcome = fixture.run(&Policy {
         base: TARGET_DATA,
         codec: &[(ROOT, "C-3")],
@@ -1905,6 +1918,81 @@ fn s_1_fixture(checker: &str, producer: &str) -> Fixture {
     fixture
 }
 
+#[trace("FR-1051-AC-6", "FR-1051-AC-7")]
+#[test]
+fn split_replay_roots_check_each_file_and_govern_checker_calls_at_their_own_site() {
+    let fixture = s_1_fixture("", "pub fn p() { fsl_eval::automaton::translate(); }");
+    fixture.write(
+        "Cargo.toml",
+        r#"[workspace]
+members = ["fsl-foundation", "fsl-eval", "fsl-replay", "fsl-replay-base", "fsl-analyze"]
+resolver = "2"
+"#,
+    );
+    fixture.package("fsl-replay-base", "fsl-eval = { path = \"../fsl-eval\" }\n");
+    fixture
+        .write(
+            "fsl-replay-base/src/lib.rs",
+            "pub mod probability_certificate;\n",
+        )
+        .write("fsl-replay-base/src/probability_certificate.rs", "");
+    let classes = Classes {
+        by_file: &["fsl-replay", "fsl-replay-base"],
+        ..BARE.classes
+    };
+    let policy = Policy { classes, ..BARE };
+    let clean = fixture.run(&policy);
+    assert!(clean.passed(), "{}", clean.report());
+
+    fixture
+        .write(
+            "fsl-replay-base/src/lib.rs",
+            "pub mod probability_certificate; mod unknown;\n",
+        )
+        .write("fsl-replay-base/src/unknown.rs", "")
+        .write(
+            "fsl-replay-base/src/probability_certificate.rs",
+            "pub fn check() { fsl_eval::automaton::translate(); }\n",
+        );
+    let outcome = fixture.run(&Policy {
+        exceptions: S_1,
+        entries: &[S_1_TRANSLATE],
+        named_from: NONE_ALLOWED,
+        ..policy
+    });
+    assert_eq!(
+        outcome.errors,
+        ["file fsl-replay-base/src/unknown.rs is in no class"]
+    );
+    assert!(
+        has(
+            &outcome.findings,
+            "checker code names fsl_eval::automaton::translate, recorded under S-1, from \
+         probability_certificate.rs, probability_certificate/**: \
+         fsl-replay-base/src/probability_certificate.rs:1"
+        ),
+        "{}",
+        outcome.report()
+    );
+}
+
+#[trace("FR-1051-AC-9")]
+#[test]
+fn each_file_classified_source_root_must_appear_in_the_requirement() {
+    let policy = Policy {
+        classes: Classes {
+            by_file: &["fsl-replay", "second-replay"],
+            ..BARE.classes
+        },
+        ..BARE
+    };
+    let differences = spec::differences(&read(REQUIREMENT), &policy);
+    assert!(has(
+        &differences,
+        "class \"Producer code\": the data has second-replay/src, FR-1051 does not"
+    ));
+}
+
 #[trace("FR-1051-AC-7")]
 #[test]
 fn checker_code_in_the_probability_certificate_names_only_the_allowed_s_1_functions() {
@@ -2416,9 +2504,10 @@ fn no_checker_file_derives_protocol_fairness_through_the_producer() {
             }
         }
     }
-    let source = repository().join("fsl-replay/src");
     let mut checker = Vec::new();
-    files(&source, &mut checker);
+    for root in ["fsl-replay", "fsl-replay-base", "fsl-replay-spine"] {
+        files(&repository().join(root).join("src"), &mut checker);
+    }
     const CALLS: [&str; 11] = [
         "::class_of(",
         "::clause_constraints(",

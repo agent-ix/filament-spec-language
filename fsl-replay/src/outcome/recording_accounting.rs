@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The recording item's accounting owner and the outcome document's accounting view.
 
+use fsl_replay_base::outcome::accounting::ItemAccountingExt as _;
 use fsl_foundation::RequestIndex;
 use ix_trace_rs::implements;
 use serde::Serialize;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Retained terminal values written as outcome items.
 
+use fsl_replay_base::proof_result::RetainedUncertifiedProofExt as _;
 use crate::proof_result::retention_fixtures::{
     original, owner, reduction_buffer, uncertified_proof,
 };

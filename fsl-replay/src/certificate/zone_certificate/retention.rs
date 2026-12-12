@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The reference scope's writer of a zone certificate.
 
+use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -32,6 +33,6 @@ impl ZoneCertificateScope for ReferenceScope<'_, '_, '_, '_> {
         source: Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>>,
     ) -> Result<ReferenceOutput, ReferenceOutputError> {
         let value = certificate.to_wire_with_references(identity, source, self)?;
-        self.retain_value(value).map_err(Into::into)
+        self.retain_charged_value(value).map_err(Into::into)
     }
 }

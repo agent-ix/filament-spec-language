@@ -54,12 +54,42 @@ use crate::limits::AccountingLimits;
 use crate::spine::kernel_undefined_reason;
 use ix_trace_rs::implements;
 
-mod domain_walk;
-mod vocabulary;
+use fsl_replay_base::value_check::domain_walk;
+use fsl_replay_base::value_check::vocabulary;
 pub use vocabulary::{
-    Assignment, ParameterDomain, ReproducedViolation, UndefinedAt, UnsupportedDomain,
+    Assignment, ParameterDomain, UndefinedAt, UnsupportedDomain,
     ValueCheckVerdict, Violation, DEFAULT_MAX_CASES,
 };
+
+/// A violation the native replay reproduced: the only evidence of a
+/// `refuted` arm outcome.
+#[derive(Clone, Debug)]
+pub struct ReproducedViolation {
+    assignment: Assignment,
+    violation: Violation,
+    package_wire:
+        Option<Result<serde_json::Value, crate::outcome::counterexample::CounterexampleWireError>>,
+}
+
+impl ReproducedViolation {
+    /// The violating assignment, in the target's parameter order.
+    pub fn assignment(&self) -> &[Value] {
+        &self.assignment
+    }
+
+    /// The violation the replay reproduced.
+    pub fn violation(&self) -> &Violation {
+        &self.violation
+    }
+
+    /// The assignment encoded with package-authenticated declarations, when replayed from bytes.
+    pub fn package_wire(
+        &self,
+    ) -> Option<&Result<serde_json::Value, crate::outcome::counterexample::CounterexampleWireError>>
+    {
+        self.package_wire.as_ref()
+    }
+}
 
 /// Why a claim selects no evaluable target.
 #[derive(Clone, Debug, Eq, PartialEq)]

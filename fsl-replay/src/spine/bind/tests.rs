@@ -8,10 +8,19 @@ use filament_contract_model::{
 use filament_exact::{Cancel, Integer, Origin, Role, Value};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
+use filament_contract_model::{CheckedPackageV2, CheckedScalarOperand, CheckedScalarOperandChild, CheckedScalarOperandError, CheckedScalarOperandRange};
+use filament_exact::{NodeKey, ValueType};
+use filament_semantic_value::{location::ExpressionOwner as BodyOrigin, provenance::OccurrenceKey};
+use fsl_package::CheckedPackage;
+use fsl_foundation::Code;
+use fsl_package_base::wire_id::WireGraph;
+use crate::spine::{AdmittedModels, Call, CheckedUnit, EmittedUnit, RunRefusal};
+use fsl_replay_spine::{execute::scalar_site::walk::applies, scalar::operator::ScalarOperator, spine::call::select};
 
 use super::*;
+use fsl_replay_spine::spine::call_site::value_identity::callable_parameter_keys;
 use crate::execute::scalar_site::equality_operator;
-use crate::spine::call::tests::{lookup_driver_context, lookup_driver_fixture};
+use crate::spine::call_fixtures::{lookup_driver_context, lookup_driver_fixture};
 use crate::spine::{
     check, default_accounting, package as emit, parse, run, select as select_models, CallArgument,
     CallOutcome, DependencyInput, ParseRequest, SpineLimits,

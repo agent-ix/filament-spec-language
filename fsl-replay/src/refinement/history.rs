@@ -17,7 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) mod vocabulary;
+pub(crate) use fsl_replay_base::refinement::history::vocabulary;
 pub use vocabulary::HistoryValues;
 
 use super::read::vocabulary::RefinementRead;

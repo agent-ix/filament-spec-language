@@ -17,7 +17,7 @@ use ix_trace_rs::implements;
 use crate::proof_result::claim_forms::ClosedFormAnalysis;
 use fsl_foundation::QualifiedName;
 
-mod vocabulary;
+use fsl_replay_base::certificate::closed_form::task_set::vocabulary;
 pub use vocabulary::{
     ClosedFormScheduleClaim, ClosedFormTask, ScheduleSubject, TaskSet, TaskSetRefusal, TimeMember,
 };

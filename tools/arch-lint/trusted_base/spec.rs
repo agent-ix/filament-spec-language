@@ -93,9 +93,9 @@ fn route_ids(cell: &str) -> Vec<String> {
         .collect()
 }
 
+#[implements("FR-1051-AC-9")]
 fn class_differences(differences: &mut Vec<String>, text: &str, policy: &Policy) {
     let classes = &policy.classes;
-    let by_file = format!("{}/src", classes.by_file);
     let mut checker = owned(classes.checker_files);
     for (file, item) in classes.checker_items {
         checker.insert((*file).to_owned());
@@ -104,7 +104,12 @@ fn class_differences(differences: &mut Vec<String>, text: &str, policy: &Policy)
     checker.extend(owned(classes.checker_crates));
     let mut producer = owned(classes.producer_crates);
     producer.extend(owned(classes.producer_files));
-    producer.insert(by_file);
+    producer.extend(
+        classes
+            .by_file
+            .iter()
+            .map(|package| format!("{package}/src")),
+    );
     let data = BTreeMap::from([
         ("Checker code", checker),
         ("Settling code", owned(classes.settling_files)),

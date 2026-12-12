@@ -26,7 +26,7 @@ use fsl_eval::simulation::protocol::StepReads;
 use fsl_foundation::bound::ProofBound;
 use ix_trace_rs::implements;
 
-mod vocabulary;
+use fsl_replay_base::certificate::subject::vocabulary;
 pub use vocabulary::{
     CheckedProductSubject, CheckedSubject, ModelTraceSubject, ProtocolCheckSubject, SubjectBinding,
     SubjectPackage, SubjectRunLimits, TimedReplay,

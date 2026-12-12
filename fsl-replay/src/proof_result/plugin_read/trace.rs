@@ -4,14 +4,15 @@
 //! indices against the claim's `CheckedHybridModel`, and the correspondence
 //! failures FR-250 lists refused `Malformed` at their member.
 
+use fsl_replay_base::proof_result::plugin_refusal::{read_hybrid_kind, read_trace};
 use serde_json::{Map, Value};
 
 use super::{
-    child, first_undefined, invalid, member, missing, read_plugin_inconclusive_cause,
+    child, first_undefined, invalid, member, read_plugin_inconclusive_cause,
     unknown_member, wrong_kind,
 };
 use crate::hybrid_replay::{
-    HybridCounterexample, HybridCounterexampleKind, HybridTrace, HybridWireRefusal,
+    HybridCounterexample,
     UndefinedPackage,
 };
 use crate::proof_result::vocabulary::PluginResultRefusal;
@@ -75,19 +76,7 @@ pub(super) fn read_hybrid_counterexample(
                 .ok_or_else(|| invalid(kind_pointer.clone()))
         })
         .transpose()?;
-    // The `undefined-evaluation` envelope's pointers are rooted at the kind
-    // (`/kind/where/locus`), the rest at the counterexample.
-    let undefined = kind_value.get("type").and_then(Value::as_str) == Some("undefined-evaluation");
-    let kind_text = if undefined {
-        "/kind"
-    } else {
-        kind_pointer.as_str()
-    };
-    let kind_at = kind_text
-        .parse()
-        .map_err(|_| invalid(kind_pointer.clone()))?;
-    let kind = HybridCounterexampleKind::from_wire(kind_value, &kind_at, package.as_ref())
-        .map_err(refusal)?;
+    let kind = read_hybrid_kind(kind_value, &kind_pointer, package.as_ref())?;
     let trace_pointer = child(BASE, "trace");
     let trace = read_trace(model, member(fields, "trace", &pointer)?, &trace_pointer)?;
     Ok(HybridCounterexample { kind, trace })
@@ -152,33 +141,4 @@ fn object<'a>(
         return Err(unknown_member(child(pointer, extra)));
     }
     Ok(members)
-}
-
-/// A plugin refusal for a [`HybridWireRefusal`]: the one hybrid decoder's
-/// member-level defects, as FR-290 spells them.
-fn refusal(error: HybridWireRefusal) -> PluginResultRefusal {
-    use crate::shared_wire::WireDefectKind as Kind;
-    match error {
-        HybridWireRefusal::Shape { pointer, kind } => {
-            let pointer = pointer.as_str().to_owned();
-            match kind {
-                Kind::Missing => missing(pointer),
-                Kind::UnknownMember => unknown_member(pointer),
-                Kind::WrongKind => wrong_kind(pointer),
-                Kind::Invalid | Kind::UnknownVariant => invalid(pointer),
-            }
-        }
-        HybridWireRefusal::Trace(refusal) => invalid(refusal.pointer.as_str().to_owned()),
-    }
-}
-
-/// A `HybridTrace` in FSpec FR-193's wire form over `model`, after the
-/// correspondence refusals of "Hybrid trace".
-fn read_trace(
-    model: &CheckedHybridModel,
-    value: &Value,
-    pointer: &str,
-) -> Result<HybridTrace, PluginResultRefusal> {
-    let at = pointer.parse().map_err(|_| invalid(pointer.to_owned()))?;
-    HybridTrace::from_wire_at(value, &at, model).map_err(refusal)
 }

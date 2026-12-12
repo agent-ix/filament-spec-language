@@ -31,6 +31,8 @@
 //! `stale_dependency`/`content-mismatch`. Replay needs no model checker and
 //! no solver, and reads no path, environment variable or clock.
 
+use fsl_replay_base::request::ByteProvisionExt as _;
+use fsl_replay_base::request::ReplayRequestExt as _;
 use crate::certificate::closure::{admit_capacity_rule, CapacityAdmissionRefusal};
 use filament_exact::NodeKey;
 use letters::{replayed_letters, ReplayedLetters};
@@ -115,7 +117,7 @@ use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::target::{ModelSubjectTarget, ReplayTarget};
 use crate::witness::{FamilyPayload, WitnessEnvelope};
 
-mod vocabulary;
+use fsl_replay_base::model_check::replay::vocabulary;
 pub use vocabulary::{
     HandoffSupply, ModelTraceReplayResult, ModelTraceSettlement, ModelTraceValue, ProtocolTraceEnd,
     ProtocolTraceRun, ProtocolTraceSubject,

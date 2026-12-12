@@ -4,6 +4,7 @@
 //! quantile transform's terminal reward itself (FR-921 "Re-derived by the
 //! checker", item 6) and reads nothing of them from the document.
 
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::*;
 use ix_trace_rs::implements;
 

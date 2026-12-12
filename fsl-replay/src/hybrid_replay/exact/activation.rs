@@ -47,6 +47,7 @@
 //! the activation instant and at every separator, the resultant that
 //! isolates its limit, and every refinement of that limit's interval and
 //! test of it for a rational.
+use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
 use std::cmp::Ordering;
 
 use filament_exact::Rational;

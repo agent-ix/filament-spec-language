@@ -2,6 +2,8 @@
 //! FR-920's shared General region control and complete-key wire admission.
 //! These codecs establish no source geometry, probability law or sharpness.
 
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
+use fsl_replay_base::product_action::ScheduleExt as _;
 use super::ModelKeyScope;
 use super::{ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityProductKey};
 use crate::Schedule;
