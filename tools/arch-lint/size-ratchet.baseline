@@ -393,7 +393,6 @@ baseline	file	fsl-replay/src/model_check/replay.rs	-	5027
 baseline	file	fsl-replay/src/outcome.rs	-	12993
 baseline	file	fsl-replay/src/outcome/counterexample.rs	-	5472
 baseline	file	fsl-replay/src/planner/request.rs	-	3099
-baseline	file	fsl-replay/src/probability_certificate.rs	-	4829
 baseline	file	fsl-replay/src/probability_certificate/document.rs	-	4946
 baseline	file	fsl-replay/src/probability_certificate/document/instances.rs	-	6491
 baseline	file	fsl-replay/src/probability_certificate/document/measure.rs	-	3495
@@ -450,7 +449,6 @@ baseline	function	fsl-analyze/src/analyze/exact/long_run.rs	every_scheduler#1	44
 baseline	function	fsl-analyze/src/analyze/exact/long_run.rs	run_in_scope#1	493
 baseline	function	fsl-analyze/src/analyze/exact/long_run/general.rs	run_in_scope#1	328
 baseline	function	fsl-analyze/src/analyze/exact/long_run/general/conditional.rs	prepare#1	520
-baseline	function	fsl-analyze/src/analyze/exact/mean_witness.rs	refute#1	305
 baseline	function	fsl-analyze/src/analyze/exact/measure.rs	run#1	687
 baseline	function	fsl-analyze/src/analyze/exact/reset_long_run.rs	run#1	335
 baseline	function	fsl-analyze/src/analyze/exact/subsystem.rs	refute#1	379

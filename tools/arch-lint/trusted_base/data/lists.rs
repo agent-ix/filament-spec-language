@@ -683,6 +683,17 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::outcome::read_outcome_document", "C-1"),
     ("fsl_replay::probability_certificate::digital_probability_product_key", "C-1"),
     ("fsl_replay::probability_certificate::document::key::delay::digital_probability_product_key_with_delay", "C-1"),
+    // Canonical codecs for supplied model, monitor, activation, pending and root
+    // members. Callers derive those members; these functions check wire shapes
+    // and encode them with their existing limits, admission and cancellation.
+    ("fsl_replay::probability_certificate::document::key::activated_product_key", "C-1"),
+    ("fsl_replay::probability_certificate::document::key::activated_product_key_with_budget", "C-1"),
+    ("fsl_replay::probability_certificate::document::key::formula_product_key_with_budget", "C-1"),
+    ("fsl_replay::probability_certificate::document::key::model_product_key", "C-1"),
+    ("fsl_replay::probability_certificate::document::key::model_product_key_with_budget", "C-1"),
+    ("fsl_replay::probability_certificate::document::key::pending_product_key_with_budget", "C-1"),
+    ("fsl_replay::probability_certificate::document::key::reset_product_key_with_budget", "C-1"),
+    ("fsl_replay::probability_certificate::model_state_product_key", "C-1"),
     ("fsl_replay::probability_certificate::monitor_member::MonitorMember::into_value", "C-1"),
     ("fsl_replay::model_check::graph_evidence_read::read_item_evidence", "C-1"),
     ("fsl_replay::outcome::counterexample::probabilistic_undefined_wire", "C-1"),
