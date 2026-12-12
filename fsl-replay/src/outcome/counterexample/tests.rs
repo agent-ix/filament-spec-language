@@ -128,13 +128,13 @@ fn owned_protocol_step_polls_after_invalid_post_state() {
     let cancel = filament_exact::Cancel::new();
     let saw_key_path = std::cell::Cell::new(false);
     let polled = std::cell::Cell::new(false);
-    let mut work = |_: usize| Ok::<(), TemporalCounterexampleReadRefusal>(());
+    let mut work = |_: usize| Ok::<(), crate::NativeProtocolPrefixRefusal>(());
     let mut join = |parts: &[&str], token: Option<&str>| {
         let path = format!("{}{}", parts.join(""), token.unwrap_or_default());
         if path == "/prefix/0/post_state/key" {
             saw_key_path.set(true);
         }
-        Ok::<_, TemporalCounterexampleReadRefusal>(path)
+        Ok::<_, crate::NativeProtocolPrefixRefusal>(path)
     };
     let result = read_protocol_step_owned_with_budget(
         json!({"transition":{"type":"protocol-transition"}, "post_state":{}}),
@@ -147,17 +147,19 @@ fn owned_protocol_step_polls_after_invalid_post_state() {
         &mut || {
             assert!(saw_key_path.get());
             polled.set(true);
-            Ok(())
+            Ok::<_, crate::NativeProtocolPrefixRefusal>(())
         },
     );
 
-    assert_eq!(
+    assert!(matches!(
         result,
-        Err(TemporalCounterexampleReadRefusal::MalformedWire {
+        Err(crate::NativeProtocolPrefixRefusal::StepWire(
+            TemporalCounterexampleReadRefusal::MalformedWire {
             cause: "missing-member",
-            pointer: "/prefix/0/post_state/key".to_owned(),
-        })
-    );
+                pointer,
+            }
+        )) if pointer == "/prefix/0/post_state/key"
+    ));
     assert!(polled.get());
 }
 
