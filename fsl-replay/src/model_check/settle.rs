@@ -736,20 +736,20 @@ fn settle_model_check_product(
         limits,
         output_owner,
         |proof, output_owner| match proof {
-            ProofCertificate::Closure(closure) => Row::of_check(
+            ProofCertificate::Closure(closure) => row_of_check(
                 check_closure(certificate, closure, limits, cancel),
                 || {
-                    Ok(Row::proved(
+                    Ok(row_proved(
                         ProofBasis::Exhaustive,
                         SettlementBasis::ClosedScope,
                     ))
                 },
                 output_owner,
             ),
-            ProofCertificate::Component(components) => Row::of_check(
+            ProofCertificate::Component(components) => row_of_check(
                 check_components(certificate, components, limits, cancel),
                 || {
-                    Ok(Row::proved(
+                    Ok(row_proved(
                         ProofBasis::Exhaustive,
                         SettlementBasis::ClosedScope,
                     ))
@@ -878,7 +878,7 @@ pub fn settle_smt_proof_with_evidence(
     let basis = outcome.basis.proof_basis();
     if let Err(rejection) = validate_smt_proof_basis(request, &outcome.basis) {
         return Ok(SmtProofSettlement {
-            value: Row::of_smt_check(Err(rejection), basis, output_owner)?.value,
+            value: row_of_smt_check(Err(rejection), basis, output_owner)?.value,
             checker: None,
             query_digests: None,
             cross_check,
@@ -908,7 +908,7 @@ pub fn settle_smt_proof_with_evidence(
         ],
     });
     Ok(SmtProofSettlement {
-        value: Row::of_smt_check(check, basis, output_owner)?.value,
+        value: row_of_smt_check(check, basis, output_owner)?.value,
         checker,
         query_digests,
         cross_check,
@@ -941,20 +941,20 @@ pub fn settle_model_check_over_stutter_closure(
         limits,
         output_owner,
         |proof, output_owner| match proof {
-            ProofCertificate::Closure(closure) => Row::of_check(
+            ProofCertificate::Closure(closure) => row_of_check(
                 check_closure(certificate, closure, limits, cancel),
                 || {
-                    Ok(Row::proved(
+                    Ok(row_proved(
                         ProofBasis::Exhaustive,
                         SettlementBasis::ClosedScope,
                     ))
                 },
                 output_owner,
             ),
-            ProofCertificate::Component(components) => Row::of_check(
+            ProofCertificate::Component(components) => row_of_check(
                 check_components_over_stutter_closure(certificate, components, limits, cancel),
                 || {
-                    Ok(Row::proved(
+                    Ok(row_proved(
                         ProofBasis::Exhaustive,
                         SettlementBasis::ClosedScope,
                     ))
@@ -1131,20 +1131,20 @@ fn settle_protocol_check_product(
         limits,
         output_owner,
         |proof, output_owner| match proof {
-            ProofCertificate::Closure(closure) => Row::of_check(
+            ProofCertificate::Closure(closure) => row_of_check(
                 check_protocol_closure(certificate, closure, limits, cancel),
                 || {
-                    Ok(Row::proved(
+                    Ok(row_proved(
                         ProofBasis::Exhaustive,
                         SettlementBasis::ClosedScope,
                     ))
                 },
                 output_owner,
             ),
-            ProofCertificate::Component(components) => Row::of_check(
+            ProofCertificate::Component(components) => row_of_check(
                 check_protocol_components(certificate, components, limits, cancel),
                 || {
-                    Ok(Row::proved(
+                    Ok(row_proved(
                         ProofBasis::Exhaustive,
                         SettlementBasis::ClosedScope,
                     ))
@@ -1199,7 +1199,7 @@ fn settle_protocol_check_product(
                 // The pre-check could not classify a subject the run explored:
                 // an internal fault, so the item fails rather than settle
                 // without the warnings it owes.
-                let failed = Row::failed();
+                let failed = row_failed();
                 product.clear_counterexample();
                 product.record.value = failed.value;
                 product.record.label = failed.label;
@@ -1376,7 +1376,7 @@ fn settle_with_source<T: SubjectTransition>(
         ModelCheckOutcome::Stopped { cause, limit, .. } => {
             return Ok(SettlementProduct {
                 record: stopped_record(
-                    Row::stopped_run(cause, limit),
+                    row_stopped_run(cause, limit),
                     limits,
                     has_exploration.then_some(stats),
                 ),
@@ -1386,7 +1386,7 @@ fn settle_with_source<T: SubjectTransition>(
         ModelCheckOutcome::StoppedShared { cause, limit, .. } => {
             return Ok(SettlementProduct {
                 record: stopped_record(
-                    Row::stopped_shared_run(&cause, limit),
+                    row_stopped_shared_run(&cause, limit),
                     limits,
                     has_exploration.then_some(stats),
                 ),
@@ -1403,7 +1403,7 @@ fn settle_with_source<T: SubjectTransition>(
             ModelCheckOutcome::Holds { certificate, .. } => check(certificate, output_owner)?,
             // ADR-021 RV-1: a reduced proof is its own technique, and a
             // constraint-only proof explored the subject without a certificate.
-            ModelCheckOutcome::HoldsReduced { reductions, .. } => Row::proof(
+            ModelCheckOutcome::HoldsReduced { reductions, .. } => row_proof(
                 if reductions.is_empty() {
                     ProofBasis::Exhaustive
                 } else {
@@ -1419,36 +1419,36 @@ fn settle_with_source<T: SubjectTransition>(
                 fingerprint_seed,
                 fingerprint_key_inputs,
                 ..
-            } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            } => row_inconclusive(InconclusiveCause::FingerprintCollisionBound {
                 fingerprint_bits: *fingerprint_bits,
                 fingerprint_seed: *fingerprint_seed,
                 fingerprint_key_inputs: *fingerprint_key_inputs,
             }),
             ModelCheckOutcome::Reduction { cause, .. } => match cause {
                 ReductionCause::Unsupported { reduction } => {
-                    Row::unsupported(UnavailabilityCause::UnsupportedReduction {
+                    row_unsupported(UnavailabilityCause::UnsupportedReduction {
                         reduction: *reduction,
                     })
                 }
                 ReductionCause::NotPreserving { reduction, form } => {
-                    Row::inconclusive(InconclusiveCause::ReductionNotPreserving {
+                    row_inconclusive(InconclusiveCause::ReductionNotPreserving {
                         reduction: *reduction,
                         form: *form,
                     })
                 }
                 ReductionCause::SymmetryBroken { population, cause } => {
-                    Row::inconclusive(InconclusiveCause::SymmetryBroken {
+                    row_inconclusive(InconclusiveCause::SymmetryBroken {
                         population: population.clone(),
                         cause: cause.clone(),
                     })
                 }
                 ReductionCause::ConstraintReached { boundary_states } => {
-                    Row::inconclusive(InconclusiveCause::ConstraintReached {
+                    row_inconclusive(InconclusiveCause::ConstraintReached {
                         boundary_states: *boundary_states,
                     })
                 }
                 ReductionCause::Horizon { max_depth } => {
-                    Row::inconclusive(InconclusiveCause::ReductionHorizon {
+                    row_inconclusive(InconclusiveCause::ReductionHorizon {
                         max_depth: *max_depth,
                     })
                 }
@@ -1466,17 +1466,17 @@ fn settle_with_source<T: SubjectTransition>(
                         limit_reached: None,
                         canonical_refusal: None,
                     },
-                    None => Row::failed(),
+                    None => row_failed(),
                 },
                 MemoryCause::BoundReached { bound, states } => {
-                    Row::inconclusive(InconclusiveCause::MemoryBoundReached {
+                    row_inconclusive(InconclusiveCause::MemoryBoundReached {
                         bound: *bound,
                         states: *states,
                     })
                 }
                 MemoryCause::ChannelBoundReached { bound, .. } => {
                     let limit = ModelCheckLimit::ProtocolMaxMessages;
-                    Row::incomplete(
+                    row_incomplete(
                         IncompleteCause::LimitReached {
                             limit,
                             value: bound.value,
@@ -1490,17 +1490,17 @@ fn settle_with_source<T: SubjectTransition>(
                 }
             },
             ModelCheckOutcome::RecoveryView { predicate, .. } => {
-                Row::unsupported(UnavailabilityCause::RecoveryView {
+                row_unsupported(UnavailabilityCause::RecoveryView {
                     predicate: predicate.clone(),
                 })
             }
             ModelCheckOutcome::BoundReached { depth: reached, .. } => {
                 depth = Some(*reached);
-                Row::inconclusive(InconclusiveCause::BoundReached { depth: *reached })
+                row_inconclusive(InconclusiveCause::BoundReached { depth: *reached })
             }
-            ModelCheckOutcome::Undecided { cause, .. } => Row::inconclusive(cause.inconclusive()),
+            ModelCheckOutcome::Undecided { cause, .. } => row_inconclusive(cause.inconclusive()),
             ModelCheckOutcome::RefutedIgnoringConstraints { .. } => {
-                Row::inconclusive(InconclusiveCause::RefutedIgnoringConstraints)
+                row_inconclusive(InconclusiveCause::RefutedIgnoringConstraints)
             }
             ModelCheckOutcome::Stopped { .. } | ModelCheckOutcome::StoppedShared { .. } => {
                 unreachable!("stopped outcomes are moved above")
@@ -1516,40 +1516,38 @@ fn settle_with_source<T: SubjectTransition>(
                 }) => {
                     hints = replayed_hints;
                     counterexample_reproduced = true;
-                    Row::refuted(SettlementBasis::DecisiveCounterexample)
+                    row_refuted(SettlementBasis::DecisiveCounterexample)
                 }
                 Ok(ModelTraceReplayResult {
                     settlement: ModelTraceSettlement::Inconclusive(cause),
                     ..
-                }) => Row::inconclusive(InconclusiveCause::ReplayParity(cause)),
+                }) => row_inconclusive(InconclusiveCause::ReplayParity(cause)),
                 Ok(ModelTraceReplayResult {
                     settlement: ModelTraceSettlement::FamilyIncomplete(cause),
                     ..
-                }) => Row::stopped_run(
+                }) => row_stopped_run(
                     IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                     None,
                 ),
                 Ok(ModelTraceReplayResult {
                     settlement: ModelTraceSettlement::FamilyIncompleteShared(cause),
                     ..
-                }) => {
-                    Row::stopped_run(IncompleteCause::SharedFamilySemanticIncomplete(cause), None)
-                }
+                }) => row_stopped_run(IncompleteCause::SharedFamilySemanticIncomplete(cause), None),
                 Ok(ModelTraceReplayResult {
                     settlement: ModelTraceSettlement::Stopped { reached, .. },
                     ..
-                }) => Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached)),
+                }) => row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached)),
                 // EN-1 builds only fair lassos (ADR-019 FS-7), so replay's refusal
                 // of one as unfair is a disagreement between the two (SV-4).
                 Err(ReplayRefusal::UnfairLasso { .. }) => {
-                    Row::inconclusive(InconclusiveCause::ReplayParity(no_value_cause()))
+                    row_inconclusive(InconclusiveCause::ReplayParity(no_value_cause()))
                 }
                 Err(ReplayRefusal::ModelTrace(refusal))
                     if matches!(*refusal, ModelTraceRefusal::UnfairProtocolLasso { .. }) =>
                 {
-                    Row::inconclusive(InconclusiveCause::ReplayParity(no_value_cause()))
+                    row_inconclusive(InconclusiveCause::ReplayParity(no_value_cause()))
                 }
-                Err(refusal) => Row::refused(refusal)?,
+                Err(refusal) => row_refused(refusal)?,
             },
         })
     })();
@@ -1642,318 +1640,312 @@ fn stopped_record<T: SubjectTransition>(
     }
 }
 
-impl Row {
-    /// `proved` on `basis`, `Certified`: a core check stands behind it.
-    pub(super) fn proved(basis: ProofBasis, settlement: SettlementBasis) -> Self {
-        Self::proof(basis, Certification::Certified, settlement)
-    }
+/// `proved` on `basis`, `Certified`: a core check stands behind it.
+pub(super) fn row_proved(basis: ProofBasis, settlement: SettlementBasis) -> Row {
+    row_proof(basis, Certification::Certified, settlement)
+}
 
-    /// `proved` on `basis` with `certification`.
-    pub(super) fn proof(
-        basis: ProofBasis,
-        certification: Certification,
-        settlement: SettlementBasis,
-    ) -> Self {
-        Self {
-            value: TerminalValue::Proved {
-                basis,
-                certification,
-            },
-            label: ResultLabel::Proved,
-            basis: settlement,
-            execution: Execution::Completed,
-            truth: Truth::Satisfied,
-            limit_reached: None,
-            canonical_refusal: None,
-        }
-    }
-
-    /// `refuted` on `basis`.
-    pub(super) fn refuted(basis: SettlementBasis) -> Self {
-        Self {
-            value: TerminalValue::Refuted,
-            label: ResultLabel::Refuted,
+/// `proved` on `basis` with `certification`.
+pub(super) fn row_proof(
+    basis: ProofBasis,
+    certification: Certification,
+    settlement: SettlementBasis,
+) -> Row {
+    Row {
+        value: TerminalValue::Proved {
             basis,
-            execution: Execution::Completed,
-            truth: Truth::Violated,
-            limit_reached: None,
-            canonical_refusal: None,
-        }
+            certification,
+        },
+        label: ResultLabel::Proved,
+        basis: settlement,
+        execution: Execution::Completed,
+        truth: Truth::Satisfied,
+        limit_reached: None,
+        canonical_refusal: None,
     }
+}
 
-    /// `unsupported`, `unavailable`, for `cause`.
-    pub(super) fn unsupported(cause: UnavailabilityCause) -> Self {
-        Self {
-            value: TerminalValue::Unsupported(cause),
-            label: ResultLabel::Unsupported,
-            basis: SettlementBasis::Unavailable,
-            execution: Execution::Completed,
-            truth: Truth::Unavailable,
-            limit_reached: None,
-            canonical_refusal: None,
-        }
+/// `refuted` on `basis`.
+pub(super) fn row_refuted(basis: SettlementBasis) -> Row {
+    Row {
+        value: TerminalValue::Refuted,
+        label: ResultLabel::Refuted,
+        basis,
+        execution: Execution::Completed,
+        truth: Truth::Violated,
+        limit_reached: None,
+        canonical_refusal: None,
     }
+}
 
-    /// `inconclusive`, `unsettled`, for `cause`.
-    pub(super) fn inconclusive(cause: InconclusiveCause) -> Self {
-        Self {
-            value: TerminalValue::Inconclusive(cause),
-            label: ResultLabel::Inconclusive,
-            basis: SettlementBasis::Unsettled,
-            execution: Execution::Completed,
-            truth: Truth::Pending,
-            limit_reached: None,
-            canonical_refusal: None,
-        }
+/// `unsupported`, `unavailable`, for `cause`.
+pub(super) fn row_unsupported(cause: UnavailabilityCause) -> Row {
+    Row {
+        value: TerminalValue::Unsupported(cause),
+        label: ResultLabel::Unsupported,
+        basis: SettlementBasis::Unavailable,
+        execution: Execution::Completed,
+        truth: Truth::Unavailable,
+        limit_reached: None,
+        canonical_refusal: None,
     }
+}
 
-    /// `failed`, `resource-incomplete`, for `cause`, naming the limit
-    /// reached.
-    pub(super) fn incomplete(cause: IncompleteCause, limit_reached: Option<ReachedLimit>) -> Self {
-        Self {
-            value: TerminalValue::Incomplete(cause),
-            label: ResultLabel::Failed,
-            basis: SettlementBasis::Unavailable,
-            execution: Execution::ResourceIncomplete,
-            truth: Truth::Unavailable,
-            limit_reached,
-            canonical_refusal: None,
-        }
+/// `inconclusive`, `unsettled`, for `cause`.
+pub(super) fn row_inconclusive(cause: InconclusiveCause) -> Row {
+    Row {
+        value: TerminalValue::Inconclusive(cause),
+        label: ResultLabel::Inconclusive,
+        basis: SettlementBasis::Unsettled,
+        execution: Execution::Completed,
+        truth: Truth::Pending,
+        limit_reached: None,
+        canonical_refusal: None,
     }
+}
 
-    /// `failed`: the tool itself failed.
-    pub(super) fn failed() -> Self {
-        Self {
-            value: TerminalValue::Failed,
-            label: ResultLabel::Failed,
-            basis: SettlementBasis::Unavailable,
-            execution: Execution::Failed,
-            truth: Truth::Unavailable,
-            limit_reached: None,
-            canonical_refusal: None,
-        }
+/// `failed`, `resource-incomplete`, for `cause`, naming the limit
+/// reached.
+pub(super) fn row_incomplete(cause: IncompleteCause, limit_reached: Option<ReachedLimit>) -> Row {
+    Row {
+        value: TerminalValue::Incomplete(cause),
+        label: ResultLabel::Failed,
+        basis: SettlementBasis::Unavailable,
+        execution: Execution::ResourceIncomplete,
+        truth: Truth::Unavailable,
+        limit_reached,
+        canonical_refusal: None,
     }
+}
 
-    /// A refinement certificate names another refinement than its request.
-    pub(super) fn stale_refinement(requested: String, recompiled: String) -> Self {
-        Self::inconclusive(InconclusiveCause::StaleDependency {
-            requested: StaleIdentity::Refinement(requested),
-            recompiled: StaleIdentity::Refinement(recompiled),
-        })
+/// `failed`: the tool itself failed.
+pub(super) fn row_failed() -> Row {
+    Row {
+        value: TerminalValue::Failed,
+        label: ResultLabel::Failed,
+        basis: SettlementBasis::Unavailable,
+        execution: Execution::Failed,
+        truth: Truth::Unavailable,
+        limit_reached: None,
+        canonical_refusal: None,
     }
+}
 
-    /// A refused replay: `ReplayRefused` with its code, or `failed` for a
-    /// fault.
-    pub(super) fn refused(refusal: ReplayRefusal) -> Result<Self, ModelCheckSettlementError> {
-        if refusal.output_admission_failure().is_some()
-            || matches!(
-                &refusal,
-                ReplayRefusal::ReplayMaterializationHostAllocationFailed { .. }
-                    | ReplayRefusal::ReplayMaterializationReservationSizeOverflow
-            )
-        {
-            return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
-                refusal,
-            )));
-        }
-        if let Some(requested) = refusal.native_allocation_requested() {
+/// A refinement certificate names another refinement than its request.
+pub(super) fn row_stale_refinement(requested: String, recompiled: String) -> Row {
+    row_inconclusive(InconclusiveCause::StaleDependency {
+        requested: StaleIdentity::Refinement(requested),
+        recompiled: StaleIdentity::Refinement(recompiled),
+    })
+}
+
+/// A refused replay: `ReplayRefused` with its code, or `failed` for a
+/// fault.
+pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettlementError> {
+    if refusal.output_admission_failure().is_some()
+        || matches!(
+            &refusal,
+            ReplayRefusal::ReplayMaterializationHostAllocationFailed { .. }
+                | ReplayRefusal::ReplayMaterializationReservationSizeOverflow
+        )
+    {
+        return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
+            refusal,
+        )));
+    }
+    if let Some(requested) = refusal.native_allocation_requested() {
+        return Err(ModelCheckSettlementError::NativeConstruction(
+            ExpansionStop::allocation(requested),
+        ));
+    }
+    Ok(match &refusal {
+        ReplayRefusal::Fault(_) => row_failed(),
+        refusal => row_inconclusive(InconclusiveCause::from(refusal)),
+    })
+}
+
+/// A run that `cause` stopped at `limit`: a limit stop names it as
+/// `LimitReached`, any other stop keeps its cause.
+pub(super) fn row_stopped_run(cause: IncompleteCause, limit: Option<ReachedLimit>) -> Row {
+    let cause = match (cause, limit) {
+        (IncompleteCause::ResourceExhausted, Some(reached)) => IncompleteCause::LimitReached {
+            limit: reached.limit,
+            value: reached.value,
+            required: None,
+        },
+        (cause, _) => cause,
+    };
+    row_incomplete(cause, limit)
+}
+
+/// Forward a retained run-end cause, projecting only an ordinary named
+/// resource stop into its terminal limit row.
+#[implements("FR-169-AC-8", "FSpec-FR-331-AC-87")]
+pub(super) fn row_stopped_shared_run(
+    cause: &std::sync::Arc<IncompleteCause>,
+    limit: Option<ReachedLimit>,
+) -> Row {
+    if matches!(cause.as_ref(), IncompleteCause::ResourceExhausted) && limit.is_some() {
+        return row_stopped_run(IncompleteCause::ResourceExhausted, limit);
+    }
+    Row {
+        value: TerminalValue::IncompleteShared(std::sync::Arc::clone(cause)),
+        label: ResultLabel::Failed,
+        basis: SettlementBasis::Unavailable,
+        execution: Execution::ResourceIncomplete,
+        truth: Truth::Unavailable,
+        limit_reached: limit,
+        canonical_refusal: None,
+    }
+}
+
+/// The row of a certificate check: `accepted`'s when the core accepts
+/// the certificate, `CertificateRejected{rule, at}` when it rejects it,
+/// an `Incomplete` row naming the limit when a limit or cancellation
+/// stops it; a refused check settles `NoInstance` or `NoInitialState`,
+/// and `failed` otherwise.
+#[implements("FR-090-AC-27")]
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
+pub(super) fn row_of_check(
+    check: Result<TemporalCertificateCheck, ClosureRefusal>,
+    accepted: impl FnOnce() -> Result<Row, ExpansionStop>,
+    output_owner: &mut OutputAdmission,
+) -> Result<Row, ModelCheckSettlementError> {
+    if let Err(ClosureRefusal::Admission(failure)) = &check {
+        if let Some(requested) = failure.allocation_requested() {
             return Err(ModelCheckSettlementError::NativeConstruction(
                 ExpansionStop::allocation(requested),
             ));
         }
-        Ok(match &refusal {
-            ReplayRefusal::Fault(_) => Self::failed(),
-            refusal => Self::inconclusive(InconclusiveCause::from(refusal)),
-        })
     }
-
-    /// A run that `cause` stopped at `limit`: a limit stop names it as
-    /// `LimitReached`, any other stop keeps its cause.
-    pub(super) fn stopped_run(cause: IncompleteCause, limit: Option<ReachedLimit>) -> Self {
-        let cause = match (cause, limit) {
-            (IncompleteCause::ResourceExhausted, Some(reached)) => IncompleteCause::LimitReached {
-                limit: reached.limit,
-                value: reached.value,
-                required: None,
-            },
-            (cause, _) => cause,
-        };
-        Self::incomplete(cause, limit)
-    }
-
-    /// Forward a retained run-end cause, projecting only an ordinary named
-    /// resource stop into its terminal limit row.
-    #[implements("FR-169-AC-8", "FSpec-FR-331-AC-87")]
-    pub(super) fn stopped_shared_run(
-        cause: &std::sync::Arc<IncompleteCause>,
-        limit: Option<ReachedLimit>,
-    ) -> Self {
-        if matches!(cause.as_ref(), IncompleteCause::ResourceExhausted) && limit.is_some() {
-            return Self::stopped_run(IncompleteCause::ResourceExhausted, limit);
-        }
-        Self {
-            value: TerminalValue::IncompleteShared(std::sync::Arc::clone(cause)),
-            label: ResultLabel::Failed,
-            basis: SettlementBasis::Unavailable,
-            execution: Execution::ResourceIncomplete,
-            truth: Truth::Unavailable,
-            limit_reached: limit,
-            canonical_refusal: None,
+    if let Err(ClosureRefusal::NotSimulated(refusal)) = &check {
+        if let Some(requested) = refusal.allocation_requested() {
+            return Err(ModelCheckSettlementError::NativeConstruction(
+                ExpansionStop::allocation(requested),
+            ));
         }
     }
-
-    /// The row of a certificate check: `accepted`'s when the core accepts
-    /// the certificate, `CertificateRejected{rule, at}` when it rejects it,
-    /// an `Incomplete` row naming the limit when a limit or cancellation
-    /// stops it; a refused check settles `NoInstance` or `NoInitialState`,
-    /// and `failed` otherwise.
-    #[implements("FR-090-AC-27")]
-    #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub(super) fn of_check(
-        check: Result<TemporalCertificateCheck, ClosureRefusal>,
-        accepted: impl FnOnce() -> Result<Self, ExpansionStop>,
-        output_owner: &mut OutputAdmission,
-    ) -> Result<Self, ModelCheckSettlementError> {
-        if let Err(ClosureRefusal::Admission(failure)) = &check {
-            if let Some(requested) = failure.allocation_requested() {
-                return Err(ModelCheckSettlementError::NativeConstruction(
-                    ExpansionStop::allocation(requested),
-                ));
-            }
+    Ok(match check {
+        Ok(TemporalCertificateCheck::Accepted) => {
+            return accepted().map_err(ModelCheckSettlementError::NativeConstruction)
         }
-        if let Err(ClosureRefusal::NotSimulated(refusal)) = &check {
-            if let Some(requested) = refusal.allocation_requested() {
-                return Err(ModelCheckSettlementError::NativeConstruction(
-                    ExpansionStop::allocation(requested),
-                ));
-            }
+        Ok(TemporalCertificateCheck::Rejected(rejection)) => {
+            let CertificateRejection { rule, at } = rejection;
+            let at = match SharedCertificateLocus::try_new(at, output_owner) {
+                Ok(at) => at,
+                Err((at, failure)) => {
+                    return Err(ModelCheckSettlementError::OutputAdmission {
+                        rejection: CertificateRejection { rule, at },
+                        failure,
+                    });
+                }
+            };
+            row_inconclusive(InconclusiveCause::CertificateRejected { rule, at })
         }
-        Ok(match check {
-            Ok(TemporalCertificateCheck::Accepted) => {
-                return accepted().map_err(ModelCheckSettlementError::NativeConstruction)
-            }
-            Ok(TemporalCertificateCheck::Rejected(rejection)) => {
-                let CertificateRejection { rule, at } = rejection;
-                let at = match SharedCertificateLocus::try_new(at, output_owner) {
-                    Ok(at) => at,
-                    Err((at, failure)) => {
-                        return Err(ModelCheckSettlementError::OutputAdmission {
-                            rejection: CertificateRejection { rule, at },
-                            failure,
-                        });
-                    }
-                };
-                Self::inconclusive(InconclusiveCause::CertificateRejected { rule, at })
-            }
-            Ok(TemporalCertificateCheck::Stopped(cause)) => {
-                let limit_reached = match cause {
-                    IncompleteCause::LimitReached { limit, value, .. } => {
-                        Some(ReachedLimit { limit, value })
-                    }
-                    IncompleteCause::TimedOut
-                    | IncompleteCause::Cancelled { .. }
-                    | IncompleteCause::ResourceExhausted
-                    | IncompleteCause::UnresolvedDynamics
-                    | IncompleteCause::CertificateUnchecked
-                    | IncompleteCause::RouteUnavailableRegionMdp
-                    | IncompleteCause::PrecisionBudget { .. }
-                    | IncompleteCause::IdleTailUndecided(_) => None,
-                    IncompleteCause::FamilySemanticIncomplete(_)
-                    | IncompleteCause::SharedFamilySemanticIncomplete(_)
-                    | IncompleteCause::RetainedFamilySemanticIncomplete(_) => None,
-                };
-                Self::incomplete(cause, limit_reached)
-            }
-            Ok(TemporalCertificateCheck::FamilyIncomplete(cause)) => {
-                Self::incomplete(IncompleteCause::FamilySemanticIncomplete(cause), None)
-            }
-            Ok(TemporalCertificateCheck::MemoryBoundReached { bound, states }) => {
-                Self::inconclusive(InconclusiveCause::MemoryBoundReached { bound, states })
-            }
-            Ok(TemporalCertificateCheck::InstanceBoundReached { bound, states }) => {
-                Self::inconclusive(InconclusiveCause::InstanceBoundReached { bound, states })
-            }
-            Err(ClosureRefusal::Canonical(error))
-            | Err(ClosureRefusal::Key(fsl_eval::automaton::KeyRefusal::Canonical(error)))
-            | Err(ClosureRefusal::Item(crate::ItemRefusal::Translation(
-                fsl_eval::automaton::TranslationRefusal::Key(
-                    fsl_eval::automaton::KeyRefusal::Canonical(error),
-                ),
-            ))) => {
-                let mut row = match &error {
-                    fsl_eval::simulation::EncodingRefusal::Limit(limit) => Self::incomplete(
-                        IncompleteCause::LimitReached {
-                            limit: ModelCheckLimit::IdentityInputBytes,
-                            value: limit.configured_bound(),
-                            required: None,
-                        },
-                        Some(ReachedLimit {
-                            limit: ModelCheckLimit::IdentityInputBytes,
-                            value: limit.configured_bound(),
-                        }),
-                    ),
-                    fsl_eval::simulation::EncodingRefusal::Allocation { requested } => {
-                        return Err(ModelCheckSettlementError::NativeConstruction(
-                            ExpansionStop::allocation(*requested),
-                        ));
-                    }
-                    fsl_eval::simulation::EncodingRefusal::NoEncoding(_) => Self::failed(),
-                };
-                row.canonical_refusal = Some(error);
-                row
-            }
-            Err(ClosureRefusal::NoInstance) => Self::inconclusive(InconclusiveCause::NoInstance),
-            Err(ClosureRefusal::NoInitialState) => {
-                Self::inconclusive(InconclusiveCause::NoInitialState)
-            }
-            Err(_) => Self::failed(),
-        })
-    }
-
-    /// FR-127's FR-314 settlement map for an SMT proof check.
-    pub(super) fn of_smt_check(
-        check: Result<SmtProofCheck, CertificateRejection>,
-        basis: ProofBasis,
-        output_owner: &mut OutputAdmission,
-    ) -> Result<Self, ModelCheckSettlementError> {
-        Ok(match check {
-            Ok(SmtProofCheck::NativeConstruction(stop)) => {
-                return Err(ModelCheckSettlementError::NativeConstruction(stop))
-            }
-            Ok(SmtProofCheck::Verified) => Self::proved(basis, SettlementBasis::ClosedScope),
-            Ok(SmtProofCheck::Unverifiable { .. } | SmtProofCheck::Unencodable { .. }) => {
-                Self::proof(
-                    basis,
-                    Certification::Uncertified,
-                    SettlementBasis::ClosedScope,
-                )
-            }
-            Ok(SmtProofCheck::Stopped(cause)) => {
-                let limit = match &cause {
-                    IncompleteCause::LimitReached { limit, value, .. } => Some(ReachedLimit {
-                        limit: *limit,
-                        value: *value,
+        Ok(TemporalCertificateCheck::Stopped(cause)) => {
+            let limit_reached = match cause {
+                IncompleteCause::LimitReached { limit, value, .. } => {
+                    Some(ReachedLimit { limit, value })
+                }
+                IncompleteCause::TimedOut
+                | IncompleteCause::Cancelled { .. }
+                | IncompleteCause::ResourceExhausted
+                | IncompleteCause::UnresolvedDynamics
+                | IncompleteCause::CertificateUnchecked
+                | IncompleteCause::RouteUnavailableRegionMdp
+                | IncompleteCause::PrecisionBudget { .. }
+                | IncompleteCause::IdleTailUndecided(_) => None,
+                IncompleteCause::FamilySemanticIncomplete(_)
+                | IncompleteCause::SharedFamilySemanticIncomplete(_)
+                | IncompleteCause::RetainedFamilySemanticIncomplete(_) => None,
+            };
+            row_incomplete(cause, limit_reached)
+        }
+        Ok(TemporalCertificateCheck::FamilyIncomplete(cause)) => {
+            row_incomplete(IncompleteCause::FamilySemanticIncomplete(cause), None)
+        }
+        Ok(TemporalCertificateCheck::MemoryBoundReached { bound, states }) => {
+            row_inconclusive(InconclusiveCause::MemoryBoundReached { bound, states })
+        }
+        Ok(TemporalCertificateCheck::InstanceBoundReached { bound, states }) => {
+            row_inconclusive(InconclusiveCause::InstanceBoundReached { bound, states })
+        }
+        Err(ClosureRefusal::Canonical(error))
+        | Err(ClosureRefusal::Key(fsl_eval::automaton::KeyRefusal::Canonical(error)))
+        | Err(ClosureRefusal::Item(crate::ItemRefusal::Translation(
+            fsl_eval::automaton::TranslationRefusal::Key(
+                fsl_eval::automaton::KeyRefusal::Canonical(error),
+            ),
+        ))) => {
+            let mut row = match &error {
+                fsl_eval::simulation::EncodingRefusal::Limit(limit) => row_incomplete(
+                    IncompleteCause::LimitReached {
+                        limit: ModelCheckLimit::IdentityInputBytes,
+                        value: limit.configured_bound(),
+                        required: None,
+                    },
+                    Some(ReachedLimit {
+                        limit: ModelCheckLimit::IdentityInputBytes,
+                        value: limit.configured_bound(),
                     }),
-                    _ => None,
-                };
-                Self::incomplete(cause, limit)
-            }
-            Ok(SmtProofCheck::Fault(_)) => Self::failed(),
-            Err(rejection) => {
-                let CertificateRejection { rule, at } = rejection;
-                let at = match SharedCertificateLocus::try_new(at, output_owner) {
-                    Ok(at) => at,
-                    Err((at, failure)) => {
-                        return Err(ModelCheckSettlementError::OutputAdmission {
-                            rejection: CertificateRejection { rule, at },
-                            failure,
-                        });
-                    }
-                };
-                Self::inconclusive(InconclusiveCause::CertificateRejected { rule, at })
-            }
-        })
-    }
+                ),
+                fsl_eval::simulation::EncodingRefusal::Allocation { requested } => {
+                    return Err(ModelCheckSettlementError::NativeConstruction(
+                        ExpansionStop::allocation(*requested),
+                    ));
+                }
+                fsl_eval::simulation::EncodingRefusal::NoEncoding(_) => row_failed(),
+            };
+            row.canonical_refusal = Some(error);
+            row
+        }
+        Err(ClosureRefusal::NoInstance) => row_inconclusive(InconclusiveCause::NoInstance),
+        Err(ClosureRefusal::NoInitialState) => row_inconclusive(InconclusiveCause::NoInitialState),
+        Err(_) => row_failed(),
+    })
+}
+
+/// FR-127's FR-314 settlement map for an SMT proof check.
+pub(super) fn row_of_smt_check(
+    check: Result<SmtProofCheck, CertificateRejection>,
+    basis: ProofBasis,
+    output_owner: &mut OutputAdmission,
+) -> Result<Row, ModelCheckSettlementError> {
+    Ok(match check {
+        Ok(SmtProofCheck::NativeConstruction(stop)) => {
+            return Err(ModelCheckSettlementError::NativeConstruction(stop))
+        }
+        Ok(SmtProofCheck::Verified) => row_proved(basis, SettlementBasis::ClosedScope),
+        Ok(SmtProofCheck::Unverifiable { .. } | SmtProofCheck::Unencodable { .. }) => row_proof(
+            basis,
+            Certification::Uncertified,
+            SettlementBasis::ClosedScope,
+        ),
+        Ok(SmtProofCheck::Stopped(cause)) => {
+            let limit = match &cause {
+                IncompleteCause::LimitReached { limit, value, .. } => Some(ReachedLimit {
+                    limit: *limit,
+                    value: *value,
+                }),
+                _ => None,
+            };
+            row_incomplete(cause, limit)
+        }
+        Ok(SmtProofCheck::Fault(_)) => row_failed(),
+        Err(rejection) => {
+            let CertificateRejection { rule, at } = rejection;
+            let at = match SharedCertificateLocus::try_new(at, output_owner) {
+                Ok(at) => at,
+                Err((at, failure)) => {
+                    return Err(ModelCheckSettlementError::OutputAdmission {
+                        rejection: CertificateRejection { rule, at },
+                        failure,
+                    });
+                }
+            };
+            row_inconclusive(InconclusiveCause::CertificateRejected { rule, at })
+        }
+    })
 }
 
 #[cfg(test)]
@@ -1966,7 +1958,7 @@ fn unlimited_test_output_owner() -> OutputAdmission {
 
 #[cfg(test)]
 mod replay_materialization_settlement_tests {
-    use super::{ModelCheckSettlementError, ReplayRefusal, Row};
+    use super::{row_refused, ModelCheckSettlementError, ReplayRefusal};
     use fsl_foundation::budget::OutputAdmissionFailure;
     use ix_trace_rs::trace;
 
@@ -1979,7 +1971,7 @@ mod replay_materialization_settlement_tests {
             requested: 5,
         };
         let Err(ModelCheckSettlementError::ReplayMaterialization(refusal)) =
-            Row::refused(ReplayRefusal::OutputAdmission(failure))
+            row_refused(ReplayRefusal::OutputAdmission(failure))
         else {
             panic!("output admission must retain the original replay refusal")
         };
@@ -1989,7 +1981,7 @@ mod replay_materialization_settlement_tests {
         assert_eq!(actual, failure);
 
         assert!(matches!(
-            Row::refused(ReplayRefusal::ReplayMaterializationHostAllocationFailed {
+            row_refused(ReplayRefusal::ReplayMaterializationHostAllocationFailed {
                 requested: 4096,
             }),
             Err(ModelCheckSettlementError::ReplayMaterialization(refusal)) if matches!(
@@ -1998,7 +1990,7 @@ mod replay_materialization_settlement_tests {
             )
         ));
         assert!(matches!(
-            Row::refused(ReplayRefusal::ReplayMaterializationReservationSizeOverflow),
+            row_refused(ReplayRefusal::ReplayMaterializationReservationSizeOverflow),
             Err(ModelCheckSettlementError::ReplayMaterialization(refusal))
                 if matches!(
                     refusal.as_ref(),
@@ -2011,7 +2003,7 @@ mod replay_materialization_settlement_tests {
 #[cfg(test)]
 mod family_incomplete_settlement_tests {
     use super::{
-        ClosureRefusal, Execution, ModelCheckSettlementError, Row, SharedCertificateLocus,
+        row_of_check, ClosureRefusal, Execution, ModelCheckSettlementError, SharedCertificateLocus,
     };
     use crate::proof_result::{IncompleteCause, SettlementBasis, TerminalValue};
     use crate::CertificateRejection;
@@ -2042,7 +2034,7 @@ mod family_incomplete_settlement_tests {
             work_units: 0,
             output_bytes: 0,
         });
-        let result = Row::of_check(
+        let result = row_of_check(
             Ok(TemporalCertificateCheck::Rejected(CertificateRejection {
                 rule: CertificateRule::ShapeMismatch,
                 at: CertificateLocus::CertificatePointer(locus),
@@ -2082,7 +2074,7 @@ mod family_incomplete_settlement_tests {
         };
         let code_ptr = cause.code.as_ptr();
         let mut owner = output_owner();
-        let row = Row::of_check(
+        let row = row_of_check(
             Ok(TemporalCertificateCheck::FamilyIncomplete(Box::new(cause))),
             || panic!("an incomplete certificate is not accepted"),
             &mut owner,
@@ -2128,7 +2120,7 @@ mod family_incomplete_settlement_tests {
                 ))),
             ] {
                 let mut owner = output_owner();
-                let settled = Row::of_check(
+                let settled = row_of_check(
                     Err(refusal),
                     || panic!("a resource stop cannot accept"),
                     &mut owner,

@@ -265,6 +265,13 @@ free function beside the outcome document; its test in
 diagnostics that `spine::filament_fences` and `spine::native_fences` report
 come from `spine::front_end_report`, which `OutcomeDocument` also calls.
 
+**Model-check settlement rows.** `model_check::settle::vocabulary::Row`
+contains only stored terminal fields in the base. Its construction, replay
+refusal projection and certificate-result mappings remain the crate-private
+`row_*` free functions in `model_check::settle`, shared by the graph, hyper,
+refinement, existential and step settlement maps. No settlement decision moves
+into the vocabulary, and the row and its fields keep their current visibility.
+
 **Engine crates and the outcome document crate.** The guard scans only
 `fsl-replay/src`. `fsl-engine-kernel` returns an admission refusal as its
 category and diagnostic (`engine_kernel::admission_refusal`) and the analyze
