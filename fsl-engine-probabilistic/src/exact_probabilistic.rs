@@ -89,7 +89,7 @@ pub fn build_digital_from_timed_roots<N: route::ProbabilityOperations>(
     cancel: &filament_exact::Cancel,
     decided: Option<bool>,
     roots: TimedRoots,
-    operations: &N,
+    operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
     digital::build_with_starts(
         system,
@@ -118,7 +118,7 @@ pub fn build_activation_frontier<N: route::ProbabilityOperations>(
     cancel: &filament_exact::Cancel,
     starts: Vec<fsl_eval::simulation::model::TimedState>,
     binding: (ModelInstance, filament_exact::ObjectReference),
-    operations: &N,
+    operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
     digital::build_with_starts(
         system,

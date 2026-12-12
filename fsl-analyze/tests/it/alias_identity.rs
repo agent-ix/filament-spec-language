@@ -62,7 +62,7 @@ fn grow_cost(world: &World, claim: &str, reward: &str, allowed: &[&str]) -> i64 
     let product = match build_product(
         world.request(claim, ModelCheckLimits::default()),
         &Cancel::new(),
-        &crate::prob_world::native_operations::NativeProbabilityOperations,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
         Ok(ProbBuild::Built(product)) => product,
         other => panic!("{claim}: expected a product, got {other:?}"),

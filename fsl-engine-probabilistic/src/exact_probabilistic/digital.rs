@@ -106,7 +106,7 @@ pub(super) fn build<'s, 'a, N: ProbabilityOperations>(
     limits: &ExactProbLimits,
     cancel: &Cancel,
     decided: Option<bool>,
-    operations: &N,
+    operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
     let built = build_with_starts(
         system,
@@ -143,7 +143,7 @@ fn lattice_undefined<N: ProbabilityOperations>(
     limits: &ExactProbLimits,
     cancel: &Cancel,
     decided: Option<bool>,
-    operations: &N,
+    operations: N,
 ) -> Result<Option<ProbBuild>, ProductRefusal> {
     let Ok(timed) = TimedSystem::for_subject(system, claim.subject()) else {
         return Ok(None);
@@ -188,7 +188,7 @@ pub(super) fn build_with_starts<'s, 'a, N: ProbabilityOperations>(
     cancel: &Cancel,
     decided: Option<bool>,
     seed: StartSeed,
-    operations: &N,
+    operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
     let activation_frontier = seed.activation_frontier;
     let builder = configured_with_starts(
@@ -242,7 +242,7 @@ pub(super) fn probe_window_keys<'s, 'a, N: ProbabilityOperations>(
     cancel: &'s Cancel,
     depth: usize,
     sorted: bool,
-    operations: &N,
+    operations: N,
 ) -> Result<WindowKeyProbe, ProductRefusal> {
     let builder = configured(system, timed, claim, limits, cancel, None, operations)?;
     let into_refusal = |halt: Halt| match halt {
@@ -302,7 +302,7 @@ fn configured<'s, 'a, 'c, N: ProbabilityOperations>(
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     decided: Option<bool>,
-    operations: &'s N,
+    operations: N,
 ) -> Result<Builder<'s, 'a, 'c, 's, N>, ProductRefusal> {
     configured_with_starts(
         system,
@@ -334,7 +334,7 @@ fn configured_with_starts<'s, 'a, 'c, N: ProbabilityOperations>(
     cancel: &'s Cancel,
     decided: Option<bool>,
     seed: StartSeed,
-    operations: &'s N,
+    operations: N,
 ) -> Result<Builder<'s, 'a, 'c, 's, N>, ProductRefusal> {
     let StartSeed {
         states: start_states,
@@ -2759,7 +2759,7 @@ struct Builder<'r, 'a, 'c, 'fund, N: ProbabilityOperations> {
     source_graph: Option<Rc<elapsed_region::SourceGraph>>,
     working_bytes: Option<Rc<Cell<u64>>>,
     caller_admission: Option<Rc<RefCell<N::Admission<'fund>>>>,
-    operations: &'r N,
+    operations: N,
     source_clock_identities: Vec<Vec<u8>>,
     max_working_bytes: u64,
     largest_key_bytes: u64,
@@ -9731,7 +9731,7 @@ mod current_ready_tests {
                 &ExactProbLimits::default(),
                 &cancel,
                 Some(false),
-             &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
+             crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
             .unwrap();
             let local = builder
                 .local(initial.discrete())
@@ -9813,7 +9813,7 @@ mod current_ready_tests {
             &ExactProbLimits::default(),
             &cancel,
             Some(false),
-            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         let local = builder
@@ -9906,7 +9906,7 @@ mod current_ready_tests {
             &ExactProbLimits::default(),
             &cancel,
             Some(false),
-            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         let local = builder
@@ -9952,7 +9952,7 @@ mod current_ready_tests {
                 &ExactProbLimits::default(),
                 &cancel,
                 Some(false),
-             &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
+             crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
             .unwrap();
             let local = builder
                 .local(initial.discrete())
@@ -10077,7 +10077,7 @@ mod potential_enabled_tests {
                 &ExactProbLimits::default(),
                 &cancel,
                 Some(false),
-             &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
+             crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
             .unwrap();
             let local = builder
                 .local(fire.discrete())
@@ -10185,7 +10185,7 @@ mod potential_enabled_tests {
             &ExactProbLimits::default(),
             &cancel,
             Some(false),
-            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         let local = builder
@@ -10281,7 +10281,7 @@ mod potential_enabled_tests {
             &ExactProbLimits::default(),
             &cancel,
             Some(false),
-            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         let local = builder
@@ -10341,7 +10341,7 @@ mod potential_enabled_tests {
                     &ExactProbLimits::default(),
                     &cancel,
                     Some(false),
-                 &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
+                 crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
                 .unwrap();
                 let local = builder
                     .local(initial.discrete())

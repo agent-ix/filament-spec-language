@@ -75,7 +75,7 @@ pub fn build<'s, 'a, N: ProbabilityOperations>(
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     region: bool,
-    operations: &'s N,
+    operations: N,
 ) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
     match configured(
         system,
@@ -814,7 +814,7 @@ mod source_admission_tests {
             &mut storage,
             limits.document.storage_bytes,
             &cancel,
-            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         );
         assert!(
             matches!(result, Err(ProductRefusal::Stopped(ProductStop::Limit {
@@ -853,7 +853,7 @@ mod source_admission_tests {
             &mut storage,
             limits.document.storage_bytes,
             &cancel,
-            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         );
         assert!(
             matches!(result, Err(ProductRefusal::PredicateRefused(outcome))
@@ -889,7 +889,7 @@ mod source_admission_tests {
             &mut storage,
             limits.document.storage_bytes,
             &cancel,
-            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         );
         assert!(
             matches!(
@@ -929,7 +929,7 @@ mod source_admission_tests {
                 &mut storage,
                 caller_bound,
                 &cancel,
-             &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations);
+             crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations);
             assert!(matches!(
                 result,
                 Err(ProductRefusal::Stopped(ProductStop::Limit {
@@ -965,7 +965,7 @@ mod source_admission_tests {
             &mut storage,
             limits.document.storage_bytes,
             &cancel,
-            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         );
         assert!(matches!(
             result,
@@ -1023,7 +1023,7 @@ mod source_admission_tests {
                 &mut storage,
                 limits.document.storage_bytes,
                 &cancel,
-             &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations);
+             crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations);
             assert!(matches!(result, Err(ProductRefusal::TimedFormShape { .. })));
             assert_eq!(
                 product_construction_counts(),
@@ -1049,7 +1049,7 @@ mod source_admission_tests {
             &limits,
             &cancel,
             Some(true),
-            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         let mut legacy =
@@ -1063,7 +1063,7 @@ mod source_admission_tests {
             &mut storage,
             limits.document.storage_bytes,
             &cancel,
-            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         assert_eq!(admitted.keys, legacy.keys);
@@ -1166,7 +1166,7 @@ mod source_admission_tests {
             &limits,
             &cancel,
             Some(true),
-            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         let source = SourceGraph::build(&builder).unwrap_or_else(|halt| match halt {
@@ -1228,7 +1228,7 @@ mod source_admission_tests {
             &limits,
             &cancel,
             Some(true),
-            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         let source = SourceGraph::build(&builder).unwrap_or_else(|halt| match halt {

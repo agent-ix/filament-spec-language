@@ -66,7 +66,7 @@ fn native_ready_with_bound(
         &ExactProbLimits::default(),
         &cancel,
         Some(false),
-        &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
     )
     .unwrap();
     let local = builder
@@ -334,7 +334,7 @@ fn native_undefined_policy_from(
         &ExactProbLimits::default(),
         &cancel,
         Some(false),
-        &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
     )
     .unwrap();
     let mut state = DState {
@@ -595,7 +595,7 @@ fn native_automatic_given_path(world: &crate::timed_world::World) -> UndefinedPa
         &ExactProbLimits::default(),
         &cancel,
         Some(false),
-        &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
     )
     .unwrap();
     match builder.explore() {
@@ -688,7 +688,7 @@ fn automatic_given_distribution_keeps_distinct_complete_physical_chains() {
         &ExactProbLimits::default(),
         &cancel,
         Some(false),
-        &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
     )
     .unwrap();
     let initial = builder

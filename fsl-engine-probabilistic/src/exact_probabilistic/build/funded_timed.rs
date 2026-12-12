@@ -10,7 +10,7 @@ pub(super) fn build_configured<N: ProbabilityOperations>(
     cancel: &Cancel,
     key_policy: Option<&KeyPolicy<'_>>,
     region: Option<bool>,
-    operations: &N,
+    operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError> {
     let ProductRequest {
         subject,

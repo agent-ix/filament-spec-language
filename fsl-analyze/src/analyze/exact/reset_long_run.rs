@@ -89,7 +89,7 @@ pub(super) fn run(
         accounting::timed_model(accounting, &limits),
         cancel,
         &mut candidate.meter,
-        &candidate::NativeProbabilityOperations,
+        candidate::NativeProbabilityOperations,
     ) {
         Ok(source) => source,
         Err(BuildError::UndefinedReplay) => {
@@ -449,7 +449,7 @@ pub(super) fn outside_stage(
         accounting::product(accounting, probe),
         work.clone(),
         cancel,
-        &candidate::NativeProbabilityOperations,
+        candidate::NativeProbabilityOperations,
     ) {
         Ok((ProbBuild::Undefined(path), monitor)) => super::undefined::run(
             simulation,

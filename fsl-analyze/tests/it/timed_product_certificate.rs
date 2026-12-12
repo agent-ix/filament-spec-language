@@ -3612,7 +3612,7 @@ fn an_every_scheduler_race_without_ties_is_one_choice() {
     let built = match fsl_analyze::exact_probabilistic::build_product(
         request(&world, "Race"),
         &Cancel::new(),
-        &crate::prob_world::native_operations::NativeProbabilityOperations,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
         Ok(fsl_analyze::exact_probabilistic::ProbBuild::Built(product)) => product,
         other => panic!("expected a product, got {other:?}"),
@@ -3656,7 +3656,7 @@ fn an_every_scheduler_race_without_ties_is_one_choice() {
     let high = match fsl_analyze::exact_probabilistic::build_product(
         request(&world, "RaceHigh"),
         &Cancel::new(),
-        &crate::prob_world::native_operations::NativeProbabilityOperations,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
         Ok(fsl_analyze::exact_probabilistic::ProbBuild::Built(product)) => product,
         other => panic!("expected a product, got {other:?}"),
@@ -3933,7 +3933,7 @@ fn built_ok(world: &World, claim: &str) {
     let built = fsl_analyze::exact_probabilistic::build_product(
         request(world, claim),
         &Cancel::new(),
-        &crate::prob_world::native_operations::NativeProbabilityOperations,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
     );
     assert!(
         built.is_ok(),

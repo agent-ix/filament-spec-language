@@ -44,7 +44,7 @@ use fsl_replay::ProbabilityKeyAdmission;
 ///
 /// A view borrows the supplied meter, cumulative storage and cancellation. The
 /// caller never substitutes a new work allowance or resets the storage prefix.
-pub trait ProbabilityOperations {
+pub trait ProbabilityOperations: Copy {
     /// A native view borrowing one original caller scope.
     type Admission<'a>: FundedProbability<'a>;
 

@@ -60,7 +60,7 @@ fn refine_source_locks(
         &mut candidate.retained,
         storage_bound,
         cancel,
-        &candidate::NativeProbabilityOperations,
+        candidate::NativeProbabilityOperations,
     )
 }
 

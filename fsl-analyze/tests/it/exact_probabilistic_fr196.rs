@@ -1285,7 +1285,7 @@ fn exact_only_event_keys_keep_none_controls() {
     let result = build_product(
         world.request("Terminates", ModelCheckLimits::default()),
         &Cancel::new(),
-        &crate::prob_world::native_operations::NativeProbabilityOperations,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
     );
     let ProbBuild::Built(product) = result.expect("the exact-only event product builds") else {
         panic!("the request builds a product");
@@ -1307,7 +1307,7 @@ fn a_product_budget_stop_returns_no_partial_key() {
     let result = build_product(
         world.request("Terminates", limits),
         &Cancel::new(),
-        &crate::prob_world::native_operations::NativeProbabilityOperations,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
     );
     assert!(
         matches!(

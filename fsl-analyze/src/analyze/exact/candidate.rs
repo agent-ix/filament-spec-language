@@ -18,6 +18,7 @@ mod canonical_vectors_tests;
 mod native_reservation_observer;
 
 /// Supplies native operations on the accounting views the producer already uses.
+#[derive(Clone, Copy)]
 pub(super) struct NativeProbabilityOperations;
 
 impl crate::exact_probabilistic::route::ProbabilityOperations for NativeProbabilityOperations {
@@ -720,7 +721,7 @@ pub(super) fn build_product(
             &mut admission,
             work.clone(),
             cancel,
-            &candidate::NativeProbabilityOperations,
+            candidate::NativeProbabilityOperations,
         ) {
             Ok(built) => built,
             Err(BudgetedProductError::Product(error)) => {
@@ -752,7 +753,7 @@ pub(super) fn build_product(
                     accounting::product(accounting, undefined_request),
                     work.clone(),
                     cancel,
-                    &candidate::NativeProbabilityOperations,
+                    candidate::NativeProbabilityOperations,
                 );
                 record_work_checkpoint(
                     ExactWorkPhase::UndefinedReexploration,
@@ -770,7 +771,7 @@ pub(super) fn build_product(
             accounting::product(accounting, request),
             work.clone(),
             cancel,
-            &candidate::NativeProbabilityOperations,
+            candidate::NativeProbabilityOperations,
         ) {
             Ok(built) => built,
             Err(error) => return stop(build_refusal(error, subject)),

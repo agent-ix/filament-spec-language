@@ -26,7 +26,7 @@ fn an_initial_always_violation_has_an_empty_replayed_witness() {
     let product = match fsl_analyze::exact_probabilistic::build_product(
         request(&world, "InitialFalse"),
         &Cancel::new(),
-        &crate::prob_world::native_operations::NativeProbabilityOperations,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
         Ok(fsl_analyze::exact_probabilistic::ProbBuild::Built(product)) => product,
         other => panic!("the bounded claim has a complete product: {other:?}"),
@@ -206,7 +206,7 @@ fn timed_eventually_zero_delay_cycle_has_a_finite_repeated_key() {
     let product = match fsl_analyze::exact_probabilistic::build_product(
         request,
         &Cancel::new(),
-        &crate::prob_world::native_operations::NativeProbabilityOperations,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
         Ok(fsl_analyze::exact_probabilistic::ProbBuild::Built(product)) => product,
         other => panic!("the zero-delay timed product closes its finite key cycle: {other:?}"),
@@ -1029,7 +1029,7 @@ fn the_public_builder_gives_a_nested_window_its_pointwise_value() {
         let built = build_product(
             request(&world, "Low"),
             &Cancel::new(),
-            &crate::prob_world::native_operations::NativeProbabilityOperations,
+            crate::prob_world::native_operations::NativeProbabilityOperations,
         );
         let Ok(ProbBuild::Built(product)) = built else {
             panic!("{guard}: {built:?}");
@@ -1623,7 +1623,7 @@ fn a_given_workload_nested_window_reads_its_closed_end_and_real_limits() {
         let product = match build_product(
             request(&world, proved),
             &Cancel::new(),
-            &crate::prob_world::native_operations::NativeProbabilityOperations,
+            crate::prob_world::native_operations::NativeProbabilityOperations,
         ) {
             Ok(ProbBuild::Built(product)) => product,
             other => panic!("the nested workload product builds: {other:?}"),

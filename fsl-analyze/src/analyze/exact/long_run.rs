@@ -120,7 +120,7 @@ pub(super) fn run_in_scope(
             accounting::product(accounting, request),
             work.clone(),
             cancel,
-            &candidate::NativeProbabilityOperations,
+            candidate::NativeProbabilityOperations,
         ) {
             Ok((ProbBuild::Undefined(path), monitor)) => undefined::run(
                 simulation.clone(),
@@ -158,7 +158,7 @@ pub(super) fn run_in_scope(
             &mut admission,
             work.clone(),
             cancel,
-            &candidate::NativeProbabilityOperations,
+            candidate::NativeProbabilityOperations,
         ) {
             Ok((ProbBuild::Built(product), _)) => product,
             Ok((ProbBuild::Partial { .. }, _)) => return max_states_limit(&limits, subject),
@@ -194,7 +194,7 @@ pub(super) fn run_in_scope(
                     accounting::product(accounting, undefined_request),
                     work.clone(),
                     cancel,
-                    &candidate::NativeProbabilityOperations,
+                    candidate::NativeProbabilityOperations,
                 ) {
                     Ok((ProbBuild::Undefined(path), monitor)) => {
                         return undefined::run(

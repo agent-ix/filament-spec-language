@@ -1478,7 +1478,7 @@ fn run_timed(
         work.clone(),
         region,
         cancel,
-        &candidate::NativeProbabilityOperations,
+        candidate::NativeProbabilityOperations,
     ) {
         Ok(built) => built,
         Err(refusal) => return build_refusal(refusal, subject),
@@ -1991,7 +1991,7 @@ pub(super) fn on_each_window_document(
             states: vec![start],
             binding,
         },
-        &candidate::NativeProbabilityOperations,
+        candidate::NativeProbabilityOperations,
     )
     .map_err(build_failure)?;
     accounting::built(accounting, &built);
@@ -2610,7 +2610,7 @@ fn run_timed_mean(
         work.clone(),
         region,
         cancel,
-        &candidate::NativeProbabilityOperations,
+        candidate::NativeProbabilityOperations,
     ) {
         Ok(built) => built,
         Err(refusal) => {

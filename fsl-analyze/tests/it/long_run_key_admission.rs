@@ -160,7 +160,7 @@ fn producer_bounds_larger_candidate_keys_after_a_small_initial_key() {
             },
             &mut admission,
             &cancel,
-            &crate::prob_world::native_operations::NativeProbabilityOperations,
+            crate::prob_world::native_operations::NativeProbabilityOperations,
         );
         let Err(BudgetedProductError::Key(error)) = result else {
             panic!("growing candidate must stop at the owner ceiling: {result:?}")
@@ -183,7 +183,7 @@ fn producer_bounds_larger_candidate_keys_after_a_small_initial_key() {
             IdentityLimits::default(),
             &mut admission,
             &cancel,
-            &crate::prob_world::native_operations::NativeProbabilityOperations,
+            crate::prob_world::native_operations::NativeProbabilityOperations,
         )
         .unwrap();
         let ProbBuild::Built(product) = control else {
@@ -258,7 +258,7 @@ fn producer_cancellation_observes_real_larger_candidate_representation() {
                 IdentityLimits::default(),
                 &mut budget,
                 &cancel,
-                &crate::prob_world::native_operations::NativeProbabilityOperations,
+                crate::prob_world::native_operations::NativeProbabilityOperations,
             );
             assert!(
                 budget.reached,

@@ -1441,7 +1441,7 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
     let origin_product = match build_product(
         origin_world.request("Eventually", ModelCheckLimits::default()),
         &cancel,
-        &crate::prob_world::native_operations::NativeProbabilityOperations,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
         Ok(ProbBuild::Built(product)) => product,
         other => panic!("the on-origin claim builds an exact product: {other:?}"),
@@ -2217,7 +2217,7 @@ fn native_probability_items_share_work_across_expansions_and_start_fresh_per_ite
         let result = build_product(
             request,
             &Cancel::new(),
-            &crate::prob_world::native_operations::NativeProbabilityOperations,
+            crate::prob_world::native_operations::NativeProbabilityOperations,
         );
         assert!(
             matches!(
@@ -2356,7 +2356,7 @@ fn native_probability_reward_admission_preserves_accounting_stop() {
         let raw = fsl_analyze::exact_probabilistic::build_product(
             request,
             &Cancel::new(),
-            &crate::prob_world::native_operations::NativeProbabilityOperations,
+            crate::prob_world::native_operations::NativeProbabilityOperations,
         );
         assert!(
             matches!(

@@ -124,7 +124,7 @@ fn build(world: &World, name: &str) -> ProbProduct {
             limits: ExactProbLimits::default(),
         },
         &Cancel::new(),
-        &crate::prob_world::native_operations::NativeProbabilityOperations,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
         Ok(ProbBuild::Built(product)) => product,
         other => panic!("{name}: expected a product, got {other:?}"),
@@ -194,7 +194,7 @@ fn the_region_race_builds_25_class_actions_with_the_hand_extrema() {
                 limits: ExactProbLimits::default(),
             },
             &Cancel::new(),
-            &crate::prob_world::native_operations::NativeProbabilityOperations,
+            crate::prob_world::native_operations::NativeProbabilityOperations,
         )
         .expect("a region build");
         let ProbBuild::Built(product) = result else {
@@ -286,7 +286,7 @@ fn region_class_rows_stop_at_the_named_state_limit_before_expansion() {
                     limits,
                 },
                 &Cancel::new(),
-                &crate::prob_world::native_operations::NativeProbabilityOperations,
+                crate::prob_world::native_operations::NativeProbabilityOperations,
             )
         };
         let admitted = build(rows);
@@ -310,7 +310,7 @@ fn region_class_rows_stop_at_the_named_state_limit_before_expansion() {
                 limits,
             },
             &Cancel::new(),
-            &crate::prob_world::native_operations::NativeProbabilityOperations,
+            crate::prob_world::native_operations::NativeProbabilityOperations,
         );
         assert!(matches!(
             bytes,

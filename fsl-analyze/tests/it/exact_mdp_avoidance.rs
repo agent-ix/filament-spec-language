@@ -329,7 +329,7 @@ fn pending_post_state_resolutions_remain_scheduler_choices_after_the_draw() {
     let ProbBuild::Built(product) = build_product(
         world.request("Anyhow", fsl_replay::ModelCheckLimits::default()),
         &Cancel::new(),
-        &crate::prob_world::native_operations::NativeProbabilityOperations,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
     )
     .expect("checked finite product") else {
         panic!("expected complete product")

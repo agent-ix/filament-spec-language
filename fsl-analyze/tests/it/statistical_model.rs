@@ -7005,7 +7005,7 @@ mod time_window_exact {
         match fsl_analyze::exact_probabilistic::build_product(
             request(world),
             &Cancel::new(),
-            &crate::prob_world::native_operations::NativeProbabilityOperations,
+            crate::prob_world::native_operations::NativeProbabilityOperations,
         ) {
             Ok(ProbBuild::Built(product)) => product,
             other => panic!("a product: {other:?}"),

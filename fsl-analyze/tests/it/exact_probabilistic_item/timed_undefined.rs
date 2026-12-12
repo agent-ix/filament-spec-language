@@ -124,7 +124,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
                     limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
                 },
                 &Cancel::new(),
-                &crate::prob_world::native_operations::NativeProbabilityOperations,
+                crate::prob_world::native_operations::NativeProbabilityOperations,
             );
             assert!(
                 matches!(
@@ -148,7 +148,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
                     limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
                 },
                 &Cancel::new(),
-                &crate::prob_world::native_operations::NativeProbabilityOperations,
+                crate::prob_world::native_operations::NativeProbabilityOperations,
             );
             assert!(
                 matches!(
@@ -169,7 +169,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
                     limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
                 },
                 &Cancel::new(),
-                &crate::prob_world::native_operations::NativeProbabilityOperations,
+                crate::prob_world::native_operations::NativeProbabilityOperations,
             );
             assert!(
                 matches!(
@@ -831,7 +831,7 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
             limits,
         },
         &Cancel::new(),
-        &crate::prob_world::native_operations::NativeProbabilityOperations,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
     )
     .expect("the first undefined timed read is a product outcome");
     let fsl_analyze::exact_probabilistic::ProbBuild::Undefined(path) = product else {

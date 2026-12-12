@@ -23,7 +23,7 @@ impl SourceGraph {
         storage: &mut u64,
         storage_bound: u64,
         cancel: &Cancel,
-        operations: &N,
+        operations: N,
     ) -> Result<Self, ProductRefusal> {
         let mut meter = work.meter();
         let mut admission = operations.admission(
@@ -292,7 +292,7 @@ impl SourceGraph {
         working_bytes: Option<Rc<Cell<u64>>>,
         max_working_bytes: u64,
         admission: Option<N::Admission<'fund>>,
-        operations: &'r N,
+        operations: N,
     ) -> super::super::Step<Builder<'r, 'a, 'c, 'fund, N>> {
         let scale = base_scale
             .checked_mul(subdivisions)

@@ -38,7 +38,7 @@ fn source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes() {
             &limits,
             &cancel,
             Some(true),
-            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         let mut scalar = system.meter_limits();
@@ -120,7 +120,7 @@ fn admitted_source_valuation_and_grid_conversion_keep_legacy_exact_values() {
         &limits,
         &cancel,
         Some(true),
-        &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
     )
     .unwrap();
     builder.scale = 2;
@@ -178,7 +178,7 @@ fn source_scheduled_identity_copy_denies_the_original_retained_prefix() {
         &limits,
         &cancel,
         Some(true),
-        &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
     )
     .unwrap();
     let work = WorkScope::new(system.meter_limits());
@@ -225,7 +225,7 @@ fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling()
         &limits,
         &cancel,
         Some(true),
-        &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
     )
     .unwrap();
     let mut scalar = system.meter_limits();
@@ -374,7 +374,7 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue() {
         &limits,
         &cancel,
         Some(true),
-        &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
     )
     .unwrap();
     let initial = builder

@@ -69,7 +69,7 @@ use crate::model_check::graph::{ProductStateId, RetainedGraph};
 pub fn build_product<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    operations: &N,
+    operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
     build_retaining_monitor(request, cancel, operations).map(|(build, _)| build)
 }
@@ -81,7 +81,7 @@ pub fn build_product_with_work_scope<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     work: WorkScope,
     cancel: &Cancel,
-    operations: &N,
+    operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
     build_retaining_monitor_in_scope(request, work, cancel, operations).map(|(build, _)| build)
 }
@@ -91,7 +91,7 @@ pub fn build_product_with_work_scope<N: ProbabilityOperations>(
 pub fn build_product_with_region_route<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    operations: &N,
+    operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
     let work = WorkScope::new(request.subject.simulation.meter);
     match build_configured(request, work, cancel, None, Some(true), operations) {
@@ -108,7 +108,7 @@ pub fn build_product_with_region_route<N: ProbabilityOperations>(
 pub(super) fn build_retaining_monitor<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    operations: &N,
+    operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
     let work = WorkScope::new(request.subject.simulation.meter);
     build_retaining_monitor_in_scope(request, work, cancel, operations)
@@ -121,7 +121,7 @@ pub fn build_retaining_monitor_in_scope<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     work: WorkScope,
     cancel: &Cancel,
-    operations: &N,
+    operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
     match build_configured(request, work, cancel, None, None, operations) {
         Ok(result) => Ok(result),
@@ -140,7 +140,7 @@ pub fn build_retaining_monitor_routed<N: ProbabilityOperations>(
     work: WorkScope,
     region: bool,
     cancel: &Cancel,
-    operations: &N,
+    operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
     match build_configured(request, work, cancel, None, Some(region), operations) {
         Ok(result) => Ok(result),
@@ -182,7 +182,7 @@ pub fn build_retaining_monitor_with_budget_in_scope<N: ProbabilityOperations>(
     budget: &mut dyn ModelKeyBudget,
     work: WorkScope,
     cancel: &Cancel,
-    operations: &N,
+    operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError> {
     let policy = KeyPolicy {
         identity,
@@ -198,7 +198,7 @@ pub fn build_product_with_key_budget<N: ProbabilityOperations>(
     identity: IdentityLimits,
     budget: &mut dyn ModelKeyBudget,
     cancel: &Cancel,
-    operations: &N,
+    operations: N,
 ) -> Result<ProbBuild, BudgetedProductError> {
     let work = WorkScope::new(request.subject.simulation.meter);
     build_retaining_monitor_with_budget_in_scope(
@@ -2095,7 +2095,7 @@ pub fn probe_deep_window_keys<N: ProbabilityOperations>(
     depth: usize,
     sorted: bool,
     cancel: &Cancel,
-    operations: &N,
+    operations: N,
 ) -> Result<super::digital::WindowKeyProbe, ProductRefusal> {
     let ProductRequest {
         subject,

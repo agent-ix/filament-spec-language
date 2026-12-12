@@ -355,7 +355,7 @@ fn native_source_constructor_preserves_original_first_reservation_and_prefix() {
             &mut storage,
             bound,
             &cancel,
-            &NativeProbabilityOperations,
+            NativeProbabilityOperations,
         );
         let request = super::native_reservation_observer::take()
             .expect("the genuine native view received the constructor reservation");

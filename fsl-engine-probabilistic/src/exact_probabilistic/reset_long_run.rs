@@ -181,7 +181,7 @@ fn key<N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     budget: &mut Admission<'_>,
-    operations: &N,
+    operations: N,
 ) -> BuildResult<Vec<u8>> {
     let cancel = budget.cancel;
     let mut admission = operations.admission(
@@ -220,7 +220,7 @@ pub fn source<N: ProbabilityOperations>(
     limits: &ExactProbLimits,
     cancel: &Cancel,
     meter: &mut Meter,
-    operations: &N,
+    operations: N,
 ) -> BuildResult<Source> {
     if timed.timed_model().is_none() {
         // a declared timed model is required.
@@ -588,7 +588,7 @@ fn intern<N: ProbabilityOperations>(
     source: &mut Source,
     known: &mut BTreeMap<Vec<u8>, usize>,
     budget: &mut Admission<'_>,
-    operations: &N,
+    operations: N,
 ) -> BuildResult<usize> {
     let key = key(system, &model, budget, operations)?;
     if let Some(id) = known.get(&key) {
@@ -676,7 +676,7 @@ fn law_at<N: ProbabilityOperations>(
     source: &mut Source,
     known: &mut BTreeMap<Vec<u8>, usize>,
     budget: &mut Admission<'_>,
-    operations: &N,
+    operations: N,
 ) -> BuildResult<Option<Vec<Draw>>> {
     let clocks = ClockValuation::new(vec![delay.clone(); timed.places().len()]);
     let mut result = Vec::new();

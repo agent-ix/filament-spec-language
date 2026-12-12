@@ -2,6 +2,7 @@
 //! Original native accounting views for caller-owned probability fixtures.
 
 /// Native fixture operations borrowing the producer's original accounting scope.
+#[derive(Clone, Copy)]
 pub(crate) struct NativeProbabilityOperations;
 
 impl fsl_analyze::exact_probabilistic::route::ProbabilityOperations

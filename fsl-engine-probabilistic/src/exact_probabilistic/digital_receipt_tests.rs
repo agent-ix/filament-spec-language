@@ -55,7 +55,7 @@ mod receipt_tests {
             &limits,
             &cancel,
             Some(false),
-            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         let Err(Halt::Undefined(path)) = builder.explore() else {
@@ -111,7 +111,7 @@ mod receipt_tests {
             &limits,
             &cancel,
             None,
-            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         let Err(Halt::Undefined(path)) = builder.explore() else {
@@ -166,7 +166,7 @@ mod receipt_tests {
             &limits,
             &cancel,
             None,
-            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         let Err(Halt::Undefined(path)) = builder.explore() else {

@@ -10,6 +10,7 @@ use fsl_replay::{
     ProbabilityKeyAdmission, ProbabilityProductKey, RegionKey,
 };
 
+#[derive(Clone, Copy)]
 pub(in crate::exact_probabilistic) struct TestProbabilityOperations;
 
 impl ProbabilityOperations for TestProbabilityOperations {

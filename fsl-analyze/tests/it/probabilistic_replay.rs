@@ -484,7 +484,7 @@ fn workload_replay_preserves_weight_shares_and_emits_no_scheduler() {
     let ProbBuild::Built(product) = build_product(
         request,
         &Cancel::new(),
-        &crate::prob_world::native_operations::NativeProbabilityOperations,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
     )
     .unwrap() else {
         panic!("defined product");
@@ -980,7 +980,7 @@ fn fix_round_producer_frontier_and_rational_stops_follow_a_successful_real_solve
     let ProbBuild::Built(product) = build_product(
         request,
         &Cancel::new(),
-        &crate::prob_world::native_operations::NativeProbabilityOperations,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
     )
     .expect("the real model builds under ample limits") else {
         panic!("defined product");

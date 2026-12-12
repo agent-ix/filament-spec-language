@@ -163,7 +163,7 @@ fn a_walk_inside_a_region_takes_no_state_or_edge_slot() {
         match build_product(
             request,
             &Cancel::new(),
-            &crate::prob_world::native_operations::NativeProbabilityOperations,
+            crate::prob_world::native_operations::NativeProbabilityOperations,
         ) {
             Ok(ProbBuild::Built(product)) => (product.states.len(), product.edges.len()),
             other => panic!("the product builds: {other:?}"),

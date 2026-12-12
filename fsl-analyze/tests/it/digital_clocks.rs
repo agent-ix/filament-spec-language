@@ -130,7 +130,7 @@ fn build_with_limits(
             limits,
         },
         &Cancel::new(),
-        &crate::prob_world::native_operations::NativeProbabilityOperations,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
     )
 }
 
@@ -467,7 +467,7 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
                 limits: ExactProbLimits::default(),
             },
             &Cancel::new(),
-            &crate::prob_world::native_operations::NativeProbabilityOperations,
+            crate::prob_world::native_operations::NativeProbabilityOperations,
         );
         assert!(
             matches!(built, Ok(ProbBuild::Built(_))),
@@ -3331,7 +3331,7 @@ fn a_deep_window_residual_is_keyed_by_the_builder_on_a_small_stack() {
                         DEPTH,
                         sorted,
                         &Cancel::new(),
-                        &crate::prob_world::native_operations::NativeProbabilityOperations,
+                        crate::prob_world::native_operations::NativeProbabilityOperations,
                     )
                     .expect("the probe builds")
                 })

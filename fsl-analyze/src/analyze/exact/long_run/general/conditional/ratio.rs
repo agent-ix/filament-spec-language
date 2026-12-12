@@ -53,7 +53,7 @@ fn denominator(
         cancel,
         &mut candidate.meter,
         &mut candidate.retained,
-        &candidate::NativeProbabilityOperations,
+        candidate::NativeProbabilityOperations,
     );
     let solved = match solved {
         Ok(solved) => solved,

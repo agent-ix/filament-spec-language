@@ -58,7 +58,7 @@ pub(super) fn admit(
         limits,
         cancel,
         &mut meter,
-        &candidate::NativeProbabilityOperations,
+        candidate::NativeProbabilityOperations,
     ) {
         Ok(source) => source,
         Err(BuildError::OutsideStage) => return Err(premise()),

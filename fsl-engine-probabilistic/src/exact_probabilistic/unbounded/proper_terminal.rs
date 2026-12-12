@@ -72,7 +72,7 @@ pub fn solve<N: ProbabilityOperations>(
     cancel: &Cancel,
     meter: &mut Meter,
     storage: &mut u64,
-    operations: &N,
+    operations: N,
 ) -> Result<UnboundedResult, UnboundedError> {
     if terminal.len() != product.states.len() {
         return Err(UnboundedError::InvalidState);

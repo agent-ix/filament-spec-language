@@ -1084,7 +1084,7 @@ mod tests {
             &limits,
             cancel,
             true,
-            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .expect("the actual producer regions close");
         let ProbBuild::Built(product) = built else {

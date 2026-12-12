@@ -16,6 +16,7 @@ use ix_trace_rs::trace;
 use serde_json::json;
 
 /// Native fixture operations borrowing the producer's original accounting scope.
+#[derive(Clone, Copy)]
 struct NativeProbabilityOperations;
 
 impl fsl_analyze::exact_probabilistic::route::ProbabilityOperations
@@ -320,9 +321,9 @@ fn route(model: &GeneratedModel, region: bool) -> RouteResult<TimedObservation, 
         limits: ExactProbLimits::default(),
     };
     let build = if region {
-        build_product_with_region_route(request, &Cancel::new(), &NativeProbabilityOperations)
+        build_product_with_region_route(request, &Cancel::new(), NativeProbabilityOperations)
     } else {
-        build_product(request, &Cancel::new(), &NativeProbabilityOperations)
+        build_product(request, &Cancel::new(), NativeProbabilityOperations)
     };
     let product = match build {
         Ok(ProbBuild::Built(product)) => product,

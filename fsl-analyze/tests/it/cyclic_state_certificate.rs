@@ -567,7 +567,7 @@ fn a_storage_stop_while_reading_the_cyclic_subject_names_the_storage_budget() {
     let ProbBuild::Built(product) = build_product(
         request,
         &Cancel::new(),
-        &crate::prob_world::native_operations::NativeProbabilityOperations,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
     )
     .unwrap() else {
         panic!("the cyclic product builds");
@@ -634,7 +634,7 @@ fn cancelling_the_cyclic_subject_check_past_the_rational_budget_keeps_its_cause(
     build_product(
         request(),
         &building,
-        &crate::prob_world::native_operations::NativeProbabilityOperations,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
     )
     .unwrap();
     // The check is one admission and one walk of the same graph the product
@@ -2295,7 +2295,7 @@ fn one_short_of_the_build_and_the_cyclic_check(world: &World, name: &str) -> u64
         build_product(
             request,
             &Cancel::new(),
-            &crate::prob_world::native_operations::NativeProbabilityOperations,
+            crate::prob_world::native_operations::NativeProbabilityOperations,
         )
         .is_ok()
     });
