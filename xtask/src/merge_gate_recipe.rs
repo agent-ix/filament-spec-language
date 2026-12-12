@@ -575,7 +575,11 @@ const PROJECTION_LARGE_INPUTS: &[LargeInput] = &[LargeInput {
     exact: true,
 }];
 
-const fn replay_module(prefix: &'static str, package: &'static str, it_filters: &'static [ItFilter]) -> Rule {
+const fn replay_module(
+    prefix: &'static str,
+    package: &'static str,
+    it_filters: &'static [ItFilter],
+) -> Rule {
     Rule {
         prefix,
         package: Some(package),
@@ -808,11 +812,7 @@ const RULES: &[Rule] = &[
         "fsl-replay-certificate-check",
         REPLAY_PROBABILITY_CONSUMERS,
     ),
-    replay_module(
-        "fsl-replay/src/",
-        "fsl-replay",
-        REPLAY_CONSUMERS,
-    ),
+    replay_module("fsl-replay/src/", "fsl-replay", REPLAY_CONSUMERS),
     replay_module(
         "fsl-replay/src/certificate",
         "fsl-replay",
@@ -824,8 +824,8 @@ const RULES: &[Rule] = &[
         REPLAY_PROBABILITY_CONSUMERS,
     ),
     replay_module(
-        "fsl-replay/src/exact_probabilistic",
-        "fsl-replay",
+        "fsl-replay-base/src/exact_probabilistic",
+        "fsl-replay-base",
         REPLAY_PROBABILITY_CONSUMERS,
     ),
     replay_module(
@@ -834,18 +834,23 @@ const RULES: &[Rule] = &[
         REPLAY_PROBABILITY_CONSUMERS,
     ),
     replay_module(
-        "fsl-replay/src/product_action.rs",
-        "fsl-replay",
+        "fsl-replay-spine/src/spine",
+        "fsl-replay-spine",
         REPLAY_PROBABILITY_CONSUMERS,
     ),
     replay_module(
-        "fsl-replay/src/identity.rs",
-        "fsl-replay",
+        "fsl-replay-base/src/product_action.rs",
+        "fsl-replay-base",
         REPLAY_PROBABILITY_CONSUMERS,
     ),
     replay_module(
-        "fsl-replay/src/limits.rs",
-        "fsl-replay",
+        "fsl-replay-base/src/identity.rs",
+        "fsl-replay-base",
+        REPLAY_PROBABILITY_CONSUMERS,
+    ),
+    replay_module(
+        "fsl-replay-base/src/limits.rs",
+        "fsl-replay-base",
         REPLAY_PROBABILITY_CONSUMERS,
     ),
     replay_module(
@@ -864,18 +869,23 @@ const RULES: &[Rule] = &[
         REPLAY_PROBABILITY_CONSUMERS,
     ),
     replay_module(
+        "fsl-replay-base/src/request",
+        "fsl-replay-base",
+        REPLAY_PROBABILITY_CONSUMERS,
+    ),
+    replay_module(
         "fsl-replay/src/statistical",
         "fsl-replay",
         REPLAY_PROBABILITY_CONSUMERS,
     ),
     replay_module(
-        "fsl-replay/src/model_check/limits",
-        "fsl-replay",
+        "fsl-replay-base/src/model_check/limits",
+        "fsl-replay-base",
         REPLAY_PROBABILITY_CONSUMERS,
     ),
     Rule {
-        prefix: "fsl-analyze/src/exact_probabilistic",
-        package: Some("fsl-analyze"),
+        prefix: "fsl-engine-probabilistic/src/exact_probabilistic",
+        package: Some("fsl-engine-probabilistic"),
         lib: Some(LibRule::SourceModule),
         it_filters: EXACT_CONSUMERS,
         large_input: &[],
@@ -1115,7 +1125,7 @@ const RULES: &[Rule] = &[
         package: Some("fsl-replay"),
         lib: None,
         it_filters: &[ItFilter {
-            package: "xtask",
+            package: "arch-lint",
             rule: ItRule::LibraryExact(
                 "canonical_types::tests::replay_origin_reexport_names_exact_owner_path",
             ),
@@ -3245,7 +3255,12 @@ fn apply_crate_fallback(path: &str, workspace_root: &Path, recipe: &mut Recipe) 
     }
     if matches!(
         package,
-        "fsl-analyze" | "fsl-package" | "fsl-replay" | "fsl-replay-certificate-check" | "fsl-semantics-check" | "fsl-command"
+        "fsl-analyze"
+            | "fsl-package"
+            | "fsl-replay"
+            | "fsl-replay-certificate-check"
+            | "fsl-semantics-check"
+            | "fsl-command"
     ) {
         match package {
             "fsl-analyze" => {
@@ -3398,6 +3413,7 @@ fn library_root(package: &str) -> PathBuf {
     match package {
         "filament-spec-language" => PathBuf::from("src/lib.rs"),
         "xtask" => PathBuf::from("xtask/src/lib.rs"),
+        "arch-lint" => PathBuf::from("tools/arch-lint/lib.rs"),
         "fsl-probability-check" => PathBuf::from("tools/fsl-probability-check/src/lib.rs"),
         _ => PathBuf::from(package).join("src/lib.rs"),
     }
