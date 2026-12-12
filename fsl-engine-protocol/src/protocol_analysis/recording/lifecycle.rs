@@ -3707,12 +3707,7 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         RecordingRefusal,
     >,
 ) -> Result<Arc<super::RecordingAssessment>, RecordingRefusal> {
-    let super::NativeSubject {
-        system,
-        original,
-        cancel,
-        locus,
-    } = native;
+    let super::NativeSubject { system, .. } = native;
     if !same_original_scope(input, &document.protocol, system) {
         return Err(RecordingRefusal::fault(
             "recording-original-native-scope",
@@ -3917,7 +3912,7 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
         system,
         original,
         cancel,
-        locus,
+        ..
     } = native;
     // Full N/final L is the only authority scope. A cut folded step does not
     // become a new native step, nor expose a future observation relationship.
