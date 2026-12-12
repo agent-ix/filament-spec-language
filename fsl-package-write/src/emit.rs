@@ -598,58 +598,7 @@ fn locate_output_limit(refusal: EmitRefusal, graph: &SourceCheckedGraph) -> Emit
 /// clause's [`NodeKey`], claim occurrence and optional quantified trace, so a
 /// reader finds a declaration's row without wire node identities (FR-522
 
-/// A protocol's result from checked-package emission (FR-383).
-#[derive(Debug)]
-pub enum ProtocolEmissionResult<'a> {
-    /// The declaration emitted its checked clause and owned nodes. The node
-    /// records retain structural operand ids, so a sibling protocol cannot
-    /// change their bytes by shifting package-level index segments.
-    Emitted {
-        /// The authored protocol declaration name.
-        declaration: String,
-        /// The structural identity of the emitted clause.
-        clause_key: NodeKey,
-        /// The protocol-owned semantic nodes in canonical package order,
-        /// with structural operand ids and no package-level index segments.
-        nodes: Vec<serde_json::Value>,
-    },
-    /// The declaration was refused during checking. Independent results are
-    /// retained alongside this refusal.
-    Refused {
-        /// The authored protocol declaration name.
-        declaration: String,
-        /// The declaration's index in the original source unit.
-        source_index: usize,
-        /// The span of the declaration's name.
-        declaration_span: fsl_foundation::Span,
-        /// The first typed refusal attributed to this declaration.
-        refusal: &'a fsl_semantics::check::SemanticCheckRefusal,
-    },
-    /// The protocol could not finish within its shared checking budget.
-    Incomplete {
-        /// The authored protocol declaration name.
-        declaration: String,
-        /// The typed S3 work-limit refusal.
-        limit: fsl_semantics::check::StageLimitCause,
-    },
-}
-
-/// The unit-level result of emitting independent protocol results.
-#[derive(Debug)]
-pub enum ProtocolEmissionAggregate<'a> {
-    /// Every protocol declaration emitted successfully.
-    Emitted,
-    /// At least one protocol was refused; no package is admitted.
-    Refused {
-        /// The first refused protocol's primary record.
-        primary: &'a fsl_semantics::check::SemanticCheckRefusal,
-    },
-    /// No protocol was refused, but at least one is incomplete.
-    Incomplete {
-        /// The first incomplete protocol's typed limit.
-        primary: fsl_semantics::check::StageLimitCause,
-    },
-}
+pub use fsl_package_base::internal::source::{ProtocolEmissionAggregate, ProtocolEmissionResult};
 
 /// Per-protocol results and the aggregate emission decision.
 pub struct ProtocolEmission<'a> {
@@ -13580,6 +13529,7 @@ pub(crate) use use_locations::{
 mod monitor_plan;
 #[cfg(feature = "std")]
 mod provision;
+mod source_writer;
 #[cfg(feature = "std")]
 pub use provision::provide_package;
 pub(crate) mod protocol_locations;

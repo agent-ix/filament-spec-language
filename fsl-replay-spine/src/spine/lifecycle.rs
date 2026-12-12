@@ -15,7 +15,7 @@
 //! reads no clock.
 //!
 //! [`CheckedUnit`] and [`EmittedUnit`] hold the stage outputs
-//! `fsl_package::CheckedPackage` and `fsl_package_base::EmittedPackage` with the
+//! `fsl_package_base::CheckedPackage` and `fsl_package_base::EmittedPackage` with the
 //! sources the unit was compiled from, which the package's replay needs and
 //! the stage types do not carry.
 //!
@@ -53,8 +53,12 @@ use fsl_foundation::source::Source;
 use fsl_foundation::Setting;
 use fsl_foundation::SyntaxLimit;
 use fsl_foundation::{Code, SourceIdentity};
-use fsl_package as pkg;
-use fsl_package::{read_import_view, AdmittedPackages, Emission, Import, ImportViewRefusal};
+use fsl_package_base as pkg;
+use fsl_package_base::Import;
+use fsl_package_base::internal::source::{ProtocolEmissionAggregate, ProtocolEmissionResult, ProtocolProvision};
+use super::SourceWriter;
+use fsl_package_base::Emission;
+use fsl_package_read::{AdmittedPackages, ImportViewRefusal};
 use fsl_semantics::check::{
     resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause, KeyFault,
     Obligation, OperandText, PackageDeclarations, SemanticCheckRefusal,
@@ -1890,11 +1894,11 @@ pub struct CheckControls<'a> {
 /// and dependency input (ADR-015 D-1, FR-099, FR-278). The S4 source
 /// resolution compiles each library the unit's `import`s reach, against the
 /// same package input, dependency input and limits.
-pub fn check<'a>(
+pub fn check<'a, W: SourceWriter>(
     subject: impl Into<CheckSubject<'a>>,
     options: UnitCheckOptions<'_>,
 ) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
-    check_controlled(subject.into(), options, CheckControls::default())
+    check_controlled::<W>(subject.into(), options, CheckControls::default())
 }
 
 /// [`check`] with the caller's exact profile-definition registry. Profile
@@ -1902,7 +1906,7 @@ pub fn check<'a>(
 /// successful checked units and check refusals. The closure result is
 /// independent of protocol use-site-kind admission.
 #[implements("FR-508-AC-1")]
-pub fn check_with_profile_catalog<'a>(
+pub fn check_with_profile_catalog<'a, W: SourceWriter>(
     subject: impl Into<CheckSubject<'a>>,
     profile_catalog: ProfileCatalogInput<'_>,
     options: UnitCheckOptions<'_>,
@@ -1922,7 +1926,7 @@ pub fn check_with_profile_catalog<'a>(
         extension_catalog: Some(profile_catalog),
         ..CheckControls::default()
     };
-    match check_controlled(subject, options, controls) {
+    match check_controlled::<W>(subject, options, controls) {
         Ok(staged) => {
             let work = staged.work();
             let mut checked = staged.into_value();
@@ -2005,15 +2009,15 @@ fn resolve_protocol_profile_uses(
 /// unit shares the same checked package; its report and `source()` are bound
 /// to its own parse. Imports are resolved over the combined list. The
 /// options' selections apply to every unit of the list.
-pub fn check_units(
+pub fn check_units<W: SourceWriter>(
     admitted: &AdmittedUnitList,
     options: UnitCheckOptions<'_>,
 ) -> Result<Staged<Vec<CheckedUnit>>, FrontEndFailure> {
-    check_units_controlled(admitted, options, CheckControls::default())
+    check_units_controlled::<W>(admitted, options, CheckControls::default())
 }
 
 #[doc(hidden)]
-pub fn check_units_controlled(
+pub fn check_units_controlled<W: SourceWriter>(
     admitted: &AdmittedUnitList,
     options: UnitCheckOptions<'_>,
     controls: CheckControls<'_>,
@@ -2056,6 +2060,7 @@ pub fn check_units_controlled(
             .first()
             .expect("an AdmittedUnitList is non-empty");
         let mut resolution = Resolution {
+            producer: std::marker::PhantomData::<W>,
             dependencies,
             packages: &models.packages,
             continuation_source: first.source().reference().clone(),
@@ -2180,12 +2185,12 @@ pub fn check_units_controlled(
 #[implements("FR-503-AC-5")]
 #[implements("FR-503-AC-6")]
 #[doc(hidden)]
-pub fn check_for_continuation(
+pub fn check_for_continuation<W: SourceWriter>(
     subject: CheckSubject<'_>,
     options: UnitCheckOptions<'_>,
     function_modes: Option<&BTreeMap<String, CheckMode>>,
 ) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
-    check_controlled(
+    check_controlled::<W>(
         subject,
         options,
         CheckControls {
@@ -2197,7 +2202,7 @@ pub fn check_for_continuation(
 }
 
 #[doc(hidden)]
-pub fn check_controlled(
+pub fn check_controlled<W: SourceWriter>(
     subject: CheckSubject<'_>,
     options: UnitCheckOptions<'_>,
     controls: CheckControls<'_>,
@@ -2243,6 +2248,7 @@ pub fn check_controlled(
             .check_unit_owner(parsed.source().identity())
             .map_err(|refusal| Box::new(CompileRefusal::DependencyInput(refusal)))?;
         let mut resolution = Resolution {
+            producer: std::marker::PhantomData::<W>,
             dependencies,
             packages: &models.packages,
             continuation_source: parsed.source().reference().clone(),
@@ -2355,30 +2361,23 @@ pub fn check_controlled(
 
 /// E4: emit `checked` as `filament.checked-package/v2` bytes with its source
 /// provision (FR-278). It runs no stage up to S4.
-pub fn package(
+pub fn package<W: SourceWriter>(
     checked: &CheckedUnit,
     limits: PackageEmissionLimits,
     cancel: &Cancel,
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
-    package_with_temporal_selections(checked, &[], limits, cancel)
+    package_with_temporal_selections::<W>(checked, &[], limits, cancel)
 }
 
 /// E4 with the explicit clock configuration for each configured temporal
 /// declaration, keyed by its checked source and exact locus.
-pub fn package_with_temporal_selections(
+pub fn package_with_temporal_selections<W: SourceWriter>(
     checked: &CheckedUnit,
     selections: &[fsl_package_base::TemporalClockSelection],
     limits: PackageEmissionLimits,
     cancel: &Cancel,
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
-    package_with_temporal_selections_impl(
-        checked,
-        selections,
-        limits,
-        cancel,
-        #[cfg(feature = "test-support")]
-        None,
-    )
+    package_with_temporal_selections_impl::<W>(checked, selections, limits, cancel, W::protocols)
 }
 
 /// E4 test-support route using a caller-owned per-emission observer.
@@ -2391,15 +2390,33 @@ pub fn package_with_temporal_selections_and_probe(
     cancel: &Cancel,
     probe: &mut dyn fsl_package::test_support::EmitProbe,
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
-    package_with_temporal_selections_impl(checked, selections, limits, cancel, Some(probe))
+    package_with_temporal_selections_impl::<fsl_package::UseEmissionBudget>(
+        checked, selections, limits, cancel,
+        |owner, package, selections, limits, cancel| {
+            let probe = std::cell::RefCell::new(probe);
+            fsl_package::source_emission_operation(package, owner)?
+                .emit(&fsl_package::EmitRequest::new(limits)
+                    .selections(selections)
+                    .cancel(cancel)
+                    .probe(&probe)
+                    .protocol_results())
+                .map(Into::into)
+        },
+    )
 }
 
-fn package_with_temporal_selections_impl(
+fn package_with_temporal_selections_impl<W: SourceWriter>(
     checked: &CheckedUnit,
     selections: &[fsl_package_base::TemporalClockSelection],
     limits: PackageEmissionLimits,
     cancel: &Cancel,
-    #[cfg(feature = "test-support")] probe: Option<&mut dyn fsl_package::test_support::EmitProbe>,
+    produce: impl for<'a> FnOnce(
+        &'a mut W,
+        &'a pkg::CheckedPackage,
+        &[pkg::TemporalClockSelection],
+        pkg::EmitLimits,
+        &Cancel,
+    ) -> Result<ProtocolProvision<'a>, pkg::EmitRefusal>,
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
     stage(
         cancel,
@@ -2439,32 +2456,19 @@ fn package_with_temporal_selections_impl(
                 })
                 .cloned()
                 .collect();
-            let mut owner = pkg::UseEmissionBudget::new(limits.emit(), cancel);
+            // This E4 request pays for its own traversal, borrowing the
+            // original checked source captures under the caller's limits.
+            let mut owner = W::begin(limits.emit(), cancel);
             let protocol_emission = charged(cancel, &mut work.e4, || {
-                // E4 is an explicit independent request: it supplies its own
-                // owner under the caller's limits and cancellation, borrows the
-                // retained source captures, and pays its own traversal.
-                let mut operation =
-                    pkg::source_emission_operation(&checked.package, &mut owner)?;
-                let request = pkg::EmitRequest {
-                    temporal_selections: Some(&own),
-                    cancel: Some(cancel),
-                    ..pkg::EmitRequest::new(limits.emit())
-                };
-                #[cfg(feature = "test-support")]
-                if let Some(probe) = probe {
-                    let probe = std::cell::RefCell::new(probe);
-                    return operation.emit(&request.probe(&probe).protocol_results());
-                }
-                operation.emit(&request.protocol_results())
+                produce(&mut owner, &checked.package, &own, limits.emit(), cancel)
             })
             .map_err(emit_refusal)?;
             let results = merge_emission_results(
                 &checked.protocol_results,
                 lifecycle_emission_results(&protocol_emission, &checked.source),
             );
-            let emission = match protocol_emission.aggregate() {
-                fsl_package::ProtocolEmissionAggregate::Emitted => {
+            let emission = match &protocol_emission.aggregate {
+                ProtocolEmissionAggregate::Emitted => {
                     if checked.protocol_failure.is_some()
                         || results
                             .iter()
@@ -2481,7 +2485,7 @@ fn package_with_temporal_selections_impl(
                         );
                         return Err(StageError::with_protocol_results(refusal, results));
                     }
-                    protocol_emission.emission().ok_or_else(|| {
+                    protocol_emission.emission.as_ref().ok_or_else(|| {
                         Box::new(CompileRefusal::Emit(
                             fsl_package_base::EmitRefusal::NothingToEmit {
                                 omitted: Vec::new(),
@@ -2490,7 +2494,7 @@ fn package_with_temporal_selections_impl(
                         ))
                     })?
                 }
-                fsl_package::ProtocolEmissionAggregate::Refused { .. } => {
+                ProtocolEmissionAggregate::Refused { .. } => {
                     let refusal = checked.protocol_failure.as_ref().map_or_else(
                         || {
                             Box::new(check_failure(
@@ -2512,7 +2516,7 @@ fn package_with_temporal_selections_impl(
                     );
                     return Err(StageError::with_protocol_results(refusal, results));
                 }
-                fsl_package::ProtocolEmissionAggregate::Incomplete { primary } => {
+                ProtocolEmissionAggregate::Incomplete { primary } => {
                     let limit =
                         LimitExceeded::new(primary.kind.setting(), primary.limit, primary.actual)
                             .at(primary.region.clone().map(Locus::Region));
@@ -2579,14 +2583,14 @@ fn merge_emission_results(
 );
 
 fn lifecycle_emission_results(
-    emission: &fsl_package::ProtocolEmission<'_>,
+    emission: &ProtocolProvision<'_>,
     source: &Source,
 ) -> Vec<super::ProtocolResult> {
     emission
-        .results()
+        .results
         .iter()
         .map(|result| match result {
-            fsl_package::ProtocolEmissionResult::Emitted {
+            ProtocolEmissionResult::Emitted {
                 declaration,
                 clause_key,
                 nodes,
@@ -2595,7 +2599,7 @@ fn lifecycle_emission_results(
                 clause_key: format!("{clause_key:?}"),
                 nodes: nodes.clone(),
             },
-            fsl_package::ProtocolEmissionResult::Refused {
+            ProtocolEmissionResult::Refused {
                 declaration,
                 source_index,
                 declaration_span,
@@ -2612,7 +2616,7 @@ fn lifecycle_emission_results(
                     .unwrap_or_else(|| "unknown-cause".to_owned()),
                 locus: region(source.reference(), *declaration_span).map(Locus::Region),
             },
-            fsl_package::ProtocolEmissionResult::Incomplete { declaration, limit } => {
+            ProtocolEmissionResult::Incomplete { declaration, limit } => {
                 super::ProtocolResult::Incomplete {
                     declaration: declaration.clone(),
                     limit: LimitExceeded::new(limit.kind.setting(), limit.limit, limit.actual)
@@ -3391,21 +3395,13 @@ fn emit_refusal(refusal: fsl_package_base::EmitRefusal) -> Box<CompileRefusal> {
 /// E4 over one checked package, refusing a wire that would omit nodes: a
 /// package missing part of the checked graph is partial output, which E4
 /// never writes (ADR-011 §2.3).
-fn emit_unit(
+fn emit_unit<W: SourceWriter>(
     package: &pkg::CheckedPackage,
     selections: &[fsl_package_base::TemporalClockSelection],
     cancel: &Cancel,
     limits: PackageEmissionLimits,
 ) -> Result<Emission, Box<CompileRefusal>> {
-    let emission = pkg::original_source_operation(package)
-        .and_then(|mut operation| {
-            operation.emit(
-                &fsl_package::EmitRequest::new(limits.emit())
-                    .selections(selections)
-                    .cancel(cancel)
-                    .dependency(),
-            )
-        })
+    let emission = W::dependency(package, selections, limits.emit(), cancel)
         .map_err(emit_refusal)?;
     if !emission.omitted().is_empty() {
         return Err(Box::new(CompileRefusal::Omitted(
@@ -3504,7 +3500,8 @@ fn resolved_libraries_for_unit(
 }
 
 /// One compile's S4 source resolution state (ADR-015 D-1).
-struct Resolution<'a> {
+struct Resolution<'a, W> {
+    producer: std::marker::PhantomData<W>,
     dependencies: &'a DependencyInput,
     packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     continuation_source: RawSourceRef,
@@ -3677,7 +3674,7 @@ fn unwind(libraries: &[Library], refusal: Box<CompileRefusal>) -> Box<CompileRef
         .fold(refusal, |refusal, library| wrap(&library.identity, refusal))
 }
 
-impl<'a> Resolution<'a> {
+impl<'a, W: SourceWriter> Resolution<'a, W> {
     /// Charge one library's emitted package against the `replay.input_bytes`
     /// allowance, refusing before the package is read back and before any
     /// later library or the importing unit is compiled.
@@ -4002,9 +3999,9 @@ impl<'a> Resolution<'a> {
         let by_name_clocks = self
             .clocks
             .filter(|_| self.temporal_selections_for(&frame.raw).is_empty());
-        let mut source_use = pkg::UseEmissionBudget::new(limits.package.emit(), cancel);
+        let mut source_use = W::begin(limits.package.emit(), cancel);
         let graph = match charged(cancel, &mut self.work.s3, || {
-            source_use.check_source(
+            source_use.prepare(
                 declarations,
                 self.check_mode,
                 limits.checking,
@@ -4017,7 +4014,7 @@ impl<'a> Resolution<'a> {
                 let refusals = match failure {
                     fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals) => refusals,
                     fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal) => {
-                        return Err(emit_refusal(pkg::UseEmissionBudget::source_refusal(
+                        return Err(emit_refusal(W::source_refusal(
                             refusal,
                         )))
                     }
@@ -4081,14 +4078,13 @@ impl<'a> Resolution<'a> {
                     })
                 })?
         };
+        let original = graph.source_use_identity();
         charged(cancel, &mut self.work.s4, || {
-            pkg::link_with_prepared(
-                graph,
-                links,
-                self.limits.package.emit(),
-                source_use,
-            )
-            .map_err(Box::new)
+            let package = source_use.link(graph, links, self.limits.package.emit())?;
+            if !original.matches(package.checker_record()) {
+                return Err(Box::new(pkg::LinkRefusal::SourceUseOwnerRequired));
+            }
+            Ok(package)
         })
         .map_err(|refusal| Box::new(CompileRefusal::Link(*refusal)))
     }
@@ -4171,12 +4167,12 @@ impl<'a> Resolution<'a> {
             }
             let cancel = self.cancel;
             let selections = match self.clocks.filter(|_| by_name) {
-                Some(clocks) => super::request_library_selections(clocks, &package, &locator)
+                Some(clocks) => super::request_library_selections::<W>(clocks, &package, &locator)
                     .map_err(|refusal| unwind(&libraries, refusal))?,
                 None => self.temporal_selections_for(&source),
             };
             let emission = charged(cancel, &mut self.work.e4, || {
-                emit_unit(&package, &selections, cancel, self.limits.package)
+                emit_unit::<W>(&package, &selections, cancel, self.limits.package)
             })
             .map_err(|refusal| unwind(&libraries, refusal))?;
             let Some(done) = libraries.pop() else {
@@ -4193,16 +4189,20 @@ impl<'a> Resolution<'a> {
                 .imports
                 .get(parent.next)
                 .and_then(|import| region(&parent.raw, import.span));
-            let view = read_import_view(
-                &package,
-                &emission,
-                done.identity.clone(),
-                self.packages,
-                &mut self.admitted,
-                self.limits.imports,
-                self.limits.package.emit(),
-            )
-            .map_err(|refusal| {
+            let view = W::dependencies(&package, self.limits.package.emit(), Some(&self.admitted))
+                .and_then(|dependencies| {
+                    let closure = pkg::ClosureProvision::new(dependencies, emission.evidence().clone());
+                    fsl_package_read::read_import_view(
+                        emission.package(),
+                        package.checker_record().source().clone(),
+                        done.identity.clone(),
+                        self.packages,
+                        &mut self.admitted,
+                        self.limits.imports,
+                        &closure,
+                    )
+                })
+                .map_err(|refusal| {
                 unwind(
                     &libraries,
                     Box::new(CompileRefusal::Import {
@@ -4242,7 +4242,7 @@ impl<'a> Resolution<'a> {
             Some(clocks) if explicit.is_empty() => frame
                 .source_units
                 .iter()
-                .flat_map(|unit| super::request_check_selections(clocks, unit))
+                .flat_map(|unit| super::request_check_selections::<W>(clocks, unit))
                 .collect(),
             _ => explicit,
         }

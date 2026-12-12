@@ -214,7 +214,7 @@ fn call(function: &str, arguments: Vec<CallArgument>) -> Call {
 }
 
 fn run_fixture(bytes: &str, call: &Call) -> Result<CallOutcome, Box<RunRefusal>> {
-    run(crate::RunRequest::new(
+    run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
         fixture_unit("spine-run.native", bytes),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
@@ -248,7 +248,7 @@ fn run_division_fixture(
     call: &Call,
     law: Option<crate::AdmittedIntegerDivision>,
 ) -> Result<CallOutcome, Box<RunRefusal>> {
-    crate::spine::run(crate::RunRequest {
+    crate::spine::run::<fsl_package::UseEmissionBudget>(crate::RunRequest {
         integer_division: law,
         ..crate::RunRequest::new(
             fixture_unit("spine-run.native", bytes),
@@ -395,7 +395,7 @@ fn tc_792_source_compiled_lookup_driver_preserves_present_and_absent_paths() {
     );
     let (objects, population, present, absent) = lookup_driver_context(&fixture);
     let invoke = |reference| {
-        run(crate::RunRequest::new(
+        run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
             fixture_unit("tc-792-lookup.native", &fixture.source),
             &fixture.packages,
             &DependencyInput::default(),
@@ -451,7 +451,7 @@ fn tc_792_source_driver_admits_unused_parameters_before_body_evaluation() {
         present.object_type().clone(),
         present.object().clone(),
     );
-    let refusal = run(crate::RunRequest::new(
+    let refusal = run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
         fixture_unit("tc-792-lookup.native", &fixture.source),
         &fixture.packages,
         &DependencyInput::default(),
@@ -495,7 +495,7 @@ fn tc_792_source_driver_binding_precedence_precedes_value_admission() {
         "function query using v(p: Population<M::Gadget>[1], r: M::Gadget): M::Gadget pure { lookup<M::Gadget>(p, r) absent refused }",
     );
     let (objects, _, _, _) = lookup_driver_context(&fixture);
-    let refusal = run(crate::RunRequest::new(
+    let refusal = run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
         fixture_unit("tc-792-lookup.native", &fixture.source),
         &fixture.packages,
         &DependencyInput::default(),
@@ -534,7 +534,7 @@ fn tc_792_source_driver_cancellation_returns_no_lookup_result() {
     let (objects, population, _, _) = lookup_driver_context(&fixture);
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
-    let refusal = run(crate::RunRequest::new(
+    let refusal = run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
         fixture_unit("tc-792-lookup.native", &fixture.source),
         &fixture.packages,
         &DependencyInput::default(),
@@ -595,7 +595,7 @@ fn tc_792_typed_call_contract_is_not_an_integer_only_facade() {
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
     };
-    let result = run(crate::RunRequest::new(
+    let result = run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
         fixture_unit("spine-model.native", &crate::spine::spine_model::unit()),
         &fsl_model_intake::package_input([crate::spine::spine_model::DOCUMENT]).unwrap(),
         &DependencyInput::default(),
@@ -665,7 +665,7 @@ fn tc_792_driver_returns_the_admitted_reference_identity() {
     let models = crate::spine::select(&parsed, &packages, SpineLimits::default().model, &cancel)
         .unwrap()
         .into_value();
-    let checked = crate::spine::check(
+    let checked = crate::spine::check::<fsl_package::UseEmissionBudget>(
         &parsed,
         crate::spine::UnitCheckOptions::new(
             "fixture".to_owned(),
@@ -711,7 +711,7 @@ fn tc_792_driver_returns_the_admitted_reference_identity() {
     )
     .unwrap();
     let objects = fsl_semantics::model::object_environment::ObjectEnvironment::new(world);
-    let outcome = run(crate::RunRequest::new(
+    let outcome = run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
         crate::CompileUnit {
             source: source(),
             package_name: "fixture".to_owned(),
@@ -1252,7 +1252,7 @@ fn tc_792_lookup_present_absent_malformed_and_accounting_vectors_preserve_owners
 #[trace("TC-452", "FR-100-AC-7")]
 #[test]
 fn tc_452_seven_completes_and_agrees_with_compile() {
-    let outcome = run(crate::RunRequest::new(
+    let outcome = run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
         fixture_unit("spine-run.native", FIXTURE),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
@@ -1279,7 +1279,7 @@ fn tc_452_seven_completes_and_agrees_with_compile() {
 #[trace("TC-450", "FR-100-AC-3")]
 #[test]
 fn tc_450_step_6_libraries_and_models_both_present_runs() {
-    let outcome = run(crate::RunRequest::new(
+    let outcome = run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
         fixture_unit("spine-run.native", FIXTURE),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
@@ -1442,7 +1442,7 @@ fn tc_451_step_7_zero_work_units_is_incomplete() {
 }
 
 fn run_limited(limits: SpineLimits, call: &Call) -> Result<CallOutcome, Box<RunRefusal>> {
-    run(crate::RunRequest::new(
+    run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
         fixture_unit("spine-run.native", FIXTURE),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
@@ -2665,7 +2665,7 @@ fn run_cancellation_keeps_its_original_cause() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
-        let refusal = run(crate::RunRequest::new(
+        let refusal = run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
             fixture_unit("spine-run.native", SUPPLIED_UNIT),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
@@ -2758,7 +2758,7 @@ fn a_record_argument_beyond_a_unit_bound_refuses_at_its_field() {
             }}}),
             selected_object: None,
         }];
-        run(crate::RunRequest::new(
+        run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
             fixture_unit("bounded.native", &fixture.source),
             &fixture.packages,
             &DependencyInput::default(),
@@ -2818,7 +2818,7 @@ fn a_unit_bound_reaches_every_slot_of_a_composite_argument() {
             value,
             selected_object: None,
         }];
-        run(crate::RunRequest::new(
+        run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
             fixture_unit("bounded.native", &fixture.source),
             &fixture.packages,
             &DependencyInput::default(),
@@ -2926,7 +2926,7 @@ fn a_unit_bound_path_is_spelled_in_the_canonical_form_the_caller_wrote() {
                 selected_object: None,
             })
             .collect();
-        run(crate::RunRequest::new(
+        run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
             fixture_unit("bounded.native", &fixture.source),
             &fixture.packages,
             &DependencyInput::default(),
@@ -3025,7 +3025,7 @@ fn a_constant_beyond_a_unit_bound_is_refused_where_a_body_writes_it() {
     };
     let check = |function: &str| {
         let fixture = fixture_of(function);
-        run(crate::RunRequest::new(
+        run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
             fixture_unit("bounded.native", &fixture.source),
             &fixture.packages,
             &DependencyInput::default(),

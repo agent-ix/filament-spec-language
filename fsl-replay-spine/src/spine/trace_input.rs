@@ -363,7 +363,7 @@ pub struct TraceBinding {
     /// The clock binding name the trace asserts.
     pub clock_name: String,
     /// The clock configuration the trace asserts.
-    pub parameters: fsl_package::ClockConfiguration,
+    pub parameters: filament_contract_model::ClockConfiguration,
 }
 
 /// One timestamped atom valuation, absent from its observation, named by
