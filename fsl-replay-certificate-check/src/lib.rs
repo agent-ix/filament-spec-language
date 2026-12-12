@@ -139,7 +139,7 @@ use product_action::{
 };
 use reference_codec::{ReferenceCodecError, ReferenceScope};
 use refinement::read::vocabulary::{RefinementRead, RefinementWorld};
-use refinement::{read_package_refinement, OpenArgumentRows, SubjectRefusal};
+use refinement::{OpenArgumentRows, SubjectRefusal};
 use request::{
     ByteProvision, PackageMemberCause, ReplayPackage, ReplayPackageAdmissionRefusal, ReplayRequest,
     ReplayRequestRefusal,
