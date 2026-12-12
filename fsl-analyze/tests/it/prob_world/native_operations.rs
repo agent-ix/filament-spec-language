@@ -178,7 +178,7 @@ impl<'a> fsl_analyze::exact_probabilistic::route::ProbabilityFunding<'a>
         &mut self,
         key: &fsl_replay::ProbabilityProductKey,
         instance: &filament_exact::ObjectReference,
-        phase: fsl_replay_base::product_action::ActivationPhase,
+        phase: fsl_replay::ActivationPhase,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         cancel: &filament_exact::Cancel,
     ) -> Result<fsl_replay::ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
