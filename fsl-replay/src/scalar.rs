@@ -158,10 +158,12 @@ impl ScalarOperand {
         }
     }
 
+    #[implements("FR-357-AC-7")]
     pub(crate) fn exact(&self) -> Integer {
         Integer::from(self.value)
     }
 
+    #[implements("FR-357-AC-9")]
     pub(crate) fn admitted(&self) -> bool {
         self.range.contains(&self.exact())
     }
