@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Box and native-source custody at the hyper terminal retention boundary.
 
-use super::super::*;
-use crate::model_check::hyper_outcome::BoundCovers;
+use fsl_replay_base::proof_result::*;
+use fsl_replay_base::model_check::hyper_outcome::BoundCovers;
 use crate::model_check::hyper_settle::{LimitOrigin, UsedLimit};
-use crate::ReachedLimit;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::settle::{Execution, ResultLabel, Truth, EXPLICIT_STATE};
-use crate::proof_result::settlement::{HyperTerminalRetentionError, TerminalRecordSettlement};
+use crate::settle::settlement::{HyperTerminalRetentionError, TerminalRecordSettlement};
+use fsl_foundation::{BackendId, RequestIndex};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
 use ix_trace_rs::trace;
 use std::sync::Arc;
@@ -18,8 +19,8 @@ fn owner(bytes: u64) -> OutputAdmission {
     })
 }
 
-fn report(value: TerminalValue) -> Box<crate::HyperRecord> {
-    Box::new(crate::HyperRecord {
+fn report(value: TerminalValue) -> Box<crate::model_check::hyper_settle::HyperRecord> {
+    Box::new(crate::model_check::hyper_settle::HyperRecord {
         certificates: Vec::new(),
         exploration: None,
         value,
@@ -44,7 +45,7 @@ fn report(value: TerminalValue) -> Box<crate::HyperRecord> {
     })
 }
 
-fn assert_metadata(report: &crate::HyperRecord) {
+fn assert_metadata(report: &crate::model_check::hyper_settle::HyperRecord) {
     assert!(report.certificates.is_empty());
     assert!(report.exploration.is_none());
     assert_eq!(report.label, ResultLabel::Unsupported);
@@ -79,7 +80,7 @@ fn hyper_retaining_denial_restores_original_box_value_and_metadata() {
             predicate: "original-source".repeat(16),
         },
     ));
-    let identity = original.as_ref() as *const crate::HyperRecord;
+    let identity = original.as_ref() as *const crate::model_check::hyper_settle::HyperRecord;
     let TerminalValue::Unsupported(UnavailabilityCause::RecoveryView { predicate }) =
         &original.value
     else {
@@ -120,7 +121,7 @@ fn hyper_retaining_preserves_box_and_one_source_with_same_owner_reuse() {
             predicate: "original-source".repeat(16),
         },
     ));
-    let identity = original.as_ref() as *const crate::HyperRecord;
+    let identity = original.as_ref() as *const crate::model_check::hyper_settle::HyperRecord;
     let TerminalValue::Unsupported(UnavailabilityCause::RecoveryView { predicate }) =
         &original.value
     else {
@@ -177,7 +178,7 @@ fn hyper_retaining_rejects_raw_and_shared_refutation_before_retention() {
     let shared = TerminalValue::Shared(Arc::new(TerminalValue::Refuted));
     for value in [TerminalValue::Refuted, shared] {
         let original = report(value);
-        let identity = original.as_ref() as *const crate::HyperRecord;
+        let identity = original.as_ref() as *const crate::model_check::hyper_settle::HyperRecord;
         let mut output = owner(0);
         let HyperTerminalRetentionError::Terminal { original, refusal } = TerminalRecord::of_hyper(
             RequestIndex::new(0),
@@ -203,7 +204,7 @@ fn hyper_retaining_rejects_raw_and_shared_refutation_before_retention() {
 #[trace("FSpec-FR-331-AC-87")]
 fn hyper_retaining_fixed_value_keeps_original_box_without_storage_admission() {
     let original = report(TerminalValue::Failed);
-    let identity = original.as_ref() as *const crate::HyperRecord;
+    let identity = original.as_ref() as *const crate::model_check::hyper_settle::HyperRecord;
     let mut output = owner(0);
     let (terminal, original) = TerminalRecord::of_hyper(
         RequestIndex::new(0),

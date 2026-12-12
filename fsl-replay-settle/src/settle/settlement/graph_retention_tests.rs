@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native graph metadata and source identity across owner-funded retention.
 
-use super::super::*;
-use crate::ReachedLimit;
+use fsl_replay_base::proof_result::*;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_foundation::{BackendId, RequestIndex};
 use crate::model_check::settle::{Execution, ResultLabel, Truth, EXPLICIT_STATE};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
 use ix_trace_rs::trace;
@@ -14,8 +15,8 @@ fn owner(bytes: u64) -> OutputAdmission {
     })
 }
 
-fn report(value: TerminalValue) -> crate::StateGraphRecord {
-    crate::StateGraphRecord {
+fn report(value: TerminalValue) -> fsl_replay_base::proof_result::state_graph_record::StateGraphRecord {
+    fsl_replay_base::proof_result::state_graph_record::StateGraphRecord {
         value,
         state_constraint: true,
         label: ResultLabel::Unsupported,
@@ -41,7 +42,7 @@ fn report(value: TerminalValue) -> crate::StateGraphRecord {
     }
 }
 
-fn assert_metadata(record: &crate::StateGraphRecord) {
+fn assert_metadata(record: &fsl_replay_base::proof_result::state_graph_record::StateGraphRecord) {
     assert!(record.state_constraint);
     assert_eq!(record.label, ResultLabel::Unsupported);
     assert_eq!(record.basis, SettlementBasis::Unavailable);

@@ -12,6 +12,7 @@
 //! false at the bindings ([`super::replay`]).
 
 use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreement;
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use filament_eval::FamilyOutcome;
 use filament_exact::{Cancel, Incomplete, Meter, ScalarLimits};
 use filament_semantic_value::call::InputRefusal;
@@ -28,7 +29,7 @@ use super::{
     request_limits, select, Claim, ReplayRefusal, ScalarIdentityMismatch, Selected,
 };
 use fsl_replay_base::bounds::ReplayLimits;
-use fsl_replay_base::proof_result::{IncompleteCause, InconclusiveCause, TerminalValue};
+use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_replay_base::request::ReplayRequest;
 use crate::scalar::{

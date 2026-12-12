@@ -20,7 +20,8 @@ use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_replay_base::request::ReplayRequest;
 use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreement;
-use fsl_replay_base::proof_result::{IncompleteCause, InconclusiveCause, TerminalValue};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
 use crate::scalar::{
     evaluated, scalar_agreement, Evaluated, GeneratedFault, NativeOutcome, OperandRefusal,
     OperatorClaim, OperatorIdentity, ScalarClaim, ScalarOperation, ScalarOutcome,

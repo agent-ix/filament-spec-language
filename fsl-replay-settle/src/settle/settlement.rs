@@ -18,8 +18,9 @@ use ix_trace_rs::implements;
 use fsl_replay_base::proof_result::settling::{invalid_not_markov, refuted_record, settled_record, SettledEvidence};
 use fsl_replay_base::proof_result::{
     BoundsExploration, BoundsMethod, Certification, ExactBound, ExactEntry, ExactOrBounds,
-    ExactRational, Extremum, ProofBasis, TerminalRecord, TerminalRecordRefusal, TerminalValue,
+    Extremum, ProofBasis, TerminalRecord, TerminalRecordRefusal, TerminalValue,
 };
+use fsl_replay_base::result::terminal_data::ExactRational;
 
 /// The proof bases a checker's accepted certificate yields.
 pub trait ProofBasisSettlement: Sized {

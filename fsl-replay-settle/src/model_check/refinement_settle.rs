@@ -54,8 +54,9 @@ use fsl_replay_base::proof_result::refinement_values::{
     RefinementTraceSettlement, RetainedRefinementReplayParity,
 };
 use fsl_replay_base::proof_result::{
-    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
+    Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
 };
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_certificate_check::refinement::Undetermined;
 use fsl_replay_certificate_check::refinement::{
     LivenessHalf, ProtocolAssumptionWitness, RefinementOutcome, SafetyOutcome, SafetyUndecided,
@@ -821,7 +822,8 @@ mod retained_source_tests {
 mod retained_replay_tests {
     use super::RetainedRefinementTraceSettlement;
     use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
-    use crate::{RefinementTraceSettlement, ReplayResultVerdict, DisagreementCause};
+    use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
+    use fsl_replay_base::result::{ReplayResultVerdict, DisagreementCause};
     use filament_semantic_value::catalog::Category;
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
     use ix_trace_rs::trace;

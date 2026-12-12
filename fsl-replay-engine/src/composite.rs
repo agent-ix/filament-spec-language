@@ -14,8 +14,9 @@ use filament_exact::{Incomplete, ScalarLimits};
 
 use crate::execute::ReplayRefusal;
 use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreement;
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::proof_result::{
-    Certification, IncompleteCause, InconclusiveCause, ProofBasis, TerminalValue,
+    Certification, InconclusiveCause, ProofBasis, TerminalValue,
 };
 use crate::scalar::{
     CompositeEvidence, CompositeIdentity, EqualityOutcome, FalsifiedParity, NativeCause,

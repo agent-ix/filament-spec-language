@@ -36,9 +36,10 @@ use crate::model_check::step_settle::{
 use fsl_replay_base::outcome::ItemLabel;
 use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
 use fsl_replay_base::proof_result::{
-    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis,
+    Certification, InconclusiveCause, ProofBasis, SettlementBasis,
     SharedCertificateLocus, TerminalValue,
 };
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::proof_result::verdict_label::Truth;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;

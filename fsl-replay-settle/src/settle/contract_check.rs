@@ -5,8 +5,9 @@ use fsl_replay_certificate_check::contract_check::{ContractCheckUnsupported, Con
 use fsl_replay_certificate_check::contract_check::{ContractCounterexample, ReadDocument};
 use fsl_replay_base::outcome::engine::ContractOutcome;
 use fsl_replay_base::proof_result::settling::refuted_record;
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
-use fsl_replay_base::proof_result::{IncompleteCause, InconclusiveCause, TerminalRecord};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_replay_base::proof_result::{InconclusiveCause, TerminalRecord};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_eval::simulation::ExpansionLimit;
 use fsl_foundation::{BackendId, RequestIndex};
 

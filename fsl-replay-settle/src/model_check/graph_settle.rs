@@ -13,36 +13,39 @@
 //! built by FR-127's own row builders, so the two maps settle each shared
 //! row alike.
 
+use fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcomeExt as _;
 use filament_exact::Cancel;
 use fsl_foundation::budget::OutputAdmission;
-use fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcomeExt as _;
 use ix_trace_rs::implements;
 
-use crate::certificate::closure::TemporalCertificateCheck;
-use crate::certificate::settlement::ModelCheckSettlementError;
-use crate::certificate::state_graph::{check_state_graph, StateGraphCertificateRequest};
-use crate::StateGraphCertificate;
-use crate::execute::ReplayRefusal;
-use crate::limits::model_check_limits::ModelCheckLimits;
-use crate::model_check::identity::{ClauseRootRefusal, StateGraphIdentity};
-use crate::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_certificate_check::certificate::closure::TemporalCertificateCheck;
+use fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError;
+use fsl_replay_certificate_check::certificate::state_graph::{check_state_graph, StateGraphCertificateRequest};
+use fsl_replay_base::model_check::state_graph_certificate::StateGraphCertificate;
+use fsl_replay_engine::execute::ReplayRefusal;
+use fsl_replay_base::model_check::identity::{ClauseRootRefusal, StateGraphIdentity};
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::settle::{
     row_failed, row_incomplete, row_inconclusive, row_of_check, row_proof, row_proved, row_refused,
-    row_refuted, row_stopped_run, row_stopped_shared_run, Execution, ResultLabel, Row, Truth,
+    row_refuted, row_stopped_run, row_stopped_shared_run,
 };
-use crate::model_check::state_graph::{
+use fsl_replay_base::model_check::settle::vocabulary::Row;
+use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
+use fsl_replay_base::model_check::state_graph::{
     GraphUndefined, GraphWitness, OpenCause, RunEnd, StateGraphInstanceOutcome, StateGraphOutcome,
     WitnessSource,
 };
-use crate::proof_result::{
-    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
+use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
+use fsl_replay_base::proof_result::{
+    Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
 };
-use crate::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 
 use fsl_replay_base::model_check::graph_settle::vocabulary;
 pub use vocabulary::{StateGraphMethod, StateGraphSettlementContext};
 
-pub use crate::proof_result::state_graph_record::StateGraphRecord;
+pub use fsl_replay_base::proof_result::state_graph_record::StateGraphRecord;
 
 /// FR-169: settle `instance`, decided by a run under `method`, as one
 /// terminal record. A `Witnessed` or `Holds` outcome's certificate is checked
@@ -108,8 +111,7 @@ fn settle_shared_state_graph(
         &mut OutputAdmission,
     ) -> Result<GraphReplayResult, ReplayRefusal>,
 ) -> Result<StateGraphRecord, ModelCheckSettlementError> {
-    let (method, subject, claim, temporal_clock_selections) =
-        vocabulary::settlement_inputs(context);
+    let (method, subject, claim, temporal_clock_selections) = vocabulary::settlement_inputs(context);
     let walks_stopped = instance.walks_stopped;
     let initial = subject.simulation.initial.len();
     // FR-410 "Behavior": a claim the request's recompiled package gives no
@@ -173,7 +175,7 @@ fn settle_shared_state_graph(
     // The checker reads its own model input from the package the run's
     // input names (FR-1051 "No producer objects"); the run's input itself
     // is not passed.
-    let Some(checked) = crate::certificate::subject::checked_subject(
+    let Some(checked) = fsl_replay_certificate_check::certificate::subject::checked_subject(
         &subject.simulation,
         subject.proof_bounds.clone(),
     ) else {
@@ -506,7 +508,7 @@ mod stop_custody_tests {
     fn terminal_limit_projection_leaves_the_original_run_cause_unchanged() {
         let cause = Arc::new(IncompleteCause::ResourceExhausted);
         let reached = ReachedLimit {
-            limit: crate::ModelCheckLimit::MaxStates,
+            limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates,
             value: 3,
         };
         let row = row_stopped_shared_run(&cause, Some(reached));
@@ -514,7 +516,7 @@ mod stop_custody_tests {
         assert!(matches!(
             row.value.native_value(),
             TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: crate::ModelCheckLimit::MaxStates,
+                limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates,
                 value: 3,
                 required: None,
             })

@@ -26,7 +26,7 @@ pub use fsl_replay_base::proof_result::protocol_key::{
     ProjectionBoundsDraft, ProjectionKey, ProjectionKeyDraft, ProtocolAnalysisKey,
     ProtocolPremises, RealizabilityKey, RealizabilityKeyDraft,
 };
-pub use crate::result::replay_values::{
+pub use fsl_replay_base::result::replay_values::{
     ProtocolReplayResult, ProtocolReplaySettlement, WalkDisagreement,
 };
 
