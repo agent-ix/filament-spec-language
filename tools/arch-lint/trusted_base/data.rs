@@ -658,8 +658,8 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         "P-12",
         Rule::ProducerCall,
         &[(
-            "with_native_protocol_prefix",
-            &["fsl-replay/src/model_check/replay/native_wire.rs"],
+            "with_producer_native_protocol_prefix",
+            &["fsl-engine-protocol/src/protocol_analysis/native_prefix.rs"],
         )],
     ),
 ];

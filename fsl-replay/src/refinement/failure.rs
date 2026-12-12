@@ -20,15 +20,13 @@ use fsl_eval::simulation::protocol::ProtocolTransition;
 #[cfg(test)]
 mod owned_operation_tests;
 
-impl Undetermined {
-    /// The cause the item settles `inconclusive` with.
-    pub fn cause(&self) -> InconclusiveCause {
-        match self {
-            Self::Mapping(_) => InconclusiveCause::MappingUndetermined,
-            Self::UndecidedSuccessor => InconclusiveCause::UndecidedSuccessor,
-            Self::ProtocolAssumptionNotEstablished(witness) => {
-                InconclusiveCause::ProtocolAssumptionNotEstablished((**witness).clone())
-            }
+/// The cause the item settles `inconclusive` with.
+pub(crate) fn undetermined_cause(undetermined: &Undetermined) -> InconclusiveCause {
+    match undetermined {
+        Undetermined::Mapping(_) => InconclusiveCause::MappingUndetermined,
+        Undetermined::UndecidedSuccessor => InconclusiveCause::UndecidedSuccessor,
+        Undetermined::ProtocolAssumptionNotEstablished(witness) => {
+            InconclusiveCause::ProtocolAssumptionNotEstablished((**witness).clone())
         }
     }
 }

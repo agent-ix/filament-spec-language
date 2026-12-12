@@ -16,7 +16,9 @@
 //! mapped post-state may take, and the set after it is the union of the
 //! accepted ones.
 
-use super::read::{MappingExpression, MappingTarget as StepTarget, RefinementRead, StepMapping};
+use super::read::vocabulary::{
+    MappingExpression, MappingTarget as StepTarget, RefinementRead, StepMapping,
+};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::refinement::CheckedStepClass;
 use filament_exact::{ObjectReference, Value};
@@ -2308,6 +2310,7 @@ struct AbstractCall<'a> {
 /// evaluated at the pre-state over the concrete step's receiver and
 /// arguments (FR-141 "Abstract-operation evaluation"), with the history
 /// values the pre-state holds.
+#[implements("FR-141-AC-13")]
 fn evaluate_arguments(
     refinement: &dyn RefinementRead,
     (concrete_system, abstract_system): (&ModelSystem<'_>, &ModelSystem<'_>),
@@ -2358,7 +2361,8 @@ fn evaluate_arguments(
             operation: concrete_operation.clone(),
             argument,
         };
-        match expression.read(concrete_system, &observed, bindings.clone()) {
+        match super::read::read_expression(expression, concrete_system, &observed, bindings.clone())
+        {
             Err(_) => Err(refinement_step("argument-row-evaluates")),
             Ok(RowReading::Value(value)) => lift_value(
                 refinement,
@@ -2573,7 +2577,12 @@ fn evaluate_node_arguments(
             operation: concrete_operation.clone(),
             argument: StepArgument::Parameter(index),
         };
-        let evaluated = match expression.read(concrete_system, &observed, bindings.clone()) {
+        let evaluated = match super::read::read_expression(
+            *expression,
+            concrete_system,
+            &observed,
+            bindings.clone(),
+        ) {
             Err(_) => return Err(refinement_step("node-row-argument-evaluates")),
             Ok(RowReading::Value(value)) => {
                 match lift_value(

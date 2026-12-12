@@ -3,6 +3,7 @@
 
 use super::timed::{charge_work, reserve_storage};
 use super::*;
+use crate::ProbabilisticSchedulerChoice;
 use ix_trace_rs::implements;
 
 #[derive(Deserialize, Serialize)]
@@ -20,138 +21,136 @@ pub(super) struct Alternative {
     pub(super) probability: WireRational,
 }
 
-impl super::super::ProbabilisticSchedulerChoice {
-    /// Read one bounded canonical action or exact randomized action body.
-    /// This checks syntax and probability mass, not enabledness or progress.
-    ///
-    /// # Errors
-    /// Noncanonical or malformed syntax, scalar/work/storage limits, or cancellation.
-    #[implements(
-        "FR-201-AC-81",
-        "FR-201-AC-82",
-        "FSpec-FR-412-AC-29",
-        "FSpec-FR-412-AC-43",
-        "FSpec-FR-413-AC-21"
-    )]
-    pub fn from_bytes(
-        bytes: &[u8],
-        limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
-        accounting: (&mut filament_exact::Meter, &mut u64),
-    ) -> Result<Self, ProbabilityDocumentError> {
-        let (meter, storage) = accounting;
+/// Read one bounded canonical action or exact randomized action body.
+/// This checks syntax and probability mass, not enabledness or progress.
+///
+/// # Errors
+/// Noncanonical or malformed syntax, scalar/work/storage limits, or cancellation.
+#[implements(
+    "FR-201-AC-81",
+    "FR-201-AC-82",
+    "FSpec-FR-412-AC-29",
+    "FSpec-FR-412-AC-43",
+    "FSpec-FR-413-AC-21"
+)]
+pub(crate) fn read_scheduler_choice(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    accounting: (&mut filament_exact::Meter, &mut u64),
+) -> Result<ProbabilisticSchedulerChoice, ProbabilityDocumentError> {
+    let (meter, storage) = accounting;
+    charge_work(meter, cancel, 1)?;
+    reserve_storage(storage, bytes.len(), limits)?;
+    let parsed = filament_canonical::read_bounded(bytes, limits.bytes, limits.storage_bytes)
+        .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
+    if filament_canonical::to_vec(&parsed, filament_canonical::Limits::new(limits.bytes))
+        .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?
+        != bytes
+    {
+        return Err(ProbabilityDocumentError::Noncanonical);
+    }
+    if matches!(parsed.root().node(), filament_canonical::Node::Array(_)) {
+        return crate::ProductAction::parse(bytes)
+            .map(ProbabilisticSchedulerChoice::Deterministic)
+            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"));
+    }
+    let wire: Randomized = serde_json::from_slice(bytes)
+        .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
+    if wire.kind != "randomized" || wire.choices.len() < 2 {
+        return Err(ProbabilityDocumentError::MalformedMember("policy"));
+    }
+    reserve_storage(
+        storage,
+        wire.choices
+            .len()
+            .saturating_mul(std::mem::size_of::<(crate::ProductAction, Rational)>()),
+        limits,
+    )?;
+    let mut choices = Vec::with_capacity(wire.choices.len());
+    let mut seen = std::collections::BTreeSet::new();
+    let mut total = rational(0);
+    for row in wire.choices {
         charge_work(meter, cancel, 1)?;
-        reserve_storage(storage, bytes.len(), limits)?;
-        let parsed = filament_canonical::read_bounded(bytes, limits.bytes, limits.storage_bytes)
+        let action = crate::ProductAction::parse(row.choice.get().as_bytes())
             .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
-        if filament_canonical::to_vec(&parsed, filament_canonical::Limits::new(limits.bytes))
-            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?
-            != bytes
-        {
-            return Err(ProbabilityDocumentError::Noncanonical);
-        }
-        if matches!(parsed.root().node(), filament_canonical::Node::Array(_)) {
-            return crate::ProductAction::parse(bytes)
-                .map(Self::Deterministic)
-                .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"));
-        }
-        let wire: Randomized = serde_json::from_slice(bytes)
-            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
-        if wire.kind != "randomized" || wire.choices.len() < 2 {
-            return Err(ProbabilityDocumentError::MalformedMember("policy"));
-        }
+        let weight = ratio(row.probability, limits.scalar_bits, meter, cancel)?;
         reserve_storage(
             storage,
-            wire.choices
+            row.choice
+                .get()
                 .len()
-                .saturating_mul(std::mem::size_of::<(crate::ProductAction, Rational)>()),
+                .saturating_add(std::mem::size_of::<Vec<u8>>()),
             limits,
         )?;
-        let mut choices = Vec::with_capacity(wire.choices.len());
-        let mut seen = std::collections::BTreeSet::new();
-        let mut total = rational(0);
-        for row in wire.choices {
-            charge_work(meter, cancel, 1)?;
-            let action = crate::ProductAction::parse(row.choice.get().as_bytes())
-                .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
-            let weight = ratio(row.probability, limits.scalar_bits, meter, cancel)?;
-            reserve_storage(
-                storage,
-                row.choice
-                    .get()
-                    .len()
-                    .saturating_add(std::mem::size_of::<Vec<u8>>()),
-                limits,
-            )?;
-            if weight <= rational(0) || !seen.insert(row.choice.get().as_bytes().to_vec()) {
-                return Err(ProbabilityDocumentError::MalformedMember("policy"));
-            }
-            total = arithmetic(
-                filament_exact::RationalArithmetic::Add(&total, &weight),
-                meter,
-                cancel,
-            )?;
-            check_scalar(&total, limits)?;
-            choices.push((action, weight));
-        }
-        if total != rational(1) {
+        if weight <= rational(0) || !seen.insert(row.choice.get().as_bytes().to_vec()) {
             return Err(ProbabilityDocumentError::MalformedMember("policy"));
         }
-        poll(cancel)?;
-        Ok(Self::Randomized(choices))
+        total = arithmetic(
+            filament_exact::RationalArithmetic::Add(&total, &weight),
+            meter,
+            cancel,
+        )?;
+        check_scalar(&total, limits)?;
+        choices.push((action, weight));
     }
+    if total != rational(1) {
+        return Err(ProbabilityDocumentError::MalformedMember("policy"));
+    }
+    poll(cancel)?;
+    Ok(ProbabilisticSchedulerChoice::Randomized(choices))
+}
 
-    /// Write the shared scheduler choice body, without accepting its policy.
-    ///
-    /// # Errors
-    /// Invalid actions or probabilities, limits, or cancellation.
-    #[implements(
-        "FR-201-AC-81",
-        "FSpec-FR-412-AC-29",
-        "FSpec-FR-412-AC-43",
-        "FSpec-FR-413-AC-21"
-    )]
-    pub fn to_bytes(
-        &self,
-        limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
-    ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-        poll(cancel)?;
-        let bytes = match self {
-            Self::Deterministic(action) => action
-                .to_bytes()
-                .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?,
-            Self::Randomized(distribution) => {
-                let mut choices = Vec::with_capacity(distribution.len());
-                for (action, weight) in distribution {
-                    poll(cancel)?;
-                    let action = action
-                        .to_bytes()
-                        .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
-                    let action = String::from_utf8(action)
-                        .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
-                    choices.push(Alternative {
-                        choice: serde_json::value::RawValue::from_string(action)
-                            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?,
-                        probability: WireRational {
-                            numerator: weight.numerator().to_string(),
-                            denominator: weight.denominator().to_string(),
-                        },
-                    });
-                }
-                canonical(
-                    &Randomized {
-                        kind: "randomized".to_owned(),
-                        choices,
+/// Write the shared scheduler choice body, without accepting its policy.
+///
+/// # Errors
+/// Invalid actions or probabilities, limits, or cancellation.
+#[implements(
+    "FR-201-AC-81",
+    "FSpec-FR-412-AC-29",
+    "FSpec-FR-412-AC-43",
+    "FSpec-FR-413-AC-21"
+)]
+pub fn write_scheduler_choice(
+    choice: &ProbabilisticSchedulerChoice,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    poll(cancel)?;
+    let bytes = match choice {
+        ProbabilisticSchedulerChoice::Deterministic(action) => action
+            .to_bytes()
+            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?,
+        ProbabilisticSchedulerChoice::Randomized(distribution) => {
+            let mut choices = Vec::with_capacity(distribution.len());
+            for (action, weight) in distribution {
+                poll(cancel)?;
+                let action = action
+                    .to_bytes()
+                    .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
+                let action = String::from_utf8(action)
+                    .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
+                choices.push(Alternative {
+                    choice: serde_json::value::RawValue::from_string(action)
+                        .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?,
+                    probability: WireRational {
+                        numerator: weight.numerator().to_string(),
+                        denominator: weight.denominator().to_string(),
                     },
-                    limits.bytes,
-                )?
+                });
             }
-        };
-        let mut meter = limits.accounting_meter(cancel);
-        Self::from_bytes(&bytes, limits, cancel, (&mut meter, &mut 0))?;
-        Ok(bytes)
-    }
+            canonical(
+                &Randomized {
+                    kind: "randomized".to_owned(),
+                    choices,
+                },
+                limits.bytes,
+            )?
+        }
+    };
+    let mut meter = limits.accounting_meter(cancel);
+    read_scheduler_choice(&bytes, limits, cancel, (&mut meter, &mut 0))?;
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -174,9 +173,9 @@ mod tests {
                 Rational::new(1_i64.into(), 4_i64.into()).unwrap(),
             ),
         ]);
-        let bytes = offered.to_bytes(limits, &cancel).unwrap();
+        let bytes = write_scheduler_choice(&offered, limits, &cancel).unwrap();
         let read = |bytes: &[u8], limits: ProbabilityDocumentLimits, cancel: &Cancel| {
-            crate::ProbabilisticSchedulerChoice::from_bytes(
+            read_scheduler_choice(
                 bytes,
                 limits,
                 cancel,

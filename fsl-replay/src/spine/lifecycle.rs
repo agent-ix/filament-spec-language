@@ -88,6 +88,7 @@
 //! ```
 
 pub(crate) use crate::limits::spine_limits::PackageEmissionLimits;
+use crate::limits::spine_limits::ExternalPackageBytes;
 pub(crate) use crate::outcome::front_end_values::ParseReport;
 use filament_semantic_value::checking::CheckMode;
 use fsl_semantics::check::capability_wire;
@@ -2019,18 +2020,6 @@ pub fn check_units(
     options: UnitCheckOptions<'_>,
 ) -> Result<Staged<Vec<CheckedUnit>>, FrontEndFailure> {
     check_units_controlled(admitted, options, CheckControls::default())
-}
-
-/// The `replay.input_bytes` allowance left for the packages the closure's
-/// libraries emit. Each library package is charged as it is emitted, so a
-/// closure that exceeds the bound stops at the library that crosses it and
-/// compiles no later library or the importing unit.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ExternalPackageBytes {
-    /// The bytes the request already holds against the bound.
-    pub(crate) spent: u128,
-    /// The configured `replay.input_bytes`.
-    pub(crate) bound: u64,
 }
 
 pub(crate) fn check_units_controlled(

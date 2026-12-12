@@ -103,92 +103,91 @@ pub(crate) fn position_matches(
     Ok(listed.abstract_states == keys)
 }
 
-impl IncompleteLimit {
-    fn of(limit: LimitKind) -> Self {
-        match limit {
-            LimitKind::WorkUnits => Self::EvaluationMeter,
-            other => Self::Counter(other),
+/// The limit an incomplete evaluation of `limit` ran out of.
+fn incomplete_limit(limit: LimitKind) -> IncompleteLimit {
+    match limit {
+        LimitKind::WorkUnits => IncompleteLimit::EvaluationMeter,
+        other => IncompleteLimit::Counter(other),
+    }
+}
+
+/// The outcome of `cause`: a mapping read's evaluation, or a successor
+/// set that could not be decided.
+pub(crate) fn evaluation_of_undetermined(cause: &Undetermined) -> EvaluationOutcome {
+    match cause {
+        Undetermined::Mapping(mapping) => evaluation_of_mapping(&mapping.cause),
+        Undetermined::UndecidedSuccessor | Undetermined::ProtocolAssumptionNotEstablished(_) => {
+            EvaluationOutcome::Refused
         }
     }
 }
 
-impl EvaluationOutcome {
-    /// The outcome of `cause`: a mapping read's evaluation, or a successor
-    /// set that could not be decided.
-    pub(crate) fn of_undetermined(cause: &Undetermined) -> Self {
-        match cause {
-            Undetermined::Mapping(mapping) => Self::of_mapping(&mapping.cause),
-            Undetermined::UndecidedSuccessor
-            | Undetermined::ProtocolAssumptionNotEstablished(_) => Self::Refused,
-        }
-    }
-
-    /// The outcome of a mapping read's `cause`.
-    fn of_mapping(cause: &EvalFailure) -> Self {
-        match cause {
-            EvalFailure::Evaluation(outcome) => Self::of_clause(outcome),
-            EvalFailure::UnmappedType(_) | EvalFailure::OutOfType => Self::Refused,
-        }
-    }
-
-    /// The outcome of a contract clause's evaluation.
-    fn of_clause(outcome: &ClauseOutcome) -> Self {
-        match outcome {
-            ClauseOutcome::Incomplete(incomplete) => {
-                Self::Incomplete(IncompleteLimit::of(incomplete.limit_kind))
-            }
-            _ => Self::Refused,
-        }
-    }
-
-    /// The accounting counter an incomplete evaluation exhausted.
-    pub fn meter_counter(self) -> Option<LimitKind> {
-        match self {
-            Self::Incomplete(IncompleteLimit::EvaluationMeter) => Some(LimitKind::WorkUnits),
-            Self::Incomplete(IncompleteLimit::Counter(counter)) => Some(counter),
-            Self::Refused => None,
-        }
+/// The outcome of a mapping read's `cause`.
+fn evaluation_of_mapping(cause: &EvalFailure) -> EvaluationOutcome {
+    match cause {
+        EvalFailure::Evaluation(outcome) => evaluation_of_clause(outcome),
+        EvalFailure::UnmappedType(_) | EvalFailure::OutOfType => EvaluationOutcome::Refused,
     }
 }
 
-impl UndeterminedStep {
-    /// The step of `cause`.
-    pub fn new(cause: Undetermined) -> Self {
-        let evaluation = EvaluationOutcome::of_undetermined(&cause);
-        Self::from_parts(cause, evaluation)
+/// The outcome of a contract clause's evaluation.
+fn evaluation_of_clause(outcome: &ClauseOutcome) -> EvaluationOutcome {
+    match outcome {
+        ClauseOutcome::Incomplete(incomplete) => {
+            EvaluationOutcome::Incomplete(incomplete_limit(incomplete.limit_kind))
+        }
+        _ => EvaluationOutcome::Refused,
     }
 }
 
-impl FailedStep {
-    /// The rejection verdict of what `check_step` gave an edge over the
-    /// concrete `transition`, `None` for the stutter step. No verdict is a
-    /// rejection for `Passes`, `Stopped` or `Fault`, nor for an unmatched step
-    /// that names no transition.
-    #[implements("FR-149-AC-3", "FR-245-AC-8")]
-    pub(crate) fn of(verdict: StepVerdict, transition: Option<&ModelTransition>) -> Option<Self> {
-        Some(match verdict {
-            StepVerdict::Fails(failure) => match *failure {
-                RefinementFailure::NoAbstractMatch { position } => Self::NoAbstractMatch {
-                    position,
-                    transition: transition?.clone(),
-                },
-                failure => Self::Fails(failure),
+/// The accounting counter an incomplete evaluation exhausted.
+pub(crate) fn evaluation_meter_counter(outcome: EvaluationOutcome) -> Option<LimitKind> {
+    match outcome {
+        EvaluationOutcome::Incomplete(IncompleteLimit::EvaluationMeter) => {
+            Some(LimitKind::WorkUnits)
+        }
+        EvaluationOutcome::Incomplete(IncompleteLimit::Counter(counter)) => Some(counter),
+        EvaluationOutcome::Refused => None,
+    }
+}
+
+/// The step of `cause`.
+pub(crate) fn undetermined_step(cause: Undetermined) -> UndeterminedStep {
+    let evaluation = evaluation_of_undetermined(&cause);
+    UndeterminedStep::from_parts(cause, evaluation)
+}
+
+/// The rejection verdict of what `check_step` gave an edge over the
+/// concrete `transition`, `None` for the stutter step. No verdict is a
+/// rejection for `Passes`, `Stopped` or `Fault`, nor for an unmatched step
+/// that names no transition.
+#[implements("FR-149-AC-3", "FR-245-AC-8")]
+pub(crate) fn failed_step_of(
+    verdict: StepVerdict,
+    transition: Option<&ModelTransition>,
+) -> Option<FailedStep> {
+    Some(match verdict {
+        StepVerdict::Fails(failure) => match *failure {
+            RefinementFailure::NoAbstractMatch { position } => FailedStep::NoAbstractMatch {
+                position,
+                transition: transition?.clone(),
             },
-            StepVerdict::Undefined(evaluation) => Self::Undefined(evaluation),
-            StepVerdict::Undetermined(undetermined) => {
-                Self::Undetermined(UndeterminedStep::new(undetermined))
-            }
-            StepVerdict::ProtocolContractUndetermined { .. } => {
-                Self::Undetermined(UndeterminedStep::new(Undetermined::UndecidedSuccessor))
-            }
-            StepVerdict::Passes { .. }
-            | StepVerdict::Stopped(_)
-            | StepVerdict::Fault(_)
-            | StepVerdict::NativeConstruction(_) => {
-                return None;
-            }
-        })
-    }
+            failure => FailedStep::Fails(failure),
+        },
+        StepVerdict::Undefined(evaluation) => FailedStep::Undefined(evaluation),
+        StepVerdict::Undetermined(undetermined) => {
+            FailedStep::Undetermined(undetermined_step(undetermined))
+        }
+        StepVerdict::ProtocolContractUndetermined { .. } => {
+            FailedStep::Undetermined(undetermined_step(Undetermined::UndecidedSuccessor))
+        }
+        StepVerdict::Passes { .. }
+        | StepVerdict::Stopped(_)
+        | StepVerdict::Fault(_)
+        | StepVerdict::NativeConstruction(_) => {
+            return None;
+        }
+    })
 }
 
 /// What [`check_simulation_certificate`] checks: the concrete subject, whose
@@ -320,7 +319,7 @@ pub fn check_simulation_certificate(
         Declared::Source(package, refinement) => (refinement, *package),
         Declared::Package(owner, refinement) => (refinement.as_ref(), *owner),
     };
-    let concrete_request = request.concrete.simulation();
+    let concrete_request = crate::certificate::subject::subject_simulation(&request.concrete);
     let budgets = Budgets::of(&concrete_request);
     let RefinementSystems {
         concrete,
@@ -384,7 +383,7 @@ struct Known {
 }
 
 struct Run<'r, 'a> {
-    refinement: &'r dyn crate::refinement::RefinementRead,
+    refinement: &'r dyn crate::refinement::read::vocabulary::RefinementRead,
     concrete: &'r ModelSystem<'a>,
     abstract_system: &'r ModelSystem<'a>,
     certificate: &'r SimulationCertificate,
@@ -436,7 +435,7 @@ impl Run<'_, '_> {
 
     /// The counter `undetermined` exhausted, if its evaluation stopped.
     fn meter_counter(undetermined: &Undetermined) -> Option<LimitKind> {
-        EvaluationOutcome::of_undetermined(undetermined).meter_counter()
+        evaluation_meter_counter(evaluation_of_undetermined(undetermined))
     }
 
     fn encoding<T>(result: Result<T, fsl_eval::simulation::EncodingRefusal>) -> Step<T> {
@@ -686,7 +685,7 @@ impl Run<'_, '_> {
                             return Err(self.meter_stop(counter));
                         }
                     }
-                    let Some(verdict) = FailedStep::of(failure, transition.as_ref()) else {
+                    let Some(verdict) = failed_step_of(failure, transition.as_ref()) else {
                         return Err(Self::fault("an-unmatched-abstract-step-has-a-transition"));
                     };
                     return Err(failed(verdict));

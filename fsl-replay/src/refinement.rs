@@ -12,11 +12,11 @@ pub(crate) mod failure;
 mod history;
 mod liveness;
 pub(crate) mod map;
-mod outcome;
+pub(crate) mod outcome;
 pub(crate) mod package;
 mod protocol_system;
 mod protocol_witness;
-mod read;
+pub(crate) mod read;
 mod replay_subject;
 mod step;
 mod step_view;
@@ -76,7 +76,7 @@ pub fn protocol_transition_class(
 }
 pub use fsl_semantics::source::{ClaimRef, SourceRefinement};
 pub use protocol_witness::{RefinementWitness, RefinementWitnessError};
-pub use read::{
+use read::vocabulary::{
     FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
     RefinementRead, RefinementWorld, StepMapping,
 };

@@ -3351,4 +3351,5 @@ fn a_protocol_deadlock_wire_replays_over_the_native_subject() {
     refused(step, &format!("/prefix/{last}/transition"));
 }
 
+#[cfg(feature = "test-support")]
 mod native_prefix;

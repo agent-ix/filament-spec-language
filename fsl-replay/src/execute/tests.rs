@@ -626,7 +626,7 @@ fn tc_737_replay_limits_map_each_stage_and_accounting_setting_independently() {
             1_048_576,
         ),
     ];
-    let mut stages = crate::request::StageLimits::default();
+    let mut stages = crate::limits::spine_limits::StageLimits::default();
     for (_, name, supplied, _) in stage_cases {
         stages = stages
             .with_named(name, supplied)
@@ -692,7 +692,7 @@ fn tc_737_replay_limits_map_each_stage_and_accounting_setting_independently() {
         "stage settings do not alter counters"
     );
 
-    let mut accounting_only = crate::request::StageLimits::default();
+    let mut accounting_only = crate::limits::spine_limits::StageLimits::default();
     for (name, bound) in accounting_cases {
         accounting_only = accounting_only
             .with_named(name, bound)
@@ -702,7 +702,7 @@ fn tc_737_replay_limits_map_each_stage_and_accounting_setting_independently() {
         .expect("counter limits map without stage entries");
 
     let omitted = request_limits(
-        &crate::request::StageLimits::default(),
+        &crate::limits::spine_limits::StageLimits::default(),
         base,
         ReplayLimits::default(),
     )
