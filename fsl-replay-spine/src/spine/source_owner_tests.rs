@@ -129,7 +129,34 @@ impl<const AT_LINK: bool, const STRIP_OWNER: bool> SourceWriter
         cancel: &Cancel,
         encoding: fsl_package_base::internal::source::SourceEncoding,
     ) -> Result<ProtocolProvision<'a>, EmitRefusal> {
-        self.0.protocols(package, selections, limits, cancel, encoding)
+        let mut first = self
+            .0
+            .protocols(package, selections, limits, cancel, encoding)?;
+        let (_, second) = fsl_package_base::internal::source::SourceOutput::request(
+            package,
+            selections.into(),
+            limits,
+            cancel,
+        );
+        let mut other = UseEmissionBudget::new(limits, cancel);
+        let emission = other
+            .protocols(package, selections, limits, cancel, second)?
+            .emission;
+        assert_eq!(
+            first
+                .emission
+                .as_ref()
+                .expect("original output")
+                .package()
+                .bytes(),
+            emission
+                .as_ref()
+                .expect("repeated output")
+                .package()
+                .bytes()
+        );
+        first.emission = emission;
+        Ok(first)
     }
 
     fn dependencies(
@@ -168,5 +195,23 @@ fn the_original_checked_graph_without_its_prepared_owner_is_refused() {
     assert!(matches!(
         *refusal_or_fault(error).expect("typed refusal"),
         CompileRefusal::Link(LinkRefusal::SourceUseOwnerRequired)
+    ));
+}
+
+#[test]
+#[trace("FSpec-FR-322-AC-666")]
+fn identical_bytes_from_a_second_operation_on_the_same_checked_graph_are_refused() {
+    let checked = compile::<UseEmissionBudget>().expect("original owner");
+    let result = super::package::<Substitute<true>>(
+        &checked,
+        SpineLimits::default().package,
+        &Cancel::new(),
+    );
+    let error = result
+        .err()
+        .expect("second operation replaced the original emission");
+    assert!(matches!(
+        *refusal_or_fault(error).expect("typed refusal"),
+        CompileRefusal::Emit(EmitRefusal::SourceUseContextChanged, _)
     ));
 }

@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use filament_exact::Cancel;
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_foundation::{SourceIdentity, Span};
+use fsl_foundation::Span;
 use fsl_package::ClockConfiguration;
 use fsl_package::UseEmissionBudget;
 use fsl_package::{AdmittedPackages, ImportViewRefusal};
