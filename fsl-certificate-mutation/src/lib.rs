@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1051 single-mutation checks shared by certificate checker test suites.
 #![forbid(unsafe_code)]
+#![cfg(feature = "test-support")]
 
 use std::collections::BTreeSet;
 use std::sync::Mutex;

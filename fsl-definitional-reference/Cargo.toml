@@ -7,6 +7,9 @@ rust-version = "1.98"
 license = "AGPL-3.0-or-later"
 description = "Brute-force semantic reference for tiny checked FSL models, used by tests only."
 
+[features]
+test-support = []
+
 [dependencies]
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-semantics = { path = "../fsl-semantics" }

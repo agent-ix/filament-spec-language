@@ -27,11 +27,12 @@ mod weighted;
 pub use export_prism::{export_prism, ReferencePrismExport};
 pub use export_tchecker::{export_tchecker, ReferenceTcheckerExport, ReferenceTimedClaim};
 pub use fragment::validate_tiny_fragment;
+#[cfg(any(test, feature = "test-support"))]
+pub use interpreter::ReferenceClockState;
 pub use interpreter::{
     checked_random_operation_mdp, checked_support_expected_reward, checked_support_probability,
-    evaluate_boolean, evaluate_finite_value, measure_mass_at_most, ReferenceClockState,
-    ReferenceFiniteState, ReferenceLasso, ReferenceMeasureOutcome, ReferenceTimedTrace,
-    ReferenceTransitionGraph,
+    evaluate_boolean, evaluate_finite_value, measure_mass_at_most, ReferenceFiniteState,
+    ReferenceLasso, ReferenceMeasureOutcome, ReferenceTimedTrace, ReferenceTransitionGraph,
 };
 pub use model::{
     can_reach_target, decide_bounded_probability_claim, has_exactly_one_path, ReferenceModel,
