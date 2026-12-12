@@ -283,9 +283,9 @@ mod tests {
             method: fsl_replay::EXPLICIT_STATE,
             max_depth: None,
             limits: [
-                (fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates, 0),
-                (fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxTransitions, 0),
-                (fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxAutomatonStates, 0),
+                (fsl_replay::ModelCheckLimit::MaxStates, 0),
+                (fsl_replay::ModelCheckLimit::MaxTransitions, 0),
+                (fsl_replay::ModelCheckLimit::MaxAutomatonStates, 0),
             ],
             limit_reached: None,
             seed: 0,

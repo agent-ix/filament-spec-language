@@ -3,7 +3,7 @@
 
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingMethod, ItemAccounting};
-use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
+use fsl_replay::{IncompleteCause, ModelCheckLimit, ReachedLimit};
 use ix_trace_rs::implements;
 
 /// Apply a fallible change to an accounting record while preserving its first error.

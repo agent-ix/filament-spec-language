@@ -27,12 +27,11 @@ use fsl_eval::simulation::protocol::{ProtocolRefusal, StepKind};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
-use fsl_replay_base::model_check::counterexample::refinement::{
-    MappingRowRef, ObservationField, ObservationLabel, StepArgument, StepRejection,
-    TerminalSuccessDirection,
+use fsl_replay::{
+    MappingExpression, MappingRowRef, MappingTarget as StepTarget, ModelCheckLimit,
+    ObservationField, ObservationLabel, ReachedLimit, RefinementRead, StepArgument, StepMapping,
+    StepRejection, TerminalSuccessDirection,
 };
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
-use fsl_replay::{MappingExpression, MappingTarget as StepTarget, RefinementRead, StepMapping};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
