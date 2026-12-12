@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The clause rank's side of the native writer: what `native-run-result/2`
 //! and a monitor item read from a [`ClauseRunReport`].
+use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
+use super::ClauseDispositionWire;
 
 use fsl_replay_base::outcome::locus::WireLocusExt as _;
 #[cfg(test)]

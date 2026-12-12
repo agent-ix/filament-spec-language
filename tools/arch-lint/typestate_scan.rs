@@ -636,20 +636,22 @@ pub const S3_ENTRY_NAMES: [&str; 6] = [
 /// layer 3 `fsl-semantics` and its `fsl-semantics-library` and
 /// `fsl-semantics-check` members, layer 4
 /// `fsl-package`, layer 5 `fsl-eval` and layer 6 `fsl-replay`.
-pub const LAYER_CRATES: [&str; 6] = [
+pub const LAYER_CRATES: [&str; 8] = [
     "fsl-semantics/src",
     "fsl-semantics-library/src",
     "fsl-semantics-check/src",
     "fsl-package/src",
     "fsl-eval/src",
     "fsl-replay/src",
+    "fsl-replay-base/src",
+    "fsl-replay-spine/src",
 ];
 
 /// Every crate of the FSL build a "whole crate" criterion covers: the root
 /// crate and every workspace library crate. Not scanned: `xtask` and
 /// `tools/arch-lint` (developer tooling) and `fsl-bench` (the benchmark
 /// harness, which builds its fixture keys directly and ships nothing).
-pub const FSL_CRATES: [&str; 13] = [
+pub const FSL_CRATES: [&str; 15] = [
     "src",
     "fsl-foundation/src",
     "fsl-cst/src",
@@ -662,6 +664,8 @@ pub const FSL_CRATES: [&str; 13] = [
     "fsl-route/src",
     "fsl-eval/src",
     "fsl-replay/src",
+    "fsl-replay-base/src",
+    "fsl-replay-spine/src",
     "fsl-analyze/src",
 ];
 
@@ -863,24 +867,24 @@ mod tests {
         // chain the S4 source resolution reruns for each library (ADR-015
         // D-1); each package comes from `link_with`.
         (
-            "fsl-replay/src/spine/lifecycle.rs",
+            "fsl-replay-spine/src/spine/lifecycle.rs",
             Some("Resolution"),
             "check_unit",
         ),
         (
-            "fsl-replay/src/spine/lifecycle.rs",
+            "fsl-replay-spine/src/spine/lifecycle.rs",
             Some("Resolution"),
             "finish_unit",
         ),
         // The same S3 and S4 step over an admitted unit list (FR-480), and
         // the import-resolving loop both unit forms run.
         (
-            "fsl-replay/src/spine/lifecycle.rs",
+            "fsl-replay-spine/src/spine/lifecycle.rs",
             Some("Resolution"),
             "check_unit_list",
         ),
         (
-            "fsl-replay/src/spine/lifecycle.rs",
+            "fsl-replay-spine/src/spine/lifecycle.rs",
             Some("Resolution"),
             "check_frame",
         ),

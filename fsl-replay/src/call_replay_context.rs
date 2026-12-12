@@ -9,6 +9,7 @@
 //! and the context through the `fsl_replay` root and never names
 //! [`crate::spine`] (FR-060 T12-A).
 
+use fsl_replay_spine::spine::call_requirements::CallRequirementsExt as _;
 use fsl_replay_base::identity::PackageIdExt as _;
 use filament_exact::Cancel;
 use filament_semantic_value::value_path::ObservationIdentity;

@@ -243,7 +243,7 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
         // FR-100: `fsl_replay::spine::run`'s own seam over
         // `FamilyOutcome`, mirroring `execute::replay`'s above.
         SeamLocation {
-            file: "fsl-replay/src/spine/call.rs".to_owned(),
+            file: "fsl-replay-spine/src/spine/call.rs".to_owned(),
             item: "convert_outcome_resolving".to_owned(),
         },
         // FR-043-AC-17: the decisive-atom reader's `match` over
@@ -520,20 +520,25 @@ fn offline_registry_unavailable(stderr: &str) -> bool {
 /// crates below and reports its own seams; the root crate's sets all three.
 /// Each build must fail; together they must report exactly the checked-in
 /// list.
-const PROBE_BUILDS: [(&str, &str); 6] = [
+const PROBE_BUILDS: [(&str, &str); 7] = [
     ("fsl-forms", "--cfg seam_probe_forms"),
     ("fsl-semantics-check", "--cfg seam_probe"),
     (
         "filament-spec-language",
         "--cfg seam_probe --cfg seam_probe_downstream --cfg seam_probe_route_downstream \
-         --cfg seam_probe_eval_downstream --cfg seam_probe_replay_downstream",
+         --cfg seam_probe_eval_downstream --cfg seam_probe_replay_downstream --cfg seam_probe_spine_downstream",
     ),
     ("fsl-route", "--cfg seam_probe --cfg seam_probe_downstream"),
     ("fsl-eval", "--cfg seam_probe --cfg seam_probe_downstream"),
     (
-        "fsl-replay",
+        "fsl-replay-spine",
         "--cfg seam_probe --cfg seam_probe_downstream --cfg seam_probe_route_downstream \
          --cfg seam_probe_eval_downstream",
+    ),
+    (
+        "fsl-replay",
+        "--cfg seam_probe --cfg seam_probe_downstream --cfg seam_probe_route_downstream \
+         --cfg seam_probe_eval_downstream --cfg seam_probe_spine_downstream",
     ),
 ];
 

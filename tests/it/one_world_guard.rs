@@ -72,7 +72,7 @@ const WORLDS: &[(&str, &str)] = &[
         "a package and its domain only; no snapshots",
     ),
     (
-        "fsl-replay/src/spine/run_value.rs",
+        "fsl-replay-spine/src/spine/run_value.rs",
         "shipped code: borrowed objects and callbacks of a call",
     ),
     (

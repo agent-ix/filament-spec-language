@@ -1505,7 +1505,16 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
         aliases
     }
 
-    let mut files = vec![fsl_replay_src.join("spine.rs")];
+    let mut files = Vec::new();
+    let original = fsl_replay_src.join("spine.rs");
+    if original.is_file() {
+        files.push(original);
+    } else {
+        let split = fsl_replay_src.join("../../fsl-replay-spine/src").canonicalize()
+            .map_err(|error| Error::io(fsl_replay_src, error))?;
+        files.push(split.join("spine.rs"));
+        collect_spine_files(&split.join("spine"), &mut files)?;
+    }
     let spine_dir = fsl_replay_src.join("spine");
     if spine_dir.is_dir() {
         collect_spine_files(&spine_dir, &mut files)?;
@@ -1672,7 +1681,11 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
         };
     let mut lib_aliases = type_aliases;
     lib_aliases.extend(use_aliases(&parsed));
-    for item in &parsed.items {
+    let inline = parsed.items.iter().filter_map(|item| match item {
+        syn::Item::Mod(module) if module.ident == "spine" => module.content.as_ref(),
+        _ => None,
+    }).flat_map(|(_, items)| items);
+    for item in parsed.items.iter().chain(inline) {
         if let syn::Item::Use(use_item) = item {
             if is_pub(&use_item.vis)
                 && names_fsl_eval(&lib_aliases, |finder| finder.visit_item_use(use_item))

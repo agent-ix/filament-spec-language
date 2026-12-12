@@ -1,21 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The run and emission requests the temporal tests share.
 
+use fsl_replay_spine::spine::clause_request::ClauseRunSourceExt as _;
 use super::*;
 
 pub(in crate::spine::clause::tests) fn report(request: ClauseRunRequest) -> ClauseRunReport {
-    let temporal_selections = match &request.source {
-        ClauseRunSource::Program {
-            identity,
-            path,
-            bytes,
-        } => temporal_clock_selections(identity, path, bytes),
-        #[cfg(feature = "filament-extraction")]
-        ClauseRunSource::Extracted(extracted) => {
-            let body = extracted.map().body();
-            temporal_clock_selections(body.identity(), body.path(), body.text().as_bytes())
-        }
-    };
+    let unit = request.source.unit();
+    let temporal_selections = temporal_clock_selections(unit.identity, unit.path, unit.bytes);
     let mut modes = BTreeMap::new();
     for name in [
         "temporal_mod_undefined",

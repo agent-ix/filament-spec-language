@@ -55,8 +55,8 @@ pub(super) const B9_NATIVE_STATE: &[&str] = &[
 ];
 pub(super) const B10: &[&str] = &["fsl_eval_kernel::probabilistic::MonitorVerdict"];
 pub(super) const B11: &[&str] = &[
-    "fsl_replay::spine::protocol_replay::default_replay_transitions",
-    "fsl_replay::spine::protocol_replay::fresh_replay_retained",
+    "fsl_replay_spine::spine::protocol_replay::default_replay_transitions",
+    "fsl_replay_spine::spine::protocol_replay::fresh_replay_retained",
     "fsl_replay_base::bounds::BoundExceeded::check",
     "fsl_replay::execute::recompile::recompile",
     "fsl_replay::execute::recompile::recompile_with_temporal_selections",
@@ -76,13 +76,13 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::request::decoder::decode_package_route",
     "fsl_replay::request::decoder::decode_model_subject",
     "fsl_replay_base::limits::spine_limits::default_accounting",
-    "fsl_replay::spine::native_result::temporal::undefined_cause",
+    "fsl_replay_spine::spine::native_result::temporal::undefined_cause",
     "fsl_replay_base::limits::spine_limits::I2_NATIVE_JOIN_STORAGE_DEFAULT",
-    "fsl_replay::spine::lifecycle::check",
-    "fsl_replay::spine::lifecycle::package",
-    "fsl_replay::spine::lifecycle::parse",
-    "fsl_replay::spine::lifecycle::parse_with_context",
-    "fsl_replay::spine::lifecycle::select",
+    "fsl_replay_spine::spine::lifecycle::check",
+    "fsl_replay_spine::spine::lifecycle::package",
+    "fsl_replay_spine::spine::lifecycle::parse",
+    "fsl_replay_spine::spine::lifecycle::parse_with_context",
+    "fsl_replay_spine::spine::lifecycle::select",
 ];
 pub(super) const B12_TYPE_ITEMS: &[&str] = &[
     "fsl_eval_kernel::automaton::capture_vector::CaptureBound",

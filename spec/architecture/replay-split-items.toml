@@ -45,594 +45,6 @@ class = "move-down"
 held_by = []
 note = "certificate -> engine; re-export, leaves with the facade at extraction"
 
-[[item]]
-item = "spine::clause::AuthenticatedTemporalSelection"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::clause_state::AdmittedPosition"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::clause_state::AdmittedValue"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::clause_state::Advance"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::clause_state::assertion_json"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::clause_state::assertion_of"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::clause_state::CLAUSE_STATE_FORMAT"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::clause_state::CarriedClauseLimits"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::clause_state::ClauseMark"
-class = "invert"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::clause_state::ClauseOpen"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::clause_state::refusal::ClauseRefusal"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::clause_state::ClauseState"
-class = "invert"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::clause_state::ClauseTraceKind"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::clause_state::incomplete_json"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::clause_state::incomplete_of"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::clause_state::pending_report"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::clause_state::progress::ClauseProgress"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ClauseDisposition"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction; also used by native_result Disposition::of (ADR-039)"
-
-[[item]]
-item = "spine::clause::ClauseRunBatchOutcome"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ClauseRunBatchRefusal"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ClauseRunRefusal"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ClauseRunUsage"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ConsequentContext"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ConsequentContextKind"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ConsequentContextRef"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ConsequentEventRefusal"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ConsequentObservationLimits"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ConsequentSourceEvent"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ConsequentSourceEvents"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ConsequentState"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::correction::CorrectionRecord"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::correction::settle_correction"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::correction::settle_run_correction"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::model_trace::PackageBehaviours"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::model_trace::run_package_behaviours"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::package_authentication::authenticate_emission"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::package_authentication::AuthenticationFailure"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::package_authentication::PackageAuthentication"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::package_authentication::PackagesStage"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::package_state::package_function_claim_refusal"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::package_state::package_function_claim_report"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::package_state::package_function_claim_snapshot_refusal"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::package_state::PackageStateClauseRequest"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::package_state::run_package_state_clause"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ProgramBatchCallOutcome"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ProgramBatchItemResult"
-class = "invert"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ProgramBatchOutcome"
-class = "invert"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ProgramBatchRefusal"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ProgramBatchSelection"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ProgramCompilationRequest"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::run_bare_value_invariants"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::run_clause_batch"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::run_clause"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ClauseRun"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::run_program_batch"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::run_temporal_behaviours"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::run_temporal_valuation"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::run_value_invariants"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::RunBinding"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::FiniteWindowReportView"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::SharedFiniteWindowReport"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal_batch_exit_code"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal_batch_outcome"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::admit_progress"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::AdmittedLate"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::authenticate_package_trace"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::clause_trace_binding"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::disposition_report"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::FiniteWindowPremises"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::FiniteWindowReport"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::FiniteWindowSupport"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::LateEntry"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::name_clause_atom"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::package_selection::PackageSelectionNotRead"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::package_selection::PackageSnapshotRequest"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::package_selection::run_package_snapshots"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::PackageSampledRequest"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::PackageTemporalRequest"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::render_clause_atom"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::RenderedClauseAtom"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::run_package_sampled"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::run_package_temporal"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::TemporalBounds"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::run_package_valuation"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::temporal::TemporalAuthentication"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::TemporalValuation"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::trace_refusal::profile_reads"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::trace_refusal::TraceRefusal"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::trace_subject::PackageTraceSubjectRequest"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::trace_subject::run_package_trace_subject"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::trace_subject::run_trace_subject_clause"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::trace_subject::TraceSubjectClauseRequest"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ValueInvariantsBatchFailure"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ValueInvariantsBatchOutcome"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::clause::ValueInvariantsBatchRequest"
-class = "move-down"
-held_by = []
-note = "spine -> clause; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::protocol_structure::arena_names"
-class = "move-down"
-held_by = []
-note = "spine -> engine; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::protocol_structure::ProtocolReplayRefusal"
-class = "move-down"
-held_by = []
-note = "spine -> engine; re-export, leaves with the facade at extraction"
-
-[[item]]
-item = "spine::protocol_structure::replay_protocol_analysis"
-class = "move-down"
-held_by = []
-note = "spine -> engine; re-export, leaves with the facade at extraction"
-
 # Compiler-identified split interfaces (ADR-039 criterion 3).
 [[item]]
 item = "fsl_replay_base::contract_check::vocabulary::ContractCaseExt"
@@ -660,7 +72,7 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::fault::with_source"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::hybrid_replay::poly::Poly"
@@ -836,7 +248,7 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::identity::FormDefect"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::identity::FormDefect::at"
@@ -848,7 +260,7 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::identity::FormDefectKind"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::identity::PackageIdExt"
@@ -860,11 +272,11 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::identity::exact_members"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::identity::read_effective_chain"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::limits::AccountingLimitsExt"
@@ -1008,7 +420,7 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::outcome::counterexample::model_clause_wire"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::outcome::counterexample::protocol_step_members_with"
@@ -1060,7 +472,7 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::outcome::front_end_refusal::CompileRefusalExt"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::outcome::front_end_refusal::causes::RefusalCauseExt"
@@ -1072,11 +484,11 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::outcome::front_end_refusal::types::LocatedAssemblyRefusal::new"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::outcome::front_end_values::ParseReportExt"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::outcome::label::kernel_undefined_reason"
@@ -1372,15 +784,15 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::reference_budget::NormalizationReferenceBudgetExt"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::reference_budget::PhysicalReferenceBudget"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::reference_codec::ReferenceCodecExt"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::reference_codec::ReferenceScopeExt"
@@ -1404,27 +816,27 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::reference_codec::refusal::catalog_error_cause"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::reference_codec::refusal::catalog_error_code"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::reference_codec::refusal::reference_cancel_cause"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::reference_codec::refusal::reference_error_cause"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::reference_codec::refusal::reference_error_code"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::reference_codec::refusal::reference_error_pointer"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::request::ByteProvisionExt"
@@ -1600,7 +1012,7 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::result::cause_codec::validate_state_element"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::result::decode_state_value"
@@ -1656,19 +1068,19 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::CallLocationExt"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::CounterexampleKindRead"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::CounterexampleWire"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::DocumentRefWire"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::DocumentRefWire::typed"
@@ -1676,15 +1088,15 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::EnvelopeTag"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::FormulaTag"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::IntervalWire"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::IntervalWire::lower"
@@ -1696,11 +1108,11 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::MAX_WINDOW_VALUES"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::ObservedCounterexampleWire"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::ObservedCounterexampleWire::fairness"
@@ -1720,7 +1132,7 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::ObservedCounterexampleWire::loop_steps"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::ObservedCounterexampleWire::over_binding"
@@ -1740,7 +1152,7 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::ProgressValueWire"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::ReasonWire"
@@ -1748,7 +1160,7 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::StepWire"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::StepWire::of"
@@ -1760,7 +1172,7 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::UndefinedEnvelope"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::UndefinedEnvelope::cause"
@@ -1776,7 +1188,7 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::UndefinedPoint"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::UndefinedPoint::locus"
@@ -1800,15 +1212,15 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::retained_family_wire"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::semantic_incomplete_fields"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::SAMPLE_AUTHORITY"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::bound::verdict::UndecidedCauseExt"
@@ -1820,11 +1232,11 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::diagnostic::kernel_diagnostic_fields"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::diagnostic::kernel_diagnostic_pair"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::diagnostic::validate_diagnostic_context"
@@ -1832,7 +1244,7 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::fairness::DeclarationKeyWire"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::fairness::DeclarationKeyWire::typed"
@@ -1840,23 +1252,23 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::fairness::EffectiveIdReadExt"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::fairness::FairnessReadExt"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::fairness::bind_owner"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::fairness::fairness_wire"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::fairness::nullable"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::rational::RationalObjectExt"
@@ -1864,7 +1276,7 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::request_clocks::RequestClocksExt"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::state::StateLocusExt"
@@ -1872,11 +1284,11 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::transition::identity_from_wire"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::transition::identity_octets"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire"
@@ -1920,11 +1332,11 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::witness_record::RecordWire::read_state"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::witness_record::RecordWire::validate_state"
-widened = "fsl-replay"
+widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::target::ReplayTargetMembersExt"
@@ -1968,4 +1380,568 @@ widened = "fsl-replay"
 
 [[item]]
 item = "fsl_replay_base::witness::finite_bound_bytes"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::admitted::classify"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::admitted::context_of"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::application::CheckedClosureHandleExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::application::retain_compiled_closure"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::execute::scalar_site::walk::applies"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::execute::scalar_site::walk::in_body"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::replay_model_input::PackageEvaluatorExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::replay_model_input::PackageModelCheckInputExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::DependencyInputExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call::CallSources"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call::CallSources::model_limits"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call::CallSources::package_name"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call::CallSources::packages"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call::RunRefusalExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call::Selected"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call::Selected::name"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call::Selected::parameters"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call::admit_evaluated_unit_bounds"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call::bind_snapshot_population"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call::convert_call_failure"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call::convert_outcome"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call::convert_outcome_resolving"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call::run_compiled"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call::run_reading"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call::select"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call::temporal_run"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call::with_admitted_call"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call_requirements::CallRequirementsExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call_requirements::associate"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call_requirements::package_name_of"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call_site::value_identity::callable_parameter_keys"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call_site::value_identity::declaration_occurrence"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::call_site::value_identity::value_parity_preimage"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::clause_request::ClauseRunSourceExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::clause_request::Unit"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::clause_request::Unit::bytes"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::clause_request::Unit::identity"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::clause_request::Unit::language"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::clause_request::Unit::path"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::evidence_ledger::CorrectionRefusalExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::evidence_ledger::EvidenceKeyView"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::evidence_ledger::LINEAGE_CEILING"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::evidence_ledger::LedgerResult"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::evidence_ledger::LedgerResult::has_correspondence"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::evidence_ledger::LedgerResult::input_identity"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::evidence_ledger::LedgerResult::key"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::evidence_ledger::LedgerResult::lineage"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::evidence_ledger::LedgerResult::result_identity"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::evidence_ledger::LedgerResult::superseded"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::evidence_ledger::LedgerView"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::front_end_report::FrontEndReport"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::front_end_report::FrontEndReport::category"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::front_end_report::FrontEndReport::diagnostics"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::front_end_report::FrontEndReport::stage"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::front_end_report::cancelled_diagnostic"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::front_end_report::fault_diagnostic"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::front_end_report::front_end_failure_report"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::lifecycle::AdmittedModelsExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::lifecycle::CheckControls"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::lifecycle::CheckControls::continue_protocol_refusals"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::lifecycle::CheckControls::extension_catalog"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::lifecycle::CheckControls::external_package_bytes"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::lifecycle::CheckControls::function_modes"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::lifecycle::CheckedUnitExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::lifecycle::EmittedUnitExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::lifecycle::check_controlled"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::lifecycle::check_for_continuation"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::lifecycle::check_units_controlled"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::lifecycle::parse_for_continuation"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::ClauseItemSource"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::ItemRecord"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::item_record"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::temporal::contradiction_wire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::temporal::item_counterexample"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::temporal::refusal_wire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::temporal::undefined_cause"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::temporal::verdict_wire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::AdmissionUsage"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::AdmittedWire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::Category"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::Category::of"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::ClauseRunDocument"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::CounterUsage"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::Disposition"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::Disposition::new"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::FrameWitnessRecord"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::InternalFault"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::InternalFault::new"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::LateWire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::ModelLimits"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::OperationContract"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::Outcome"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::Outcome::incomplete"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::Outcome::metered"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::Outcome::refused"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::Outcome::undefined"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::OutcomeValue"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::RefusalRecord"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::RefusalRecord::fields"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::RefusalRecord::new"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::RunResultFormat"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::SupportWire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::Usage"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::native_result::wire::text_fields"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::progress::ProgressLedgerEntryExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::progress::ProgressLedgerExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::progress::Refusal"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::protocol_replay::default_replay_transitions"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::protocol_replay::fresh_replay_retained"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::refinement::ClassificationExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::refinement::classify_outcome"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::run_value::Forms"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::run_value::Forms::in_world"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::run_value::Forms::new"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::run_value::Forms::read"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::run_value::ReadStop"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::run_value::World"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::run_value::references::reference_helper_details"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::run_value::unit_bound_defect"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::temporal_verdict::trace_refusal"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::temporal_verdict::verdict"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::trace_input::Timestamped"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::trace_input::Timestamped::observations"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::trace_input::Timestamped::progress"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::trace_input::Timestamped::window"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::trace_input::TraceInputExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::trace_input::document_identity"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::trace_input::eval_cover"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::trace_input::indexed_sample"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::trace_input::interval_at"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::trace_input::observation_identity"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::trace_input::ordered_timestamped_positions"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine::trace_input::sample_index"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine_eval_api::SpineEvalCarriedWindow"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine_eval_api::SpineEvalClauseStream"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine_eval_api::SpineEvalFirstUndefined"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine_eval_api::SpineEvalLetterTape"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_spine::spine_eval_api::SpineEvalTapeEntry"
 widened = "fsl-replay"

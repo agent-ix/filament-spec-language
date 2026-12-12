@@ -189,11 +189,10 @@ Accepted with these three cuts, taken from ADR-040 and ADR-043:
 3. The certified item carries the emitted package, so that
    `zone_certificate.rs` stops calling `emit_checked` (QSL-4442, QSL-4425).
 
-The `pub use clause::{..}` and `pub use protocol_structure::{..}` statements
-of `spine.rs` are treated like the two `refinement.rs` lines of cut 1: they are
-facade re-exports, still counted, until the `fsl-replay-spine` extraction
-(QSL-4421, slice F). In that change they are removed or become the crate's real
-root items. The count does not rise and no new name appears before slice F.
+The facade owns the 95 clause exports and the three protocol structure
+exports in its inline `spine` module. The rank-1 crate depends on neither
+higher module. The two remaining upward references in `refinement.rs`
+name three items and stay classified in the facade plan.
 
 ### Criteria for placing a boundary
 
@@ -369,7 +368,7 @@ order and rules. No constructor, field or lower callable visibility widens.
 | `TerminalRecord::proved_by_smt_proof`, `from_smt_settlement` | `SmtProofSettlement` | Settle, with the cross-check table |
 | `TerminalRecord::{with_cross_check, settle_beside, settled_beside_handed_cross_check}` | the FR-290 table | Settle, as the extension trait `TerminalRecordCrossCheck` that `fsl_replay::settle` exports, which also carries `proved_by_smt_proof` and `from_smt_settlement`. `settle_beside` and `settled_beside_handed_cross_check` are private free functions that set the cross-check and write the disagreement record through the kit's `set_cross_check` and `cross_check_disagreement`. The accessors and the data types stay in base |
 | `TerminalRecord::of_protocol_analysis` | `ProtocolAnalysisSettlement` | Stays in base and takes the settlement's `TerminalValue`; it reads no other member of the settlement |
-| `ProtocolAnalysisSettlement::of` | `ProtocolAnalysisResult` | Stays written in `protocol_analysis::settle`; at extraction a free function or extension trait in the engine crate. The tests in `spine::native_result::protocol::tests` that call it, and that use `crate::protocol_analysis::*`, move up or change |
+| `ProtocolAnalysisSettlement::of` | `ProtocolAnalysisResult` | The engine-rank extension trait `SettleProtocolAnalysis` in `protocol_analysis::settle` supplies the operation. The native protocol settlement tests stay with the facade. |
 | `TerminalRecord::of_model_settlement` | `TemporalCounterexample` | Free function in the crate that owns the argument |
 | `TerminalRecord::from_plugin_counterexample` | `ReplayRefusal` | Now the free function `plugin_counterexample_record`, written in `proof_result::plugin` and exported as `settle::plugin_counterexample_record`. It builds its record through the settling kit (below): `refuted_record` when the replay reproduced the violation, which also keeps the replay result, and `settled_record` for every other value. Neither `with_backend` nor the `replay` field is widened |
 | `TerminalRecord::{from_plugin_proof, from_plugin_inconclusive}` and the `trusted_proof` that they and the hybrid proof share | base only | Moved down to `proof_result::plugin_refusal` (base), beside their refusal types, because the certificate rank (`hybrid::process_request`) calls `from_plugin_inconclusive`. The inherent `trusted_proof` stays `pub(crate)` in base; `hybrid` calls the kit's free function `trusted_proof`, which wraps it. The FR-1051 class stays settling |

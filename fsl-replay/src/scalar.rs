@@ -34,7 +34,7 @@ use fsl_package_base::ObligationIdentity;
 use ix_trace_rs::implements;
 
 mod composite;
-pub(crate) mod operator;
+pub(crate) use fsl_replay_spine::scalar::operator;
 
 pub use composite::{
     CompositeEvidence, CompositeIdentity, CompositeParityClaim, EqualityOutcome, FalsifiedParity,

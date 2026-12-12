@@ -7,7 +7,6 @@ rust-version = "1.98"
 license = "AGPL-3.0-or-later"
 description = "ADR-039 rank 1: source compilation, request admission and unit lifecycle."
 
-# Activate together with the rank-1 implementation source move.
 [features]
 default = []
 test-support = ["fsl-replay-base/test-support", "fsl-package/test-support"]
@@ -15,7 +14,7 @@ filament-extraction = ["dep:fsl-source", "fsl-source/filament-extraction"]
 
 [dependencies]
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
-fsl-replay-base = { path = "../fsl-replay-base" }
+fsl-replay-base = { workspace = true }
 fsl-cst = { path = "../fsl-cst" }
 fsl-eval = { path = "../fsl-eval" }
 fsl-forms = { path = "../fsl-forms" }
@@ -40,7 +39,7 @@ serde_path_to_error = "0.1.20"
 thiserror = "2.0.20"
 
 [dev-dependencies]
-fsl-replay-base = { path = "../fsl-replay-base", features = ["test-support"] }
+fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
@@ -51,7 +50,7 @@ jsonschema = { version = "0.17.1", default-features = false, features = ["draft2
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)", "cfg(seam_probe_downstream)", "cfg(seam_probe_eval_downstream)", "cfg(seam_probe_replay_downstream)", "cfg(kani)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)", "cfg(seam_probe_downstream)", "cfg(seam_probe_eval_downstream)", "cfg(seam_probe_spine_downstream)", "cfg(kani)"] }
 
 [lints.clippy]
 all = "deny"

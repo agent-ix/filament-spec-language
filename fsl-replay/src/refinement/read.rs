@@ -110,6 +110,7 @@ use crate::refinement_cas as refinement_fixture;
 
 #[cfg(test)]
 mod tests {
+use fsl_replay_spine::application::CheckedClosureHandleExt as _;
     use super::*;
     use crate::model_check::counterexample::{CounterexampleKind, TemporalCounterexample};
     use crate::model_check::refinement_replay::replay_timed_refinement_trace;

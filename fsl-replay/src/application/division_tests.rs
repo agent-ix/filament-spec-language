@@ -134,8 +134,8 @@ fn division_owner_selection_reaches_public_compile_source_execution_and_strict_r
         for (a, b, q, r) in cases {
             for (name, expected) in [("q", q), ("r", r)] {
                 let key = acquired
-                    .handle
-                    .package
+                    .handle()
+                    .fixture_package()
                     .checker_record()
                     .function_identity(name)
                     .expect("actual checked function");

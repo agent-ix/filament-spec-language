@@ -5,6 +5,12 @@
 //! the clause once through the TemporalTrace evaluator (FR-327, FR-328,
 //! FR-329).
 
+use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
+use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
+use fsl_replay_spine::spine::progress::ProgressLedgerExt as _;
+use fsl_replay_spine::spine::progress::ProgressLedgerEntryExt as _;
+use fsl_replay_spine::replay_model_input::PackageEvaluatorExt as _;
+use fsl_replay_spine::spine::trace_input::TraceInputExt as _;
 use fsl_replay_base::result::TemporalDecisiveExt as _;
 use std::collections::BTreeMap;
 

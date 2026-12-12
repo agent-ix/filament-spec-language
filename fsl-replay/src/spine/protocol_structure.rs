@@ -19,7 +19,7 @@ use fsl_package::protocol_view::{
 };
 
 use fsl_replay_base::spine::protocol_structure::vocabulary;
-pub use vocabulary::StructureError;
+use vocabulary::StructureError;
 
 use crate::protocol_analysis::{
     Comm, GlobalEvent, GlobalEventKind, GlobalStructure, JoinPolicy, OutstandingPolicy,

@@ -19,6 +19,8 @@
 //! violation; the label `undefined` appears only as the category of a
 //! non-proof evaluation outcome such as `execute`.
 
+use fsl_replay_spine::spine::call::RunRefusalExt as _;
+use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 use fsl_replay_base::outcome::accounting::ItemAccountingExt as _;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnosticExt as _;
 use fsl_replay_base::outcome::diagnostic::RecordingDiagnosticExt as _;
@@ -140,11 +142,12 @@ use crate::shared_wire::bound::verdict::Decision;
 use crate::shared_wire::{LocatedReason, StateLocus, TransitionIdentity};
 use crate::spine::clause::ClauseRunReport;
 use crate::spine::{
-    cancelled_diagnostic, classify_clause_run, fault_diagnostic, front_end_failure_report,
+    classify_clause_run,
     item_record, CallOutcome, CallRefusal, CheckedUnit, ClauseDisposition, CompileRefusal,
     EmittedUnit, FrontEndFailure, ParsedUnitSource, ReasonWire, RunRefusal, TemporalUndefinedCause,
     TemporalVerdict,
 };
+use fsl_replay_spine::spine::front_end_report::{cancelled_diagnostic, fault_diagnostic, front_end_failure_report, FrontEndReport};
 use crate::statistical::verdict::StatisticalVerdict;
 use crate::ReplayRefusal;
 use filament_semantic_value::fairness::PropertyForm;
@@ -6512,7 +6515,7 @@ impl OutcomeDocument {
 
     /// The document of a front-end operation's failure.
     fn from_failure(operation: Operation, failure: &FrontEndFailure) -> Self {
-        let report = front_end_failure_report(operation, failure);
+        let report: FrontEndReport = front_end_failure_report(operation, failure);
         Self::new(operation, report.stage.map(Into::into), report.category)
             .with_diagnostics(report.diagnostics)
     }
@@ -6542,8 +6545,9 @@ impl OutcomeDocument {
     /// The document of a cancelled `operation`: incomplete, at no stage, with
     /// the cancel's cause as the diagnostic's.
     fn cancelled(operation: Operation, cause: CancelCause) -> Self {
+        let diagnostic = cancelled_diagnostic(cause);
         Self::new(operation, None, Category::Incomplete)
-            .with_diagnostics(vec![cancelled_diagnostic(cause)])
+            .with_diagnostics(vec![diagnostic])
     }
 
     /// The document of an `operation` that hit a broken internal invariant:
@@ -6552,7 +6556,8 @@ impl OutcomeDocument {
         operation: Operation,
         fault: &filament_semantic_value::catalog::InternalFault,
     ) -> Self {
-        Self::new(operation, None, fault.category()).with_diagnostics(vec![fault_diagnostic(fault)])
+        let diagnostic = fault_diagnostic(fault);
+        Self::new(operation, None, fault.category()).with_diagnostics(vec![diagnostic])
     }
 
     /// The document of a `replay` outcome: a settled arm's category at S8,

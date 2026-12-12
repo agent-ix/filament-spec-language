@@ -11,6 +11,9 @@
 //! Reuses FR-100's outcome mapping ([`super::call::convert_outcome`]) by
 //! reference, rather than restating it.
 
+use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
+use fsl_replay_spine::spine::call_requirements::CallRequirementsExt as _;
+use fsl_replay_spine::spine::clause_request::ClauseRunSourceExt as _;
 use filament_checked::node::{CheckedLiteral, Connective, NodeKind};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -86,7 +89,7 @@ pub use trace_subject::{
 use super::call::{
     convert_call_failure, convert_outcome, run_compiled as run_call_compiled, select, CallSources,
 };
-pub(crate) use super::call::{CallOutcome, CallValue, RunRefusal};
+pub(crate) use super::{CallOutcome, CallValue, RunRefusal};
 use super::clause_request::Unit;
 use super::lifecycle as front_end;
 use super::run_vocabulary::OperationContractViolation;
@@ -4134,12 +4137,11 @@ fn run_function(
         bound.push(converted);
     }
 
-    if let Err(refusal) = super::call::admit_unit_bounds(
+    if let Err(refusal) = super::call::admit_evaluated_unit_bounds(
         &fsl_semantics::model::state::CompositeBounds::of(models.iter().map(|model| &model.view)),
         package.checked().scope().types(),
         selected.parameters,
         &bound,
-        None,
     ) {
         return Ok(report(ClauseDisposition::ArgumentRefusal(refusal)));
     }

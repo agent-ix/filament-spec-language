@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-283/501/504: package window evaluation and caller-source rendering.
 
+use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
+use fsl_replay_spine::spine::trace_input::TraceInputExt as _;
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::CheckedTemporalClause;

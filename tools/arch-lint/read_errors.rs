@@ -47,11 +47,11 @@ use crate::layering::{source_tree_error, workspace_members, Policy};
 use crate::walk;
 
 /// The packages whose read refusals rule 1 judges.
-pub const SHAPE_PACKAGES: [&str; 1] = ["fsl-replay"];
+pub const SHAPE_PACKAGES: [&str; 3] = ["fsl-replay", "fsl-replay-base", "fsl-replay-spine"];
 
 /// The shared type, which is the shape and so is not a finding.
 const SHARED: (&str, &str) = (
-    "fsl-replay/src/shared_wire/located_reason.rs",
+    "fsl-replay-base/src/shared_wire/located_reason.rs",
     "LocatedReason",
 );
 
@@ -59,11 +59,11 @@ const SHARED: (&str, &str) = (
 pub const READ_ERRORS: &[(&str, &str)] = &[
     (
         "AccountingCompositionReadError",
-        "fsl-replay/src/outcome/accounting.rs",
+        "fsl-replay-base/src/outcome/accounting.rs",
     ),
     (
         "AccountingReadError",
-        "fsl-replay/src/outcome/accounting.rs",
+        "fsl-replay-base/src/outcome/accounting.rs",
     ),
     (
         "AnalyzeReadError",
@@ -71,7 +71,7 @@ pub const READ_ERRORS: &[(&str, &str)] = &[
     ),
     (
         "CanonicalValueReadError",
-        "fsl-replay/src/spine/run_value.rs",
+        "fsl-replay-spine/src/spine/run_value.rs",
     ),
     (
         "ClockReadError",
@@ -79,21 +79,21 @@ pub const READ_ERRORS: &[(&str, &str)] = &[
     ),
     (
         "DiagnosticReadError",
-        "fsl-replay/src/shared_wire/diagnostic.rs",
+        "fsl-replay-base/src/shared_wire/diagnostic.rs",
     ),
     (
         "EvidenceLedgerReadError",
-        "fsl-replay/src/spine/evidence_ledger.rs",
+        "fsl-replay-spine/src/spine/evidence_ledger.rs",
     ),
     (
         "KeyReadError",
-        "fsl-replay/src/proof_result/protocol_key.rs",
+        "fsl-replay-base/src/proof_result/protocol_key.rs",
     ),
     (
         "NativeRunReadError",
-        "fsl-replay/src/spine/native_result.rs",
+        "fsl-replay-spine/src/spine/native_result.rs",
     ),
-    ("OutcomeReadError", "fsl-replay/src/outcome.rs"),
+    ("OutcomeReadError", "fsl-replay-base/src/outcome/recording_vocabulary.rs"),
     (
         "StatisticalBoundReadError",
         "fsl-replay/src/statistical/result_reader.rs",

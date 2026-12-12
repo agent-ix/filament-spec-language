@@ -14,10 +14,15 @@ use crate::proof_result::{
 };
 use crate::spine::ProtocolAnalysisSettlement;
 
-impl ProtocolAnalysisSettlement {
-    /// The settlement of `result` (FR-573's map).
+/// The FR-573 settlement map for a completed protocol analysis.
+pub trait SettleProtocolAnalysis: Sized {
+    /// Apply the native-engine settlement rules to either analysis kind.
     #[must_use]
-    pub fn of<A, C>(result: &ProtocolAnalysisResult<A, C>) -> Self {
+    fn of<A, C>(result: &ProtocolAnalysisResult<A, C>) -> Self;
+}
+
+impl SettleProtocolAnalysis for ProtocolAnalysisSettlement {
+    fn of<A, C>(result: &ProtocolAnalysisResult<A, C>) -> Self {
         match &result.outcome {
             AnalysisOutcome::Proved(_) => Self {
                 // No core checker exists for either engine (ADR-018 PC-1).

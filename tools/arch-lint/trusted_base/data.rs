@@ -9,7 +9,7 @@ mod lists;
 mod rules;
 
 const CLASSES: Classes = Classes {
-    by_file: &["fsl-replay", "fsl-replay-base"],
+    by_file: &["fsl-replay", "fsl-replay-base", "fsl-replay-spine"],
     checker_files: &[
         "probability_certificate.rs",
         "probability_certificate/**",
@@ -486,13 +486,14 @@ const BASE: &[BaseRow] = &[
             "fsl_replay::execute",
             "fsl_replay_base::execute",
             "fsl_replay::spine",
+            "fsl_replay_spine::spine",
             "fsl_replay_base::spine",
-            "fsl_replay::application",
+            "fsl_replay_spine::application",
             "fsl_replay_base::model_check::identity",
             "fsl_replay_base::model_check::limits",
             "fsl_replay::outcome",
             "fsl_replay_base::outcome",
-            "fsl_replay::spine_eval_api",
+            "fsl_replay_spine::spine_eval_api",
         ],
         prefix: "",
         extent: Extent::TypeItems,

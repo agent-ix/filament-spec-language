@@ -40,6 +40,7 @@ pub fn crate_roots() -> Vec<PathBuf> {
         "fsl-route/src",
         "fsl-replay/src",
         "fsl-replay-base/src",
+        "fsl-replay-spine/src",
         "fsl-analyze/src",
         "fsl-definitional-reference/src",
         "fsl-hybrid-reference/src",
