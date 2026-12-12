@@ -27,10 +27,8 @@ use fsl_eval::simulation::protocol::{ProtocolRefusal, StepKind};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
-use fsl_replay::{
-    MappingExpression, MappingRowRef, MappingTarget as StepTarget, ModelCheckLimit,
-    ObservationField, ObservationLabel, ReachedLimit, RefinementRead, StepArgument, StepMapping,
-    StepRejection, TerminalSuccessDirection,
+use fsl_replay_base::refinement::read::vocabulary::{
+    MappingExpression, MappingTarget as StepTarget, RefinementRead, StepMapping,
 };
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
@@ -39,16 +37,21 @@ use super::expression::read_expression;
 use super::history::{advance, has_update, history_environment, initial_history};
 use super::map::{
     lift_value, map_state, object_of, EvalFailure, Lifting, MappedState, MappingFailure,
-    MappingUndetermined,
+    MappingRowRef, MappingUndetermined, StepArgument,
 };
 use super::protocol_system::AbstractProtocolSystem;
-use fsl_replay::ProtocolCandidate;
-use fsl_replay::{
-    CandidateStep, ProtocolTrace, RefinementFailure, StepResult, StepVerdict, Taken, Undetermined,
+use fsl_replay_base::model_check::counterexample::{
+    MappingSite, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_replay::{MappingSite, UndefinedEvaluation, UndefinedLocus, UndefinedSite};
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::counterexample::{RefinementFailure, StepRejection};
+use fsl_replay_base::proof_result::refinement_values::Undetermined;
+use fsl_replay_base::refinement::failure::vocabulary::{
+    CandidateStep, ProtocolTrace, StepResult, StepVerdict, Taken,
+};
+use fsl_replay_base::refinement::vocabulary::ProtocolCandidate;
 
-pub(super) use fsl_replay::{ConcreteStep, RefinementPosition};
+pub(super) use fsl_replay_base::refinement::step::vocabulary::{ConcreteStep, RefinementPosition};
 
 fn fault(invariant: &'static str) -> StepVerdict {
     StepVerdict::Fault(InternalFault::new("refinement-step", invariant))
@@ -1260,7 +1263,13 @@ fn protocol_closure_traces(
     remaining_transitions: u64,
     transition_limit: u64,
     retained: Option<&Budget>,
-) -> Result<(Vec<fsl_replay::ProtocolPathRef>, u64), Box<StepVerdict>> {
+) -> Result<
+    (
+        Vec<fsl_replay_base::refinement::failure::vocabulary::ProtocolPathRef>,
+        u64,
+    ),
+    Box<StepVerdict>,
+> {
     let internal: std::collections::BTreeSet<&str> =
         super::read::abstract_internal_names(refinement).collect();
     let mut expanded = 0_u64;
@@ -1280,7 +1289,9 @@ fn protocol_closure_traces(
     for seed in seeds.into_iter().map(std::sync::Arc::new) {
         let mut known = std::collections::BTreeMap::<
             Vec<u8>,
-            Option<std::sync::Arc<fsl_replay::ProtocolPathNode>>,
+            Option<
+                std::sync::Arc<fsl_replay_base::refinement::failure::vocabulary::ProtocolPathNode>,
+            >,
         >::new();
         let mut queue = std::collections::VecDeque::new();
         let mut closure_edges = std::collections::BTreeSet::new();
@@ -1369,7 +1380,7 @@ fn protocol_closure_traces(
             if let Some((transition, clause)) = closure_finding {
                 let transition = transition.clone();
                 let clause = clause.clone();
-                let path = fsl_replay::ProtocolPathRef {
+                let path = fsl_replay_base::refinement::failure::vocabulary::ProtocolPathRef {
                     seed: seed.clone(),
                     tail: known.get(&key).and_then(Clone::clone),
                 };
@@ -1404,21 +1415,25 @@ fn protocol_closure_traces(
                 charge_closure_path(retained, &post_key)?;
                 known.insert(
                     post_key.clone(),
-                    Some(std::sync::Arc::new(fsl_replay::ProtocolPathNode {
-                        previous,
-                        transition: transition.clone(),
-                        candidate: post_candidate.clone(),
-                        candidate_key: post_key.clone(),
-                    })),
+                    Some(std::sync::Arc::new(
+                        fsl_replay_base::refinement::failure::vocabulary::ProtocolPathNode {
+                            previous,
+                            transition: transition.clone(),
+                            candidate: post_candidate.clone(),
+                            candidate_key: post_key.clone(),
+                        },
+                    )),
                 );
                 queue.push_back(post_key);
             }
         }
         for tail in known.values() {
-            paths.push(fsl_replay::ProtocolPathRef {
-                seed: seed.clone(),
-                tail: tail.clone(),
-            });
+            paths.push(
+                fsl_replay_base::refinement::failure::vocabulary::ProtocolPathRef {
+                    seed: seed.clone(),
+                    tail: tail.clone(),
+                },
+            );
         }
         for (key, transition, post_key) in closure_paths {
             let candidate = closure_states
@@ -1426,15 +1441,19 @@ fn protocol_closure_traces(
                 .ok_or_else(|| Box::new(fault("protocol-closure-target-has-candidate")))?;
             let previous = known.get(&key).and_then(Clone::clone);
             charge_closure_path(retained, &post_key)?;
-            paths.push(fsl_replay::ProtocolPathRef {
-                seed: seed.clone(),
-                tail: Some(std::sync::Arc::new(fsl_replay::ProtocolPathNode {
-                    previous,
-                    transition,
-                    candidate: candidate.clone(),
-                    candidate_key: post_key,
-                })),
-            });
+            paths.push(
+                fsl_replay_base::refinement::failure::vocabulary::ProtocolPathRef {
+                    seed: seed.clone(),
+                    tail: Some(std::sync::Arc::new(
+                        fsl_replay_base::refinement::failure::vocabulary::ProtocolPathNode {
+                            previous,
+                            transition,
+                            candidate: candidate.clone(),
+                            candidate_key: post_key,
+                        },
+                    )),
+                },
+            );
         }
     }
     paths.sort_by(|left, right| left.endpoint_key().cmp(right.endpoint_key()));
@@ -1520,7 +1539,7 @@ pub(crate) fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionStop) -> Ste
     StepVerdict::Stopped(match stop.limit {
         Some(ExpansionLimit::EvaluationMeter(counter)) => ReachedLimit {
             limit: ModelCheckLimit::EvaluationMeter { counter },
-            value: fsl_replay::meter_bound(&system.meter(), counter),
+            value: fsl_replay_base::model_check::limits::meter_bound(&system.meter(), counter),
         },
         Some(ExpansionLimit::MaxCandidates) | None => ReachedLimit {
             limit: ModelCheckLimit::MaxCandidates,
@@ -1970,7 +1989,7 @@ pub(crate) fn step_row<'r>(
 pub(super) fn protocol_observation_label(
     protocol: &AbstractProtocolSystem<'_>,
     transition: &fsl_eval::simulation::protocol::ProtocolTransition,
-) -> Result<ObservationLabel, InternalFault> {
+) -> Result<fsl_replay_base::model_check::counterexample::refinement::ObservationLabel, InternalFault> {
     let step = super::protocol_transition_class(protocol, transition)
         .ok_or_else(|| InternalFault::new("refinement-relation", "protocol-class-exists"))?;
     let binder = protocol
@@ -1991,10 +2010,12 @@ pub(super) fn protocol_observation_label(
                     let value = entry.get("value").cloned().ok_or_else(|| {
                         InternalFault::new("refinement-relation", "binder-field-has-value")
                     })?;
-                    Ok(ObservationField {
-                        field: field.to_owned(),
-                        value,
-                    })
+                    Ok(
+                        fsl_replay_base::model_check::counterexample::refinement::ObservationField {
+                            field: field.to_owned(),
+                            value,
+                        },
+                    )
                 })
                 .collect::<Result<Vec<_>, InternalFault>>()?,
             None => {
@@ -2007,20 +2028,26 @@ pub(super) fn protocol_observation_label(
                         "scalar-binder-has-one-checked-name",
                     ));
                 };
-                vec![ObservationField {
-                    field: field.clone(),
-                    value,
-                }]
+                vec![
+                    fsl_replay_base::model_check::counterexample::refinement::ObservationField {
+                        field: field.clone(),
+                        value,
+                    },
+                ]
             }
         },
     };
-    Ok(ObservationLabel {
-        step,
-        binder: fields,
-    })
+    Ok(
+        fsl_replay_base::model_check::counterexample::refinement::ObservationLabel {
+            step,
+            binder: fields,
+        },
+    )
 }
 
-pub(super) use fsl_replay::{ProtocolRelationError, ProtocolStateRelation};
+pub(super) use fsl_replay_base::refinement::step::vocabulary::{
+    ProtocolRelationError, ProtocolStateRelation,
+};
 
 /// Check the protocol-only refusal-set and terminal-success relations at
 /// `position`. `edges` are the already-checked outgoing concrete edges of
@@ -2032,7 +2059,7 @@ pub fn check_protocol_state_relations(
     protocol: &AbstractProtocolSystem<'_>,
     position: &RefinementPosition,
     concrete_state: &ModelSimState,
-    edges: &[fsl_replay::CertifiedEdge],
+    edges: &[fsl_replay_base::certificate::simulation::vocabulary::CertifiedEdge],
     position_index: u64,
 ) -> Result<ProtocolStateRelation, ProtocolRelationError> {
     use fsl_eval::simulation::model::TerminalClass;
@@ -2130,7 +2157,10 @@ pub fn check_protocol_state_relations(
         {
             return Ok(ProtocolStateRelation::Undetermined { expanded });
         }
-        let mut labels = BTreeMap::<Vec<u8>, ObservationLabel>::new();
+        let mut labels = BTreeMap::<
+            Vec<u8>,
+            fsl_replay_base::model_check::counterexample::refinement::ObservationLabel,
+        >::new();
         let mut stable = true;
         for (transition, _) in &expansion.successors {
             // Finishing establishes the protocol's terminal classification;
@@ -2174,7 +2204,10 @@ pub fn check_protocol_state_relations(
             .enumerate()
             .filter_map(|(index, stable)| stable.then_some(index))
             .collect::<Vec<_>>();
-        let mut qualifying = Vec::<(Vec<u8>, ObservationLabel)>::new();
+        let mut qualifying = Vec::<(
+            Vec<u8>,
+            fsl_replay_base::model_check::counterexample::refinement::ObservationLabel,
+        )>::new();
         if let Some(first) = stable_indices.first().copied() {
             for (encoded, label) in &candidate_labels[first] {
                 let all_enable = stable_indices
@@ -2219,9 +2252,9 @@ pub fn check_protocol_state_relations(
             !candidate_success.is_empty() && candidate_success.iter().all(|success| *success);
         let any_abstract_intended = candidate_success.iter().any(|success| *success);
         let direction = if concrete_intended && !any_abstract_intended {
-            Some(TerminalSuccessDirection::ConcreteOnly)
+            Some(fsl_replay_base::model_check::counterexample::refinement::TerminalSuccessDirection::ConcreteOnly)
         } else if !concrete_intended && all_abstract_intended {
-            Some(TerminalSuccessDirection::AbstractOnly)
+            Some(fsl_replay_base::model_check::counterexample::refinement::TerminalSuccessDirection::AbstractOnly)
         } else {
             None
         };

@@ -2,8 +2,8 @@
 //! Capture native item accounting from original reports before output projection.
 
 use fsl_foundation::budget::OutputAdmission;
-use fsl_replay::outcome::accounting::{AccountingError, AccountingMethod, ItemAccounting};
-use fsl_replay::{IncompleteCause, ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::outcome::accounting::{AccountingError, AccountingMethod, ItemAccounting};
+use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
 use ix_trace_rs::implements;
 
 /// Apply a fallible change to an accounting record while preserving its first error.
@@ -22,7 +22,7 @@ pub fn update(
 /// Copy a model-check record's depth, limits, warnings, and selected method.
 pub fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
     accounting: &mut ItemAccounting,
-    model: &fsl_replay::ModelCheckRecord<T, D>,
+    model: &fsl_replay_base::model_check::settle::record::ModelCheckRecord<T, D>,
     method: AccountingMethod,
     output_owner: &mut OutputAdmission,
 ) -> Result<(), AccountingError> {
@@ -42,14 +42,14 @@ pub fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
         }
     }
     if let Some(instances) = model.instance_bound {
-        accounting.set_limit(fsl_replay::InstanceBound::MEMBER, instances.bound.value)?;
+        accounting.set_limit(fsl_replay_base::proof_result::InstanceBound::MEMBER, instances.bound.value)?;
         if instances.reached {
-            accounting.mark_reached(fsl_replay::InstanceBound::MEMBER)?;
+            accounting.mark_reached(fsl_replay_base::proof_result::InstanceBound::MEMBER)?;
         }
     }
     for hint in &model.hints {
         accounting.push_warning_once(
-            fsl_replay::RecordedWarning::StrongFairnessWouldExclude(hint.clone()),
+            fsl_replay_base::proof_result::RecordedWarning::StrongFairnessWouldExclude(hint.clone()),
             output_owner,
         )?;
     }
@@ -80,7 +80,7 @@ pub fn reached(
 /// Record the three certificate-check limits used by the zone checker.
 pub fn zone_checker(
     accounting: &mut ItemAccounting,
-    limits: fsl_replay::CertificateCheckLimits,
+    limits: fsl_replay_base::limits::CertificateCheckLimits,
 ) -> Result<(), AccountingError> {
     for (name, value) in [
         ("max_certificate_edges", limits.max_certificate_edges),
