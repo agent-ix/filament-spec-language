@@ -48,7 +48,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{TransitionSystem, BOUND_POSITIONS};
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use ix_trace_rs::implements;
 
 use crate::certificate::check::{
@@ -246,7 +246,7 @@ pub(crate) enum Declared<'a> {
 #[implements("FR-149-AC-12", "FR-145-AC-1")]
 pub(crate) fn find_declared<'a>(package: &SubjectPackage<'a>, name: &str) -> Option<Declared<'a>> {
     use filament_contract_model::CheckedTerm;
-    use fsl_package::AnalysisView;
+    use fsl_package_read::analysis_view::AnalysisView;
     let owner = match *package {
         SubjectPackage::Source { package, .. } => {
             let graph = package.checker_record();

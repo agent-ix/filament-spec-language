@@ -17,7 +17,7 @@ use filament_exact::{Cancel, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::Setting;
 use fsl_foundation::SourceIdentity;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use fsl_replay_base::limits::CallerLimitsExt as _;
 use fsl_replay_base::request::package::ReplayPackageExt as _;
 use fsl_replay_base::request::ByteProvisionExt as _;

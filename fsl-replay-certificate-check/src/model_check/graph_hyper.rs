@@ -40,7 +40,7 @@ use crate::model_check::replay::{
 use crate::model_check::state_graph::{
     GraphEvidence, ModelLasso, ModelPath, TrapClosure, WitnessPath,
 };
-use crate::proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
+use fsl_replay_base::proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
 
 use crate::certificate::product::{
     ProductClosureRefusal, ProductClosureRequest, ProductInputs as _,
@@ -55,7 +55,7 @@ use std::borrow::Cow;
 pub struct ExistentialCheckSubject<'a> {
     clause: Cow<'a, CheckedHyperClause>,
     system: ModelSystem<'a>,
-    package: Option<&'a fsl_package::CheckedPackage>,
+    package: Option<&'a fsl_package_base::CheckedPackage>,
     max_candidates: u64,
     meter: ScalarLimits,
 }
@@ -140,7 +140,7 @@ impl<'a> ExistentialCheckSubject<'a> {
 pub(super) fn replay_evidence<S>(
     system: &ModelSystem<'_>,
     evaluator: &dyn ModelEvaluator,
-    checked_package: Option<&fsl_package::CheckedPackage>,
+    checked_package: Option<&fsl_package_base::CheckedPackage>,
     contract_name: Option<&str>,
     clause: &CheckedHyperClause,
     evidence: &GraphEvidence<S>,
@@ -482,7 +482,7 @@ fn atom_location(clause: &CheckedHyperClause, atom: FormulaNodeId) -> Option<&Ex
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn replay_undefined(
     system: &ModelSystem<'_>,
-    package: Option<&fsl_package::CheckedPackage>,
+    package: Option<&fsl_package_base::CheckedPackage>,
     contract_name: Option<&str>,
     clause: &CheckedHyperClause,
     letters: &CheckedHyperLetters<'_, '_>,

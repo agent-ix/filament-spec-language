@@ -59,22 +59,3 @@ impl InitialCoverage for ExactProbabilityAcceptance {
         offered.next().is_none()
     }
 }
-
-/// The FR-203 mixed-initial fixture shared by checker and settlement tests.
-#[cfg(any(test, feature = "test-support"))]
-pub fn mixed_initial_acceptance() -> Option<ExactProbabilityAcceptance> {
-    let value = Rational::new(Integer::from(3_i64), Integer::from(4_i64)).ok()?;
-    Some(ExactProbabilityAcceptance {
-        value: value.clone(),
-        side: ProbabilityBoundSide::AtMost,
-        certificate: ExactProbabilityCertificate { values: Vec::new() },
-        document: None,
-        bound: None,
-        policy: Vec::new(),
-        initial_values: Some(CheckedInitialValues {
-            values: vec![(0, None), (1, Some(value.clone()))],
-            bindings: vec![None, None],
-            instances: vec![None, None],
-        }),
-    })
-}

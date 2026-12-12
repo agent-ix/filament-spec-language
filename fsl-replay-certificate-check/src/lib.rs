@@ -44,17 +44,18 @@ pub mod probability_certificate;
 pub mod probability_certificate_wire;
 pub mod refinement;
 pub mod request;
-/// Read plugin members and project settlement diagnostics without exposing checker models.
+pub mod settlement_diagnostics;
+/// Read plugin evidence and the base result vocabulary.
 pub mod proof_result {
     pub(crate) use fsl_replay_base::proof_result::*;
-    pub mod diagnostics;
     pub mod plugin_read;
 }
 
 use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
-use fsl_package::{ModelIdentity, ObligationIdentity};
+use fsl_package_base::obligation_identity::ModelIdentity;
+use fsl_package_base::obligation_identity::ObligationIdentity;
 use fsl_replay_base::{
     bounds, exact_probabilistic, fault, id_text, identity, limits, plan_certificate_transport,
     product_action, reference_budget, reference_codec, result, shared_wire, solver_status,
@@ -151,7 +152,11 @@ use spine::CompileRefusal;
 use witness::EnvelopeSource;
 
 #[cfg(test)]
-#[path = "../../fsl-analyze/tests/support/world.rs"]
+use fsl_package_base::{CheckedPackage, EmitLimits, V2ReadLimits};
+#[cfg(test)]
+use fsl_replay_spine::spine::timed_fixture;
+#[cfg(test)]
+#[path = "../../fsl-analyze/tests/support/world/inputs.rs"]
 mod shared_world;
 
 #[cfg(test)]
@@ -161,7 +166,7 @@ pub(crate) use fsl_replay_base::test_support;
 extern crate self as fsl_replay;
 
 #[cfg(test)]
-#[path = "../../fsl-analyze/tests/support/timed_world.rs"]
+#[path = "../../fsl-analyze/tests/support/timed_world/inputs.rs"]
 mod timed_world;
 
 // ADR-020 §8 CasRefinesCounter fixture, compiled once for every unit test

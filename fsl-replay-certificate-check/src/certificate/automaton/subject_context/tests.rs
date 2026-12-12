@@ -62,16 +62,22 @@ fn fixture(profile: &str, activation: &str, body: &str) -> crate::spine::Compose
     .expect("the actual source declaration checks")
     .into_value();
     let selections = if profile == EVENT {
-        let [node] = checked.package().checked().temporal_clauses() else {
+        let [_] = checked.package().checked().temporal_clauses() else {
             panic!("the fixture contains exactly one temporal declaration");
         };
-        vec![fsl_package::temporal_clock_selection(
-            checked.source().reference().clone(),
-            checked.package().checker_record().temporal_clause_facts()[0].span(),
-            fsl_package::ClockConfiguration::EventPosition {
-                sequence_authority: "checker-context-events".into(),
-            },
-        )]
+        let clocks = fsl_replay_base::shared_wire::request_clocks::RequestClocks::new(
+            std::collections::BTreeMap::from([(
+                "events".to_owned(),
+                filament_contract_model::ClockConfiguration::EventPosition {
+                    sequence_authority: "checker-context-events".into(),
+                },
+            )]),
+        )
+        .expect("the event clock configuration admits");
+        let selections = crate::spine::request_package_selections(&clocks, &checked, &[&parsed])
+            .expect("the clock belongs to the authored declaration");
+        assert_eq!(selections.len(), 1);
+        selections
     } else {
         Vec::new()
     };

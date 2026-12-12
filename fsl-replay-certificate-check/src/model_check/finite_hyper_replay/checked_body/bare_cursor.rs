@@ -14,7 +14,8 @@ use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_package::{BareWorld, ReaderProtocolProjection};
+use fsl_package_read::bare_world::BareWorld;
+use fsl_package_read::reader_protocol_projection::ReaderProtocolProjection;
 use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 

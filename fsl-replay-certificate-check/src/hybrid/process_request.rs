@@ -11,7 +11,9 @@ use filament_contract_model::{
     CheckedPackageReadLimits, CheckedPackageV2, TemporalForm,
 };
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_package::{read_hybrids, HybridRead, ReadHybridClaim};
+use fsl_package_read::source_read::read_hybrids;
+use fsl_package_read::source_read::HybridRead;
+use fsl_package_read::source_read::ReadHybridClaim;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;

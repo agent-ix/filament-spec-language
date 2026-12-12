@@ -569,8 +569,6 @@ use fsl_replay_base::heavy_test;
 use fsl_replay_certificate_check::hybrid;
 #[cfg(test)]
 mod hybrid_outcome_tests;
-#[cfg(test)]
-mod probability_outcome_tests;
 use fsl_replay_certificate_check::hybrid_replay;
 use fsl_replay_base::id_text;
 use fsl_replay_base::identity;
@@ -843,6 +841,8 @@ pub mod spine {
     pub(crate) mod spine_model;
     #[cfg(test)]
     use fsl_replay_base::outcome::front_end_refusal::LocatedAssemblyRefusal;
+    #[cfg(test)]
+    use fsl_package::ReferenceCatalog;
     #[cfg(test)]
     #[path = "../../../fsl-replay-spine/src/spine/carrier_fixture.rs"]
     pub(crate) mod reference_codec_tests;

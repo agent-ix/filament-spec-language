@@ -35,7 +35,7 @@ items = "spec/architecture/replay-split-items.toml"
 [ratchet]
 upward = 0
 sideways = 0
-scc_modules = 10
+scc_modules = 9
 items_upward = 0
 items_sideways = 0
 

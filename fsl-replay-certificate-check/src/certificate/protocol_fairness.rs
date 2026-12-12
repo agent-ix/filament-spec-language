@@ -29,7 +29,7 @@ use fsl_eval::simulation::protocol::{
     ProtocolSystem, ProtocolTarget, ProtocolTransition, ResolvedMemory, StepKind,
 };
 use fsl_eval::simulation::{ConstraintError, SubjectSystem, TransitionNumbering};
-use fsl_package::protocol_view::{ControlBody, ProtocolExecutionView, Scheduling};
+use fsl_package_read::protocol_view::{ControlBody, ProtocolExecutionView, Scheduling};
 use ix_trace_rs::implements;
 
 use crate::certificate::fairness::enablement_constraint;
@@ -282,7 +282,7 @@ enum ProtocolRoute<'a> {
     Source(&'a CheckedProtocol),
     Package {
         view: &'a ProtocolExecutionView<'a>,
-        admitted: Option<&'a fsl_package::CheckedPackageV2>,
+        admitted: Option<&'a filament_contract_model::CheckedPackageV2>,
     },
 }
 
@@ -461,7 +461,7 @@ fn route_target(
                         .iter()
                         .find(|control| control.id.index() == node.index());
                     if control.is_some_and(|control| {
-                        control.operation != fsl_package::protocol_view::ControlOperation::Attempt
+                        control.operation != fsl_package_read::protocol_view::ControlOperation::Attempt
                     }) {
                         return Err(unknown());
                     }
@@ -505,7 +505,7 @@ fn route_target(
                 ProtocolRoute::Package { view, admitted } => {
                     let package = admitted.ok_or_else(unknown)?;
                     let declarations =
-                        fsl_package::protocol_view::compensation_declarations(package, view)
+                        fsl_package_read::protocol_view::compensation_declarations(package, view)
                             .map_err(|_| unknown())?;
                     let name = declarations
                         .get(*index)

@@ -34,7 +34,7 @@ use fsl_eval::simulation::model::{read_clause, ClauseReading, PreparedClauseLett
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::{ConflictingIdentity, NotSimulated};
 use fsl_eval::temporal::AtomReading;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use fsl_semantics::check::{CheckedSynthesis, EnumBinding, ModelTimeSource, Scope};
 use fsl_semantics::model::state::StateObject;
 use ix_trace_rs::implements;

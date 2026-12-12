@@ -101,7 +101,7 @@ pub enum ReplayRefusal {
     #[error("consuming-use source projection refused: {failure}")]
     ConsumingUse {
         /// The original typed projection failure.
-        failure: Box<fsl_package::occurrence_source::UseSourceRefusal>,
+        failure: Box<fsl_package_read::occurrence_source::UseSourceRefusal>,
         /// Replay's original result, retained for diagnosis.
         original: Result<Box<crate::ModelTraceReplayResult>, Box<ReplayRefusal>>,
     },
@@ -159,7 +159,7 @@ pub enum ReplayRefusal {
         cause = .0.catalog_cause(),
         pointer = .0.pointer.as_deref().unwrap_or("/package")
     )]
-    CatalogPackage(fsl_package::PackageAdmissionRefusal),
+    CatalogPackage(fsl_package_read::internal::package_admission::PackageAdmissionRefusal),
     /// The operation catalog itself could not be read; the package was not
     /// judged and the reader failure must remain an internal outcome.
     #[error("operation-catalog-unavailable: {0}")]

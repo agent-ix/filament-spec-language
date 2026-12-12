@@ -63,7 +63,7 @@ use crate::proof_result::{
     TerminalValue, UnavailabilityCause, WeakAccessFailure as OutcomeWeakAccessFailure,
 };
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_replay_certificate_check::proof_result::diagnostics;
+use fsl_replay_certificate_check::settlement_diagnostics as diagnostics;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::model::ProtocolDefinition;
 use fsl_eval::simulation::protocol::{

@@ -6,8 +6,20 @@ mod tests {
     #[trace("FR-203-AC-12")]
     #[test]
     fn checked_mixed_initial_entries_reject_missing_duplicate_and_nonactivation_values() {
-        let accepted = mixed_initial_acceptance().expect("three quarters is a valid rational");
-        let value = accepted.value.clone();
+        let value = Rational::new(Integer::from(3_i64), Integer::from(4_i64)).expect("three quarters is a valid rational");
+        let accepted = ExactProbabilityAcceptance {
+            value: value.clone(),
+            side: ProbabilityBoundSide::AtMost,
+            certificate: ExactProbabilityCertificate { values: Vec::new() },
+            document: None,
+            bound: None,
+            policy: Vec::new(),
+            initial_values: Some(CheckedInitialValues {
+                values: vec![(0, None), (1, Some(value.clone()))],
+                bindings: vec![None, None],
+                instances: vec![None, None],
+            }),
+        };
         let entry = crate::ExactEntry {
             initial: 1,
             instance: None,

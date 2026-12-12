@@ -5,7 +5,7 @@
 //! The producer and settling code resolve identities through
 //! `model_check::identity`. The replay checkers read the checked occurrence
 //! here, with their own emission read-back and root lookups over the trusted
-//! `fsl_package` readers, so a defect in the producer's resolution cannot
+//! `fsl_package_read` readers, so a defect in the producer's resolution cannot
 //! make a forged envelope agree with itself.
 
 use filament_checked::model::hyper::CheckedHyperClause;
@@ -14,7 +14,10 @@ use filament_contract_model::CheckedPackageV2;
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_package::{checked_views, resolve_clause_root, BarePackage, CheckedPackage};
+use fsl_package_read::checked_views;
+use fsl_package_read::source_read::resolve_clause_root;
+use fsl_package_read::bare::BarePackage;
+use fsl_package_base::CheckedPackage;
 use fsl_package_base::{
     AnalysisEmission, EmissionGraph, EmissionIdentityKind, EmitRefusal, EmittedPackage,
     PackageProvision, V2ReadLimits,

@@ -15,7 +15,7 @@ use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::location::ExpressionLocation;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use std::collections::{BTreeMap, BTreeSet};

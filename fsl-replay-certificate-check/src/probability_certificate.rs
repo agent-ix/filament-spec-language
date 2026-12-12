@@ -2950,5 +2950,3 @@ include!("probability_certificate_tests.rs");
 
 mod initial_coverage;
 pub use initial_coverage::InitialCoverage;
-#[cfg(any(test, feature = "test-support"))]
-pub use initial_coverage::mixed_initial_acceptance;

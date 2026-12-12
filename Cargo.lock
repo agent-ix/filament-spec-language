@@ -2110,7 +2110,6 @@ dependencies = [
  "fsl-forms",
  "fsl-foundation",
  "fsl-model-intake",
- "fsl-package",
  "fsl-package-base",
  "fsl-package-read",
  "fsl-replay-base",

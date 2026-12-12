@@ -2044,23 +2044,23 @@ item = "fsl_replay_certificate_check::model_check::replay::admit_handoff_package
 widened = "fsl-replay"
 
 [[item]]
-item = "fsl_replay_certificate_check::proof_result::diagnostics::HyperInitials"
+item = "fsl_replay_certificate_check::settlement_diagnostics::HyperInitials"
 widened = "fsl-replay"
 
 [[item]]
-item = "fsl_replay_certificate_check::proof_result::diagnostics::activates_on_each"
+item = "fsl_replay_certificate_check::settlement_diagnostics::activates_on_each"
 widened = "fsl-replay"
 
 [[item]]
-item = "fsl_replay_certificate_check::proof_result::diagnostics::has_channels"
+item = "fsl_replay_certificate_check::settlement_diagnostics::has_channels"
 widened = "fsl-replay"
 
 [[item]]
-item = "fsl_replay_certificate_check::proof_result::diagnostics::hyper_initials"
+item = "fsl_replay_certificate_check::settlement_diagnostics::hyper_initials"
 widened = "fsl-replay"
 
 [[item]]
-item = "fsl_replay_certificate_check::proof_result::diagnostics::load_buffering_warnings"
+item = "fsl_replay_certificate_check::settlement_diagnostics::load_buffering_warnings"
 widened = "fsl-replay"
 
 [[item]]

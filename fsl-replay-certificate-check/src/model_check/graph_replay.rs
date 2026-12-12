@@ -46,7 +46,7 @@ use crate::model_check::replay::{
 use crate::model_check::state_graph::{
     GraphEvidence, GraphEvidenceEnvelope, ModelPath, TrapClosure, WitnessPath,
 };
-use crate::proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
+use fsl_replay_base::proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
 use crate::request::decoder::ReplayRequestWire;
 use crate::request::ReplayRequest;
 use crate::result::{DisagreementCause, ReplayResultVerdict};
@@ -391,19 +391,19 @@ pub fn replay_model_graph_from_package(
         read_limits,
         &mut budget,
     )?;
-    let identities = fsl_package::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
+    let identities = fsl_package_read::bare::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
         .map_err(|refusal| handoff_identities_refusal(refusal, &budget))?;
     let equality = supply
         .equality
-        .map(|bytes| fsl_package::ReadEqualityRows::read(bytes, &admitted))
+        .map(|bytes| fsl_package_read::equality_file::ReadEqualityRows::read(bytes, &admitted))
         .transpose()
         .map_err(|_| fault("handoff-equality-admit"))?;
-    let bare = fsl_package::BarePackage::new(&admitted)
+    let bare = fsl_package_read::bare::BarePackage::new(&admitted)
         .with_dependency_artifacts(&dependencies, &mut budget)
         .and_then(|package| {
             package
                 .with_supply(
-                    fsl_package::BareSupply {
+                    fsl_package_read::bare::BareSupply {
                         identities: &identities,
                         equality: equality.as_ref(),
                     },
@@ -1878,7 +1878,7 @@ pub(super) fn result(
 #[derive(Clone, Copy)]
 pub(super) enum Loci<'a> {
     /// The recompiled source package.
-    Source(&'a fsl_package::CheckedPackage),
+    Source(&'a fsl_package_base::CheckedPackage),
     /// The package route's model-check input.
     Package(&'a fsl_eval::simulation::model::PackageModelInput<'a>),
 }

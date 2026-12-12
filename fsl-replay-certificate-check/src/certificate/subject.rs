@@ -322,7 +322,7 @@ mod tests {
     use filament_exact::NodeKey;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_eval::simulation::model::ModelEvaluator;
-    use fsl_package::CheckedPackage;
+    use fsl_package_base::CheckedPackage;
     use ix_trace_rs::trace;
 
     use super::*;

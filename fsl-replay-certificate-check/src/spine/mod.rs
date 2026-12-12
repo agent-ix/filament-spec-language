@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #[cfg(test)]
+use fsl_package_read::reference_catalog::ReferenceCatalog;
+#[cfg(test)]
 #[path = "../../../fsl-replay-spine/src/spine/carrier_fixture.rs"]
 pub(crate) mod reference_codec_tests;
 #[cfg(test)]

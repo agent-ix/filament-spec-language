@@ -68,7 +68,7 @@ use fsl_eval::temporal::{
     evaluate_open_prefix, evaluate_with_enabledness, TemporalOutcome, TemporalTrace, UndefinedCause,
 };
 use fsl_foundation::diagnostic::Code;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
@@ -81,7 +81,7 @@ pub mod native_wire;
 mod task_product;
 mod timed;
 mod undefined;
-use crate::proof_result::native_prefix_refusal::{
+use fsl_replay_base::proof_result::native_prefix_refusal::{
     NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
 };
 pub use native_wire::{
@@ -267,7 +267,7 @@ pub fn admit_handoff_package(
 ) -> Result<
     (
         filament_contract_model::CheckedPackageV2,
-        Vec<fsl_package::DependencyArtifact>,
+        Vec<fsl_package_read::dependency_artifact::DependencyArtifact>,
     ),
     ReplayRefusal,
 > {
@@ -279,7 +279,7 @@ pub fn admit_handoff_package(
         limits,
         budget,
         move |bytes, evidence, limits, budget| {
-            fsl_package::admit_checked_package_with_catalog(
+            fsl_package_read::internal::package_admission::admit_checked_package_with_catalog(
                 bytes,
                 evidence,
                 definition_catalog,
@@ -304,21 +304,21 @@ fn admit_handoff_package_with_reader(
         &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<
         filament_contract_model::CheckedPackageV2,
-        fsl_package::PackageAdmissionRefusal,
+        fsl_package_read::internal::package_admission::PackageAdmissionRefusal,
     >,
 ) -> Result<
     (
         filament_contract_model::CheckedPackageV2,
-        Vec<fsl_package::DependencyArtifact>,
+        Vec<fsl_package_read::dependency_artifact::DependencyArtifact>,
     ),
     ReplayRefusal,
 > {
     let malformed =
         || ReplayRefusal::PackageRead(crate::execute::refusal::PackageReadRefusal::Malformed);
     let admission_refusal =
-        |refusal: fsl_package::PackageAdmissionRefusal| admission_replay_refusal(refusal);
+        |refusal: fsl_package_read::internal::package_admission::PackageAdmissionRefusal| admission_replay_refusal(refusal);
     let mut evidence =
-        fsl_package::checked_package_evidence(documents, &std::collections::BTreeMap::new())
+        fsl_package_read::internal::package_admission::checked_package_evidence(documents, &std::collections::BTreeMap::new())
             .map_err(admission_refusal)?;
     let mut dependencies = Vec::with_capacity(supply.dependencies.len());
     let mut seen = std::collections::BTreeSet::new();
@@ -332,15 +332,15 @@ fn admit_handoff_package_with_reader(
             return Err(malformed());
         }
         let identities =
-            fsl_package::ReadIdentityRows::read(&artifact.identity_bytes, &package, budget)
+            fsl_package_read::bare::ReadIdentityRows::read(&artifact.identity_bytes, &package, budget)
                 .map_err(|_| malformed())?;
-        let equality = fsl_package::ReadEqualityRows::read(&artifact.equality_bytes, &package)
+        let equality = fsl_package_read::equality_file::ReadEqualityRows::read(&artifact.equality_bytes, &package)
             .map_err(|_| malformed())?;
         let package = std::sync::Arc::new(package);
         evidence
             .insert_dependency_package(artifact.identity.as_str(), std::sync::Arc::clone(&package))
             .map_err(|_| malformed())?;
-        dependencies.push(fsl_package::DependencyArtifact {
+        dependencies.push(fsl_package_read::dependency_artifact::DependencyArtifact {
             identity: artifact.identity.clone(),
             package,
             bytes: std::sync::Arc::clone(&artifact.bytes),
@@ -363,18 +363,18 @@ fn admit_handoff_package_with_reader(
 }
 
 #[implements("FR-110-AC-16", "FR-531-AC-63")]
-fn admission_replay_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> ReplayRefusal {
+fn admission_replay_refusal(refusal: fsl_package_read::internal::package_admission::PackageAdmissionRefusal) -> ReplayRefusal {
     match refusal.reader_failure.as_deref() {
-        Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) => {
+        Some(fsl_package_read::internal::package_admission::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) => {
             return ReplayRefusal::HostAllocationFailed(*failure);
         }
-        Some(fsl_package::PackageAdmissionReaderFailure::CatalogUnavailable(error)) => {
+        Some(fsl_package_read::internal::package_admission::PackageAdmissionReaderFailure::CatalogUnavailable(error)) => {
             return ReplayRefusal::CatalogUnavailable(error.clone());
         }
         Some(
-            fsl_package::PackageAdmissionReaderFailure::Incomplete(_)
-            | fsl_package::PackageAdmissionReaderFailure::BudgetIncomplete(_)
-            | fsl_package::PackageAdmissionReaderFailure::Exhausted(_),
+            fsl_package_read::internal::package_admission::PackageAdmissionReaderFailure::Incomplete(_)
+            | fsl_package_read::internal::package_admission::PackageAdmissionReaderFailure::BudgetIncomplete(_)
+            | fsl_package_read::internal::package_admission::PackageAdmissionReaderFailure::Exhausted(_),
         )
         | None => {}
     }
@@ -409,16 +409,16 @@ pub(crate) fn handoff_join_refusal(
 /// handoff read is the stage-limit refusal of the join; any other refusal of
 /// the identity file stays the internal fault `handoff-identities-admit`.
 pub(crate) fn handoff_identities_refusal(
-    refusal: fsl_package::IdentityFileRefusal,
+    refusal: fsl_package_read::bare::IdentityFileRefusal,
     budget: &filament_contract_model::NativeJoinBudget,
 ) -> ReplayRefusal {
     match refusal {
-        fsl_package::IdentityFileRefusal::Native(error) => native_join_refusal(
+        fsl_package_read::bare::IdentityFileRefusal::Native(error) => native_join_refusal(
             fsl_package_base::NativeJoinFailure::from(error),
             budget,
             "handoff-identities-admit",
         ),
-        fsl_package::IdentityFileRefusal::Rows(error) => native_join_refusal(
+        fsl_package_read::bare::IdentityFileRefusal::Rows(error) => native_join_refusal(
             fsl_package_base::NativeJoinFailure::Rows(error),
             budget,
             "handoff-identities-admit",
@@ -489,14 +489,14 @@ mod host_allocation_admission_tests {
             fsl_package_base::V2ReadLimits::bounded(100),
             &mut budget,
             move |_bytes, _evidence, _limits, _budget| {
-                Err(fsl_package::PackageAdmissionRefusal {
+                Err(fsl_package_read::internal::package_admission::PackageAdmissionRefusal {
                     limit: None,
                     code: Code::RuntimeInvariant,
                     cause: None,
                     pointer: None,
                     identity: None,
                     reader_failure: Some(Box::new(
-                        fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure),
+                        fsl_package_read::internal::package_admission::PackageAdmissionReaderFailure::HostAllocationFailed(failure),
                     )),
                 })
             },
@@ -516,7 +516,8 @@ mod host_allocation_admission_tests {
     #[trace("FR-110-AC-16")]
     #[test]
     fn replay_preserves_all_typed_reader_failure_classes() {
-        use fsl_package::{PackageAdmissionReaderFailure as Failure, PackageAdmissionRefusal};
+        use fsl_package_read::internal::package_admission::PackageAdmissionReaderFailure as Failure;
+use fsl_package_read::internal::package_admission::PackageAdmissionRefusal;
 
         let locus = NativeJoinLocus {
             source: NativeJoinLocusSource::PackageRead(PackageReadStage::Envelope, 0),
@@ -762,19 +763,19 @@ fn replay_model_trace_from_package_with_target<
             &mut budget,
         )?;
         let identities =
-            fsl_package::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
+            fsl_package_read::bare::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
                 .map_err(|refusal| handoff_identities_refusal(refusal, &budget))?;
         let equality = supply
             .equality
-            .map(|bytes| fsl_package::ReadEqualityRows::read(bytes, &admitted))
+            .map(|bytes| fsl_package_read::equality_file::ReadEqualityRows::read(bytes, &admitted))
             .transpose()
             .map_err(|_| fault("handoff-equality-admit"))?;
-        let bare = fsl_package::BarePackage::new(&admitted)
+        let bare = fsl_package_read::bare::BarePackage::new(&admitted)
             .with_dependency_artifacts(&dependencies, &mut budget)
             .and_then(|package| {
                 package
                     .with_supply(
-                        fsl_package::BareSupply {
+                        fsl_package_read::bare::BareSupply {
                             identities: &identities,
                             equality: equality.as_ref(),
                         },
@@ -784,7 +785,7 @@ fn replay_model_trace_from_package_with_target<
             })
             .map_err(|refusal| handoff_join_refusal(refusal, &budget))?;
         if let Some(target) = request.model_subject_target() {
-            let selections = fsl_package::AnalysisView::model_selections(&bare);
+            let selections = fsl_package_read::analysis_view::AnalysisView::model_selections(&bare);
             let selected = selections
                 .iter()
                 .filter_map(|selection| fsl_semantics::check::model_root_key(selection).ok())
@@ -880,7 +881,7 @@ fn replay_model_trace_from_package_with_target<
             // A package-level freedom item over a model subject is anchored at
             // the `model_root` node of a model selection the package records, with
             // the `generated` occurrence 0, as [`resolve_item`] anchors it.
-            let anchored = fsl_package::AnalysisView::model_selections(&bare)
+            let anchored = fsl_package_read::analysis_view::AnalysisView::model_selections(&bare)
                 .iter()
                 .filter_map(|selection| fsl_semantics::check::model_root_key(selection).ok())
                 .any(|root| root == *envelope.clause_node());
@@ -1839,19 +1840,19 @@ fn replay_protocol_trace_from_package_with_target<
         read_limits,
         &mut budget,
     )?;
-    let identities = fsl_package::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
+    let identities = fsl_package_read::bare::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
         .map_err(|refusal| handoff_identities_refusal(refusal, &budget))?;
     let equality = supply
         .equality
-        .map(|bytes| fsl_package::ReadEqualityRows::read(bytes, &admitted))
+        .map(|bytes| fsl_package_read::equality_file::ReadEqualityRows::read(bytes, &admitted))
         .transpose()
         .map_err(|_| fault("handoff-equality-admit"))?;
-    let bare = fsl_package::BarePackage::new(&admitted)
+    let bare = fsl_package_read::bare::BarePackage::new(&admitted)
         .with_dependency_artifacts(&dependencies, &mut budget)
         .and_then(|package| {
             package
                 .with_supply(
-                    fsl_package::BareSupply {
+                    fsl_package_read::bare::BareSupply {
                         identities: &identities,
                         equality: equality.as_ref(),
                     },
@@ -1861,7 +1862,7 @@ fn replay_protocol_trace_from_package_with_target<
         })
         .map_err(|refusal| handoff_join_refusal(refusal, &budget))?;
     if let Some(target) = request.model_subject_target() {
-        let selections = fsl_package::AnalysisView::model_selections(&bare);
+        let selections = fsl_package_read::analysis_view::AnalysisView::model_selections(&bare);
         let selected = selections
             .iter()
             .filter_map(|selection| fsl_semantics::check::model_root_key(selection).ok())
@@ -1963,7 +1964,7 @@ fn replay_protocol_trace_from_package_with_target<
                 .iter()
                 .find(|control| {
                     control.id == target.repeat
-                        && control.operation == fsl_package::protocol_view::ControlOperation::Repeat
+                        && control.operation == fsl_package_read::protocol_view::ControlOperation::Repeat
                 })
                 .ok_or_else(|| fault("package-loop-proof-repeat-identity"))?;
             filament_exact::Origin::new(
@@ -2439,10 +2440,10 @@ fn names_task_product_item(package: &CheckedPackage, occurrence: &OccurrenceKey)
 
 /// [`names_task_product_item`] over an admitted package read from its bytes.
 fn names_package_task_product_item(
-    package: &fsl_package::BarePackage<'_>,
+    package: &fsl_package_read::bare::BarePackage<'_>,
     occurrence: &OccurrenceKey,
 ) -> Result<bool, ReplayRefusal> {
-    let roots = fsl_package::schedulability_roots(package.package())
+    let roots = fsl_package_read::schedulability_roots(package.package())
         .map_err(|_| fault("schedulability-roots"))?;
     Ok(roots.iter().any(|root| {
         root.occurrence() == occurrence
@@ -3359,7 +3360,7 @@ pub struct ModelTraceRun {
     /// The original package call failure, before the letter engine boundary.
     pub call_failure: Option<filament_eval::CallFailure>,
     /// The original exact-use projection failure, retained before letters drop.
-    pub use_failure: Option<fsl_package::occurrence_source::UseSourceRefusal>,
+    pub use_failure: Option<fsl_package_read::occurrence_source::UseSourceRefusal>,
     /// What the FR-329 (or FR-328, for a finite prefix) evaluator returned.
     pub outcome: Result<TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
     /// The decisive atom of a violation, found on the same evaluator.

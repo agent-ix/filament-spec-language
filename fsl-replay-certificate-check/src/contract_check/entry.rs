@@ -4,7 +4,8 @@
 use filament_contract_model::CheckedOccurrenceRole;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
-use fsl_package::{AnalysisView, CheckedPackage};
+use fsl_package_read::analysis_view::AnalysisView;
+use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 

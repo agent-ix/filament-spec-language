@@ -3,7 +3,7 @@
 //! the checker constructs its model input.
 
 use super::{bare_from_abstract_model_join_supply, AbstractModelJoinSupply};
-use fsl_package::V2ReadLimits;
+use fsl_package_base::V2ReadLimits;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -105,16 +105,16 @@ fn fixture() -> Fixture {
         crate::ReplayLimits::default(),
     ))
     .expect("the identity source compiles");
-    let package = fsl_package::admit_checked_package(
+    let package = fsl_package_read::internal::test_support::package_admission::admit_checked_package(
         compiled.package().bytes(),
         &packages,
         V2ReadLimits::fixture(),
     )
     .expect("the checked package admits");
     let mut join_budget = V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package::identity_rows(compiled.emission(), &package, &mut join_budget)
+    let identities = fsl_package_read::source_read::identity_rows(compiled.emission(), &package, &mut join_budget)
         .expect("identity rows");
-    let equality = fsl_package::equality_witness(compiled.emission(), &package, &mut join_budget)
+    let equality = fsl_package_read::source_read::equality_witness(compiled.emission(), &package, &mut join_budget)
         .expect("equality rows");
     Fixture {
         package,
@@ -156,16 +156,16 @@ fn source_fixture(source: &str) -> (Fixture, Vec<Vec<fsl_package_base::SourceObj
         crate::ReplayLimits::default(),
     ))
     .expect("the source fixture compiles");
-    let package = fsl_package::admit_checked_package(
+    let package = fsl_package_read::internal::test_support::package_admission::admit_checked_package(
         compiled.package().bytes(),
         &packages,
         V2ReadLimits::fixture(),
     )
     .expect("the compiled package admits");
     let mut join_budget = V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package::identity_rows(compiled.emission(), &package, &mut join_budget)
+    let identities = fsl_package_read::source_read::identity_rows(compiled.emission(), &package, &mut join_budget)
         .expect("identity rows");
-    let equality = fsl_package::equality_witness(compiled.emission(), &package, &mut join_budget)
+    let equality = fsl_package_read::source_read::equality_witness(compiled.emission(), &package, &mut join_budget)
         .expect("equality rows");
     let members = compiled.emission().source_object_member_facts().to_vec();
     (
@@ -197,10 +197,10 @@ fn identity_file(fixture: &Fixture) -> serde_json::Value {
 fn read_identity_file(
     fixture: &Fixture,
     file: &serde_json::Value,
-) -> Result<fsl_package::ReadIdentityRows, fsl_package::IdentityFileRefusal> {
+) -> Result<fsl_package_read::bare::ReadIdentityRows, fsl_package_read::bare::IdentityFileRefusal> {
     let bytes = serde_json::to_vec(file).expect("mutated identity rows serialize");
     let mut budget = V2ReadLimits::fixture().native_join_budget();
-    fsl_package::ReadIdentityRows::read(&bytes, &fixture.package, &mut budget)
+    fsl_package_read::bare::ReadIdentityRows::read(&bytes, &fixture.package, &mut budget)
 }
 
 #[trace("FR-245-AC-16")]
@@ -222,7 +222,7 @@ fn source_anchor_and_parallel_object_facts_are_required_before_model_intake() {
     assert_eq!(anchors.len(), 1);
     assert_eq!(anchors[0].source_identity.as_ref(), "Node::step");
     let admits = |anchors, members, operations| {
-        let identities = fsl_package::ReadIdentityRows::of_rows_with_source_rows(
+        let identities = fsl_package_read::bare::ReadIdentityRows::of_rows_with_source_rows(
             &fixture.package,
             vec![],
             vec![],
@@ -276,7 +276,7 @@ fn source_anchor_and_parallel_object_facts_are_required_before_model_intake() {
     // Changing both copies still contradicts the admitted modifying frame.
     let mut objects = rows.source_objects().to_vec();
     objects[0].operations[0].query = true;
-    let identities = fsl_package::ReadIdentityRows::of_rows_with_source_rows(
+    let identities = fsl_package_read::bare::ReadIdentityRows::of_rows_with_source_rows(
         &fixture.package,
         vec![],
         vec![],
@@ -313,7 +313,7 @@ fn an_empty_frame_does_not_authenticate_the_query_flag() {
     assert!(operations[0][0].query);
     objects[0].operations[0].query = false;
     operations[0][0].query = false;
-    let identities = fsl_package::ReadIdentityRows::of_rows_with_source_rows(
+    let identities = fsl_package_read::bare::ReadIdentityRows::of_rows_with_source_rows(
         &fixture.package,
         vec![],
         vec![],
@@ -355,7 +355,7 @@ fn inherited_fields_keep_their_declaring_objects_facts() {
         .find(|fact| fact.admitted_name.as_ref() == "n")
         .unwrap();
     inherited.original_member_identity = "ix://source/fixture/Child/n".into();
-    let identities = fsl_package::ReadIdentityRows::of_rows_with_source_rows(
+    let identities = fsl_package_read::bare::ReadIdentityRows::of_rows_with_source_rows(
         &fixture.package,
         vec![],
         vec![],
@@ -382,7 +382,7 @@ fn extra_operation_facts_without_any_object_refuse() {
     let rows = &fixture.supply.identities;
     assert!(rows.source_objects().is_empty());
     assert!(gate(&fixture, &fixture.supply));
-    let identities = fsl_package::ReadIdentityRows::of_rows_with_source_rows(
+    let identities = fsl_package_read::bare::ReadIdentityRows::of_rows_with_source_rows(
         &fixture.package,
         vec![],
         vec![],
@@ -415,7 +415,7 @@ fn missing_foreign_duplicate_and_contradictory_source_rows_refuse() {
     let records = rows.source_records().to_vec();
     let unions = rows.source_unions().to_vec();
     let admits = |records, unions| {
-        let identities = fsl_package::ReadIdentityRows::of_rows(
+        let identities = fsl_package_read::bare::ReadIdentityRows::of_rows(
             &fixture.package,
             vec![],
             vec![],
@@ -481,7 +481,7 @@ fn missing_model_rows_or_source_tuple_refuse_before_model_intake() {
         assert!(
             matches!(
                 read_identity_file(&fixture, &changed),
-                Err(fsl_package::IdentityFileRefusal::Native(error)) if error.code == expected
+                Err(fsl_package_read::bare::IdentityFileRefusal::Native(error)) if error.code == expected
             ),
             "missing {member}"
         );
@@ -517,7 +517,7 @@ fn equality_requires_complete_applications_facts_occurrences_and_units() {
     let units = rows.source_units().to_vec();
     let admits = |applications, facts, units| {
         let equality =
-            fsl_package::ReadEqualityRows::of_rows(&fixture.package, applications, facts, units);
+            fsl_package_read::equality_file::ReadEqualityRows::of_rows(&fixture.package, applications, facts, units);
         gate(
             &fixture,
             &AbstractModelJoinSupply {
@@ -604,7 +604,7 @@ fn a_well_formed_alternate_source_record_key_changes_the_admitted_mapping() {
     declarations[first_record]["original_identity"] = alternate_identity.into();
     assert!(matches!(
         read_identity_file(&fixture, &declaration_file),
-        Err(fsl_package::IdentityFileRefusal::Native(ref refusal))
+        Err(fsl_package_read::bare::IdentityFileRefusal::Native(ref refusal))
             if refusal.code == filament_contract_model::ExactTypeProjectionErrorCode::MismatchedIdentityWitness
     ));
 
@@ -637,9 +637,9 @@ fn a_well_formed_alternate_source_record_key_changes_the_admitted_mapping() {
         "all other join inventory is complete"
     );
     let mut budget = V2ReadLimits::fixture().native_join_budget();
-    let bare = fsl_package::BarePackage::new(&fixture.package)
+    let bare = fsl_package_read::bare::BarePackage::new(&fixture.package)
         .with_supply(
-            fsl_package::BareSupply {
+            fsl_package_read::bare::BareSupply {
                 identities: &supply.identities,
                 equality: Some(&supply.equality),
             },

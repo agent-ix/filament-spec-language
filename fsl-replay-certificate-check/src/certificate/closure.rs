@@ -393,7 +393,7 @@ fn check_model(
 
 #[implements("FR-1051-AC-4")]
 fn package_provision_for_clause<'a>(
-    provision: &'a Result<Option<PackageProvision>, fsl_package::ImportViewRefusal>,
+    provision: &'a Result<Option<PackageProvision>, fsl_package_read::ImportViewRefusal>,
 ) -> Result<Option<&'a PackageProvision>, ClauseRootRefusal> {
     match provision {
         Ok(provision) => Ok(provision.as_ref()),
@@ -485,7 +485,7 @@ pub(crate) fn admit_capacity_rule(
         ProtocolDefinition::Package(form) => input
             .admitted_package()
             .and_then(|package| {
-                fsl_package::protocol_view::clause_activation_trigger(
+                fsl_package_read::protocol_view::clause_activation_trigger(
                     package,
                     form.protocol.clause(),
                 )
@@ -810,7 +810,7 @@ fn check_system<S: ClauseConstraints>(
     check_item: &CheckItem<'_>,
     package: &SubjectPackage<'_>,
     clause: Option<&OwnClause<'_>>,
-    package_provision: &Result<Option<PackageProvision>, fsl_package::ImportViewRefusal>,
+    package_provision: &Result<Option<PackageProvision>, fsl_package_read::ImportViewRefusal>,
     temporal_clock_selections: &[TemporalClockSelection],
     proof: Proof<'_>,
     limits: &ModelCheckLimits,

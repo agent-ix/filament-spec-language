@@ -53,7 +53,7 @@ use crate::model_check::replay::{
     close_loop, disagreement, fault, loop_states_of, native_construction, no_value_cause,
     reexecute, refused, timed_prefix, unfair_constraint, ModelTraceRefusal, Position,
 };
-use crate::proof_result::refinement_values::RefinementTraceSettlement;
+use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
 use crate::refinement::read::vocabulary::RefinementRead;
 use crate::refinement::ReplayStop;
 use crate::refinement::{

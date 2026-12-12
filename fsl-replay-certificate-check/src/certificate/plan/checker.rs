@@ -492,7 +492,7 @@ mod tests {
                 &fsl_eval::value::S6aRewardEvaluator,
             )
             .expect("the unit checks");
-        let package = fsl_package::CheckedPackage::link(graph);
+        let package = fsl_package_base::CheckedPackage::link(graph);
         let snapshot = json!({
             "format": "filament.state.snapshot/v1",
             "identity": {"authority": "test", "identity": "s0"},

@@ -24,7 +24,8 @@ fn refinement_package_catalog(
     refusal: &fsl_eval::simulation::model::PendingPackageForm,
 ) -> (Code, Option<&'static str>) {
     use fsl_eval::simulation::model::PendingPackageForm as Input;
-    use fsl_package::{BareSelectionFailure as Selection, SlotSelectionFailure as Slot};
+    use fsl_package_read::bare_slot::BareSelectionFailure as Selection;
+use fsl_package_read::protocol_selection::SlotSelectionFailure as Slot;
     match refusal {
         Input::World(Selection::NativeJoin(failure))
         | Input::Reward(Selection::NativeJoin(failure)) => failure.limit().map_or(

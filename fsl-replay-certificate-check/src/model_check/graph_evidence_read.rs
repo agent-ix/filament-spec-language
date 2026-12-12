@@ -65,7 +65,7 @@ pub(super) enum EvidenceForm {
 #[derive(Clone, Copy)]
 pub(super) enum OccurrenceTable<'a> {
     /// The source route's checked package.
-    Source(&'a fsl_package::CheckedPackage),
+    Source(&'a fsl_package_base::CheckedPackage),
     /// The package route's model-check input.
     Package(&'a PackageModelInput<'a>),
 }
@@ -517,7 +517,7 @@ fn location_of(
             })
             .map(|(_, _, location)| location.clone()),
         OccurrenceTable::Package(input) => {
-            let at = |projection: &fsl_package::ReaderProtocolProjection| {
+            let at = |projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection| {
                 projection
                     .located_applications()
                     .find(|(_, occurrence)| WireLocus::of(occurrence) == *locus)
