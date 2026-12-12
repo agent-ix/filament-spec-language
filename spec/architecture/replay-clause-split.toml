@@ -13,4 +13,4 @@ items_sideways = 0
 name = "clause"
 package = "fsl-replay-clause"
 rank = 4
-paths = ["canonical_atom", "clause_evaluation", "spine", "wire_replay"]
+paths = ["canonical_atom", "clause_evaluation", "spine", "wire_replay", "temporal_fixture", "test_support"]

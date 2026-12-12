@@ -1526,7 +1526,7 @@ pub fn run_clause<'a>(run: impl Into<ClauseRun<'a>>) -> Result<ClauseRunReport, 
     Ok(report)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn run_clause_with_function_modes(
     request: ClauseRunRequest,
     temporal_selections: &[fsl_package_base::TemporalClockSelection],

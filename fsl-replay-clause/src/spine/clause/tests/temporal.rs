@@ -17,6 +17,7 @@ use fsl_semantics::model::observation::AdmissionFailure;
 
 use super::receiver_frames::{counter, fixture, snapshot, unit_and_packages};
 use super::*;
+use crate::temporal_fixture::{over, temporal_clock_selections, TEMPORAL_MOD_UNDEFINED};
 use fsl_replay_engine::execute::{run_spine_with_temporal_selections_and_execution_points, SpineUnit};
 use fsl_replay_base::proof_result::SettlementBasis;
 use crate::spine::clause::ClauseRunReport;
@@ -49,11 +50,6 @@ fn assert_temporal_metadata(actual: &TemporalVerdict, expected: &TemporalVerdict
     }
 }
 
-/// The helper whose `mod` divides by zero where `n` is 2, appended to a unit
-/// that calls it and compiled under `Kernel`: S3 refuses that `mod` written in
-/// a declared clause (FR-337-AC-7).
-const TEMPORAL_MOD_UNDEFINED: &str =
-    "\nfunction temporal_mod_undefined using v(n: Integer): Boolean pure { 3 mod (2 - n) >= 0 }\n";
 
 /// The clauses `D0` to `D24` of the differential tests, over `clock`: the
 /// atoms `U` (undefined where `c.value` is 2), `R` (refused where it is 1 or
@@ -283,8 +279,8 @@ impl Unit {
             Self::Infinite | Self::Safety | Self::Descent | Self::RefusingInfinite => {
                 "profile t = \"filament.temporal.infinite-trace/v1\";\n"
             }
-            Self::Undefined
-            | Self::AggregateModel
+            Self::Undefined => crate::temporal_fixture::UNDEFINED_PROFILE,
+            Self::AggregateModel
             | Self::Guarded
             | Self::GuardUndefined
             | Self::Decisive
@@ -347,10 +343,7 @@ impl Unit {
                  on origin { fair weak Counters::Counter::noop; \
                  always eventually holds(c.value = 2) }\n"
             }
-            Self::Undefined => {
-                "temporal Undefined using t over (c: Counters::Counter) clock \"model-steps\" \
-                 on origin { always[0,2] holds(temporal_mod_undefined(c.value)) }\n"
-            }
+            Self::Undefined => crate::temporal_fixture::UNDEFINED_CLAUSE,
             Self::AggregateModel => {
                 "temporal Window using t over (c: Counters::Counter) clock \"model-steps\" \
                  on origin { always[0,2] (count where holds(c.value != 2) over past[0, 0] \
@@ -643,64 +636,6 @@ fn timestamped_named(
     )
 }
 
-/// The `Counter` unit and a request for `selection` over snapshots with
-/// `c1.value` at each of `values`, in the order the trace names them.
-fn request(
-    unit: Unit,
-    selection: impl FnOnce(&[DocumentRef]) -> ClauseRunSelection,
-    values: &[i64],
-) -> ClauseRunRequest {
-    let (text, packages) = unit_and_packages(OPERATIONS);
-    // The profile declaration belongs to the header, before any clause.
-    let header = "profile v = \"filament.value.complete/v1\";\n";
-    assert!(text.contains(header), "{text}");
-    let mut text = text.replacen(header, &format!("{header}{}", unit.profile()), 1);
-    text.push_str(unit.clauses());
-    let documents: Vec<(DocumentRef, Vec<u8>)> = values
-        .iter()
-        .enumerate()
-        .map(|(position, value)| {
-            document_ref_and_bytes(&format!("counter-{position}"), |label| {
-                snapshot(label, "current", &[counter("c1", *value)])
-            })
-        })
-        .collect();
-    let labels: Vec<DocumentRef> = documents.iter().map(|(label, _)| label.clone()).collect();
-    let selection = selection(&labels);
-    if matches!(unit, Unit::DifferentialEvent | Unit::DifferentialWindow) {
-        let ClauseRunSelection::Temporal { name, .. } = &selection else {
-            panic!("a differential case selects one temporal clause");
-        };
-        text = text
-            .lines()
-            .filter(|line| {
-                let mut words = line.split_whitespace();
-                words.next() != Some("temporal") || words.next() == Some(name.as_str())
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        text.push('\n');
-    }
-    if text.contains("refusingCount(") {
-        text.push_str("function refusingCount using v(n: Integer): Zero pure { count<Zero>(m in ints(sequence[n]): m > 0) }\n");
-    }
-    if text.contains("InUnitAny(") {
-        text.push_str(
-            "function InUnit using v(x: Int[0, 1]): Boolean pure { x >= 0 }\n\
-             function InUnitAny using v(x: Int[0, 3]): Boolean pure { InUnit(x) }\n",
-        );
-    }
-    if text.contains("temporal_mod_undefined(") {
-        text.push_str(TEMPORAL_MOD_UNDEFINED);
-    }
-    let mut request =
-        config_version_request_for(text, packages, "counter-temporal.native", selection);
-    for (label, bytes) in documents {
-        request.snapshots.insert(label.clone(), bytes);
-    }
-    request
-}
-
 #[trace("FR-255-AC-16", "FR-096-AC-10")]
 #[test]
 fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
@@ -772,13 +707,6 @@ fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
             "the bounded read must reach temporal evaluation: {:?}",
             report.disposition
         );
-    }
-}
-
-fn over(key: &str) -> OverObject {
-    OverObject {
-        population: fsl_semantics::model::key::PopulationKey::decode(fixture::id("counters")),
-        key: key.to_owned(),
     }
 }
 
@@ -902,67 +830,6 @@ pub(in crate::spine::clause::tests) fn lasso(
     )
 }
 
-fn temporal_clock_selections(
-    identity: &fsl_foundation::SourceIdentity,
-    path: &str,
-    bytes: &[u8],
-) -> Vec<fsl_package_base::TemporalClockSelection> {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    use fsl_forms::DeclarationForm;
-    use fsl_package::{ClockConfiguration, TemporalClockSelection};
-
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
-        identity.clone(),
-        path,
-        bytes,
-        fsl_cst::SyntaxLimits::default(),
-    )
-    .expect("the test source parses");
-    let unit = fsl_forms::build_unit(&parsed).expect("the test source forms");
-    let profiles = &unit.selections().profiles;
-    unit.forms()
-        .iter()
-        .filter_map(|form| {
-            let DeclarationForm::Temporal(clause) = form.form() else {
-                return None;
-            };
-            let selected = profiles
-                .iter()
-                .find(|profile| profile.selection.alias == clause.profile.alias)
-                .expect("the temporal profile is selected");
-            let clock = match selected.selection.identity.as_str() {
-                "filament.temporal.event-position.false-extension/v1" => {
-                    ClockConfiguration::EventPosition {
-                        sequence_authority: "counter-event-sequence".into(),
-                    }
-                }
-                "filament.temporal.timestamped-event.finite-window/v1" => {
-                    ClockConfiguration::TimestampedEvent {
-                        timestamp_unit: "ms".into(),
-                    }
-                }
-                "filament.temporal.fixed-sample.false-extension/v1" => {
-                    ClockConfiguration::FixedSample {
-                        epoch: fsl_package::ClockExactNumber::Integer {
-                            decimal: "0".into(),
-                        },
-                        period: fsl_package::ClockExactNumber::Integer {
-                            decimal: "1".into(),
-                        },
-                        unit: "sample".into(),
-                    }
-                }
-                _ => return None,
-            };
-            Some(fsl_package::temporal_clock_selection(
-                parsed.source().reference().clone(),
-                form.span(),
-                clock,
-            ))
-        })
-        .collect()
-}
 
 fn outcome(report: &ClauseRunReport) -> &TemporalVerdict {
     let ClauseDisposition::Temporal(outcome) = &report.disposition else {
@@ -6551,4 +6418,18 @@ fn the_identity_path_places_the_clock_unit_in_its_owning_package() {
     let model = Some(super::receiver_frames::fixture::PACKAGE.to_owned());
     let unit = Some(millisecond);
     assert_eq!(owners, [(model.clone(), unit.clone()), (model, unit)]);
+}
+
+fn request(
+    unit: Unit,
+    selection: impl FnOnce(&[DocumentRef]) -> ClauseRunSelection,
+    values: &[i64],
+) -> ClauseRunRequest {
+    crate::temporal_fixture::request_from_source(
+        unit.profile(),
+        unit.clauses(),
+        matches!(unit, Unit::DifferentialEvent | Unit::DifferentialWindow),
+        selection,
+        values,
+    )
 }

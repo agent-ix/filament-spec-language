@@ -40,3 +40,7 @@ mod clause_compile_fixture;
 #[cfg(test)]
 #[path = "../../tests/support/replay_history_fixture.rs"]
 mod history_fixture;
+#[cfg(any(test, feature = "test-support"))]
+mod temporal_fixture;
+#[cfg(feature = "test-support")]
+pub mod test_support;

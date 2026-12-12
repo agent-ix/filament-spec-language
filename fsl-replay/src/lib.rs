@@ -1823,3 +1823,6 @@ mod clause_path_outcome_tests;
 mod history_fixture;
 #[cfg(test)]
 mod clause_witness_outcome_tests;
+#[cfg(test)]
+#[path = "../../fsl-replay-clause/src/temporal_fixture.rs"]
+mod temporal_fixture;

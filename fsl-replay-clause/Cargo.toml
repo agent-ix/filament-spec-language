@@ -8,10 +8,11 @@ license = "AGPL-3.0-or-later"
 
 [features]
 default = []
-test-support = ["fsl-replay-base/test-support", "fsl-replay-spine/test-support"]
+test-support = ["fsl-replay-base/test-support", "fsl-replay-spine/test-support", "dep:fsl-model-intake"]
 filament-extraction = ["fsl-replay-spine/filament-extraction", "dep:fsl-source", "fsl-source/filament-extraction"]
 
 [dependencies]
+fsl-model-intake = { path = "../fsl-model-intake", optional = true }
 fsl-replay-base = { workspace = true }
 fsl-replay-spine = { workspace = true }
 fsl-replay-engine = { workspace = true }

@@ -5,6 +5,10 @@ use crate::config_version_fixture::{
     config_version_population_identity, config_version_type, config_version_unit_and_packages,
     CONFIG_VERSION_PACKAGE_IDENTITY,
 };
+pub(crate) use crate::temporal_fixture::{
+    config_version_document_ref, config_version_request_for, document_identity_json,
+    document_ref_and_bytes, source,
+};
 use fsl_replay_spine::spine::{
     default_accounting, ClauseRunRequest, ClauseRunSelection, ClauseRunSource, DependencyInput,
     SpineLimits,
@@ -15,43 +19,6 @@ use fsl_semantics::model::observation::{
 };
 use serde_json::json;
 use std::collections::BTreeMap;
-pub(crate) fn source() -> fsl_foundation::SourceIdentity {
-    fsl_foundation::SourceIdentity::new("agent-ix", "clause-run-fixture")
-}
-pub(crate) fn document_identity_json(label: &DocumentRef) -> serde_json::Value {
-    json!({
-        "authority": label.authority,
-        "identity": label.identity,
-    })
-}
-/// The shared `ClauseRunRequest` shape for a config-version unit: `unit` and
-/// `packages` (either the base unit or a unit extending it) supply the
-/// program, `path` names it for diagnostics, and every other member is the
-/// same across every config-version test.
-pub(crate) fn config_version_request_for(
-    unit: String,
-    packages: fsl_semantics::model::intake::ModelPackageInput,
-    path: &str,
-    selection: ClauseRunSelection,
-) -> ClauseRunRequest {
-    ClauseRunRequest {
-        clocks: Default::default(),
-        source: ClauseRunSource::Program {
-            identity: source(),
-            path: path.to_owned(),
-            bytes: unit.into_bytes(),
-        },
-        packages,
-        dependencies: DependencyInput::default(),
-        snapshots: BTreeMap::new(),
-        invocations: BTreeMap::new(),
-        selection,
-        package_name: "fixture".to_owned(),
-        limits: SpineLimits::default(),
-        observation_limits: ObservationLimits::default(),
-        accounting: default_accounting(1_000_000),
-    }
-}
 
 pub(crate) fn config_version_request(selection: ClauseRunSelection) -> ClauseRunRequest {
     let (unit, packages) = config_version_unit_and_packages();
@@ -61,12 +28,6 @@ pub(crate) fn config_version_request(selection: ClauseRunSelection) -> ClauseRun
         "clause-run-config-version.native",
         selection,
     )
-}
-pub(crate) fn config_version_document_ref(identity: &str) -> DocumentRef {
-    DocumentRef {
-        authority: "test".to_owned(),
-        identity: identity.to_owned(),
-    }
 }
 
 /// The `root`/`child` population objects shared by every config-version
@@ -174,18 +135,6 @@ pub(crate) fn config_version_invocation_bytes(
         "deleted": [],
     });
     value.to_string().into_bytes()
-}
-/// Builds `name`'s `DocumentRef`, calls `build` with it to produce the
-/// document's bytes (a document's own identity fields, but never its digest,
-/// are named inside its bytes), then relabels with the real digest computed
-/// over those bytes.
-pub(crate) fn document_ref_and_bytes(
-    name: &str,
-    build: impl FnOnce(&DocumentRef) -> Vec<u8>,
-) -> (DocumentRef, Vec<u8>) {
-    let label = config_version_document_ref(name);
-    let bytes = build(&label);
-    (label, bytes)
 }
 /// FR-766-AC-5 (TC-2195): the `AtMostOne` unit, whose `count<One>` over a
 /// two-element sequence can reach 2, with `One` spelled `one`.

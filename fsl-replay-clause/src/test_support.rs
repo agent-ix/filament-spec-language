@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The fixed source-run scenario used by the existing outcome oracles.
+
+/// Run the canonical finite Undefined scenario over values 0, 1 and 2.
+///
+/// This operation takes no inputs. It retains the original source bytes,
+/// package, clocks, accounting and limits and invokes the same private runner.
+/// It grants no configurable checking mode or checker-evidence constructor.
+pub fn undefined_finite_kernel_report() -> crate::spine::clause::ClauseRunReport {
+    use fsl_replay_spine::spine::clause_request::ClauseRunSourceExt as _;
+    let request = crate::temporal_fixture::undefined_finite_request();
+    let unit = request.source.unit();
+    let selections =
+        crate::temporal_fixture::temporal_clock_selections(unit.identity, unit.path, unit.bytes);
+    let modes = std::collections::BTreeMap::from([(
+        "temporal_mod_undefined".to_owned(),
+        filament_semantic_value::checking::CheckMode::Kernel,
+    )]);
+    crate::spine::clause::run_clause_with_function_modes(request, &selections, &modes)
+        .expect("the canonical finite Undefined source-run fixture reports")
+}

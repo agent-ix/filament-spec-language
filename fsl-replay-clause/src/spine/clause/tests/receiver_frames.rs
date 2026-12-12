@@ -6,64 +6,12 @@
 
 use super::frame::identifier;
 use super::*;
+pub(crate) use crate::temporal_fixture::fixture;
+pub(super) use crate::temporal_fixture::{unit_and_packages, counter, snapshot};
+use crate::temporal_fixture::{type_of, population};
 use fsl_replay_spine::spine::{CallOutcome, OperationName};
 use fsl_semantics::model::observation::{AdmissionFailure, FrameChange};
 
-#[path = "../../../../../fsl-semantics/tests/support/receiver_frames.rs"]
-pub(crate) mod fixture;
-
-fn type_of(name: &str) -> String {
-    fixture::id(name)
-}
-
-fn population() -> String {
-    fixture::id("counters")
-}
-
-/// The unit selecting the fixture's package for `operations`, and its
-/// package input.
-pub(super) fn unit_and_packages(
-    operations: &[&str],
-) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
-    let document = serde_json::to_vec(&fixture::document(operations, &[])).expect("fixture");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
-    let unit = format!(
-        "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"filament.value.complete/v1\";\n\
-         model Counters = {package:?};\n\
-         {posts}",
-        package = fixture::PACKAGE,
-        posts = fixture::posts(operations).replace("M::", "Counters::"),
-    );
-    (unit, packages)
-}
-
-pub(super) fn counter(key: &str, value: i64) -> serde_json::Value {
-    json!({
-        "key": key, "type": type_of("Counter"),
-        "fields": {
-            "counter_id": {"integer": "1"},
-            "value": {"integer": value.to_string()},
-            "step": {"integer": "0"},
-        },
-    })
-}
-
-pub(super) fn snapshot(
-    label: &DocumentRef,
-    observation: &str,
-    objects: &[serde_json::Value],
-) -> Vec<u8> {
-    json!({
-        "format": "filament.state.snapshot/v1",
-        "identity": document_identity_json(label),
-        "observation": observation,
-        "model": {"identity": fixture::PACKAGE},
-        "populations": [{"population": population(), "complete": true, "objects": objects}],
-    })
-    .to_string()
-    .into_bytes()
-}
 
 /// Runs the `Frame` of `operation` over an invocation with `self` `c1` whose
 /// pre snapshot holds `c1` and `c2` at value 0 and whose post holds
