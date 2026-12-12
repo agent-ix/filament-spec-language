@@ -19,6 +19,8 @@ use syn::visit::Visit;
 use crate::walk;
 
 mod boundary;
+mod preexisting;
+pub use preexisting::PreexistingPublic;
 
 pub use boundary::{check_outside_dependencies, check_replay_boundary};
 
@@ -102,6 +104,7 @@ pub fn check(
         ranks,
         facade_ranks,
         rows,
+        &[],
     )?);
     Ok(problems)
 }
@@ -115,8 +118,14 @@ pub fn check_widened(
     ranks: &BTreeMap<String, u8>,
     facade_ranks: &BTreeMap<Vec<String>, u8>,
     rows: &[WidenedRow],
+    preserved: &[(&str, &PreexistingPublic)],
 ) -> Result<Vec<String>, String> {
-    check_items(&packages(root)?.members, facade, ranks, facade_ranks, rows)
+    let mut original = Vec::new();
+    for (item, evidence) in preserved {
+        evidence.verify(root, facade, item)?;
+        original.push((segments(item), evidence.original()));
+    }
+    check_items(&packages(root)?.members, facade, ranks, facade_ranks, rows, &original)
 }
 
 #[implements("FR-059-AC-25")]
@@ -126,6 +135,7 @@ fn check_items(
     ranks: &BTreeMap<String, u8>,
     facade_ranks: &BTreeMap<Vec<String>, u8>,
     rows: &[WidenedRow],
+    original: &[(Vec<String>, Vec<String>)],
 ) -> Result<Vec<String>, String> {
     let prefix = format!("{facade}-");
     let mut problems = Vec::new();
@@ -193,8 +203,16 @@ fn check_items(
                 .map(|(_, rank)| (*rank, references))
         })
         .collect();
-    let listed: BTreeSet<Vec<String>> = rows.iter().map(|row| segments(&row.item)).collect();
+    let mut listed: BTreeSet<Vec<String>> = rows.iter().map(|row| segments(&row.item)).collect();
     let hidden: BTreeSet<&Vec<String>> = scans.values().flat_map(|scan| &scan.hidden).collect();
+    for (item, old_path) in original {
+        if !hidden.contains(item)
+            || !facade_scan.reexports.get(old_path).is_some_and(|path| follow(&reexports, path) == *item)
+            || !listed.insert(item.clone())
+        {
+            problems.push(format!("{}: pre-existing public item needs one hidden definition and its original facade export", item.join("::")));
+        }
+    }
     for item in &hidden {
         if !listed.contains(*item) {
             problems.push(format!(

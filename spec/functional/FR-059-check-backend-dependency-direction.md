@@ -238,6 +238,16 @@ Normal target and host/build unification follows the workspace resolver. Declare
 conditions are combined conservatively; external feature bodies are outside
 this workspace check and are not evidence of a resolved dependency graph.
 
+AC-25 distinguishes a preserved public signature from a widening. A
+`preexisting_public` record must identify the landed pre-cut commit, source
+file, original public path and public signature bound. The check reads the
+pinned source and verifies the original public module, hidden public struct
+and bound there and at the defining owner, together with the original facade
+export. The recorded case is `fsl_replay::outcome::FormatOutcomeRefusal`,
+required by `OutcomeDocument::from_format`. An unverified or duplicate record
+fails. This classification neither admits new public items nor supplies a
+higher caller for newly widened items.
+
 AC-25 also admits one explicitly typed `test_support` item, distinct from a
 normal widening: `fsl_replay_clause::test_support::undefined_finite_kernel_report`.
 It is an ordinary public, default-off `test-support` operation with exactly no

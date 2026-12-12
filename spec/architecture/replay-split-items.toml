@@ -2199,3 +2199,11 @@ widened = "fsl-replay-settle"
 item = "fsl_replay_clause::test_support::undefined_finite_kernel_report"
 test_support = { scenario = "undefined-finite-kernel-report", callers = ["fsl_replay::clause_temporal_outcome_tests::the_undefined_label_is_written_only_for_the_undefined_category", "fsl_replay::clause_temporal_outcome_tests::violated_undefined_and_insufficient_data_items_carry_their_record_members", "fsl_replay::clause_temporal_outcome_tests::valid_temporal_reports_have_no_witness_item_member", "fsl_replay::clause_temporal_outcome_tests::only_a_temporal_violation_carries_decisive_information"] }
 note = "Default-off test-support only: fixed canonical source-run scenario, no input or configurable checking authority; these are actual registered facade test callers, not normal widened callers."
+
+[[item]]
+item = "fsl_replay_outcome::outcome::FormatOutcomeRefusal"
+[item.preexisting_public]
+main = "af8e6be3ab727275ab56aae4583a6f8e498be866"
+source = "fsl-replay/src/outcome.rs"
+path = "fsl_replay::outcome::FormatOutcomeRefusal"
+bound = "OutcomeDocument::from_format<E> where for<'a> &'a E: Into<FormatOutcomeRefusal>"
