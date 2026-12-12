@@ -251,12 +251,15 @@ fn missing_model_rows_or_source_tuple_refuse_before_model_intake() {
     let fixture = fixture();
     let file = identity_file(&fixture);
     assert!(gate(&fixture, &fixture.supply));
-    for member in [
-        "declarations",
-        "fields",
-        "source_tuples",
-        "model_tuples",
-        "model_unions",
+    use filament_contract_model::ExactTypeProjectionErrorCode::{
+        IncompleteIdentityWitness, UnavailableIdentityWitness,
+    };
+    // A field still referring to a removed record fails the native join.
+    // An omitted object leaves no dangling field and reaches our count check.
+    for (member, expected) in [
+        ("declarations", UnavailableIdentityWitness),
+        ("model_tuples", IncompleteIdentityWitness),
+        ("model_unions", IncompleteIdentityWitness),
     ] {
         let mut changed = file.clone();
         changed[member]
@@ -264,20 +267,32 @@ fn missing_model_rows_or_source_tuple_refuse_before_model_intake() {
             .expect("row array")
             .pop()
             .expect("selected row");
-        match read_identity_file(&fixture, &changed) {
-            Ok(identities) => {
-                assert!(!matches!(member, "model_tuples" | "model_unions"));
-                let supply = AbstractModelJoinSupply {
-                    identities,
-                    equality: fixture.supply.equality.clone(),
-                };
-                assert!(!gate(&fixture, &supply), "missing {member}");
-            }
-            Err(fsl_package::IdentityFileRefusal::Native(error)) => {
-                assert_eq!(error.code, filament_contract_model::ExactTypeProjectionErrorCode::IncompleteIdentityWitness, "{member}");
-            }
-            Err(error) => panic!("unexpected refusal for {member}: {error:?}"),
-        }
+        assert!(
+            matches!(
+                read_identity_file(&fixture, &changed),
+                Err(fsl_package::IdentityFileRefusal::Native(error)) if error.code == expected
+            ),
+            "missing {member}"
+        );
+    }
+    for member in ["declarations", "fields", "source_tuples"] {
+        let mut changed = file.clone();
+        let rows = changed[member].as_array_mut().expect("row array");
+        let index = if member == "declarations" {
+            rows.iter()
+                .position(|row| row["exact_identity"]["kind"] == "object")
+                .expect("selected object")
+        } else {
+            0
+        };
+        rows.remove(index);
+        let identities = read_identity_file(&fixture, &changed)
+            .expect("remaining rows are individually well-formed");
+        let supply = AbstractModelJoinSupply {
+            identities,
+            equality: fixture.supply.equality.clone(),
+        };
+        assert!(!gate(&fixture, &supply), "missing {member}");
     }
 }
 
