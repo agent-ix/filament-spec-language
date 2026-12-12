@@ -1905,6 +1905,81 @@ fn s_1_fixture(checker: &str, producer: &str) -> Fixture {
     fixture
 }
 
+#[trace("FR-1051-AC-6", "FR-1051-AC-7")]
+#[test]
+fn split_replay_roots_check_each_file_and_govern_checker_calls_at_their_own_site() {
+    let fixture = s_1_fixture("", "pub fn p() { fsl_eval::automaton::translate(); }");
+    fixture.write(
+        "Cargo.toml",
+        r#"[workspace]
+members = ["fsl-foundation", "fsl-eval", "fsl-replay", "fsl-replay-base", "fsl-analyze"]
+resolver = "2"
+"#,
+    );
+    fixture.package("fsl-replay-base", "fsl-eval = { path = \"../fsl-eval\" }\n");
+    fixture
+        .write(
+            "fsl-replay-base/src/lib.rs",
+            "pub mod probability_certificate;\n",
+        )
+        .write("fsl-replay-base/src/probability_certificate.rs", "");
+    let classes = Classes {
+        by_file: &["fsl-replay", "fsl-replay-base"],
+        ..BARE.classes
+    };
+    let policy = Policy { classes, ..BARE };
+    let clean = fixture.run(&policy);
+    assert!(clean.passed(), "{}", clean.report());
+
+    fixture
+        .write(
+            "fsl-replay-base/src/lib.rs",
+            "pub mod probability_certificate; mod unknown;\n",
+        )
+        .write("fsl-replay-base/src/unknown.rs", "")
+        .write(
+            "fsl-replay-base/src/probability_certificate.rs",
+            "pub fn check() { fsl_eval::automaton::translate(); }\n",
+        );
+    let outcome = fixture.run(&Policy {
+        exceptions: S_1,
+        entries: &[S_1_TRANSLATE],
+        named_from: NONE_ALLOWED,
+        ..policy
+    });
+    assert_eq!(
+        outcome.errors,
+        ["file fsl-replay-base/src/unknown.rs is in no class"]
+    );
+    assert!(
+        has(
+            &outcome.findings,
+            "checker code names fsl_eval::automaton::translate, recorded under S-1, from \
+         probability_certificate.rs, probability_certificate/**: \
+         fsl-replay-base/src/probability_certificate.rs:1"
+        ),
+        "{}",
+        outcome.report()
+    );
+}
+
+#[trace("FR-1051-AC-9")]
+#[test]
+fn each_file_classified_source_root_must_appear_in_the_requirement() {
+    let policy = Policy {
+        classes: Classes {
+            by_file: &["fsl-replay", "second-replay"],
+            ..BARE.classes
+        },
+        ..BARE
+    };
+    let differences = spec::differences(&read(REQUIREMENT), &policy);
+    assert!(has(
+        &differences,
+        "class \"Producer code\": the data has second-replay/src, FR-1051 does not"
+    ));
+}
+
 #[trace("FR-1051-AC-7")]
 #[test]
 fn checker_code_in_the_probability_certificate_names_only_the_allowed_s_1_functions() {

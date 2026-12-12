@@ -152,10 +152,10 @@ pub(crate) struct Subject {
 
 /// The classes of code (FR-1051 "Classes of code"). A crate is named by its
 /// package name or its directory (`dir/**` for every crate under it); a file
-/// of the by-file package relative to its `src`.
+/// of a by-file package is relative to that package's `src`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Classes {
-    pub(crate) by_file: &'static str,
+    pub(crate) by_file: &'static [&'static str],
     pub(crate) checker_files: &'static [&'static str],
     /// Checker items inside producer files: `(file, item)`.
     pub(crate) checker_items: &'static [(&'static str, &'static str)],
@@ -299,10 +299,10 @@ impl Check<'_> {
     /// The classes of the file holding `module`.
     fn file_classes(&self, module: usize) -> Vec<Class> {
         let package = self.index.package_of(module);
-        if package.name != self.policy.classes.by_file {
+        let classes = &self.policy.classes;
+        if !classes.by_file.contains(&package.name.as_str()) {
             return self.crate_classes(package);
         }
-        let classes = &self.policy.classes;
         let (file, in_source) = self.by_file_path(module, self.index.file_of(module));
         let mut found: Vec<Class> = [
             (classes.checker_files, Class::Checker),
@@ -324,10 +324,10 @@ impl Check<'_> {
     /// around it.
     fn class(&self, module: usize, within: &str) -> Option<Class> {
         let (file, _) = self.by_file_path(module, self.index.file_of(module));
-        let checker_item = self.index.package_of(module).name == self.policy.classes.by_file
-            && self
-                .policy
-                .classes
+        let classes = &self.policy.classes;
+        let package = self.index.package_of(module);
+        let checker_item = classes.by_file.contains(&package.name.as_str())
+            && classes
                 .checker_items
                 .iter()
                 .any(|(at, item)| *at == file && under(within, item));
@@ -362,8 +362,9 @@ impl Check<'_> {
             1 => None,
             _ => Some(format!("{subject} is in two classes")),
         };
+        let by_file = self.policy.classes.by_file;
         for package in &self.index.packages {
-            if package.name != self.policy.classes.by_file {
+            if !by_file.contains(&package.name.as_str()) {
                 let count = self.crate_classes(package).len();
                 errors.extend(describe(format!("crate {}", package.name), count));
             }
@@ -371,7 +372,7 @@ impl Check<'_> {
         let mut files = BTreeSet::new();
         for (module, record) in self.index.modules.iter().enumerate() {
             let package = self.index.package_of(module);
-            if package.name == self.policy.classes.by_file && files.insert(record.file) {
+            if by_file.contains(&package.name.as_str()) && files.insert(record.file) {
                 let count = self.file_classes(module).len();
                 errors.extend(describe(
                     format!("file {}", self.index.file_of(module)),
@@ -1001,7 +1002,13 @@ impl Check<'_> {
     /// that is not recorded under the row, or no longer named from the files.
     #[implements("FR-1051-AC-7")]
     fn named_from(&self, rule: &NamedFrom, sites: &BTreeMap<String, Sites>, outcome: &mut Outcome) {
-        let source = format!("{}/src/", self.policy.classes.by_file);
+        let sources: Vec<_> = self
+            .index
+            .packages
+            .iter()
+            .filter(|package| self.policy.classes.by_file.contains(&package.name.as_str()))
+            .map(|package| format!("{}/src/", package.dir))
+            .collect();
         let recorded = |path: &str| {
             self.policy.entries.iter().any(|entry| {
                 entry.row == rule.row && entry.rule == Rule::SharedSemantics && entry.item == path
@@ -1009,10 +1016,12 @@ impl Check<'_> {
         };
         let governed = |site: &str| {
             let file = site.rsplit_once(':').map_or(site, |(file, _)| file);
-            file.strip_prefix(source.as_str()).is_some_and(|relative| {
-                rule.files
-                    .iter()
-                    .any(|pattern| matches_file(pattern, relative))
+            sources.iter().any(|source| {
+                file.strip_prefix(source.as_str()).is_some_and(|relative| {
+                    rule.files
+                        .iter()
+                        .any(|pattern| matches_file(pattern, relative))
+                })
             })
         };
         let mut named_allowed = BTreeSet::new();
