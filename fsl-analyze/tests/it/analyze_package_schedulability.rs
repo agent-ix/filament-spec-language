@@ -221,7 +221,7 @@ fn package_release_backing_admits_task_product_candidates() {
     );
     let request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
-    let (mut selected, bytes) = package_selection(&ws, &request["request"]);
+    let (_, bytes) = package_selection(&ws, &request["request"]);
     let package: Value = serde_json::from_slice(&bytes).expect("checked package JSON");
     let rows = package["schedulability_claims"]
         .as_array()
@@ -253,7 +253,6 @@ fn package_release_backing_admits_task_product_candidates() {
         [("PairAResponse", "Pair", 0), ("PairFp", "Pair", 1)]
     );
 
-    selected["items"] = json!([{"claim": "PairFp", "backend": "en-6"}]);
     let model_bytes = crate::counter::document(false);
     let packages = fsl_model_intake::package_input([model_bytes.as_slice()])
         .expect("the counter model package is admitted");
@@ -348,10 +347,11 @@ fn package_release_backing_admits_task_product_candidates() {
         universes: Vec::new(),
     };
     let engines = fsl_analyze::analyze::Engines::fsl().expect("linked manifests");
-    let selections = serde_json::from_value::<Vec<fsl_analyze::analyze::document::ItemSelection>>(
-        selected["items"].clone(),
-    )
-    .expect("the named EN-6 package request");
+    let selections = vec![fsl_analyze::analyze::document::ItemSelection {
+        claim: Some("PairFp".to_owned()),
+        backend: Some("en-6".to_owned()),
+        ..fsl_analyze::analyze::document::ItemSelection::default()
+    }];
     let capture = CandidateCapture::default();
     // The callback captures the package route's candidate output before the
     // item proceeds to package task-product execution.

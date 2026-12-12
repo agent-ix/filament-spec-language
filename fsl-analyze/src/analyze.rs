@@ -54,6 +54,7 @@ mod reduction_item;
 pub(crate) mod reference_output;
 mod refinement_item;
 pub(crate) mod request;
+pub use request::AssessmentMode;
 pub(crate) use request::dependency_packages;
 mod schedule_item;
 mod settle_frames;
@@ -1181,6 +1182,7 @@ impl EngineBounds {
     }
 
     /// The settings `item` states in its own members.
+    #[implements("FR-255-AC-25")]
     fn stated(&self, item: &document::ItemSelection) -> Vec<Setting> {
         use Setting as S;
         let mut stated = Vec::new();
@@ -1219,42 +1221,128 @@ impl EngineBounds {
         {
             stated.push(S::SimulationMaxSteps);
         }
-        if let Some(probabilistic) = &item.probabilistic {
-            let limit = |member: &str| {
-                probabilistic
-                    .get("limits")
-                    .is_some_and(|limits| limits.get(member).is_some())
-            };
-            for (member, setting) in [
-                ("max_states", S::ExactProbMaxStates),
-                ("max_transitions", S::ExactProbMaxTransitions),
-                ("max_automaton_states", S::ExactProbMaxAutomatonStates),
-                ("max_iterations", S::ExactProbMaxIterations),
-                ("precision_bits", S::ExactProbPrecisionBits),
-                ("max_precision_bits", S::ExactProbMaxPrecisionBits),
-                ("max_rational_bits", S::ExactProbMaxRationalBits),
-                ("max_policy_iterations", S::ExactProbMaxPolicyIterations),
-                ("max_witness_paths", S::ExactProbMaxWitnessPaths),
-                ("max_clocks", S::ExactProbMaxClocks),
-                ("max_clock_scale", S::ExactProbMaxClockScale),
-                ("max_clock_cap", S::ExactProbMaxClockCap),
-                ("max_samples", S::StatisticalMaxSamples),
-                ("max_draws", S::StatisticalMaxDraws),
-                ("max_cycle_steps", S::StatisticalMaxCycleSteps),
+        if let Some(probabilistic) = &item.probabilistic_input {
+            // Preserve raw member presence for malformed values, while also
+            // deriving presence from typed values. Library callers may build
+            // a valid typed selection without the edge-populated presence list.
+            for (field, setting) in [
+                (
+                    document::ProbabilisticLimitField::MaxStates,
+                    S::ExactProbMaxStates,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxTransitions,
+                    S::ExactProbMaxTransitions,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxAutomatonStates,
+                    S::ExactProbMaxAutomatonStates,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxIterations,
+                    S::ExactProbMaxIterations,
+                ),
+                (
+                    document::ProbabilisticLimitField::PrecisionBits,
+                    S::ExactProbPrecisionBits,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxPrecisionBits,
+                    S::ExactProbMaxPrecisionBits,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxRationalBits,
+                    S::ExactProbMaxRationalBits,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxPolicyIterations,
+                    S::ExactProbMaxPolicyIterations,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxWitnessPaths,
+                    S::ExactProbMaxWitnessPaths,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxClocks,
+                    S::ExactProbMaxClocks,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxClockScale,
+                    S::ExactProbMaxClockScale,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxClockCap,
+                    S::ExactProbMaxClockCap,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxSamples,
+                    S::StatisticalMaxSamples,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxDraws,
+                    S::StatisticalMaxDraws,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxCycleSteps,
+                    S::StatisticalMaxCycleSteps,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxSampleSteps,
+                    S::StatisticalMaxSampleSteps,
+                ),
             ] {
-                if limit(member) {
+                let typed_stated = probabilistic
+                    .selection
+                    .as_ref()
+                    .is_ok_and(|selection| typed_probabilistic_limit_stated(selection, field));
+                if probabilistic.stated_limits.contains(&field) || typed_stated {
                     stated.push(setting);
                 }
-            }
-            if probabilistic
-                .get("timed_sampling")
-                .is_some_and(|sampling| sampling.get("max_sample_steps").is_some())
-            {
-                stated.push(S::StatisticalMaxSampleSteps);
             }
         }
         stated
     }
+}
+
+#[implements("FR-255-AC-25")]
+fn typed_probabilistic_limit_stated(
+    selection: &document::ProbabilisticSelection,
+    field: document::ProbabilisticLimitField,
+) -> bool {
+    use document::ProbabilisticLimitField as F;
+    if field == F::MaxSampleSteps
+        && selection
+            .timed_sampling
+            .is_some_and(|sampling| sampling.max_sample_steps.is_some())
+    {
+        return true;
+    }
+    let Some(limits) = selection.limits.as_ref() else {
+        return false;
+    };
+    let exact = limits.exact.as_ref().is_ok_and(|exact| match field {
+        F::MaxStates => exact.max_states.is_some(),
+        F::MaxTransitions => exact.max_transitions.is_some(),
+        F::MaxAutomatonStates => exact.max_automaton_states.is_some(),
+        F::MaxIterations => exact.max_iterations.is_some(),
+        F::PrecisionBits => exact.precision_bits.is_some(),
+        F::MaxPrecisionBits => exact.max_precision_bits.is_some(),
+        F::MaxRationalBits => exact.max_rational_bits.is_some(),
+        F::MaxPolicyIterations => exact.max_policy_iterations.is_some(),
+        F::MaxWitnessPaths => exact.max_witness_paths.is_some(),
+        F::MaxClocks => exact.max_clocks.is_some(),
+        F::MaxClockScale => exact.max_clock_scale.is_some(),
+        F::MaxClockCap => exact.max_clock_cap.is_some(),
+        F::MaxSamples | F::MaxDraws | F::MaxCycleSteps | F::MaxSampleSteps => false,
+    });
+    let statistical = limits.statistical.as_ref().is_ok_and(|statistical| match field {
+        F::MaxSamples => statistical.max_samples.is_some(),
+        F::MaxDraws => statistical.max_draws.is_some(),
+        F::MaxCycleSteps => statistical.max_cycle_steps.is_some(),
+        F::MaxSampleSteps => false,
+        _ => false,
+    });
+    exact || statistical
 }
 
 impl EngineBounds {
@@ -7198,6 +7286,76 @@ mod host_allocation_tests {
             assert!(bounds.set(Setting::IdentityInputBytes, bound));
             assert_eq!(bounds.temporal_item().limits.identity.input_bytes, bound);
         }
+    }
+
+}
+
+#[cfg(test)]
+mod probabilistic_engine_bounds_tests {
+    use super::{EngineBounds, Setting};
+    use crate::analyze::document::{
+        ExactLimitsSelection, ItemSelection, ProbabilisticLimitField,
+        ProbabilisticLimitsSelection, ProbabilisticSelection, ProbabilisticSelectionInput,
+    };
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[trace("FR-255-AC-25")]
+    #[test]
+    fn typed_probabilistic_limit_presence_still_conflicts_with_caller_bound() {
+        let item = ItemSelection {
+            probabilistic: Some(json!({"limits": {"max_states": "malformed"}})),
+            probabilistic_input: Some(ProbabilisticSelectionInput {
+                selection: Err(()),
+                stated_limits: vec![ProbabilisticLimitField::MaxStates],
+            }),
+            ..ItemSelection::default()
+        };
+
+        let mut bounds = EngineBounds::default();
+        assert!(bounds.set(Setting::ExactProbMaxStates, 100));
+        assert_eq!(
+            bounds.conflict(&[item]),
+            Some((0, Setting::ExactProbMaxStates))
+        );
+    }
+
+    #[trace("FR-255-AC-25")]
+    #[test]
+    fn typed_exact_limit_conflicts_even_without_raw_stated_limit_presence() {
+        let item = ItemSelection {
+            probabilistic_input: Some(ProbabilisticSelectionInput {
+                selection: Ok(ProbabilisticSelection {
+                    limits: Some(ProbabilisticLimitsSelection {
+                        exact: Ok(ExactLimitsSelection {
+                            max_states: std::num::NonZeroU64::new(12),
+                            max_transitions: None,
+                            max_automaton_states: None,
+                            max_iterations: None,
+                            precision_bits: None,
+                            max_precision_bits: None,
+                            max_rational_bits: None,
+                            max_policy_iterations: None,
+                            max_witness_paths: None,
+                            max_clocks: None,
+                            max_clock_scale: None,
+                            max_clock_cap: None,
+                        }),
+                        statistical: Err(()),
+                    }),
+                    ..ProbabilisticSelection::default()
+                }),
+                stated_limits: Vec::new(),
+            }),
+            ..ItemSelection::default()
+        };
+
+        let mut bounds = EngineBounds::default();
+        assert!(bounds.set(Setting::ExactProbMaxStates, 100));
+        assert_eq!(
+            bounds.conflict(&[item]),
+            Some((0, Setting::ExactProbMaxStates))
+        );
     }
 }
 

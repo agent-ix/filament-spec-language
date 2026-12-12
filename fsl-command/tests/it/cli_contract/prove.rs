@@ -259,6 +259,177 @@ fn prove_package_route_settles_from_the_admitted_handoff() {
 }
 
 #[test]
+#[trace("FSpec-FR-833-AC-2", "FSpec-FR-833-AC-20", "FR-1046-AC-4")]
+fn prove_package_normalizes_before_effect_binding_under_the_replay_bound() {
+    let original = include_str!("../../../../examples/protocol-recommendation/workflow.native");
+    let header = original
+        .split_once("protocol Review")
+        .expect("the fixture has its protocol")
+        .0
+        .replacen(
+            "profile v =",
+            "profile T = \"filament.temporal.infinite-trace/v1\";\nprofile v =",
+            1,
+        );
+    let advice = "recommend Advise by Auditor on M::Counter::inc contracts [SpaceAvailable] \
+        as (advice: Boolean) { true };";
+    let source = format!(
+        r#"{header}
+protocol Review using P over (view: M::Counter) on origin {{
+  observe role Auditor on M::Counter;
+  role Seller on M::Counter;
+  run sequence Main {{
+    repeat Again by Seller visible () while {{ true }} sequence Body {{ {advice} }}
+  }}
+  finish Closed as (closed: Boolean) {{ true }};
+}}
+temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
+  always eventually holds(view.value = 1)
+}}
+"#
+    );
+    let model = MODEL;
+    let case = Case::new();
+    case.write("workflow.native", source.as_bytes());
+    case.write("counter.json", model);
+    case.write(
+        "start.json",
+        include_bytes!("../../../../examples/protocol-recommendation/start.json"),
+    );
+    case.write(
+        "source-invocation.json",
+        include_bytes!("../../../../examples/protocol-recommendation/source-invocation.json"),
+    );
+    case.write(
+        "source-pre.json",
+        include_bytes!("../../../../examples/protocol-recommendation/source-pre.json"),
+    );
+    case.write(
+        "source-post.json",
+        include_bytes!("../../../../examples/protocol-recommendation/source-post.json"),
+    );
+
+    let mut prove = json!({
+        "format":"native-prove/1",
+        "request": {
+            "invocation":{"authority":"example","identity":"recommendation-invocation",
+                "revision_namespace":"example","revision":"1"},
+            "source_observation":{"authority":"example","identity":"recommendation-source-pre"},
+            "models":[{"format":"semantic-ir/2.0.0","source":{"file":"counter.json",
+                "authority":"example","identity":"counter-model","document":"Counter","formal_revision":1}}],
+            "documents":[{"file":"start.json"},{"file":"source-pre.json"},{"file":"source-post.json"}],
+            "subject": {
+                "initial_states":[{"authority":"example","identity":"recommendation-start"}],
+                "universes":[{"authority":"example","identity":"recommendation-start"}],
+                "protocol":{"protocol":"Review","over":{"reference":{"population":"ix://test/counter/counters","key":"counter"}},
+                    "roles":{"Auditor":{"type":"model-binding","selection":"test/counter"},
+                        "Seller":{"type":"model-binding","selection":"test/counter"}}}
+            },
+            "items":[{"claim":"Live","kind":"temporal-satisfaction"}]
+        }
+    });
+    let selection = json!({"file":"workflow.native","authority":"example","identity":"recommendation",
+        "document":"Recommendation","formal_revision":1});
+    prove["request"]["program"] = json!({"source":selection.clone()});
+    let package_request = case.json("compile.json", &json!({"format":"native-compile/1","request":{
+        "models":[{"format":"semantic-ir/2.0.0","source":{"file":"counter.json",
+            "authority":"example","identity":"counter-model","document":"Counter","formal_revision":1}}],
+        "program":{"source":selection},"output":{"package":"package.json"},
+        "handoff":{"directory":"handoff","package_name":"qsl-5706-prove-normalization",
+            "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
+    }}));
+    command::compile(&fsl_command::command::CompileRequest::new(&package_request))
+        .expect("protocol source emits a checked package handoff");
+
+    let source_path = case.json("prove-source.json", &prove);
+    let mut packaged = prove.clone();
+    packaged["request"]
+        .as_object_mut()
+        .unwrap()
+        .remove("program");
+    packaged["request"]["package"] = json!({"directory":"handoff"});
+
+    let unbound = command::prove(&source_path, &crate::negotiation::Fr290, &Cancel::new())
+        .expect("source route produces the protocol counterexample");
+    let unbound_bytes = unbound.outcome.to_bytes().expect("source outcome writes");
+    let item = &unbound.outcome.items()[0];
+    let decision = item["counterexample"]["prefix"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(item["counterexample"]["loop"].as_array().into_iter().flatten())
+        .map(|step| &step["transition"]["recommendation"])
+        .find(|record| record["type"] == "protocol-recommendation")
+        .expect("counterexample carries the recommendation")
+        .clone();
+    let mut wrong_decision = decision;
+    wrong_decision["type"] = json!("different-recommendation");
+    let receipt = json!({"contract_version":"filament.effect-decision/v1",
+        "decision":wrong_decision,"authority_grant":{},"idempotency_key":"caller-key",
+        "effect_request":{},"transport_receipt":{},"lineage":{}});
+    case.write("wrong-receipt.json", receipt.to_string().as_bytes());
+    let reference = json!({"authority":"receipt-authority","identity":"wrong-receipt"});
+    prove["request"]["documents"].as_array_mut().unwrap().push(json!({
+        "file":"wrong-receipt.json","identity":reference
+    }));
+    prove["request"]["items"][0]["effect_decisions"] = json!([reference]);
+    let source_bound_path = case.json("prove-source-bound.json", &prove);
+    packaged["request"] = prove["request"].clone();
+    packaged["request"]
+        .as_object_mut()
+        .unwrap()
+        .remove("program");
+    packaged["request"]["package"] = json!({"directory":"handoff"});
+    let package_bound_path = case.json("prove-package-bound.json", &packaged);
+
+    let bound_outcome = command::prove(
+        &source_bound_path,
+        &crate::negotiation::Fr290,
+        &Cancel::new(),
+    )
+    .expect("effect binding settles the wrong receipt as a refusal");
+    let bound_bytes = bound_outcome
+        .outcome
+        .to_bytes()
+        .expect("bound refusal outcome writes");
+    let replay_bound = u64::try_from(bound_bytes.len()).expect("outcome size fits");
+    assert!(
+        u64::try_from(unbound_bytes.len()).unwrap() > replay_bound,
+        "the source counterexample exceeds the post-binding refusal bound"
+    );
+
+    let run_bounded = |path: &std::path::Path| {
+        let mut limits = CommandLimits::prove();
+        limits
+            .set(
+                fsl_foundation::SettingName::Stage(fsl_foundation::Setting::ReplayInputBytes),
+                replay_bound,
+            )
+            .expect("prove accepts replay.input_bytes");
+        command::prove_with_limits(
+            path,
+            RunLimits::default(),
+            &limits,
+            &crate::negotiation::Fr290,
+            &Cancel::new(),
+        )
+    };
+    let source_error = run_bounded(&source_bound_path)
+        .expect_err("source normalizes the larger result before binding");
+    let package_error = run_bounded(&package_bound_path)
+        .expect_err("package normalizes the larger result before binding");
+    assert_eq!(source_error.category(), package_error.category());
+    assert_eq!(source_error.category().exit_code(), 30);
+    let source_document = source_error.outcome_document(fsl_replay::Operation::Prove);
+    let package_document = package_error.outcome_document(fsl_replay::Operation::Prove);
+    let source_bytes = fsl_command::outcome_format::outcome_document_bytes(&source_document)
+        .expect("source bound refusal encodes");
+    let package_bytes = fsl_command::outcome_format::outcome_document_bytes(&package_document)
+        .expect("package bound refusal encodes");
+    assert_eq!(package_bytes, source_bytes);
+}
+
+#[test]
 #[trace("FSpec-FR-833-AC-6", "FSpec-FR-833-AC-20", "FSpec-FR-290-AC-1")]
 fn prove_unknown_backend_is_invalid_capability_without_a_result_entry() {
     let (_case, path) = prove_request_for_backend("missing-backend");
