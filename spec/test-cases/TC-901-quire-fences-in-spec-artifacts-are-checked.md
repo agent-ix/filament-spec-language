@@ -11,12 +11,12 @@ relationships:
 ## Description
 
 Verify that `check_fences` checks every `filament` fence of an artifact
-inventory as a state invariant of the object its artifact declares, reports
+inventory in the scope and role of its admitted model declaration, reports
 each refusal at the artifact's path, line and column, keeps checking after a
 refusal, ignores fences of other languages, and is deterministic and
 cancellable.
 
-Scope: FR-355-AC-1 to FR-355-AC-9.
+Scope: FR-355-AC-1 to FR-355-AC-11.
 
 ## Test Procedure
 
@@ -26,8 +26,8 @@ entity module's manifest, whose Properties table declares
 `suspended: Boolean 1..1`, and `first_order: Integer 1..1` and
 `suspended_at: Integer 1..1`, each with presence `optional`, with the two
 clauses of FR-355-AC-1 under its Invariants section. Every field type is
-one FR-056 admits, so the inventory passes intake. Every check uses the
-alias `Accounts`.
+one FR-056 admits, so the inventory passes intake. Supply `Shop` as the
+inventory's model alias unless specified.
 
 1. Check the fixture inventory.
 2. Add the clauses `present(self.verified)`, `self.account_id`,
@@ -35,7 +35,8 @@ alias `Accounts`.
    heading, and check.
 3. Add to step 1's inventory an `enumeration` artifact `tier.md`, id
    `tier`, typed by the enumeration module's manifest, with the values
-   `Standard` and `Gold`, and to `account` the clause
+   `Standard` and `Gold`, and a namespace with artifact id `Accounts`
+   listing `account`. Add to `account` the clause
    `self.verified implies Accounts::tier::Gold = Accounts::tier::Gold`,
    `let tiers: Sequence<Accounts::tier>[1, 1] = sequence[Accounts::tier::Gold]
    in size(filter(x in tiers: true)) = 1`, and `deref(self).verified`; check.
@@ -56,6 +57,13 @@ alias `Accounts`.
 9. Inspect `check_fences` and its callees for reads of filesystem paths,
    process environment, clocks, and search locations outside the operation's
    explicit inputs.
+10. Check obsolete or invalid labels from FR-355-AC-10 alone and beside a
+    valid Filament fence.
+11. Add authored invariants on a record value type and state machine, a
+    transition guard, and an operation postcondition. Include the owners
+    in `Accounts`. Check under `Shop` and `External`. In separate fences
+    substitute either import alias, the namespace display title, or the id
+    of a namespace that lists another owner.
 
 Tag the tests `#[trace("TC-901", "FR-355-AC-n")]`.
 
@@ -65,15 +73,14 @@ Tag the tests `#[trace("TC-901", "FR-355-AC-n")]`.
 - Step 2: six `FenceResult`s in document order. The first two are empty.
   `present(self.verified)` has `ill_typed`/`type-mismatch`;
   `self.account_id` has `ill_typed`/`non-boolean-root`;
-  `self.nickname` has `ill_typed`/`type-mismatch` for an absent direct field
-  under Value Complete (FR-361-AC-13, FR-110); `self.suspended and` has
-  `invalid_syntax`/`unexpected-token` at the generated invariant boundary.
+  `self.nickname` has `ill_typed`/`type-mismatch` for an absent direct field.
+  `self.suspended and` has `invalid_syntax`/`unexpected-token` at the end of
+  the expression.
   Each refusal names `account.md` and
   the line inside its fence.
 - Step 3: intake admits `tier`; the new clause's `FenceResult` has
   no diagnostic; the typed enum-backed sequence query also succeeds; the
-  dereference clause has `unsupported_construct`/`expression-form` because
-  Value Complete omits dereference (FR-361 item 17, FR-361-AC-13; FR-110).
+  dereference clause also checks with the object owner bound as `self`.
   The first two `FenceResult`s are empty.
 - Step 4: in both encodings, the refusal names the artifact line of the
   fence's second body line and the column of `present`.
@@ -86,3 +93,8 @@ Tag the tests `#[trace("TC-901", "FR-355-AC-n")]`.
   verification leaves that body's offsets untranslated.
 - Step 9: the operation and its callees make no such reads beyond explicit
   inputs.
+- Step 10: an invalid label under Invariants refuses the complete inventory.
+- Step 11: both import aliases produce equal results and original
+  diagnostic loci. The qualified names through `Accounts` and each owner
+  and role check. The unauthorized qualifiers refuse at their authored
+  tokens.
