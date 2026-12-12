@@ -289,19 +289,53 @@ fn every_named_source_package_entry_pair_has_a_registered_owner() {
         let Some(source) = source else {
             continue;
         };
-        if data::FSL
-            .check_entries
-            .iter()
-            .any(|(path, _)| *path == source)
-        {
+        // Source checks can be in the engine while the package route
+        // remains in the independent checker. Check both exact paths.
+        let moved = source
+            .strip_prefix("fsl_replay_certificate_check::")
+            .map(|path| format!("fsl_replay_engine::{path}"));
+        for (entry, _) in data::FSL.check_entries {
+            if *entry != source && Some(*entry) != moved.as_deref() {
+                continue;
+            }
             assert!(
                 data::FSL
                     .route_rules
                     .iter()
-                    .any(|rule| rule.source.contains(&source.as_str())
-                        && rule.package.contains(package)),
-                "unregistered source/package pair: {source}, {package}"
+                    .any(|rule| rule.source.contains(entry) && rule.package.contains(package)),
+                "unregistered source/package pair: {entry}, {package}"
             );
         }
+    }
+}
+
+#[trace("FR-1051-AC-10", "FR-1051-AC-20")]
+#[test]
+fn independent_preflight_decisions_share_the_source_routes_and_rule_owners() {
+    for (decision, source) in [
+        (
+            "fsl_replay_certificate_check::model_check::replay::check_model_trace",
+            "fsl_replay_engine::model_check::replay::replay_model_trace",
+        ),
+        (
+            "fsl_replay_certificate_check::model_check::replay::check_protocol_trace",
+            "fsl_replay_engine::model_check::replay::replay_protocol_trace_with_temporal_selections",
+        ),
+        (
+            "fsl_replay_certificate_check::model_check::graph_replay::check_graph",
+            "fsl_replay_engine::model_check::graph_replay::replay_model_graph",
+        ),
+    ] {
+        let routes = |name: &str| {
+            data::FSL.check_entries.iter().find_map(|(entry, ids)| (*entry == name).then_some(*ids))
+        };
+        let rules = |name: &str| {
+            data::FSL.route_rules.iter().filter(|rule| rule.source.contains(&name))
+                .map(|rule| rule.id).collect::<Vec<_>>()
+        };
+        assert!(routes(source).is_some(), "{source}");
+        assert_eq!(routes(decision), routes(source), "{decision}");
+        assert!(!rules(source).is_empty(), "{source}");
+        assert_eq!(rules(decision), rules(source), "{decision}");
     }
 }

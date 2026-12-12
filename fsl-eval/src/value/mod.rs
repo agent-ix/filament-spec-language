@@ -8,7 +8,7 @@
 //! `fsl_semantics::value::...` or `fsl_semantics::model::...`. It holds
 //! `value::expression`, which `fsl-eval` takes at X-8, and re-exports only
 //! its own items. The layer-4 `CheckedPackage` it evaluates is
-//! `fsl_package::CheckedPackage` (X-7), re-exported by none of this
+//! `fsl_package_base::CheckedPackage` (X-7), re-exported by none of this
 //! crate.
 
 pub mod collections;

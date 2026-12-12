@@ -1183,7 +1183,7 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     {
         admit_function_source_observation(&request, caller.observation, cancel, output_owner)?;
     }
-    let compiled = recompile_with_temporal_selections_and_counter(
+    let compiled = recompile_with_temporal_selections_and_counter::<fsl_package::UseEmissionBudget, _>(
         &request,
         packages,
         &caller,

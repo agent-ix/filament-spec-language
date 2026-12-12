@@ -1002,7 +1002,7 @@ mod tests {
     #[test]
     fn ordinary_clock_domain_preserves_real_allocation_and_retry() {
         let checked = crate::test_native_clock::checked();
-        let package = fsl_package::CheckedPackage::link(checked.graph);
+        let package = fsl_package_base::CheckedPackage::link(checked.graph);
         let snapshots = crate::test_native_clock::snapshots();
         let system = super::super::ModelSystem::new(crate::test_native_clock_model::request(
             &package,

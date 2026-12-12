@@ -5,7 +5,6 @@ use fsl_package_read::reference_catalog::ReferenceCatalog;
 #[path = "../../../fsl-replay-spine/src/spine/carrier_fixture.rs"]
 pub(crate) mod reference_codec_tests;
 #[cfg(test)]
-#[path = "../../../fsl-replay-spine/src/spine/composition_fixture.rs"]
 mod composition_fixture;
 #[cfg(test)]
 pub(crate) use composition_fixture::{compose, ComposedUnit};

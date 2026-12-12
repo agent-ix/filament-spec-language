@@ -12,7 +12,9 @@ use fsl_foundation::diagnostic::{LimitExceeded, Locus};
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::Setting;
 use fsl_foundation::{Code, NonEmptyVec, SourceIdentity, Span};
-use fsl_package::{EmitRefusal, ImportViewRefusal, LinkRefusal, OmittedNode};
+use fsl_package_base::LinkRefusal;
+use fsl_package_base::{EmitRefusal, OmittedNode};
+use fsl_package_read::ImportViewRefusal;
 use fsl_semantics::check::{
     CheckCause, ProfileRefusal, RetainedCheckRefusal, SemanticCheckRefusal,
 };

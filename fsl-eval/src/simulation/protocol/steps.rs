@@ -714,7 +714,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         .values()
                         .filter(|control| {
                             control.operation
-                                == fsl_package::protocol_view::ControlOperation::Attempt
+                                == fsl_package_read::protocol_view::ControlOperation::Attempt
                         })
                         .map(|control| (control.id, control.ordering))
                         .collect()

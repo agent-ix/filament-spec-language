@@ -1084,7 +1084,7 @@ pub(crate) struct Machine<'a, 'm, N> {
     diagnostic_storage:
         Option<&'m dyn Fn(usize) -> Result<(), fsl_foundation::budget::DiagnosticStop>>,
     diagnostic_identity: Option<filament_semantic_value::identity_limits::IdentityLimits>,
-    prepared_pre_reads: Option<&'a fsl_package::ReaderProtocolProjection>,
+    prepared_pre_reads: Option<&'a fsl_package_read::reader_protocol_projection::ReaderProtocolProjection>,
     pre_objects: Option<&'a ObjectEnvironment>,
     /// FR-107: every model read's own observation, by its checked
     /// location (`CheckedStateClause::reads`), consulted only at an
@@ -1248,7 +1248,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// A value-family evaluator over the declarations held by a bytes-only
     /// package and the caller's admitted object environment.
     pub(crate) fn from_bare_package(
-        world: &'a fsl_package::BareWorld,
+        world: &'a fsl_package_read::BareWorld,
         objects: &'a ObjectEnvironment,
         meter: &'m mut Meter,
     ) -> Self {
@@ -1266,7 +1266,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// The bytes-only counterpart of [`Self::observing_applications`].
     pub(crate) fn observing_bare_package(
-        world: &'a fsl_package::BareWorld,
+        world: &'a fsl_package_read::BareWorld,
         objects: &'a ObjectEnvironment,
         meter: &'m mut Meter,
         observation: super::ApplicationObserver<'m>,
@@ -1717,7 +1717,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     pub(crate) fn with_prepared_pre_reads(
         mut self,
-        projection: &'a fsl_package::ReaderProtocolProjection,
+        projection: &'a fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
     ) -> Result<Self, InternalFault> {
         if projection.prepared_pre_read_locations().is_none() {
             return Err(InternalFault::new(
@@ -8096,7 +8096,7 @@ mod clock_reference_tests {
         use fsl_semantics::model::object_environment::ReferenceOccurrence;
 
         let checked = crate::test_native_clock::checked();
-        let package = fsl_package::CheckedPackage::link(checked.graph);
+        let package = fsl_package_base::CheckedPackage::link(checked.graph);
         let snapshots = crate::test_native_clock::snapshots();
         let system = crate::simulation::model::ModelSystem::new(
             crate::test_native_clock_model::request(&package, &checked.packages, &snapshots),

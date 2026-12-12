@@ -134,15 +134,15 @@ impl Capacities {
                 .queues
                 .iter()
                 .find(|queue| {
-                    fsl_package::protocol_view::queue_channel(queue)
+                    fsl_package_read::protocol_view::queue_channel(queue)
                         .is_ok_and(|node| node == &channel.node_id)
                 })
                 .ok_or_else(|| ProtocolRefusal::fault("an-admitted-channel-has-a-queue"))?;
-            match fsl_package::protocol_view::queue_capacity(queue)
+            match fsl_package_read::protocol_view::queue_capacity(queue)
                 .map_err(|_| ProtocolRefusal::fault("an-admitted-queue-has-a-capacity"))?
             {
-                fsl_package::protocol_view::QueueCapacity::Literal(_) => {}
-                fsl_package::protocol_view::QueueCapacity::Symbolic(name) => {
+                fsl_package_read::protocol_view::QueueCapacity::Literal(_) => {}
+                fsl_package_read::protocol_view::QueueCapacity::Symbolic(name) => {
                     let channel_name = channel
                         .declaration
                         .as_ref()
@@ -190,7 +190,7 @@ impl Capacities {
                         .iter()
                         .find(|row| {
                             row.node_id == channel.node_id
-                                && row.role == fsl_package::CheckedOccurrenceRole::Declaration
+                                && row.role == filament_contract_model::CheckedOccurrenceRole::Declaration
                         })?
                         .regions
                         .first()?;

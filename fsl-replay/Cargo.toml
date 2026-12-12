@@ -21,7 +21,7 @@ test-support = ["fsl-package/test-support", "fsl-replay-base/test-support", "fsl
 # `run_clause` accepts an I3 extracted source (`fsl_source::ExtractedSource`)
 # as its unit only with this feature. It gates the adapter alone: the result
 # reader and writer handle `extraction` in every build.
-filament-extraction = ["fsl-replay-spine/filament-extraction", "fsl-replay-clause/filament-extraction", "fsl-replay-outcome/filament-extraction", "dep:fsl-source", "fsl-source/filament-extraction"]
+filament-extraction = ["fsl-replay-engine/filament-extraction", "fsl-replay-spine/filament-extraction", "fsl-replay-clause/filament-extraction", "fsl-replay-outcome/filament-extraction", "dep:fsl-source", "fsl-source/filament-extraction"]
 # FR-237's test seams and the explicit FSL emitter probe. Only dev-dependencies
 # enable this feature in test targets.
 # The benchmark-only, caller-owned source parser invocation counter.

@@ -121,7 +121,7 @@ pub use fsl_semantics_check::check::{
     SemanticGraph, SemanticNode, ShadowedDeclaration, SiteGuard, SitePathConditionView,
     SlotBacking, SlotKey, SlotKind, SlotMaximum, SlotRole, SlotTag, SourceCheckedGraph,
     SourceClockEntry, SourceClockMembers, SourceCollection, SourceEnumDeclaration,
-    SourceEnumMember, SourceObjectFault, SourceOwner, SourcePreparedCheckRefusal, SourceRefinement,
+    SourceEnumMember, SourceObjectFault, SourceOwner, SourcePreparation, SourcePreparedCheckRefusal, SourceRefinement,
     SourceRowField, SourceRowObject, SourceRowOperation, SourceRowParameter, SourceUseBudget,
     SourceUseIdentity, SourceUseKeyOrder, SourceUseLocation, SourceUseLocations, SourceUseLocus,
     SourceUseRefusal, SourceUseRefusalCode, SourceUseRoot, SourceUseRoots, StageLimitCause,

@@ -13,7 +13,7 @@ use ix_trace_rs::implements;
 
 use super::{resolve_clause, CheckedPackageEvaluation, ClauseEvaluation, QualifiedName};
 use filament_eval::CallFailure;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 
 type EntryRunner<'a, Entry, T> = &'a mut dyn FnMut(&mut Vec<Entry>) -> Result<T, CallFailure>;
 

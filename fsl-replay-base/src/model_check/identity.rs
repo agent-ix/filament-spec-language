@@ -23,15 +23,28 @@ use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_package::{
-    read_import_view, resolve_clause_root, resolve_hyper_root, resolve_state_graph_root,
-    AdmittedPackageRead, AdmittedPackages, AnalysisEmission, CheckedPackage, CheckedPackageV2,
-    ClauseRootUnresolved, EmissionIdentityKind, EmitRefusal, ImportViewRefusal,
-    TemporalClockSelection, UseEmissionBudget,
+use filament_contract_model::CheckedPackageV2;
+use fsl_package_base::{
+    AnalysisEmission, CheckedPackage, EmissionIdentityKind, EmitRefusal, PackageProvision,
+    TemporalClockSelection,
 };
+use fsl_package_read::{
+    resolve_hyper_root, resolve_state_graph_root, AdmittedPackages, ClauseRootUnresolved,
+    ImportViewRefusal,
+};
+use fsl_package_read::source_read::{resolve_clause_root, AdmittedPackageRead};
 use fsl_package_base::{EmissionGraph, EmissionIdentity};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
+
+/// Producer operation for a fresh read of the source package. It supplies
+/// emission evidence only. The lookup binds and reads that evidence itself.
+pub type ProvidePackage = fn(
+    &CheckedPackage,
+    &[TemporalClockSelection],
+    fsl_package_base::EmitLimits,
+    &Cancel,
+) -> Result<PackageProvision, ImportViewRefusal>;
 
 /// The `claim` occurrence of a checked clause `node`: its node id and claim
 /// origin (ADR-013 O-07).
@@ -77,7 +90,7 @@ impl ClauseIdentity {
     /// [`ClauseRootRefusal::Undeclared`] when no single name row names the
     /// clause; as [`Self::resolve`] when the lookup does not find its root.
     pub fn of_admitted(
-        package: &fsl_package::BarePackage<'_>,
+        package: &fsl_package_read::BarePackage<'_>,
         clause: &filament_checked::model::temporal::CheckedTemporalClause,
     ) -> Result<Self, ClauseRootRefusal> {
         let package = package.package();
@@ -93,7 +106,7 @@ impl ClauseIdentity {
         if rows.next().is_some() {
             return Err(undeclared());
         }
-        let key = fsl_package::checked_views::temporal_subject(package, &row.declaration)
+        let key = fsl_package_read::checked_views::temporal_subject(package, &row.declaration)
             .ok()
             .and_then(|view| view.declaration_key())
             .ok_or_else(undeclared)?;
@@ -125,6 +138,7 @@ impl ClauseIdentity {
     /// not emit or read back, or the lookup does not find the clause's root;
     /// or `cancel` stopped the emission.
     pub fn resolve(
+        provide: ProvidePackage,
         package: &CheckedPackage,
         domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
         clause: &CheckedTemporalClause,
@@ -134,6 +148,7 @@ impl ClauseIdentity {
     ) -> Result<Self, ClauseRootRefusal> {
         Self::resolve_reading(package, clause, || {
             read_back(
+                provide,
                 package,
                 domain_packages,
                 temporal_clock_selections,
@@ -167,6 +182,7 @@ impl ClauseIdentity {
     ///
     /// As [`Self::resolve`].
     pub fn resolve_for_run(
+        provide: ProvidePackage,
         simulation: &ModelSimulationRequest<'_>,
         package: &CheckedPackage,
         clause: &CheckedTemporalClause,
@@ -174,7 +190,7 @@ impl ClauseIdentity {
         cancel: &Cancel,
     ) -> Result<Self, ClauseRootRefusal> {
         Self::resolve_reading(package, clause, || {
-            read_for_run(simulation, package, temporal_clock_selections, cancel)
+            read_for_run(provide, simulation, package, temporal_clock_selections, cancel)
         })
     }
 
@@ -288,6 +304,7 @@ impl IdentityRead<'_> {
 /// either, as the emission's first poll does.
 #[implements("FR-621-AC-31")]
 fn read_for_run<'a>(
+    provide: ProvidePackage,
     simulation: &ModelSimulationRequest<'a>,
     package: &CheckedPackage,
     temporal_clock_selections: &[TemporalClockSelection],
@@ -303,6 +320,7 @@ fn read_for_run<'a>(
     });
     let Some(held) = held else {
         return read_back(
+            provide,
             package,
             simulation.packages,
             temporal_clock_selections,
@@ -319,41 +337,17 @@ fn read_for_run<'a>(
 /// `package` emitted under `cancel` and read back through the I2 reader.
 #[implements("FR-621-AC-31")]
 fn read_back<'a>(
+    provide: ProvidePackage,
     package: &CheckedPackage,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     temporal_clock_selections: &[TemporalClockSelection],
     cancel: &Cancel,
     emit: fsl_package_base::EmitLimits,
 ) -> Result<IdentityRead<'a>, ClauseRootRefusal> {
-    // A package that carries its original prepared source owner is emitted by
-    // an explicit independent operation: this read supplies its own owner under
-    // `emit` and borrows the retained captures, as `read_evaluation_package` does.
-    let analysis = if fsl_package::has_original_source_operation(package) {
-        let mut owner = UseEmissionBudget::new(emit, cancel);
-        let emitted = match fsl_package::source_emission_operation(package, &mut owner) {
-            Ok(mut operation) => operation.emit(
-                &fsl_package::EmitRequest {
-                    temporal_selections: Some(temporal_clock_selections),
-                    cancel: Some(cancel),
-                    ..fsl_package::EmitRequest::new(emit)
-                }
-                .analysis(),
-            ),
-            Err(refusal) => AnalysisEmission::Refused(refusal),
-        };
-        emitted
-    } else {
-        fsl_package::emit(
-            package,
-            &fsl_package::EmitRequest {
-                temporal_selections: Some(temporal_clock_selections),
-                cancel: Some(cancel),
-                ..fsl_package::EmitRequest::new(emit)
-            }
-            .analysis(),
-        )
-    };
-    let emission = match analysis {
+    // Only request emission after the declaration and held-read checks.
+    let provision = provide(package, temporal_clock_selections, emit, cancel)
+        .map_err(import_refusal)?;
+    let emission = match provision.emission {
         AnalysisEmission::Complete(emission) => emission,
         AnalysisEmission::GraphOnly { graph, .. } => {
             return Ok(IdentityRead::Retained(Box::new(graph)))
@@ -365,12 +359,21 @@ fn read_back<'a>(
             return Err(ClauseRootRefusal::Package(other.to_string()))
         }
     };
+    if emission.package().name() != package.checker_record().checked().package_name() {
+        return Err(PackageProvisionBindingRefusal::PackageName.into());
+    }
     let library = LibraryName::new(emission.package().name())
         .map_err(|refusal| ClauseRootRefusal::Package(format!("{refusal:?}")))?;
     let mut admitted = AdmittedPackages::default();
-    read_import_view(
-        package,
-        &emission,
+    if !emission.omitted().is_empty() {
+        return Err(import_refusal(ImportViewRefusal::Emission {
+            package: library,
+            refusal: None,
+        }));
+    }
+    fsl_package_read::read_import_view(
+        emission.package(),
+        package.checker_record().source().clone(),
         library.clone(),
         domain_packages,
         &mut admitted,
@@ -379,9 +382,14 @@ fn read_back<'a>(
         // refused at once rather than allowed an invented allowance. Every
         // other I2 bound is the caller's (`i2.*`, FR-255), carried by `emit`.
         emit.read_limits().with_storage(0),
-        emit,
+        &provision.closure,
     )
-    .map_err(|refusal| match refusal {
+    .map_err(import_refusal)?;
+    Ok(IdentityRead::Own(admitted, library))
+}
+
+fn import_refusal(refusal: ImportViewRefusal) -> ClauseRootRefusal {
+    match refusal {
         ImportViewRefusal::Read { refusal, .. } => match *refusal {
             StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
                 ClauseRootRefusal::Limit(limit)
@@ -389,8 +397,7 @@ fn read_back<'a>(
             other => ClauseRootRefusal::Package(format!("{other:?}")),
         },
         other => ClauseRootRefusal::Package(format!("{other:?}")),
-    })?;
-    Ok(IdentityRead::Own(admitted, library))
+    }
 }
 
 /// A state-graph claim's identity in its package: the checked occurrence and
@@ -424,6 +431,7 @@ impl StateGraphIdentity {
     /// does not emit or read back, or the lookup does not find the claim's
     /// triple; or `cancel` stopped the emission.
     pub fn resolve(
+        provide: ProvidePackage,
         package: &CheckedPackage,
         domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
         claim: &CheckedStateGraphClaim,
@@ -433,6 +441,7 @@ impl StateGraphIdentity {
     ) -> Result<Self, ClauseRootRefusal> {
         Self::resolve_reading(claim, || {
             read_back(
+                provide,
                 package,
                 domain_packages,
                 temporal_clock_selections,
@@ -464,6 +473,7 @@ impl StateGraphIdentity {
     ///
     /// As [`Self::resolve`].
     pub fn resolve_for_run(
+        provide: ProvidePackage,
         simulation: &ModelSimulationRequest<'_>,
         package: &CheckedPackage,
         claim: &CheckedStateGraphClaim,
@@ -471,7 +481,7 @@ impl StateGraphIdentity {
         cancel: &Cancel,
     ) -> Result<Self, ClauseRootRefusal> {
         Self::resolve_reading(claim, || {
-            read_for_run(simulation, package, temporal_clock_selections, cancel)
+            read_for_run(provide, simulation, package, temporal_clock_selections, cancel)
         })
     }
 
@@ -524,6 +534,7 @@ impl ClauseHyperIdentity {
     /// [`ClauseRootRefusal`] when the package does not assemble and read back
     /// the clause's claim root, or when `cancel` stops emission.
     pub fn resolve(
+        provide: ProvidePackage,
         package: &CheckedPackage,
         domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
         clause: &CheckedHyperClause,
@@ -533,6 +544,7 @@ impl ClauseHyperIdentity {
     ) -> Result<Self, ClauseRootRefusal> {
         Self::resolve_reading(package, clause, || {
             read_back(
+                provide,
                 package,
                 domain_packages,
                 temporal_clock_selections,

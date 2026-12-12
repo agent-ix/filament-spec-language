@@ -19,11 +19,9 @@ use filament_contract_model::{ClockConfiguration, ClockExactNumber};
 use filament_exact::ValueType;
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_foundation::Span;
-use fsl_package as pkg;
-use fsl_package::{
-    clock_kind, is_model_binding_name, profile_clock_kind, ClockSelectionRefusal, EmitRefusal,
-    TemporalClockSelection,
-};
+use fsl_package_base as pkg;
+use fsl_package_base::{clock_kind, is_model_binding_name, profile_clock_kind};
+use fsl_package_base::{ClockSelectionRefusal, EmitRefusal, TemporalClockSelection};
 use fsl_package_base::ClockSelectionCause;
 use ix_trace_rs::implements;
 
@@ -74,7 +72,7 @@ fn is_program_source(
 /// (FR-933). Whether the selection fits is decided after the check, by
 /// [`request_package_selections`].
 #[implements("FR-337-AC-15", "FR-933-AC-2")]
-pub fn request_check_selections(
+pub fn request_check_selections<W: super::SourceWriter>(
     clocks: &RequestClocks,
     parsed: &ParsedUnitSource,
 ) -> Vec<TemporalClockSelection> {
@@ -101,7 +99,7 @@ pub fn request_check_selections(
                 ClockConfiguration::TimestampedEvent { .. } | ClockConfiguration::Timed { .. }
             )
             .then(|| {
-                fsl_package::temporal_clock_selection(source.clone(), form.span(), clock.clone())
+                W::selection(source.clone(), form.span(), clock.clone())
             })
         })
         .collect()
@@ -115,12 +113,12 @@ pub fn request_check_selections(
 /// member is unused when no declaration of the program or of any library
 /// unit it compiles with (FR-099) takes its configuration from `clocks`.
 #[implements("FR-640-AC-3")]
-pub fn request_package_selections(
+pub fn request_package_selections<W: super::SourceWriter>(
     clocks: &RequestClocks,
     checked: &CheckedUnit,
     parsed: &[&ParsedUnitSource],
 ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
-    package_selections_with(clocks, checked, parsed, MissingSelections::Refuse)
+    package_selections_with::<W>(clocks, checked, parsed, MissingSelections::Refuse)
 }
 
 /// The available selections for FR-621 item settlement. An absent
@@ -132,16 +130,16 @@ pub fn request_package_selections(
 /// Retains the ordinary reserved-name, wrong-kind and unused-member
 /// refusals, and failures deriving a model subject's configuration.
 #[implements("FR-621-AC-31")]
-pub fn request_available_package_selections(
+pub fn request_available_package_selections<W: super::SourceWriter>(
     clocks: &RequestClocks,
     checked: &CheckedUnit,
     parsed: &[&ParsedUnitSource],
 ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
-    package_selections_with(clocks, checked, parsed, MissingSelections::Defer)
+    package_selections_with::<W>(clocks, checked, parsed, MissingSelections::Defer)
 }
 
 #[implements("FR-621-AC-31", "FR-640-AC-3")]
-fn package_selections_with(
+fn package_selections_with<W: super::SourceWriter>(
     clocks: &RequestClocks,
     checked: &CheckedUnit,
     parsed: &[&ParsedUnitSource],
@@ -149,7 +147,7 @@ fn package_selections_with(
 ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
     let package = checked.package();
     let mut used = BTreeSet::new();
-    let selections = selections(
+    let selections = selections::<W>(
         clocks,
         package,
         &ClockLocator::new(parsed.iter().copied()),
@@ -220,7 +218,7 @@ fn package_selections_with(
 /// The FR-763 refusal of an event-position model trace whose parameters
 /// do not identify one sequence authority.
 #[implements("FR-640-AC-7", "FR-640-AC-12")]
-pub fn request_model_selections(
+pub fn request_model_selections<W: super::SourceWriter>(
     package: &pkg::CheckedPackage,
 ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
     let mut selections = Vec::new();
@@ -232,7 +230,7 @@ pub fn request_model_selections(
             continue;
         };
         for (trace, clock) in derived_configurations(&declaration, traces)?.unwrap_or_default() {
-            let selection = fsl_package::temporal_clock_selection(
+            let selection = W::selection(
                 declaration.source.clone(),
                 declaration.span,
                 clock,
@@ -253,12 +251,12 @@ pub fn request_model_selections(
 /// Whether a member is unused is decided over the whole request, by
 /// [`request_package_selections`].
 #[implements("FR-640-AC-9")]
-pub(crate) fn request_library_selections(
+pub(crate) fn request_library_selections<W: super::SourceWriter>(
     clocks: &RequestClocks,
     package: &pkg::CheckedPackage,
     locator: &ClockLocator,
 ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
-    selections(
+    selections::<W>(
         clocks,
         package,
         locator,
@@ -270,7 +268,7 @@ pub(crate) fn request_library_selections(
 /// The selections of `package`'s own declarations, recording in `used`
 /// each clock name a member served.
 #[implements("FR-621-AC-31", "FR-640-AC-3")]
-fn selections(
+fn selections<W: super::SourceWriter>(
     clocks: &RequestClocks,
     package: &pkg::CheckedPackage,
     locator: &ClockLocator,
@@ -353,7 +351,7 @@ fn selections(
             vec![(None, clock.clone())]
         };
         for (trace, clock) in clocks {
-            let selection = fsl_package::temporal_clock_selection(
+            let selection = W::selection(
                 declaration.source.clone(),
                 declaration.span,
                 clock,

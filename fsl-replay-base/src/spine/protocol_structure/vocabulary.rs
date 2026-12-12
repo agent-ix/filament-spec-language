@@ -4,7 +4,7 @@
 
 use filament_contract_model::CheckedNodeId;
 use filament_exact::CancelCause;
-use fsl_package::protocol_view::ViewRefusal;
+use fsl_package_read::protocol_view::ViewRefusal;
 
 use crate::protocol_analysis::vocabulary::RunLimit;
 

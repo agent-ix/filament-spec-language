@@ -8,7 +8,7 @@ use fsl_eval::simulation::model::ModelKeyError;
 enum ResultOwner<'a> {
     Physical,
     Source(&'a fsl_semantics::model::intake::SelectedModels),
-    Snapshot(&'a fsl_package::ReferenceCatalog<'a>),
+    Snapshot(&'a fsl_package_read::reference_catalog::ReferenceCatalog<'a>),
 }
 
 /// Borrow the genuine normalization owner for catalog and result conversion.
@@ -38,7 +38,7 @@ impl<'a> NormalizationReferenceBudget<'a> {
         }
     }
     /// Select each snapshot reference's real declaration owner before writing.
-    pub fn snapshot(owner: &'a fsl_package::ReferenceCatalog<'a>) -> Self {
+    pub fn snapshot(owner: &'a fsl_package_read::reference_catalog::ReferenceCatalog<'a>) -> Self {
         Self {
             owner: ResultOwner::Snapshot(owner),
             point: fsl_semantics::model::accounting::NormalizationChargePoint::ReferenceResult,

@@ -124,7 +124,7 @@ pub struct NativeFenceReport {
 /// Check every native fence with the request's caller law (FR-767-AC-11).
 /// A refused body does not prevent checking other fences.
 #[ix_trace_rs::implements("NFR-141-AC-10")]
-pub fn check_native_fences(
+pub fn check_native_fences<W: super::SourceWriter>(
     request: &NativeFenceRequest<'_>,
     limits: CheckLimits,
     cancel: &Cancel,
@@ -207,7 +207,7 @@ pub fn check_native_fences(
                 let models = models.into_value();
                 let name = body.identity().identity.clone();
                 match request.integer_division {
-                    Some(law) => super::check(
+                    Some(law) => super::check::<W>(
                         &parsed,
                         crate::spine::UnitCheckOptions {
                             integer_division: Some(*law),
@@ -220,7 +220,7 @@ pub fn check_native_fences(
                             )
                         },
                     ),
-                    None => super::check(
+                    None => super::check::<W>(
                         &parsed,
                         crate::spine::UnitCheckOptions::new(
                             name,

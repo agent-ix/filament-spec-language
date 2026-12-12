@@ -511,7 +511,7 @@ pub(crate) trait DiagnosticValueAdmission:
 
 /// Actual products retained by the selected package's original paid cache.
 pub(crate) type DiagnosticPackageClauses<'prepared> = (
-    &'prepared fsl_package::BareWorld,
+    &'prepared fsl_package_read::BareWorld,
     &'prepared fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
     &'prepared [crate::value::ProjectedClause],
 );
@@ -722,7 +722,7 @@ impl<'s, 'a> Walk<'s, 'a> {
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(super) fn operation_clause_diagnostic<O: std::borrow::Borrow<Observation>>(
         &self,
-        package: &fsl_package::CheckedPackage,
+        package: &fsl_package_base::CheckedPackage,
         clause: &filament_checked::model::operation_clause::CheckedOperationClause,
         observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
     ) -> Result<
@@ -777,7 +777,7 @@ impl<'s, 'a> Walk<'s, 'a> {
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(super) fn state_clause_diagnostic<O: std::borrow::Borrow<Observation>>(
         &self,
-        package: &fsl_package::CheckedPackage,
+        package: &fsl_package_base::CheckedPackage,
         clause: &filament_checked::model::state_clause::CheckedStateClause,
         observations: &fsl_semantics::model::observation::AdmittedObservations<O>,
     ) -> Result<

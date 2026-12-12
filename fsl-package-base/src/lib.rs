@@ -35,6 +35,18 @@ mod checked;
 #[cfg(feature = "std")]
 pub use checked::{EmitLimits, EmittedPackage};
 
+#[cfg(feature = "std")]
+mod clock_selection;
+#[cfg(feature = "std")]
+pub use clock_selection::{
+    clock_configuration_invalid_field, clock_kind, is_model_binding_name, profile_clock_kind,
+};
+
+#[cfg(feature = "std")]
+mod link;
+#[cfg(feature = "std")]
+pub use link::{Import, LinkRefusal};
+
 mod checked_package;
 pub use checked_package::{CheckedPackage, DependencyPath, ResolvedDependency};
 

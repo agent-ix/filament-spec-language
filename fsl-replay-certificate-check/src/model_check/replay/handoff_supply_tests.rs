@@ -68,8 +68,8 @@ fn emitted(name: &str, declarations: &str) -> (Emission, CheckedPackageV2) {
         .expect("the fixture selects its admitted inputs")
         .into_value();
     let dependencies = DependencyInput::default();
-    let checked = spine::check(
-        &parsed,
+    let checked = fsl_replay_spine::spine::source_fixture::fixture_check(
+        (&parsed).into(),
         UnitCheckOptions {
             check_mode: Some(CheckMode::Linked),
             ..UnitCheckOptions::new(name.to_owned(), &models, &dependencies, limits, &cancel)
@@ -77,7 +77,7 @@ fn emitted(name: &str, declarations: &str) -> (Emission, CheckedPackageV2) {
     )
     .expect("the unit checks")
     .into_value();
-    let emitted = spine::package(&checked, limits.package, &cancel)
+    let emitted = fsl_replay_spine::spine::source_fixture::fixture_package(&checked, &[], limits.package, &cancel)
         .expect("the declarations emit")
         .into_value();
     let emission = emitted.emission().clone();

@@ -96,7 +96,7 @@
 //! ```no_run
 //! use fsl_eval::value::CheckedPackageEvaluation;
 //! use fsl_foundation::QualifiedName;
-//! use fsl_package::CheckedPackage;
+//! use fsl_package_base::CheckedPackage;
 //! use filament_checked::model::expression::ExpressionRecord;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_exact::Meter;
@@ -109,7 +109,7 @@
 //!
 //! ```compile_fail,E0308
 //! use fsl_eval::value::CheckedPackageEvaluation;
-//! use fsl_package::CheckedPackage;
+//! use fsl_package_base::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_exact::Meter;
 //! struct WireExpression { name: &'static str }
@@ -144,7 +144,7 @@
 //!
 //! ```compile_fail,E0308
 //! use fsl_eval::value::CheckedPackageEvaluation;
-//! use fsl_package::CheckedPackage;
+//! use fsl_package_base::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_checked::{NodeKind, NodeRead};
 //! use filament_exact::{Meter, Value, ValueType};
@@ -165,7 +165,7 @@
 //!
 //! ```compile_fail,E0308
 //! use fsl_eval::value::CheckedPackageEvaluation;
-//! use fsl_package::CheckedPackage;
+//! use fsl_package_base::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_checked::NodeKind;
 //! use filament_exact::{Meter, Value};
@@ -177,7 +177,7 @@
 //!
 //! ```compile_fail,E0308
 //! use fsl_eval::value::CheckedPackageEvaluation;
-//! use fsl_package::CheckedPackage;
+//! use fsl_package_base::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_exact::Meter;
 //! struct WireExpression { name: &'static str }
@@ -188,7 +188,7 @@
 //!
 //! ```compile_fail,E0308
 //! use fsl_eval::value::CheckedPackageEvaluation;
-//! use fsl_package::CheckedPackage;
+//! use fsl_package_base::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_exact::Meter;
 //! struct WireExpression { name: &'static str }
@@ -199,7 +199,7 @@
 //!
 //! ```compile_fail,E0308
 //! use fsl_eval::value::CheckedPackageEvaluation;
-//! use fsl_package::CheckedPackage;
+//! use fsl_package_base::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_exact::Meter;
 //! struct WireExpression { name: &'static str }
@@ -230,7 +230,7 @@
 //! ```compile_fail,E0061
 //! use fsl_eval::value::CheckedPackageEvaluation;
 //! use fsl_foundation::QualifiedName;
-//! use fsl_package::CheckedPackage;
+//! use fsl_package_base::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_exact::Meter;
 //! fn rejected(package: &CheckedPackage, name: &QualifiedName,
@@ -243,7 +243,7 @@
 //! ```compile_fail,E0061
 //! use fsl_eval::value::CheckedPackageEvaluation;
 //! use fsl_foundation::QualifiedName;
-//! use fsl_package::CheckedPackage;
+//! use fsl_package_base::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_exact::Meter;
 //! fn rejected(package: &CheckedPackage, name: &QualifiedName,
@@ -256,7 +256,7 @@
 //! ```compile_fail,E0061
 //! use fsl_eval::value::CheckedPackageEvaluation;
 //! use fsl_foundation::QualifiedName;
-//! use fsl_package::CheckedPackage;
+//! use fsl_package_base::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_exact::Meter;
 //! fn rejected(package: &CheckedPackage, name: &QualifiedName,
@@ -269,7 +269,7 @@
 //! ```compile_fail,E0061
 //! use fsl_eval::value::CheckedPackageEvaluation;
 //! use fsl_foundation::QualifiedName;
-//! use fsl_package::CheckedPackage;
+//! use fsl_package_base::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_exact::Meter;
 //! fn rejected(package: &CheckedPackage, name: &QualifiedName,

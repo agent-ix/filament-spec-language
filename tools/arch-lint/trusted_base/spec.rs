@@ -104,6 +104,7 @@ fn class_differences(differences: &mut Vec<String>, text: &str, policy: &Policy)
     checker.extend(owned(classes.checker_crates));
     let mut producer = owned(classes.producer_crates);
     producer.extend(owned(classes.producer_files));
+    producer.extend(classes.producer_launchers.iter().map(|(_, file)| (*file).to_owned()));
     producer.extend(
         classes
             .by_file

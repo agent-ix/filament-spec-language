@@ -7,7 +7,7 @@ use filament_checked::model::hyper::CheckedHyperClause;
 use filament_eval::CallFailure;
 use filament_exact::Meter;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 
 use crate::hyper::{
     MatchIncomplete, MatchPart, MatchReading, ParameterBinding, StepLabel, StepMatch,

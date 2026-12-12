@@ -116,22 +116,36 @@ impl UseEmissionBudget {
         fsl_semantics::check::SourceCheckedGraph,
         fsl_semantics::check::SourcePreparedCheckRefusal<EmitRefusal>,
     > {
-        if self.with_state(|state| state.prepared_graph.is_some()) {
-            return Err(fsl_semantics::check::SourcePreparedCheckRefusal::Source(
-                SourceUseRefusal::Budget(fsl_package_base::EmitRefusal::SourceUseContextChanged),
-            ));
-        }
-        let cancel = self.cancel();
-        let graph = declarations.check_with_source_use_budget(
+        let mut checked = None;
+        self.prepare_source(fsl_semantics::check::SourcePreparation::new(
+            declarations,
             mode,
             limits,
             evaluator,
-            &cancel,
-            self,
+            &self.cancel(),
             continue_protocols,
-        )?;
-        self.with_state_mut(|state| state.prepared_graph = Some(graph.source_use_identity()));
-        Ok(graph)
+            &mut checked,
+        ))?;
+        checked.ok_or(fsl_semantics::check::SourcePreparedCheckRefusal::Source(
+            SourceUseRefusal::Budget(EmitRefusal::SourceUseOwnerRequired),
+        ))
+    }
+
+    #[implements("FSpec-FR-322-AC-666")]
+    pub(super) fn prepare_source(
+        &mut self,
+        request: fsl_semantics::check::SourcePreparation<'_>,
+    ) -> Result<(), fsl_semantics::check::SourcePreparedCheckRefusal<EmitRefusal>> {
+        if self
+            .with_state(|state| state.prepared_graph.is_some() || state.cancel != *request.cancel())
+        {
+            return Err(fsl_semantics::check::SourcePreparedCheckRefusal::Source(
+                SourceUseRefusal::Budget(EmitRefusal::SourceUseContextChanged),
+            ));
+        }
+        let identity = request.check(self)?;
+        self.with_state_mut(|state| state.prepared_graph = Some(identity));
+        Ok(())
     }
 
     pub(crate) fn prepared_for(&self, graph: &fsl_semantics::check::SourceCheckedGraph) -> bool {

@@ -21,7 +21,7 @@ use filament_checked::model::temporal::{Activation, FormulaNode, FormulaNodeId, 
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Charge, ChargePoint, Meter, ObjectReference, Outcome, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use super::engine::DecisiveSearch;
@@ -54,7 +54,7 @@ pub enum HoldsStop {
     /// The call failed before or during S6a.
     Failed(CallFailure),
     /// Exact consuming-use attribution stopped before evaluation.
-    Use(fsl_package::occurrence_source::UseSourceRefusal),
+    Use(fsl_package_read::occurrence_source::UseSourceRefusal),
     /// A contextual condition refused in its actual consuming slot.
     RefusedUse {
         /// The represented position where the refusal was read.
@@ -62,21 +62,21 @@ pub enum HoldsStop {
         /// The original evaluation, including any genuine callee body location.
         evaluation: Evaluation,
         /// The caller's actual consuming slot; this does not replace a callee root.
-        slot: fsl_package::CheckedUseLocationSlot,
+        slot: filament_contract_model::CheckedUseLocationSlot,
     },
     /// A contextual call failed in its actual consuming slot.
     FailedUse {
         /// The original evaluator admission or execution failure.
         failure: CallFailure,
         /// The actual consuming slot that initiated the call.
-        slot: fsl_package::CheckedUseLocationSlot,
+        slot: filament_contract_model::CheckedUseLocationSlot,
     },
     /// Exact attribution stopped at the caller's actual consuming slot.
     UseAt {
         /// The original source or native-accounting refusal.
-        failure: fsl_package::occurrence_source::UseSourceRefusal,
+        failure: fsl_package_read::occurrence_source::UseSourceRefusal,
         /// The actual consuming slot whose projection stopped.
-        slot: fsl_package::CheckedUseLocationSlot,
+        slot: filament_contract_model::CheckedUseLocationSlot,
     },
 }
 
@@ -1914,13 +1914,13 @@ pub struct ObservedValuation {
 #[derive(Debug)]
 pub enum ValuationStop {
     /// Exact consuming-use projection stopped before a value was read.
-    Use(fsl_package::occurrence_source::UseSourceRefusal),
+    Use(fsl_package_read::occurrence_source::UseSourceRefusal),
     /// Exact projection stopped with its actual consuming slot retained.
     UseAt {
         /// The original source or native-accounting refusal.
-        failure: fsl_package::occurrence_source::UseSourceRefusal,
+        failure: fsl_package_read::occurrence_source::UseSourceRefusal,
         /// The actual consuming slot whose projection stopped.
-        slot: fsl_package::CheckedUseLocationSlot,
+        slot: filament_contract_model::CheckedUseLocationSlot,
     },
     /// A letter stopped: a condition refused or failed, a meter stopped, or
     /// an internal invariant broke.
@@ -1982,7 +1982,7 @@ pub struct PackageUseContext<'a> {
     /// The authenticated claim occurrence being consumed.
     pub claim: &'a filament_semantic_value::provenance::OccurrenceKey,
     /// The original caller-owned native join ledger.
-    pub budget: &'a std::sync::Mutex<fsl_package::NativeJoinBudget>,
+    pub budget: &'a std::sync::Mutex<filament_contract_model::NativeJoinBudget>,
 }
 
 /// Inputs for evaluating a package clause over a timestamped finite window.
@@ -2038,7 +2038,7 @@ fn package_reading(
     position: TemporalPosition,
     evaluation: Result<Evaluation, CallFailure>,
     codes: [&'static str; 2],
-    slot: Option<fsl_package::CheckedUseLocationSlot>,
+    slot: Option<filament_contract_model::CheckedUseLocationSlot>,
 ) -> Result<AtomReading, LetterStop> {
     let result = ObservedLetters::reading(stopped, position, evaluation, codes);
     if result.is_err() {
@@ -2100,7 +2100,7 @@ impl PackageLetters<'_> {
     #[implements("FR-531-AC-76")]
     fn aggregate_component(
         &mut self,
-        slot: fsl_package::CheckedUseLocationSlot,
+        slot: filament_contract_model::CheckedUseLocationSlot,
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<Option<observed_aggregate::Reading>, LetterStop> {
@@ -2213,7 +2213,7 @@ impl PackageLetters<'_> {
         let formula_ordinal =
             u64::try_from(atom.index()).map_err(|_| fault("raw-formula-position-fits"))?;
         let threshold = match self.aggregate_component(
-            fsl_package::CheckedUseLocationSlot::AggregateThreshold { formula_ordinal },
+            filament_contract_model::CheckedUseLocationSlot::AggregateThreshold { formula_ordinal },
             position,
             meter,
         )? {
@@ -2295,7 +2295,7 @@ impl PackageAggregateSource<'_, '_> {
     #[implements("FR-194-AC-17", "FR-531-AC-76", "FR-531-AC-77")]
     fn boolean(
         &mut self,
-        slot: fsl_package::CheckedUseLocationSlot,
+        slot: filament_contract_model::CheckedUseLocationSlot,
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<Option<WindowRead<bool>>, LetterStop> {
@@ -2331,7 +2331,7 @@ impl WindowSource for PackageAggregateSource<'_, '_> {
     ) -> Result<WindowRead<bool>, LetterStop> {
         Ok(self
             .boolean(
-                fsl_package::CheckedUseLocationSlot::AggregateFilter {
+                filament_contract_model::CheckedUseLocationSlot::AggregateFilter {
                     formula_ordinal: self.formula_ordinal,
                 },
                 position,
@@ -2353,7 +2353,7 @@ impl WindowSource for PackageAggregateSource<'_, '_> {
             return Ok(WindowRead::Missing);
         }
         match self.letters.aggregate_component(
-            fsl_package::CheckedUseLocationSlot::AggregateValue {
+            filament_contract_model::CheckedUseLocationSlot::AggregateValue {
                 formula_ordinal: self.formula_ordinal,
             },
             position,
@@ -2376,7 +2376,7 @@ impl WindowSource for PackageAggregateSource<'_, '_> {
         meter: &mut Meter,
     ) -> Result<WindowRead<bool>, LetterStop> {
         self.boolean(
-            fsl_package::CheckedUseLocationSlot::AggregatePredicate {
+            filament_contract_model::CheckedUseLocationSlot::AggregatePredicate {
                 formula_ordinal: self.formula_ordinal,
             },
             position,
@@ -2406,7 +2406,7 @@ impl TemporalLetters for PackageLetters<'_> {
             return self.aggregate(atom, position, meter);
         }
         let (objects, over) = self.subject(position)?;
-        let consuming_slot = fsl_package::CheckedUseLocationSlot::Holds {
+        let consuming_slot = filament_contract_model::CheckedUseLocationSlot::Holds {
             formula_ordinal: u64::try_from(atom.index()).map_err(|_| {
                 LetterStop::Fault(InternalFault::new(
                     "temporal.observed",
@@ -2476,7 +2476,7 @@ impl TemporalLetters for PackageLetters<'_> {
         meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
         let (objects, over) = self.subject(position)?;
-        let consuming_slot = fsl_package::CheckedUseLocationSlot::ActivationGuard;
+        let consuming_slot = filament_contract_model::CheckedUseLocationSlot::ActivationGuard;
         let evaluation = if let Some(context) = self.context {
             let mut budget = context.budget.lock().map_err(|_| {
                 LetterStop::Fault(InternalFault::new(
@@ -2539,7 +2539,7 @@ impl TemporalLetters for PackageLetters<'_> {
         let (objects, over) = self.subject(position)?;
         let mut values = Vec::with_capacity(self.clause.captures().len());
         for (index, (name, _)) in self.clause.captures().iter().enumerate() {
-            let consuming_slot = fsl_package::CheckedUseLocationSlot::Capture {
+            let consuming_slot = filament_contract_model::CheckedUseLocationSlot::Capture {
                 index: u64::try_from(index).map_err(|_| {
                     LetterStop::Fault(InternalFault::new(
                         "temporal.observed",

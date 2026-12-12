@@ -148,7 +148,7 @@ pub(super) enum Expression<'a> {
     Source(&'a CheckedBody),
     Package {
         slot: crate::value::ProtocolSlot,
-        binders: Vec<fsl_package::CheckedNodeId>,
+        binders: Vec<filament_contract_model::CheckedNodeId>,
         binder_keys: Vec<NodeKey>,
     },
 }
@@ -180,7 +180,7 @@ pub(super) struct Channel<'a> {
 pub(super) enum ChannelKey<'a> {
     Source(&'a CheckedBody),
     Package {
-        binder: fsl_package::CheckedNodeId,
+        binder: filament_contract_model::CheckedNodeId,
         slot: crate::value::ProtocolSlot,
     },
 }
@@ -374,7 +374,7 @@ pub(super) struct Program<'a> {
     /// Each binder slot's node, `None` for the `over` input.
     pub(super) slots: Vec<Option<ProtocolNodeId>>,
     /// Package binder node ids aligned to `slots`, `None` on the source route.
-    pub(super) package_binders: Vec<Option<fsl_package::CheckedNodeId>>,
+    pub(super) package_binders: Vec<Option<filament_contract_model::CheckedNodeId>>,
     /// Original exact binder keys produced during the package constructor's
     /// existing reader derivation. Source has no package key column. The
     /// constructor moves this actual product; diagnostics never remints it.
@@ -553,13 +553,13 @@ fn templates<'p>(
 #[implements("FR-1048-AC-3", "FR-1048-AC-5", "FR-940-AC-74")]
 pub(super) fn package_templates<'a>(
     package: &super::PackageProtocolProgram<'a>,
-    admitted: &fsl_package::CheckedPackageV2,
+    admitted: &filament_contract_model::CheckedPackageV2,
 ) -> Result<Vec<Template<'a>>, super::PackageProgramRefusal> {
     use super::package_program::member;
     use super::PackageProgramRefusal;
-    use fsl_package::CheckedTerm;
+    use filament_contract_model::CheckedTerm;
 
-    let nodes = fsl_package::protocol_view::compensation_declarations(admitted, &package.form)
+    let nodes = fsl_package_read::protocol_view::compensation_declarations(admitted, &package.form)
         .map_err(|_| {
             PackageProgramRefusal::MissingIdentity(package.form.protocol.clause().clone())
         })?;
@@ -580,7 +580,7 @@ pub(super) fn package_templates<'a>(
         let nested = |name, field| {
             reference(member(&node.body, name).and_then(|group| member(group, field)))
         };
-        let value_type = |binder: &fsl_package::CheckedNodeId| {
+        let value_type = |binder: &filament_contract_model::CheckedNodeId| {
             package
                 .evaluator
                 .package_protocol_parameter_type(binder)
@@ -590,7 +590,7 @@ pub(super) fn package_templates<'a>(
                     failure: Box::new(failure),
                 })
         };
-        let name_of = |binder: &fsl_package::CheckedNodeId| {
+        let name_of = |binder: &filament_contract_model::CheckedNodeId| {
             admitted
                 .resolved_graph()
                 .nodes
@@ -599,12 +599,12 @@ pub(super) fn package_templates<'a>(
                 .and_then(|node| member(&node.body, "name"))
                 .and_then(|term| term.literal_read())
                 .and_then(|literal| match literal.value {
-                    fsl_package::CheckedLiteralValue::Text(name) => Some(name.to_owned()),
+                    filament_contract_model::CheckedLiteralValue::Text(name) => Some(name.to_owned()),
                     _ => None,
                 })
                 .ok_or_else(absent)
         };
-        let expression = |member, index, binders: Vec<fsl_package::CheckedNodeId>| {
+        let expression = |member, index, binders: Vec<filament_contract_model::CheckedNodeId>| {
             let slot = package
                 .evaluator
                 .package_protocol_slot(id, member, index)
@@ -642,7 +642,7 @@ pub(super) fn package_templates<'a>(
         let earlier = nested("retry", "earlier")?;
         let later = nested("retry", "later")?;
         let recovery = nested("recovery", "binder")?;
-        let control = |target: &fsl_package::CheckedNodeId| {
+        let control = |target: &filament_contract_model::CheckedNodeId| {
             package
                 .form
                 .controls
@@ -734,7 +734,7 @@ pub(super) fn package_templates<'a>(
             guard: expression("trigger.guard", None, guard_frame)?,
             registration,
             activation,
-            attempts: fsl_package::protocol_view::attempts_maximum(admitted, id)
+            attempts: fsl_package_read::protocol_view::attempts_maximum(admitted, id)
                 .map_err(|_| absent())?,
             attempt_type: value_type(&earlier)?,
             keeps_attempt: reads(&retry, &earlier),
@@ -1407,7 +1407,7 @@ impl<'a> Program<'a> {
         package: &super::PackageProtocolProgram<'a>,
         capacities: &super::Capacities,
     ) -> Result<Self, ProtocolRefusal> {
-        use fsl_package::protocol_view::ControlOperation;
+        use fsl_package_read::protocol_view::ControlOperation;
         refuse_unenumerable_records(
             model,
             package
@@ -1456,20 +1456,20 @@ impl<'a> Program<'a> {
         let mut controls = BTreeMap::new();
         for control in package.controls.values() {
             let step = match control.operation {
-                fsl_package::protocol_view::ControlOperation::Sequence => ControlStep::Sequence,
-                fsl_package::protocol_view::ControlOperation::Parallel => ControlStep::Parallel,
-                fsl_package::protocol_view::ControlOperation::Choice => ControlStep::Choice,
-                fsl_package::protocol_view::ControlOperation::Attempt => ControlStep::Attempt,
-                fsl_package::protocol_view::ControlOperation::Recommend
-                | fsl_package::protocol_view::ControlOperation::Effect
-                | fsl_package::protocol_view::ControlOperation::Event
-                | fsl_package::protocol_view::ControlOperation::Commit => ControlStep::Event,
-                fsl_package::protocol_view::ControlOperation::Fence => ControlStep::Fence,
-                fsl_package::protocol_view::ControlOperation::Check => ControlStep::Check,
-                fsl_package::protocol_view::ControlOperation::Send => ControlStep::Send,
-                fsl_package::protocol_view::ControlOperation::Receive => ControlStep::Receive,
-                fsl_package::protocol_view::ControlOperation::Repeat => ControlStep::Repeat,
-                fsl_package::protocol_view::ControlOperation::Await => ControlStep::Await,
+                fsl_package_read::protocol_view::ControlOperation::Sequence => ControlStep::Sequence,
+                fsl_package_read::protocol_view::ControlOperation::Parallel => ControlStep::Parallel,
+                fsl_package_read::protocol_view::ControlOperation::Choice => ControlStep::Choice,
+                fsl_package_read::protocol_view::ControlOperation::Attempt => ControlStep::Attempt,
+                fsl_package_read::protocol_view::ControlOperation::Recommend
+                | fsl_package_read::protocol_view::ControlOperation::Effect
+                | fsl_package_read::protocol_view::ControlOperation::Event
+                | fsl_package_read::protocol_view::ControlOperation::Commit => ControlStep::Event,
+                fsl_package_read::protocol_view::ControlOperation::Fence => ControlStep::Fence,
+                fsl_package_read::protocol_view::ControlOperation::Check => ControlStep::Check,
+                fsl_package_read::protocol_view::ControlOperation::Send => ControlStep::Send,
+                fsl_package_read::protocol_view::ControlOperation::Receive => ControlStep::Receive,
+                fsl_package_read::protocol_view::ControlOperation::Repeat => ControlStep::Repeat,
+                fsl_package_read::protocol_view::ControlOperation::Await => ControlStep::Await,
                 operation => {
                     return Err(ProtocolRefusal::Unsupported(
                         super::Unsupported::PackageControl(operation),
@@ -1501,12 +1501,12 @@ impl<'a> Program<'a> {
         for parallel in package.controls.values().filter(|control| {
             matches!(
                 control.operation,
-                fsl_package::protocol_view::ControlOperation::Parallel
-                    | fsl_package::protocol_view::ControlOperation::Choice
+                fsl_package_read::protocol_view::ControlOperation::Parallel
+                    | fsl_package_read::protocol_view::ControlOperation::Choice
             )
         }) {
             let is_choice =
-                parallel.operation == fsl_package::protocol_view::ControlOperation::Choice;
+                parallel.operation == fsl_package_read::protocol_view::ControlOperation::Choice;
             let mut branch_ids = Vec::with_capacity(parallel.branches.len());
             for (label, body) in &parallel.branches {
                 let branch = ProtocolNodeId::new(next_synthetic_id);
@@ -1552,7 +1552,7 @@ impl<'a> Program<'a> {
         let mut attempts = BTreeMap::new();
         let mut recommendations = BTreeMap::new();
         for control in package.controls.values().filter(|control| {
-            control.operation == fsl_package::protocol_view::ControlOperation::Recommend
+            control.operation == fsl_package_read::protocol_view::ControlOperation::Recommend
         }) {
             let operation = package
                 .operation_ref(control.id)
@@ -1612,12 +1612,12 @@ impl<'a> Program<'a> {
         for control in package.controls.values().filter(|control| {
             matches!(
                 control.operation,
-                fsl_package::protocol_view::ControlOperation::Attempt
-                    | fsl_package::protocol_view::ControlOperation::Send
-                    | fsl_package::protocol_view::ControlOperation::Receive
-                    | fsl_package::protocol_view::ControlOperation::Effect
-                    | fsl_package::protocol_view::ControlOperation::Event
-                    | fsl_package::protocol_view::ControlOperation::Commit
+                fsl_package_read::protocol_view::ControlOperation::Attempt
+                    | fsl_package_read::protocol_view::ControlOperation::Send
+                    | fsl_package_read::protocol_view::ControlOperation::Receive
+                    | fsl_package_read::protocol_view::ControlOperation::Effect
+                    | fsl_package_read::protocol_view::ControlOperation::Event
+                    | fsl_package_read::protocol_view::ControlOperation::Commit
             )
         }) {
             let binds = if let (Some(binder), Some(binder_type)) =
@@ -1632,7 +1632,7 @@ impl<'a> Program<'a> {
             } else {
                 None
             };
-            if control.operation == fsl_package::protocol_view::ControlOperation::Attempt {
+            if control.operation == fsl_package_read::protocol_view::ControlOperation::Attempt {
                 let operation = package
                     .operation_ref(control.id)
                     .map_err(|_| ProtocolRefusal::fault("a-package-attempt-resolves"))?;
@@ -1661,9 +1661,9 @@ impl<'a> Program<'a> {
             }
             if matches!(
                 control.operation,
-                fsl_package::protocol_view::ControlOperation::Effect
-                    | fsl_package::protocol_view::ControlOperation::Event
-                    | fsl_package::protocol_view::ControlOperation::Commit
+                fsl_package_read::protocol_view::ControlOperation::Effect
+                    | fsl_package_read::protocol_view::ControlOperation::Event
+                    | fsl_package_read::protocol_view::ControlOperation::Commit
             ) {
                 events.insert(
                     control.id,
@@ -1677,7 +1677,7 @@ impl<'a> Program<'a> {
                         })?,
                     },
                 );
-                if control.operation == fsl_package::protocol_view::ControlOperation::Effect {
+                if control.operation == fsl_package_read::protocol_view::ControlOperation::Effect {
                     effects.insert(
                         control.id,
                         control.from.ok_or_else(|| {
@@ -1718,8 +1718,8 @@ impl<'a> Program<'a> {
         for control in package.controls.values().filter(|control| {
             matches!(
                 control.operation,
-                fsl_package::protocol_view::ControlOperation::Send
-                    | fsl_package::protocol_view::ControlOperation::Receive
+                fsl_package_read::protocol_view::ControlOperation::Send
+                    | fsl_package_read::protocol_view::ControlOperation::Receive
             )
         }) {
             let channel = package
@@ -1751,7 +1751,7 @@ impl<'a> Program<'a> {
 
         let mut joins = BTreeMap::new();
         for control in package.controls.values().filter(|control| {
-            control.operation == fsl_package::protocol_view::ControlOperation::Parallel
+            control.operation == fsl_package_read::protocol_view::ControlOperation::Parallel
         }) {
             let join = control
                 .join
@@ -1877,7 +1877,7 @@ impl<'a> Program<'a> {
         let mut effects = BTreeMap::new();
         let mut fences = BTreeMap::new();
         for control in package.controls.values() {
-            use fsl_package::protocol_view::{ControlBody, ControlOperation};
+            use fsl_package_read::protocol_view::{ControlBody, ControlOperation};
             if matches!(
                 control.operation,
                 ControlOperation::Effect | ControlOperation::Event | ControlOperation::Commit

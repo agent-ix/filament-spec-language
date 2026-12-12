@@ -9,7 +9,7 @@
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::{Activation, FormulaNode};
 use filament_exact::{Meter, ObjectReference, Value};
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use super::letters::{AtomReading, CaptureReading, TemporalLetters, UndefinedCause};

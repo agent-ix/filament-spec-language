@@ -13,7 +13,28 @@ use fsl_replay_spine::spine::compile::{CompileRequest, CompileUnit};
 use fsl_replay_base::limits::spine_limits::StageLimits;
 use fsl_replay_spine::spine::{DependencyInput, EmittedUnit};
 
-pub use fsl_replay_certificate_check::execute::compilation::{compile_package, acquire_checked_closure};
+use fsl_package::UseEmissionBudget;
+use fsl_replay_certificate_check::execute::{compilation, ReplayRefusal};
+
+/// Compile and emit a package under the supplied stage and replay limits.
+pub fn compile_package(
+    request: CompileRequest<'_>,
+) -> Result<EmittedUnit, ReplayRefusal> {
+    compilation::compile_package::<UseEmissionBudget>(request)
+}
+
+/// Retain a checked closure from the same source compilation as replay.
+pub fn acquire_checked_closure(
+    unit: CompileUnit<'_>,
+    packages: &ModelPackageInput,
+    dependencies: &DependencyInput,
+    limits: StageLimits,
+    replay_limits: ReplayLimits,
+) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
+    compilation::acquire_checked_closure::<UseEmissionBudget>(
+        unit, packages, dependencies, limits, replay_limits,
+    )
+}
 
 /// Compile the request as [`compile_package`] does and return the
 /// emitted package together with the [`AdmittedContext`] its check admitted,
@@ -29,7 +50,7 @@ pub use fsl_replay_certificate_check::execute::compilation::{compile_package, ac
 pub fn compile_admitted(
     request: CompileRequest<'_>,
 ) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> {
-    let compiled = recompile_request(request)?;
+    let compiled = recompile_request::<UseEmissionBudget>(request)?;
     let context = context_of(
         compiled.checked.package(),
         &compiled.package,
@@ -50,7 +71,7 @@ pub fn acquire_checked_closure_with_integer_division(
     limits: StageLimits,
     replay_limits: ReplayLimits,
 ) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
-    let compiled = recompile_request(CompileRequest {
+    let compiled = recompile_request::<UseEmissionBudget>(CompileRequest {
         integer_division: Some(integer_division),
         ..CompileRequest::new(unit, packages, dependencies, limits, replay_limits)
     })?;

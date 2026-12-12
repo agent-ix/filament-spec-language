@@ -70,7 +70,7 @@ fn recording_reference_budget(storage: u64) -> fsl_eval::simulation::model::Refe
     use std::sync::{Arc, Mutex};
 
     (
-        Arc::new(Mutex::new(fsl_package::NativeJoinBudget::new(
+        Arc::new(Mutex::new(filament_contract_model::NativeJoinBudget::new(
             u64::MAX,
             storage,
         ))),

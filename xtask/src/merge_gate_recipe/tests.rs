@@ -483,7 +483,7 @@ fn probability_check_tool_changes_route_to_the_tool_package() {
         .any(|item| item.package == "filament-spec-language"));
     for path in [
         "tools/fsl-probability-check/tests/it/main.rs",
-        "tools/fsl-probability-check/src/main.rs",
+        "tools/fsl-probability-check/src/launcher.rs",
     ] {
         let recipe = plan(workspace_root(), &[path]);
         assert!(runs_modules(&recipe, &modules), "{path}");
@@ -994,7 +994,7 @@ fn cargo_metadata_lists_library_and_test_target_roots_relative_to_the_workspace(
                 "dependencies": [],
                 "targets": [
                     {"name": "fsl_probability_check", "kind": ["lib"], "src_path": "/workspace/tools/fsl-probability-check/src/lib.rs"},
-                    {"name": "fsl-probability-check", "kind": ["bin"], "src_path": "/workspace/tools/fsl-probability-check/src/main.rs"}
+                    {"name": "fsl-probability-check", "kind": ["bin"], "src_path": "/workspace/tools/fsl-probability-check/src/launcher.rs"}
                 ]
             }
         ]

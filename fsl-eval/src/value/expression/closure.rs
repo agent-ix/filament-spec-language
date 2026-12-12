@@ -50,7 +50,7 @@ use super::family::EvaluationEnv;
 use super::s6a::S6aFamilyKind;
 use super::{admit_arguments_under_meter, evaluate_declaration, EvaluationTarget};
 use filament_eval::CallFailure;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 
 /// The reference [`CheckedClosure`] over one checked package and its
 /// dependency closure.

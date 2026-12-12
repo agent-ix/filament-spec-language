@@ -20,7 +20,8 @@ use filament_exact::{
 use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use fsl_foundation::diagnostic::Code;
-use fsl_package::{EnumScope, SourceEnumCatalog, SourceEnumCatalogError};
+use fsl_package_base::SourceEnumCatalogError;
+use fsl_package_read::source_enum_catalog::{EnumScope, SourceEnumCatalog};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::state::CompositeBounds;
 use ix_trace_rs::implements;

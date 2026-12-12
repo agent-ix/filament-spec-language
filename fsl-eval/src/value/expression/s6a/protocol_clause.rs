@@ -75,7 +75,7 @@ pub(crate) struct ProtocolClauseEnv<'a> {
 impl<'a> ProtocolClauseEnv<'a> {
     /// A state clause's environment (FR-107).
     pub(crate) fn new(
-        package: &'a fsl_package::CheckedPackage,
+        package: &'a fsl_package_base::CheckedPackage,
         declaration: Option<&'a CheckedStateClause>,
         current: &'a ObjectEnvironment,
         pre: Option<&'a ObjectEnvironment>,
@@ -97,14 +97,14 @@ impl<'a> ProtocolClauseEnv<'a> {
 
     /// An operation frame's environment (FR-115).
     pub(crate) fn frame(
-        package: &'a fsl_package::CheckedPackage,
+        package: &'a fsl_package_base::CheckedPackage,
         invocation: &'a AdmittedInvocation<'a>,
     ) -> Self {
         Self::with_input(package, ProtocolClauseInput::Frame(invocation))
     }
 
     fn with_input(
-        package: &'a fsl_package::CheckedPackage,
+        package: &'a fsl_package_base::CheckedPackage,
         input: ProtocolClauseInput<'a>,
     ) -> Self {
         Self {

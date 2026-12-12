@@ -170,6 +170,7 @@ impl World {
         letters: Box<dyn ModelLetters>,
     ) -> Invariant {
         let identity = ClauseIdentity::resolve(
+            fsl_package::provide_package,
             &package,
             &self.documents.packages,
             &clause,
@@ -925,6 +926,7 @@ fn the_checker_resolves_each_clause_s_identity_from_the_package() {
     assert_eq!(node_c.identity(), node_d.identity(), "one shared node");
     let at = |clause: &CheckedTemporalClause| {
         ClauseIdentity::resolve(
+            fsl_package::provide_package,
             &package,
             &world.documents.packages,
             clause,
@@ -1352,14 +1354,14 @@ fn a_tp3_clause_is_monitored_only_under_a_stated_subject_kind() {
     let cancel = Cancel::new();
     for kind in [SubjectKind::Ordinary, SubjectKind::Protocol] {
         let instances = item
-            .instances_for(&model_subject, &system, &[], &cancel, kind, 64)
+            .instances_for(fsl_package::provide_package, &model_subject, &system, &[], &cancel, kind, 64)
             .expect("a stated subject kind translates");
         assert!(
             matches!(instances[0].translation, Translation::Monitored(_)),
             "{kind:?}"
         );
     }
-    let refused = item.instances(&model_subject, &system, &[], &cancel);
+    let refused = item.instances(fsl_package::provide_package, &model_subject, &system, &[], &cancel);
     assert!(
         matches!(
             refused,
