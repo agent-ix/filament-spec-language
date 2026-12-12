@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![forbid(unsafe_code)]
 mod bounded;
+mod launcher;
 mod cyclic;
 #[path = "../../../../fsl-analyze/tests/it/provider_schema_support.rs"]
 mod provider_schema_support;
