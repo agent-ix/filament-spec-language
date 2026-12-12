@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) mod vocabulary;
 pub use vocabulary::HistoryValues;
 
-use super::read::RefinementRead;
+use super::read::vocabulary::RefinementRead;
 use filament_checked::model::refinement::CheckedHistoryRow;
 use filament_exact::{ObjectReference, Value};
 use filament_semantic_value::model_transition::ModelTransition;

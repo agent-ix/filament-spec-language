@@ -805,6 +805,7 @@ use RefinementUniverse
 use RefinementWitness
 use RefinementWitnessError
 use RefinementWorld
+use RefinementWorldView
 use Refusal
 use RefusalLocus
 use RefutedQuery

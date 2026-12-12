@@ -16,6 +16,7 @@ use fsl_analyze::analyze::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::{ExplorationLimits, TransitionSystem};
 use fsl_foundation::RequestIndex;
+use fsl_replay::settle::TerminalRecordSettlement;
 use fsl_replay::InconclusiveCause;
 use fsl_replay::ProbabilityCertificateDocument;
 use fsl_replay::{CertificateLocus, CertificateRule};
