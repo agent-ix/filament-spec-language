@@ -41205,25 +41205,25 @@ baseline	fsl-replay	method	certificate::task_product::TaskClosureMethod::as_str
 origin	fsl-replay	method	certificate::task_product::TaskDiagonalOperator::as_str
 baseline	fsl-replay	method	certificate::task_product::TaskDiagonalOperator::as_str
 origin	fsl-replay	method	certificate::task_product::TaskProductCertificate::closed_finite_product
-baseline	fsl-replay	method	certificate::task_product::TaskProductCertificate::closed_finite_product
+baseline	fsl-replay	function	certificate::task_product::task_product_closed_finite_product	replaces	fsl-replay	method	certificate::task_product::TaskProductCertificate::closed_finite_product
 origin	fsl-replay	method	certificate::task_product::TaskProductCertificate::closed_no_release_product
-baseline	fsl-replay	method	certificate::task_product::TaskProductCertificate::closed_no_release_product
+baseline	fsl-replay	function	certificate::task_product::task_product_closed_no_release_product	replaces	fsl-replay	method	certificate::task_product::TaskProductCertificate::closed_no_release_product
 origin	fsl-replay	method	certificate::task_product::TaskProductCertificate::matches_checked_task_set
-baseline	fsl-replay	method	certificate::task_product::TaskProductCertificate::matches_checked_task_set
+baseline	fsl-replay	function	certificate::task_product::task_product_matches_checked_task_set	replaces	fsl-replay	method	certificate::task_product::TaskProductCertificate::matches_checked_task_set
 origin	fsl-replay	method	certificate::task_product::TaskProductCertificate::no_release_from_plan
-baseline	fsl-replay	method	certificate::task_product::TaskProductCertificate::no_release_from_plan
+baseline	fsl-replay	function	certificate::task_product::task_product_no_release_from_plan	replaces	fsl-replay	method	certificate::task_product::TaskProductCertificate::no_release_from_plan
 origin	fsl-replay	method	certificate::task_product::TaskQueueBound::candidate_max_jobs
-baseline	fsl-replay	method	certificate::task_product::TaskQueueBound::candidate_max_jobs
+baseline	fsl-replay	function	certificate::task_product::task_queue_bound_candidate_max_jobs	replaces	fsl-replay	method	certificate::task_product::TaskQueueBound::candidate_max_jobs
 origin	fsl-replay	method	certificate::task_product::TaskQueueBound::from_evaluator_task_set
-baseline	fsl-replay	method	certificate::task_product::TaskQueueBound::from_evaluator_task_set
+baseline	fsl-replay	function	certificate::task_product::task_queue_bounds_from_evaluator_task_set	replaces	fsl-replay	method	certificate::task_product::TaskQueueBound::from_evaluator_task_set
 origin	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::from_wire
-baseline	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::from_wire
+baseline	fsl-replay	function	certificate::task_product::wire::task_product_from_wire	replaces	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::from_wire
 origin	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::from_wire_with_references
-baseline	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::from_wire_with_references
+baseline	fsl-replay	function	certificate::task_product::wire::task_product_from_wire_with_references	replaces	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::from_wire_with_references
 origin	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::to_wire
-baseline	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::to_wire
+baseline	fsl-replay	function	certificate::task_product::wire::task_product_to_wire	replaces	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::to_wire
 origin	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::to_wire_with_references
-baseline	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::to_wire_with_references
+baseline	fsl-replay	function	certificate::task_product::wire::task_product_to_wire_with_references	replaces	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::to_wire_with_references
 origin	fsl-replay	method	certificate::task_product::wire::TaskProductShapeRefusal::rejection
 origin	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::from_wire
 origin	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::from_wire_with_references
@@ -49391,15 +49391,11 @@ baseline	fsl-replay	reexport	TaskProductCertificate::abstraction
 origin	fsl-replay	reexport	TaskProductCertificate::clock_ceilings
 baseline	fsl-replay	reexport	TaskProductCertificate::clock_ceilings
 origin	fsl-replay	reexport	TaskProductCertificate::closed_finite_product
-baseline	fsl-replay	reexport	TaskProductCertificate::closed_finite_product
 origin	fsl-replay	reexport	TaskProductCertificate::closed_no_release_product
-baseline	fsl-replay	reexport	TaskProductCertificate::closed_no_release_product
 origin	fsl-replay	reexport	TaskProductCertificate::diagonal_constraints
 baseline	fsl-replay	reexport	TaskProductCertificate::diagonal_constraints
 origin	fsl-replay	reexport	TaskProductCertificate::matches_checked_task_set
-baseline	fsl-replay	reexport	TaskProductCertificate::matches_checked_task_set
 origin	fsl-replay	reexport	TaskProductCertificate::no_release_from_plan
-baseline	fsl-replay	reexport	TaskProductCertificate::no_release_from_plan
 origin	fsl-replay	reexport	TaskProductCertificate::queue_bounds
 baseline	fsl-replay	reexport	TaskProductCertificate::queue_bounds
 origin	fsl-replay	reexport	TaskProductCertificate::subtractions
@@ -49425,9 +49421,7 @@ baseline	fsl-replay	reexport	TaskProductWireError
 origin	fsl-replay	reexport	TaskQueueBound::arrival
 baseline	fsl-replay	reexport	TaskQueueBound::arrival
 origin	fsl-replay	reexport	TaskQueueBound::candidate_max_jobs
-baseline	fsl-replay	reexport	TaskQueueBound::candidate_max_jobs
 origin	fsl-replay	reexport	TaskQueueBound::from_evaluator_task_set
-baseline	fsl-replay	reexport	TaskQueueBound::from_evaluator_task_set
 origin	fsl-replay	reexport	TaskQueueBound::interarrival
 baseline	fsl-replay	reexport	TaskQueueBound::interarrival
 origin	fsl-replay	reexport	TaskQueueBound::max_jitter
@@ -73143,4 +73137,4 @@ baseline	fsl-package-base	reexport	NativeJoinLimits::budget	replaces	fsl-package
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_probabilistic_facts	replaces	fsl-eval	method	simulation::model::input::ModelCheckInput::probabilistic_facts
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x5729d6a75202f645
+# active fingerprint: 0x236b5cf5210f1d5c
