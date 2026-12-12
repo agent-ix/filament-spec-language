@@ -771,6 +771,7 @@ fn run_digital(
     super::reference_output::graph(&system, combined_report(read, fold), cancel)
 }
 
+#[implements("FR-243-AC-6")]
 fn digital_state_graph_precheck(
     read: &Run<'_, '_>,
     timed: &TimedSystem<'_, '_>,
