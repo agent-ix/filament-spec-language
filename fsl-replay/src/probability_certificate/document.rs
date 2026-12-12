@@ -69,7 +69,7 @@ pub use instances::{
 };
 pub use instances::{OnEachInstances, OnEachOutcome};
 pub(super) mod general_long_run;
-mod key;
+pub(crate) mod key;
 pub use general_long_run::{
     read_general_long_run_probability_certificate,
     read_general_long_run_reset_probability_certificate,
@@ -159,7 +159,7 @@ pub fn write_elapsed_quantile_subsystem(
 pub(crate) use crate::product_action::key_scope::ModelKeyScope;
 pub(super) use key::admit_general_node_with_scope;
 pub(crate) use key::is_model_state_key;
-pub use self::key::{
+pub(super) use key::{
     activated_product_key, activated_product_key_with_budget, formula_product_key_with_budget,
     model_product_key, model_product_key_with_budget, pending_product_key_with_budget,
     reset_product_key_with_budget,

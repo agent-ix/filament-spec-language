@@ -74,7 +74,7 @@ pub use source::*;
 #[cfg(feature = "test-support")]
 pub use subject::PhaseProbe;
 pub use subject::{ProbabilityCheckSubject, ProbabilitySubjectInput};
-mod witness;
+pub(crate) mod witness;
 pub use witness::*;
 mod monitor_member;
 pub use monitor_member::MonitorMember;

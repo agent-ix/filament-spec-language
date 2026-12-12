@@ -42667,9 +42667,13 @@ origin	fsl-replay	method	probability_certificate::ProbabilityCertificatePart::as
 baseline	fsl-replay	method	exact_probabilistic::ProbabilityCertificatePart::as_str	replaces	fsl-replay	method	probability_certificate::ProbabilityCertificatePart::as_str
 origin	fsl-replay	method	probability_certificate::ProbabilityProductKey::for_formula_state
 origin	fsl-replay	method	probability_certificate::ProbabilityProductKey::for_formula_state_with_budget
+baseline	fsl-replay	function	probability_certificate::document::key::formula_product_key_with_budget	replaces	fsl-replay	method	probability_certificate::ProbabilityProductKey::for_formula_state_with_budget
 origin	fsl-replay	method	probability_certificate::ProbabilityProductKey::for_model_state_with_budget
+baseline	fsl-replay	function	probability_certificate::document::key::model_product_key_with_budget	replaces	fsl-replay	method	probability_certificate::ProbabilityProductKey::for_model_state_with_budget
 origin	fsl-replay	method	probability_certificate::ProbabilityProductKey::for_model_state_with_limits
+baseline	fsl-replay	function	probability_certificate::document::key::model_product_key	replaces	fsl-replay	method	probability_certificate::ProbabilityProductKey::for_model_state_with_limits
 origin	fsl-replay	method	probability_certificate::ProbabilityProductKey::with_activation
+baseline	fsl-replay	function	probability_certificate::document::key::activated_product_key	replaces	fsl-replay	method	probability_certificate::ProbabilityProductKey::with_activation
 origin	fsl-replay	method	probability_certificate::ProbabilityProductKey::with_reset_root_with_budget
 origin	fsl-replay	method	probability_certificate::ProbabilityValueFreeAcceptance::document
 baseline	fsl-replay	method	probability_certificate::ProbabilityValueFreeAcceptance::document
@@ -47920,9 +47924,13 @@ origin	fsl-replay	reexport	ProbabilityPackageRequest
 baseline	fsl-replay	reexport	ProbabilityPackageRequest
 origin	fsl-replay	reexport	ProbabilityProductKey::for_formula_state
 origin	fsl-replay	reexport	ProbabilityProductKey::for_formula_state_with_budget
+baseline	fsl-replay	reexport	formula_product_key_with_budget	replaces	fsl-replay	reexport	ProbabilityProductKey::for_formula_state_with_budget
 origin	fsl-replay	reexport	ProbabilityProductKey::for_model_state_with_budget
+baseline	fsl-replay	reexport	model_product_key_with_budget	replaces	fsl-replay	reexport	ProbabilityProductKey::for_model_state_with_budget
 origin	fsl-replay	reexport	ProbabilityProductKey::for_model_state_with_limits
+baseline	fsl-replay	reexport	model_product_key	replaces	fsl-replay	reexport	ProbabilityProductKey::for_model_state_with_limits
 origin	fsl-replay	reexport	ProbabilityProductKey::with_activation
+baseline	fsl-replay	reexport	activated_product_key	replaces	fsl-replay	reexport	ProbabilityProductKey::with_activation
 origin	fsl-replay	reexport	ProbabilityProductKey::with_reset_root_with_budget
 origin	fsl-replay	reexport	ProbabilitySourceError
 baseline	fsl-replay	reexport	ProbabilitySourceError
