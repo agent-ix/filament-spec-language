@@ -396,9 +396,9 @@ inherent method on a base type; it becomes the rank-2 free function
 **Projection records below the engines.** The projection artifacts' records,
 the assessed-root draft and the global structure's run limits, event kinds,
 choice bases and merge results are base data. `GlobalStructure`, `AssessedRoot`
-and the projection replay stay above. The draft's `read_wire` and
-`recording_copy_funded` are inherent methods on a base type; they become free
-functions when the crates are extracted.
+and the projection replay stay above. The draft's `read_assessed_root` and
+`copy_assessed_root_funded` are free functions in `protocol_analysis::artifact`;
+their validation and funded-copy operations stay above the base data.
 
 **Refinement mapping data below the engines (QSL-4419).** The values state mapping
 returns, the borrowed views of the original mapping rows and the protocol

@@ -2065,9 +2065,10 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                     for position in [Some(1), None] {
                         // Optional position is a representation check; eligibility
                         // for closed absence belongs to the native assessment.
-                        let owned = draft
-                            .recording_copy_funded(system, allowance, cancel, locus)
-                            .unwrap();
+                        let owned = fsl_replay::protocol_analysis::copy_assessed_root_funded(
+                            &draft, system, allowance, cancel, locus,
+                        )
+                        .unwrap();
                         let record = AssessedRoot::new(Some(owned))
                             .unwrap()
                             .recording_record_funded(
@@ -2150,9 +2151,10 @@ fn recording_root_witness_codec_stops_on_original_denial_before_later_cancel() {
                         .accounted_charge(kind, u128::from(remaining), locus)
                         .unwrap();
                     drop(ledger);
-                    let error = draft
-                        .recording_copy_funded(system, allowance, cancel, locus)
-                        .unwrap_err();
+                    let error = fsl_replay::protocol_analysis::copy_assessed_root_funded(
+                        &draft, system, allowance, cancel, locus,
+                    )
+                    .unwrap_err();
                     assert!(
                         matches!(&error,NativeProtocolPrefixRefusal::Budget{denied,locus:Some(actual),..} if denied.kind==kind && *actual==locus)
                     );
@@ -2161,9 +2163,10 @@ fn recording_root_witness_codec_stops_on_original_denial_before_later_cancel() {
                 cancel.cancel(CancelCause::Deadline);
                 for ((system, allowance), expected) in cases.into_iter().zip(errors) {
                     assert_eq!(
-                        draft
-                            .recording_copy_funded(system, allowance, cancel, locus)
-                            .unwrap_err(),
+                        fsl_replay::protocol_analysis::copy_assessed_root_funded(
+                            &draft, system, allowance, cancel, locus
+                        )
+                        .unwrap_err(),
                         expected
                     );
                 }

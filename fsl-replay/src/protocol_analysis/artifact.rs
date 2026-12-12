@@ -23,161 +23,159 @@ use crate::result::{DecidingElement, SeparatingWitnessRecord};
 use crate::shared_wire::node_id_text::node_text;
 use crate::{ObservationIdentity, RuntimeValuePath, ValuePathSubject};
 
-impl AssessedRootDraft {
-    /// Copy caller-selected recording root components through the original native
-    /// resource owner. This supplies representation ownership, never native facts.
-    ///
-    /// # Errors
-    ///
-    /// Returns the original resource refusal or a failure to allocate the copy.
-    #[implements("FR-896-AC-12", "FR-895-AC-58")]
-    pub fn recording_copy_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
-        &self,
-        system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
-        original: &fsl_eval::simulation::model::ReferenceBudget,
-        cancel: &filament_exact::Cancel,
-        locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
-        use crate::NativeProtocolPrefixRefusal as P;
-        use filament_contract_model::NativeJoinChargeKind as K;
-        let mut charge = |kind, amount| {
-            crate::protocol_analysis::admit_native_protocol_charge(
-                system, original, cancel, kind, amount, locus,
-            )
-        };
-        charge(K::Work, 1)?;
-        let mut text = |value: &str| {
-            charge(K::Work, value.len() as u128)?;
-            charge(K::Storage, value.len() as u128)?;
-            let mut copy = String::new();
-            copy.try_reserve_exact(value.len()).map_err(|_| {
-                P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation {
-                        requested: value.len(),
-                    },
-                ))
-            })?;
-            copy.push_str(value);
-            Ok::<_, P>(copy)
-        };
-        let observation = self
-            .observation
-            .as_ref()
-            .map(|observation| {
-                Ok::<_, P>(ObservationIdentity {
-                    authority: text(&observation.authority)?,
-                    identity: text(&observation.identity)?,
+/// Copy caller-selected recording root components through the original native
+/// resource owner. This supplies representation ownership, never native facts.
+///
+/// # Errors
+///
+/// Returns the original resource refusal or a failure to allocate the copy.
+#[implements("FR-896-AC-12", "FR-895-AC-58")]
+pub fn copy_assessed_root_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
+    draft: &AssessedRootDraft,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<AssessedRootDraft, crate::NativeProtocolPrefixRefusal> {
+    use crate::NativeProtocolPrefixRefusal as P;
+    use filament_contract_model::NativeJoinChargeKind as K;
+    let mut charge = |kind, amount| {
+        crate::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+    };
+    charge(K::Work, 1)?;
+    let mut text = |value: &str| {
+        charge(K::Work, value.len() as u128)?;
+        charge(K::Storage, value.len() as u128)?;
+        let mut copy = String::new();
+        copy.try_reserve_exact(value.len()).map_err(|_| {
+            P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation {
+                    requested: value.len(),
+                },
+            ))
+        })?;
+        copy.push_str(value);
+        Ok::<_, P>(copy)
+    };
+    let observation = draft
+        .observation
+        .as_ref()
+        .map(|observation| {
+            Ok::<_, P>(ObservationIdentity {
+                authority: text(&observation.authority)?,
+                identity: text(&observation.identity)?,
+            })
+        })
+        .transpose()?;
+    let object = draft
+        .object
+        .as_ref()
+        .map(|object| {
+            object
+                .try_clone_with_funding(&mut |request| {
+                    match request {
+                        filament_exact::ValueFundingRequest::Work { units } => {
+                            charge(K::Work, u128::from(units))
+                        }
+                        filament_exact::ValueFundingRequest::Reserve { bytes } => {
+                            charge(K::Storage, bytes as u128)
+                        }
+                        filament_exact::ValueFundingRequest::InitializePayload {
+                            initialized_bytes,
+                        } => charge(K::Storage, initialized_bytes as u128),
+                        // ObjectReference copies identifiers and structural-key handles;
+                        // its original Exact owner never copies a numeric value buffer.
+                        filament_exact::ValueFundingRequest::InitializeInteger { .. } => Err(
+                            P::Fault("object root identity copy requested numeric value storage"),
+                        ),
+                    }
                 })
-            })
-            .transpose()?;
-        let object = self
-            .object
-            .as_ref()
-            .map(|object| {
-                object
-                    .try_clone_with_funding(&mut |request| {
-                        match request {
-                            filament_exact::ValueFundingRequest::Work { units } => {
-                                charge(K::Work, u128::from(units))
-                            }
-                            filament_exact::ValueFundingRequest::Reserve { bytes } => {
-                                charge(K::Storage, bytes as u128)
-                            }
-                            filament_exact::ValueFundingRequest::InitializePayload {
-                                initialized_bytes,
-                            } => charge(K::Storage, initialized_bytes as u128),
-                            // ObjectReference copies identifiers and structural-key handles;
-                            // its original Exact owner never copies a numeric value buffer.
-                            filament_exact::ValueFundingRequest::InitializeInteger { .. } => {
-                                Err(P::Fault(
-                                    "object root identity copy requested numeric value storage",
-                                ))
-                            }
-                        }
-                    })
-                    .map_err(|error| match error {
-                        filament_exact::ValueFundingError::Policy(error) => error,
-                        filament_exact::ValueFundingError::Allocation { requested } => {
-                            P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
-                            ))
-                        }
-                        filament_exact::ValueFundingError::Capacity { .. } => {
-                            P::Key(fsl_eval::simulation::model::ModelKeyError::SizeOverflow)
-                        }
-                    })
-            })
-            .transpose()?;
-        Ok(Self {
-            observation,
-            object,
+                .map_err(|error| match error {
+                    filament_exact::ValueFundingError::Policy(error) => error,
+                    filament_exact::ValueFundingError::Allocation { requested } => {
+                        P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                        ))
+                    }
+                    filament_exact::ValueFundingError::Capacity { .. } => {
+                        P::Key(fsl_eval::simulation::model::ModelKeyError::SizeOverflow)
+                    }
+                })
         })
-    }
+        .transpose()?;
+    Ok(AssessedRootDraft {
+        observation,
+        object,
+    })
+}
 
-    /// Read FR-351's object-root wire shape from a native-analyze request.
-    ///
-    /// # Errors
-    ///
-    /// Returns the malformed member when the observation or structural object
-    /// identity is malformed.
-    pub fn read_wire(value: &serde_json::Value) -> Result<Self, AssessedRootMember> {
-        let root = value.as_object().ok_or(AssessedRootMember::Root)?;
-        if root.len() != 2 {
-            return Err(AssessedRootMember::Root);
-        }
-        let observation = root
-            .get("observation")
-            .and_then(serde_json::Value::as_object)
-            .ok_or(AssessedRootMember::Observation)?;
-        if observation.len() != 2 {
-            return Err(AssessedRootMember::Observation);
-        }
-        let authority = observation
-            .get("authority")
-            .and_then(serde_json::Value::as_str)
-            .filter(|value| !value.is_empty())
-            .ok_or(AssessedRootMember::ObservationAuthority)?;
-        let identity = observation
-            .get("identity")
-            .and_then(serde_json::Value::as_str)
-            .filter(|value| !value.is_empty())
-            .ok_or(AssessedRootMember::ObservationIdentity)?;
-        let subject = root
-            .get("subject")
-            .and_then(serde_json::Value::as_object)
-            .ok_or(AssessedRootMember::Subject)?;
-        if subject.len() != 4
-            || subject.get("tag").and_then(serde_json::Value::as_str) != Some("object")
-        {
-            return Err(AssessedRootMember::Subject);
-        }
-        let universe = subject
-            .get("universe")
-            .and_then(serde_json::Value::as_str)
-            .and_then(crate::id_text::universe_from_text)
-            .ok_or(AssessedRootMember::SubjectUniverse)?;
-        let object_type = subject
-            .get("type")
-            .and_then(serde_json::Value::as_str)
-            .and_then(crate::id_text::effective_from_text)
-            .ok_or(AssessedRootMember::SubjectType)?;
-        let object_identity = subject
-            .get("object_identity")
-            .and_then(serde_json::Value::as_str)
-            .and_then(|value| filament_exact::ObjectId::new(value.to_owned()).ok())
-            .ok_or(AssessedRootMember::SubjectObjectIdentity)?;
-        Ok(Self {
-            observation: Some(crate::ObservationIdentity {
-                authority: authority.to_owned(),
-                identity: identity.to_owned(),
-            }),
-            object: Some(filament_exact::ObjectReference::new(
-                universe,
-                object_type,
-                object_identity,
-            )),
-        })
+/// Read FR-351's object-root wire shape from a native-analyze request.
+///
+/// # Errors
+///
+/// Returns the malformed member when the observation or structural object
+/// identity is malformed.
+pub fn read_assessed_root(
+    value: &serde_json::Value,
+) -> Result<AssessedRootDraft, AssessedRootMember> {
+    let root = value.as_object().ok_or(AssessedRootMember::Root)?;
+    if root.len() != 2 {
+        return Err(AssessedRootMember::Root);
     }
+    let observation = root
+        .get("observation")
+        .and_then(serde_json::Value::as_object)
+        .ok_or(AssessedRootMember::Observation)?;
+    if observation.len() != 2 {
+        return Err(AssessedRootMember::Observation);
+    }
+    let authority = observation
+        .get("authority")
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or(AssessedRootMember::ObservationAuthority)?;
+    let identity = observation
+        .get("identity")
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or(AssessedRootMember::ObservationIdentity)?;
+    let subject = root
+        .get("subject")
+        .and_then(serde_json::Value::as_object)
+        .ok_or(AssessedRootMember::Subject)?;
+    if subject.len() != 4
+        || subject.get("tag").and_then(serde_json::Value::as_str) != Some("object")
+    {
+        return Err(AssessedRootMember::Subject);
+    }
+    let universe = subject
+        .get("universe")
+        .and_then(serde_json::Value::as_str)
+        .and_then(crate::id_text::universe_from_text)
+        .ok_or(AssessedRootMember::SubjectUniverse)?;
+    let object_type = subject
+        .get("type")
+        .and_then(serde_json::Value::as_str)
+        .and_then(crate::id_text::effective_from_text)
+        .ok_or(AssessedRootMember::SubjectType)?;
+    let object_identity = subject
+        .get("object_identity")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|value| filament_exact::ObjectId::new(value.to_owned()).ok())
+        .ok_or(AssessedRootMember::SubjectObjectIdentity)?;
+    Ok(AssessedRootDraft {
+        observation: Some(crate::ObservationIdentity {
+            authority: authority.to_owned(),
+            identity: identity.to_owned(),
+        }),
+        object: Some(filament_exact::ObjectReference::new(
+            universe,
+            object_type,
+            object_identity,
+        )),
+    })
 }
 
 /// An assessed-subject root with every component present.

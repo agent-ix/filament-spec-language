@@ -43110,9 +43110,7 @@ baseline	fsl-replay	method	protocol_analysis::artifact::AssessedRoot::record
 origin	fsl-replay	method	protocol_analysis::artifact::AssessedRoot::recording_record_funded
 baseline	fsl-replay	method	protocol_analysis::artifact::AssessedRoot::recording_record_funded
 origin	fsl-replay	method	protocol_analysis::artifact::AssessedRootDraft::read_wire
-baseline	fsl-replay	method	protocol_analysis::artifact::AssessedRootDraft::read_wire
 origin	fsl-replay	method	protocol_analysis::artifact::AssessedRootDraft::recording_copy_funded
-baseline	fsl-replay	method	protocol_analysis::artifact::AssessedRootDraft::recording_copy_funded
 origin	fsl-replay	method	protocol_analysis::artifact::AssessedRootMember::path
 baseline	fsl-replay	method	protocol_analysis::artifact::AssessedRootMember::path
 origin	fsl-replay	method	protocol_analysis::artifact::ProjectionCounterexample::choice
