@@ -321,6 +321,11 @@ crate depends on `fsl-analyze` to recover a path. Consumers of
 | Contract IR test crate `tests/conformance_fsl_ir1384` | `monitor_root` |
 | `filament-integration` | `monitor_root` |
 
+The `fsl-bench` crate may name `fsl-engine-explicit` only through its optional
+`engine-probe` feature. That feature reads the explicit engine's benchmark
+counters; the ordinary benchmark build does not enable it. This dependency is
+a benchmark probe path, not a runtime dependency of the product layers.
+
 ADR-039 criterion 3 ("no visibility widens") is amended for this split. An
 item that is `pub(crate)` today becomes `pub` only when the extraction puts
 its definition and a user in different crates: for example
