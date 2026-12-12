@@ -59,6 +59,7 @@ fn an_expected_reward_claim_with_an_undefined_predicate_replays_its_path() {
     let product = fsl_analyze::exact_probabilistic::build_product(
         world.request("RewardUndefined", ModelCheckLimits::default()),
         &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
     )
     .expect("the product builder accepts the expected-reward claim");
     assert!(

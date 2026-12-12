@@ -271,6 +271,7 @@ fn the_sweep_past_decided_control_keeps_its_undefined_path() {
         let build = build_product(
             world.request("P", ModelCheckLimits::default()),
             &Cancel::new(),
+            &crate::prob_world::native_operations::NativeProbabilityOperations,
         )
         .unwrap_or_else(|refusal| panic!("{refusal:?}"));
         let text = format!("{build:?}");

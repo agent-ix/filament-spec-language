@@ -160,7 +160,11 @@ fn a_walk_inside_a_region_takes_no_state_or_edge_slot() {
             request.limits.model.limits.max_states = states;
             request.limits.model.limits.max_transitions = transitions;
         }
-        match build_product(request, &Cancel::new()) {
+        match build_product(
+            request,
+            &Cancel::new(),
+            &crate::prob_world::native_operations::NativeProbabilityOperations,
+        ) {
             Ok(ProbBuild::Built(product)) => (product.states.len(), product.edges.len()),
             other => panic!("the product builds: {other:?}"),
         }

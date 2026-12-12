@@ -481,7 +481,12 @@ fn workload_replay_preserves_weight_shares_and_emits_no_scheduler() {
     };
     let request = world.request("TooMuch", ModelCheckLimits::default());
     let limits = request.limits;
-    let ProbBuild::Built(product) = build_product(request, &Cancel::new()).unwrap() else {
+    let ProbBuild::Built(product) = build_product(
+        request,
+        &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
+    )
+    .unwrap() else {
         panic!("defined product");
     };
     let target = product.labels.iter().map(|row| row[0]).collect::<Vec<_>>();
@@ -972,9 +977,12 @@ fn fix_round_producer_frontier_and_rational_stops_follow_a_successful_real_solve
     let world = World::new(&prob_world::link(CLAIMS));
     let request = world.request("TooMuch", ModelCheckLimits::default());
     let ample = request.limits;
-    let ProbBuild::Built(product) =
-        build_product(request, &Cancel::new()).expect("the real model builds under ample limits")
-    else {
+    let ProbBuild::Built(product) = build_product(
+        request,
+        &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
+    )
+    .expect("the real model builds under ample limits") else {
         panic!("defined product");
     };
     let target = product.labels.iter().map(|row| row[0]).collect::<Vec<_>>();

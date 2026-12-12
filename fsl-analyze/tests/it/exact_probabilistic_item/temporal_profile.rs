@@ -104,7 +104,11 @@ fn bounded_nested_eventually_always_uses_the_literal_horizon_110() {
     assert_eq!(routes, ["source", "package"]);
 
     let request = world.request("Nested", ModelCheckLimits::default());
-    let product = match fsl_analyze::exact_probabilistic::build_product(request, &Cancel::new()) {
+    let product = match fsl_analyze::exact_probabilistic::build_product(
+        request,
+        &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
+    ) {
         Ok(fsl_analyze::exact_probabilistic::ProbBuild::Built(product)) => product,
         other => panic!("the horizon-110 product builds: {other:?}"),
     };

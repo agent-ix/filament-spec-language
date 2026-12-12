@@ -117,11 +117,11 @@ impl<K: Ord, V> SourceMap<K, V> {
     }
 
     #[implements("FR-204-AC-45")]
-    pub(super) fn insert_by(
+    pub(super) fn insert_by<'fund>(
         &mut self,
         key: K,
         value: V,
-        admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+        admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
         compare: &mut impl FnMut(&K, &K) -> Step<Ordering>,
     ) -> Step<Option<V>> {
         self.insert_by_with(
@@ -167,10 +167,10 @@ impl<K: Ord, V> SourceMap<K, V> {
     }
 
     #[implements("FR-204-AC-45")]
-    pub(super) fn remove_by(
+    pub(super) fn remove_by<'fund>(
         &mut self,
         key: &K,
-        admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+        admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
         compare: &mut impl FnMut(&K, &K) -> Step<Ordering>,
     ) -> Step<Option<V>> {
         self.remove_by_with(
@@ -231,9 +231,9 @@ impl<K: Ord, V> SourceMap<K, V> {
     }
 
     #[implements("FR-204-AC-45")]
-    pub(super) fn clear(
+    pub(super) fn clear<'fund>(
         &mut self,
-        admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+        admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
     ) -> Step<()> {
         match self {
             Self::Legacy(values) => values.clear(),
@@ -325,8 +325,8 @@ impl<K: Ord + std::fmt::Debug, V: std::fmt::Debug> std::fmt::Debug for SourceMap
 }
 
 #[implements("FR-204-AC-45")]
-pub(super) fn source_collection_work(
-    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+pub(super) fn source_collection_work<'fund>(
+    admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
     units: Option<usize>,
 ) -> Step<()> {
     let Some(admission) = admission else {
@@ -338,12 +338,12 @@ pub(super) fn source_collection_work(
         .ok_or_else(|| admission_error(admission.refusal(ModelKeyError::SizeOverflow)))?;
     admission
         .work(units)
-        .map_err(|_| admission_denied(&mut admission))
+        .map_err(|_| admission_denied(&mut *admission))
 }
 
 #[implements("FR-204-AC-45")]
-pub(super) fn source_bytes_compare(
-    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+pub(super) fn source_bytes_compare<'fund>(
+    admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
     left: &[u8],
     right: &[u8],
 ) -> Step<Ordering> {
@@ -352,8 +352,8 @@ pub(super) fn source_bytes_compare(
 }
 
 #[implements("FR-204-AC-45")]
-pub(super) fn source_keys_compare(
-    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+pub(super) fn source_keys_compare<'fund>(
+    admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
     left: &ProbKey,
     right: &ProbKey,
 ) -> Step<Ordering> {
@@ -397,8 +397,8 @@ pub(super) fn source_keys_compare(
 }
 
 #[implements("FR-204-AC-45")]
-pub(super) fn reserve_source_queue_capacity<T>(
-    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+pub(super) fn reserve_source_queue_capacity<'fund, T>(
+    admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
     values: &mut VecDeque<T>,
     additional: usize,
 ) -> Step<()> {
@@ -409,7 +409,7 @@ pub(super) fn reserve_source_queue_capacity<T>(
         let mut admission = admission.borrow_mut();
         admission
             .work(1)
-            .map_err(|_| admission_denied(&mut admission))?;
+            .map_err(|_| admission_denied(&mut *admission))?;
     }
     let mut reserve = |bytes: Option<usize>| -> Step<()> {
         let mut admission = admission.borrow_mut();
@@ -418,10 +418,10 @@ pub(super) fn reserve_source_queue_capacity<T>(
             .ok_or_else(|| admission_error(admission.refusal(ModelKeyError::SizeOverflow)))?;
         admission
             .work(bytes)
-            .map_err(|_| admission_denied(&mut admission))?;
+            .map_err(|_| admission_denied(&mut *admission))?;
         admission
             .reserve_storage(bytes)
-            .map_err(|_| admission_denied(&mut admission))
+            .map_err(|_| admission_denied(&mut *admission))
     };
     reserve_source_queue_capacity_with(
         values,
@@ -466,8 +466,8 @@ pub(super) fn reserve_source_queue_capacity_with<T, E>(
 }
 
 #[implements("FR-204-AC-45")]
-pub(super) fn source_sort_usizes(
-    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+pub(super) fn source_sort_usizes<'fund>(
+    admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
     values: &mut [usize],
 ) -> Step<()> {
     if admission.is_none() {
@@ -475,8 +475,8 @@ pub(super) fn source_sort_usizes(
         return Ok(());
     }
     #[implements("FR-204-AC-45")]
-    fn sift(
-        admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+    fn sift<'fund>(
+        admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
         values: &mut [usize],
         mut root: usize,
         end: usize,

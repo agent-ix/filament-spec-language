@@ -34,6 +34,12 @@ use num_traits::Zero;
 
 use super::digital;
 
+#[cfg(test)]
+pub(super) mod native_test_operations;
+
+#[cfg(test)]
+use fsl_replay::ProbabilityKeyAdmission;
+
 /// The caller's native operations on each existing probability accounting view.
 ///
 /// A view borrows the supplied meter, cumulative storage and cancellation. The

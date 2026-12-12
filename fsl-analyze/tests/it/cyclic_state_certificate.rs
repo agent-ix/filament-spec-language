@@ -564,7 +564,12 @@ fn a_storage_stop_while_reading_the_cyclic_subject_names_the_storage_budget() {
     request.limits.max_rational_bits = 1;
     request.limits.document.storage_bytes = short;
     let limits = request.limits;
-    let ProbBuild::Built(product) = build_product(request, &Cancel::new()).unwrap() else {
+    let ProbBuild::Built(product) = build_product(
+        request,
+        &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
+    )
+    .unwrap() else {
         panic!("the cyclic product builds");
     };
     let operand = |at: usize| {
@@ -626,7 +631,12 @@ fn cancelling_the_cyclic_subject_check_past_the_rational_budget_keeps_its_cause(
     let last = live.charges();
     let building = Cancel::new();
     let _building = building.count_charges();
-    build_product(request(), &building).unwrap();
+    build_product(
+        request(),
+        &building,
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
+    )
+    .unwrap();
     // The check is one admission and one walk of the same graph the product
     // build admits and walks, so twice the build's readings cover it.
     let first = last.saturating_sub(building.charges().saturating_mul(2));
@@ -2282,7 +2292,12 @@ fn one_short_of_the_build_and_the_cyclic_check(world: &World, name: &str) -> u64
     let build = least_work_units(|work_units| {
         let mut request = world.request(name, ModelCheckLimits::default());
         request.subject.simulation.meter.work_units = work_units;
-        build_product(request, &Cancel::new()).is_ok()
+        build_product(
+            request,
+            &Cancel::new(),
+            &crate::prob_world::native_operations::NativeProbabilityOperations,
+        )
+        .is_ok()
     });
     let check = least_work_units(|work_units| {
         let mut request = world.request(name, ModelCheckLimits::default());

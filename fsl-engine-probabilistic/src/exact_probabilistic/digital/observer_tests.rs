@@ -23,7 +23,16 @@ fn world_with_post(activation: &str, predicate: &str, post: &str) -> crate::time
     )
 }
 
-fn initial(builder: &mut Builder<'_, '_, '_>, activation: Option<ActivationPhase>) -> DState {
+fn initial(
+    builder: &mut Builder<
+        '_,
+        '_,
+        '_,
+        '_,
+        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+    >,
+    activation: Option<ActivationPhase>,
+) -> DState {
     let initial = builder
         .timed
         .initial()
@@ -44,7 +53,16 @@ fn initial(builder: &mut Builder<'_, '_, '_>, activation: Option<ActivationPhase
     }
 }
 
-fn start(builder: &mut Builder<'_, '_, '_>, mut state: DState) -> usize {
+fn start(
+    builder: &mut Builder<
+        '_,
+        '_,
+        '_,
+        '_,
+        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+    >,
+    mut state: DState,
+) -> usize {
     let truths = match builder
         .truths_at(&mut state, 0, &[])
         .unwrap_or_else(|_| panic!("initial read"))
@@ -93,6 +111,7 @@ fn silent_delay_holds_truth_and_actual_idle_observation_reads_the_advanced_clock
         &ExactProbLimits::default(),
         &cancel,
         Some(false),
+        &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
     )
     .unwrap();
     let state = initial(&mut builder, None);
@@ -177,6 +196,7 @@ fn initial_each_first_undefined_preserves_guard_before_target_and_native_phase()
             &ExactProbLimits::default(),
             &cancel,
             Some(false),
+            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         let Err(Halt::Undefined(path)) = builder.explore() else {
@@ -231,6 +251,7 @@ fn actual_each_post_keeps_activation_sticky_when_the_guard_later_becomes_undefin
         &ExactProbLimits::default(),
         &cancel,
         Some(false),
+        &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
     )
     .unwrap();
     let state = initial(&mut builder, Some(ActivationPhase::Waiting));
@@ -295,6 +316,7 @@ fn later_each_activation_precedes_the_first_undefined_target_at_the_actual_post(
         &ExactProbLimits::default(),
         &cancel,
         Some(false),
+        &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
     )
     .unwrap();
     let state = initial(&mut builder, Some(ActivationPhase::Waiting));
@@ -354,6 +376,7 @@ fn certificate_key_attaches_the_actual_native_pending_draw_even_when_the_draw_is
         &ExactProbLimits::default(),
         &cancel,
         Some(false),
+        &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
     )
     .unwrap();
     let state = initial(&mut builder, None);
@@ -428,6 +451,7 @@ fn a_native_post_resolution_retains_its_actual_complete_drawn_invocation() {
         &ExactProbLimits::default(),
         &cancel,
         Some(false),
+        &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
     )
     .unwrap();
     let state = initial(&mut builder, None);
@@ -528,6 +552,7 @@ fn a_legal_post_is_observed_before_its_later_undefined_kernel_is_expanded() {
         &ExactProbLimits::default(),
         &cancel,
         Some(false),
+        &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
     )
     .unwrap();
     let state = initial(&mut builder, None);
@@ -591,6 +616,7 @@ fn native_tied_continuation_reads_the_updated_window_residual_and_restores_the_f
         &ExactProbLimits::default(),
         &cancel,
         Some(true),
+        &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
     )
     .unwrap();
     let state = initial(&mut builder, None);

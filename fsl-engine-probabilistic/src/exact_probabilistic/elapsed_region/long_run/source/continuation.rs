@@ -296,7 +296,7 @@ mod tests {
                         storage,
                         limits.document.storage_bytes,
                         cancel
-                    )
+                    , &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
                     .unwrap());
                 assert!(source
                     .product
@@ -430,7 +430,7 @@ mod tests {
                         storage,
                         limits.document.storage_bytes,
                         cancel,
-                    )
+                     &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
                     .unwrap();
                 assert!(!source.product.decided.iter().any(|(state, _)| *state == root),
                 "repeated positive reset races have a genuinely divergent original continuation");
@@ -486,7 +486,7 @@ mod tests {
                         storage,
                         limits.document.storage_bytes,
                         cancel,
-                    )
+                     &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
                     .unwrap();
                 assert!(
                     source.continuation.is_some(),
@@ -527,7 +527,7 @@ mod tests {
                     }
                     let result = source.mark_ready_source_locks(
                         timed, claim, grid, &needed, limits, work, storage, paid, cancel,
-                    );
+                     &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations);
                     if cancelled {
                         assert!(matches!(
                             result,

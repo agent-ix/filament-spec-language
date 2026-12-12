@@ -303,7 +303,7 @@ fn configured<'s, 'a, 'c, N: ProbabilityOperations>(
     cancel: &'s Cancel,
     decided: Option<bool>,
     operations: &'s N,
-) -> Result<Builder<'s, 'a, 'c, N>, ProductRefusal> {
+) -> Result<Builder<'s, 'a, 'c, 's, N>, ProductRefusal> {
     configured_with_starts(
         system,
         timed,
@@ -335,7 +335,7 @@ fn configured_with_starts<'s, 'a, 'c, N: ProbabilityOperations>(
     decided: Option<bool>,
     seed: StartSeed,
     operations: &'s N,
-) -> Result<Builder<'s, 'a, 'c, N>, ProductRefusal> {
+) -> Result<Builder<'s, 'a, 'c, 's, N>, ProductRefusal> {
     let StartSeed {
         states: start_states,
         binding: binding_override,
@@ -2548,7 +2548,7 @@ fn stopped(limit: ModelCheckLimit, value: usize) -> Halt {
     }))
 }
 
-fn admission_denied<'fund>(admission: &mut impl ProbabilityFunding<'fund>) -> Halt {
+fn admission_denied<'fund>(admission: &mut (impl ProbabilityFunding<'fund> + ?Sized)) -> Halt {
     admission_error(admission.refusal(ModelKeyError::Denied))
 }
 
@@ -2559,7 +2559,7 @@ fn admission_error(error: ProbabilityDocumentError) -> Halt {
 fn same_source_bytes<'fund>(
     left: &[u8],
     right: &[u8],
-    admission: &mut impl ProbabilityFunding<'fund>,
+    admission: &mut (impl ProbabilityFunding<'fund> + ?Sized),
 ) -> Step<bool> {
     admission
         .work(
@@ -2597,7 +2597,7 @@ fn same_source_rewards(left: &[(Identifier, Value)], right: &[(Identifier, Value
 /// allocator-provided excess is not an exact physical-storage guarantee.
 #[implements("FR-204-AC-45")]
 fn reserve_source_capacity<'fund, T>(
-    admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund>>>>,
+    admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
     values: &mut Vec<T>,
     additional: usize,
 ) -> Step<()> {
@@ -2700,7 +2700,7 @@ fn read_letter(kind: DeadlineKind, phase: DeadlinePhase, truths: &[bool]) -> Dea
     }
 }
 
-struct Builder<'r, 'a, 'c, N: ProbabilityOperations> {
+struct Builder<'r, 'a, 'c, 'fund, N: ProbabilityOperations> {
     claim: fsl_replay::ClaimRef<'c>,
     system: &'r ModelSystem<'a>,
     timed: TimedSystem<'r, 'a>,
@@ -2758,7 +2758,7 @@ struct Builder<'r, 'a, 'c, N: ProbabilityOperations> {
     source_mode: bool,
     source_graph: Option<Rc<elapsed_region::SourceGraph>>,
     working_bytes: Option<Rc<Cell<u64>>>,
-    caller_admission: Option<Rc<RefCell<N::Admission<'r>>>>,
+    caller_admission: Option<Rc<RefCell<N::Admission<'fund>>>>,
     operations: &'r N,
     source_clock_identities: Vec<Vec<u8>>,
     max_working_bytes: u64,
@@ -2804,7 +2804,7 @@ pub(super) fn source_admission_refusal(error: ProbabilityDocumentError) -> Produ
     }
 }
 
-impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, N> {
+impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     #[implements("FR-1042-AC-11", "FR-201-AC-88")]
     fn run(mut self) -> Result<ProbBuild, ProductRefusal> {
         match self.explore() {
@@ -3045,7 +3045,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, N> {
                     self.cancel,
                 )
                 .map_err(|error| admission_error(admission.refusal(error)))?;
-            equal &= same_source_bytes(&left_id, &right_id, &mut admission)?;
+            equal &= same_source_bytes(&left_id, &right_id, &mut *admission)?;
             equal &= left.draws.len() == right.draws.len();
             for (left_draw, right_draw) in left.draws.iter().zip(&right.draws) {
                 let bits = left_draw
@@ -3105,14 +3105,14 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, N> {
                         self.cancel,
                     )
                     .map_err(|error| admission_error(admission.refusal(error)))?;
-                equal &= same_source_bytes(&left_pending, &right_pending, &mut admission)?;
+                equal &= same_source_bytes(&left_pending, &right_pending, &mut *admission)?;
                 let left_transition = admission
                     .encode_identity(&left_draw.transition, IdentityLimits::default())
                     .map_err(|error| admission_error(admission.refusal(error)))?;
                 let right_transition = admission
                     .encode_identity(&right_draw.transition, IdentityLimits::default())
                     .map_err(|error| admission_error(admission.refusal(error)))?;
-                equal &= same_source_bytes(&left_transition, &right_transition, &mut admission)?;
+                equal &= same_source_bytes(&left_transition, &right_transition, &mut *admission)?;
                 for ((left_transition, left_post), (right_transition, right_post)) in
                     left_draw.successors.iter().zip(&right_draw.successors)
                 {
@@ -3123,7 +3123,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, N> {
                         .encode_identity(right_transition, IdentityLimits::default())
                         .map_err(|error| admission_error(admission.refusal(error)))?;
                     equal &=
-                        same_source_bytes(&left_transition, &right_transition, &mut admission)?;
+                        same_source_bytes(&left_transition, &right_transition, &mut *admission)?;
                     let left_key = self
                         .system
                         .state_key_bytes_with_budget(
@@ -3142,7 +3142,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, N> {
                             self.cancel,
                         )
                         .map_err(|error| admission_error(admission.refusal(error)))?;
-                    equal &= same_source_bytes(&left_key, &right_key, &mut admission)?;
+                    equal &= same_source_bytes(&left_key, &right_key, &mut *admission)?;
                 }
             }
         }
@@ -3332,7 +3332,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, N> {
                                 self.cancel,
                             )
                             .map_err(|error| admission_error(admission.refusal(error)))?;
-                        present |= same_source_bytes(&expected, &actual, &mut admission)?;
+                        present |= same_source_bytes(&expected, &actual, &mut *admission)?;
                     }
                 }
             }
@@ -9731,7 +9731,7 @@ mod current_ready_tests {
                 &ExactProbLimits::default(),
                 &cancel,
                 Some(false),
-            )
+             &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
             .unwrap();
             let local = builder
                 .local(initial.discrete())
@@ -9813,6 +9813,7 @@ mod current_ready_tests {
             &ExactProbLimits::default(),
             &cancel,
             Some(false),
+            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         let local = builder
@@ -9905,6 +9906,7 @@ mod current_ready_tests {
             &ExactProbLimits::default(),
             &cancel,
             Some(false),
+            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         let local = builder
@@ -9950,7 +9952,7 @@ mod current_ready_tests {
                 &ExactProbLimits::default(),
                 &cancel,
                 Some(false),
-            )
+             &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
             .unwrap();
             let local = builder
                 .local(initial.discrete())
@@ -10075,7 +10077,7 @@ mod potential_enabled_tests {
                 &ExactProbLimits::default(),
                 &cancel,
                 Some(false),
-            )
+             &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
             .unwrap();
             let local = builder
                 .local(fire.discrete())
@@ -10183,6 +10185,7 @@ mod potential_enabled_tests {
             &ExactProbLimits::default(),
             &cancel,
             Some(false),
+            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         let local = builder
@@ -10278,6 +10281,7 @@ mod potential_enabled_tests {
             &ExactProbLimits::default(),
             &cancel,
             Some(false),
+            &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         let local = builder
@@ -10337,7 +10341,7 @@ mod potential_enabled_tests {
                     &ExactProbLimits::default(),
                     &cancel,
                     Some(false),
-                )
+                 &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
                 .unwrap();
                 let local = builder
                     .local(initial.discrete())

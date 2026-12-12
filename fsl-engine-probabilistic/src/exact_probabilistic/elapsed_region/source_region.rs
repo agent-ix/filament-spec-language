@@ -126,11 +126,11 @@ impl SourceGraph {
 /// an Integer place. No region valuation is selected. Old saturation is
 /// accepted only when its whole interval is beyond the source's last constant.
 #[implements("FR-204-AC-44", "FR-204-AC-45")]
-fn coarsen(
+fn coarsen<'fund>(
     region: &Region,
     caps: &[u64],
     divisor: u64,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<Option<Vec<RegionClock>>, ProductRefusal> {
     if divisor == 0 || region.caps().len() != caps.len() {
         return Ok(None);

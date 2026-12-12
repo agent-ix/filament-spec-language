@@ -3,7 +3,7 @@
 
 use super::*;
 
-impl<N: ProbabilityOperations> Builder<'_, '_, '_, N> {
+impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
     /// The source walk has no objective binding, monitor or tied lattice
     /// control. Only its private progress clock extends the ordinary region.
     #[implements("FR-196-AC-6", "FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
@@ -398,6 +398,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, N> {
                 )
                 .and_then(|key| self.certificate_metadata_with_budget(key, state, binding_index, pending, &mut admission))
                 .map_err(|error| ProductRefusal::Document(Box::new(admission.refusal(error))));
+                drop(admission);
                 working_bytes.set(used);
                 return result.map_err(Halt::from);
             }

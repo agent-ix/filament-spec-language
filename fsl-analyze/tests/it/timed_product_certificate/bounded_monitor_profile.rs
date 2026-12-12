@@ -26,6 +26,7 @@ fn an_initial_always_violation_has_an_empty_replayed_witness() {
     let product = match fsl_analyze::exact_probabilistic::build_product(
         request(&world, "InitialFalse"),
         &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
         Ok(fsl_analyze::exact_probabilistic::ProbBuild::Built(product)) => product,
         other => panic!("the bounded claim has a complete product: {other:?}"),
@@ -202,7 +203,11 @@ fn timed_eventually_zero_delay_cycle_has_a_finite_repeated_key() {
     ));
     let mut request = request(&world, "ZeroCycle");
     request.limits.model.limits.max_states = 128;
-    let product = match fsl_analyze::exact_probabilistic::build_product(request, &Cancel::new()) {
+    let product = match fsl_analyze::exact_probabilistic::build_product(
+        request,
+        &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
+    ) {
         Ok(fsl_analyze::exact_probabilistic::ProbBuild::Built(product)) => product,
         other => panic!("the zero-delay timed product closes its finite key cycle: {other:?}"),
     };
@@ -1021,7 +1026,11 @@ fn the_public_builder_gives_a_nested_window_its_pointwise_value() {
     let claims = claim_under("Low", "under every scheduler", ">= 0.99", formula);
     for guard in [" and self.x > 2 ms", " and self.x >= 3 ms"] {
         let world = one_step(guard, "", &claims);
-        let built = build_product(request(&world, "Low"), &Cancel::new());
+        let built = build_product(
+            request(&world, "Low"),
+            &Cancel::new(),
+            &crate::prob_world::native_operations::NativeProbabilityOperations,
+        );
         let Ok(ProbBuild::Built(product)) = built else {
             panic!("{guard}: {built:?}");
         };
@@ -1611,7 +1620,11 @@ fn a_given_workload_nested_window_reads_its_closed_end_and_real_limits() {
         assert_eq!(forged["objective"]["timed"]["route"], json!("region"));
         assert!(accepted(&world, proved, &forged));
 
-        let product = match build_product(request(&world, proved), &Cancel::new()) {
+        let product = match build_product(
+            request(&world, proved),
+            &Cancel::new(),
+            &crate::prob_world::native_operations::NativeProbabilityOperations,
+        ) {
             Ok(ProbBuild::Built(product)) => product,
             other => panic!("the nested workload product builds: {other:?}"),
         };

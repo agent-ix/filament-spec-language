@@ -55,6 +55,7 @@ fn built(world: &World, claim: &str) -> ProbProduct {
     match build_product(
         world.request(claim, ModelCheckLimits::default()),
         &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
         Ok(ProbBuild::Built(product)) => product,
         other => panic!("{claim}: expected a product, got {other:?}"),
@@ -187,6 +188,7 @@ fn exact_request_over_strict_guard_timed_rpc_is_decided_over_regions() {
             limits: ExactProbLimits::default(),
         },
         &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
     );
     // FR-204-AC-2: the strict guard `x > 3 ms` is read through clock regions.
     assert!(
@@ -244,9 +246,12 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
         claim,
         limits: ExactProbLimits::default(),
     };
-    let ProbBuild::Undefined(path) = build_product(request, &Cancel::new())
-        .expect("the timed product reports its undefined read")
-    else {
+    let ProbBuild::Undefined(path) = build_product(
+        request,
+        &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
+    )
+    .expect("the timed product reports its undefined read") else {
         panic!("the timed product returns an undefined path");
     };
     let [step] = path.steps.as_slice() else {
@@ -290,6 +295,7 @@ fn refused(world: &World, claim: &str) -> ProductRefusal {
     match build_product(
         world.request(claim, ModelCheckLimits::default()),
         &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
         Err(refusal) => refusal,
         other => panic!("{claim}: expected a refusal, got {other:?}"),
@@ -1681,6 +1687,7 @@ fn an_undefined_state_stops_the_build_with_its_path() {
     let ProbBuild::Undefined(path) = build_product(
         world.request("Dropped", ModelCheckLimits::default()),
         &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
     )
     .expect("the build ends with a refutation") else {
         panic!("an undefined path");
@@ -1725,6 +1732,7 @@ fn the_undefined_path_lists_every_step_in_order() {
     let ProbBuild::Undefined(path) = build_product(
         world.request("Armed", ModelCheckLimits::default()),
         &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
     )
     .expect("the build ends with a refutation") else {
         panic!("an undefined path");
@@ -1787,6 +1795,7 @@ fn an_instance_undefined_at_an_initial_state_ends_at_position_zero() {
     let ProbBuild::Undefined(path) = build_product(
         world.request("Ghost", ModelCheckLimits::default()),
         &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
     )
     .expect("the build ends with a refutation") else {
         panic!("an undefined path");
@@ -1811,6 +1820,7 @@ fn an_instance_undefined_at_an_initial_state_ends_at_position_zero() {
     let ProbBuild::Undefined(path) = build_product(
         world.request("GhostSteps", ModelCheckLimits::default()),
         &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
     )
     .expect("the initial measure read is undefined") else {
         panic!("an undefined measure read");
@@ -1840,6 +1850,7 @@ fn an_instance_undefined_at_an_initial_state_ends_at_position_zero() {
         let ProbBuild::Undefined(path) = build_product(
             world.request(claim, ModelCheckLimits::default()),
             &Cancel::new(),
+            &crate::prob_world::native_operations::NativeProbabilityOperations,
         )
         .expect("the build ends with a refutation") else {
             panic!("{claim}: an undefined path");
@@ -4309,6 +4320,7 @@ fn a_budget_or_a_cancellation_stops_the_build() {
     let stopped = |limits: ModelCheckLimits| match build_product(
         world.request("NoFault", limits),
         &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
         Err(ProductRefusal::Stopped(stop)) => stop,
         other => panic!("expected a stop: {other:?}"),
@@ -4324,6 +4336,7 @@ fn a_budget_or_a_cancellation_stops_the_build() {
     let (product, lower) = partial(build_product(
         world.request("NoFault", states(5)),
         &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
     ));
     assert_eq!(product.states.len(), 5);
     // The rejecting state and four positions fit. The fourth position's
@@ -4332,7 +4345,11 @@ fn a_budget_or_a_cancellation_stops_the_build() {
     assert_completion(&product, &lower);
     // Two live objects are two initial keys: the second has no state to give.
     let pair = World::with_objects(&prob_world::process(BINDINGS), &["p", "q"]);
-    let initial_stop = match build_product(pair.request("Terminates", states(1)), &Cancel::new()) {
+    let initial_stop = match build_product(
+        pair.request("Terminates", states(1)),
+        &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
+    ) {
         Err(ProductRefusal::Stopped(stop)) => stop,
         other => panic!("expected a stop: {other:?}"),
     };
@@ -4394,7 +4411,11 @@ fn a_budget_or_a_cancellation_stops_the_build() {
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     assert!(matches!(
-        build_product(world.request("NoFault", defaults), &cancel),
+        build_product(
+            world.request("NoFault", defaults),
+            &cancel,
+            &crate::prob_world::native_operations::NativeProbabilityOperations
+        ),
         Err(ProductRefusal::Stopped(ProductStop::Cancelled(
             CancelCause::Requested
         )))
@@ -5212,7 +5233,13 @@ fn a_budget_equal_to_the_product_size_completes() {
         },
         ..defaults
     };
-    let ran = |limits| build_product(world.request("NoFault", limits), &Cancel::new());
+    let ran = |limits| {
+        build_product(
+            world.request("NoFault", limits),
+            &Cancel::new(),
+            &crate::prob_world::native_operations::NativeProbabilityOperations,
+        )
+    };
     assert!(matches!(ran(with(states, edges)), Ok(ProbBuild::Built(_))));
     let (prefix, lower) = partial(ran(with(states - 1, edges)));
     assert_eq!(prefix.states.len(), states - 1);
@@ -5253,6 +5280,7 @@ fn exact_unbounded_keys_keep_none_and_a_state_budget_keeps_only_complete_keys() 
     let (prefix, lower) = partial(build_product(
         world.request("Terminates", limits),
         &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
     ));
     assert_eq!(prefix.states, std::slice::from_ref(initial));
     // The completion has every edge of the initial state, those to a denied
@@ -5572,7 +5600,11 @@ fn untimed_exact_admits_edges_before_relation_and_target_construction() {
             reset_product_construction_counts();
             let mut limits = ModelCheckLimits::default();
             limits.limits.max_transitions = max_transitions;
-            let result = build_product(world.request(claim, limits), &Cancel::new());
+            let result = build_product(
+                world.request(claim, limits),
+                &Cancel::new(),
+                &crate::prob_world::native_operations::NativeProbabilityOperations,
+            );
             assert!(
                 matches!(
                     result,
@@ -5603,7 +5635,11 @@ fn untimed_exact_admits_edges_before_relation_and_target_construction() {
     reset_product_construction_counts();
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_transitions = 3;
-    let result = build_product(world.request("Anyhow", limits), &Cancel::new());
+    let result = build_product(
+        world.request("Anyhow", limits),
+        &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
+    );
     assert!(
         matches!(
             result,
@@ -5647,7 +5683,11 @@ fn untimed_exact_counts_distinct_pending_keys_and_reuses_full_state_capacity() {
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 2;
     reset_product_construction_counts();
-    let result = build_product(world.request("Reuse", limits), &Cancel::new());
+    let result = build_product(
+        world.request("Reuse", limits),
+        &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
+    );
     let Ok(ProbBuild::Built(product)) = result else {
         panic!("two actions share the same pending key, then reuse it at full capacity: {result:?}")
     };
@@ -5664,6 +5704,7 @@ fn untimed_exact_counts_distinct_pending_keys_and_reuses_full_state_capacity() {
     let (product, lower) = partial(build_product(
         world.request("Anyhow", limits),
         &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
     ));
     assert_eq!(product.states.len(), 2);
     assert_completion(&product, &lower);
@@ -5683,6 +5724,7 @@ fn untimed_exact_counts_distinct_pending_keys_and_reuses_full_state_capacity() {
     let (product, lower) = partial(build_product(
         world.request("Anyhow", limits),
         &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
     ));
     assert_eq!((product.states.len(), product.edges.len()), (1, 0));
     assert_completion(&product, &lower);
@@ -5709,6 +5751,7 @@ fn an_mdp_undefined_path_names_the_post_state_taken_at_each_draw() {
     let ProbBuild::Undefined(path) = build_product(
         world.request("Tossed", ModelCheckLimits::default()),
         &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
     )
     .expect("the build ends with a refutation") else {
         panic!("an undefined path");
@@ -6868,8 +6911,12 @@ fn digest(build: &ProbBuild) -> (u64, usize) {
 }
 
 fn digest_of(world: &World, claim: &str, limits: ModelCheckLimits) -> (u64, usize) {
-    let build = build_product(world.request(claim, limits), &Cancel::new())
-        .unwrap_or_else(|refusal| panic!("{claim}: {refusal:?}"));
+    let build = build_product(
+        world.request(claim, limits),
+        &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
+    )
+    .unwrap_or_else(|refusal| panic!("{claim}: {refusal:?}"));
     digest(&build)
 }
 
@@ -7001,6 +7048,7 @@ fn budgeted(
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         &mut budget,
         &Cancel::new(),
+        &crate::prob_world::native_operations::NativeProbabilityOperations,
     );
     (result, budget)
 }
@@ -7060,7 +7108,8 @@ fn a_cancellation_during_expansion_stops_the_build_with_the_first_cause() {
     let guard = counted.count_charges();
     assert!(build_product(
         world.request("NoFault", ModelCheckLimits::default()),
-        &counted
+        &counted,
+        &crate::prob_world::native_operations::NativeProbabilityOperations
     )
     .is_ok());
     let polls = counted.charges();
@@ -7085,6 +7134,7 @@ fn a_cancellation_during_expansion_stops_the_build_with_the_first_cause() {
         let result = build_product(
             world.request("NoFault", ModelCheckLimits::default()),
             &cancel,
+            &crate::prob_world::native_operations::NativeProbabilityOperations,
         );
         assert!(
             matches!(

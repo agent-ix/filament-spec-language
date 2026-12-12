@@ -6,7 +6,7 @@ use super::*;
 use crate::exact_probabilistic::class_rows::Chain;
 use fsl_replay::{ClassDelta, FreeDelay};
 
-impl<N: ProbabilityOperations> Builder<'_, '_, '_, N> {
+impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
     #[implements("FR-204-AC-11", "FR-877-AC-22")]
     fn class_work(&self) -> Step<()> {
         self.poll()?;

@@ -790,7 +790,7 @@ mod work_tests {
                 pending: None,
             })
             .unwrap();
-        let instance = Builder::<NativeKey>::copy_owned_instance(
+        let instance = Builder::<ProbabilityKeyAdmission<'_>, NativeKey>::copy_owned_instance(
             builder.instance.as_ref().unwrap(),
             &mut builder.admission,
         )
@@ -844,7 +844,7 @@ mod work_tests {
         assert_eq!(tied.iter().filter(|due| **due).count(), 1);
         let early_tied = tied.iter().map(|due| !due).collect::<Vec<_>>();
         let before_copy = work.consumed_work();
-        let copied = Builder::<NativeKey>::copy_schedule(
+        let copied = Builder::<ProbabilityKeyAdmission<'_>, NativeKey>::copy_schedule(
             &windows[0].schedule,
             &mut builder.admission,
             &cancel,
@@ -869,7 +869,7 @@ mod work_tests {
         ), "a feasible original plan's remaining resource stop is an error, never an empty candidate");
         assert!(
             matches!(
-                Builder::<NativeKey>::copy_schedule(
+                Builder::<ProbabilityKeyAdmission<'_>, NativeKey>::copy_schedule(
                     &windows[0].schedule, &mut builder.admission, &cancel,
                 ),
                 Err(Error::Document(ProbabilityDocumentError::Accounting(error)))

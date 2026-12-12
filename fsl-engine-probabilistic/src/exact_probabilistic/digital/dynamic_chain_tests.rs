@@ -25,6 +25,7 @@ fn episode(world: &crate::timed_world::World, name: &str) -> Vec<Planned> {
         &ExactProbLimits::default(),
         &cancel,
         Some(false),
+        &crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
     )
     .unwrap();
     let mut state = DState {
