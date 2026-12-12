@@ -29,9 +29,10 @@ use crate::hybrid_replay::{
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::proof_result::settling::{settled_record, trusted_proof, SettledEvidence};
 use crate::proof_result::{
-    Certification, IncompleteCause, InconclusiveCause, PluginResultRefusal, ProofBasis,
+    Certification, InconclusiveCause, PluginResultRefusal, ProofBasis,
     SettlementBasis, SharedCertificateLocus, TerminalRecord, TerminalValue, UnavailabilityCause,
 };
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use crate::result::{DisagreementCause, HybridTraceDisagreement};
 use filament_exact::LimitKind;
 use fsl_foundation::{BackendId, RequestIndex};

@@ -35,10 +35,11 @@ pub use fsl_replay_base::proof_result::assumption_witness::{
     AssumptionTarget, PairedAssumptionPath, PairedAssumptionStep, ProtocolAssumptionReason,
     ProtocolAssumptionWitness, ProtocolClassKey,
 };
-pub use fsl_replay_base::proof_result::refinement_values::{
+pub use fsl_replay_base::model_check::counterexample::refinement::{
     MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure, StepArgument,
     StepRejection, TerminalSuccessDirection,
 };
+pub use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
 pub use failure::{
     CandidateStep, ProtocolPathNode, ProtocolPathRef, ProtocolTrace, StepResult, StepVerdict,
     Taken, Undetermined,
