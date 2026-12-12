@@ -108,8 +108,7 @@ impl ProvisionRefusal {
 }
 
 /// How a `global-conformance` item assesses its recording (FR-896).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum AssessmentMode {
     /// The whole recording at once.
     #[default]

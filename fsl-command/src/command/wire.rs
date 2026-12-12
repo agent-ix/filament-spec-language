@@ -831,6 +831,115 @@ impl ItemSelectionWire {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum AssessmentModeWire {
+    Batch,
+    Incremental,
+}
+
+impl From<AssessmentModeWire> for fsl_analyze::analyze::AssessmentMode {
+    fn from(value: AssessmentModeWire) -> Self {
+        match value {
+            AssessmentModeWire::Batch => Self::Batch,
+            AssessmentModeWire::Incremental => Self::Incremental,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum SimulationModeWire {
+    Enumerate,
+    Sample,
+}
+
+impl From<SimulationModeWire> for fsl_analyze::analyze::SimulationMode {
+    fn from(value: SimulationModeWire) -> Self {
+        match value {
+            SimulationModeWire::Enumerate => Self::Enumerate,
+            SimulationModeWire::Sample => Self::Sample,
+        }
+    }
+}
+
+/// FR-634's request-only simulation shape is decoded at the command edge.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SimulationSelectionWire {
+    mode: SimulationModeWire,
+    #[serde(default)]
+    seed: Option<u64>,
+    #[serde(default, deserialize_with = "simulation_samples")]
+    samples: Option<NonZeroU64>,
+    #[serde(default, deserialize_with = "simulation_max_steps")]
+    max_steps: Option<NonZeroU64>,
+    #[serde(default, deserialize_with = "simulation_max_states")]
+    max_states: Option<NonZeroU64>,
+    #[serde(default, deserialize_with = "simulation_max_state_key_bytes")]
+    max_state_key_bytes: Option<NonZeroU64>,
+}
+
+impl From<SimulationSelectionWire> for fsl_analyze::analyze::SimulationSelection {
+    fn from(value: SimulationSelectionWire) -> Self {
+        Self {
+            mode: value.mode.into(),
+            seed: value.seed,
+            samples: value.samples,
+            max_steps: value.max_steps,
+            max_states: value.max_states,
+            max_state_key_bytes: value.max_state_key_bytes,
+        }
+    }
+}
+
+fn positive_simulation_count<'de, D>(
+    decoder: D,
+    member: &str,
+) -> Result<Option<NonZeroU64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    const MAX_COUNT: u64 = 9_007_199_254_740_991;
+    let value = u64::deserialize(decoder)?;
+    if value > MAX_COUNT {
+        return Err(serde::de::Error::custom(format!(
+            "{member} {value} is not a count from 1 to {MAX_COUNT}"
+        )));
+    }
+    NonZeroU64::new(value).map(Some).ok_or_else(|| {
+        serde::de::Error::custom(format!("{member} 0 is not a count from 1 to {MAX_COUNT}"))
+    })
+}
+
+fn simulation_samples<'de, D>(decoder: D) -> Result<Option<NonZeroU64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    positive_simulation_count(decoder, "simulation.samples")
+}
+
+fn simulation_max_steps<'de, D>(decoder: D) -> Result<Option<NonZeroU64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    positive_simulation_count(decoder, "simulation.max_steps")
+}
+
+fn simulation_max_states<'de, D>(decoder: D) -> Result<Option<NonZeroU64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    positive_simulation_count(decoder, "simulation.max_states")
+}
+
+fn simulation_max_state_key_bytes<'de, D>(decoder: D) -> Result<Option<NonZeroU64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    positive_simulation_count(decoder, "simulation.max_state_key_bytes")
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ItemSelectionFieldsWire {
@@ -871,14 +980,15 @@ struct ItemSelectionFieldsWire {
     #[serde(default, deserialize_with = "present_selection")]
     execution_instance: Option<fsl_foundation::WorkflowInstanceKey>,
     #[serde(default, deserialize_with = "present_selection")]
-    workflow_bindings:
-        Option<fsl_analyze::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings>,
+    workflow_bindings: Option<
+        fsl_analyze::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings,
+    >,
     #[serde(default, deserialize_with = "present_json_value")]
     population: Option<serde_json::Value>,
     #[serde(default)]
-    assessment: Option<fsl_analyze::analyze::AssessmentMode>,
+    assessment: Option<AssessmentModeWire>,
     #[serde(default)]
-    simulation: Option<fsl_analyze::analyze::SimulationSelection>,
+    simulation: Option<SimulationSelectionWire>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -914,10 +1024,7 @@ impl TryFrom<ItemSelectionFieldsWire> for ItemSelectionWire {
                 }
             }
         }
-        let probabilistic_input = wire
-            .probabilistic
-            .as_ref()
-            .map(decode_probabilistic);
+        let probabilistic_input = wire.probabilistic.as_ref().map(decode_probabilistic);
         Ok(Self(fsl_analyze::analyze::document::ItemSelection {
             claim: wire.claim,
             kind: wire.kind,
@@ -940,8 +1047,8 @@ impl TryFrom<ItemSelectionFieldsWire> for ItemSelectionWire {
             workflow_bindings: wire.workflow_bindings,
             effect_decisions: wire.effect_decisions,
             population: wire.population,
-            assessment: wire.assessment,
-            simulation: wire.simulation,
+            assessment: wire.assessment.map(Into::into),
+            simulation: wire.simulation.map(Into::into),
         }))
     }
 }
@@ -1292,9 +1399,9 @@ mod item_selection_decode_tests {
         }))
         .expect_err("ordinary items cannot carry protocol-analysis temporal fields");
         assert!(
-            error.to_string().contains(
-                "a non-protocol item carries an unsupported protocol member or count"
-            ),
+            error
+                .to_string()
+                .contains("a non-protocol item carries an unsupported protocol member or count"),
             "{error}"
         );
     }
