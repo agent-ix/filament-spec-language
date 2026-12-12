@@ -673,7 +673,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_base::shared_wire::read_safe_count", "C-1"),
     ("fsl_replay_base::shared_wire::transition::TransitionIdentity::borrowed", "C-2"),
     ("fsl_replay_base::shared_wire::transition::TransitionIdentity::into_model", "C-3"),
-    ("fsl_replay_base::shared_wire::fairness::fairness_wire", "C-1"),
+    ("fsl_replay_base::result::wire::fairness::fairness_wire", "C-1"),
     ("fsl_replay_certificate_check::model_check::replay::native_wire::project_native_protocol_output", "C-1"),
     ("fsl_replay_certificate_check::model_check::replay::native_wire::read_native_protocol_node_key", "C-1"),
     ("fsl_replay_certificate_check::model_check::replay::native_wire::read_native_protocol_step_owned", "C-1"),
