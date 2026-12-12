@@ -64,6 +64,7 @@ pub struct ClosedFormInput<'a> {
 }
 
 /// Validate the obligation before paying for source compilation.
+#[implements("FR-201-AC-87")]
 fn prepare_closed_form<'a>(
     request: ReplayRequest,
     packages: &'a ModelPackageInput,
@@ -120,6 +121,7 @@ pub fn check_closed_form<'a>(
     }
 }
 
+#[implements("FR-248-AC-1")]
 fn check_task_set(
     source: SourceResult<ClosedFormInput<'_>>,
 ) -> Result<ClosedFormCheck, CertificateRefusal> {

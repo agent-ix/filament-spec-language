@@ -161,6 +161,7 @@ pub trait Compiler {
 /// CLI execution and exit status belong to the checker.
 pub struct Command<C>(pub C);
 
+#[implements("FR-282-AC-1", "FR-282-AC-11")]
 fn certificate<'a, C: Compiler, I>(
     input: I,
     check: fn(
@@ -837,6 +838,7 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-282-AC-12")]
 fn run<C: Compiler>() -> Result<Value, String> {
     let mut input = None;
     let mut bound = 16_777_216_u64;

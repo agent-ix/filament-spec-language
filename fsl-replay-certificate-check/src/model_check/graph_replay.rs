@@ -68,6 +68,7 @@ pub struct GraphInput<'a> {
 }
 
 /// Validate the graph envelope before the producer recompiles the request.
+#[implements("FR-170-AC-4")]
 fn prepare_model_graph<'a>(
     wire: ReplayRequestWire,
     packages: &'a ModelPackageInput,
@@ -146,6 +147,9 @@ pub fn replay_model_graph_with_temporal_selections<'a>(step: GraphReplay<'a>) ->
 }
 
 /// Admit the envelope once and check the retained evidence after compilation.
+#[implements("FR-170-AC-5", "FR-170-AC-7")]
+#[implements("FR-1051-AC-20", "FR-1051-AC-21")]
+#[implements("FR-1051-AC-4")]
 pub fn replay_model_graph_with_cancel_and_temporal_selections<'a>(
     step: GraphReplay<'a>,
 ) -> GraphVerdict<'a> {
@@ -160,6 +164,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections<'a>(
     }
 }
 
+#[implements("FR-170-AC-4", "FR-170-AC-5", "FR-170-AC-7")]
 fn check_graph(
     source: SourceResult<GraphInput<'_>>,
 ) -> Result<crate::result::ReplayResult, ReplayRefusal> {

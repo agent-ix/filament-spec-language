@@ -232,6 +232,7 @@ pub type ProbabilityVerdict<'a> = Result<
 >;
 
 /// Admit the source identity and check the certificate against its compilation.
+#[implements("FR-282-AC-11")]
 pub fn check_probability_certificate_source<'a>(
     step: SourcePhase<
         (
@@ -252,6 +253,7 @@ pub fn check_probability_certificate_source<'a>(
 }
 
 /// Reconstruct the named package and require its exact bytes before checking.
+#[implements("FR-282-AC-1")]
 pub fn check_probability_certificate_package<'a>(
     step: SourcePhase<
         (
@@ -327,6 +329,7 @@ fn prepare_probability_package<'a>(
     )
 }
 
+#[implements("FR-282-AC-1", "FR-282-AC-12")]
 pub(crate) fn prepare_package<'a>(
     parser_context: &fsl_cst::ParserContext,
     bytes: &'a [u8],
@@ -389,6 +392,7 @@ pub(crate) fn prepare_package<'a>(
     )
 }
 
+#[implements("FR-282-AC-11", "FR-282-AC-12")]
 fn prepare_source<'a>(
     parser_context: &fsl_cst::ParserContext,
     source_ref: &DefinitionSourceRef,
@@ -541,6 +545,7 @@ pub(crate) fn check_recompiled<'a>(
     check_document(request, checked, emission).map(ControlFlow::Break)
 }
 
+#[implements("FR-282-AC-1", "FR-282-AC-11", "FR-201-AC-85", "FR-201-AC-86")]
 fn check_document(
     request: ProbabilityPreparation<'_>,
     checked: spine::CheckedUnit,

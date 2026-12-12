@@ -266,6 +266,15 @@ pub type TraceVerdict<'a, T> =
     Result<ControlFlow<ModelTraceReplayResult, SourceRequest<'a, T>>, ReplayRefusal>;
 
 /// Check a model trace with explicitly selected clocks.
+#[implements(
+    "FR-1051-AC-4",
+    "FR-128-AC-1",
+    "FR-128-AC-4",
+    "FR-128-AC-5",
+    "FR-128-AC-13"
+)]
+#[implements("FR-128-AC-20")]
+#[implements("FR-1051-AC-20")]
 pub fn replay_model_trace_with_temporal_selections<
     'a,
     P: FamilyPayload + Borrow<TemporalCounterexample>,
@@ -286,6 +295,7 @@ pub fn replay_model_trace_with_temporal_selections<
 }
 
 /// Replay the typed subject with the same target and envelope through compilation.
+#[implements("FR-071-AC-34", "FR-128-AC-19")]
 pub fn replay_model_subject<'a, P: FamilyPayload + Borrow<TemporalCounterexample>>(
     step: ModelReplay<'a, P, ModelSubjectTarget>,
 ) -> TraceVerdict<'a, TraceInput<'a, P, ModelSubjectTarget>> {
@@ -1541,6 +1551,7 @@ pub type ProtocolReplayInput<'a, P, S = ()> = SourcePhase<
 >;
 
 /// Check the protocol occurrence bound to the supplied model root.
+#[implements("FR-071-AC-34", "FR-941-AC-8")]
 pub fn replay_protocol_trace_from_model_subject<
     'a,
     P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
@@ -1566,6 +1577,7 @@ pub fn replay_protocol_trace_from_model_subject<
 }
 
 /// Check the protocol subject with the selected temporal clocks.
+#[implements("FR-071-AC-34", "FR-217-AC-1", "FR-730-AC-1")]
 pub fn replay_protocol_model_subject_with_temporal_selections<
     'a,
     P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
@@ -1694,6 +1706,7 @@ pub fn replay_protocol_trace_with_temporal_selections<
     }
 }
 
+#[implements("FR-217-AC-1", "FR-217-AC-2", "FR-217-AC-3", "FR-217-AC-10")]
 fn replay_protocol_trace<
     P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
     S,
