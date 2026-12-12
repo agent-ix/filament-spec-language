@@ -448,10 +448,12 @@ fn complete_carrier_bytes_bound_transitions_templates_and_scalar_certificates() 
             codec,
             &certificate.to_wire(identity.clone()).unwrap(),
             |scope| {
-                certificate
-                    .to_wire_with_references(identity.clone(), None, scope)
+                use crate::ZoneCertificateScope as _;
+                scope
+                    .retain_zone_certificate(&certificate, identity.clone(), None)
+                    .map(|retained| retained.form().clone())
                     .map_err(|error| match error {
-                        crate::ZoneCertificateReferenceError::Reference(error) => error,
+                        crate::ReferenceOutputError::Codec(error) => error,
                         error => panic!("valid nested certificate: {error:?}"),
                     })
             },

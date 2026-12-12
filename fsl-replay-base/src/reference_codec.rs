@@ -448,6 +448,8 @@ impl ReferenceScope<'_, '_, '_, '_> {
 /// Internal operations on [`ReferenceScope`] used by higher replay layers.
 #[doc(hidden)]
 pub trait ReferenceScopeExt: Sized {
+    /// Retain a complete carrier already charged by the zone writer.
+    fn retain_charged_value(&mut self, value: Value) -> Result<ReferenceOutput, ReferenceCodecError>;
     fn resource_work(&mut self, units: usize) -> Result<(), ReferenceCodecError>;
     fn resource_reserve(&mut self, bytes: usize) -> Result<(), ReferenceCodecError>;
     fn resource_text(&mut self, text: &str) -> Result<String, ReferenceCodecError>;
@@ -505,6 +507,10 @@ pub trait ReferenceScopeExt: Sized {
 }
 
 impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
+    fn retain_charged_value(&mut self, value: Value) -> Result<ReferenceOutput, ReferenceCodecError> {
+        self.retain_value(value)
+    }
+
     fn resource_work(&mut self, units: usize) -> Result<(), ReferenceCodecError> {
         self.scope.work(units)
     }

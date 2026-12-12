@@ -72,20 +72,6 @@ pub enum NominalDeclarationMember {
 }
 
 /// An immutable view of one owner-authored checked nominal declaration.
-/// Consumers cannot forge one:
-///
-/// ```compile_fail
-/// fn forge(package: fsl_semantics::library::LibraryName, node: filament_exact::NodeKey) {
-///     let _ = fsl_replay::NominalDeclaration {
-///         package,
-///         node: node.clone(),
-///         key: node,
-///         qualified_name: vec![],
-///         form: fsl_replay::NominalDeclarationForm::Record,
-///         members: vec![],
-///     };
-/// }
-/// ```
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NominalDeclaration {
     package: LibraryName,
@@ -202,13 +188,6 @@ impl CheckedClosureCompilation {
 }
 
 /// The checked package and exact linked dependency closure of one acquisition.
-/// A consumer cannot reach the checked package through the facade:
-///
-/// ```compile_fail
-/// fn inspect(handle: &fsl_replay::CheckedClosureHandle) {
-///     let _ = &handle.package;
-/// }
-/// ```
 #[derive(Clone)]
 pub struct CheckedClosureHandle {
     package: Arc<CheckedPackage>,
@@ -703,12 +682,6 @@ fn is_call_form(form: &str) -> bool {
 );
 
 /// A checker-issued callable bound to one acquisition, with no public constructor.
-///
-/// ```compile_fail
-/// fn forge(selection: &fsl_replay::CallableSelection) {
-///     let _ = selection.acquisition;
-/// }
-/// ```
 #[derive(Clone)]
 pub struct CallableSelection {
     owner: LibraryName,
@@ -765,20 +738,6 @@ impl NestedCallOccurrence {
 
 /// The checked location of one nested call, issued by the retained closure and
 /// constructible nowhere else.
-///
-/// ```compile_fail
-/// fn forge(site: fsl_replay::NestedCallSite) {
-///     let _ = site.location;
-/// }
-/// ```
-///
-/// The struct is exported, so a literal fails only because its fields are private:
-///
-/// ```compile_fail
-/// fn forge(owner: fsl_semantics::library::LibraryName, location: filament_semantic_value::location::ExpressionLocation) {
-///     let _ = fsl_replay::NestedCallSite { owner, location };
-/// }
-/// ```
 #[derive(Clone, Debug)]
 pub struct NestedCallSite {
     owner: LibraryName,

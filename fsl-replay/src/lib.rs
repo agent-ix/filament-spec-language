@@ -41,6 +41,426 @@
 //! ```compile_fail,E0432
 //! use fsl_replay::Category;
 //! ```
+//!
+//! # Facade contracts
+//!
+//! ## Declared domains
+//!
+//! Clients can build a declared domain using only the types exported by `fsl_replay`.
+//!
+//! ```
+//! use fsl_replay::{
+//!     DeclaredDomain, DomainKey, DomainKind, FiniteBound, Integer, ProofBound, NodeKey,
+//! };
+//!
+//! let parameter = NodeKey::new(
+//!     "package",
+//!     vec![filament_exact::PathSegment::Text("x".to_owned())],
+//!     0,
+//! )?;
+//! let bound = FiniteBound::integer_range(Integer::from(0_i64), Integer::from(9_i64))?;
+//! let domain = DomainKey::Node { node: parameter.clone(), path: Vec::new() };
+//! let declared = DeclaredDomain::new(ProofBound::new(domain, Some(DomainKind::Integer), bound)?);
+//! assert_eq!(declared.domain(), &DomainKey::Node { node: parameter, path: Vec::new() });
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! ## Hyper product identity
+//!
+//! ```compile_fail,E0451
+//! use fsl_replay::HyperProductIdentity;
+//!
+//! fn minted() -> HyperProductIdentity {
+//!     HyperProductIdentity {
+//!         clause: todo!(),
+//!         subjects: Vec::new(),
+//!         instance: Vec::new(),
+//!     }
+//! }
+//! ```
+//!
+//! ```compile_fail,E0277
+//! use fsl_replay::HyperProductIdentity;
+//!
+//! fn serializes<T: serde::Serialize>() {}
+//! serializes::<HyperProductIdentity>();
+//! ```
+//!
+//! ```compile_fail,E0277
+//! use fsl_replay::HyperProductIdentity;
+//!
+//! fn deserializes<T: serde::de::DeserializeOwned>() {}
+//! deserializes::<HyperProductIdentity>();
+//! ```
+//!
+//! ## Terminal record evidence
+//!
+//! ```compile_fail
+//! use fsl_replay::{RequestIndex, TerminalRecord, TerminalValue};
+//!
+//! // A terminal value alone is not enough evidence to construct a record.
+//! let _ = TerminalRecord::new(RequestIndex::new(0), TerminalValue::Refuted);
+//! ```
+//!
+//! A replay result supplies the evidence required by the constructor.
+//!
+//! ```no_run
+//! use fsl_foundation::BackendId;
+//! use fsl_replay::{ReplayResult, RequestIndex, TerminalRecord};
+//!
+//! # let replay: ReplayResult = unimplemented!();
+//! let _ = TerminalRecord::new(
+//!     RequestIndex::new(0),
+//!     BackendId::new("backend"),
+//!     replay,
+//! );
+//! ```
+//!
+//! A successful proof likewise requires a producing backend.  There is no
+//! constructor that accepts a bare `Proved` value.
+//!
+//! ```compile_fail
+//! use fsl_replay::{RequestIndex, TerminalRecord};
+//!
+//! let _ = TerminalRecord::proved(RequestIndex::new(0), 1);
+//! ```
+//!
+//! The following call supplies the required backend.
+//!
+//! ```
+//! use fsl_foundation::BackendId;
+//! use fsl_replay::{RequestIndex, TerminalRecord};
+//!
+//! let _ = TerminalRecord::proved(RequestIndex::new(0), BackendId::new("backend"), 1);
+//! ```
+//!
+//! ## Settlement visibility
+//!
+//! Clients can record a failed result with its backend. Only the settlement
+//! implementation may attach evidence to a record.
+//!
+//! ```
+//! # use ix_trace_rs::trace;
+//! # #[trace("FR-289-AC-3")]
+//! # fn control() {
+//! use fsl_foundation::BackendId;
+//! use fsl_replay::{RequestIndex, TerminalRecord};
+//!
+//! let _ = TerminalRecord::failed(RequestIndex::new(0), BackendId::new("backend"));
+//! # }
+//! # control();
+//! ```
+//!
+//! The general record constructor is crate-private.
+//!
+//! ```compile_fail,E0624
+//! # use ix_trace_rs::trace;
+//! # #[trace("FR-289-AC-3")]
+//! # fn constructor_is_private() {
+//! use fsl_foundation::BackendId;
+//! use fsl_replay::{RequestIndex, TerminalRecord, TerminalValue};
+//!
+//! let _ = TerminalRecord::with_backend(
+//!     RequestIndex::new(0),
+//!     BackendId::new("backend"),
+//!     TerminalValue::Refuted,
+//! );
+//! # }
+//! # constructor_is_private();
+//! ```
+//!
+//! The facade's `settle` module omits the internal record builders.
+//!
+//! ```compile_fail,E0425
+//! # use ix_trace_rs::trace;
+//! # #[trace("FR-289-AC-3")]
+//! # fn kit_is_not_at_settle() {
+//! use fsl_foundation::BackendId;
+//! use fsl_replay::RequestIndex;
+//!
+//! let _ = fsl_replay::settle::refuted_record(RequestIndex::new(0), BackendId::new("backend"), None);
+//! # }
+//! # kit_is_not_at_settle();
+//! ```
+//!
+//! The module that defines those builders is private.
+//!
+//! ```compile_fail,E0603
+//! # use ix_trace_rs::trace;
+//! # #[trace("FR-289-AC-3")]
+//! # fn kit_module_is_private() {
+//! use fsl_foundation::BackendId;
+//! use fsl_replay::RequestIndex;
+//!
+//! let _ = fsl_replay::proof_result::settling::refuted_record(
+//!     RequestIndex::new(0),
+//!     BackendId::new("backend"),
+//!     None,
+//! );
+//! # }
+//! # kit_module_is_private();
+//! ```
+//!
+//! ## Nominal declarations
+//!
+//! Only the owner can construct a nominal declaration.
+//!
+//! ```compile_fail
+//! fn forge(package: fsl_semantics::library::LibraryName, node: filament_exact::NodeKey) {
+//!     let _ = fsl_replay::NominalDeclaration {
+//!         package,
+//!         node: node.clone(),
+//!         key: node,
+//!         qualified_name: vec![],
+//!         form: fsl_replay::NominalDeclarationForm::Record,
+//!         members: vec![],
+//!     };
+//! }
+//! ```
+//!
+//! ## Checked closures
+//!
+//! The facade keeps the checked package private.
+//!
+//! ```compile_fail
+//! fn inspect(handle: &fsl_replay::CheckedClosureHandle) {
+//!     let _ = &handle.package;
+//! }
+//! ```
+//!
+//! ## Callable selections
+//!
+//! ```compile_fail
+//! fn forge(selection: &fsl_replay::CallableSelection) {
+//!     let _ = selection.acquisition;
+//! }
+//! ```
+//!
+//! ## Nested call sites
+//!
+//! ```compile_fail
+//! fn forge(site: fsl_replay::NestedCallSite) {
+//!     let _ = site.location;
+//! }
+//! ```
+//!
+//! The exported struct has private fields, so clients cannot construct a literal.
+//!
+//! ```compile_fail
+//! fn forge(owner: fsl_semantics::library::LibraryName, location: filament_semantic_value::location::ExpressionLocation) {
+//!     let _ = fsl_replay::NestedCallSite { owner, location };
+//! }
+//! ```
+//!
+//! ## Object environment serialization
+//!
+//! ```
+//! use fsl_replay::{
+//!     write_object_environment, DeclarationKey, EnvironmentLabels, EnvironmentModel, EnvironmentObject,
+//!     EnvironmentPopulation, SnapshotValue,
+//! };
+//!
+//! let node = EnvironmentObject {
+//!     key: "a".to_owned(),
+//!     type_identity: DeclarationKey {
+//!         package: "test/graph".to_owned(),
+//!         node: "ix://test/graph/Node".to_owned(),
+//!     },
+//!     fields: vec![
+//!         (
+//!             "items".to_owned(),
+//!             SnapshotValue::sequence(vec![SnapshotValue::integer("3")]),
+//!         ),
+//!         ("next".to_owned(), SnapshotValue::absent()),
+//!     ],
+//! };
+//! let document = write_object_environment(
+//!     EnvironmentLabels {
+//!         authority: "agent-ix".to_owned(),
+//!         identity: "ix://test/graph/environment".to_owned(),
+//!     },
+//!     &EnvironmentModel {
+//!         identity: "test/graph".to_owned(),
+//!     },
+//!     &[EnvironmentPopulation {
+//!         population: fsl_semantics::model::key::PopulationKey::decode(
+//!             "ix://test/graph/G".to_owned(),
+//!         ),
+//!         complete: true,
+//!         objects: vec![node],
+//!     }],
+//! )
+//! .unwrap();
+//! assert_eq!(document.member().identity().identity, "ix://test/graph/environment");
+//! ```
+//!
+//! ## Object references
+//!
+//! ```
+//! use fsl_replay::{object_reference_witness, DeclarationKey, ObjectReferenceError, ModelNormalizationLimits};
+//!
+//! let limits = ModelNormalizationLimits::default();
+//! let node = DeclarationKey { package: "test/graph".to_owned(), node: "ix://test/graph/Node".to_owned() };
+//! // No model is selected, so no model declares `Node`.
+//! let refusal = object_reference_witness(
+//!     &[],
+//!     &fsl_semantics::model::intake::ModelPackageInput::new(),
+//!     limits,
+//!     &node,
+//!     "a",
+//! );
+//! assert!(matches!(refusal, Err(ObjectReferenceError::UndeclaredType(_))));
+//! ```
+//!
+//! ## Function selection (TC-166)
+//!
+//! Selection requires a typed [`QualifiedName`]. An unknown function produces
+//! [`CallSiteRefusal::UnknownFunction`]. Passing a bare `&str` fails at compile time.
+//!
+//! ```compile_fail,E0277
+//! # use fsl_replay::{call_site, CallSiteUnit, DependencyInput, Identifier, QualifiedName, SourceIdentity};
+//! # let unit = "language \"ix:native\" edition \"1-draft\";\n\
+//! #     profile v = \"filament.value.complete/v1\";\n\
+//! #     function f using v(x: Int[0, 9]): Integer pure { x + 5 }\n";
+//! let f = QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap();
+//! let parser = fsl_cst::ParserContext::new();
+//! let site = call_site(
+//!     &parser,
+//!     SourceIdentity::new("a", "u"),
+//!     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
+//!     &fsl_semantics::model::intake::ModelPackageInput::new(),
+//!     &DependencyInput::default(),
+//!     &fsl_replay::RequestClocks::default(),
+//!     "f",
+//! )
+//! .unwrap();
+//! assert_eq!(site.site.parameters[0].0.as_str(), "x");
+//! ```
+//!
+//! Selecting `f` by its `QualifiedName` locates its parameter.
+//!
+//! ```
+//! # use fsl_replay::{call_site, CallSiteUnit, DependencyInput, Identifier, QualifiedName, SourceIdentity};
+//! # let unit = "language \"ix:native\" edition \"1-draft\";\n\
+//! #     profile v = \"filament.value.complete/v1\";\n\
+//! #     function f using v(x: Int[0, 9]): Integer pure { x + 5 }\n";
+//! let f = QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap();
+//! let parser = fsl_cst::ParserContext::new();
+//! let site = call_site(
+//!     &parser,
+//!     SourceIdentity::new("a", "u"),
+//!     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
+//!     &fsl_semantics::model::intake::ModelPackageInput::new(),
+//!     &DependencyInput::default(),
+//!     &fsl_replay::RequestClocks::default(),
+//!     &f,
+//! )
+//! .unwrap();
+//! assert_eq!(site.site.parameters[0].0.as_str(), "x");
+//! ```
+//!
+//! ## Wrong-stage input does not compile
+//!
+//! Checking requires a [`spine::ParsedUnitSource`]. The first example fails
+//! because it supplies raw bytes. The second uses the parsed unit.
+//!
+//! ```compile_fail,E0308
+//! # use fsl_replay::spine::{
+//! #     check, AdmittedModels, DependencyInput, SpineLimits, UnitCheckOptions,
+//! # };
+//! # use filament_exact::Cancel;
+//! let _ = check(
+//!     b"language \"ix:native\" edition \"1-draft\";",
+//!     UnitCheckOptions::new(
+//!         "fixture".to_owned(),
+//!         &AdmittedModels::default(),
+//!         &DependencyInput::default(),
+//!         SpineLimits::default(),
+//!         &Cancel::new(),
+//!     ),
+//! );
+//! ```
+//!
+//! ```
+//! # use fsl_replay::spine::{
+//! #     check, AdmittedModels, DependencyInput, ParsedUnitSource, SpineLimits, UnitCheckOptions,
+//! # };
+//! # use filament_exact::Cancel;
+//! fn control(parsed: &ParsedUnitSource) {
+//!     let _ = check(
+//!         parsed,
+//!         UnitCheckOptions::new(
+//!             "fixture".to_owned(),
+//!             &AdmittedModels::default(),
+//!             &DependencyInput::default(),
+//!             SpineLimits::default(),
+//!             &Cancel::new(),
+//!         ),
+//!     );
+//! }
+//! ```
+//!
+//! Emission requires a [`spine::CheckedUnit`]. Parsing alone is insufficient.
+//!
+//! ```compile_fail
+//! # use fsl_replay::spine::{package, PackageEmissionLimits, ParsedUnitSource};
+//! # use filament_exact::Cancel;
+//! fn emit(parsed: &ParsedUnitSource) {
+//!     let _ = package(parsed, PackageEmissionLimits::default(), &Cancel::new());
+//! }
+//! ```
+//!
+//! ```
+//! # use fsl_replay::spine::{package, CheckedUnit, PackageEmissionLimits};
+//! # use filament_exact::Cancel;
+//! fn control(checked: &CheckedUnit) {
+//!     let _ = package(checked, PackageEmissionLimits::default(), &Cancel::new());
+//! }
+//! ```
+//!
+//! ## Static subject identity
+//!
+//! A static subject exposes neither package identity nor emitted bytes.
+//!
+//! ```compile_fail
+//! fn checked_identity(subject: &fsl_replay::spine::StaticSubject) -> &str {
+//!     subject.checked_package_identity()
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! fn emitted_bytes(subject: &fsl_replay::spine::StaticSubject) -> &[u8] {
+//!     subject.emitted_bytes()
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! fn convert_to_bytes(subject: fsl_replay::spine::StaticSubject) -> Vec<u8> {
+//!     subject.into()
+//! }
+//! ```
+//!
+//! ## Reference output retention
+//!
+//! The public operation charges the complete carrier to the caller.
+//!
+//! ```
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-277-AC-14")]
+//! fn retain(scope: &mut fsl_replay::ReferenceScope<'_, '_, '_, '_>, value: serde_json::Value) {
+//!     let _ = scope.retain_completed_output(&value);
+//! }
+//! ```
+//!
+//! A facade caller cannot bypass that charge by supplying an owned value.
+//!
+//! ```compile_fail,E0624
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-059-AC-25")]
+//! fn bypass(scope: &mut fsl_replay::ReferenceScope<'_, '_, '_, '_>, value: serde_json::Value) {
+//!     let _ = scope.retain_value(value);
+//! }
+//! ```
 
 #![forbid(unsafe_code)]
 

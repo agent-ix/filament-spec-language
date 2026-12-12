@@ -374,8 +374,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
         self.retain_value(value)
     }
 
-    #[doc(hidden)]
-    pub fn retain_value(
+    pub(crate) fn retain_value(
         &mut self,
         value: Value,
     ) -> Result<ReferenceOutput, ReferenceCodecError> {

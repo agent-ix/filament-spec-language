@@ -123,25 +123,7 @@ impl ProfileSelection {
 pub struct DeclaredDomain(ProofBound);
 
 impl DeclaredDomain {
-    /// The declared domain `bound`. Every input type is re-exported at this
-    /// crate's root, so a client builds one through `fsl_replay` alone:
-    ///
-    /// ```
-    /// use fsl_replay::{
-    ///     DeclaredDomain, DomainKey, DomainKind, FiniteBound, Integer, ProofBound, NodeKey,
-    /// };
-    ///
-    /// let parameter = NodeKey::new(
-    ///     "package",
-    ///     vec![filament_exact::PathSegment::Text("x".to_owned())],
-    ///     0,
-    /// )?;
-    /// let bound = FiniteBound::integer_range(Integer::from(0_i64), Integer::from(9_i64))?;
-    /// let domain = DomainKey::Node { node: parameter.clone(), path: Vec::new() };
-    /// let declared = DeclaredDomain::new(ProofBound::new(domain, Some(DomainKind::Integer), bound)?);
-    /// assert_eq!(declared.domain(), &DomainKey::Node { node: parameter, path: Vec::new() });
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
+    /// Build a declared domain from its proof bound.
     pub fn new(bound: ProofBound) -> Self {
         Self(bound)
     }

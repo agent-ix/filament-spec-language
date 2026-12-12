@@ -26,22 +26,6 @@ pub enum ObjectReferenceError {
 /// `model_selections`, `packages` and `model_limits` are those the request
 /// compiles under.
 ///
-/// ```
-/// use fsl_replay::{object_reference_witness, DeclarationKey, ObjectReferenceError, ModelNormalizationLimits};
-///
-/// let limits = ModelNormalizationLimits::default();
-/// let node = DeclarationKey { package: "test/graph".to_owned(), node: "ix://test/graph/Node".to_owned() };
-/// // No model is selected, so no model declares `Node`.
-/// let refusal = object_reference_witness(
-///     &[],
-///     &fsl_semantics::model::intake::ModelPackageInput::new(),
-///     limits,
-///     &node,
-///     "a",
-/// );
-/// assert!(matches!(refusal, Err(ObjectReferenceError::UndeclaredType(_))));
-/// ```
-///
 /// # Errors
 ///
 /// [`ObjectReferenceError::UndeclaredType`] when no selected model declares

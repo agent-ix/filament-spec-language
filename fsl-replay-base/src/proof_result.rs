@@ -2351,45 +2351,6 @@ impl TerminalRecord {
     /// a violation.  The backend identity is required evidence for the
     /// producing provider; a replay that did not settle `violation` is
     /// refused rather than being relabelled as `refuted`.
-    ///
-    /// ```compile_fail
-    /// use fsl_replay::{RequestIndex, TerminalRecord, TerminalValue};
-    ///
-    /// // A terminal value alone is not enough evidence to construct a record.
-    /// let _ = TerminalRecord::new(RequestIndex::new(0), TerminalValue::Refuted);
-    /// ```
-    ///
-    /// The evidence-bearing constructor remains usable with a replay result:
-    ///
-    /// ```no_run
-    /// use fsl_foundation::BackendId;
-    /// use fsl_replay::{ReplayResult, RequestIndex, TerminalRecord};
-    ///
-    /// # let replay: ReplayResult = unimplemented!();
-    /// let _ = TerminalRecord::new(
-    ///     RequestIndex::new(0),
-    ///     BackendId::new("backend"),
-    ///     replay,
-    /// );
-    /// ```
-    ///
-    /// A successful proof likewise requires a producing backend.  There is no
-    /// constructor that accepts a bare `Proved` value.
-    ///
-    /// ```compile_fail
-    /// use fsl_replay::{RequestIndex, TerminalRecord};
-    ///
-    /// let _ = TerminalRecord::proved(RequestIndex::new(0), 1);
-    /// ```
-    ///
-    /// A proved record with its required backend is a compiling control:
-    ///
-    /// ```
-    /// use fsl_foundation::BackendId;
-    /// use fsl_replay::{RequestIndex, TerminalRecord};
-    ///
-    /// let _ = TerminalRecord::proved(RequestIndex::new(0), BackendId::new("backend"), 1);
-    /// ```
     #[implements("FR-072-AC-2")]
     pub fn new(
         request_index: RequestIndex,

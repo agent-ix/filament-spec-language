@@ -124,26 +124,6 @@ pub enum RoleKind {
 
 /// A checked unit's static semantic subject. Equality compares the six
 /// declared components; it does not claim a package identity or package bytes.
-///
-/// This value intentionally offers no package-identity or emitted-byte API:
-///
-/// ```compile_fail
-/// fn checked_identity(subject: &fsl_replay::spine::StaticSubject) -> &str {
-///     subject.checked_package_identity()
-/// }
-/// ```
-///
-/// ```compile_fail
-/// fn emitted_bytes(subject: &fsl_replay::spine::StaticSubject) -> &[u8] {
-///     subject.emitted_bytes()
-/// }
-/// ```
-///
-/// ```compile_fail
-/// fn convert_to_bytes(subject: fsl_replay::spine::StaticSubject) -> Vec<u8> {
-///     subject.into()
-/// }
-/// ```
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StaticSubject {
     sources: Vec<SourceComponent>,

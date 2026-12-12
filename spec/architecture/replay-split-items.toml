@@ -811,10 +811,6 @@ item = "fsl_replay_base::reference_codec::materialize_recording_document_with_or
 widened = "fsl-replay"
 
 [[item]]
-item = "fsl_replay_base::reference_codec::output::ReferenceScope::retain_value"
-widened = "fsl-replay"
-
-[[item]]
 item = "fsl_replay_base::reference_codec::refusal::catalog_error_cause"
 widened = "fsl-replay-spine"
 

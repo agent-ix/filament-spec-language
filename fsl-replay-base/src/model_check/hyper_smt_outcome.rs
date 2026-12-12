@@ -50,32 +50,6 @@ pub struct HyperQueryRequest<'a> {
 /// own and no wire form, and only [`HyperProductIdentity::of`] and
 /// `encode_hyper_query` make one: a caller cannot write one as a struct
 /// literal, serialize one or deserialize one (FR-315-AC-14).
-///
-/// ```compile_fail,E0451
-/// use fsl_replay::HyperProductIdentity;
-///
-/// fn minted() -> HyperProductIdentity {
-///     HyperProductIdentity {
-///         clause: todo!(),
-///         subjects: Vec::new(),
-///         instance: Vec::new(),
-///     }
-/// }
-/// ```
-///
-/// ```compile_fail,E0277
-/// use fsl_replay::HyperProductIdentity;
-///
-/// fn serializes<T: serde::Serialize>() {}
-/// serializes::<HyperProductIdentity>();
-/// ```
-///
-/// ```compile_fail,E0277
-/// use fsl_replay::HyperProductIdentity;
-///
-/// fn deserializes<T: serde::de::DeserializeOwned>() {}
-/// deserializes::<HyperProductIdentity>();
-/// ```
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct HyperProductIdentity {
     clause: OccurrenceKey,

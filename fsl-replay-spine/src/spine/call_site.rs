@@ -337,56 +337,6 @@ pub struct ClauseSite {
 /// carries the `temporal_bindings` rows a replay recompiles under. An empty
 /// `clocks` selects nothing: a clause that needs a configuration refuses with
 /// the emitter's missing-selection error.
-///
-/// # Function selection (TC-166)
-///
-/// A function is selected by a typed [`QualifiedName`]; a name that
-/// resolves to no function refuses [`CallSiteRefusal::UnknownFunction`].
-/// No selection takes a bare `&str`: this call, which differs from the one
-/// after it only in its last argument, does not compile.
-///
-/// ```compile_fail,E0277
-/// # use fsl_replay::{call_site, CallSiteUnit, DependencyInput, Identifier, QualifiedName, SourceIdentity};
-/// # let unit = "language \"ix:native\" edition \"1-draft\";\n\
-/// #     profile v = \"filament.value.complete/v1\";\n\
-/// #     function f using v(x: Int[0, 9]): Integer pure { x + 5 }\n";
-/// let f = QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap();
-/// let parser = fsl_cst::ParserContext::new();
-/// let site = call_site(
-///     &parser,
-///     SourceIdentity::new("a", "u"),
-///     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
-///     &fsl_semantics::model::intake::ModelPackageInput::new(),
-///     &DependencyInput::default(),
-///     &fsl_replay::RequestClocks::default(),
-///     "f",
-/// )
-/// .unwrap();
-/// assert_eq!(site.site.parameters[0].0.as_str(), "x");
-/// ```
-///
-/// The same call selecting `f` by its `QualifiedName` compiles and locates
-/// `f`'s parameter:
-///
-/// ```
-/// # use fsl_replay::{call_site, CallSiteUnit, DependencyInput, Identifier, QualifiedName, SourceIdentity};
-/// # let unit = "language \"ix:native\" edition \"1-draft\";\n\
-/// #     profile v = \"filament.value.complete/v1\";\n\
-/// #     function f using v(x: Int[0, 9]): Integer pure { x + 5 }\n";
-/// let f = QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap();
-/// let parser = fsl_cst::ParserContext::new();
-/// let site = call_site(
-///     &parser,
-///     SourceIdentity::new("a", "u"),
-///     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
-///     &fsl_semantics::model::intake::ModelPackageInput::new(),
-///     &DependencyInput::default(),
-///     &fsl_replay::RequestClocks::default(),
-///     &f,
-/// )
-/// .unwrap();
-/// assert_eq!(site.site.parameters[0].0.as_str(), "x");
-/// ```
 #[implements("NFR-141-AC-10")]
 pub fn call_site<S: CallSiteSelection>(
     parser: &fsl_cst::ParserContext,

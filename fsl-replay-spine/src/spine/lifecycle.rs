@@ -27,65 +27,6 @@
 //! output carries the work each stage did ([`Staged::work`], FR-275-AC-5). The
 //! composition `parse`, `select`, `check`, `package` over a source returns
 //! the same bytes, stage and cause code the CLI's `compile` writes for it.
-//!
-//! # Wrong-stage input does not compile
-//!
-//! Raw source bytes are not a [`ParsedUnitSource`], and the control with the
-//! right type compiles:
-//!
-//! ```compile_fail,E0308
-//! # use fsl_replay::spine::{
-//! #     check, AdmittedModels, DependencyInput, SpineLimits, UnitCheckOptions,
-//! # };
-//! # use filament_exact::Cancel;
-//! let _ = check(
-//!     b"language \"ix:native\" edition \"1-draft\";",
-//!     UnitCheckOptions::new(
-//!         "fixture".to_owned(),
-//!         &AdmittedModels::default(),
-//!         &DependencyInput::default(),
-//!         SpineLimits::default(),
-//!         &Cancel::new(),
-//!     ),
-//! );
-//! ```
-//!
-//! ```
-//! # use fsl_replay::spine::{
-//! #     check, AdmittedModels, DependencyInput, ParsedUnitSource, SpineLimits, UnitCheckOptions,
-//! # };
-//! # use filament_exact::Cancel;
-//! fn control(parsed: &ParsedUnitSource) {
-//!     let _ = check(
-//!         parsed,
-//!         UnitCheckOptions::new(
-//!             "fixture".to_owned(),
-//!             &AdmittedModels::default(),
-//!             &DependencyInput::default(),
-//!             SpineLimits::default(),
-//!             &Cancel::new(),
-//!         ),
-//!     );
-//! }
-//! ```
-//!
-//! A [`ParsedUnitSource`] is not a [`CheckedUnit`], so it cannot be emitted:
-//!
-//! ```compile_fail
-//! # use fsl_replay::spine::{package, PackageEmissionLimits, ParsedUnitSource};
-//! # use filament_exact::Cancel;
-//! fn emit(parsed: &ParsedUnitSource) {
-//!     let _ = package(parsed, PackageEmissionLimits::default(), &Cancel::new());
-//! }
-//! ```
-//!
-//! ```
-//! # use fsl_replay::spine::{package, CheckedUnit, PackageEmissionLimits};
-//! # use filament_exact::Cancel;
-//! fn control(checked: &CheckedUnit) {
-//!     let _ = package(checked, PackageEmissionLimits::default(), &Cancel::new());
-//! }
-//! ```
 
 use crate::spine::DependencyInputExt as _;
 use fsl_replay_base::outcome::front_end_refusal::CompileRefusalExt as _;

@@ -166,46 +166,6 @@ impl ObjectEnvironmentDocument {
 /// (FR-098). It returns the bytes and the labels as the FR-071
 /// `object_environment` member.
 ///
-/// ```
-/// use fsl_replay::{
-///     write_object_environment, DeclarationKey, EnvironmentLabels, EnvironmentModel, EnvironmentObject,
-///     EnvironmentPopulation, SnapshotValue,
-/// };
-///
-/// let node = EnvironmentObject {
-///     key: "a".to_owned(),
-///     type_identity: DeclarationKey {
-///         package: "test/graph".to_owned(),
-///         node: "ix://test/graph/Node".to_owned(),
-///     },
-///     fields: vec![
-///         (
-///             "items".to_owned(),
-///             SnapshotValue::sequence(vec![SnapshotValue::integer("3")]),
-///         ),
-///         ("next".to_owned(), SnapshotValue::absent()),
-///     ],
-/// };
-/// let document = write_object_environment(
-///     EnvironmentLabels {
-///         authority: "agent-ix".to_owned(),
-///         identity: "ix://test/graph/environment".to_owned(),
-///     },
-///     &EnvironmentModel {
-///         identity: "test/graph".to_owned(),
-///     },
-///     &[EnvironmentPopulation {
-///         population: fsl_semantics::model::key::PopulationKey::decode(
-///             "ix://test/graph/G".to_owned(),
-///         ),
-///         complete: true,
-///         objects: vec![node],
-///     }],
-/// )
-/// .unwrap();
-/// assert_eq!(document.member().identity().identity, "ix://test/graph/environment");
-/// ```
-///
 /// # Errors
 ///
 /// [`ObjectEnvironmentWriteError`] when the document has no canonical form.
