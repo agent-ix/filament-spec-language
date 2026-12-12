@@ -196,3 +196,216 @@ pub fn recording_assessment_decision(
 pub use super::recording_workflow_bindings::{
     recording_assessment_native, recording_assessment_native_prefixes,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        assess_selected_recording_native, native_recording_operations, CheckedPackage,
+        NativeSubject, RecordingSelection,
+    };
+    use crate::counter::CounterStarts as _;
+    use filament_contract_model::{
+        NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+    };
+    use filament_exact::{Cancel, CancelCause};
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_eval::simulation::model::{ModelSystem, ReferenceBudget};
+    use fsl_eval::simulation::protocol::{ProtocolSystem, Sc};
+    use fsl_replay::NativeProtocolPrefixRefusal;
+    use ix_trace_rs::trace;
+    use std::sync::{Arc, Mutex};
+
+    fn with_original(
+        work: u64,
+        storage: u64,
+        run: impl FnOnce(&ProtocolSystem<'_, Sc>, &ReferenceBudget, &Cancel),
+    ) {
+        let document = crate::counter::symmetric_document();
+        let package = crate::counter::package_with_profiles(
+            &document,
+            "profile p = \"filament.protocol.finite-global/v1\";\n",
+            "protocol Flow using p over (input: M::Counter) on origin {
+                role R on M::Counter;
+                run sequence Main { event Started by R as (started: Boolean) { true }; }
+                finish End as (outcome: Boolean) { true };
+            }",
+        );
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("recording-operations", &[("a", 0)])];
+        let model = crate::counter::subject(
+            &package,
+            &documents,
+            initial,
+            &["a"],
+            crate::counter::UNLIMITED,
+        );
+        let mut subject = crate::protocol_analysis::protocol_subject_from_input(
+            model,
+            "Flow".to_owned(),
+            crate::counter::instance("a"),
+            vec![fsl_eval::model_subject::RoleBinding {
+                role: "R".to_owned(),
+                model: crate::counter::PACKAGE.to_owned(),
+            }],
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("genuine checked protocol subject");
+        let original = (
+            Arc::new(Mutex::new(NativeJoinBudget::new(work, storage))),
+            IdentityLimits {
+                input_bytes: 8_000_000,
+            },
+        );
+        let cancel = Cancel::new();
+        subject.model.simulation.input = subject
+            .model
+            .simulation
+            .input
+            .clone()
+            .with_reference_budget(Arc::clone(&original.0), original.1);
+        let model = ModelSystem::new(subject.model.simulation.clone()).expect("original model");
+        model.cancel_plan_with(&cancel);
+        let system = ProtocolSystem::new(model, &subject, Sc)
+            .expect("original protocol")
+            .with_identity_limits(original.1);
+        run(&system, &original, &cancel);
+    }
+
+    fn assert_entry_keeps_first(
+        native: NativeSubject<'_, '_, Sc>,
+        first: &NativeProtocolPrefixRefusal,
+    ) {
+        let before = native.original.0.lock().unwrap().consumed();
+        native.cancel.cancel(CancelCause::Requested);
+        let later = NativeSubject {
+            locus: NativeJoinLocus {
+                source: NativeJoinLocusSource::AdapterRow(99),
+                form: "later-recording-entry",
+            },
+            ..native
+        };
+        let limits = Default::default();
+        let error = assess_selected_recording_native(
+            &CheckedPackage::Source(
+                native
+                    .system
+                    .model()
+                    .input()
+                    .source_package()
+                    .expect("original source"),
+            ),
+            "Flow",
+            b"{}",
+            RecordingSelection {
+                population: None,
+                capacities: &[],
+                compensation_limits: &limits,
+                execution_instance: None,
+                workflow_bindings: None,
+            },
+            None,
+            later,
+            |_, _, _| panic!("first denial must precede recording admission and publication"),
+        )
+        .expect_err("the actual engine entry preserves the original stop");
+        assert_eq!(error.native_prefix(), Some(first));
+        assert_eq!(native.original.0.lock().unwrap().consumed(), before);
+    }
+
+    #[test]
+    #[trace("FR-895-AC-56", "FR-895-AC-57", "FR-895-AC-58")]
+    fn native_recording_entry_preserves_bound_charge_first_denials_after_cancel() {
+        for (work, storage, denied_kind, paid_kind) in [
+            (
+                0,
+                1_000_000,
+                NativeJoinChargeKind::Work,
+                NativeJoinChargeKind::Storage,
+            ),
+            (
+                1_000_000,
+                0,
+                NativeJoinChargeKind::Storage,
+                NativeJoinChargeKind::Work,
+            ),
+        ] {
+            with_original(work, storage, |system, original, cancel| {
+                let operations = native_recording_operations();
+                let locus = NativeJoinLocus {
+                    source: NativeJoinLocusSource::AdapterRow(17),
+                    form: "first-bound-recording-charge",
+                };
+                let native = NativeSubject {
+                    system,
+                    original,
+                    cancel,
+                    locus,
+                };
+                (operations.charge)(native, paid_kind, 3).expect("preconsumed original allowance");
+                let first =
+                    (operations.charge)(native, denied_kind, 1).expect_err("first unpaid charge");
+                assert!(
+                    matches!(&first, NativeProtocolPrefixRefusal::Budget { denied, locus: Some(actual), .. } if denied.kind == denied_kind && denied.amount == 1 && *actual == locus)
+                );
+                assert_entry_keeps_first(native, &first);
+            });
+        }
+    }
+
+    #[test]
+    #[trace(
+        "FR-895-AC-54",
+        "FR-895-AC-55",
+        "FR-895-AC-56",
+        "FR-895-AC-57",
+        "FR-895-AC-58"
+    )]
+    fn native_recording_entry_preserves_bound_json_first_denials_and_payload_owner() {
+        let payload: serde_json::Value = serde_json::from_str(
+            r#"{"record":[123456789012345678901234567890,"original owned text"]}"#,
+        )
+        .unwrap();
+        let pointer = payload["record"][1].as_str().unwrap().as_ptr();
+        with_original(1_000_000, 1_000_000, |system, original, cancel| {
+            let native = NativeSubject {
+                system,
+                original,
+                cancel,
+                locus: NativeJoinLocus {
+                    source: NativeJoinLocusSource::AdapterRow(18),
+                    form: "bound-json-owner",
+                },
+            };
+            let before = original.0.lock().unwrap().consumed();
+            (native_recording_operations().json_ownership)(native, &payload)
+                .expect("genuine bound JSON ownership");
+            let after = original.0.lock().unwrap().consumed();
+            assert!(after.work > before.work && after.storage > before.storage);
+            assert_eq!(payload["record"][1].as_str().unwrap().as_ptr(), pointer);
+        });
+        for (work, storage, denied_kind) in [
+            (0, 1_000_000, NativeJoinChargeKind::Work),
+            (1_000_000, 0, NativeJoinChargeKind::Storage),
+        ] {
+            with_original(work, storage, |system, original, cancel| {
+                let native = NativeSubject {
+                    system,
+                    original,
+                    cancel,
+                    locus: NativeJoinLocus {
+                        source: NativeJoinLocusSource::AdapterRow(19),
+                        form: "first-bound-json-owner",
+                    },
+                };
+                let first = (native_recording_operations().json_ownership)(native, &payload)
+                    .expect_err("original ownership allowance");
+                assert!(
+                    matches!(&first, NativeProtocolPrefixRefusal::Budget { denied, locus: Some(actual), .. } if denied.kind == denied_kind && *actual == native.locus)
+                );
+                assert_eq!(payload["record"][1].as_str().unwrap().as_ptr(), pointer);
+                assert_entry_keeps_first(native, &first);
+            });
+        }
+    }
+}
