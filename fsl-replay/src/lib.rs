@@ -356,6 +356,8 @@ pub use certificate::zone::{LuBounds, Zone, ZoneError};
 pub use certificate::zone_certificate::retention::ZoneCertificateScope;
 #[cfg(feature = "test-support")]
 pub use certificate::zone_certificate::AbstractPackageProvision;
+#[cfg(feature = "test-support")]
+pub use certificate::zone_certificate::AbstractModelJoinSupply;
 pub use certificate::zone_certificate::{
     check_free_delay_zone_certificate, check_state_graph_certificate, check_zone_certificate,
     check_zone_certificate_accounted, read_stored_certificate, AcceptanceSet, CertEdge, CertNode,

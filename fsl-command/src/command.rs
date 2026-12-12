@@ -5343,7 +5343,7 @@ fn handoff_clock_selections(
     // A selection the model derives is derived again on read, so it is not
     // written (FR-640): a hyper clause over two models has one for each trace.
     let derived =
-        fsl_replay::spine::RequestClocks::model_selections(checked.package()).unwrap_or_default();
+        fsl_replay::spine::request_model_selections(checked.package()).unwrap_or_default();
     let mut named: Vec<crate::package_inputs::ClockSelection> = Vec::new();
     for selection in selections {
         let (_, _, _, selection_span, selection_trace) =
@@ -5623,7 +5623,7 @@ fn check_sources<T>(
     let clocks = request.clocks.as_ref().unwrap_or(&default_clocks);
     let check_selections: Vec<_> = parsed
         .iter()
-        .flat_map(|unit| clocks.check_selections(unit))
+        .flat_map(|unit| fsl_replay::spine::request_check_selections(clocks, unit))
         .collect();
     let mut handoff_inventory = None;
     let (checked, package_selections) = if unit_list {
@@ -5668,9 +5668,11 @@ fn check_sources<T>(
             .ok_or(RunCause::EmptyCompileProgram)?;
         let units: Vec<_> = admitted.units().iter().collect();
         let selections = match clock_selections {
-            SourceClockSelections::Complete => clocks.package_selections(&checked, &units),
+            SourceClockSelections::Complete => {
+                fsl_replay::spine::request_package_selections(clocks, &checked, &units)
+            }
             SourceClockSelections::Available => {
-                clocks.available_package_selections(&checked, &units)
+                fsl_replay::spine::request_available_package_selections(clocks, &checked, &units)
             }
         }
         .map_err(|refusal| spine_failure(*refusal))?;
@@ -5720,9 +5722,15 @@ fn check_sources<T>(
         // An absent `clocks` member selects like an empty one: a clause whose
         // clock needs no configuration still binds its default selection.
         let selections = match clock_selections {
-            SourceClockSelections::Complete => clocks.package_selections(&checked, &[&parsed]),
+            SourceClockSelections::Complete => {
+                fsl_replay::spine::request_package_selections(clocks, &checked, &[&parsed])
+            }
             SourceClockSelections::Available => {
-                clocks.available_package_selections(&checked, &[&parsed])
+                fsl_replay::spine::request_available_package_selections(
+                    clocks,
+                    &checked,
+                    &[&parsed],
+                )
             }
         }
         .map_err(|refusal| spine_failure(*refusal))?;

@@ -35,144 +35,165 @@ enum MissingSelections {
     Defer,
 }
 
-impl RequestClocks {
-    fn get_for_source(
-        &self,
-        source: &fsl_foundation::source::provenance::RawSourceRef,
-        name: &str,
-    ) -> Option<&ClockConfiguration> {
-        if self
-            .program_source
-            .as_ref()
-            .is_some_and(|(authority, identity)| {
-                source.authority() == authority && source.identity() == identity
+#[implements("FR-640-AC-11")]
+fn get_for_source<'a>(
+    clocks: &'a RequestClocks,
+    source: &fsl_foundation::source::provenance::RawSourceRef,
+    name: &str,
+) -> Option<&'a ClockConfiguration> {
+    if clocks
+        .program_source
+        .as_ref()
+        .is_some_and(|(authority, identity)| {
+            source.authority() == authority && source.identity() == identity
+        })
+    {
+        clocks.members.get(name)
+    } else {
+        clocks.dependency_members.get(name)
+    }
+}
+
+#[implements("FR-640-AC-11")]
+fn is_program_source(
+    clocks: &RequestClocks,
+    source: &fsl_foundation::source::provenance::RawSourceRef,
+) -> bool {
+    clocks
+        .program_source
+        .as_ref()
+        .is_none_or(|(authority, identity)| {
+            source.authority() == authority && source.identity() == identity
+        })
+}
+
+/// The selections S3 reads before the checked graph exists: each
+/// `temporal` clause of `parsed` whose clock name has a timestamped-event
+/// or `timed` member, so S3 converts its `duration` windows to the
+/// timestamped-event clock's unit (FR-337 "Aggregate formula emission")
+/// and reads a role-clock timed clause's bounds in its `timed` unit
+/// (FR-933). Whether the selection fits is decided after the check, by
+/// [`request_package_selections`].
+#[implements("FR-337-AC-15", "FR-933-AC-2")]
+pub fn request_check_selections(
+    clocks: &RequestClocks,
+    parsed: &ParsedUnitSource,
+) -> Vec<TemporalClockSelection> {
+    let source = parsed.source().reference();
+    parsed
+        .unit()
+        .forms()
+        .iter()
+        .filter_map(|form| {
+            let fsl_forms::DeclarationForm::Temporal(clause) = form.form() else {
+                return None;
+            };
+            // FR-610 "Unwritten clock": a clause with no `clock` reads the
+            // role `default`.
+            let role = clause
+                .clock
+                .as_ref()
+                .map_or(fsl_semantics::check::DEFAULT_CLOCK_ROLE, |clock| {
+                    clock.text.as_str()
+                });
+            let clock = get_for_source(clocks, source, role)?;
+            matches!(
+                clock,
+                ClockConfiguration::TimestampedEvent { .. } | ClockConfiguration::Timed { .. }
+            )
+            .then(|| {
+                fsl_package::temporal_clock_selection(source.clone(), form.span(), clock.clone())
             })
-        {
-            self.members.get(name)
-        } else {
-            self.dependency_members.get(name)
-        }
-    }
+        })
+        .collect()
+}
 
-    fn is_program_source(&self, source: &fsl_foundation::source::provenance::RawSourceRef) -> bool {
-        self.program_source
-            .as_ref()
-            .is_none_or(|(authority, identity)| {
-                source.authority() == authority && source.identity() == identity
-            })
-    }
+/// The selection of every clock-bearing temporal clause, hyper clause,
+/// finite trace-set hyper clause, protocol `await` and `compensate`
+/// template of `checked`, in source order, or the FR-640 refusal at stage
+/// `emit`. `parsed` are the program's parsed units, which locate a refusal
+/// at the declaration's clock argument or finite hyper domain binder. A
+/// member is unused when no declaration of the program or of any library
+/// unit it compiles with (FR-099) takes its configuration from `clocks`.
+#[implements("FR-640-AC-3")]
+pub fn request_package_selections(
+    clocks: &RequestClocks,
+    checked: &CheckedUnit,
+    parsed: &[&ParsedUnitSource],
+) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
+    package_selections_with(clocks, checked, parsed, MissingSelections::Refuse)
+}
 
-    /// The selections S3 reads before the checked graph exists: each
-    /// `temporal` clause of `parsed` whose clock name has a timestamped-event
-    /// or `timed` member, so S3 converts its `duration` windows to the
-    /// timestamped-event clock's unit (FR-337 "Aggregate formula emission")
-    /// and reads a role-clock timed clause's bounds in its `timed` unit
-    /// (FR-933). Whether the selection fits is decided after the check, by
-    /// [`Self::package_selections`].
-    pub fn check_selections(&self, parsed: &ParsedUnitSource) -> Vec<TemporalClockSelection> {
-        let source = parsed.source().reference();
-        parsed
-            .unit()
-            .forms()
-            .iter()
-            .filter_map(|form| {
-                let fsl_forms::DeclarationForm::Temporal(clause) = form.form() else {
-                    return None;
-                };
-                // FR-610 "Unwritten clock": a clause with no `clock` reads the
-                // role `default`.
-                let role = clause
-                    .clock
-                    .as_ref()
-                    .map_or(fsl_semantics::check::DEFAULT_CLOCK_ROLE, |clock| {
-                        clock.text.as_str()
-                    });
-                let clock = self.get_for_source(source, role)?;
-                matches!(
-                    clock,
-                    ClockConfiguration::TimestampedEvent { .. } | ClockConfiguration::Timed { .. }
-                )
-                .then(|| {
-                    fsl_package::temporal_clock_selection(
-                        source.clone(),
-                        form.span(),
-                        clock.clone(),
-                    )
-                })
-            })
-            .collect()
-    }
+/// The available selections for FR-621 item settlement. An absent
+/// configured selection is deferred to the item or artifact that needs
+/// it; supplied configurations retain the ordinary validation.
+///
+/// # Errors
+///
+/// Retains the ordinary reserved-name, wrong-kind and unused-member
+/// refusals, and failures deriving a model subject's configuration.
+#[implements("FR-621-AC-31")]
+pub fn request_available_package_selections(
+    clocks: &RequestClocks,
+    checked: &CheckedUnit,
+    parsed: &[&ParsedUnitSource],
+) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
+    package_selections_with(clocks, checked, parsed, MissingSelections::Defer)
+}
 
-    /// The selection of every clock-bearing temporal clause, hyper clause,
-    /// finite trace-set hyper clause, protocol `await` and `compensate`
-    /// template of `checked`, in source order, or the FR-640 refusal at stage
-    /// `emit`. `parsed` are the program's parsed units, which locate a refusal
-    /// at the declaration's clock argument or finite hyper domain binder. A
-    /// member is unused when no declaration of the program or of any library
-    /// unit it compiles with (FR-099) takes its configuration from `clocks`.
-    #[implements("FR-640-AC-3")]
-    pub fn package_selections(
-        &self,
-        checked: &CheckedUnit,
-        parsed: &[&ParsedUnitSource],
-    ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
-        self.package_selections_with(checked, parsed, MissingSelections::Refuse)
-    }
-
-    /// The available selections for FR-621 item settlement. An absent
-    /// configured selection is deferred to the item or artifact that needs
-    /// it; supplied configurations retain the ordinary validation.
-    ///
-    /// # Errors
-    ///
-    /// Retains the ordinary reserved-name, wrong-kind and unused-member
-    /// refusals, and failures deriving a model subject's configuration.
-    #[implements("FR-621-AC-31")]
-    pub fn available_package_selections(
-        &self,
-        checked: &CheckedUnit,
-        parsed: &[&ParsedUnitSource],
-    ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
-        self.package_selections_with(checked, parsed, MissingSelections::Defer)
-    }
-
-    #[implements("FR-621-AC-31", "FR-640-AC-3")]
-    fn package_selections_with(
-        &self,
-        checked: &CheckedUnit,
-        parsed: &[&ParsedUnitSource],
-        missing: MissingSelections,
-    ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
-        let package = checked.package();
-        let mut used = BTreeSet::new();
-        let selections = self.selections(
-            package,
-            &ClockLocator::new(parsed.iter().copied()),
-            &mut used,
-            missing,
-        )?;
-        let mut pending: Vec<&pkg::CheckedPackage> =
-            package.dependencies().values().map(AsRef::as_ref).collect();
-        while let Some(library) = pending.pop() {
-            for declaration in declarations(library).map_err(canonical_identity_refusal)? {
-                if declaration.model.is_none()
-                    && configured_kind(declaration.profile).is_some()
-                    && self
-                        .get_for_source(&declaration.source, declaration.clock)
-                        .is_some()
-                {
-                    used.insert((
-                        self.is_program_source(&declaration.source),
-                        declaration.clock.to_owned(),
-                    ));
-                }
+#[implements("FR-621-AC-31", "FR-640-AC-3")]
+fn package_selections_with(
+    clocks: &RequestClocks,
+    checked: &CheckedUnit,
+    parsed: &[&ParsedUnitSource],
+    missing: MissingSelections,
+) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
+    let package = checked.package();
+    let mut used = BTreeSet::new();
+    let selections = selections(
+        clocks,
+        package,
+        &ClockLocator::new(parsed.iter().copied()),
+        &mut used,
+        missing,
+    )?;
+    let mut pending: Vec<&pkg::CheckedPackage> =
+        package.dependencies().values().map(AsRef::as_ref).collect();
+    while let Some(library) = pending.pop() {
+        for declaration in declarations(library).map_err(canonical_identity_refusal)? {
+            if declaration.model.is_none()
+                && configured_kind(declaration.profile).is_some()
+                && get_for_source(clocks, &declaration.source, declaration.clock).is_some()
+            {
+                used.insert((
+                    is_program_source(clocks, &declaration.source),
+                    declaration.clock.to_owned(),
+                ));
             }
-            pending.extend(library.dependencies().values().map(AsRef::as_ref));
         }
-        if let Some(name) = self
-            .members
+        pending.extend(library.dependencies().values().map(AsRef::as_ref));
+    }
+    if let Some(name) = clocks
+        .members
+        .keys()
+        .find(|name| !used.contains(&(true, (*name).clone())))
+    {
+        return Err(emit_refusal(
+            fsl_package_base::internal::clock_selection_refusal(
+                ClockSelectionCause::UnusedClockSelection,
+                name.clone(),
+                None,
+                None,
+                None,
+            ),
+            None,
+        ));
+    }
+    if clocks.program_source.is_some() {
+        if let Some(name) = clocks
+            .dependency_members
             .keys()
-            .find(|name| !used.contains(&(true, (*name).clone())))
+            .find(|name| !used.contains(&(false, (*name).clone())))
         {
             return Err(emit_refusal(
                 fsl_package_base::internal::clock_selection_refusal(
@@ -185,186 +206,168 @@ impl RequestClocks {
                 None,
             ));
         }
-        if self.program_source.is_some() {
-            if let Some(name) = self
-                .dependency_members
-                .keys()
-                .find(|name| !used.contains(&(false, (*name).clone())))
-            {
+    }
+    Ok(selections)
+}
+
+/// The selections of the declarations of `package` that read their
+/// binding from a model subject (FR-640 "Behavior"): the configuration is
+/// derived from the model's binding and the declaration's profile, so no
+/// `clocks` member serves them. A declaration that reads a named role
+/// clock takes no selection here.
+///
+/// # Errors
+///
+/// The FR-763 refusal of an event-position model trace whose parameters
+/// do not identify one sequence authority.
+#[implements("FR-640-AC-7", "FR-640-AC-12")]
+pub fn request_model_selections(
+    package: &pkg::CheckedPackage,
+) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
+    let mut selections = Vec::new();
+    for declaration in declarations(package).map_err(canonical_identity_refusal)? {
+        if configured_kind(declaration.profile).is_none() {
+            continue;
+        }
+        let Some(traces) = &declaration.model else {
+            continue;
+        };
+        for (trace, clock) in derived_configurations(&declaration, traces)?.unwrap_or_default() {
+            let selection = fsl_package::temporal_clock_selection(
+                declaration.source.clone(),
+                declaration.span,
+                clock,
+            );
+            selections.push(
+                fsl_package_base::internal::temporal_clock_selection_with_trace(
+                    selection,
+                    trace.map(Into::into),
+                ),
+            );
+        }
+    }
+    Ok(selections)
+}
+
+/// The selections of one library unit's checked `package` (FR-640, FR-099):
+/// its declarations read the same `clocks` members as the program's.
+/// Whether a member is unused is decided over the whole request, by
+/// [`request_package_selections`].
+#[implements("FR-640-AC-9")]
+pub(crate) fn request_library_selections(
+    clocks: &RequestClocks,
+    package: &pkg::CheckedPackage,
+    locator: &ClockLocator,
+) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
+    selections(
+        clocks,
+        package,
+        locator,
+        &mut BTreeSet::new(),
+        MissingSelections::Refuse,
+    )
+}
+
+/// The selections of `package`'s own declarations, recording in `used`
+/// each clock name a member served.
+#[implements("FR-621-AC-31", "FR-640-AC-3")]
+fn selections(
+    clocks: &RequestClocks,
+    package: &pkg::CheckedPackage,
+    locator: &ClockLocator,
+    used: &mut BTreeSet<(bool, String)>,
+    missing: MissingSelections,
+) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
+    if let Some(name) = clocks
+        .members
+        .keys()
+        .chain(clocks.dependency_members.keys())
+        .find(|name| is_model_binding_name(name))
+    {
+        return Err(emit_refusal(
+            fsl_package_base::internal::clock_selection_refusal(
+                ClockSelectionCause::ReservedClockName,
+                name.clone(),
+                None,
+                None,
+                None,
+            ),
+            None,
+        ));
+    }
+    let mut selections = Vec::new();
+    for declaration in declarations(package).map_err(canonical_identity_refusal)? {
+        let Some(expected) = configured_kind(declaration.profile) else {
+            continue;
+        };
+        let clocks = if let Some(traces) = &declaration.model {
+            // A model subject: the model supplies the binding, and the
+            // configuration is derived from it and the profile.
+            let Some(clocks) = derived_configurations(&declaration, traces)? else {
+                continue;
+            };
+            clocks
+        } else if is_model_binding_name(declaration.clock) {
+            continue;
+        } else {
+            let at_fault = || {
+                fsl_package_base::internal::clock_selection_declaration(
+                    declaration.name.to_owned(),
+                    declaration.profile,
+                )
+            };
+            let locus = region(
+                &declaration.source,
+                locator.clock_span(&declaration.source, declaration.span),
+            );
+            let Some(clock) = get_for_source(clocks, &declaration.source, declaration.clock) else {
+                if matches!(missing, MissingSelections::Defer) {
+                    continue;
+                }
                 return Err(emit_refusal(
                     fsl_package_base::internal::clock_selection_refusal(
-                        ClockSelectionCause::UnusedClockSelection,
-                        name.clone(),
-                        None,
+                        ClockSelectionCause::MissingClockSelection,
+                        declaration.clock.to_owned(),
+                        Some(at_fault()),
                         None,
                         None,
                     ),
-                    None,
+                    locus,
+                ));
+            };
+            if clock_kind(clock) != expected {
+                return Err(emit_refusal(
+                    fsl_package_base::internal::clock_selection_refusal(
+                        ClockSelectionCause::ClockKindMismatch,
+                        declaration.clock.to_owned(),
+                        Some(at_fault()),
+                        Some(clock_kind(clock)),
+                        None,
+                    ),
+                    locus,
                 ));
             }
-        }
-        Ok(selections)
-    }
-
-    /// The selections of the declarations of `package` that read their
-    /// binding from a model subject (FR-640 "Behavior"): the configuration is
-    /// derived from the model's binding and the declaration's profile, so no
-    /// `clocks` member serves them. A declaration that reads a named role
-    /// clock takes no selection here.
-    ///
-    /// # Errors
-    ///
-    /// The FR-763 refusal of an event-position model trace whose parameters
-    /// do not identify one sequence authority.
-    pub fn model_selections(
-        package: &pkg::CheckedPackage,
-    ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
-        let mut selections = Vec::new();
-        for declaration in declarations(package).map_err(canonical_identity_refusal)? {
-            if configured_kind(declaration.profile).is_none() {
-                continue;
-            }
-            let Some(traces) = &declaration.model else {
-                continue;
-            };
-            for (trace, clock) in derived_configurations(&declaration, traces)?.unwrap_or_default()
-            {
-                let selection = fsl_package::temporal_clock_selection(
-                    declaration.source.clone(),
-                    declaration.span,
-                    clock,
-                );
-                selections.push(
-                    fsl_package_base::internal::temporal_clock_selection_with_trace(
-                        selection,
-                        trace.map(Into::into),
-                    ),
-                );
-            }
-        }
-        Ok(selections)
-    }
-
-    /// The selections of one library unit's checked `package` (FR-640, FR-099):
-    /// its declarations read the same `clocks` members as the program's.
-    /// Whether a member is unused is decided over the whole request, by
-    /// [`Self::package_selections`].
-    #[implements("FR-640-AC-9")]
-    pub(crate) fn library_selections(
-        &self,
-        package: &pkg::CheckedPackage,
-        locator: &ClockLocator,
-    ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
-        self.selections(
-            package,
-            locator,
-            &mut BTreeSet::new(),
-            MissingSelections::Refuse,
-        )
-    }
-
-    /// The selections of `package`'s own declarations, recording in `used`
-    /// each clock name a member served.
-    #[implements("FR-621-AC-31", "FR-640-AC-3")]
-    fn selections(
-        &self,
-        package: &pkg::CheckedPackage,
-        locator: &ClockLocator,
-        used: &mut BTreeSet<(bool, String)>,
-        missing: MissingSelections,
-    ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
-        if let Some(name) = self
-            .members
-            .keys()
-            .chain(self.dependency_members.keys())
-            .find(|name| is_model_binding_name(name))
-        {
-            return Err(emit_refusal(
-                fsl_package_base::internal::clock_selection_refusal(
-                    ClockSelectionCause::ReservedClockName,
-                    name.clone(),
-                    None,
-                    None,
-                    None,
-                ),
-                None,
+            used.insert((
+                is_program_source(clocks, &declaration.source),
+                declaration.clock.to_owned(),
             ));
+            vec![(None, clock.clone())]
+        };
+        for (trace, clock) in clocks {
+            let selection = fsl_package::temporal_clock_selection(
+                declaration.source.clone(),
+                declaration.span,
+                clock,
+            );
+            selections.push(
+                fsl_package_base::internal::temporal_clock_selection_with_trace(
+                    selection,
+                    trace.map(Into::into),
+                ),
+            );
         }
-        let mut selections = Vec::new();
-        for declaration in declarations(package).map_err(canonical_identity_refusal)? {
-            let Some(expected) = configured_kind(declaration.profile) else {
-                continue;
-            };
-            let clocks = if let Some(traces) = &declaration.model {
-                // A model subject: the model supplies the binding, and the
-                // configuration is derived from it and the profile.
-                let Some(clocks) = derived_configurations(&declaration, traces)? else {
-                    continue;
-                };
-                clocks
-            } else if is_model_binding_name(declaration.clock) {
-                continue;
-            } else {
-                let at_fault = || {
-                    fsl_package_base::internal::clock_selection_declaration(
-                        declaration.name.to_owned(),
-                        declaration.profile,
-                    )
-                };
-                let locus = region(
-                    &declaration.source,
-                    locator.clock_span(&declaration.source, declaration.span),
-                );
-                let Some(clock) = self.get_for_source(&declaration.source, declaration.clock)
-                else {
-                    if matches!(missing, MissingSelections::Defer) {
-                        continue;
-                    }
-                    return Err(emit_refusal(
-                        fsl_package_base::internal::clock_selection_refusal(
-                            ClockSelectionCause::MissingClockSelection,
-                            declaration.clock.to_owned(),
-                            Some(at_fault()),
-                            None,
-                            None,
-                        ),
-                        locus,
-                    ));
-                };
-                if clock_kind(clock) != expected {
-                    return Err(emit_refusal(
-                        fsl_package_base::internal::clock_selection_refusal(
-                            ClockSelectionCause::ClockKindMismatch,
-                            declaration.clock.to_owned(),
-                            Some(at_fault()),
-                            Some(clock_kind(clock)),
-                            None,
-                        ),
-                        locus,
-                    ));
-                }
-                used.insert((
-                    self.is_program_source(&declaration.source),
-                    declaration.clock.to_owned(),
-                ));
-                vec![(None, clock.clone())]
-            };
-            for (trace, clock) in clocks {
-                let selection = fsl_package::temporal_clock_selection(
-                    declaration.source.clone(),
-                    declaration.span,
-                    clock,
-                );
-                selections.push(
-                    fsl_package_base::internal::temporal_clock_selection_with_trace(
-                        selection,
-                        trace.map(Into::into),
-                    ),
-                );
-            }
-        }
-        Ok(selections)
     }
+    Ok(selections)
 }
 
 /// What the parsed units of one checked package tell a clock selection that
@@ -792,8 +795,10 @@ pub(crate) fn check_clock_refusal(
 mod replay_clock_tests {
     use super::*;
     use filament_contract_model::ClockConfiguration;
+    use ix_trace_rs::trace;
 
     #[test]
+    #[trace("FR-640-AC-11")]
     fn replay_clock_names_are_scoped_to_program_and_dependency_sources() {
         let program =
             fsl_foundation::source::provenance::RawSourceRef::new("test", "program").unwrap();
@@ -813,13 +818,13 @@ mod replay_clock_tests {
         .unwrap();
 
         assert_eq!(
-            clocks.get_for_source(&program, "shared"),
+            get_for_source(&clocks, &program, "shared"),
             Some(&program_clock)
         );
         assert_eq!(
-            clocks.get_for_source(&library, "shared"),
+            get_for_source(&clocks, &library, "shared"),
             Some(&dependency_clock)
         );
-        assert_eq!(clocks.get_for_source(&library, "program-only"), None);
+        assert_eq!(get_for_source(&clocks, &library, "program-only"), None);
     }
 }

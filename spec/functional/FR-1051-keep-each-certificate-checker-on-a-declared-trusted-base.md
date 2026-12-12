@@ -189,7 +189,7 @@ tests (AC-8).
 | B-9 | Position automaton and monitor key data | the position automaton of `fsl_eval_kernel::automaton` (`position_automaton` and the types it returns and reads: clocked edges, reads, stamps, window claims, atoms, letters, state ids, automaton errors); shared monitor key and context data types, with only byte-buffer wrapping, reading and canonical encoding of already supplied context fields | the items the check's data records under B-9; no monitor, formula translation, context derivation or state-key derivation function |
 | B-10 | Declared route table and locked-run mapping | `fsl-eval`: the declaration of the route admission table (its rows and the names of the conditions each row tests, FSpec FR-421 "Closed and strict conditions") and of the mapping from a claim monitor kind and reading to the value of a locked run (FSpec FR-416 "How claims read a time-lock"), as data only. No function that tests a condition or reads a subject | data items only (constants, statics, type items) |
 | B-11 | Replay services | `request`, `bounds`, `limits`, `identity`, `execute`, `spine`, `application`, `model_check::identity`, `model_check::limits`, `outcome`, `spine_eval_api` | type items |
-| B-12 | Replay codecs and result data | `reference_codec`, `product_action`, `outcome`, `outcome::counterexample`, `probability_certificate::document`, `probability_certificate::document::value_bounds`, `result`, `result::wire`, `proof_result`, `witness`, `task_transition`, `exact_probabilistic`, `hybrid`, `protocol_analysis`, `model_check::counterexample`, `model_check::hyper_counterexample`, `model_check::graph_settle`, `model_check::outcome`, `model_check::state_graph`, `model_check::item`, `not_digitisable`, `written_operation`, `shared_wire`, `shared_wire::bound`, `shared_wire::dbm`, `shared_wire::graph_evidence`, `shared_wire::rational`, `shared_wire::state`, `shared_wire::transition` | type items |
+| B-12 | Replay codecs and result data | `reference_codec`, `product_action`, `outcome`, `outcome::counterexample`, `probability_certificate::document`, `probability_certificate::document::value_bounds`, `result`, `result::wire`, `proof_result`, `witness`, `task_transition`, `exact_probabilistic`, `hybrid`, `protocol_analysis`, `model_check::counterexample`, `model_check::hyper_counterexample`, `model_check::graph_settle`, `model_check::outcome`, `model_check::state_graph`, `model_check::item`, `not_digitisable`, `written_operation`, `shared_wire`, `shared_wire::bound`, `shared_wire::dbm`, `shared_wire::graph_evidence`, `shared_wire::rational`, `shared_wire::state`, `shared_wire::transition` | type items, plus the individual plain-data evidence type `fsl_replay::certificate::zone_certificate::AbstractModelJoinSupply` |
 | B-13 | Plan certificate evaluation | `fsl_eval::automaton::policy`, `fsl_eval::semantic_incomplete`, `fsl_eval::value::collections`, `fsl_eval::value::expression` | the items the check's data records |
 | B-14 | Moved model StateKey | `fsl_eval_kernel` | the items the check's data records |
 | B-15 | Shared task-transition data (narrows B-1) | `fsl_foundation::task_transition` | type items |
@@ -264,8 +264,8 @@ implementations.
 - `fsl_foundation::task_transition::TaskTransitionIdentity`
 
 The checker guard tests that these types are accepted while a method on one
-of them is still rejected. B-12 now holds 137 type items; B-15 holds 3; the
-combined count remains 140.
+of them is still rejected. B-12 now holds 138 type items; B-15 holds 3; the
+combined count is 141.
 
 #### Native interface data (B-12)
 
@@ -276,6 +276,7 @@ interface data definition:
 - `fsl_eval_kernel::automaton::capture_vector::CaptureBound`
 - `fsl_eval_kernel::automaton::capture_vector::CaptureVector`
 - `fsl_eval_kernel::automaton::capture_vector::CapturedLane`
+- `fsl_replay::certificate::zone_certificate::AbstractModelJoinSupply`
 - `fsl_replay::target::ModelSubjectTarget`
 - `fsl_replay::target::ReplayTarget`
 - `fsl_replay::hybrid_replay::certificate::wire::HybridCertificate`

@@ -46,7 +46,7 @@ fn settle_under_statuses(
             |value| Some(value <= 2)
         },
     };
-    let temporal_clock_selections = fsl_replay::RequestClocks::model_selections(&package)
+    let temporal_clock_selections = fsl_replay::spine::request_model_selections(&package)
         .expect("the temporal declaration has valid clock selections");
     let mut certificate_request = world.request_in(
         &package,
