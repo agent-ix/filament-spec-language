@@ -124,7 +124,7 @@ pub(crate) fn refinement_provisions(
     let identity = fsl_semantics::library::LibraryName::new(emission.package().name())
         .expect("the abstract package has a library identity");
     let mut admitted = fsl_package::AdmittedPackages::default();
-    fsl_package_read::read_import_view(
+    fsl_package::test_support::read_import_view(
         emission.package(),
         emission.artifact_identity().clone(),
         identity.clone(),

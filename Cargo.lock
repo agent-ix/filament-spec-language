@@ -1241,7 +1241,6 @@ dependencies = [
  "fsl-monitor",
  "fsl-package",
  "fsl-package-base",
- "fsl-package-read",
  "fsl-proptest-policy",
  "fsl-replay",
  "fsl-route",

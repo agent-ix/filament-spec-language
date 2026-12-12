@@ -205,12 +205,12 @@ fn changing_refinement_diagnostic_source_preserves_verdict_and_stored_certificat
     // an intentionally wrong expected name, varying only the source.
     let (provision, abstract_package) = refinement_provisions(&world);
     let reader_locus = |artifact_identity: &RawSourceRef| {
-        let result = fsl_package_read::read_import_view(
+        let result = fsl_package::test_support::read_import_view(
             &abstract_package.package,
             artifact_identity.clone(),
             fsl_semantics::library::LibraryName::new("test/different-package").unwrap(),
             world.concrete_request().packages,
-            &mut fsl_package_read::AdmittedPackages::default(),
+            &mut fsl_package::AdmittedPackages::default(),
             world.concrete_request().emit.read_limits(),
             &provision.closure,
         );
