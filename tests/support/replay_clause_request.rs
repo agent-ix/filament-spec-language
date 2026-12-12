@@ -142,3 +142,60 @@ pub(crate) fn config_version_current_selection(
         },
     }
 }
+/// An invocation document naming `attemptUpdate` on `ConfigVersion`, self
+/// `self_key`, `pre_ref`/`post_ref` as its pre/post snapshots, no
+/// parameters, boolean `result`, and an empty `created`/`deleted` -- FR-105's
+/// own frame modifies only `versionNumber`, never creates or deletes.
+pub(crate) fn config_version_invocation_bytes(
+    label: &DocumentRef,
+    pre_ref: &DocumentRef,
+    post_ref: &DocumentRef,
+    self_key: &str,
+) -> Vec<u8> {
+    let population = config_version_population_identity();
+    let value = json!({
+        "format": "filament.state.invocation/v1",
+        "identity": document_identity_json(label),
+        "model": {
+            "identity": CONFIG_VERSION_PACKAGE_IDENTITY,
+        },
+        "context": config_version_type(),
+        "operation": "attemptUpdate",
+        "self": {"population": population, "key": self_key},
+        "pre": {
+            "identity": document_identity_json(pre_ref),
+        },
+        "post": {
+            "identity": document_identity_json(post_ref),
+        },
+        "parameters": {},
+        "result": {"boolean": true},
+        "created": [],
+        "deleted": [],
+    });
+    value.to_string().into_bytes()
+}
+/// Builds `name`'s `DocumentRef`, calls `build` with it to produce the
+/// document's bytes (a document's own identity fields, but never its digest,
+/// are named inside its bytes), then relabels with the real digest computed
+/// over those bytes.
+pub(crate) fn document_ref_and_bytes(
+    name: &str,
+    build: impl FnOnce(&DocumentRef) -> Vec<u8>,
+) -> (DocumentRef, Vec<u8>) {
+    let label = config_version_document_ref(name);
+    let bytes = build(&label);
+    (label, bytes)
+}
+/// FR-766-AC-5 (TC-2195): the `AtMostOne` unit, whose `count<One>` over a
+/// two-element sequence can reach 2, with `One` spelled `one`.
+pub(crate) fn at_most_one(one: &str) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
+    let (base, packages) = config_version_unit_and_packages();
+    let unit = format!(
+        "{base}type One = {one};\n\
+         function pair using v(a: Int[0, 1000]): Sequence<Int[0, 1000]>[0, 2] pure {{ sequence[a, a] }}\n\
+         invariant AtMostOne using v on Config::ConfigVersion at current \
+         {{ count<One>(m in pair(self.versionNumber): m >= 0) <= 1 }}\n"
+    );
+    (unit, packages)
+}

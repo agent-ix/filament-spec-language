@@ -29,3 +29,11 @@ mod clause_request_fixture;
 #[cfg(test)]
 #[path = "../../tests/support/replay_nodes_fixture.rs"]
 mod nodes_fixture;
+#[cfg(test)]
+extern crate self as fsl_replay_clause;
+#[cfg(test)]
+#[path = "../../tests/support/replay_frame_fixture.rs"]
+mod frame_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_clause_compile.rs"]
+mod clause_compile_fixture;

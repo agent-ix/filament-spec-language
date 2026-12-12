@@ -1808,3 +1808,13 @@ mod nodes_fixture;
 mod clause_observation_outcome_tests;
 #[cfg(test)]
 mod clause_function_outcome_tests;
+#[cfg(test)]
+#[path = "../../tests/support/replay_frame_fixture.rs"]
+mod frame_fixture;
+#[cfg(test)]
+mod clause_frame_outcome_tests;
+#[cfg(test)]
+#[path = "../../tests/support/replay_clause_compile.rs"]
+mod clause_compile_fixture;
+#[cfg(test)]
+mod clause_path_outcome_tests;

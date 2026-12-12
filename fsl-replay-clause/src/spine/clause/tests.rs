@@ -37,8 +37,11 @@ use fsl_semantics::model::observation::{
 };
 use ix_trace_rs::trace;
 use serde_json::json;
+use crate::clause_compile_fixture::{compose, compiled};
+use crate::composition_fixture::ComposedUnit;
 use crate::nodes_fixture::{PACKAGE_IDENTITY, node_type, population_identity, domain_document,
     unit_and_packages, model_header_json, snapshot_bytes, no_cycle_selection, request, no_cycle_request};
+use crate::clause_request_fixture::{config_version_invocation_bytes, document_ref_and_bytes};
 use crate::clause_request_fixture::{source, document_identity_json,
     config_version_request_for, config_version_request, config_version_document_ref,
     config_version_objects, config_version_snapshot, config_version_current_selection};
@@ -56,66 +59,9 @@ use super::{
 };
 use fsl_replay_spine::spine::Call;
 use fsl_replay_spine::spine::{
-    default_accounting, CompileRefusal, ComposedUnit, DependencyInput, SpineLimits, SuppliedLibrary,
+    default_accounting, CompileRefusal, DependencyInput, SpineLimits, SuppliedLibrary,
 };
 
-// Keep the oracle where the private fixture's actual package input is owned.
-// Original refusals remain typed refusals; only a successful public S4 emission
-// reaches the strict formatted-package comparison.
-fn compose(
-    identity: fsl_foundation::SourceIdentity,
-    path: &str,
-    bytes: &[u8],
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-) -> Result<ComposedUnit, Box<fsl_replay_spine::spine::CompileRefusal>> {
-    let original = fsl_replay_spine::spine::compose(
-        identity.clone(),
-        path,
-        bytes,
-        packages,
-        dependencies,
-        limits,
-    )?;
-    let parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(
-        &parser_context,
-        identity.clone(),
-        path,
-        bytes,
-        limits.source,
-    )
-    .expect("the original fixture passed S1");
-    let formatted = fsl_cst::format::format_with_limit(&parsed, usize::MAX)
-        .expect("the admitted private fixture formats");
-    let mut formatted_limits = limits;
-    formatted_limits.source.source_bytes = limits.source.source_bytes.max(formatted.len());
-    let formatted_identity = identity;
-    let reparsed = fsl_cst::parse(
-        &parser_context,
-        formatted_identity.clone(),
-        path,
-        formatted.as_bytes(),
-        formatted_limits.source,
-    )
-    .expect("formatted S1 retains the owning limits");
-    assert_eq!(
-        fsl_cst::format::format_with_limit(&reparsed, usize::MAX).unwrap(),
-        formatted,
-        "{path}: private fixture second-pass bytes",
-    );
-    fsl_replay_spine::spine::compose(
-        formatted_identity,
-        path,
-        formatted.as_bytes(),
-        packages,
-        dependencies,
-        formatted_limits,
-    )
-    .unwrap_or_else(|refusal| panic!("{path}: formatted private fixture refuses: {refusal:?}"));
-    Ok(original)
-}
 
 #[trace("FR-003-AC-9")]
 #[test]
@@ -140,18 +86,6 @@ fn private_clause_source_generators_keep_format_identity() {
 
 
 
-fn compiled() -> ComposedUnit {
-    let (unit, packages) = unit_and_packages();
-    compose(
-        source(),
-        "clause-run.native",
-        unit.as_bytes(),
-        &packages,
-        &DependencyInput::default(),
-        SpineLimits::default(),
-    )
-    .unwrap_or_else(|refusal| panic!("compile refused: {refusal:?}"))
-}
 
 
 /// A `Node` object reference in a single hand-picked universe -- the
@@ -1941,39 +1875,6 @@ fn config_version_invocation_snapshot(
     value.to_string().into_bytes()
 }
 
-/// An invocation document naming `attemptUpdate` on `ConfigVersion`, self
-/// `self_key`, `pre_ref`/`post_ref` as its pre/post snapshots, no
-/// parameters, boolean `result`, and an empty `created`/`deleted` -- FR-105's
-/// own frame modifies only `versionNumber`, never creates or deletes.
-fn config_version_invocation_bytes(
-    label: &DocumentRef,
-    pre_ref: &DocumentRef,
-    post_ref: &DocumentRef,
-    self_key: &str,
-) -> Vec<u8> {
-    let population = config_version_population_identity();
-    let value = json!({
-        "format": "filament.state.invocation/v1",
-        "identity": document_identity_json(label),
-        "model": {
-            "identity": CONFIG_VERSION_PACKAGE_IDENTITY,
-        },
-        "context": config_version_type(),
-        "operation": "attemptUpdate",
-        "self": {"population": population, "key": self_key},
-        "pre": {
-            "identity": document_identity_json(pre_ref),
-        },
-        "post": {
-            "identity": document_identity_json(post_ref),
-        },
-        "parameters": {},
-        "result": {"boolean": true},
-        "created": [],
-        "deleted": [],
-    });
-    value.to_string().into_bytes()
-}
 
 /// A `ClauseSelection` naming `clause_name` (a precondition/postcondition)
 /// over the invocation at `label`.
@@ -2011,18 +1912,6 @@ impl InvocationVersions {
     }
 }
 
-/// Builds `name`'s `DocumentRef`, calls `build` with it to produce the
-/// document's bytes (a document's own identity fields, but never its digest,
-/// are named inside its bytes), then relabels with the real digest computed
-/// over those bytes.
-fn document_ref_and_bytes(
-    name: &str,
-    build: impl FnOnce(&DocumentRef) -> Vec<u8>,
-) -> (DocumentRef, Vec<u8>) {
-    let label = config_version_document_ref(name);
-    let bytes = build(&label);
-    (label, bytes)
-}
 
 /// Runs `clause_name` (a precondition/postcondition of `attemptUpdate`),
 /// built by `request_builder`, over one invocation: `root` and `child` at

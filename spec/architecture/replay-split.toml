@@ -279,6 +279,8 @@ paths = [
     "clause_accounting_outcome_tests",
     "clause_observation_outcome_tests",
     "clause_function_outcome_tests",
+    "clause_frame_outcome_tests",
+    "clause_path_outcome_tests",
 ]
 
 [[crates]]
