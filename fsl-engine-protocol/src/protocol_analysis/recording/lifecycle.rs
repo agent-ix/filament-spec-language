@@ -3316,7 +3316,9 @@ pub(super) fn original_definition_text<'a>(
     Ok(token.definition.get())
 }
 
+#[implements("FR-895-AC-57", "FR-895-AC-58")]
 fn prepare_native<M: MemoryModel>(
+    operations: &super::NativeRecordingOperations<M>,
     native: super::NativeSubject<'_, '_, M>,
     bytes: &[u8],
     document: &mut AdmittedRecording,
@@ -3330,10 +3332,7 @@ fn prepare_native<M: MemoryModel>(
         locus,
     } = native;
     let mut charge = |kind, amount| {
-        fsl_replay::protocol_analysis::admit_native_protocol_charge(
-            system, original, cancel, kind, amount, locus,
-        )
-        .map_err(RecordingRefusal::native_prefix_failure)
+        (operations.charge)(native, kind, amount).map_err(RecordingRefusal::native_prefix_failure)
     };
     prepare_with(
         document,
@@ -3342,15 +3341,8 @@ fn prepare_native<M: MemoryModel>(
         &mut charge,
         &mut |raw, pointer| {
             // Borrow original RawValue text; no parsed-Value rendering/copy.
-            fsl_replay::protocol_analysis::admit_native_protocol_charge(
-                system,
-                original,
-                cancel,
-                NativeJoinChargeKind::Work,
-                raw.source.len() as u128,
-                locus,
-            )
-            .map_err(RecordingRefusal::native_prefix_failure)?;
+            (operations.charge)(native, NativeJoinChargeKind::Work, raw.source.len() as u128)
+                .map_err(RecordingRefusal::native_prefix_failure)?;
             let text = original_definition_text(raw, bytes)?;
             read_native_protocol_node_key(system, original, cancel, text, locus).map_err(
                 |failure| RecordingRefusal::native_prefix_failure(failure).at_recording(pointer),
@@ -3418,113 +3410,81 @@ fn classify_prefix(
     }
 }
 
+#[implements("FR-895-AC-58")]
 fn own_text<M: MemoryModel>(
-    system: &ProtocolSystem<'_, M>,
-    original: &ReferenceBudget,
-    cancel: &Cancel,
-    locus: NativeJoinLocus,
+    operations: &super::NativeRecordingOperations<M>,
+    native: super::NativeSubject<'_, '_, M>,
     text: &str,
 ) -> Result<(), RecordingRefusal> {
     // Existing shallow owner tariff: one directly owned buffer plus its initialized bytes.
-    fsl_replay::protocol_analysis::admit_native_protocol_charge(
-        system,
-        original,
-        cancel,
-        NativeJoinChargeKind::Work,
-        1,
-        locus,
-    )
-    .map_err(RecordingRefusal::native_prefix_failure)?;
-    fsl_replay::protocol_analysis::admit_native_protocol_charge(
-        system,
-        original,
-        cancel,
+    (operations.charge)(native, NativeJoinChargeKind::Work, 1)
+        .map_err(RecordingRefusal::native_prefix_failure)?;
+    (operations.charge)(
+        native,
         NativeJoinChargeKind::Storage,
         text.len() as u128 + 1,
-        locus,
     )
     .map_err(RecordingRefusal::native_prefix_failure)
 }
 #[implements("FR-895-AC-58")]
 fn own_recording<M: MemoryModel>(
-    system: &ProtocolSystem<'_, M>,
-    original: &ReferenceBudget,
-    cancel: &Cancel,
-    locus: NativeJoinLocus,
+    operations: &super::NativeRecordingOperations<M>,
+    native: super::NativeSubject<'_, '_, M>,
     document: &AdmittedRecording,
 ) -> Result<(), RecordingRefusal> {
     let charge = |kind, amount| {
-        fsl_replay::protocol_analysis::admit_native_protocol_charge(
-            system, original, cancel, kind, amount, locus,
-        )
-        .map_err(RecordingRefusal::native_prefix_failure)
+        (operations.charge)(native, kind, amount).map_err(RecordingRefusal::native_prefix_failure)
     };
     if let Some(tables) = document.join_tables.as_ref() {
         charge(NativeJoinChargeKind::Work, tables.len() as u128 + 1)?;
         for (name, values) in tables {
-            own_text(system, original, cancel, locus, name)?;
+            own_text(operations, native, name)?;
             charge(NativeJoinChargeKind::Storage, values.len() as u128)?;
         }
     }
-    own_text(system, original, cancel, locus, &document.protocol)?;
+    own_text(operations, native, &document.protocol)?;
     charge(
         NativeJoinChargeKind::Storage,
         document.observations.len() as u128 + 1,
     )?;
     for observation in &document.observations {
         charge(NativeJoinChargeKind::Work, 1)?;
-        own_text(system, original, cancel, locus, &observation.node)?;
-        own_text(system, original, cancel, locus, &observation.role)?;
+        own_text(operations, native, &observation.node)?;
+        own_text(operations, native, &observation.role)?;
         if let Some(instance) = observation.instance.as_ref() {
-            own_text(system, original, cancel, locus, instance.authority())?;
+            own_text(operations, native, instance.authority())?;
             charge(
                 NativeJoinChargeKind::Storage,
                 instance.identity().len() as u128 + 1,
             )?;
         }
         if let Some(instance) = observation.role_instance.as_ref() {
-            own_text(system, original, cancel, locus, &instance.authority)?;
-            own_text(system, original, cancel, locus, &instance.identity)?;
+            own_text(operations, native, &instance.authority)?;
+            own_text(operations, native, &instance.identity)?;
         }
         if let Some(outcome) = observation.outcome.as_ref() {
-            own_text(system, original, cancel, locus, outcome)?;
+            own_text(operations, native, outcome)?;
         }
         for map in [&observation.keys, &observation.clocks] {
             charge(NativeJoinChargeKind::Storage, map.len() as u128 + 1)?;
             for (name, value) in map {
                 charge(NativeJoinChargeKind::Work, 1)?;
-                own_text(system, original, cancel, locus, name)?;
-                fsl_replay::protocol_analysis::admit_native_protocol_json_ownership(
-                    system, original, cancel, value, locus,
-                )
-                .map_err(RecordingRefusal::native_prefix_failure)?;
+                own_text(operations, native, name)?;
+                (operations.json_ownership)(native, value)
+                    .map_err(RecordingRefusal::native_prefix_failure)?;
             }
         }
         if let Some(value) = observation.record.as_ref() {
-            fsl_replay::protocol_analysis::admit_native_protocol_json_ownership(
-                system, original, cancel, value, locus,
-            )
-            .map_err(RecordingRefusal::native_prefix_failure)?;
+            (operations.json_ownership)(native, value)
+                .map_err(RecordingRefusal::native_prefix_failure)?;
         }
         if let Some(value) = observation.evidence.as_ref() {
-            fsl_replay::protocol_analysis::admit_native_protocol_json_ownership(
-                system,
-                original,
-                cancel,
-                &value.value,
-                locus,
-            )
-            .map_err(RecordingRefusal::native_prefix_failure)?;
+            (operations.json_ownership)(native, &value.value)
+                .map_err(RecordingRefusal::native_prefix_failure)?;
         }
         if let Some(value) = observation.occurrence.as_ref() {
-            fsl_replay::protocol_analysis::admit_native_protocol_json_ownership(
-                system,
-                original,
-                cancel,
-                &value.path,
-                locus,
-            )
-            .map_err(RecordingRefusal::native_prefix_failure)?;
+            (operations.json_ownership)(native, &value.path)
+                .map_err(RecordingRefusal::native_prefix_failure)?;
         }
     }
     charge(
@@ -3533,7 +3493,7 @@ fn own_recording<M: MemoryModel>(
     )?;
     for (role, indices) in &document.local_order {
         charge(NativeJoinChargeKind::Work, 1)?;
-        own_text(system, original, cancel, locus, role)?;
+        own_text(operations, native, role)?;
         charge(NativeJoinChargeKind::Storage, indices.len() as u128 + 1)?;
     }
     charge(
@@ -3541,47 +3501,37 @@ fn own_recording<M: MemoryModel>(
         document.correlations.len() as u128 + 1,
     )?;
     if let Some(raw) = document.lifecycle.as_ref() {
-        fsl_replay::protocol_analysis::admit_native_protocol_json_ownership(
-            system, original, cancel, raw, locus,
-        )
-        .map_err(RecordingRefusal::native_prefix_failure)?;
+        (operations.json_ownership)(native, raw)
+            .map_err(RecordingRefusal::native_prefix_failure)?;
     }
     Ok(())
 }
 
+#[implements("FR-895-AC-58")]
 fn own_workflow_key<M: MemoryModel>(
-    system: &ProtocolSystem<'_, M>,
-    original: &ReferenceBudget,
-    cancel: &Cancel,
-    locus: NativeJoinLocus,
+    operations: &super::NativeRecordingOperations<M>,
+    native: super::NativeSubject<'_, '_, M>,
     key: &fsl_foundation::WorkflowInstanceKey,
 ) -> Result<(), RecordingRefusal> {
-    own_text(system, original, cancel, locus, key.authority())?;
-    fsl_replay::protocol_analysis::admit_native_protocol_charge(
-        system,
-        original,
-        cancel,
+    own_text(operations, native, key.authority())?;
+    (operations.charge)(
+        native,
         NativeJoinChargeKind::Work,
         key.identity().len() as u128 + 1,
-        locus,
     )
     .map_err(RecordingRefusal::native_prefix_failure)?;
-    fsl_replay::protocol_analysis::admit_native_protocol_charge(
-        system,
-        original,
-        cancel,
+    (operations.charge)(
+        native,
         NativeJoinChargeKind::Storage,
         key.identity().len() as u128 + 1,
-        locus,
     )
     .map_err(RecordingRefusal::native_prefix_failure)
 }
 
+#[implements("FR-895-AC-58")]
 fn retain_selected<M: MemoryModel>(
-    system: &ProtocolSystem<'_, M>,
-    original: &ReferenceBudget,
-    cancel: &Cancel,
-    locus: NativeJoinLocus,
+    operations: &super::NativeRecordingOperations<M>,
+    native: super::NativeSubject<'_, '_, M>,
     origin: Option<&fsl_foundation::WorkflowInstanceKey>,
     carrier: Option<&super::RecordingWorkflowBindings>,
     on_each: bool,
@@ -3593,28 +3543,19 @@ fn retain_selected<M: MemoryModel>(
                 "ordinary admission kept selected origin",
             )
         })?;
-        own_workflow_key(system, original, cancel, locus, key)?;
+        own_workflow_key(operations, native, key)?;
         return Ok(SelectedWorkflow::Origin(key.clone()));
     }
     if let Some(carrier) = carrier {
-        own_text(
-            system,
-            original,
-            cancel,
-            locus,
-            carrier.authority().as_str(),
-        )?;
-        fsl_replay::protocol_analysis::admit_native_protocol_charge(
-            system,
-            original,
-            cancel,
+        own_text(operations, native, carrier.authority().as_str())?;
+        (operations.charge)(
+            native,
             NativeJoinChargeKind::Storage,
             std::mem::size_of_val(carrier.entries()) as u128,
-            locus,
         )
         .map_err(RecordingRefusal::native_prefix_failure)?;
         for entry in carrier.entries() {
-            own_workflow_key(system, original, cancel, locus, entry.instance())?;
+            own_workflow_key(operations, native, entry.instance())?;
         }
     }
     Ok(SelectedWorkflow::OnEach(carrier.cloned()))
@@ -3750,6 +3691,7 @@ fn remap_assessment_to_original(
 /// Admission fields remain absent until their actual retained storage is paid.
 #[implements("FR-895-AC-58", "FR-895-AC-61", "FR-895-AC-5")]
 pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
+    operations: &super::NativeRecordingOperations<M>,
     (input, protocol): (&super::CheckedPackage<'a, '_>, &super::CheckedProtocol<'a>),
     mut assessment: super::RecordingAssessment,
     mut document: AdmittedRecording,
@@ -3765,12 +3707,7 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         RecordingRefusal,
     >,
 ) -> Result<Arc<super::RecordingAssessment>, RecordingRefusal> {
-    let super::NativeSubject {
-        system,
-        original,
-        cancel,
-        locus,
-    } = native;
+    let super::NativeSubject { system, .. } = native;
     if !same_original_scope(input, &document.protocol, system) {
         return Err(RecordingRefusal::fault(
             "recording-original-native-scope",
@@ -3778,10 +3715,7 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         ));
     }
     let mut charge = |kind, amount| {
-        fsl_replay::protocol_analysis::admit_native_protocol_charge(
-            system, original, cancel, kind, amount, locus,
-        )
-        .map_err(RecordingRefusal::native_prefix_failure)
+        (operations.charge)(native, kind, amount).map_err(RecordingRefusal::native_prefix_failure)
     };
     // Both handles must exist to preserve the prepared safe rows if later
     // ownership admission fails. No payload is retained by these empty slots.
@@ -3836,19 +3770,17 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         return Ok(owner);
     }
     let retained = (|| {
-        own_recording(system, original, cancel, locus, &document)?;
+        own_recording(operations, native, &document)?;
         if let Some(key) = document.execution_instance.as_ref() {
-            own_workflow_key(system, original, cancel, locus, key)?;
+            own_workflow_key(operations, native, key)?;
         }
         if let Some(identity) = document.recording_identity.as_ref() {
-            own_text(system, original, cancel, locus, &identity.authority)?;
-            own_text(system, original, cancel, locus, &identity.identity)?;
+            own_text(operations, native, &identity.authority)?;
+            own_text(operations, native, &identity.identity)?;
         }
         let selected = retain_selected(
-            system,
-            original,
-            cancel,
-            locus,
+            operations,
+            native,
             selection.execution_instance,
             selection.workflow_bindings,
             protocol.on_each,
@@ -3912,13 +3844,11 @@ pub(super) fn take_owner_refusal(
 
 /// Qualify once, after the settled and all requested raw prefix owners exist.
 pub(super) fn qualify_native<'a, M: MemoryModel + 'static>(
+    operations: &super::NativeRecordingOperations<M>,
     owner: &mut Arc<super::RecordingAssessment>,
     protocol: &super::CheckedProtocol<'a>,
     bytes: &[u8],
-    system: &ProtocolSystem<'a, M>,
-    original: &ReferenceBudget,
-    cancel: &Cancel,
-    locus: NativeJoinLocus,
+    native: super::NativeSubject<'_, 'a, M>,
 ) -> Result<(), RecordingRefusal> {
     let assessment = Arc::get_mut(owner).ok_or_else(|| {
         RecordingRefusal::fault(
@@ -3954,16 +3884,12 @@ pub(super) fn qualify_native<'a, M: MemoryModel + 'static>(
         ));
     };
     let result = qualify_native_document(
+        operations,
         facts,
         closure,
         protocol,
         bytes,
-        super::NativeSubject {
-            system,
-            original,
-            cancel,
-            locus,
-        },
+        native,
         &mut document,
         &indices,
     );
@@ -3973,6 +3899,7 @@ pub(super) fn qualify_native<'a, M: MemoryModel + 'static>(
 }
 
 fn qualify_native_document<'a, M: MemoryModel + 'static>(
+    operations: &super::NativeRecordingOperations<M>,
     facts: &mut RecordingNativeFacts,
     closure: &super::RecordingClosure,
     protocol: &super::CheckedProtocol<'a>,
@@ -3985,14 +3912,21 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
         system,
         original,
         cancel,
-        locus,
+        ..
     } = native;
     // Full N/final L is the only authority scope. A cut folded step does not
     // become a new native step, nor expose a future observation relationship.
     if document.observations.len() != facts.original_count {
         return Ok(());
     }
-    let prepared = match prepare_native(native, bytes, document, indices, facts.original_count) {
+    let prepared = match prepare_native(
+        operations,
+        native,
+        bytes,
+        document,
+        indices,
+        facts.original_count,
+    ) {
         Ok(prepared) => prepared,
         Err(error) => {
             facts.authority = if error.is_lifecycle_evidence() {
@@ -4008,10 +3942,7 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
         return Ok(());
     };
     let mut charge = |kind, amount| {
-        fsl_replay::protocol_analysis::admit_native_protocol_charge(
-            system, original, cancel, kind, amount, locus,
-        )
-        .map_err(RecordingRefusal::native_prefix_failure)
+        (operations.charge)(native, kind, amount).map_err(RecordingRefusal::native_prefix_failure)
     };
     if let Err(error) = preserve_causality(document, indices, prepared, &mut charge) {
         facts.authority = if error.is_lifecycle_evidence() {
