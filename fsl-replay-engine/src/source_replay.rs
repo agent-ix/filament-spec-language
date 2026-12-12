@@ -306,6 +306,24 @@ pub fn check_closed_form(
     )
 }
 
+fn run_probability<'a, I, E: From<ProbabilitySourceError>>(
+    input: I,
+    check: fn(
+        SourcePhase<I, probability::CompiledProbability<'a>>,
+    )
+        -> Result<ControlFlow<CertificateCheck, probability::ProbabilityPreparation<'a>>, E>,
+) -> Result<CertificateCheck, E> {
+    let mut phase = SourcePhase::Input(input);
+    loop {
+        match check(phase)? {
+            ControlFlow::Break(verdict) => return Ok(verdict),
+            ControlFlow::Continue(request) => {
+                phase = SourcePhase::Compiled(request.compile::<UseEmissionBudget>()?);
+            }
+        }
+    }
+}
+
 /// Compile the supplied package and independently check its probability certificate.
 pub fn check_probability_certificate_package(
     parser_context: &fsl_cst::ParserContext,
@@ -313,8 +331,10 @@ pub fn check_probability_certificate_package(
     limits: ProbabilitySourceLimits,
     cancel: &Cancel,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilitySourceError> {
-    let input = probability::prepare_probability_package(parser_context, request, limits, cancel)?;
-    probability::check_recompiled(input.compile::<UseEmissionBudget>()?)
+    run_probability(
+        (parser_context, request, limits, cancel),
+        probability::check_probability_certificate_package,
+    )
 }
 
 /// Compile the supplied source and independently check its probability certificate.
@@ -324,8 +344,10 @@ pub fn check_probability_certificate_source(
     limits: ProbabilitySourceLimits,
     cancel: &Cancel,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilitySourceError> {
-    let input = probability::prepare_probability_source(parser_context, request, limits, cancel)?;
-    probability::check_recompiled(input.compile::<UseEmissionBudget>()?)
+    run_probability(
+        (parser_context, request, limits, cancel),
+        probability::check_probability_certificate_source,
+    )
 }
 
 /// Check the certificate against the source and exact claim in the request.
@@ -337,15 +359,8 @@ pub fn check_probability_certificate(
     limits: ProbabilitySourceLimits,
     cancel: &Cancel,
 ) -> Result<CertificateCheck, ProbabilityCertificateWireError> {
-    let input = wire_check::prepare_probability_certificate(
-        &request,
-        packages,
-        subject,
-        certificate,
-        limits,
-        cancel,
-    )?;
-    Ok(probability::check_recompiled(
-        input.compile::<UseEmissionBudget>()?,
-    )?)
+    run_probability(
+        (&request, packages, subject, certificate, limits, cancel),
+        wire_check::check_probability_certificate,
+    )
 }
