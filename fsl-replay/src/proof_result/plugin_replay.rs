@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
+use super::settling::{settled_record, SettledEvidence};
 use super::{InconclusiveCause, TerminalRecord, TerminalValue};
 use crate::spine::call_site::value_identity::IdentityEncodeError;
 use crate::execute::{process_provider_obligation, BoundEntries};
@@ -503,12 +504,13 @@ impl PluginReplayRefusal {
     /// document ([`Self::diagnostic`]).
     pub fn record(&self, request_index: RequestIndex, plugin: BackendId) -> TerminalRecord {
         match self {
-            Self::NotReplayable { .. } => TerminalRecord::with_backend(
+            Self::NotReplayable { .. } => settled_record(
                 request_index,
                 plugin,
                 TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
                     Code::UnknownRequiredFeature,
                 )),
+                SettledEvidence::default(),
             ),
             Self::PackageRead(_)
             | Self::UnknownOccurrence { .. }

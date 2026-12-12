@@ -805,6 +805,7 @@ use RefinementUniverse
 use RefinementWitness
 use RefinementWitnessError
 use RefinementWorld
+use RefinementWorldView
 use Refusal
 use RefusalLocus
 use RefutedQuery
@@ -886,6 +887,7 @@ use SelectedAnchor
 use SelectedObject
 use SelectionRefusal
 use SeparatingWitnessRecord
+use SeparatingWitnessRecordWire
 use SeparationReason
 use SeparationRefusal
 use SeparationStep
@@ -1116,6 +1118,7 @@ use ZoneCertificate
 use ZoneCertificateReferenceError
 use ZoneCertificateRefusal
 use ZoneCertificateRequest
+use ZoneCertificateScope
 use ZoneCertificateVerdict
 use ZoneCertificateWire
 use ZoneCertificateWireError

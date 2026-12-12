@@ -345,6 +345,7 @@ pub use certificate::task_product::{
     TaskTimeProgress, TaskTransitionTemplateWire,
 };
 pub use certificate::zone::{LuBounds, Zone, ZoneError};
+pub use certificate::zone_certificate::retention::ZoneCertificateScope;
 #[cfg(feature = "test-support")]
 pub use certificate::zone_certificate::AbstractPackageProvision;
 pub use certificate::zone_certificate::{
@@ -537,6 +538,7 @@ pub use model_check::refinement_settle::{
     settle_refinement_safety_with_assumption_replay, settle_refinement_with_assumption_replay,
     RefinementHalfValue, RefinementRecord, RetainedRefinementTraceSettlement,
 };
+pub use model_check::replay::native_wire::SeparatingWitnessRecordWire;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use model_check::replay::replay_timed_counterexample;
@@ -613,21 +615,25 @@ pub use proof_result::refinement_values::{
     MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure,
     RefinementTraceSettlement, StepArgument, StepRejection, TerminalSuccessDirection,
 };
+pub use refinement::read::vocabulary::{
+    FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
+    RefinementRead, RefinementWorld, RefinementWorldView, StepMapping,
+};
 pub use refinement::{
     AbstractClass, AbstractInitial, AbstractProtocolBinding, AbstractProtocolSystem,
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
     AssumptionTarget, CandidateFairHop, CandidateFairState, CandidateFairStep,
-    CandidateLivenessError, CandidateStep, ConcreteStep, EvalFailure, FieldMapping, HiddenSlot,
-    HistoryValues, LivenessHalf, MappedState, MappingExpression, MappingFailure, MappingTarget,
-    MappingUndetermined, ObjectMapping, OpenArgumentRows, PackageRefinement,
-    PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep, PopulationMapping,
+    CandidateLivenessError, CandidateStep, ConcreteStep, EvalFailure, HiddenSlot,
+    HistoryValues, LivenessHalf, MappedState, MappingFailure,
+    MappingUndetermined, OpenArgumentRows, PackageRefinement,
+    PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep,
     ProtocolAssumptionFairness, ProtocolAssumptionReason, ProtocolAssumptionWitness,
     ProtocolCandidate, ProtocolClassKey, ProtocolPathNode, ProtocolPathRef, ProtocolRelationError,
     ProtocolStateRelation, ProtocolStep, ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal,
-    ProtocolTrace, RefinementOutcome, RefinementPosition, RefinementRead, RefinementReplayRequest,
-    RefinementSystems, RefinementWitness, RefinementWitnessError, RefinementWorld,
+    ProtocolTrace, RefinementOutcome, RefinementPosition, RefinementReplayRequest,
+    RefinementSystems, RefinementWitness, RefinementWitnessError,
     RequiredTemporalFairness, SafetyOutcome, SafetyUndecided, SourceRefinement, StateIndex,
-    StepMapping, StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken, Undetermined,
+    StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken, Undetermined,
     UnsteppedConstruct,
 };
 // The equality operator a composite parity claim names (FR-358).

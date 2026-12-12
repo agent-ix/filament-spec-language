@@ -83,7 +83,7 @@
 
 mod divergence;
 mod identity;
-mod retention;
+pub(crate) mod retention;
 pub(crate) mod vocabulary;
 mod wire;
 pub(crate) use crate::limits::CertificateCheckLimits;
@@ -146,8 +146,9 @@ use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::IncompleteCause;
 use crate::refinement::{
     check_initial, check_step, open_systems, CandidateStep, ConcreteStep, RefinementPosition,
-    RefinementRead, StepVerdict, SubjectRefusal, Taken,
+    StepVerdict, SubjectRefusal, Taken,
 };
+use crate::refinement::read::vocabulary::RefinementRead;
 use crate::timed::{clock_constraints, follow_carries};
 
 #[cfg(test)]
@@ -921,7 +922,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         &mut Option<TaskProductQuotient>,
     ),
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
-    let simulation = request.subject.simulation();
+    let simulation = crate::certificate::subject::subject_simulation(&request.subject);
     if certificate.task_product.is_some()
         && !matches!(request.item, CertifiedItem::Schedulability { .. })
     {
@@ -1116,18 +1117,19 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         }
     }
     let auxiliary_timed = match refined.as_ref() {
-        Some(refined) => refined
-            .refinement
-            .abstract_timed_model(refined.abstract_system.input())
-            .map(|model| {
-                TimedSystem::in_package(
-                    refined.abstract_system,
-                    model.model(),
-                    model.model_node().package(),
-                )
-                .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))
-            })
-            .transpose()?,
+        Some(refined) => crate::refinement::read::abstract_timed_model(
+            &refined.refinement,
+            refined.abstract_system.input(),
+        )
+        .map(|model| {
+            TimedSystem::in_package(
+                refined.abstract_system,
+                model.model(),
+                model.model_node().package(),
+            )
+            .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))
+        })
+        .transpose()?,
         None => None,
     };
     let letters = own_clause

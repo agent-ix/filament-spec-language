@@ -37,10 +37,11 @@ use super::{
     CauseCodecError, DecidingElement, DisagreementCause, HybridTraceDisagreement,
     ReplayResultVerdict, SeparationReason, SeparationRefusal, WitnessFailure,
 };
-use crate::hybrid_replay::{HybridCounterexample, HybridCounterexampleKind};
+use crate::hybrid_replay::counterexample::{HybridCounterexample, HybridCounterexampleKind};
 use filament_semantic_value::catalog::Category;
 
-mod replay;
+pub(crate) mod replay;
+pub(crate) mod temporal;
 #[cfg(test)]
 mod value;
 use crate::shared_wire::witness_record::{present, ElementSlot, Elements, RecordWire};
@@ -364,7 +365,7 @@ fn counterexample_wire(
     let HybridCounterexampleKind::Formula = counterexample.kind else {
         return Err(CauseCodecError::HybridKind);
     };
-    crate::hybrid_replay::admit(model, &counterexample.trace)
+    crate::hybrid_replay::trace::admit(model, &counterexample.trace)
         .map_err(|_| CauseCodecError::HybridIndex("trace"))?;
     Ok(counterexample.to_wire(model, &|_| serde_json::Value::Null))
 }
@@ -864,3 +865,4 @@ mod hybrid_duplicate_member_tests {
         }
     }
 }
+

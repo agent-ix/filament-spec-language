@@ -6,6 +6,7 @@
 //! counterexample is the driver's wire record, not a FSL type; this module sees
 //! only its replay.
 
+use super::settling::{refuted_record, settled_record, SettledEvidence};
 use super::{InconclusiveCause, TerminalRecord, TerminalValue};
 use crate::execute::ReplayRefusal;
 use crate::result::{InputSettlement, ReplayResult};
@@ -48,9 +49,10 @@ pub fn plugin_counterexample_record(
         Ok(ReplayResult::Hybrid(_)) => (TerminalValue::Failed, None),
         Err(refusal) => (TerminalValue::from(&refusal), None),
     };
-    let mut record = TerminalRecord::with_backend(request_index, plugin, value);
-    record.replay = evidence;
-    record
+    if matches!(value, TerminalValue::Refuted) {
+        return refuted_record(request_index, plugin, evidence);
+    }
+    settled_record(request_index, plugin, value, SettledEvidence::default())
 }
 
 #[cfg(test)]

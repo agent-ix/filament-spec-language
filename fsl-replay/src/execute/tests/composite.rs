@@ -3,6 +3,7 @@
 //! replay from an `Input` assignment and from a witness value text, and
 //! refuse by kind, by domain and at the request's limits.
 
+use crate::settle::replay_result_function_json;
 use filament_exact::{Integer, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::supplied_stop::{
@@ -559,9 +560,7 @@ fn tc_921_an_accounting_stage_limit_stops_execution_without_a_value() {
     );
 
     let wire: serde_json::Value = serde_json::from_str(
-        &result
-            .to_function_json(None)
-            .expect("the incomplete result serializes"),
+        &replay_result_function_json(&result, None).expect("the incomplete result serializes"),
     )
     .expect("the result is JSON");
     assert_eq!(wire["arm"], "input");

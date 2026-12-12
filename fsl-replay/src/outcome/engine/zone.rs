@@ -11,11 +11,10 @@ use fsl_semantics::family::ClassifyFailure;
 pub use super::zone_data::{
     TimedRefinementStop, ZoneCheckLimit, ZoneReduction, ZoneStats, ZoneStop, ZoneUndecided,
 };
-use crate::certificate::zone_certificate::vocabulary::StoredZoneCertificate;
-use crate::{
-    AppliedReduction, NonZeno, SymmetryBrokenCause, SymmetryRefusal, TemporalCounterexample,
-    Undetermined,
-};
+use crate::certificate::zone_certificate::vocabulary::{NonZeno, StoredZoneCertificate};
+use crate::model_check::counterexample::TemporalCounterexample;
+use crate::proof_result::refinement_values::Undetermined;
+use crate::proof_result::{AppliedReduction, SymmetryBrokenCause, SymmetryRefusal};
 use fsl_eval::automaton::AutomatonError;
 use fsl_route::deadlock::ItemObligation;
 

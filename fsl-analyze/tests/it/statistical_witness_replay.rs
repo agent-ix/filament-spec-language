@@ -598,7 +598,8 @@ fn routed<'a>(
 fn the_provider_entry_keeps_each_items_index_and_settlement() {
     use fsl_analyze::statistical::provider::serve_items;
     use fsl_foundation::RequestIndex;
-    use fsl_replay::statistical::{StatisticalLimit, UnsettledRefusal};
+    use fsl_replay::settle::UnsettledRefusal;
+    use fsl_replay::statistical::StatisticalLimit;
     use fsl_replay::{IncompleteCause, TerminalValue};
 
     let world = World::new(&prob_world::service(&p95("Two", 2)));
