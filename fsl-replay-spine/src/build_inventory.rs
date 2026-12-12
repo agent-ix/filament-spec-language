@@ -2,6 +2,7 @@
 //! FR-661: the tables and providers admitted by this build.
 
 use fsl_semantics::check::capability_wire;
+use ix_trace_rs::implements;
 use serde::Serialize;
 
 /// The deterministic inventory of the FSL build (FSpec FR-560).
@@ -80,6 +81,7 @@ impl BuildInventory {
 /// Read the editions, profiles, families, features and providers this build
 /// admits. All compiler-owned tables are read directly; no files, environment
 /// variables or clocks are consulted.
+#[implements("FR-1015-AC-8", "FR-661-AC-1", "FR-661-AC-3")]
 #[ix_trace_rs::string_edge]
 pub fn build_inventory(registry: &fsl_route::Registry) -> BuildInventory {
     use fsl_semantics::value::HeaderLayer;
