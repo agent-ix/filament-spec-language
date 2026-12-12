@@ -2392,7 +2392,8 @@ pub fn package_with_temporal_selections_and_probe(
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
     package_with_temporal_selections_impl::<fsl_package::UseEmissionBudget>(
         checked, selections, limits, cancel,
-        |owner, package, selections, limits, cancel| {
+        |owner, package, selections, limits, cancel, encoding| {
+            owner.bind_encoding(encoding);
             let probe = std::cell::RefCell::new(probe);
             fsl_package::source_emission_operation(package, owner)?
                 .emit(&fsl_package::EmitRequest::new(limits)
@@ -2416,6 +2417,7 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
         &[pkg::TemporalClockSelection],
         pkg::EmitLimits,
         &Cancel,
+        fsl_package_base::internal::source::SourceEncoding,
     ) -> Result<ProtocolProvision<'a>, pkg::EmitRefusal>,
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
     stage(
@@ -2444,7 +2446,7 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
                     .into());
                 }
             }
-            let own: Vec<_> = selections
+            let own: Arc<[_]> = selections
                 .iter()
                 .filter(|selection| {
                     let (_, _, selection_source, _, _) =
@@ -2459,8 +2461,11 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
             // This E4 request pays for its own traversal, borrowing the
             // original checked source captures under the caller's limits.
             let mut owner = W::begin(limits.emit(), cancel);
+            let (output, encoding) = fsl_package_base::internal::source::SourceOutput::request(
+                &checked.package, Arc::clone(&own), limits.emit(), cancel,
+            );
             let protocol_emission = charged(cancel, &mut work.e4, || {
-                produce(&mut owner, &checked.package, &own, limits.emit(), cancel)
+                produce(&mut owner, &checked.package, &own, limits.emit(), cancel, encoding)
             })
             .map_err(emit_refusal)?;
             let results = merge_emission_results(
@@ -2526,6 +2531,9 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
                     ));
                 }
             };
+            if !output.contains(emission) {
+                return Err(emit_refusal(pkg::EmitRefusal::SourceUseContextChanged).into());
+            }
             let sources = checked
                 .sources
                 .iter()

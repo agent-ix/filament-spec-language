@@ -60,7 +60,13 @@ impl<'a> ProbabilityPreparation<'a> {
         let emission = if emit {
             Some(
                 spine::package::<W>(&checked, self.limits.spine.package, self.cancel)
-                    .map_err(|failure| ProbabilitySourceError::Compile(Box::new(failure)))?
+                    .map_err(|failure| match &failure {
+                        fsl_foundation::diagnostic::StageFailure::Refused(refusal)
+                            if matches!(refusal.as_ref(), spine::CompileRefusal::Emit(
+                                spine::EmitRefusal::SourceUseContextChanged, _
+                            )) => ProbabilitySourceError::PackageMismatch,
+                        _ => ProbabilitySourceError::Compile(Box::new(failure)),
+                    })?
                     .into_value(),
             )
         } else {

@@ -8527,41 +8527,45 @@ fn emit_package_nodes(
     drop((declared_forms, source_keys));
     drop(ids_table);
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::FinalEncode));
-    let package = fsl_package_base::internal::emitted_package(
-        graph.checked().package_name(),
-        &lock,
-        |name| {
-            encode_checked_package_v2_with_type_invariant_forms(
-                name,
-                &lock,
-                &semantic_graph,
-                CheckedPackageSourceCorrespondenceRef {
-                    source_map: &source_map,
-                    refinement_step_rows: (!step_rows.is_empty()).then_some(step_rows.as_slice()),
-                },
-                CheckedPackageSidecarsRef {
-                    checked_term_data: checked_term_data.as_ref(),
-                    temporal_bindings: (!temporal_bindings.is_empty())
-                        .then_some(temporal_bindings.as_slice()),
-                    temporal_clause_names: (!temporal_clause_names.is_empty())
-                        .then_some(temporal_clause_names.as_slice()),
-                    claim_names: (!claim_names.is_empty()).then_some(claim_names.as_slice()),
-                    operation_effects: operation_effects.as_deref(),
-                    operation_bodies: operation_body_rows.as_deref(),
-                    schedulability_claims: (!schedulability_claim_rows.is_empty())
-                        .then_some(schedulability_claim_rows.as_slice()),
-                },
-                (!requirement_rows.is_empty()).then_some(requirement_rows.as_slice()),
-                Some(&correlation_rows),
-                (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
-                type_invariant_forms.as_deref(),
-                &capability_report,
-                &diagnostics,
-                fsl_package_base::internal::canonical_limits(limits),
-            )
-            .map_err(fsl_package_base::EmitRefusal::from)
-        },
-    )?;
+    let encode = |name: &str| {
+        encode_checked_package_v2_with_type_invariant_forms(
+            name,
+            &lock,
+            &semantic_graph,
+            CheckedPackageSourceCorrespondenceRef {
+                source_map: &source_map,
+                refinement_step_rows: (!step_rows.is_empty()).then_some(step_rows.as_slice()),
+            },
+            CheckedPackageSidecarsRef {
+                checked_term_data: checked_term_data.as_ref(),
+                temporal_bindings: (!temporal_bindings.is_empty())
+                    .then_some(temporal_bindings.as_slice()),
+                temporal_clause_names: (!temporal_clause_names.is_empty())
+                    .then_some(temporal_clause_names.as_slice()),
+                claim_names: (!claim_names.is_empty()).then_some(claim_names.as_slice()),
+                operation_effects: operation_effects.as_deref(),
+                operation_bodies: operation_body_rows.as_deref(),
+                schedulability_claims: (!schedulability_claim_rows.is_empty())
+                    .then_some(schedulability_claim_rows.as_slice()),
+            },
+            (!requirement_rows.is_empty()).then_some(requirement_rows.as_slice()),
+            Some(&correlation_rows),
+            (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
+            type_invariant_forms.as_deref(),
+            &capability_report,
+            &diagnostics,
+            fsl_package_base::internal::canonical_limits(limits),
+        )
+        .map_err(fsl_package_base::EmitRefusal::from)
+    };
+    let package = match use_budget.encoding.take() {
+        Some(encoding) => fsl_package_base::internal::source::encode_source_output(
+            encoding, package, temporal_selections, limits, cancel, &lock, encode,
+        )?,
+        None => fsl_package_base::internal::emitted_package(
+            graph.checked().package_name(), &lock, encode,
+        )?,
+    };
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::FinalEncode));
 
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::RetainedPostEncode));

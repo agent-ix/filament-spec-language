@@ -158,6 +158,10 @@ impl EmittedPackage {
         })
     }
 
+    pub(crate) fn same_output(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.bytes, &other.bytes)
+    }
+
     /// The emitted `filament.checked-package/v2` bytes.
     pub fn bytes(&self) -> &[u8] {
         self.bytes.as_slice()

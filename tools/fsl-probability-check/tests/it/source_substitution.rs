@@ -27,11 +27,13 @@ use serde_json::{json, Value};
 
 struct OtherEmission(UseEmissionBudget);
 
-impl Compiler for OtherEmission {
-    type Writer = Self;
+struct Substitute;
+
+impl Compiler for Substitute {
+    type Writer = OtherEmission;
 
     fn compile(work: ProbabilityWork<'_, '_>) {
-        work.compile::<Self>();
+        work.compile::<Self::Writer>();
     }
 }
 
@@ -86,8 +88,11 @@ impl SourceWriter for OtherEmission {
         selections: &[TemporalClockSelection],
         limits: EmitLimits,
         cancel: &Cancel,
+        encoding: fsl_package_base::internal::source::SourceEncoding,
     ) -> Result<ProtocolProvision<'a>, EmitRefusal> {
-        let mut result = self.0.protocols(package, selections, limits, cancel)?;
+        let mut result = self
+            .0
+            .protocols(package, selections, limits, cancel, encoding)?;
         let (original, _) =
             super::bounded::compile_source_with(&package_source(), domain().as_bytes());
         let other = fsl_replay::spine::package(
@@ -125,7 +130,7 @@ fn replacing_only_the_recompiled_emission_preserves_the_package_mismatch() {
     request["byte_provision"][0][2] = json!(other.as_bytes());
     let input = serde_json::to_vec(&request).unwrap();
     let mut bytes = Vec::new();
-    let command = Command(OtherEmission::begin(EmitLimits::new(0), &Cancel::new()));
+    let command = Command(Substitute);
     let code = command.execute(std::iter::empty(), input.as_slice(), &mut bytes);
     let output: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(code, ExitCode::from(2), "{output}");

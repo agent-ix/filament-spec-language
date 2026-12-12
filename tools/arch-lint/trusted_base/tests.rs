@@ -2406,6 +2406,24 @@ fn settling_code_naming_an_undeclared_checker_function_fails() {
     assert_eq!(outcome.recorded, 1);
 }
 
+/// Only the canonical producer can fill the pending source output. Checking
+/// references includes re-exports and storing a function pointer elsewhere.
+#[test]
+#[trace("FR-282-AC-20")]
+fn only_canonical_encoding_can_fill_the_source_output() {
+    let index = Index::load(repository(), |_| true).unwrap();
+    let mut sites = Vec::new();
+    for reference in super::scan::references(&index, |_| true) {
+        let super::index::Resolved::Value(id) = reference.target else {
+            continue;
+        };
+        if index.values[id].item.path == "fsl_package_base::internal::source::encode_source_output" {
+            sites.push(format!("{}::{}", index.modules[reference.module].path, reference.within));
+        }
+    }
+    assert_eq!(sites, ["fsl_package_write::emit::emit_package_nodes"]);
+}
+
 fn repository() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
 }

@@ -7,6 +7,7 @@ use fsl_semantics::check::{
     SourceCheckedGraph, SourcePreparation, SourcePreparedCheckRefusal, SourceUseRefusal,
 };
 use fsl_semantics::library::LibraryName;
+use std::sync::{Arc, OnceLock};
 
 use crate::{
     CheckedPackage, Emission, EmitLimits, EmitRefusal, Import, LinkRefusal, TemporalClockSelection,
@@ -63,6 +64,76 @@ pub enum ProtocolEmissionAggregate<'a> {
         /// The first incomplete protocol's typed limit.
         primary: fsl_semantics::check::StageLimitCause,
     },
+}
+
+/// The receiving side of one source emission. No writer can replace this slot.
+pub struct SourceOutput(Arc<OnceLock<crate::EmittedPackage>>);
+
+/// The single-use encoding side of the same request.
+pub struct SourceEncoding {
+    output: SourceOutput,
+    graph: fsl_semantics::check::SourceUseIdentity,
+    limits: EmitLimits,
+    cancel: Cancel,
+    selections: Arc<[TemporalClockSelection]>,
+}
+
+impl SourceOutput {
+    /// Reserve the output for exactly the operation requested by the spine.
+    pub fn request(
+        package: &CheckedPackage,
+        selections: Arc<[TemporalClockSelection]>,
+        limits: EmitLimits,
+        cancel: &Cancel,
+    ) -> (Self, SourceEncoding) {
+        let output = Self(Arc::default());
+        let encoding = SourceEncoding {
+            output: Self(Arc::clone(&output.0)),
+            graph: package.checker_record().source_use_identity(),
+            limits,
+            cancel: cancel.clone(),
+            selections,
+        };
+        (output, encoding)
+    }
+
+    /// A clone of the encoded package shares its byte allocation. A second
+    /// genuine encoding, even of identical source, is a different operation.
+    pub fn contains(&self, emission: &Emission) -> bool {
+        self.0
+            .get()
+            .is_some_and(|encoded| encoded.same_output(emission.package()))
+    }
+}
+
+/// Canonical source encoding is the sole production caller. Keep this a
+/// free function so that the architecture scan resolves every naming site,
+/// including imports and aliases. Do not expose a setter for a finished
+/// package or accept an allocation from a previous call.
+pub fn encode_source_output(
+    encoding: SourceEncoding,
+    package: &CheckedPackage,
+    selections: &[TemporalClockSelection],
+    limits: EmitLimits,
+    cancel: &Cancel,
+    lock: &filament_contract_model::CheckedPackageLockV2,
+    encode: impl FnOnce(&str) -> Result<Vec<u8>, EmitRefusal>,
+) -> Result<crate::EmittedPackage, EmitRefusal> {
+    let graph = package.checker_record();
+    if !encoding.graph.matches(graph)
+        || encoding.limits != limits
+        || encoding.cancel != *cancel
+        || encoding.selections.as_ref() != selections
+    {
+        return Err(EmitRefusal::SourceUseContextChanged);
+    }
+    let bytes = crate::EmittedPackage::new(graph.checked().package_name(), lock, encode)?;
+    encoding
+        .output
+        .0
+        .set(bytes.clone())
+        .map_err(|_| EmitRefusal::SourceUseContextChanged)?;
+    Ok(bytes)
 }
 
 /// The results returned together by the producer's single protocol emission.
@@ -126,6 +197,7 @@ pub trait SourceWriter: Sized {
         selections: &[TemporalClockSelection],
         limits: EmitLimits,
         cancel: &Cancel,
+        encoding: SourceEncoding,
     ) -> Result<ProtocolProvision<'a>, EmitRefusal>;
 
     /// Supply the missing dependency emissions for an independent reader.

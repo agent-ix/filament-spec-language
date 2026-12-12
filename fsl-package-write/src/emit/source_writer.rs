@@ -88,7 +88,9 @@ impl SourceWriter for UseEmissionBudget {
         selections: &[TemporalClockSelection],
         limits: EmitLimits,
         cancel: &Cancel,
+        encoding: fsl_package_base::internal::source::SourceEncoding,
     ) -> Result<ProtocolProvision<'a>, EmitRefusal> {
+        self.bind_encoding(encoding);
         source_emission_operation(package, self)?
             .emit(
                 &EmitRequest::new(limits)

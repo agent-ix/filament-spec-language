@@ -127,8 +127,9 @@ impl<const AT_LINK: bool, const STRIP_OWNER: bool> SourceWriter
         selections: &[TemporalClockSelection],
         limits: EmitLimits,
         cancel: &Cancel,
+        encoding: fsl_package_base::internal::source::SourceEncoding,
     ) -> Result<ProtocolProvision<'a>, EmitRefusal> {
-        self.0.protocols(package, selections, limits, cancel)
+        self.0.protocols(package, selections, limits, cancel, encoding)
     }
 
     fn dependencies(
