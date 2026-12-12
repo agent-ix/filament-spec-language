@@ -1207,6 +1207,7 @@ use materialize_recording_read_json_with_ordinary_items
 use meter_bound
 use move_load_buffering_diagnostics_to_outcome
 use node_occurrence
+use not_digitisable_from_state_graph
 use object_reference_witness
 use omitted_witnesses
 use output_admission_catalog
