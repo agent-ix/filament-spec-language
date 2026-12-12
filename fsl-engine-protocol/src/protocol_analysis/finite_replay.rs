@@ -467,6 +467,7 @@ fn read_clause<A: FiniteReplayMaterializer, M: MemoryModel>(
 
 /// The fairness set the clause carries over the protocol system, which a
 /// replayed counterexample of the clause must record (FR-212).
+#[implements("FR-941-AC-4")]
 fn fairness_of<M: MemoryModel, S>(
     system: &ProtocolSystem<'_, M>,
     node: &RequiredClause<'_>,
@@ -750,6 +751,7 @@ impl<'a> ReplaySubject<'a, '_> {
     }
 
     /// The subject with `over` bound to `instance`.
+    #[implements("FSpec-FR-785-AC-2")]
     pub fn subject<S>(&self, over: ModelInstance) -> Result<ProtocolSubject<'a>, ReplayFault<S>> {
         // FSpec FR-785: an analyze request's subject carries no capacity
         // binding, so a symbolic capacity is an unbounded root of every
@@ -775,6 +777,7 @@ impl<'a> ReplaySubject<'a, '_> {
     }
 
     /// The instances the protocol's `over` input can be bound to.
+    #[implements("FR-125-AC-13")]
     pub fn instances<S>(&self) -> Result<Vec<ModelInstance>, ReplayFault<S>> {
         let input = self
             .protocol
@@ -864,6 +867,7 @@ impl<'a> ReplaySubject<'a, '_> {
     /// Replay `trace` over each instance the protocol's `over` input can be
     /// bound to. The trace replays when any binding replays it; otherwise
     /// the verdict is the stale step that came furthest.
+    #[implements("FR-941-AC-4", "FR-941-AC-5")]
     pub(crate) fn replay<A: FiniteReplayMaterializer>(
         &self,
         trace: &SuppliedTrace,

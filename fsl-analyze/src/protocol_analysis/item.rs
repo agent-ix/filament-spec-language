@@ -310,6 +310,7 @@ pub(crate) struct FiniteReplayMaterializer<'a> {
 }
 
 /// Project the native result only after the engine checks its consuming letters.
+#[implements("FR-941-AC-4")]
 fn finite_replay_evaluation(
     evaluated: Result<fsl_replay::ProtocolTraceEnd, fsl_replay::ReplayRefusal>,
 ) -> Result<
@@ -333,6 +334,7 @@ impl super::finite_replay::FiniteReplayMaterializer for FiniteReplayMaterializer
     type Replay = Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>;
     type SettlementError = fsl_replay::ModelCheckSettlementError;
 
+    #[implements("FR-941-AC-4")]
     fn evaluate<M: fsl_eval::simulation::protocol::MemoryModel>(
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
         payload: &fsl_replay::TemporalCounterexample<
@@ -345,6 +347,7 @@ impl super::finite_replay::FiniteReplayMaterializer for FiniteReplayMaterializer
         fsl_replay::evaluate_protocol_trace(system, payload, clause, letters, accounting)
     }
 
+    #[implements("FR-941-AC-4")]
     fn finish_evaluation(
         evaluated: Self::Evaluation,
     ) -> Result<
@@ -360,6 +363,7 @@ impl super::finite_replay::FiniteReplayMaterializer for FiniteReplayMaterializer
         finite_replay_evaluation(evaluated)
     }
 
+    #[implements("FR-941-AC-4", "FR-941-AC-5")]
     fn settle(
         outcome: fsl_replay::ModelCheckOutcome<fsl_eval::simulation::protocol::ProtocolTransition>,
         limits: &fsl_replay::ModelCheckLimits,
@@ -443,6 +447,7 @@ impl super::finite_replay::FiniteReplayMaterializer for PackageFiniteReplayMater
     type Replay = Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>;
     type SettlementError = fsl_replay::ModelCheckSettlementError;
 
+    #[implements("FR-941-AC-4")]
     fn evaluate<M: fsl_eval::simulation::protocol::MemoryModel>(
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
         payload: &fsl_replay::TemporalCounterexample<
@@ -455,6 +460,7 @@ impl super::finite_replay::FiniteReplayMaterializer for PackageFiniteReplayMater
         fsl_replay::evaluate_protocol_trace(system, payload, clause, letters, accounting)
     }
 
+    #[implements("FR-941-AC-4")]
     fn finish_evaluation(
         evaluated: Self::Evaluation,
     ) -> Result<
@@ -470,6 +476,7 @@ impl super::finite_replay::FiniteReplayMaterializer for PackageFiniteReplayMater
         finite_replay_evaluation(evaluated)
     }
 
+    #[implements("FR-941-AC-4", "FR-941-AC-5", "FR-941-AC-8")]
     fn settle(
         outcome: fsl_replay::ModelCheckOutcome<fsl_eval::simulation::protocol::ProtocolTransition>,
         limits: &fsl_replay::ModelCheckLimits,
