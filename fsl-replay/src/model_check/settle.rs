@@ -2464,7 +2464,7 @@ mod retained_terminal_tests {
         }
     }
 
-    #[trace("FR-226-AC-6", "FSpec-FR-331-AC-87")]
+    #[trace("FR-226-AC-6")]
     #[test]
     fn model_terminal_retention_splits_value_and_returns_original_on_denial() {
         let cause = dynamically_retained_cause();
@@ -2548,7 +2548,7 @@ mod retained_terminal_tests {
         assert_eq!(invalid_owner.output_bytes(), 0);
     }
 
-    #[trace("FR-226-AC-6", "FR-226-AC-13", "FSpec-FR-331-AC-87")]
+    #[trace("FR-226-AC-6", "FR-226-AC-13")]
     #[test]
     fn model_terminal_retention_shares_original_warnings_and_restores_them_on_denial() {
         let limits = filament_canonical::Limits::new(1024);
