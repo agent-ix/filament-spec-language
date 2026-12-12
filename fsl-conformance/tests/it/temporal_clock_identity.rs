@@ -98,7 +98,7 @@ fn checked_with_clocks(
 ) {
     let cancel = Cancel::new();
     let (parsed, models, packages) = prepared_unit();
-    let selections = clocks.check_selections(&parsed);
+    let selections = fsl_replay::spine::request_check_selections(clocks, &parsed);
     let checked = check(
         fsl_replay::spine::CheckSubject {
             parsed: &parsed,
@@ -149,8 +149,7 @@ fn timestamped_role_readback_identity_and_selection_refusals_are_exact() {
     )]))
     .expect("the explicit timestamp role is well formed");
     let (parsed, _models, packages, checked) = checked_with_clocks(&clocks);
-    let selections = clocks
-        .package_selections(&checked, &[&parsed])
+    let selections = fsl_replay::spine::request_package_selections(&clocks, &checked, &[&parsed])
         .expect("the explicit role is used by the temporal clause");
     assert_eq!(selections.len(), 1);
     let emitted = package_with_temporal_selections(
@@ -250,9 +249,9 @@ fn timestamped_role_readback_identity_and_selection_refusals_are_exact() {
         ),
     ]))
     .expect("both timestamp configurations are well formed");
-    let unused_refusal = with_unused
-        .package_selections(&checked, &[&parsed])
-        .expect_err("a role no declaration writes is refused");
+    let unused_refusal =
+        fsl_replay::spine::request_package_selections(&with_unused, &checked, &[&parsed])
+            .expect_err("a role no declaration writes is refused");
     let CompileRefusal::Emit(EmitRefusal::ClockSelection(refusal), locus) = *unused_refusal else {
         panic!("typed unused-role clock refusal: {unused_refusal:?}");
     };
@@ -275,7 +274,7 @@ fn timestamped_role_readback_identity_and_selection_refusals_are_exact() {
     let wrong_kind = RequestClocks::new(BTreeMap::from([("plant-ms".to_owned(), fixed)]))
         .expect("the fixed-sample member is itself well formed");
     let (wrong_parsed, wrong_models, _) = prepared_unit();
-    let wrong_selection = wrong_kind.check_selections(&wrong_parsed);
+    let wrong_selection = fsl_replay::spine::request_check_selections(&wrong_kind, &wrong_parsed);
     assert!(
         wrong_selection.is_empty(),
         "fixed-sample is not a timestamp selection"
@@ -299,9 +298,12 @@ fn timestamped_role_readback_identity_and_selection_refusals_are_exact() {
     )
     .expect("the source unit checks before clock-selection emission")
     .into_value();
-    let wrong_refusal = wrong_kind
-        .package_selections(&wrong_checked, &[&wrong_parsed])
-        .expect_err("fixed-sample cannot serve timestamped-event");
+    let wrong_refusal = fsl_replay::spine::request_package_selections(
+        &wrong_kind,
+        &wrong_checked,
+        &[&wrong_parsed],
+    )
+    .expect_err("fixed-sample cannot serve timestamped-event");
     let CompileRefusal::Emit(EmitRefusal::ClockSelection(refusal), Some(locus)) = *wrong_refusal
     else {
         panic!("typed wrong-kind refusal with declaration locus: {wrong_refusal:?}");

@@ -855,7 +855,13 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
                 ));
             }
         };
-    let owned_root = match assessed_root.recording_copy_funded(system, original, cancel, locus) {
+    let owned_root = match fsl_replay::protocol_analysis::copy_assessed_root_funded(
+        assessed_root,
+        system,
+        original,
+        cancel,
+        locus,
+    ) {
         Ok(root) => root,
         Err(error) => {
             return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Recording(

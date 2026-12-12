@@ -9,6 +9,7 @@
 //! and `replay` the replay.
 
 use crate::certificate::zone_certificate::{read_stored_certificate, StoredZoneCertificate};
+use crate::refinement::failure::undetermined_cause;
 use crate::{
     CertificateRejection, CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit,
     ModelTraceReplayResult, ModelTraceSettlement, NonZeno, ProofBasis, ReachedLimit,
@@ -628,7 +629,7 @@ fn is_replay_materialization_failure(refusal: &ReplayRefusal) -> bool {
 fn undecided(cause: &TimedRefinementUndecided) -> ZoneCheckRecord {
     ZoneCheckRecord::inconclusive(match cause {
         TimedRefinementUndecided::Zone(zone) => undecided_cause(zone),
-        TimedRefinementUndecided::Undetermined(undetermined) => undetermined.cause(),
+        TimedRefinementUndecided::Undetermined(undetermined) => undetermined_cause(undetermined),
     })
 }
 

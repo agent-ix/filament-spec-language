@@ -8,10 +8,14 @@ use fsl_analyze::protocol_analysis::protocol_step_view;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::{StepKind, Unsupported};
 use fsl_replay::protocol_analysis::{AssessedRoot, RealizabilityCounterexample};
+use fsl_replay::refinement::{
+    protocol_assumption_fairness, protocol_binder_record_bytes, protocol_initial, protocol_new,
+    protocol_successors,
+};
 use fsl_replay::shared_wire::node_id_text::node_text;
 use fsl_replay::{
-    AbstractProtocolSystem, ProtocolStepView, ProtocolSteps, RefinementWitness,
-    RefinementWitnessError, StateIndex, StepViewRefusal, UnsteppedConstruct,
+    ProtocolStepView, ProtocolSteps, RefinementWitness, RefinementWitnessError, StateIndex,
+    StepViewRefusal, UnsteppedConstruct,
 };
 use ix_trace_rs::trace;
 
@@ -95,7 +99,7 @@ fn the_view_labels_every_step_of_the_fsl_eval_system() {
         .any(|step| step.kind == StepKind::Finish && step.node == Some(fixture.named("Done"))));
     let subject = fixture.subject();
     let model = ModelSystem::new(subject.model.simulation.clone()).expect("the model admits");
-    let system = AbstractProtocolSystem::new(model, &subject).expect("the system builds");
+    let system = protocol_new(model, &subject).expect("the system builds");
     for step in &view.steps {
         assert!(step.from.0 < view.states && step.to.0 < view.states);
         let communicates = matches!(step.kind, StepKind::Send | StepKind::Receive);
@@ -107,9 +111,7 @@ fn the_view_labels_every_step_of_the_fsl_eval_system() {
         );
         assert_eq!(
             step.record,
-            system
-                .binder_record_bytes(&step.transition)
-                .expect("the record encodes"),
+            protocol_binder_record_bytes(&system, &step.transition).expect("the record encodes"),
             "the record is the step's own binder record: {step:?}"
         );
     }
@@ -129,12 +131,10 @@ fn the_view_labels_every_step_of_the_fsl_eval_system() {
         .expect("a fork step");
     assert_eq!(fork.record, None);
     assert!(fork.node.is_some());
-    let initial = system
-        .initial()
+    let initial = protocol_initial(&system)
         .collect::<Result<Vec<_>, _>>()
         .expect("initial states settle");
-    let expected: Vec<_> = system
-        .successors(&initial[0])
+    let expected: Vec<_> = protocol_successors(&system, &initial[0])
         .expect("the initial state expands")
         .successors
         .into_iter()
@@ -166,12 +166,10 @@ fn the_view_carries_final_states_and_assumptions() {
     }
     let subject = fixture.subject();
     let model = ModelSystem::new(subject.model.simulation.clone()).expect("the model admits");
-    let system = AbstractProtocolSystem::new(model, &subject).expect("the system builds");
+    let system = protocol_new(model, &subject).expect("the system builds");
     assert_eq!(
         view.assumptions,
-        system
-            .assumption_fairness()
-            .expect("the assumptions resolve")
+        protocol_assumption_fairness(&system).expect("the assumptions resolve")
     );
 }
 

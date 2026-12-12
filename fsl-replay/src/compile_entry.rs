@@ -15,7 +15,7 @@ use crate::execute::{
     request_limits, run_spine_with_temporal_selections_and_execution_points, Recompiled,
     ReplayRefusal, SpineUnit,
 };
-use crate::request::StageLimits;
+use crate::limits::spine_limits::StageLimits;
 use crate::spine::{self, CompileRefusal, DependencyInput, EmittedUnit};
 
 /// Compile the request's unit through the spine's parse, select, check and

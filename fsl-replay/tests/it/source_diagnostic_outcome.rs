@@ -24,7 +24,7 @@ fn diagnostic_value(document: &OutcomeDocument) -> Value {
 }
 
 fn assert_projections(diagnostic: &CompleteDiagnostic, expected: &Value) {
-    let direct = OutcomeDiagnostic::from_source_diagnostic(diagnostic);
+    let direct = spine::from_source_diagnostic(diagnostic);
     assert_eq!(diagnostic_value(&document(direct.clone())), *expected);
     let refusal = CompileRefusal::Source(Box::new(diagnostic.clone()));
     assert_eq!(refusal.cause(), Some(diagnostic.cause.as_str()));

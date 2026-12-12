@@ -43,8 +43,11 @@ pub use fsl_package::{
     ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, EmitRefusal,
 };
 use fsl_semantics::library::LibraryName;
+use ix_trace_rs::implements;
 
 mod clocks;
+pub(crate) mod call_requirements;
+pub(crate) mod call_site;
 pub(crate) mod compile;
 mod run_vocabulary;
 pub use run_vocabulary::{
@@ -59,6 +62,7 @@ pub(crate) use front_end_report::{
     front_end_failure_report,
 };
 mod lifecycle;
+pub(crate) mod protocol_replay;
 #[cfg(feature = "filament-extraction")]
 mod native_fences;
 mod relationships;
@@ -72,8 +76,12 @@ pub use crate::spine_eval_api::{
     SpineEvalValueInvariantEvaluation as ValueInvariantEvaluation,
 };
 pub use call::relationship_call_outcome;
-pub(crate) use clocks::ClockLocator;
-pub use clocks::{InvalidClock, RequestClocks};
+pub use clocks::{
+    request_available_package_selections, request_check_selections, request_model_selections,
+    request_package_selections,
+};
+pub(crate) use clocks::{request_library_selections, ClockLocator};
+pub use crate::shared_wire::request_clocks::{InvalidClock, RequestClocks};
 #[cfg(feature = "filament-extraction")]
 pub use filament_fences::{
     check_fences, FenceArtifact, FenceArtifactMetadata, FenceCheckRequest, FenceDiagnostic,
@@ -110,8 +118,8 @@ pub use lifecycle::{
 };
 pub(crate) use lifecycle::{
     check_for_continuation, check_units_controlled, parse_for_continuation, CheckControls,
-    ExternalPackageBytes,
 };
+pub(crate) use crate::limits::spine_limits::ExternalPackageBytes;
 pub use protocol_structure::{
     arena_names, replay_protocol_analysis, ProtocolReplayRefusal, StructureError,
 };
@@ -638,14 +646,15 @@ fn same_owner(first: &SourceIdentity, second: &SourceIdentity) -> bool {
     first.authority == second.authority && first.identity == second.identity
 }
 
-impl crate::outcome::OutcomeDiagnostic {
-    /// The public entry to the source-diagnostic projection in
-    /// the crate-private `project_source_diagnostic`. It lives in the
-    /// spine because it takes S1's pre-check diagnostic, which ADR-032 CK-3
-    /// keeps out of stage-entry parameters.
-    pub fn from_source_diagnostic(diagnostic: &CompleteDiagnostic) -> Self {
-        Self::project_source_diagnostic(diagnostic)
-    }
+/// The public entry to the source-diagnostic projection in
+/// the crate-private `project_source_diagnostic`. It lives in the
+/// spine because it takes S1's pre-check diagnostic, which ADR-032 CK-3
+/// keeps out of stage-entry parameters.
+#[implements("FR-286-AC-15")]
+pub fn from_source_diagnostic(
+    diagnostic: &CompleteDiagnostic,
+) -> crate::outcome::OutcomeDiagnostic {
+    crate::outcome::OutcomeDiagnostic::project_source_diagnostic(diagnostic)
 }
 
 #[cfg(test)]

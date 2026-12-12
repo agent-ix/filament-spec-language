@@ -729,7 +729,7 @@ pub(crate) fn read_package(
 pub(super) fn model_selections(
     package: &CheckedPackage,
 ) -> Vec<fsl_package::TemporalClockSelection> {
-    fsl_replay::spine::RequestClocks::model_selections(package).unwrap_or_default()
+    fsl_replay::spine::request_model_selections(package).unwrap_or_default()
 }
 
 /// Select the generated model-root occurrence for an internal model-derived replay.

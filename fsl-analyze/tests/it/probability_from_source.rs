@@ -3071,8 +3071,11 @@ fn an_item_notes_each_witness_its_verdict_omits() {
         )
         .expect("the sampled outcome settles without a native construction failure");
         let category = settled.category();
-        let terminal =
-            settled.into_terminal(RequestIndex::new(0), fsl_foundation::BackendId::new("en-4"));
+        let terminal = fsl_replay::settle::statistical_terminal_record(
+            settled,
+            RequestIndex::new(0),
+            fsl_foundation::BackendId::new("en-4"),
+        );
         let wire =
             fsl_replay::OutcomeItem::wire_from_terminal_using(&terminal, &mut output_admission)
                 .expect("the native measured item serializes");

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The closed General initial-envelope document. Decoding establishes no source premise.
 
+use super::super::scheduler_choice::{read_scheduler_choice, write_scheduler_choice};
 use super::super::{
     canonical, check_scalar, exceeded, fairness, long_run, ratio_checked, ExactProbabilityValue,
     LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
@@ -382,7 +383,7 @@ impl Context<'_> {
             let choice = if self.reset_roots.is_some() {
                 reset::read_choice(row.choice.get().as_bytes(), self)?
             } else {
-                let choice = crate::ProbabilisticSchedulerChoice::from_bytes(
+                let choice = read_scheduler_choice(
                     row.choice.get().as_bytes(),
                     self.limits,
                     self.cancel,
@@ -819,7 +820,7 @@ fn wire_policy(
                 crate::ProbabilisticSchedulerChoice::Randomized(distribution.clone())
             }
         };
-        let bytes = choice.to_bytes(cx.limits, cx.cancel)?;
+        let bytes = write_scheduler_choice(&choice, cx.limits, cx.cancel)?;
         cx.reserve(bytes.len())?;
         let text = String::from_utf8(bytes)
             .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;

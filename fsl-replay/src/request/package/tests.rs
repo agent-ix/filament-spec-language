@@ -45,7 +45,7 @@ fn the_rows_give_one_member_per_trace_subject_clock() {
     assert_eq!(clocks.get("model-steps"), None);
     assert_eq!(
         package("[]").clocks().expect("no rows"),
-        crate::spine::RequestClocks::default()
+        crate::shared_wire::request_clocks::RequestClocks::default()
     );
 }
 
@@ -149,7 +149,7 @@ fn a_package_keeps_the_clock_and_lock_members_it_reads() {
     let clock = |unit: &str| ClockConfiguration::TimestampedEvent {
         timestamp_unit: unit.into(),
     };
-    let expected = crate::spine::RequestClocks::for_replay(
+    let expected = crate::shared_wire::request_clocks::RequestClocks::for_replay(
         ("a".to_owned(), "i".to_owned()),
         std::collections::BTreeMap::from([("plant-ms".to_owned(), clock("ms"))]),
         std::collections::BTreeMap::from([("dep-ms".to_owned(), clock("s"))]),

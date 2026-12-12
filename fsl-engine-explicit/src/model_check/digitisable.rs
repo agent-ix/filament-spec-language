@@ -18,7 +18,7 @@ use filament_checked::model::temporal::UnaryTemporal;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::TemporalUpper;
 use fsl_eval::simulation::model::{SearchItem, TimedSystem, EN1_DIGITAL};
-use fsl_replay::{NotDigitisable, NotDigitisableRule};
+use fsl_replay::{not_digitisable_from_state_graph, NotDigitisable, NotDigitisableRule};
 
 use ix_trace_rs::implements;
 
@@ -97,15 +97,15 @@ pub fn digitisation_decline(
                 StateGraphFormView::AlwaysPossible { .. } => SearchItem::AlwaysPossible,
                 StateGraphFormView::UniquePath { .. } => SearchItem::UniquePath,
             };
-            // ADR-038's EN-1 rows are the declared table; `of_state_graph`
-            // names the FR-243 rule of a form no row admits.
+            // ADR-038's EN-1 rows are the declared table; the state-graph
+            // constructor names the FR-243 rule of a form no row admits.
             if EN1_DIGITAL.contains(&item) {
                 return Ok(None);
             }
             return match item {
-                SearchItem::AlwaysPossible | SearchItem::UniquePath => {
-                    Ok(NotDigitisable::of_state_graph(claim, span.ok_or(NO_SPAN)?))
-                }
+                SearchItem::AlwaysPossible | SearchItem::UniquePath => Ok(
+                    not_digitisable_from_state_graph(claim, span.ok_or(NO_SPAN)?),
+                ),
                 SearchItem::DigitisableTemporalClaim
                 | SearchItem::Possible
                 | SearchItem::DeadlockFreedom => Err(DigitalInvariant::AdmissionTable),

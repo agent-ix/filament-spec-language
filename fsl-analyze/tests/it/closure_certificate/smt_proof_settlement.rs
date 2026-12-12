@@ -114,7 +114,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     let letters = crate::counter::Letters {
         atom: |value| Some(value <= 3),
     };
-    let temporal_clock_selections = fsl_replay::RequestClocks::model_selections(&package)
+    let temporal_clock_selections = fsl_replay::spine::request_model_selections(&package)
         .expect("the model temporal declarations have valid clock selections");
     let mut request = world.request_in(
         &package,
@@ -242,7 +242,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     let second_letters = crate::counter::Letters {
         atom: |value| Some(value >= 1),
     };
-    let second_temporal_clock_selections = fsl_replay::RequestClocks::model_selections(&package)
+    let second_temporal_clock_selections = fsl_replay::spine::request_model_selections(&package)
         .expect("the model temporal declarations have valid clock selections");
     let second_claim = fsl_replay::node_occurrence(second_clause_node);
     let mut second_request = world.request_in(

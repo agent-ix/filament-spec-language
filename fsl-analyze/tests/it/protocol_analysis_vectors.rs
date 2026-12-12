@@ -13,7 +13,7 @@ use fsl_eval::model_subject::{ModelInstance, RoleBinding};
 use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_foundation::RequestIndex;
 use fsl_replay::protocol_analysis::{
-    AssessedRootDraft, BoundsDraft, ProjectionBoundsDraft, RunBudget,
+    read_assessed_root, BoundsDraft, ProjectionBoundsDraft, RunBudget,
 };
 use fsl_replay::spine::{read_native_run_result, NativeRunResult};
 use ix_trace_rs::trace;
@@ -151,7 +151,7 @@ fn execute(context: &Value, case: &Value) -> Value {
     );
     let analysis = &case["expected"]["analysis"];
     let key = &analysis["key"];
-    let root = AssessedRootDraft::read_wire(&case["assessed_root"])
+    let root = read_assessed_root(&case["assessed_root"])
         .expect("the authored request root has structural identities");
     let definition_key = Some(
         key["definition_key"]

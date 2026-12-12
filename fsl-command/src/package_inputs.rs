@@ -772,7 +772,7 @@ pub(crate) fn clock_selections(
         .hyper_clauses()
         .iter()
         .zip(graph.hyper_clause_facts());
-    let derived = spine::RequestClocks::model_selections(checked.package()).map_err(|refusal| {
+    let derived = spine::request_model_selections(checked.package()).map_err(|refusal| {
         Error::Producer(Box::new(ReplayRefusal::Recompile {
             refusal,
             pointer: None,

@@ -111,13 +111,8 @@ pub(in crate::probability_certificate) fn replay(
         .map_err(map)?;
         offered.push((
             key.clone(),
-            ProbabilisticSchedulerChoice::from_bytes(
-                choice,
-                document_limits,
-                cancel,
-                (&mut meter, &mut storage),
-            )
-            .map_err(map)?,
+            read_scheduler_choice(choice, document_limits, cancel, (&mut meter, &mut storage))
+                .map_err(map)?,
         ));
     }
     if offered != witness.scheduler {
@@ -289,8 +284,7 @@ fn verify(
     let mut policy = Policy::new();
     for (key, bytes) in offered {
         charge_work(meter, cancel, 1)?;
-        let entry =
-            ProbabilisticSchedulerChoice::from_bytes(bytes, limits, cancel, (meter, storage))?;
+        let entry = read_scheduler_choice(bytes, limits, cancel, (meter, storage))?;
         let alternatives = match entry {
             ProbabilisticSchedulerChoice::Deterministic(action) => vec![(action, one())],
             ProbabilisticSchedulerChoice::Randomized(alternatives) => alternatives,
