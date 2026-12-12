@@ -155,7 +155,7 @@ fn assert_reproduced(result: &Result<ReplayResult, ReplayRefusal>) {
 #[test]
 fn a_defaulted_request_is_the_request_that_states_the_defaults() {
     let unit = unit();
-    let decode = |wire| ReplayRequest::decode(wire, ReplayLimits::default()).expect("decodes");
+    let decode = |wire| crate::request::decoder::decode(wire, ReplayLimits::default()).expect("decodes");
     let omitted = decode(unit.request("seq", vec![booleans(2)]));
     assert_eq!(omitted.supplied_limits(), SuppliedLimits::default());
     let stated = decode(
@@ -173,8 +173,7 @@ fn a_defaulted_request_is_the_request_that_states_the_defaults() {
         "defaulting does not change request identity"
     );
     assert_eq!(
-        omitted
-            .to_wire()
+        crate::request::decoder::to_wire(&omitted)
             .expect("the request has an external replay target")
             .supplied_limits,
         Some(SuppliedLimits::default())

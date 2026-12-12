@@ -7,7 +7,7 @@ use fsl_foundation::{Setting, SettingLimits, SourceIdentity};
 use fsl_replay::settle::replay_result_function_json;
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{
-    DependencyInput, Identifier, QualifiedName, ReplayLimits, ReplayPackage, ReplayRequest,
+    DependencyInput, Identifier, QualifiedName, ReplayLimits, ReplayPackage,
     ReplayRequestRefusal, ReplayRequestWire, ReplaySource, RequestTargetWire, StateEnvironment,
 };
 use ix_trace_rs::trace;
@@ -400,7 +400,7 @@ fn assert_command_replay(wire: ReplayRequestWire) {
         },
     );
     let in_process = fsl_replay::replay(fsl_replay::ReplayJob::new(
-        fsl_replay::ReplayRequest::decode(
+        fsl_replay::decode_replay_request(
             wire.clone(),
             ReplayLimits::default().with_input_bytes(WIDE),
         ),
@@ -440,7 +440,7 @@ fn command_replay_with_exact_input_bound(wire: &ReplayRequestWire) -> Value {
     // FR-071 charges the package, target, backend and provided source bytes;
     // the fixed-size JSON envelope punctuation is not part of that counter.
     let exact_input_bytes =
-        match ReplayRequest::decode(wire.clone(), ReplayLimits::default().with_input_bytes(0)) {
+        match fsl_replay::decode_replay_request(wire.clone(), ReplayLimits::default().with_input_bytes(0)) {
             Err(ReplayRequestRefusal::BoundExceeded(limit)) => {
                 usize::try_from(limit.actual).expect("measured replay bytes fit usize")
             }
@@ -491,7 +491,7 @@ fn timed_command_replay_with_exact_input_bound(
 
     let decode_started = Instant::now();
     let exact_input_bytes =
-        match ReplayRequest::decode(wire.clone(), ReplayLimits::default().with_input_bytes(0)) {
+        match fsl_replay::decode_replay_request(wire.clone(), ReplayLimits::default().with_input_bytes(0)) {
             Err(ReplayRequestRefusal::BoundExceeded(limit)) => {
                 usize::try_from(limit.actual).expect("measured replay bytes fit usize")
             }
@@ -528,7 +528,7 @@ fn timed_command_replay_with_exact_input_bound(
 
 fn set_s1_input_bytes_from_serialized_request(wire: &mut ReplayRequestWire) -> (usize, u64) {
     let reader_bytes =
-        match ReplayRequest::decode(wire.clone(), ReplayLimits::default().with_input_bytes(0)) {
+        match fsl_replay::decode_replay_request(wire.clone(), ReplayLimits::default().with_input_bytes(0)) {
             Err(ReplayRequestRefusal::BoundExceeded(limit)) => {
                 usize::try_from(limit.actual).expect("measured replay bytes fit usize")
             }

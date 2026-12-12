@@ -77,7 +77,12 @@ fn the_symbolic_pass_charges_each_state_before_storing_it() {
     let automaton = TaskAutomaton::new(&product);
     let budget = budget(&[(Setting::ZoneCheckMaxSymbolicStates, 1)], &Cancel::new());
 
-    let stop = explore_task_symbolic(&automaton, &budget).err();
+    let stop = explore_task_symbolic(
+        &automaton,
+        &budget,
+        <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
+    )
+    .err();
 
     assert!(
         matches!(
@@ -111,7 +116,12 @@ fn the_symbolic_pass_charges_each_automaton_state() {
     let automaton = TaskAutomaton::new(&product);
     let budget = budget(&[(Setting::ZoneCheckMaxAutomatonStates, 1)], &Cancel::new());
 
-    let stop = explore_task_symbolic(&automaton, &budget).err();
+    let stop = explore_task_symbolic(
+        &automaton,
+        &budget,
+        <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
+    )
+    .err();
 
     assert!(
         matches!(
@@ -507,6 +517,7 @@ fn engine_graph_with_work_bound(
             &[(Setting::ZoneCheckMaxCheckWork, max_check_work)],
             &Cancel::new(),
         ),
+        <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
     )
     .expect("the engine closes the product");
     let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim)).expect("an occurrence");
@@ -883,7 +894,11 @@ fn no_certificate_is_built_for_a_reachable_miss() {
     // The pass stops at the first reachable miss, so the whole quotient is
     // never explored and the concrete search refutes promptly.
     assert!(matches!(
-        explore_task_symbolic(&automaton, &budget(&[], &Cancel::new())),
+        explore_task_symbolic(
+            &automaton,
+            &budget(&[], &Cancel::new()),
+            <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
+        ),
         Err(SymbolicStop::Missed)
     ));
 }
@@ -901,7 +916,11 @@ fn the_symbolic_pass_stops_at_its_work_limit_and_on_cancel() {
     for bound in [0, 1, 10] {
         let budget = budget(&[(Setting::ZoneCheckMaxCheckWork, bound)], &Cancel::new());
         assert!(matches!(
-            explore_task_symbolic(&automaton, &budget),
+            explore_task_symbolic(
+                &automaton,
+                &budget,
+                <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
+            ),
             Err(SymbolicStop::Budget(BudgetStop::Limit(limit)))
                 if limit.setting() == Setting::ZoneCheckMaxCheckWork
                     && limit.configured_bound() == bound
@@ -916,7 +935,11 @@ fn the_symbolic_pass_stops_at_its_work_limit_and_on_cancel() {
         let cancel = Cancel::new();
         cancel.cancel(cause);
         assert!(matches!(
-            explore_task_symbolic(&automaton, &budget(&[], &cancel)),
+            explore_task_symbolic(
+                &automaton,
+                &budget(&[], &cancel),
+                <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
+            ),
             Err(SymbolicStop::Budget(BudgetStop::Cancelled(source))) if source == cause
         ));
     }

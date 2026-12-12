@@ -10,7 +10,7 @@ pub(crate) use fsl_engine_explicit::model_check::scripted;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use fsl_engine_explicit::model_check::ProtocolFinalizer;
 pub use fsl_engine_explicit::model_check::{
-    admit, alias_provisions, alias_system, check_hyper, check_model, check_model_relation,
+    admit, alias_provisions, alias_system, check_model, check_model_relation,
     check_model_relation_input, check_protocol, check_protocol_constrained, check_refinement,
     check_single_existential, check_state_graph, closure, generators, instance_groups,
     not_preserving, preserves, retain, retain_reduced, unoffered, AbstractProtocolBinding, Ample,
@@ -27,11 +27,11 @@ pub use fsl_engine_explicit::model_check::{
     StateRebuildError, SubjectContext, SubjectIdentity, TableForm,
 };
 pub(crate) use fsl_engine_explicit::model_check::{
-    check_hyper_capturing_reductions, check_model_relation_input_with_accounting,
-    check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
-    check_protocol_finalizing_with_accounting, check_refinement_with_accounting,
-    check_single_existential_capturing, digitisable, fair_summary, fair_walk, false_extension,
-    graph, instance_end, reduce, refinement_kernel, refusal,
+    check_model_relation_input_with_accounting, check_model_retaining_system_with_accounting,
+    check_model_with_stutter_closure_with_accounting, check_protocol_finalizing_with_accounting,
+    check_refinement_with_accounting, check_single_existential_capturing, digitisable,
+    fair_summary, fair_walk, false_extension, graph, instance_end, reduce, refinement_kernel,
+    refusal,
 };
 #[cfg(feature = "test-support")]
 pub use fsl_engine_explicit::model_check::{
@@ -40,7 +40,14 @@ pub use fsl_engine_explicit::model_check::{
     inject_spill_failure_once, keyed_initial_states, read_closed_undefined, ClosedRead,
     ProtocolFinalizer,
 };
-pub use fsl_engine_explicit::model_check::{digital, manifest};
+pub use fsl_engine_explicit::model_check::manifest;
+
+/// Analyzer-side digital-clock instance combination and native run integration.
+pub mod digital;
+
+mod hyper;
+pub use hyper::check_hyper;
+pub(crate) use hyper::check_hyper_capturing_reductions;
 
 /// Analyzer-side SMT request binding and settlement adapter.
 pub mod smt;

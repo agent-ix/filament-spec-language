@@ -109,7 +109,8 @@ use crate::model_check::counterexample::{
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use crate::model_check::race_replay::reproduces;
-use crate::request::{ReplayRequest, ReplayRequestWire};
+use crate::request::decoder::ReplayRequestWire;
+use crate::request::ReplayRequest;
 use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::target::{ModelSubjectTarget, ReplayTarget};
 use crate::witness::{FamilyPayload, WitnessEnvelope};
@@ -1293,8 +1294,8 @@ fn replay_model_trace_from_package_with_target<
     let result = (|| {
         let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("FR-850", cause));
         let request = match model_subject_target {
-            Some(target) => ReplayRequest::decode_model_subject(wire, target, replay_limits, true)?,
-            None => ReplayRequest::decode_package_route(wire, replay_limits)?,
+            Some(target) => crate::request::decoder::decode_model_subject(wire, target, replay_limits, true)?,
+            None => crate::request::decoder::decode_package_route(wire, replay_limits)?,
         };
         let limits = request_limits(
             request.stage_limits(),
@@ -2371,8 +2372,8 @@ fn replay_protocol_trace_from_package_with_target<
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("FR-850", cause));
     let request = match model_subject_target {
-        Some(target) => ReplayRequest::decode_model_subject(wire, target, replay_limits, true)?,
-        None => ReplayRequest::decode_package_route(wire, replay_limits)?,
+        Some(target) => crate::request::decoder::decode_model_subject(wire, target, replay_limits, true)?,
+        None => crate::request::decoder::decode_package_route(wire, replay_limits)?,
     };
     let limits = request_limits(
         request.stage_limits(),
@@ -2877,8 +2878,8 @@ fn replay_on(
         None => (None, None),
     };
     let request = match model_subject_target {
-        Some(target) => ReplayRequest::decode_model_subject(wire, target, replay_limits, false)?,
-        None => ReplayRequest::decode(wire, replay_limits)?,
+        Some(target) => crate::request::decoder::decode_model_subject(wire, target, replay_limits, false)?,
+        None => crate::request::decoder::decode(wire, replay_limits)?,
     };
     let limits = request_limits(
         request.stage_limits(),

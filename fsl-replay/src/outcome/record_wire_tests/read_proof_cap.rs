@@ -13,7 +13,6 @@ use std::sync::Arc;
 #[trace(
     "FR-529-AC-12",
     "FSpec-FR-492-AC-8",
-    "FR-621-AC-25",
     "FR-622-AC-3",
     "FR-226-AC-13"
 )]
@@ -106,21 +105,4 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
     );
     assert_eq!(sibling.certification(), Some(Certification::Certified));
     assert_eq!(basis_buffer(capped.value()), original_basis);
-    let original_record = settled_record(
-        RequestIndex::new(8),
-        BackendId::new("cap-fixture"),
-        sibling,
-        SettledEvidence::default(),
-    );
-    let trusted = settled_record(
-        RequestIndex::new(9),
-        BackendId::new("cap-fixture"),
-        proof(Certification::Trusted),
-        SettledEvidence::default(),
-    );
-    assert_eq!(
-        crate::combine_instance_records(&[capped, original_record, trusted]),
-        2,
-        "a capped proof is still a proof and the trusted premise is the weakest"
-    );
 }

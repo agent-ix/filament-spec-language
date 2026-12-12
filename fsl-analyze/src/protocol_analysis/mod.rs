@@ -3,16 +3,18 @@
 
 pub mod conformance;
 mod item;
+mod project;
+mod realize;
 pub mod recording;
 pub mod recording_workflow_bindings;
 pub(crate) use fsl_engine_protocol::protocol_analysis::{
-    finite_replay, obligation_order, project, realize, recording_input, recording_request,
+    finite_replay, obligation_order, recording_input, recording_request,
 };
 
-pub(crate) use item::settle;
-pub(crate) use item::finite_replay_limits;
 pub(crate) use item::finite_replay_item;
+pub(crate) use item::finite_replay_limits;
 pub(crate) use item::package_finite_replay_item;
+pub(crate) use item::settle;
 pub use item::ProtocolAnalysisArtifact;
 pub use item::{projection_item, realizability_item};
 pub(crate) use item::{projection_item_owned, realizability_item_owned};
@@ -23,15 +25,20 @@ pub use fsl_engine_protocol::protocol_analysis::finite_replay::{
 pub use fsl_engine_protocol::protocol_analysis::manifest;
 pub use fsl_engine_protocol::protocol_analysis::profile::{unsupported_construct, Profile};
 pub use fsl_engine_protocol::protocol_analysis::project::{
-    project, ProjectionOutcome, ProjectionRefusal, ProjectionRequest,
+    ProjectionOutcome, ProjectionRefusal, ProjectionRequest,
 };
-#[cfg(feature = "test-support")]
-pub use fsl_engine_protocol::protocol_analysis::realize::realize_tampered;
 pub use fsl_engine_protocol::protocol_analysis::realize::{
-    realize, replay_counterexample, replay_strategy, RealizabilityOutcome, RealizabilityRefusal,
-    RealizabilityRequest, ANALYZER,
+    RealizabilityOutcome, RealizabilityRequest, ANALYZER,
 };
-pub use fsl_engine_protocol::protocol_analysis::step_view::protocol_step_view;
+pub use project::project;
+/// Analyzer refusal with replay-owned comparison details bound at this layer.
+pub type RealizabilityRefusal =
+    fsl_engine_protocol::protocol_analysis::realize::RealizabilityRefusal<
+        fsl_replay::ReplayRefusal,
+    >;
 pub use fsl_engine_protocol::protocol_analysis::subject::{
     protocol_subject, protocol_subject_from_input, SubjectBindings, SubjectPackage, SubjectRefusal,
 };
+#[cfg(feature = "test-support")]
+pub use realize::realize_tampered;
+pub use realize::{protocol_step_view, realize, replay_counterexample, replay_strategy};

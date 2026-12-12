@@ -91,7 +91,7 @@ pub(super) fn execute(
         },
     );
     let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
-        fsl_replay::ReplayRequest::decode(request, limits.replay),
+        fsl_replay::decode_replay_request(request, limits.replay),
         &packages,
         limits.replay,
         &mut output_owner,

@@ -28,7 +28,7 @@ use crate::{
     execute::separation_refusal,
     result::SeparationRefusal,
     spine::{CallOutcome, CallValue, ClauseDisposition},
-    ReplayRefusal, ReplayRequestWire, StateClauseCounterexample, WitnessEnvelope,
+    ReplayRefusal, ReplayRequest, StateClauseCounterexample, WitnessEnvelope,
 };
 use fsl_foundation::Code;
 use fsl_semantics::model::observation::OutOfRange;
@@ -109,14 +109,18 @@ impl DerivationRefusal {
 /// derive its decisive witness without reading the payload's `witness`.
 /// The clause's evaluation and witness derivation are shared with
 /// [`super::state_clause_replay::replay_state_clause`] through `prepare_state_clause`.
-pub fn derive_state_clause_witness(
-    wire: ReplayRequestWire,
+pub(crate) fn derive_state_clause_witness(
+    request: ReplayRequest,
     packages: &ModelPackageInput,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
 ) -> Result<Option<SeparatingWitnessRecord>, DerivationRefusal> {
-    let prepared =
-        super::state_clause_replay::prepare_state_clause(wire, packages, envelope, replay_limits)?;
+    let prepared = super::state_clause_replay::prepare_state_clause(
+        request,
+        packages,
+        envelope,
+        replay_limits,
+    )?;
     let range_violations = prepared
         .check
         .observations

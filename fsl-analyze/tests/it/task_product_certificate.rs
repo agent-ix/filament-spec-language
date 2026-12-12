@@ -280,6 +280,7 @@ fn build_with_expected_refusal(
             &[(fsl_foundation::Setting::ZoneCheckMaxCheckWork, 100_000_000)],
             &cancel,
         ),
+        <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
     )
     .expect("the independent producer closes the quotient");
     let scale = Integer::from_big(graph.scale.clone());
@@ -1490,6 +1491,7 @@ pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) 
         fsl_analyze::zone_check::explore_task_symbolic(
             &automaton,
             &crate::task_product_producer::budget(&[], &cancel),
+            <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
         ),
         Err(fsl_analyze::zone_check::SymbolicStop::Missed)
     ));

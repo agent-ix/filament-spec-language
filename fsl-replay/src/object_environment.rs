@@ -10,6 +10,7 @@
 
 use fsl_foundation::Code;
 use fsl_semantics::model::observation::write_environment_document;
+pub use crate::request::ObjectEnvironmentRef;
 pub use fsl_semantics::model::observation::{
     EnvironmentLabels, EnvironmentModel, EnvironmentObject, EnvironmentPopulation,
 };
@@ -17,12 +18,6 @@ use serde_json::{Map, Value};
 
 const MEMBER: &str = "object_environment";
 const LABELS: [&str; 2] = ["authority", "identity"];
-
-/// The `object_environment` member of a replay request.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ObjectEnvironmentRef {
-    identity: EnvironmentLabels,
-}
 
 /// Why the member is refused at decode: always
 /// `invalid_runtime_input`, naming the member or the member inside it.
@@ -74,32 +69,6 @@ impl ObjectEnvironmentRefusal {
     }
 }
 
-impl ObjectEnvironmentRef {
-    /// The member naming the document by its labels.
-    pub fn new(identity: EnvironmentLabels) -> Self {
-        Self { identity }
-    }
-
-    /// The labels naming the document.
-    pub fn identity(&self) -> &EnvironmentLabels {
-        &self.identity
-    }
-
-    /// The member in its wire form.
-    pub fn to_value(&self) -> Value {
-        let labels = &self.identity;
-        let mut identity = Map::new();
-        for (name, label) in LABELS
-            .into_iter()
-            .zip([&labels.authority, &labels.identity])
-        {
-            identity.insert(name.to_owned(), Value::String(label.clone()));
-        }
-        let mut member = Map::new();
-        member.insert("identity".to_owned(), Value::Object(identity));
-        Value::Object(member)
-    }
-}
 
 fn path(inner: &str) -> String {
     format!("{MEMBER}.{inner}")

@@ -17,13 +17,14 @@ use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
 
-use super::plugin_refusal::{read_plugin_cause_kind, PluginResultRefusal, ValueFault};
+use super::plugin_refusal::read_plugin_cause_kind;
+use super::vocabulary::{PluginResultRefusal, ValueFault};
 use super::{
     child, first_undefined, AppliedReduction, InconclusiveCause, InstanceBound, MemoryBound,
     MemoryBoundMember, ProofBasis, Proviso,
 };
-use crate::hybrid::{BoundDimension, SolverHorizon, SolverMethod};
 use crate::outcome::ItemLabel;
+use crate::proof_result::solver_basis::{BoundDimension, SolverHorizon, SolverMethod};
 use crate::witness::{CanonicalAssignment, WitnessValue};
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::fairness::PropertyForm;

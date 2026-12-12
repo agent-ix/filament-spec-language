@@ -30,7 +30,7 @@ use fsl_analyze::analyze::{
     analyze_items, value_item, AnalyzeItem, AnalyzeRecord, DispositionKind, Engine, Engines,
 };
 use fsl_analyze::provider::{provider_item, ExternalProvider, ProviderRequest, ProviderVerdict};
-use fsl_analyze::value_check::{manifest, ValueRequest};
+use fsl_analyze::value_check::{manifest, NativeValueTarget, ValueRequest};
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::value_check::{
@@ -443,7 +443,7 @@ fn run_in(
     ask: Ask,
 ) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
     let request = ValueTarget::select(package, function, key).map(|target| ValueRequest {
-        target,
+        target: NativeValueTarget::new(target),
         max_cases: ask.max_cases.and_then(NonZeroU64::new),
         reported: ask.reported,
     });
@@ -954,7 +954,7 @@ fn recursive_function_body_evaluations_consume_the_item_case_budget() {
             &package,
             &key,
             Ok(ValueRequest {
-                target,
+                target: NativeValueTarget::new(target),
                 max_cases: NonZeroU64::new(5),
                 reported: None,
             }),
@@ -1083,7 +1083,7 @@ fn an_unsatisfiable_domain_is_inconclusive_with_the_value_check_vacuity_cause() 
             &package,
             &key,
             Ok(ValueRequest {
-                target,
+                target: NativeValueTarget::new(target),
                 max_cases: None,
                 reported: None,
             }),
@@ -1349,7 +1349,7 @@ fn a_huge_domain_and_a_huge_budget_are_enumerated_lazily() {
     );
     let cancel = guarded();
     let request = ValueTarget::select(&package, "breaks", &breaks).map(|target| ValueRequest {
-        target,
+        target: NativeValueTarget::new(target),
         max_cases: NonZeroU64::new(u64::MAX),
         reported: None,
     });
@@ -1388,7 +1388,7 @@ fn a_cancelled_run_is_incomplete_cancelled_and_evaluates_nothing() {
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Deadline);
     let request = ValueTarget::select(&package, "subject", &key).map(|target| ValueRequest {
-        target,
+        target: NativeValueTarget::new(target),
         max_cases: None,
         reported: None,
     });
@@ -1448,7 +1448,7 @@ fn an_unbounded_integer_parameter_needs_a_bound_and_a_bound_makes_it_bounded() {
             &package,
             &key,
             Ok(ValueRequest {
-                target,
+                target: NativeValueTarget::new(target),
                 max_cases: None,
                 reported: None,
             }),
@@ -1506,7 +1506,7 @@ fn the_production_registry_holds_the_arm_and_an_absent_provider_is_refused() {
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
     let request = ValueTarget::select(&package, "subject", &key).map(|target| ValueRequest {
-        target,
+        target: NativeValueTarget::new(target),
         max_cases: None,
         reported: None,
     });
@@ -1615,7 +1615,7 @@ fn negotiated_refusals_run_no_arm() {
         ),
     ] {
         let request = ValueTarget::select(&package, "subject", &key).map(|target| ValueRequest {
-            target,
+            target: NativeValueTarget::new(target),
             max_cases: None,
             reported: None,
         });
@@ -1764,7 +1764,7 @@ fn missing_division_bound_is_negotiated_and_skips_value_evaluation() {
     let occurrence = division.occurrence().clone();
     let target = ValueTarget::select(&package, "q", &occurrence);
     let request = target.map(|target| ValueRequest {
-        target,
+        target: NativeValueTarget::new(target),
         max_cases: None,
         reported: None,
     });

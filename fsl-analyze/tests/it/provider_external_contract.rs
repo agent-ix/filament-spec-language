@@ -820,8 +820,10 @@ fn a_bounded_external_candidate_keeps_its_unknown_verdict_instead_of_a_native_re
     let fixture = Fixture::new(FINITE_VIOLATED);
     let native = fsl_analyze::value_check::check_value(
         &fsl_analyze::value_check::ValueRequest {
-            target: ValueTarget::select(&fixture.package, "q", &fixture.claim)
-                .expect("the finite native target exists"),
+            target: fsl_analyze::value_check::NativeValueTarget::new(
+                ValueTarget::select(&fixture.package, "q", &fixture.claim)
+                    .expect("the finite native target exists"),
+            ),
             max_cases: None,
             reported: None,
         },

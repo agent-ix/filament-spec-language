@@ -21,6 +21,7 @@ use fsl_analyze::analyze::{
 use fsl_analyze::model_check::{
     check_and_settle_state_graph, check_state_graph, StateGraphItem, StateGraphRequest,
 };
+use fsl_engine_kernel::instance_records::combine_instance_records;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::simulation::model::PackageModelInput;
@@ -28,14 +29,14 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    combine_instance_records, settle_state_graph, AppliedReduction, CertificateLocus,
-    CertificateRule, Certification, ClauseHyperIdentity, ClauseIdentity, ClauseRootRefusal,
-    DisagreementCause, Execution, GraphEvidence, GraphReplayResult, GraphReplaySettlement,
-    GraphWitness, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelPath,
-    OpenCause, ProofBasis, ReachedLimit, ReplayResultVerdict, ResultLabel, RunEnd, SettlementBasis,
-    StateGraphCertificate, StateGraphIdentity, StateGraphInstanceOutcome, StateGraphMethod,
-    StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, StateGraphSettlementContext,
-    TerminalValue, Truth, WitnessPath, WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
+    settle_state_graph, AppliedReduction, CertificateLocus, CertificateRule, Certification,
+    ClauseHyperIdentity, ClauseIdentity, ClauseRootRefusal, DisagreementCause, Execution,
+    GraphEvidence, GraphReplayResult, GraphReplaySettlement, GraphWitness, IncompleteCause,
+    InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelPath, OpenCause, ProofBasis,
+    ReachedLimit, ReplayResultVerdict, ResultLabel, RunEnd, SettlementBasis, StateGraphCertificate,
+    StateGraphIdentity, StateGraphInstanceOutcome, StateGraphMethod, StateGraphOutcome,
+    StateGraphPropertyForm, StateGraphRecord, StateGraphSettlementContext, TerminalValue, Truth,
+    WitnessPath, WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
@@ -532,6 +533,63 @@ fn the_state_graph_request_constraint_reaches_instance_record_selection() {
         combine_instance_records(&[p, q]),
         1,
         "FR-621-AC-25(k) selects q's state-constrained record"
+    );
+}
+
+#[test]
+#[trace("FR-621-AC-25")]
+fn read_proof_cap_shared_selects_the_trusted_premise() {
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use fsl_foundation::BackendId;
+    use fsl_replay::TerminalRecord;
+
+    let mut output = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 1_000_000,
+        output_bytes: 200_000,
+    });
+    let certified = TerminalValue::Proved {
+        basis: ProofBasis::Reduced {
+            reductions: vec![AppliedReduction::CopySwap {
+                classes: vec![vec!["original-a".to_owned(), "original-b".to_owned()]],
+            }],
+        },
+        certification: Certification::Certified,
+    };
+    let (native, sibling) = certified.try_split_for_retention(&mut output).unwrap();
+    let (parts, _) =
+        TerminalRecord::proved(RequestIndex::new(7), BackendId::new("cap-fixture"), 1).into_parts();
+    let capped = parts.with_value(native).cap_certification_from_bytes();
+    let TerminalValue::ProofView(view) = capped.value() else {
+        panic!("the selector receives the actual capped proof view");
+    };
+    assert_eq!(view.certification(), Certification::Uncertified);
+    assert_eq!(
+        view.original_value().certification(),
+        Some(Certification::Certified)
+    );
+    assert!(std::ptr::eq(view.original_value(), sibling.native_value()));
+    let capped = capped.cap_certification_from_bytes();
+    let (parts, _) =
+        TerminalRecord::proved(RequestIndex::new(8), BackendId::new("cap-fixture"), 1).into_parts();
+    let original_record = parts.with_value(sibling);
+    let (parts, _) = TerminalRecord::proved_by_provider(
+        RequestIndex::new(9),
+        BackendId::new("cap-fixture"),
+        Certification::Trusted,
+    )
+    .into_parts();
+    let trusted = parts.with_value(TerminalValue::Proved {
+        basis: ProofBasis::Reduced {
+            reductions: vec![AppliedReduction::CopySwap {
+                classes: vec![vec!["original-a".to_owned(), "original-b".to_owned()]],
+            }],
+        },
+        certification: Certification::Trusted,
+    });
+    assert_eq!(
+        combine_instance_records(&[capped, original_record, trusted]),
+        2,
+        "a capped proof is still a proof and the trusted premise is the weakest"
     );
 }
 

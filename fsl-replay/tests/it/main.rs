@@ -15,7 +15,7 @@ pub(crate) fn replay_with_model_input(
         },
     );
     fsl_replay::replay(fsl_replay::ReplayJob::new(
-        fsl_replay::ReplayRequest::decode(wire, limits),
+        fsl_replay::decode_replay_request(wire, limits),
         &packages,
         limits,
         &mut output_owner,

@@ -82,7 +82,7 @@ separated):
 | --- | --- | --- |
 | Stepping and exploration | `fsl-eval::simulation` (core) | Transition systems, steps and finite exploration (FR-101): the parts both a producer and a checker may call (FR-1051 B-5 to B-7). It holds no decision procedure of an engine. |
 | State key encoding | `fsl-eval-kernel` (ADR-042) | `StateKey`, `Enc` and the canonical encoding tree are defined there and reached through `fsl_eval::simulation`. |
-| Shared producer machinery | `fsl-engine-kernel` (new, layer A) | Code that two or more engine families call and no checker calls: the retained graph, the one producer SCC kernel, products, reduction admission, fair walks, the untimed refinement kernel, and the engine-facing vocabulary (`EngineBounds`, work accounting, `checked_model_subject`, `claim_family`, `fault`, `extent_failure`). |
+| Shared producer machinery | `fsl-engine-kernel` (new, layer A) | Code that two or more engine families call and no checker calls: the retained graph, the one producer SCC kernel, products, reduction admission, fair walks, the untimed refinement kernel, the native instance fold and record selector (`instance_records`), and the engine-facing vocabulary (`EngineBounds`, work accounting, `checked_model_subject`, `claim_family`, `fault`, `extent_failure`). |
 | Adapters moved out of `fsl-command` | `fsl-analyze` (A3) | ADR-043 moves plan search, refinement transfer and TL lowering out of `fsl-command`. They name `fsl_analyze::analyze` and settlement types, so they are adapters and go to A3, never into an engine crate. ADR-043's author decides, module by module, whether any of them is pure orchestration and stays in `fsl-command`. |
 | Engine | one `fsl-engine-<family>` crate per family (new, layer A) | The search, the certificate and counterexample writers, the engine's own request and limit types, and its provider manifest. It names no settlement vocabulary and no other family. |
 | Item adapter | `fsl-analyze` (layer A, top) | Request and document decoding, the item adapters (`analyze/*_item.rs`, `analyze/exact.rs`), dispatch across engines, `EngineReport`, the provider and the analyze result document. The only producer crate that names more than one family. |
@@ -109,11 +109,11 @@ Equal-rank crates have no edge between them.
 | A2 | `fsl-engine-explicit` | EN-1 to EN-3: the rest of `model_check` (check, liveness, hyper, refine, state graph, digital clocks, quotient, SMT handoff) | 39,410 |
 | A2 | `fsl-engine-probabilistic` | EN-5: `exact_probabilistic` without `settle.rs` | 59,927 |
 | A2 | `fsl-engine-zone` | EN-6 and EN-7: `zone_check` without `settle.rs`, `schedulability`, `task_admission`, `tie_rule` | 23,017 |
-| A2 | `fsl-engine-statistical` | EN-4: `statistical` | 11,190 |
+| A2 | `fsl-engine-statistical` | EN-4: `statistical` without `provider` | 11,190 |
 | A2 | `fsl-engine-protocol` | ADR-036: `protocol_analysis` without its adapter files | 22,145 |
 | A2 | `fsl-engine-plan` | FR-650: `plan_search` and the required producer operation interface in `plan_source`; native reader bindings remain in the analyzer | 7,612 |
 | A2 | `fsl-engine-arms` | the `value-validity` and `operation-contract` arms: `value_check`, `contract_check`, without their `settle` functions | 3,083 |
-| A3 | `fsl-analyze` | `analyze`, `provider`, `plan`, `step_simulation`, `monitor_root`; native plan reader, step and stop bindings in `plan_adapter`, `plan_search` and `plan_source`; and the protocol adapter files `protocol_analysis/item.rs`, `conformance.rs`, `recording_workflow_bindings.rs` | about 94,800 |
+| A3 | `fsl-analyze` | `analyze`, `provider`, `plan`, `step_simulation`, `monitor_root`, `statistical/provider.rs`; native plan reader, step and stop bindings in `plan_adapter`, `plan_search` and `plan_source`; and the protocol adapter files `protocol_analysis/item.rs`, `conformance.rs`, `recording_workflow_bindings.rs` | about 94,800 |
 
 Line counts are of today's files and move with them; the A0 and A3 totals
 are estimates because a few items move by item, not by file. Every crate is
@@ -175,7 +175,7 @@ rewritten in the PR that creates the crates.
 | `model_check` | 50,346 | 43,757 | Engine: `fsl-engine-explicit` (39,410) and `fsl-engine-kernel` (10,936). Replay side by FR-1051 class: outcome, counterexample, item, identity and limit types to base (5,331); `replay`, `finite_hyper_replay`, `hyper_replay`, `refinement_replay`, `graph_replay`, `graph_hyper`, `graph_evidence_read`, `race_replay` to the checker crate (28,663); the seven `*settle` and `step_safety` files to settle (7,990); `trace_engine`, `digital_state_graph`, `smt_query`, `hyper_smt_query` to the replay engine rank (1,773) |
 | `protocol_analysis` | 27,495 | 7,368 | Engine: `fsl-engine-protocol` (22,145); adapter files to `fsl-analyze` (5,350). Replay side: `settle.rs` (98) to settle; `arena.rs` and the type modules it reads to base (D-2); the rest stays in the replay engine rank as ADR-039 maps it (D-5) |
 | `exact_probabilistic` | 60,276 | 821 | Engine: `fsl-engine-probabilistic` (59,927). Both halves of the FR-203 map, `exact_probabilistic/settle.rs` (349) and `settle_exact_prob_build_issue`, go to settle; `ExactProbBuildIssue` and `ExactProbBuildRecord` stay in base |
-| `statistical` | 11,190 | 3,082 | Engine: `fsl-engine-statistical`. Replay side: `settle.rs` (1,381) to settle; `claim` in base; the result types and the sampled-witness replay stay in the replay engine rank (FR-1051 puts `statistical/**` out of scope) |
+| `statistical` | 11,190 | 3,082 | Engine: `fsl-engine-statistical` without `provider.rs`; that provider integration stays in `fsl-analyze`. Replay side: `settle.rs` (1,381) to settle; `claim` in base; the result types and the sampled-witness replay stay in the replay engine rank (FR-1051 puts `statistical/**` out of scope) |
 | `contract_check` | 2,279 | 2,707 | Engine: `fsl-engine-arms`, its `settle` function to settle. Replay side: checker crate (FR-1051 checker code) |
 | `value_check` | 804 | 1,358 | Engine: `fsl-engine-arms`, its `settle` function to settle. Replay side: stays in the replay engine rank (FR-1051 producer code; the one S6a evaluation of an assignment) |
 | `monitor_plan` | 645 | 840 | Producer: `fsl-monitor`. Replay side: the monitor-plan contract types stay where ADR-039 maps them |

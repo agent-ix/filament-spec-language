@@ -209,6 +209,7 @@ const CLASSES: Classes = Classes {
         "replay_model_input.rs",
         "request/package.rs",
         "request.rs",
+        "request/decoder.rs",
         "result.rs",
         "result/identity_admission.rs",
         "result/wire/replay/arms.rs",

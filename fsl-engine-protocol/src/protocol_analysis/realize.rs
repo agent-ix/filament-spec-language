@@ -36,10 +36,8 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_package::protocol_view::ViewRefusal;
 use fsl_replay::protocol_analysis::arena::vocabulary::{ArenaNames, FindingValue, RoleStep};
-use fsl_replay::protocol_analysis::arena::{self, Arena, ArenaError, Seen};
 use fsl_replay::protocol_analysis::{
-    protocol_premises_from_view, replay_realizability_counterexample, AnalysisOutcome,
-    AnalyzerIdentity, AssessedRoot, AssessedRootDraft, BoundsDraft, BranchDefeat, Closure,
+    AnalysisOutcome, AnalyzerIdentity, AssessedRootDraft, BoundsDraft, BranchDefeat, Closure,
     DeliveryPremise, InconclusiveCause, MissingMember, ObservationClass, Play, PlayStep,
     PremiseRefusal, ProtocolAnalysisKey, ProtocolAnalysisResult, RealizabilityCounterexample,
     RealizabilityDisagreement, RealizabilityKeyDraft, RealizabilityWitness, RoleStrategy,
@@ -81,10 +79,10 @@ pub struct RealizabilityRequest<'a> {
 
 /// A request the engine refuses before any analysis.
 #[derive(Debug, thiserror::Error)]
-pub enum RealizabilityRefusal {
+pub enum RealizabilityRefusal<E: std::error::Error + 'static = std::convert::Infallible> {
     /// The original typed refusal of request-funded observations or witness comparison.
     #[error(transparent)]
-    Comparison(fsl_replay::ReplayRefusal),
+    Comparison(E),
     /// A key member or the assessed-subject root is absent.
     #[error(transparent)]
     Missing(#[from] MissingMember),
@@ -121,33 +119,132 @@ pub enum RealizabilityRefusal {
     Cancelled(CancelCause),
 }
 
-impl From<ExpansionStop> for RealizabilityRefusal {
+impl<E: std::error::Error + 'static> From<ExpansionStop> for RealizabilityRefusal<E> {
     fn from(stop: ExpansionStop) -> Self {
         Self::Stopped(stop)
     }
 }
 
-impl From<ArenaError> for RealizabilityRefusal {
-    #[implements("FSpec-FR-331-AC-87")]
-    fn from(error: ArenaError) -> Self {
-        match error {
-            ArenaError::WitnessComparison(refusal) => Self::Comparison(*refusal),
-            ArenaError::WitnessCodec(error) => {
-                Self::Comparison(fsl_replay::ReplayRefusal::WitnessCodec(error))
-            }
-            ArenaError::Protocol(refusal) => Self::Protocol(refusal),
-            ArenaError::Admission(failure) => {
-                Self::Comparison(fsl_replay::ReplayRefusal::OutputAdmission(failure))
-            }
-            ArenaError::ValueCopy(original) => {
-                Self::Comparison(fsl_replay::ReplayRefusal::ValueMaterialization(original))
-            }
-            ArenaError::View(refusal) => Self::View(refusal),
-            ArenaError::Stopped(stop) => Self::Stopped(stop),
-            ArenaError::UnnamedNode(path) => Self::UnnamedNode(path),
-        }
-    }
+/// Caller-owned operations for reading a protocol arena. The engine owns the
+/// analysis algorithm; the analyzer binds its replay arena, history storage,
+/// premise readers and refusal conversion here.
+pub trait RealizabilityOperations {
+    /// The caller-owned refusal type for witness comparison and other replay operations.
+    type ComparisonError: std::error::Error + 'static;
+    /// The caller's concrete protocol arena.
+    type Arena<'system, 'model>
+    where
+        'model: 'system;
+    /// The request-owned observation history.
+    type History;
+    /// The validated assessed-subject root.
+    type Root;
+
+    /// Read the protocol's premises from its checked package view.
+    fn premises(
+        &self,
+        package: &CheckedPackageV2,
+        protocol: &CheckedNodeId,
+    ) -> Result<
+        fsl_replay::protocol_analysis::ProtocolPremises,
+        RealizabilityRefusal<Self::ComparisonError>,
+    >;
+    /// Resolve protocol node and role names from the checked package.
+    fn arena_names(
+        &self,
+        package: &CheckedPackageV2,
+        protocol: &CheckedNodeId,
+        premises: &fsl_replay::protocol_analysis::ProtocolPremises,
+    ) -> Result<ArenaNames, RealizabilityRefusal<Self::ComparisonError>>;
+    /// Validate the caller's assessed-subject root.
+    fn assessed_root(
+        &self,
+        draft: Option<AssessedRootDraft>,
+    ) -> Result<Self::Root, RealizabilityRefusal<Self::ComparisonError>>;
+    /// Construct the separating witness for a forced counterexample.
+    fn record(
+        &self,
+        root: &Self::Root,
+        obligation: &CheckedNodeId,
+        position: usize,
+    ) -> Result<fsl_replay::SeparatingWitnessRecord, RealizabilityRefusal<Self::ComparisonError>>;
+    /// Construct the caller's arena once for this analysis walk.
+    fn arena<'system, 'model>(
+        &self,
+        system: &'system ProtocolSystem<'model, Sc>,
+        names: ArenaNames,
+    ) -> Self::Arena<'system, 'model>
+    where
+        'model: 'system;
+    /// Read the admitted evaluator system from the arena.
+    fn system<'borrow, 'system, 'model>(
+        &'borrow self,
+        arena: &'borrow Self::Arena<'system, 'model>,
+    ) -> &'borrow ProtocolSystem<'model, Sc>
+    where
+        'model: 'system;
+    /// Read the names bound to the arena.
+    fn names<'borrow, 'system, 'model>(
+        &'borrow self,
+        arena: &'borrow Self::Arena<'system, 'model>,
+    ) -> &'borrow ArenaNames
+    where
+        'model: 'system;
+    /// Start a role-observation history.
+    fn history(&self, roles: usize) -> Self::History;
+    /// Bind newly live instance captures into a history.
+    fn bind<'system, 'model>(
+        &self,
+        arena: &Self::Arena<'system, 'model>,
+        state: &ProtocolState<Sc>,
+        history: Self::History,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Self::History, RealizabilityRefusal<Self::ComparisonError>>
+    where
+        'model: 'system;
+    /// Extend a history with one classified role step.
+    fn extended(
+        &self,
+        history: &Self::History,
+        step: Option<&RoleStep>,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Self::History, RealizabilityRefusal<Self::ComparisonError>>;
+    /// Decide whether any role's own history exceeds the bound.
+    fn exceeds(&self, history: &Self::History, max_history: u64) -> bool;
+    /// Materialize each role's current observation class.
+    fn observations(
+        &self,
+        history: &Self::History,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_replay::protocol_analysis::ObservationClass>,
+        RealizabilityRefusal<Self::ComparisonError>,
+    >;
+    /// Classify one transition as an owner step or environment step.
+    fn classify<'system, 'model>(
+        &self,
+        arena: &Self::Arena<'system, 'model>,
+        transition: &ProtocolTransition,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Option<RoleStep>, RealizabilityRefusal<Self::ComparisonError>>
+    where
+        'model: 'system;
+    /// Classify findings using the protocol's settled finding order.
+    fn finding_value(&self, findings: &[ModelFinding]) -> Option<FindingValue>;
+    /// Replay a counterexample over the caller's concrete arena.
+    fn replay_counterexample<'system, 'model>(
+        &self,
+        arena: &Self::Arena<'system, 'model>,
+        key: &ProtocolAnalysisKey,
+        root: &Self::Root,
+        counterexample: &RealizabilityCounterexample,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Result<(), RealizabilityDisagreement>, RealizabilityRefusal<Self::ComparisonError>>
+    where
+        'model: 'system;
 }
+
+type OperationsRefusal<O> = RealizabilityRefusal<<O as RealizabilityOperations>::ComparisonError>;
 
 /// The settlement of one realizability analysis (PA-20).
 pub type RealizabilityOutcome =
@@ -232,8 +329,12 @@ struct Node {
 }
 
 /// The game: the arena's system, the names and the bounds.
-struct Game<'s, 'a> {
-    arena: Arena<'s, 'a>,
+struct Game<'s, 'a, O: RealizabilityOperations>
+where
+    'a: 's,
+{
+    arena: O::Arena<'s, 'a>,
+    operations: &'s O,
     max_depth: u64,
     max_history: u64,
     budget: RunBudget,
@@ -253,16 +354,19 @@ fn charge(count: usize, limit: ModelCheckLimit, value: u64) -> Result<(), RunLim
 }
 
 /// The value a state's findings give a play.
-fn finding_value(findings: &[ModelFinding]) -> Option<Value> {
-    arena::finding_value(findings).map(|value| match value {
+fn finding_value(value: Option<FindingValue>) -> Option<Value> {
+    value.map(|value| match value {
         FindingValue::Lose => Value::Lose,
         FindingValue::Undecided => Value::Cut(Open::Undecided),
     })
 }
 
-impl Game<'_, '_> {
+impl<'s, 'a, O: RealizabilityOperations> Game<'s, 'a, O>
+where
+    'a: 's,
+{
     #[implements("FR-276-AC-7")]
-    fn poll_cancel(&self) -> Result<(), RealizabilityRefusal> {
+    fn poll_cancel(&self) -> Result<(), OperationsRefusal<O>> {
         if self.cancel.poll() {
             return Err(RealizabilityRefusal::Cancelled(
                 self.cancel
@@ -273,8 +377,8 @@ impl Game<'_, '_> {
         Ok(())
     }
 
-    fn too_long(&self, seen: &Seen) -> bool {
-        seen.exceeds(self.max_history)
+    fn too_long(&self, seen: &O::History) -> bool {
+        self.operations.exceeds(seen, self.max_history)
     }
 
     /// Explore the arena to the bounds and evaluate every node (PA-17).
@@ -283,28 +387,27 @@ impl Game<'_, '_> {
     fn explore(
         &self,
         output_admission: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<Result<Vec<Node>, RunLimit>, RealizabilityRefusal> {
+    ) -> Result<Result<Vec<Node>, RunLimit>, OperationsRefusal<O>> {
         let mut nodes: Vec<Node> = Vec::new();
         let mut edges = 0usize;
-        let roles = self.arena.names.roles().len();
+        let roles = self.operations.names(&self.arena).roles().len();
         // A pending node: its state, the parent move it hangs off, its
         // play's initial state, its depth and what its play showed the roles.
-        type Pending = (
+        let mut stack: Vec<(
             ProtocolState<Sc>,
             Option<(usize, usize)>,
             usize,
             usize,
-            Seen,
-        );
-        let mut stack: Vec<Pending> = self
-            .arena
-            .system
+            O::History,
+        )> = self
+            .operations
+            .system(&self.arena)
             .try_initial()
             .map_err(RealizabilityRefusal::Protocol)?
             .into_iter()
             .enumerate()
             .rev()
-            .map(|(initial, state)| (state, None, initial, 0, Seen::new(roles)))
+            .map(|(initial, state)| (state, None, initial, 0, self.operations.history(roles)))
             .collect();
         // Depth first, children in the system's canonical successor order;
         // a child's id is larger than its parent's.
@@ -317,10 +420,18 @@ impl Game<'_, '_> {
             if let Some((from, at)) = parent {
                 nodes[from].moves[at].child = id;
             }
-            let seen = self.arena.bind(&state, seen, output_admission)?;
+            let seen = self
+                .operations
+                .bind(&self.arena, &state, seen, output_admission)?;
             let max_live_instances = fsl_eval::simulation::protocol::live_instance_bound(None);
-            let instance_bound_reached = self.arena.system.instance_limited(&state)?;
-            let (expansion, terminal) = self.arena.system.successors_and_terminal(&state)?;
+            let instance_bound_reached = self
+                .operations
+                .system(&self.arena)
+                .instance_limited(&state)?;
+            let (expansion, terminal) = self
+                .operations
+                .system(&self.arena)
+                .successors_and_terminal(&state)?;
             let mut node = Node {
                 parent,
                 initial,
@@ -328,12 +439,12 @@ impl Game<'_, '_> {
                 lost: None,
                 leaf: true,
                 value: Value::Cut(Open::Horizon),
-                observations: seen.observations(output_admission)?,
+                observations: self.operations.observations(&seen, output_admission)?,
             };
-            let finding = finding_value(&expansion.findings);
+            let finding = finding_value(self.operations.finding_value(&expansion.findings));
             if finding == Some(Value::Lose) {
                 node.value = Value::Lose;
-                node.lost = Some(self.arena.names.clause().clone());
+                node.lost = Some(self.operations.names(&self.arena).clause().clone());
             } else if instance_bound_reached {
                 node.value = Value::Cut(Open::InstanceBoundReached(max_live_instances));
             } else if let Some(value) = finding {
@@ -342,7 +453,7 @@ impl Game<'_, '_> {
                 node.value = match terminal {
                     TerminalClass::Intended => Value::Win,
                     TerminalClass::Deadlocked => {
-                        node.lost = Some(self.arena.names.finish().clone());
+                        node.lost = Some(self.operations.names(&self.arena).finish().clone());
                         Value::Lose
                     }
                     TerminalClass::Undefined { .. } | TerminalClass::Undecided { .. } => {
@@ -366,13 +477,16 @@ impl Game<'_, '_> {
                     return Ok(Err(limit));
                 }
                 for (at, (transition, next)) in expansion.successors.into_iter().enumerate().rev() {
-                    let step = self.arena.classify(&transition, output_admission)?;
+                    let step =
+                        self.operations
+                            .classify(&self.arena, &transition, output_admission)?;
                     stack.push((
                         next,
                         Some((id, at)),
                         initial,
                         depth + 1,
-                        seen.extended(step.as_ref(), output_admission)?,
+                        self.operations
+                            .extended(&seen, step.as_ref(), output_admission)?,
                     ));
                     node.moves.push(Move {
                         step,
@@ -524,9 +638,9 @@ type Settled = AnalysisOutcome<RealizabilityWitness, RealizabilityCounterexample
 
 /// The admitted pieces of a request: its key, root, names and arena system,
 /// or the outcome a request settles before any arena.
-struct Admitted<'a> {
+struct Admitted<'a, O: RealizabilityOperations> {
     key: ProtocolAnalysisKey,
-    root: AssessedRoot,
+    root: O::Root,
     names: ArenaNames,
     system: Result<ProtocolSystem<'a, Sc>, Settled>,
     max_depth: u64,
@@ -534,11 +648,12 @@ struct Admitted<'a> {
     open_range: bool,
 }
 
-fn admit<'a>(
+fn admit<'a, O: RealizabilityOperations>(
+    operations: &O,
     package: &CheckedPackageV2,
     request: &'a RealizabilityRequest<'a>,
-) -> Result<Admitted<'a>, RealizabilityRefusal> {
-    let mut premises = protocol_premises_from_view(package, &request.protocol)?;
+) -> Result<Admitted<'a, O>, OperationsRefusal<O>> {
+    let mut premises = operations.premises(package, &request.protocol)?;
     let protocol = request
         .subject
         .model
@@ -596,8 +711,8 @@ fn admit<'a>(
             return Err(RealizabilityRefusal::PremiseFact(member));
         }
     }
-    let root = AssessedRoot::new(request.assessed_root.clone())?;
-    let names = fsl_replay::spine::arena_names(package, &request.protocol, &premises)?;
+    let root = operations.assessed_root(request.assessed_root.clone())?;
+    let names = operations.arena_names(package, &request.protocol, &premises)?;
     let not_stated = |member: &'static str, value: &Option<Option<BTreeSet<String>>>| {
         matches!(value, Some(None)).then_some(Settled::Inconclusive(
             InconclusiveCause::PremiseNotStated { member },
@@ -658,25 +773,42 @@ fn admit<'a>(
 /// [`RealizabilityRefusal`] for a request the engine refuses at admission or
 /// if the caller cancels while the run is charging its work budget.
 #[implements("FR-276-AC-7")]
-pub fn realize(
+pub fn realize<O: RealizabilityOperations>(
+    operations: &O,
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
     cancel: &Cancel,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
-    realize_accounted(package, request, cancel, &mut |_| {}, output_admission)
+) -> Result<RealizabilityOutcome, OperationsRefusal<O>> {
+    realize_accounted(
+        operations,
+        package,
+        request,
+        cancel,
+        &mut |_| {},
+        output_admission,
+    )
 }
 
 #[implements("FR-621-AC-37")]
 #[implements("FR-276-AC-7")]
-pub fn realize_accounted(
+pub fn realize_accounted<O: RealizabilityOperations>(
+    operations: &O,
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
     cancel: &Cancel,
     capture: &mut dyn FnMut(RunBudget),
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
-    decide(package, request, cancel, &|_| {}, capture, output_admission)
+) -> Result<RealizabilityOutcome, OperationsRefusal<O>> {
+    decide(
+        operations,
+        package,
+        request,
+        cancel,
+        &|_| {},
+        capture,
+        output_admission,
+    )
 }
 
 /// [`realize`] with each forced refutation passed through `edit` before the
@@ -687,13 +819,15 @@ pub fn realize_accounted(
 ///
 /// As [`realize`].
 #[cfg(feature = "test-support")]
-pub fn realize_tampered(
+pub fn realize_tampered<O: RealizabilityOperations>(
+    operations: &O,
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
+) -> Result<RealizabilityOutcome, OperationsRefusal<O>> {
     decide(
+        operations,
         package,
         request,
         &Cancel::new(),
@@ -705,10 +839,10 @@ pub fn realize_tampered(
 
 /// `settled`, with an evaluation-meter stop settled `failed`, naming the
 /// counter and the value in force, as every run limit is (PA-14).
-fn metered(
+fn metered<E: std::error::Error + 'static>(
     meter: &ScalarLimits,
-    settled: Result<Settled, RealizabilityRefusal>,
-) -> Result<Settled, RealizabilityRefusal> {
+    settled: Result<Settled, RealizabilityRefusal<E>>,
+) -> Result<Settled, RealizabilityRefusal<E>> {
     match settled {
         Err(RealizabilityRefusal::Stopped(stop)) => match stop.limit {
             Some(ExpansionLimit::EvaluationMeter(counter)) => Ok(Settled::Failed(RunLimit {
@@ -722,14 +856,15 @@ fn metered(
 }
 
 #[implements("FR-276-AC-7")]
-fn decide(
+fn decide<O: RealizabilityOperations>(
+    operations: &O,
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
     cancel: &Cancel,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
     capture: &mut dyn FnMut(RunBudget),
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
+) -> Result<RealizabilityOutcome, OperationsRefusal<O>> {
     if cancel.poll() {
         return Err(RealizabilityRefusal::Cancelled(
             cancel
@@ -739,26 +874,35 @@ fn decide(
     }
     let budget = request.budget;
     let meter = request.subject.model.simulation.meter;
-    let admitted = admit(package, &request)?;
+    let admitted = admit(operations, package, &request)?;
     let key = admitted.key.clone();
     Ok(result(
         &key,
         metered(
             &meter,
-            search(admitted, budget, cancel, edit, capture, output_admission),
+            search(
+                operations,
+                admitted,
+                budget,
+                cancel,
+                edit,
+                capture,
+                output_admission,
+            ),
         )?,
     ))
 }
 
 #[implements("FR-276-AC-7")]
-fn search(
-    admitted: Admitted<'_>,
+fn search<O: RealizabilityOperations>(
+    operations: &O,
+    admitted: Admitted<'_, O>,
     budget: RunBudget,
     cancel: &Cancel,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
     capture: &mut dyn FnMut(RunBudget),
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<Settled, RealizabilityRefusal> {
+) -> Result<Settled, OperationsRefusal<O>> {
     let key = &admitted.key;
     let root = &admitted.root;
     let system = match admitted.system {
@@ -766,11 +910,10 @@ fn search(
         Err(outcome) => return Ok(outcome),
     };
     capture(budget);
+    let arena = operations.arena(&system, admitted.names);
     let game = Game {
-        arena: Arena {
-            system: &system,
-            names: admitted.names,
-        },
+        arena,
+        operations,
         max_depth: admitted.max_depth,
         max_history: admitted.max_history,
         budget,
@@ -794,7 +937,7 @@ fn search(
     }
     let mut strategies = Vec::new();
     let mut unforced = false;
-    for (role, classes) in decision_points(&nodes, game.arena.names.roles().len())
+    for (role, classes) in decision_points(&nodes, operations.names(&game.arena).roles().len())
         .into_iter()
         .enumerate()
     {
@@ -818,7 +961,7 @@ fn search(
             }
         }
         strategies.push(RoleStrategy {
-            role: game.arena.names.roles()[role].clone(),
+            role: game.operations.names(&game.arena).roles()[role].clone(),
             table,
         });
     }
@@ -842,24 +985,24 @@ fn search(
 ///
 /// [`RealizabilityRefusal`] as [`realize`] refuses.
 #[implements("FSpec-FR-331-AC-87")]
-pub fn replay_strategy(
+pub fn replay_strategy<O: RealizabilityOperations>(
+    operations: &O,
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
     witness: &RealizabilityWitness,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
+) -> Result<RealizabilityOutcome, OperationsRefusal<O>> {
     let budget = request.budget;
     let meter = request.subject.model.simulation.meter;
-    let admitted = admit(package, &request)?;
+    let admitted = admit(operations, package, &request)?;
     let key = admitted.key.clone();
     let settled = match admitted.system {
         Err(outcome) => Ok(outcome),
         Ok(system) => {
+            let arena = operations.arena(&system, admitted.names);
             let game = Game {
-                arena: Arena {
-                    system: &system,
-                    names: admitted.names,
-                },
+                arena,
+                operations,
                 max_depth: admitted.max_depth,
                 max_history: admitted.max_history,
                 budget,
@@ -884,21 +1027,19 @@ pub fn replay_strategy(
 /// # Errors
 ///
 /// [`RealizabilityRefusal`] as [`realize`] refuses.
-pub fn replay_counterexample(
+pub fn replay_counterexample<O: RealizabilityOperations>(
+    operations: &O,
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
     counterexample: &RealizabilityCounterexample,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<Option<Result<(), RealizabilityDisagreement>>, RealizabilityRefusal> {
-    let admitted = admit(package, &request)?;
+) -> Result<Option<Result<(), RealizabilityDisagreement>>, OperationsRefusal<O>> {
+    let admitted = admit(operations, package, &request)?;
     let Ok(system) = admitted.system else {
         return Ok(None);
     };
-    let arena = Arena {
-        system: &system,
-        names: admitted.names,
-    };
-    Ok(Some(replay_realizability_counterexample(
+    let arena = operations.arena(&system, admitted.names);
+    Ok(Some(operations.replay_counterexample(
         &arena,
         &admitted.key,
         &admitted.root,
@@ -941,17 +1082,20 @@ fn forced_pair(points: &[Point]) -> Option<(&Point, &Point)> {
     })
 }
 
-fn indistinguishable(
+fn indistinguishable<'s, 'a, O: RealizabilityOperations>(
     nodes: &[Node],
-    game: &Game<'_, '_>,
+    game: &Game<'s, 'a, O>,
     key: &ProtocolAnalysisKey,
-    root: &AssessedRoot,
+    root: &O::Root,
     role: usize,
     a: &Point,
     b: &Point,
-) -> Result<RealizabilityCounterexample, RealizabilityRefusal> {
+) -> Result<RealizabilityCounterexample, OperationsRefusal<O>>
+where
+    'a: 's,
+{
     let (history_a, history_b) = (history(nodes, a.node), history(nodes, b.node));
-    let obligation = game.arena.names.finish().clone();
+    let obligation = game.operations.names(&game.arena).finish().clone();
     let position = history_a
         .steps
         .len()
@@ -959,12 +1103,12 @@ fn indistinguishable(
         .saturating_sub(1);
     Ok(RealizabilityCounterexample::IndistinguishableHistories {
         key: key.clone(),
-        role: game.arena.names.roles()[role].clone(),
+        role: game.operations.names(&game.arena).roles()[role].clone(),
         history_a,
         history_b,
         action_a: a.winning.first().cloned().unwrap_or(StrategyAction::End),
         action_b: b.winning.first().cloned().unwrap_or(StrategyAction::End),
-        separating_witness: root.record(&obligation, position)?,
+        separating_witness: game.operations.record(root, &obligation, position)?,
         obligation,
     })
 }
@@ -973,13 +1117,16 @@ fn indistinguishable(
 /// owner node has one branch: the defeating play from the first lost
 /// initial state, or another lost leaf when that play is not forced, or
 /// `None` when no defeating play is forced.
-fn environment_defeat(
+fn environment_defeat<'s, 'a, O: RealizabilityOperations>(
     nodes: &[Node],
     roots: &[usize],
-    game: &Game<'_, '_>,
+    game: &Game<'s, 'a, O>,
     key: &ProtocolAnalysisKey,
-    root: &AssessedRoot,
-) -> Result<Option<RealizabilityCounterexample>, RealizabilityRefusal> {
+    root: &O::Root,
+) -> Result<Option<RealizabilityCounterexample>, OperationsRefusal<O>>
+where
+    'a: 's,
+{
     // The first lost leaf along the first losing moves, else any other
     // lost leaf of the explored arena, whose play is forced.
     let first = roots
@@ -998,18 +1145,21 @@ fn environment_defeat(
     let obligation = nodes[lost]
         .lost
         .clone()
-        .unwrap_or_else(|| game.arena.names.finish().clone());
+        .unwrap_or_else(|| game.operations.names(&game.arena).finish().clone());
     let play = history(nodes, lost);
     let position = play.steps.len().saturating_sub(1);
     Ok(Some(RealizabilityCounterexample::EnvironmentDefeat {
         key: key.clone(),
         defeats_per_branch: vec![BranchDefeat { play }],
-        separating_witness: root.record(&obligation, position)?,
+        separating_witness: game.operations.record(root, &obligation, position)?,
         obligation,
     }))
 }
 
-impl Game<'_, '_> {
+impl<'s, 'a, O: RealizabilityOperations> Game<'s, 'a, O>
+where
+    'a: 's,
+{
     /// The action `strategies` commit `role` to in the recomputed `class`.
     fn committed(
         &self,
@@ -1017,7 +1167,7 @@ impl Game<'_, '_> {
         role: usize,
         class: &ObservationClass,
     ) -> Option<StrategyAction> {
-        let role = &self.arena.names.roles()[role];
+        let role = &self.operations.names(&self.arena).roles()[role];
         strategies
             .iter()
             .find(|strategy| &strategy.role == role)
@@ -1028,15 +1178,16 @@ impl Game<'_, '_> {
     /// A forced refutation settles `refuted` only after its counterexample
     /// replays over the arena; a disagreeing replay is `inconclusive`
     /// (PA-20, ADR-018 SM-7).
+    #[implements("FR-573-AC-2", "FR-573-AC-3")]
     fn replayed(
         &self,
         key: &ProtocolAnalysisKey,
-        root: &AssessedRoot,
+        root: &O::Root,
         counterexample: RealizabilityCounterexample,
         output_admission: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<Settled, RealizabilityRefusal> {
+    ) -> Result<Settled, OperationsRefusal<O>> {
         Ok(
-            match replay_realizability_counterexample(
+            match self.operations.replay_counterexample(
                 &self.arena,
                 key,
                 root,
@@ -1057,7 +1208,7 @@ impl Game<'_, '_> {
         strategies: Vec<RoleStrategy>,
         open_range: bool,
         output_admission: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<Settled, RealizabilityRefusal> {
+    ) -> Result<Settled, OperationsRefusal<O>> {
         let closure = match self.walk(&strategies, output_admission)? {
             Ok(closure) => closure,
             Err(WalkFailure::Limit(limit)) => return Ok(Settled::Failed(limit)),
@@ -1086,21 +1237,21 @@ impl Game<'_, '_> {
         &self,
         strategies: &[RoleStrategy],
         output_admission: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<Result<Closure, WalkFailure>, RealizabilityRefusal> {
-        let roles = self.arena.names.roles().len();
+    ) -> Result<Result<Closure, WalkFailure>, OperationsRefusal<O>> {
+        let roles = self.operations.names(&self.arena).roles().len();
         let mut plays = 0u64;
         let mut visited = 0usize;
         // A pending state: the state, its depth and what its play showed
         // the roles.
-        let mut stack: Vec<(ProtocolState<Sc>, usize, Seen)> = self
-            .arena
-            .system
+        let initial = self
+            .operations
+            .system(&self.arena)
             .try_initial()
-            .map_err(RealizabilityRefusal::Protocol)?
-            .into_iter()
-            .rev()
-            .map(|state| (state, 0, Seen::new(roles)))
-            .collect();
+            .map_err(RealizabilityRefusal::Protocol)?;
+        let mut stack: Vec<(ProtocolState<Sc>, usize, O::History)> = Vec::new();
+        for state in initial.into_iter().rev() {
+            stack.push((state, 0, self.operations.history(roles)));
+        }
         while let Some((state, depth, seen)) = stack.pop() {
             visited += 1;
             self.poll_cancel()?;
@@ -1108,14 +1259,21 @@ impl Game<'_, '_> {
             {
                 return Ok(Err(WalkFailure::Limit(limit)));
             }
-            let seen = self.arena.bind(&state, seen, output_admission)?;
-            let (expansion, terminal) = self.arena.system.successors_and_terminal(&state)?;
-            if finding_value(&expansion.findings).is_some() || self.too_long(&seen) {
+            let seen = self
+                .operations
+                .bind(&self.arena, &state, seen, output_admission)?;
+            let (expansion, terminal) = self
+                .operations
+                .system(&self.arena)
+                .successors_and_terminal(&state)?;
+            if finding_value(self.operations.finding_value(&expansion.findings)).is_some()
+                || self.too_long(&seen)
+            {
                 return Ok(Err(WalkFailure::NotShown));
             }
             // A class the table lacks matters only where the role acts.
-            let committed: Vec<Option<StrategyAction>> = seen
-                .observations(output_admission)?
+            let observations = self.operations.observations(&seen, output_admission)?;
+            let committed: Vec<Option<StrategyAction>> = observations
                 .iter()
                 .enumerate()
                 .map(|(role, class)| self.committed(strategies, role, class))
@@ -1125,7 +1283,9 @@ impl Game<'_, '_> {
             // act).
             let mut allowed = Vec::new();
             for (transition, next) in expansion.successors {
-                let step = self.arena.classify(&transition, output_admission)?;
+                let step = self
+                    .operations
+                    .classify(&self.arena, &transition, output_admission)?;
                 if let Some(step) = &step {
                     match &committed[step.role] {
                         Some(action) if *action == step.action => {}
@@ -1152,7 +1312,8 @@ impl Game<'_, '_> {
                 stack.push((
                     next,
                     depth + 1,
-                    seen.extended(step.as_ref(), output_admission)?,
+                    self.operations
+                        .extended(&seen, step.as_ref(), output_admission)?,
                 ));
             }
         }
@@ -1212,14 +1373,16 @@ mod tests {
             projection_bytes: 1,
         };
         let stop = |limit| {
-            Err(RealizabilityRefusal::Stopped(ExpansionStop {
-                allocation_requested: None,
-                cause: filament_semantic_value::catalog::CatalogCode::new(
-                    "resource_exhausted",
-                    "insufficient-next-charge",
-                ),
-                limit,
-            }))
+            Err(RealizabilityRefusal::<std::convert::Infallible>::Stopped(
+                ExpansionStop {
+                    allocation_requested: None,
+                    cause: filament_semantic_value::catalog::CatalogCode::new(
+                        "resource_exhausted",
+                        "insufficient-next-charge",
+                    ),
+                    limit,
+                },
+            ))
         };
         let counter = filament_exact::LimitKind::WorkUnits;
         assert!(

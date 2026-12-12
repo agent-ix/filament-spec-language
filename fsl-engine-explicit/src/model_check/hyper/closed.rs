@@ -29,6 +29,7 @@ mod enumeration;
 mod reduction;
 
 use std::collections::BTreeSet;
+use std::num::NonZeroUsize;
 
 use filament_exact::{LimitKind, Meter};
 use fsl_eval::hyper::{
@@ -39,16 +40,13 @@ use fsl_eval::hyper::{
 use fsl_eval::simulation::{ConstraintValue, TransitionSystem};
 use fsl_replay::{
     AppliedReduction, HyperCounterexample, HyperCounterexampleKind, HyperOutcome, HyperStep,
-    HyperTrace, HyperUndefined, IncompleteCause, InstanceRecordStep, InstanceVerdict,
-    ModelCheckLimit, ModelStep, ReachedLimit, StepMark, UndecidedCause,
+    HyperTrace, HyperUndefined, IncompleteCause, InstanceVerdict, ModelCheckLimit, ModelStep,
+    ReachedLimit, StepMark, UndecidedCause,
 };
 use ix_trace_rs::implements;
 
 use super::closed_read::{closed_found_state_key, read_closed_undefined, ClosedRead};
-use super::{
-    combined, exhausted, fault, instance_fold, instance_verdict, stopped, widen, Ending, Run,
-    Totals,
-};
+use super::{combined, exhausted, fault, instance_verdict, stopped, widen, Ending, Run, Totals};
 use crate::model_check::refusal::HyperRefusal;
 use crate::model_check::refusal::ModelCheckRefusal;
 
@@ -80,6 +78,7 @@ enum ConstraintReading {
 impl Run<'_, '_> {
     /// Decide the event-position HP-2 or HP-3 clause over `instances`, one
     /// instance at a time in order.
+    #[implements("FR-173-AC-6")]
     pub(super) fn decide_closed(
         &self,
         instances: &[Vec<ParameterBinding>],
@@ -112,8 +111,14 @@ impl Run<'_, '_> {
         totals.depth = depth;
         let universals = fsl_semantics::source::hyper_universals(source_clause);
         let mut matched = false;
-        let mut fold = instance_fold(instances)?;
-        'instances: for instance in instances {
+        let count = NonZeroUsize::new(instances.len())
+            .ok_or_else(|| fault("a-decided-clause-has-an-instance"))?;
+        let combine_instances = self.combine_instances;
+        let mut remaining = instances.iter();
+        let mut next = || {
+            let Some(instance) = remaining.next() else {
+                return Ok(None);
+            };
             // What this instance ended with, `None` while it holds.
             let mut ended = None;
             let inputs = ClosedInputs {
@@ -130,20 +135,22 @@ impl Run<'_, '_> {
             }
             for picked in Tuples::over(lens) {
                 if self.cancel.poll() {
-                    return self.cancelled(&totals);
+                    return Ok(Some(InstanceVerdict::RunStop {
+                        outcome: Some(self.cancelled(&totals)?),
+                        cancel: true,
+                    }));
                 }
                 totals.edges = totals.edges.saturating_add(1);
                 if totals.edges > widen(limits.limits.max_transitions) {
                     // Every later instance would stop at the same limit.
-                    fold.push(InstanceVerdict::RunStop {
+                    return Ok(Some(InstanceVerdict::RunStop {
                         outcome: Some(exhausted(
                             ModelCheckLimit::MaxTransitions,
                             widen(limits.limits.max_transitions),
                             &totals,
                         )),
                         cancel: false,
-                    });
-                    break 'instances;
+                    }));
                 }
                 let mut universal: Vec<&ClosedExecution> = Vec::with_capacity(universals);
                 for (variable, index) in picked.iter().enumerate() {
@@ -205,11 +212,11 @@ impl Run<'_, '_> {
                     }
                 }
             }
-            if fold.push(instance_verdict(ended)) == InstanceRecordStep::Stop {
-                break;
-            }
-        }
-        if let Some(outcome) = combined(fold, &totals)? {
+            Ok(Some(instance_verdict(ended)))
+        };
+        let selected = combine_instances(count, &mut next)?
+            .ok_or_else(|| fault("every-instance-was-decided"))?;
+        if let Some(outcome) = combined(selected, &totals) {
             return Ok(outcome);
         }
         if fsl_semantics::source::has_universal_match(source_clause) && !matched {
@@ -225,6 +232,7 @@ impl Run<'_, '_> {
 
     /// Traverse admitted joint prefixes. Excluded successors never reach a
     /// descendant expansion or the completed-tuple quotient.
+    #[implements("FR-173-AC-6", "FR-174-AC-7")]
     fn decide_closed_universal(
         &self,
         instances: &[Vec<ParameterBinding>],
@@ -238,8 +246,14 @@ impl Run<'_, '_> {
         let mut meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
         let mut matched = false;
         let mut reductions = Vec::new();
-        let mut fold = instance_fold(instances)?;
-        for instance in instances {
+        let count = NonZeroUsize::new(instances.len())
+            .ok_or_else(|| fault("a-decided-clause-has-an-instance"))?;
+        let combine_instances = self.combine_instances;
+        let mut remaining = instances.iter();
+        let mut next = || {
+            let Some(instance) = remaining.next() else {
+                return Ok(None);
+            };
             let cut = totals.boundary;
             let inputs = ClosedInputs {
                 clause: evaluator_clause,
@@ -259,10 +273,7 @@ impl Run<'_, '_> {
                 Ok(scope) => scope,
                 Err(stop) => {
                     let outcome = self.closed_graph_stop(stop, &totals)?;
-                    if fold.push(instance_verdict(Some(outcome))) == InstanceRecordStep::Stop {
-                        break;
-                    }
-                    continue;
+                    return Ok(Some(instance_verdict(Some(outcome))));
                 }
             };
             for (canonical, representative) in &scope.boundaries {
@@ -272,7 +283,10 @@ impl Run<'_, '_> {
             }
             for (canonical, representative) in scope.complete {
                 if self.cancel.poll() {
-                    return self.cancelled(&totals);
+                    return Ok(Some(InstanceVerdict::RunStop {
+                        outcome: Some(self.cancelled(&totals)?),
+                        cancel: true,
+                    }));
                 }
                 if representative.actual != canonical {
                     return Err(fault(
@@ -288,11 +302,11 @@ impl Run<'_, '_> {
                 });
             }
             let ended = (totals.boundary > cut).then(|| Self::constraint_reached(&totals));
-            if fold.push(instance_verdict(ended)) == InstanceRecordStep::Stop {
-                break;
-            }
-        }
-        if let Some(outcome) = combined(fold, &totals)? {
+            Ok(Some(instance_verdict(ended)))
+        };
+        let combination = combine_instances(count, &mut next)?
+            .ok_or_else(|| fault("every-instance-was-decided"))?;
+        if let Some(outcome) = combined(combination, &totals) {
             return Ok(outcome);
         }
         if fsl_semantics::source::has_universal_match(source_clause) && !matched {

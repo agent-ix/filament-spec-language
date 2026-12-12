@@ -35,7 +35,7 @@ use crate::execute::{
     stopped_reason, wrong_target, Recompiled, ReplayRefusal, SeparationOutcome,
 };
 use crate::identity::DefinitionSourceRef;
-use crate::request::{ReplayRequest, ReplayRequestWire};
+use crate::request::ReplayRequest;
 use crate::result::{
     DecidingElement, EvaluatedValue, InputArmResult, ReplayResult, ReplayResultVerdict,
     SeparatingWitnessRecord, SeparationReason, SeparationRefusal, WitnessArmResult, WitnessCheck,
@@ -160,8 +160,8 @@ impl StateClauseReplayResult {
 /// `stage_limits` entries for their settings, or their published defaults.
 /// The request's accounting limits build the evaluation meter.
 #[implements("FR-122-AC-1")]
-pub fn replay_state_clause(
-    wire: ReplayRequestWire,
+pub(crate) fn replay_state_clause(
+    request: ReplayRequest,
     packages: &ModelPackageInput,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
@@ -174,7 +174,7 @@ pub fn replay_state_clause(
         selection,
         mut check,
         mut output_admission,
-    } = prepare_state_clause(wire, packages, envelope, replay_limits)?;
+    } = prepare_state_clause(request, packages, envelope, replay_limits)?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
 
@@ -350,12 +350,11 @@ pub fn replay_state_clause(
 /// FR-122's shared request path through admission and the one state-clause
 /// evaluation used by both replay and FR-269's public witness derivation.
 pub(crate) fn prepare_state_clause(
-    wire: ReplayRequestWire,
+    request: ReplayRequest,
     packages: &ModelPackageInput,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
 ) -> Result<PreparedStateClause, ReplayRefusal> {
-    let request = ReplayRequest::decode(wire, replay_limits)?;
     let Some(replay_target) = request.replay_target() else {
         return Err(ReplayRefusal::WrongModelGraphEntry);
     };

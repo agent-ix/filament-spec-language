@@ -53,7 +53,7 @@ pub use clause_state::{
 };
 pub(crate) use correction::run_correction;
 pub use correction::{settle_correction, settle_run_correction, CorrectionRecord};
-pub use frame_replay::{replay_frame, FrameReplayResult};
+pub use frame_replay::FrameReplayResult;
 pub use model_trace::{run_package_behaviours, PackageBehaviours};
 pub use package_authentication::{
     authenticate_emission, AuthenticationFailure, PackageAuthentication, PackagesStage,
@@ -62,8 +62,10 @@ pub use package_state::{
     package_function_claim_refusal, package_function_claim_report,
     package_function_claim_snapshot_refusal, run_package_state_clause, PackageStateClauseRequest,
 };
-pub use state_clause_derivation::{derive_state_clause_witness, DerivationRefusal};
-pub use state_clause_replay::{replay_state_clause, StateClauseReplayResult};
+pub(crate) use state_clause_derivation::derive_state_clause_witness
+    as derive_state_clause_witness_from_request;
+pub use state_clause_derivation::DerivationRefusal;
+pub use state_clause_replay::StateClauseReplayResult;
 pub use temporal::TemporalBounds;
 use temporal::TemporalRun;
 pub use temporal::{

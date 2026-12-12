@@ -1776,7 +1776,7 @@ fn work<'a>(
                 )
             } else {
                 let selection = selection.map(|target| crate::value_check::ValueRequest {
-                    target,
+                    target: crate::value_check::NativeValueTarget::new(target),
                     max_cases: item.options.max_cases,
                     reported: None,
                 });

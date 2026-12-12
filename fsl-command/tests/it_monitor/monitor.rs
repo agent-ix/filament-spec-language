@@ -9,7 +9,7 @@ use filament_exact::{Cancel, CancelCause, ScalarLimits};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_monitor::monitor::{
+use fsl_analyze::monitor::{
     monitor, monitor_with_evaluator, MonitorClause, MonitorLimits, MonitorOutcome, MonitorRefusal,
     MonitorRequest, MonitorTrace, MonitorVerdict, TRACE_FORMAT,
 };
@@ -151,7 +151,7 @@ impl World {
 
     fn run_with(
         &self,
-        evaluator: fsl_monitor::monitor::TraceEvaluator,
+        evaluator: fsl_analyze::monitor::TraceEvaluator,
         names: &[&str],
         key: &str,
         trace: &[u8],
@@ -182,8 +182,8 @@ impl World {
             normalization: ModelNormalizationLimits::default(),
             accounting,
             max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-            retained_positions: fsl_monitor::monitor::DEFAULT_RETAINED_POSITIONS,
-            retained_identities: fsl_monitor::monitor::DEFAULT_RETAINED_IDENTITIES,
+            retained_positions: fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
+            retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
         };
         monitor_with_evaluator(evaluator, &self.package, &request, &limits, cancel)
             .map(|staged| staged.into_value())
@@ -510,8 +510,8 @@ fn a_defective_trace_document_is_refused_at_its_first_defect() {
         normalization: ModelNormalizationLimits::default(),
         accounting: UNLIMITED,
         max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-        retained_positions: fsl_monitor::monitor::DEFAULT_RETAINED_POSITIONS,
-        retained_identities: fsl_monitor::monitor::DEFAULT_RETAINED_IDENTITIES,
+        retained_positions: fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
+        retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
     };
     limits.observation.document_bytes = u64::try_from(bytes.len()).expect("small") - 1;
     let request = MonitorRequest {

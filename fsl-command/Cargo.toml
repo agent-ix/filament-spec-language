@@ -83,6 +83,10 @@ name = "it"
 path = "tests/it/main.rs"
 required-features = ["test-support"]
 
+[[test]]
+name = "it_monitor"
+path = "tests/it_monitor/main.rs"
+
 # QSL-4402: modules moved from the root crate's `it` binary, one binary per
 # area, so the root binary stays under the 60,000-line limit.
 [[test]]

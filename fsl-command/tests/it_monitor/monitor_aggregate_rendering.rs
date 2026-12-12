@@ -10,11 +10,11 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::{Source, SourceIdentity};
-use fsl_monitor::monitor::{
+use fsl_analyze::monitor::{
     monitor, MonitorClause, MonitorLimits, MonitorOutcome, MonitorRefusal, MonitorRequest,
     MonitorTrace, MonitorVerdict,
 };
-use fsl_package::{ClockConfiguration, TemporalClockSelection};
+use fsl_package::ClockConfiguration;
 use fsl_replay::spine::{
     self, ClauseDisposition, DependencyInput, ParseRequest, SpineLimits,
     StateClauseExecutionPoints, TemporalVerdict, TraceInput,
@@ -266,8 +266,8 @@ fn monitor_samples(
             normalization: ModelNormalizationLimits::default(),
             accounting: UNLIMITED,
             max_window_values: 1 << 20,
-            retained_positions: fsl_monitor::monitor::DEFAULT_RETAINED_POSITIONS,
-            retained_identities: fsl_monitor::monitor::DEFAULT_RETAINED_IDENTITIES,
+            retained_positions: fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
+            retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
         },
         &Cancel::new(),
     )

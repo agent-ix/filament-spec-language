@@ -80,6 +80,7 @@ pub use crate::certificate::task_product::{
     replay_task_product_trace, TaskProductTraceReplayRefusal,
 };
 pub(crate) use counterexample::protocol_step_members_with;
+pub use counterexample::read_protocol_step_owned_with_budget;
 pub use counterexample::{
     assignments_wire, assignments_wire_with_enum_members, graph_evidence_wire,
     graph_evidence_wire_for_parameters, graph_undefined_occurrence, hyper_counterexample_wire,
@@ -10016,7 +10017,7 @@ mod tests {
                                 None,
                                 0,
                             ),
-                            package: crate::request::raw_package_descriptor("fixture", &[]),
+                            package: crate::request::decoder::tests::raw_package_descriptor("fixture", &[]),
                             function: Some(
                                 QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
                             ),

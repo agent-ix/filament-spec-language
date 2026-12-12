@@ -89,7 +89,7 @@ fn package_axes(criterion: &mut Criterion) {
             },
         );
         let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
-            fsl_replay::ReplayRequest::decode(request.clone(), limits),
+            fsl_replay::decode_replay_request(request.clone(), limits),
             &fixture.packages,
             limits,
             &mut output_owner,
@@ -106,7 +106,7 @@ fn package_axes(criterion: &mut Criterion) {
                         },
                     );
                     black_box(fsl_replay::replay(fsl_replay::ReplayJob::new(
-                        fsl_replay::ReplayRequest::decode(request, limits),
+                        fsl_replay::decode_replay_request(request, limits),
                         &fixture.packages,
                         limits,
                         &mut output_owner,

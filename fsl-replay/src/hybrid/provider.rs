@@ -17,6 +17,7 @@ use ix_trace_rs::implements;
 use serde_json::Value;
 
 use super::{SolverBudget, SolverCoverage, SolverMethod, SolverOutcome, SolverResult, SolverStop};
+use crate::hybrid_replay::UnsupportedConstruct;
 use crate::hybrid_replay::{
     read_certificate, CertificateRefusal, Expect, ExpressionSite, HybridCertificate,
     HybridCounterexample, RefusalCode, TermLocus,
@@ -932,22 +933,6 @@ pub enum HybridVerdict {
     Refuted(Box<HybridCounterexample>),
     /// A construct outside the provider's class.
     Unsupported(UnsupportedConstruct),
-}
-
-/// A construct of the model the provider's method does not decide (FR-750,
-/// FSpec FR-193 "Solver result on the wire").
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UnsupportedConstruct {
-    /// The recognized construct, as FSpec FR-272 names it.
-    pub form: String,
-    /// The flow, guard, reset, invariant or initial entry holding it.
-    pub site: ExpressionSite,
-    /// The construct within that expression.
-    pub term: TermLocus,
-    /// The mode of the model the construct is in.
-    pub mode: ModeIndex,
-    /// For a flow, the variable whose rate it is.
-    pub variable: Option<VariableIndex>,
 }
 
 /// A provider that decides hybrid items in process (FR-750). It reads the
