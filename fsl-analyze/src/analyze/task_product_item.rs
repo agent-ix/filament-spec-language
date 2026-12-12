@@ -1030,6 +1030,7 @@ fn prove<'a>(
 }
 
 /// Compare the producer's finite task identity without using checker decisions.
+#[implements("FSpec-FR-418-AC-13", "FR-120-AC-40")]
 fn same_task_template_identity(
     left: &fsl_replay::TaskTransitionTemplate,
     right: &fsl_replay::TaskTransitionTemplate,
@@ -1061,6 +1062,7 @@ fn same_task_template_identity(
 }
 
 /// FR-120's package-free transition spellings identify the same operation.
+#[implements("FR-120-AC-40")]
 fn same_task_source_identity(left: &ModelTransition, right: &ModelTransition) -> bool {
     left == right
         || matches!(
