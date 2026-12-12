@@ -933,6 +933,7 @@ fn own_item<'a>(package: &'a CheckedPackage, item: CertifiedItem<'a>) -> Option<
 
 #[implements("FR-125-AC-7")]
 #[implements("FR-245-AC-1", "FR-1051-AC-4")]
+#[implements("FR-245-AC-16")]
 fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     request: ZoneCertificateRequest<'_>,
     item: &O,
@@ -1317,6 +1318,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     }
 }
 
+#[implements("FR-245-AC-16")]
 fn bare_from_abstract_model_join_supply<'p, O>(
     package: &'p filament_contract_model::CheckedPackageV2,
     supply: &'p AbstractModelJoinSupply,

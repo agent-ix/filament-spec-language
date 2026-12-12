@@ -5,6 +5,7 @@ use filament_contract_model::{
     CheckedNodeKind, CheckedNodeOwner, CompositeTypeForm, ModelForm, NativeJoinBudget,
     ScalarTypeForm,
 };
+use ix_trace_rs::implements;
 
 use super::{BarePackage, ReadIdentityRows};
 use crate::{equality_file::ReadEqualityRows, native_row};
@@ -13,6 +14,7 @@ impl BarePackage<'_> {
     /// Check the supplied join inventory after the native joins. Ordinary
     /// slot reads defer witness errors until use. A refinement opens both
     /// models together, so it must check even the unused decisions here.
+    #[implements("FR-245-AC-16")]
     pub fn has_refinement_supply(&self, budget: &mut NativeJoinBudget) -> bool {
         let Some(supply) = self.supply() else {
             return false;
@@ -49,6 +51,7 @@ impl BarePackage<'_> {
 
     // The native joins check uniqueness, ownership and structural ids for
     // each supplied row. Also account for rows that are absent altogether.
+    #[implements("FR-245-AC-16")]
     fn complete_declarations(&self, rows: &ReadIdentityRows, equality: &ReadEqualityRows) -> bool {
         let mut declarations = 0;
         let mut fields = 0usize;
@@ -97,6 +100,7 @@ impl BarePackage<'_> {
             && units == equality.source_units().len()
     }
 
+    #[implements("FR-245-AC-16")]
     fn complete_equalities(&self, rows: &ReadEqualityRows) -> bool {
         let expected = self
             .package
