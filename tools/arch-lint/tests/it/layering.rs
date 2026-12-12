@@ -492,8 +492,24 @@ fn invalid_or_missing_policies_fail_instead_of_skipping_the_check() {
             "duplicate normal policy edge lower",
         ),
         (
+            POLICY.replace("normal = [\"lower\"]", "normal = [\"\"]"),
+            "empty normal policy target",
+        ),
+        (
+            POLICY.replace("dev = [\"upper\"]", "dev = [\"\"]"),
+            "empty dev policy target",
+        ),
+        (
+            POLICY.replace("build = []", "build = [\"\"]"),
+            "empty build policy target",
+        ),
+        (
             POLICY.replace("normal = [\"lower\"]", "normal = [\"fsl-missing\"]"),
             "unknown normal policy target fsl-missing",
+        ),
+        (
+            POLICY.replace("normal = [\"lower\"]", "normal = [\"unlisted\"]"),
+            "unknown normal policy target unlisted",
         ),
     ] {
         let dir = fixture();
