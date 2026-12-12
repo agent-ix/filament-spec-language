@@ -445,7 +445,13 @@ fn replay_surface_and_certificate_dependencies_run_every_probability_check_modul
 
 #[test]
 fn unrelated_replay_paths_do_not_run_the_probability_check() {
-    let recipe = plan(workspace_root(), &["fsl-replay/src/refinement.rs"]);
+    let recipe = plan(
+        workspace_root(),
+        &[
+            "fsl-replay/src/refinement_query.rs",
+            "fsl-replay-certificate-check/src/refinement.rs",
+        ],
+    );
     assert!(!recipe
         .selectors
         .iter()
