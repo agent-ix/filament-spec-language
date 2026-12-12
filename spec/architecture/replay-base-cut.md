@@ -64,8 +64,10 @@ limits; reference codecs retain checked packages and model systems;
 proof-result/witness types retain checked/semantic/exact values; codecs use
 foundation/canonical/walk, base64, serde and JSON Schema. The schema assertion
 in base unit tests uses the published specification through a dev dependency.
-No source adapter, route registry,
-planner or engine dependency is added. The actual standalone compile must
+The graph evidence envelope and zone outcome in `model_check/state_graph.rs`
+and `outcome/engine/zone.rs` both store `fsl_route::deadlock::ItemObligation`.
+The registry lookup in `build_inventory.rs` remains at spine rank.
+No source adapter, planner or engine dependency is added. The standalone compile must
 confirm this initial set; additions require a real moved-source reference.
 
 ## Execute the cut

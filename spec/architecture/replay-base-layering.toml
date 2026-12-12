@@ -9,14 +9,14 @@ normal = [
     "filament-canonical", "filament-checked", "filament-contract-model",
     "filament-exact", "filament-semantic-value", "filament-walk",
     "fsl-cst", "fsl-eval", "fsl-forms", "fsl-foundation", "fsl-package",
-    "fsl-package-base", "fsl-semantics",
+    "fsl-package-base", "fsl-route", "fsl-semantics",
 ]
 exact_normal = [
     "base64", "filament-canonical", "filament-checked",
     "filament-contract-model", "filament-exact", "filament-semantic-value",
     "filament-walk", "fsl-cst",
     "fsl-eval", "fsl-forms", "fsl-foundation", "fsl-package",
-    "fsl-package-base", "fsl-semantics", "ix-trace-rs", "jsonschema",
+    "fsl-package-base", "fsl-route", "fsl-semantics", "ix-trace-rs", "jsonschema",
     "serde", "serde_json", "thiserror",
 ]
 dev = ["filament-specification-qualification", "fsl-model-intake"]
