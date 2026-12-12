@@ -284,6 +284,13 @@ facade. Every site in the Context table is cut before the writer is extracted:
    refuses missing or failed joins before opening either model. This rule
    is local to refinement. Slot calls keep their deferred refusals.
 
+   Each admitted operation anchor on a source object needs its own row.
+   The member and operation facts must line up with the object rows. A
+   declared effect rules out a query. An empty frame alone cannot prove
+   that an operation returns a result. Two matching rows can therefore
+   agree on a wrong query flag where the package lacks that information.
+   The checker still takes the operation from its own checked source.
+
    The bytes cannot prove which source operation supplied the rows. For
    example, changing a model declaration’s `original_identity` fails its
    join, but swapping two valid source `record_key` values can succeed.

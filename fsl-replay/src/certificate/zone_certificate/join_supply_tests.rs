@@ -135,6 +135,12 @@ fn equality_fixture() -> Fixture {
         dimension Length;\n\
         unit Meter: Length = rational(1, 1);\n\
         function same using v(a: Text[0, 8; nfc], b: Text[0, 8; nfc]): Boolean pure { a = b }\n";
+    let (fixture, _) = source_fixture(SOURCE);
+    assert_eq!(fixture.supply.equality.applications().len(), 1);
+    fixture
+}
+
+fn source_fixture(source: &str) -> (Fixture, Vec<Vec<fsl_package_base::SourceObjectMemberFacts>>) {
     let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let dependencies = crate::DependencyInput::default();
     let compiled = crate::compile_package(crate::CompileRequest::new(
@@ -142,14 +148,14 @@ fn equality_fixture() -> Fixture {
             source: fsl_foundation::SourceIdentity::new("fixture", "equality"),
             package_name: "fixture".to_owned(),
             path: "equality.native",
-            bytes: SOURCE.as_bytes(),
+            bytes: source.as_bytes(),
         },
         &packages,
         &dependencies,
         crate::StageLimits::default(),
         crate::ReplayLimits::default(),
     ))
-    .expect("the equality source compiles");
+    .expect("the source fixture compiles");
     let package = fsl_package::admit_checked_package(
         compiled.package().bytes(),
         &packages,
@@ -161,14 +167,17 @@ fn equality_fixture() -> Fixture {
         .expect("identity rows");
     let equality = fsl_package::equality_witness(compiled.emission(), &package, &mut join_budget)
         .expect("equality rows");
-    assert_eq!(equality.applications().len(), 1, "fixture has one equality");
-    Fixture {
-        package,
-        supply: AbstractModelJoinSupply {
-            identities,
-            equality,
+    let members = compiled.emission().source_object_member_facts().to_vec();
+    (
+        Fixture {
+            package,
+            supply: AbstractModelJoinSupply {
+                identities,
+                equality,
+            },
         },
-    }
+        members,
+    )
 }
 
 fn gate(fixture: &Fixture, supply: &AbstractModelJoinSupply) -> bool {
@@ -192,6 +201,208 @@ fn read_identity_file(
     let bytes = serde_json::to_vec(file).expect("mutated identity rows serialize");
     let mut budget = V2ReadLimits::fixture().native_join_budget();
     fsl_package::ReadIdentityRows::read(&bytes, &fixture.package, &mut budget)
+}
+
+#[trace("FR-245-AC-16")]
+#[test]
+fn source_anchor_and_parallel_object_facts_are_required_before_model_intake() {
+    let (fixture, members) = source_fixture(
+        r#"language "ix:native" edition "1-draft";
+        profile P = "filament.model.complete/v1";
+        object Node {
+            n: Int[0, 9];
+            operation step() modifies self.n;
+        }
+        pre Step using P on Node::step { self.n < 9 }
+    "#,
+    );
+    let rows = &fixture.supply.identities;
+    let anchors = rows.source_operations().to_vec();
+    let operations = rows.source_object_operations().to_vec();
+    assert_eq!(anchors.len(), 1);
+    assert_eq!(anchors[0].source_identity.as_ref(), "Node::step");
+    let admits = |anchors, members, operations| {
+        let identities = fsl_package::ReadIdentityRows::of_rows_with_source_rows(
+            &fixture.package,
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            rows.source_objects().to_vec(),
+            anchors,
+            members,
+            operations,
+        );
+        gate(
+            &fixture,
+            &AbstractModelJoinSupply {
+                identities,
+                equality: fixture.supply.equality.clone(),
+            },
+        )
+    };
+    assert!(admits(anchors.clone(), members.clone(), operations.clone()));
+    assert!(!admits(vec![], members.clone(), operations.clone()));
+    let check_members = |facts| assert!(!admits(anchors.clone(), facts, operations.clone()));
+    let check_operations = |facts| assert!(!admits(anchors.clone(), members.clone(), facts));
+    check_members(vec![]);
+    check_operations(vec![]);
+    check_members(vec![vec![]]);
+    check_operations(vec![vec![]]);
+    let mut extra = members.clone();
+    extra.push(members[0].clone());
+    check_members(extra);
+    let mut extra = operations.clone();
+    extra.push(operations[0].clone());
+    check_operations(extra);
+    let mut wrong = members.clone();
+    wrong[0][0].admitted_name = "other".into();
+    check_members(wrong);
+    let mut wrong = members.clone();
+    wrong[0][0].original_member_identity = "ix://source/fixture/Other/n".into();
+    check_members(wrong);
+    let mut wrong = members.clone();
+    wrong[0][0].presence = filament_exact::Presence::Optional;
+    check_members(wrong);
+    let mut wrong = members.clone();
+    wrong[0][0].value_type = Some(filament_exact::ValueType::Boolean);
+    check_members(wrong);
+    let mut wrong = operations.clone();
+    wrong[0][0].identity = "Node::other".into();
+    check_operations(wrong);
+    let mut wrong = operations.clone();
+    wrong[0][0].query = true;
+    check_operations(wrong.clone());
+    // Changing both copies still contradicts the admitted modifying frame.
+    let mut objects = rows.source_objects().to_vec();
+    objects[0].operations[0].query = true;
+    let identities = fsl_package::ReadIdentityRows::of_rows_with_source_rows(
+        &fixture.package,
+        vec![],
+        vec![],
+        vec![],
+        vec![],
+        objects,
+        anchors,
+        members,
+        wrong,
+    );
+    assert!(!gate(
+        &fixture,
+        &AbstractModelJoinSupply {
+            identities,
+            equality: fixture.supply.equality.clone(),
+        }
+    ));
+}
+
+/// An empty effect frame does not say whether the operation has a result.
+#[trace("FR-245-AC-16")]
+#[test]
+fn an_empty_frame_does_not_authenticate_the_query_flag() {
+    let (fixture, members) = source_fixture(
+        r#"language "ix:native" edition "1-draft";
+        profile P = "filament.model.complete/v1";
+        object Node { n: Integer; operation inspect(): Integer; }
+    "#,
+    );
+    let rows = &fixture.supply.identities;
+    assert!(gate(&fixture, &fixture.supply));
+    let mut objects = rows.source_objects().to_vec();
+    let mut operations = rows.source_object_operations().to_vec();
+    assert!(operations[0][0].query);
+    objects[0].operations[0].query = false;
+    operations[0][0].query = false;
+    let identities = fsl_package::ReadIdentityRows::of_rows_with_source_rows(
+        &fixture.package,
+        vec![],
+        vec![],
+        vec![],
+        vec![],
+        objects,
+        rows.source_operations().to_vec(),
+        members,
+        operations,
+    );
+    assert!(gate(
+        &fixture,
+        &AbstractModelJoinSupply {
+            identities,
+            equality: fixture.supply.equality.clone(),
+        }
+    ));
+}
+
+#[trace("FR-245-AC-16")]
+#[test]
+fn inherited_fields_keep_their_declaring_objects_facts() {
+    let (fixture, mut members) = source_fixture(
+        r#"language "ix:native" edition "1-draft";
+        profile P = "filament.model.complete/v1";
+        object Parent { n: Integer; }
+        object Child extends Parent { flag: Boolean; }
+    "#,
+    );
+    let rows = &fixture.supply.identities;
+    assert!(gate(&fixture, &fixture.supply));
+    let child = rows
+        .source_objects()
+        .iter()
+        .position(|row| row.source_identity.as_ref() == "Child")
+        .unwrap();
+    let inherited = members[child]
+        .iter_mut()
+        .find(|fact| fact.admitted_name.as_ref() == "n")
+        .unwrap();
+    inherited.original_member_identity = "ix://source/fixture/Child/n".into();
+    let identities = fsl_package::ReadIdentityRows::of_rows_with_source_rows(
+        &fixture.package,
+        vec![],
+        vec![],
+        vec![],
+        vec![],
+        rows.source_objects().to_vec(),
+        rows.source_operations().to_vec(),
+        members,
+        rows.source_object_operations().to_vec(),
+    );
+    assert!(!gate(
+        &fixture,
+        &AbstractModelJoinSupply {
+            identities,
+            equality: fixture.supply.equality.clone(),
+        }
+    ));
+}
+
+#[trace("FR-245-AC-16")]
+#[test]
+fn extra_operation_facts_without_any_object_refuse() {
+    let fixture = equality_fixture();
+    let rows = &fixture.supply.identities;
+    assert!(rows.source_objects().is_empty());
+    assert!(gate(&fixture, &fixture.supply));
+    let identities = fsl_package::ReadIdentityRows::of_rows_with_source_rows(
+        &fixture.package,
+        vec![],
+        vec![],
+        rows.source_records().to_vec(),
+        rows.source_unions().to_vec(),
+        vec![],
+        vec![],
+        vec![],
+        vec![vec![fsl_package_base::SourceObjectOperationFacts {
+            identity: "Absent::step".into(),
+            query: false,
+        }]],
+    );
+    assert!(!gate(
+        &fixture,
+        &AbstractModelJoinSupply {
+            identities,
+            equality: fixture.supply.equality.clone(),
+        }
+    ));
 }
 
 // Retain every unrelated row. The smaller fixture has no model or

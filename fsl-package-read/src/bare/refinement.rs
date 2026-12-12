@@ -3,7 +3,7 @@
 
 use filament_contract_model::{
     CheckedNodeKind, CheckedNodeOwner, CompositeTypeForm, ModelForm, NativeJoinBudget,
-    ScalarTypeForm,
+    ScalarTypeForm, StateForm,
 };
 use ix_trace_rs::implements;
 
@@ -41,12 +41,187 @@ impl BarePackage<'_> {
         if native_row::work(budget, locus, work).is_err() {
             return false;
         }
-        rows.selected_source_objects(self.package).is_ok()
-            && rows
-                .selected_source_operations(self.package, u64::try_from(operations).unwrap_or(0))
-                .is_ok()
+        self.complete_source_rows(rows, operations, budget)
             && self.complete_declarations(rows, equality)
             && self.complete_equalities(equality)
+    }
+
+    // The native operation index validates supplied rows, including uniqueness,
+    // but deliberately accepts a partial index for callers that read one slot.
+    fn complete_source_rows(
+        &self,
+        rows: &ReadIdentityRows,
+        operations: u128,
+        budget: &mut NativeJoinBudget,
+    ) -> bool {
+        let Ok(objects) = rows.selected_source_objects(self.package) else {
+            return false;
+        };
+        let Ok(index) =
+            rows.selected_source_operations(self.package, u64::try_from(operations).unwrap_or(0))
+        else {
+            return false;
+        };
+        if rows.source_object_member_facts().len() != objects.rows().len()
+            || rows.source_object_operations().len() != objects.rows().len()
+        {
+            return false;
+        }
+        if objects.rows().len() == 0 {
+            return true;
+        }
+        let Ok(locus) = native_row::start(budget, "refinement-source-rows") else {
+            return false;
+        };
+        for node in &self.package.resolved_graph().nodes {
+            if native_row::work(budget, locus, 1).is_err() {
+                return false;
+            }
+            if self.package.node_kind(&node.node_id)
+                == Some(CheckedNodeKind::State(StateForm::OperationAnchor))
+            {
+                let Some((context, _)) = self.operation_anchor(&node.node_id) else {
+                    return false;
+                };
+                if objects.read(self.package, context).is_some()
+                    && index.read(self.package, &node.node_id).is_err()
+                {
+                    return false;
+                }
+            }
+        }
+        self.aligned_object_facts(rows, budget)
+    }
+
+    fn aligned_object_facts(&self, rows: &ReadIdentityRows, budget: &mut NativeJoinBudget) -> bool {
+        let Ok(locus) = native_row::start(budget, "refinement-object-facts") else {
+            return false;
+        };
+        let members = rows.source_object_member_facts();
+        let actions = rows.source_object_operations();
+        let Ok(units) = self.source_units() else {
+            return false;
+        };
+        let objects = rows.source_objects();
+        for unit in units {
+            for i in unit.rows {
+                let (Some(row), Some(fields), Some(operations)) =
+                    (objects.get(i), members.get(i), actions.get(i))
+                else {
+                    return false;
+                };
+                if fields.len() != row.members.len() || operations.len() != row.operations.len() {
+                    return false;
+                }
+                if !self.operation_facts_match(row, operations, budget) {
+                    return false;
+                }
+                for (held, fact) in row.members.iter().zip(fields) {
+                    if native_row::work(budget, locus, 1).is_err()
+                        || held.name != fact.admitted_name
+                        || held.optional != (fact.presence == filament_exact::Presence::Optional)
+                        || held.type_node.is_some() != fact.value_type.is_some()
+                    {
+                        return false;
+                    }
+                    // Inherited fields retain their declaring object's facts.
+                    let mut inherited = false;
+                    for parent in &row.supertypes {
+                        if native_row::work(budget, locus, objects.len() as u128).is_err() {
+                            return false;
+                        }
+                        let Some(parent_fields) = objects
+                            .iter()
+                            .position(|obj| obj.structural_node == *parent)
+                            .and_then(|pos| members.get(pos))
+                        else {
+                            return false;
+                        };
+                        if native_row::work(budget, locus, parent_fields.len() as u128).is_err() {
+                            return false;
+                        }
+                        if let Some(original) =
+                            parent_fields.iter().find(|f| f.admitted_name == held.name)
+                        {
+                            if original != fact {
+                                return false;
+                            }
+                            inherited = true;
+                        }
+                    }
+                    if !inherited
+                        && fact.original_member_identity.as_ref()
+                            != format!(
+                                "ix://{}/{}/{}",
+                                unit.identity, row.source_identity, held.name
+                            )
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        // The existing field reader compares each direct field's Exact type
+        // with its admitted type node. Alignment must be established first.
+        self.source_object_declarations().is_ok()
+    }
+
+    // A matching pair of producer rows cannot override an admitted frame.
+    // A query has no effects. An empty frame alone does not prove a result.
+    fn operation_facts_match(
+        &self,
+        object: &filament_contract_model::SelectedSourceObjectRow,
+        facts: &[fsl_package_base::SourceObjectOperationFacts],
+        budget: &mut NativeJoinBudget,
+    ) -> bool {
+        let Ok(locus) = native_row::start(budget, "refinement-operation-facts") else {
+            return false;
+        };
+        let effects = self.package.operation_effect_rows();
+        if let Some(effects) = effects {
+            if native_row::work(budget, locus, effects.len() as u128).is_err()
+                || effects
+                    .iter()
+                    .filter(|row| row.declaring == object.structural_node)
+                    .count()
+                    != facts.len()
+            {
+                return false;
+            }
+        }
+        for (i, (held, fact)) in object.operations.iter().zip(facts).enumerate() {
+            if native_row::work(budget, locus, i as u128 + 1).is_err()
+                || held.identity != fact.identity
+                || held.query != fact.query
+                || facts
+                    .iter()
+                    .take(i)
+                    .any(|other| other.identity == fact.identity)
+            {
+                return false;
+            }
+            if let Some(effects) = effects {
+                if native_row::work(budget, locus, effects.len() as u128).is_err() {
+                    return false;
+                }
+                let Some(row) = effects.iter().find(|row| {
+                    row.declaring == object.structural_node
+                        && row.provenance.member == fact.identity
+                }) else {
+                    return false;
+                };
+                let effect = &row.effect;
+                if fact.query
+                    && !(effect.modifies.is_empty()
+                        && effect.creates.is_empty()
+                        && effect.deletes.is_empty()
+                        && effect.deletes_scoped.is_empty())
+                {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     // The native joins check uniqueness, ownership and structural ids for
