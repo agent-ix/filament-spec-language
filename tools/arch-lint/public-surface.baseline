@@ -73112,5 +73112,8 @@ baseline	fsl-replay	function	refinement::protocol_system::protocol_replay_retain
 baseline	fsl-replay	function	refinement::protocol_system::protocol_replay_transitions	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::replay_transitions
 baseline	fsl-replay	function	refinement::protocol_system::protocol_state_key	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::state_key
 baseline	fsl-replay	function	refinement::protocol_system::protocol_successors	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::successors
+baseline	fsl-replay	function	refinement::protocol_system::protocol_new	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::new
+baseline	fsl-replay	function	refinement::protocol_system::protocol_binder_record_bytes	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::binder_record_bytes
+baseline	fsl-replay	function	refinement::protocol_system::protocol_assumption_fairness	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::assumption_fairness
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x95d7f6923de6d761
+# active fingerprint: 0xac83e4a3365d2e73

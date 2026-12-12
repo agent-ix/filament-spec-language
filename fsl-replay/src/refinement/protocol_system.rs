@@ -20,7 +20,7 @@ use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 
 pub(crate) mod vocabulary;
-use self::vocabulary::{AbstractProtocolSystem, ReplayTransitions};
+use self::vocabulary::AbstractProtocolSystem;
 pub(crate) use self::vocabulary::{ProtocolSystemKind, ReplayStop};
 
 use super::vocabulary::{ProtocolAssumptionFairness, ProtocolCandidate, RequiredTemporalFairness};
