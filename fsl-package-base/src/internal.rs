@@ -49,12 +49,15 @@ pub mod checked_package {
 
     /// Construct a dependency selection reached through its first import.
     pub fn via_selection(
-        first: LibraryName,
-        package: Arc<CheckedPackage>,
+        import: &crate::Import,
+        selected: &ResolvedDependency,
     ) -> ResolvedDependency {
         ResolvedDependency {
-            package: Arc::clone(&package),
-            path: DependencyPath::Via { first, package },
+            package: Arc::clone(&selected.package),
+            path: DependencyPath::Via {
+                first: import.identity.clone(),
+                package: Arc::clone(&import.package),
+            },
         }
     }
 

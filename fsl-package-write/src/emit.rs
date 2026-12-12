@@ -185,10 +185,7 @@ pub fn link_with(
                 .map(|(identity, resolved)| {
                     (
                         identity.clone(),
-                        checked_data::via_selection(
-                            import.identity.clone(),
-                            Arc::clone(checked_data::selected_package(resolved)),
-                        ),
+                        checked_data::via_selection(&import, resolved),
                         dependency_emission(&import.package, identity).cloned().map(Arc::new),
                     )
                 });
