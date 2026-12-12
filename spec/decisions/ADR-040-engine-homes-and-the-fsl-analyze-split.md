@@ -111,9 +111,9 @@ Equal-rank crates have no edge between them.
 | A2 | `fsl-engine-zone` | EN-6 and EN-7: `zone_check` without `settle.rs`, `schedulability`, `task_admission`, `tie_rule` | 23,017 |
 | A2 | `fsl-engine-statistical` | EN-4: `statistical` | 11,190 |
 | A2 | `fsl-engine-protocol` | ADR-036: `protocol_analysis` without its adapter files | 22,145 |
-| A2 | `fsl-engine-plan` | FR-650: `plan_search`, `plan_source` | 7,612 |
+| A2 | `fsl-engine-plan` | FR-650: `plan_search` and the required producer operation interface in `plan_source`; native reader bindings remain in the analyzer | 7,612 |
 | A2 | `fsl-engine-arms` | the `value-validity` and `operation-contract` arms: `value_check`, `contract_check`, without their `settle` functions | 3,083 |
-| A3 | `fsl-analyze` | `analyze`, `provider`, `plan`, `step_simulation`, `monitor_root`, and the protocol adapter files `protocol_analysis/item.rs`, `conformance.rs`, `recording_workflow_bindings.rs` | about 94,800 |
+| A3 | `fsl-analyze` | `analyze`, `provider`, `plan`, `step_simulation`, `monitor_root`; native plan reader, step and stop bindings in `plan_adapter`, `plan_search` and `plan_source`; and the protocol adapter files `protocol_analysis/item.rs`, `conformance.rs`, `recording_workflow_bindings.rs` | about 94,800 |
 
 Line counts are of today's files and move with them; the A0 and A3 totals
 are estimates because a few items move by item, not by file. Every crate is

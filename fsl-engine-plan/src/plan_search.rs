@@ -8,10 +8,7 @@
 //! canonical sequential exploration, keys every search node by the
 //! canonical state key, the policy monitor states and the step count, and
 //! hands the caller-evaluated goal, objective and policy rules to the
-//! [`PlanRules`] it is given. Every reported plan is replayed natively
-//! ([`replay`]). The checked-package implementation of [`PlanRules`] is
-//! [`fsl_replay::plan_certificate::CheckedPlanReader`]. It dispatches each
-//! written certificate through the independent replay checker.
+//! caller-supplied operations. Every reported plan is replayed natively.
 
 pub mod certificate;
 mod distribution;
@@ -29,13 +26,13 @@ use fsl_foundation::setting::Setting;
 use fsl_replay::plan_certificate_transport::CertificateKind;
 use ix_trace_rs::implements;
 
+use crate::plan_source::{PlanOperations, PlanPrefix};
 pub use certificate::CheckedPackagePlanCertificateChecker;
 pub use certificate::{Certificate, CertificateOutcome, CertificateRule};
 
 pub use fsl_replay::plan_certificate::{
     Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanLengths, PlanLimit,
-    PlanOutcome, PlanRules, PlanScenario, PlanSearchLimits, PlanStep, PlanView,
-    RetainedPlanSemanticIncomplete, RuleStop, StepTotal,
+    PlanOutcome, PlanScenario, PlanSearchLimits, StepTotal,
 };
 
 /// FR-755's two library test seams, never reachable from a request.
@@ -110,9 +107,9 @@ pub enum PlanStatus {
 
 /// Why a search ended `incomplete` or `inconclusive` (FSpec FR-801, FR-650).
 #[derive(Debug)]
-pub enum PlanStopCause {
+pub enum PlanStopCause<E: std::fmt::Debug, T> {
     /// An original native failure prevented the next evaluation or model state.
-    NativeFailure(Box<PlanSearchError>),
+    NativeFailure(Box<PlanSearchError<E>>),
     /// The requested policy set contains a policy with no admitted instance.
     Inconclusive(Box<fsl_replay::InconclusiveCause>),
     /// A planner limit or an evaluation-meter counter denied a charge.
@@ -159,12 +156,12 @@ pub enum PlanStopCause {
     /// A family-specific semantic result stopped an evaluation.
     FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original semantic cause retained in its native conjunction table.
-    RetainedFamilySemanticIncomplete(RetainedPlanSemanticIncomplete),
+    RetainedFamilySemanticIncomplete(T),
     /// The evaluation meter denied a funded semantic-incomplete projection.
     MeterIncomplete(filament_exact::Incomplete),
 }
 
-impl PlanStopCause {
+impl<E: std::fmt::Debug, T> PlanStopCause<E, T> {
     /// Preserve a semantic family cause in the planning result.
     #[implements("FR-090-AC-27")]
     pub(crate) fn from_family_incomplete(
@@ -172,15 +169,6 @@ impl PlanStopCause {
     ) -> Self {
         Self::FamilySemanticIncomplete(Box::new(cause))
     }
-}
-
-/// Retain the producer's original semantic-incomplete outcome unchanged.
-#[implements("FR-090-AC-27")]
-pub(crate) fn retained_family_incomplete_stop(
-    outcome: SharedClauseOutcome,
-) -> Result<PlanStopCause, SharedClauseOutcome> {
-    RetainedPlanSemanticIncomplete::new(outcome)
-        .map(PlanStopCause::RetainedFamilySemanticIncomplete)
 }
 
 /// The search and objective-exclusion counts (FSpec FR-801, FR-802).
@@ -198,19 +186,19 @@ pub struct PlanExplored {
 
 /// A natively replayed plan.
 #[derive(Clone, Debug)]
-pub struct ReportedPlan {
+pub struct ReportedPlan<S> {
     /// The initial state followed by every post-state.
     pub states: Vec<ModelSimState>,
     /// The exact support and weights at the end of each adversarial scenario.
     pub scenarios: Vec<PlanScenario>,
     /// The steps, in plan order.
-    pub steps: Vec<PlanStep>,
+    pub steps: Vec<S>,
 }
 
-impl ReportedPlan {
-    /// The plan as a [`PlanView`].
-    pub fn view(&self) -> PlanView<'_> {
-        PlanView {
+impl<S> ReportedPlan<S> {
+    /// Borrow the plan as producer search input.
+    pub fn view(&self) -> PlanPrefix<'_, S> {
+        PlanPrefix {
             states: &self.states,
             steps: &self.steps,
             scenarios: &self.scenarios,
@@ -221,12 +209,12 @@ impl ReportedPlan {
 
 /// One plan search's result (FSpec FR-650 "Result").
 #[derive(Debug)]
-pub struct PlanResult {
+pub struct PlanResult<S, E: std::fmt::Debug, T> {
     /// The result kind.
     pub status: PlanStatus,
     /// The reported plan, replayed natively; none when no admissible plan
     /// is reported.
-    pub plan: Option<ReportedPlan>,
+    pub plan: Option<ReportedPlan<S>>,
     /// The reported plan's exact objective value.
     pub objective: Option<Rational>,
     /// An exact infimum for an unattained timed elapsed minimum.
@@ -239,7 +227,7 @@ pub struct PlanResult {
     pub explored: PlanExplored,
     /// The stop cause of an `incomplete` result or the cause of an
     /// `inconclusive` result.
-    pub cause: Option<PlanStopCause>,
+    pub cause: Option<PlanStopCause<E, T>>,
     /// The index of the first negative step cost, which reclassified a
     /// per-step sum as general for this run (FSpec FR-802).
     pub negative_step: Option<usize>,
@@ -281,7 +269,7 @@ pub struct PlanSearchRequest<'r> {
 /// Dispatch from the certificate writer to a caller-selected independent checker.
 /// Production callers bind their checker through [`CheckedPackagePlanCertificateChecker`];
 /// test-only implementations must be selected explicitly.
-pub trait PlanCertificateChecker {
+pub trait PlanCertificateChecker<E: std::fmt::Debug, T> {
     /// Check a moved, neutral transport produced by the certificate writer.
     fn check(
         &mut self,
@@ -290,12 +278,12 @@ pub trait PlanCertificateChecker {
         budget: Budget,
         cancel: &Cancel,
         plan_value: Option<&Rational>,
-    ) -> Result<CertificateOutcome, PlanStopCause>;
+    ) -> Result<CertificateOutcome, PlanStopCause<E, T>>;
 }
 
 /// A plan search that could not produce a result.
 #[derive(Debug, thiserror::Error)]
-pub enum PlanSearchError {
+pub enum PlanSearchError<E: std::fmt::Debug> {
     /// The request owner refused projected fields or path materialization.
     #[error("plan output materialization stopped: {0}")]
     Output(#[from] fsl_replay::CauseCodecError),
@@ -338,14 +326,14 @@ pub enum PlanSearchError {
     /// An evaluation the replay asked for was stopped by the meter or a
     /// cancellation. Never a method failure: the run settles `incomplete`.
     #[error("plan replay was stopped: {0:?}")]
-    RuleStopped(Box<RuleStop>),
+    RuleStopped(Box<E>),
     /// A plan passes through a state whose invariant cannot be decided: it
     /// is not admissible evidence, and the run settles `incomplete`.
     #[error("plan replay reached a state whose invariant `{0}` is undetermined")]
     InvariantUndetermined(String),
 }
 
-impl PlanSearchError {
+impl<E: std::fmt::Debug> PlanSearchError<E> {
     fn expansion(stop: ExpansionStop) -> Self {
         Self::Expansion(Box::new(stop))
     }
@@ -354,7 +342,7 @@ impl PlanSearchError {
         Self::NativeEvaluation(Box::new(outcome))
     }
 
-    fn rule_stopped(stop: RuleStop) -> Self {
+    fn rule_stopped(stop: E) -> Self {
         Self::RuleStopped(Box::new(stop))
     }
 }
@@ -406,7 +394,7 @@ impl NodeKey {
 
 /// One admitted search node.
 #[derive(Clone, Debug)]
-pub(crate) struct Node<K> {
+pub(crate) struct Node<K, S> {
     pub(crate) key: NodeKey,
     pub(crate) state: ModelSimState,
     pub(crate) scenarios: Vec<PlanScenario>,
@@ -414,7 +402,7 @@ pub(crate) struct Node<K> {
     /// The representative prefix's accumulated per-step cost.
     pub(crate) accumulated: StepTotal,
     /// The representative prefix: parent node and step.
-    pub(crate) parent: Option<(usize, PlanStep)>,
+    pub(crate) parent: Option<(usize, S)>,
     /// The representative prefix's FR-804 step keys.
     pub(crate) prefix: Vec<(K, Option<u64>)>,
     /// The node's goal verdict and objective value, when it was evaluated
@@ -422,19 +410,26 @@ pub(crate) struct Node<K> {
     pub(crate) goal: Option<Rational>,
     /// Successor records in step order: step, successor node index and the
     /// step's cost (zero for a general objective).
-    pub(crate) successors: Vec<(PlanStep, usize, Rational)>,
+    pub(crate) successors: Vec<(S, usize, Rational)>,
     pub(crate) expanded: bool,
 }
 
 /// The search's internal state, shared with the certificate writer.
-pub(crate) struct Search<'s, 'a, R: PlanRules, C: PlanCertificateChecker> {
+pub(crate) struct Search<
+    's,
+    'a,
+    R,
+    O: PlanOperations<R>,
+    C: PlanCertificateChecker<O::Stop, O::Retained>,
+> {
     pub(crate) system: &'s ModelSystem<'a>,
     pub(crate) rules: &'s mut R,
+    pub(crate) ops: &'s O,
     pub(crate) checker: &'s mut C,
     pub(crate) request: PlanSearchRequest<'s>,
     pub(crate) kind: ObjectiveKind,
     pub(crate) dominance: bool,
-    pub(crate) nodes: Vec<Node<R::StepKey>>,
+    pub(crate) nodes: Vec<Node<O::StepKey, O::Step>>,
     pub(crate) index: BTreeMap<ModelNodeKey, Vec<usize>>,
     pub(crate) explored: PlanExplored,
     pub(crate) budget: Budget,
@@ -493,93 +488,18 @@ pub(crate) fn admission(
 
 /// One candidate invocation of a state: its step, and the post-state when
 /// the step is enabled.
-struct Candidate<K> {
+struct Candidate<K, S> {
     key: (K, Option<u64>),
-    step: PlanStep,
+    step: S,
     post: Option<ModelSimState>,
 }
 
 /// A charge or an evaluation stopped the search.
-enum Stop {
-    Cause(PlanStopCause),
+enum Stop<E: std::fmt::Debug, T> {
+    Cause(PlanStopCause<E, T>),
     /// A negative per-step cost reclassifies the objective (FSpec FR-802).
     Negative(usize),
-    Error(PlanSearchError),
-}
-
-impl From<RuleStop> for Stop {
-    fn from(stop: RuleStop) -> Self {
-        Self::Cause(stop_cause(stop))
-    }
-}
-
-/// The `incomplete` cause of a stopped rule evaluation.
-#[implements("FR-262-AC-14")]
-#[implements("FR-090-AC-27")]
-pub(crate) fn stop_cause(stop: RuleStop) -> PlanStopCause {
-    match stop {
-        RuleStop::NativeConstruction(stop) => {
-            PlanStopCause::NativeFailure(Box::new(PlanSearchError::expansion(*stop)))
-        }
-        RuleStop::Accounting { counter, value } => PlanStopCause::LimitReached {
-            limit: counter,
-            value,
-            setting: format!("accounting.{counter}"),
-        },
-        RuleStop::IdentityLimit { value } => PlanStopCause::LimitReached {
-            limit: "input_bytes",
-            value,
-            setting: fsl_foundation::setting::Setting::IdentityInputBytes
-                .name()
-                .to_owned(),
-        },
-        RuleStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
-        RuleStop::FamilyIncomplete(cause) => PlanStopCause::from_family_incomplete(*cause),
-        RuleStop::RetainedFamilyIncomplete(source) => {
-            PlanStopCause::RetainedFamilySemanticIncomplete(source)
-        }
-        RuleStop::MeterIncomplete(incomplete) => PlanStopCause::MeterIncomplete(incomplete),
-    }
-}
-
-fn checker_stop_cause(stop: fsl_replay::PlanCertificateCheckStop) -> PlanStopCause {
-    use fsl_replay::{PlanCertificateCheckFailure as Failure, PlanCertificateCheckStop as Stop};
-
-    match stop {
-        Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(Box::new(match *failure {
-            Failure::Expansion(stop) => PlanSearchError::expansion(stop),
-            Failure::NativeEvaluation(outcome) => PlanSearchError::native_evaluation(*outcome),
-            Failure::RetainedNativeEvaluation(outcome) => {
-                PlanSearchError::RetainedNativeEvaluation(outcome)
-            }
-            Failure::CheckerInput(message) => PlanSearchError::CertificateCheckerInput(message),
-        })),
-        Stop::LimitReached {
-            limit,
-            value,
-            setting,
-        } => PlanStopCause::LimitReached {
-            limit,
-            value,
-            setting,
-        },
-        Stop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
-        Stop::ContractUndefined { clause, state } => {
-            PlanStopCause::ContractUndefined { clause, state }
-        }
-        Stop::InvariantUndetermined { invariant, state } => {
-            PlanStopCause::InvariantUndetermined { invariant, state }
-        }
-        Stop::FamilySemanticIncomplete(cause) => PlanStopCause::FamilySemanticIncomplete(cause),
-        Stop::RetainedFamilySemanticIncomplete(source) => {
-            match RetainedPlanSemanticIncomplete::new(source) {
-                Ok(retained) => PlanStopCause::RetainedFamilySemanticIncomplete(retained),
-                Err(source) => PlanStopCause::NativeFailure(Box::new(
-                    PlanSearchError::RetainedNativeEvaluation(source),
-                )),
-            }
-        }
-    }
+    Error(PlanSearchError<E>),
 }
 
 fn certificate_outcome(outcome: fsl_replay::PlanCertificateOutcome) -> CertificateOutcome {
@@ -601,8 +521,8 @@ fn certificate_outcome(outcome: fsl_replay::PlanCertificateOutcome) -> Certifica
     }
 }
 
-impl From<PlanSearchError> for Stop {
-    fn from(error: PlanSearchError) -> Self {
+impl<E: std::fmt::Debug, T> From<PlanSearchError<E>> for Stop<E, T> {
+    fn from(error: PlanSearchError<E>) -> Self {
         Self::Error(error)
     }
 }
@@ -614,17 +534,18 @@ impl From<PlanSearchError> for Stop {
 /// [`PlanSearchError`] for a model that cannot be searched and for a
 /// reported plan that fails native replay (a method failure).
 #[implements("FR-1012-AC-11")]
-pub fn search<R: PlanRules, C: PlanCertificateChecker>(
+pub fn search<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>(
     system: &ModelSystem<'_>,
     rules: &mut R,
+    ops: &O,
     checker: &mut C,
     request: PlanSearchRequest<'_>,
-) -> Result<PlanResult, PlanSearchError> {
+) -> Result<PlanResult<O::Step, O::Stop, O::Retained>, PlanSearchError<O::Stop>> {
     let initial = system.try_initial().map_err(PlanSearchError::expansion)?;
     if initial.len() != 1 {
         return Err(PlanSearchError::InitialStates(initial.len()));
     }
-    match rules.has_empty_policy_instance() {
+    match ops.has_empty_policy_instance(rules) {
         Ok(true) => {
             return Ok(PlanResult {
                 status: PlanStatus::Inconclusive,
@@ -650,18 +571,19 @@ pub fn search<R: PlanRules, C: PlanCertificateChecker>(
                 certificate: None,
                 certified: false,
                 explored: PlanExplored::default(),
-                cause: Some(stop_cause(stop)),
+                cause: Some(ops.stop_cause(stop)),
                 negative_step: None,
             });
         }
     }
-    let kind = rules.objective_kind();
-    let mut dominance = kind == ObjectiveKind::StepSum && rules.merges_prefixes();
+    let kind = ops.objective_kind(rules);
+    let mut dominance = kind == ObjectiveKind::StepSum && ops.merges_prefixes(rules);
     let mut negative_step = None;
     loop {
         let mut search = Search {
             system,
             rules: &mut *rules,
+            ops,
             checker: &mut *checker,
             request,
             budget: Budget::from_settings(&request.limits, system.meter_limits(), request.cancel),
@@ -690,9 +612,11 @@ pub fn search<R: PlanRules, C: PlanCertificateChecker>(
     }
 }
 
-impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
+impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
+    Search<'_, '_, R, O, C>
+{
     /// FSpec FR-801 "Charge order" step 5: grant one `limit` unit or deny.
-    fn charge(&mut self, limit: PlanLimit) -> Result<(), Stop> {
+    fn charge(&mut self, limit: PlanLimit) -> Result<(), Stop<O::Stop, O::Retained>> {
         let count = match limit {
             PlanLimit::MaxStates => &mut self.explored.states,
             PlanLimit::MaxWork => &mut self.explored.work,
@@ -713,7 +637,7 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
         Ok(())
     }
 
-    fn state_key(&self, state: &ModelSimState) -> Result<Vec<u8>, Stop> {
+    fn state_key(&self, state: &ModelSimState) -> Result<Vec<u8>, Stop<O::Stop, O::Retained>> {
         let (key, _) = self
             .system
             .state_key(
@@ -734,7 +658,10 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
     /// Canonical key for exact state support, weights and per-outcome
     /// monitors. Scenario and support order do not affect node identity.
     #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
-    fn distribution_key(&self, scenarios: &[PlanScenario]) -> Result<Vec<u8>, Stop> {
+    fn distribution_key(
+        &self,
+        scenarios: &[PlanScenario],
+    ) -> Result<Vec<u8>, Stop<O::Stop, O::Retained>> {
         let bound = self.request.limits.get(PlanLimit::MaxStateKeyBytes);
         distribution::key(self.system, scenarios, bound).map_err(|error| match error {
             distribution::DistributionKeyError::State => Stop::Error(PlanSearchError::StateKey),
@@ -751,8 +678,8 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
         &self,
         state: &ModelSimState,
         scenarios: &[PlanScenario],
-    ) -> Result<Vec<u8>, Stop> {
-        if self.rules.probabilistic() {
+    ) -> Result<Vec<u8>, Stop<O::Stop, O::Retained>> {
+        if self.ops.probabilistic(self.rules) {
             self.distribution_key(scenarios)
         } else {
             self.state_key(state)
@@ -760,7 +687,7 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
     }
 
     #[implements("FR-1011-AC-2", "FR-1012-AC-10")]
-    fn explore(&mut self) -> Result<(), Stop> {
+    fn explore(&mut self) -> Result<(), Stop<O::Stop, O::Retained>> {
         let Some(start) = self
             .system
             .try_initial()
@@ -778,10 +705,17 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
             // is admissible and the space is empty.
             return Ok(());
         }
-        let mut monitors = self.rules.policy_states()?;
-        for policy in 0..self.rules.policy_count() {
+        let mut monitors = self
+            .ops
+            .policy_states(self.rules)
+            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
+        for policy in 0..self.ops.policy_count(self.rules) {
             self.charge(PlanLimit::MaxWork)?;
-            match self.rules.policy_start(policy, &start)? {
+            match self
+                .ops
+                .policy_start(self.rules, policy, &start)
+                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?
+            {
                 MonitorStep::Continue(state) => monitors.push(state),
                 // The initial state breaks a safety policy: no plan is
                 // admissible and the space is empty.
@@ -801,10 +735,15 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
             monitors,
             depth: 0,
             accumulated: (!self.dominance && self.kind == ObjectiveKind::StepSum).then(zero),
-            prefix: (!self.rules.merges_prefixes()).then_some(0),
+            prefix: (!self.ops.merges_prefixes(self.rules)).then_some(0),
         };
-        self.rules
-            .push_policy_index(self.index.entry(key.model_key()).or_default(), 0)?;
+        self.ops
+            .push_policy_index(
+                self.rules,
+                self.index.entry(key.model_key()).or_default(),
+                0,
+            )
+            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
         self.nodes.push(Node {
             key,
             state: start.clone(),
@@ -836,7 +775,7 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
     /// FSpec FR-801 "Order within a layer": accumulated value for a
     /// per-step sum, then the representative prefix in step order.
     pub(crate) fn order_layer(&self, layer: &mut [usize]) {
-        let direction = self.rules.direction();
+        let direction = self.ops.direction(self.rules);
         let sum = self.kind == ObjectiveKind::StepSum;
         layer.sort_by(|left, right| {
             let left = &self.nodes[*left];
@@ -858,7 +797,7 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
     /// inadmissible. An invariant that cannot be decided is not a
     /// violation: the state is not expanded, the first such prune is
     /// recorded, and the run can then only settle `incomplete`.
-    fn admissible(&mut self, state: &ModelSimState) -> Result<bool, Stop> {
+    fn admissible(&mut self, state: &ModelSimState) -> Result<bool, Stop<O::Stop, O::Retained>> {
         match admission(self.system, state).map_err(|stop| match self.request.cancel.cause() {
             Some(cause) => Stop::Cause(PlanStopCause::Cancelled(cause)),
             None => expansion_stop(stop, self.system),
@@ -883,7 +822,7 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
         &mut self,
         state: &ModelSimState,
         findings: &[ModelFinding],
-    ) -> Result<(), Stop> {
+    ) -> Result<(), Stop<O::Stop, O::Retained>> {
         if self.undefined.is_none() {
             if let Some(contract) = findings.iter().find_map(ModelFinding::undefined_contract) {
                 let key = self.state_key(state)?;
@@ -895,7 +834,10 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
 
     /// Every candidate invocation of `state`, enabled or not, in FSpec
     /// FR-804's step order.
-    fn candidates(&mut self, state: &ModelSimState) -> Result<Vec<Candidate<R::StepKey>>, Stop> {
+    fn candidates(
+        &mut self,
+        state: &ModelSimState,
+    ) -> Result<Vec<Candidate<O::StepKey, O::Step>>, Stop<O::Stop, O::Retained>> {
         let expansion = self
             .system
             .successors(state)
@@ -909,15 +851,20 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
             .successors
             .into_iter()
             .map(|(step, post)| {
-                let step = PlanStep::from(step);
+                let step = self.ops.from_transition(step);
                 Ok(Candidate {
-                    key: (self.rules.step_key(&step)?, None),
+                    key: (
+                        self.ops
+                            .step_key(self.rules, &step)
+                            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?,
+                        None,
+                    ),
                     step,
                     post: Some(post),
                 })
             })
-            .collect::<Result<_, RuleStop>>()?;
-        let mut enabled: BTreeMap<_, Vec<PlanStep>> = BTreeMap::new();
+            .collect::<Result<_, Stop<O::Stop, O::Retained>>>()?;
+        let mut enabled: BTreeMap<_, Vec<O::Step>> = BTreeMap::new();
         for candidate in &candidates {
             enabled
                 .entry(candidate.key.0.clone())
@@ -925,9 +872,14 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
                 .push(candidate.step.clone());
         }
         for step in identities {
-            let step = PlanStep::from(step);
-            let key = self.rules.step_key(&step)?;
-            let already_enabled = enabled.get(&key).is_some_and(|steps| steps.contains(&step));
+            let step = self.ops.from_transition(step);
+            let key = self
+                .ops
+                .step_key(self.rules, &step)
+                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
+            let already_enabled = enabled
+                .get(&key)
+                .is_some_and(|steps| steps.iter().any(|kept| self.ops.same_step(kept, &step)));
             if !already_enabled {
                 candidates.push(Candidate {
                     key: (key, None),
@@ -943,18 +895,22 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     #[implements("FR-262-AC-14")]
     #[implements("FR-090-AC-27")]
-    fn expand(&mut self, parent: usize, next: &mut Vec<usize>) -> Result<(), Stop> {
-        if self.rules.probabilistic() {
+    fn expand(
+        &mut self,
+        parent: usize,
+        next: &mut Vec<usize>,
+    ) -> Result<(), Stop<O::Stop, O::Retained>> {
+        if self.ops.probabilistic(self.rules) {
             return self.expand_probabilistic(parent, next);
         }
-        if let Some(operations) = self.rules.native_operations() {
+        if let Some(operations) = self.ops.native_operations(self.rules) {
             use fsl_eval::simulation::model::{
                 NativeCandidateControl as Control, NativeCandidateEvent as Event,
             };
             let system = self.system;
             let state = self.nodes[parent].state.clone();
             let cancel = self.request.cancel;
-            let timed_guards = self.rules.native_timed_guards();
+            let timed_guards = self.ops.native_timed_guards(self.rules);
             let mut stopped = None;
             let mut visitor = |event: Event<'_>| {
                 let result = match event {
@@ -965,43 +921,39 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
                         arguments,
                         state,
                         outcome,
-                    } => PlanStep::from_native(
-                        transition.clone(),
-                        outcome,
-                        receiver,
-                        arguments,
-                        system,
-                    )
-                    .map_err(Stop::from)
-                    .and_then(|step| {
-                        let (states, steps) = self.prefix_of(parent);
-                        let prefix = PlanView {
-                            states: &states,
-                            steps: &steps,
-                            scenarios: &[],
-                            probability: None,
-                        };
-                        self.rules
-                            .prepare_step(&prefix, &step, state)
-                            .map_err(Stop::from)
-                    })
-                    .and_then(|step| {
-                        let Some(step) = step else {
-                            return Ok(());
-                        };
-                        self.rules
-                            .step_key(&step)
-                            .map_err(Stop::from)
-                            .and_then(|key| {
-                                self.admit_candidate(
-                                    parent,
-                                    next,
-                                    (key, outcome),
-                                    step,
-                                    Some(state.clone()),
-                                )
-                            })
-                    }),
+                    } => self
+                        .ops
+                        .from_native(transition.clone(), outcome, receiver, arguments, system)
+                        .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))
+                        .and_then(|step| {
+                            let (states, steps) = self.prefix_of(parent);
+                            let prefix = PlanPrefix {
+                                states: &states,
+                                steps: &steps,
+                                scenarios: &[],
+                                probability: None,
+                            };
+                            self.ops
+                                .prepare_step(self.rules, prefix, &step, state)
+                                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))
+                        })
+                        .and_then(|step| {
+                            let Some(step) = step else {
+                                return Ok(());
+                            };
+                            self.ops
+                                .step_key(self.rules, &step)
+                                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))
+                                .and_then(|key| {
+                                    self.admit_candidate(
+                                        parent,
+                                        next,
+                                        (key, outcome),
+                                        step,
+                                        Some(state.clone()),
+                                    )
+                                })
+                        }),
                     Event::Disabled(_) => Ok(()),
                     Event::Undetermined {
                         outcome, clause, ..
@@ -1027,7 +979,9 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
                         }
                         fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(_) => {
                             Err(Stop::Cause(
-                                retained_family_incomplete_stop(outcome)
+                                self.ops
+                                    .retain_semantic_incomplete(outcome)
+                                    .map(PlanStopCause::RetainedFamilySemanticIncomplete)
                                     .expect("family-incomplete outcome maps to a semantic stop"),
                             ))
                         }
@@ -1087,7 +1041,11 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
     /// Expand one open-loop action across the complete support of every
     /// adversarial scenario at this node.
     #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
-    fn expand_probabilistic(&mut self, parent: usize, next: &mut Vec<usize>) -> Result<(), Stop> {
+    fn expand_probabilistic(
+        &mut self,
+        parent: usize,
+        next: &mut Vec<usize>,
+    ) -> Result<(), Stop<O::Stop, O::Retained>> {
         let parent_scenarios = self.nodes[parent].scenarios.clone();
         let Some(first_outcome) = parent_scenarios
             .first()
@@ -1143,9 +1101,12 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
             let Some(draw) = action.draws.first() else {
                 continue;
             };
-            let step = PlanStep::from_action(&action, draw, self.system).map_err(Stop::from)?;
+            let step = self
+                .ops
+                .from_action(&action, draw, self.system)
+                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
             let (states, steps) = self.prefix_of(parent);
-            let prefix = PlanView {
+            let prefix = PlanPrefix {
                 states: &states,
                 steps: &steps,
                 scenarios: &parent_scenarios,
@@ -1157,13 +1118,16 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
                 .map(|outcome| &outcome.state)
                 .ok_or_else(|| Stop::Error(PlanSearchError::StateKey))?;
             let Some(step) = self
-                .rules
-                .prepare_step(&prefix, &step, representative)
-                .map_err(Stop::from)?
+                .ops
+                .prepare_step(self.rules, prefix, &step, representative)
+                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?
             else {
                 continue;
             };
-            let key = self.rules.step_key(&step).map_err(Stop::from)?;
+            let key = self
+                .ops
+                .step_key(self.rules, &step)
+                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
             self.admit_scenarios(parent, next, (key, None), step, scenarios)?;
         }
         Ok(())
@@ -1171,11 +1135,14 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
 
     #[implements("FR-262-AC-14")]
     #[implements("FR-090-AC-27")]
-    fn actions_at(&mut self, state: &ModelSimState) -> Result<Option<Vec<Action>>, Stop> {
+    fn actions_at(
+        &mut self,
+        state: &ModelSimState,
+    ) -> Result<Option<Vec<Action>>, Stop<O::Stop, O::Retained>> {
         use fsl_eval::simulation::model::{
             ClauseOutcome, NativeCandidateControl as Control, NativeCandidateEvent as Event,
         };
-        let Some(operations) = self.rules.native_operations() else {
+        let Some(operations) = self.ops.native_operations(self.rules) else {
             return Err(Stop::Error(PlanSearchError::ReplayRejected(
                 "probabilistic search requires native operation identities",
             )));
@@ -1228,7 +1195,9 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
                             }))
                         }
                         ClauseOutcome::FamilyIncomplete(_) => Err(Stop::Cause(
-                            retained_family_incomplete_stop(outcome)
+                            self.ops
+                                .retain_semantic_incomplete(outcome)
+                                .map(PlanStopCause::RetainedFamilySemanticIncomplete)
                                 .expect("family-incomplete outcome maps to a semantic stop"),
                         )),
                         ClauseOutcome::Allocation { .. } => Err(Stop::Error(
@@ -1269,7 +1238,7 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
         &mut self,
         scenario: &PlanScenario,
         identity: &ScheduledIdentity,
-    ) -> Result<Option<Vec<PlanScenario>>, Stop> {
+    ) -> Result<Option<Vec<PlanScenario>>, Stop<O::Stop, O::Retained>> {
         let mut partials = vec![PlanScenario {
             outcomes: Vec::new(),
         }];
@@ -1323,12 +1292,15 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
         Ok(Some(partials))
     }
 
-    fn canonicalize_scenario(&self, scenario: &mut PlanScenario) -> Result<(), Stop> {
+    fn canonicalize_scenario(
+        &self,
+        scenario: &mut PlanScenario,
+    ) -> Result<(), Stop<O::Stop, O::Retained>> {
         let mut keyed = scenario
             .outcomes
             .drain(..)
             .map(|outcome| Ok((self.state_key(&outcome.state)?, outcome)))
-            .collect::<Result<Vec<_>, Stop>>()?;
+            .collect::<Result<Vec<_>, Stop<O::Stop, O::Retained>>>()?;
         keyed.sort_by(|(left_key, left), (right_key, right)| {
             left_key
                 .cmp(right_key)
@@ -1354,10 +1326,10 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
         &mut self,
         parent: usize,
         next: &mut Vec<usize>,
-        step_key: (R::StepKey, Option<u64>),
-        step: PlanStep,
+        step_key: (O::StepKey, Option<u64>),
+        step: O::Step,
         post: Option<ModelSimState>,
-    ) -> Result<(), Stop> {
+    ) -> Result<(), Stop<O::Stop, O::Retained>> {
         let Some(state) = post else {
             return Ok(());
         };
@@ -1382,10 +1354,10 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
         &mut self,
         parent: usize,
         next: &mut Vec<usize>,
-        step_key: (R::StepKey, Option<u64>),
-        step: PlanStep,
+        step_key: (O::StepKey, Option<u64>),
+        step: O::Step,
         mut scenarios: Vec<PlanScenario>,
-    ) -> Result<(), Stop> {
+    ) -> Result<(), Stop<O::Stop, O::Retained>> {
         let depth = self.nodes[parent].depth + 1;
         let Some(state) = scenarios
             .first()
@@ -1399,7 +1371,7 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
                 if !self.admissible(&outcome.state)? {
                     return Ok(());
                 }
-                for policy in 0..self.rules.policy_count() {
+                for policy in 0..self.ops.policy_count(self.rules) {
                     self.charge(PlanLimit::MaxWork)?;
                     let previous = outcome
                         .monitors
@@ -1411,8 +1383,9 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
                             ))
                         })?;
                     match self
-                        .rules
-                        .policy_advance(policy, previous, &outcome.state)?
+                        .ops
+                        .policy_advance(self.rules, policy, previous, &outcome.state)
+                        .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?
                     {
                         MonitorStep::Continue(monitor) => {
                             if outcome.monitors.len() <= policy {
@@ -1435,22 +1408,27 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
         prefix.push(step_key);
         let (accumulated, cost) = if self.kind == ObjectiveKind::StepSum {
             let (states, steps) = self.prefix_with(parent, &step, &state);
-            let view = PlanView {
+            let view = PlanPrefix {
                 states: &states,
                 steps: &steps,
                 scenarios: &scenarios,
                 probability: None,
             };
-            let Some(cost) = self.rules.step_cost_typed(&view, steps.len() - 1)? else {
+            let Some(cost) = self
+                .ops
+                .step_cost_typed(self.rules, view, steps.len() - 1)
+                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?
+            else {
                 self.explored.undefined_objectives += 1;
                 return Ok(());
             };
             if cost.value < zero() && self.negative_step.is_none() {
                 return Err(Stop::Negative(steps.len() - 1));
             }
-            let Some(total) =
-                self.rules
-                    .extend_step_sum(&view, &self.nodes[parent].accumulated, &cost)?
+            let Some(total) = self
+                .ops
+                .extend_step_sum(self.rules, view, &self.nodes[parent].accumulated, &cost)
+                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?
             else {
                 self.explored.undefined_objectives += 1;
                 return Ok(());
@@ -1465,15 +1443,20 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
             depth,
             accumulated: (!self.dominance && self.kind == ObjectiveKind::StepSum)
                 .then(|| accumulated.value.clone()),
-            prefix: (!self.rules.merges_prefixes()).then_some(self.nodes.len()),
+            prefix: (!self.ops.merges_prefixes(self.rules)).then_some(self.nodes.len()),
         };
         let model_key = key.model_key();
         let mut existing = None;
         if let Some(bucket) = self.index.get(&model_key) {
             for &candidate in bucket {
                 if self
-                    .rules
-                    .compare_policy_states(&self.nodes[candidate].key.monitors, &key.monitors)?
+                    .ops
+                    .compare_policy_states(
+                        self.rules,
+                        &self.nodes[candidate].key.monitors,
+                        &key.monitors,
+                    )
+                    .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?
                     == std::cmp::Ordering::Equal
                 {
                     existing = Some(candidate);
@@ -1506,8 +1489,9 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
         }
         self.charge(PlanLimit::MaxStates)?;
         let index = self.nodes.len();
-        self.rules
-            .push_policy_index(self.index.entry(model_key).or_default(), index)?;
+        self.ops
+            .push_policy_index(self.rules, self.index.entry(model_key).or_default(), index)
+            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
         self.nodes.push(Node {
             key,
             state: state.clone(),
@@ -1529,7 +1513,7 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
     }
 
     fn better(&self, candidate: &Rational, kept: &Rational) -> bool {
-        match self.rules.direction() {
+        match self.ops.direction(self.rules) {
             Direction::Minimize => candidate < kept,
             Direction::Maximize => candidate > kept,
         }
@@ -1539,9 +1523,9 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
     fn prefix_with(
         &self,
         parent: usize,
-        step: &PlanStep,
+        step: &O::Step,
         state: &ModelSimState,
-    ) -> (Vec<ModelSimState>, Vec<PlanStep>) {
+    ) -> (Vec<ModelSimState>, Vec<O::Step>) {
         let (mut states, mut steps) = self.prefix_of(parent);
         states.push(state.clone());
         steps.push(step.clone());
@@ -1549,13 +1533,13 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
     }
 
     /// The representative prefix that admitted node `index`.
-    pub(crate) fn prefix_of(&self, index: usize) -> (Vec<ModelSimState>, Vec<PlanStep>) {
+    pub(crate) fn prefix_of(&self, index: usize) -> (Vec<ModelSimState>, Vec<O::Step>) {
         prefix_of(&self.nodes, index)
     }
 
     /// The goal evaluation of a node whose step count is in `D`, and its
     /// objective evaluation when the goal holds.
-    fn evaluate_goal(&mut self, index: usize) -> Result<(), Stop> {
+    fn evaluate_goal(&mut self, index: usize) -> Result<(), Stop<O::Stop, O::Retained>> {
         if !self.request.lengths.contains(self.nodes[index].depth) {
             return Ok(());
         }
@@ -1568,23 +1552,31 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
     }
 
     #[implements("FR-1011-AC-2", "FR-1012-AC-1")]
-    fn goal_holds(&mut self, index: usize) -> Result<bool, Stop> {
+    fn goal_holds(&mut self, index: usize) -> Result<bool, Stop<O::Stop, O::Retained>> {
         let (states, steps) = self.prefix_of(index);
         let scenarios = self.nodes[index].scenarios.clone();
-        let view = PlanView {
+        let view = PlanPrefix {
             states: &states,
             steps: &steps,
             scenarios: &scenarios,
             probability: None,
         };
-        if !self.rules.goal(&view)? {
+        if !self
+            .ops
+            .goal(self.rules, view)
+            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?
+        {
             return Ok(false);
         }
         let scenarios = self.nodes[index].scenarios.clone();
         for scenario in &scenarios {
             for outcome in &scenario.outcomes {
                 for (policy, monitor) in outcome.monitors.iter().enumerate() {
-                    if !self.rules.policy_accepts(policy, monitor, &outcome.state)? {
+                    if !self
+                        .ops
+                        .policy_accepts(self.rules, policy, monitor, &outcome.state)
+                        .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?
+                    {
                         return Ok(false);
                     }
                 }
@@ -1593,32 +1585,39 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
         Ok(true)
     }
 
-    fn evaluate_goal_value(&mut self, index: usize) -> Result<(), Stop> {
+    fn evaluate_goal_value(&mut self, index: usize) -> Result<(), Stop<O::Stop, O::Retained>> {
         let value = match self.kind {
             ObjectiveKind::StepSum => {
                 let (states, steps) = self.prefix_of(index);
                 let scenarios = self.nodes[index].scenarios.clone();
-                self.rules
+                self.ops
                     .step_sum_objective(
-                        &PlanView {
+                        self.rules,
+                        PlanPrefix {
                             states: &states,
                             steps: &steps,
                             scenarios: &scenarios,
                             probability: None,
                         },
                         &self.nodes[index].accumulated.value,
-                    )?
+                    )
+                    .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?
                     .map_or(ObjectiveEvaluation::Undefined, ObjectiveEvaluation::Value)
             }
             ObjectiveKind::General => {
                 let (states, steps) = self.prefix_of(index);
                 let scenarios = self.nodes[index].scenarios.clone();
-                self.rules.objective_evaluation(&PlanView {
-                    states: &states,
-                    steps: &steps,
-                    scenarios: &scenarios,
-                    probability: None,
-                })?
+                self.ops
+                    .objective_evaluation(
+                        self.rules,
+                        PlanPrefix {
+                            states: &states,
+                            steps: &steps,
+                            scenarios: &scenarios,
+                            probability: None,
+                        },
+                    )
+                    .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?
             }
         };
         match value {
@@ -1632,7 +1631,7 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
     /// The best goal node in FSpec FR-804's plan order: objective, then
     /// length, then the steps.
     pub(crate) fn best(&self) -> Option<usize> {
-        let direction = self.rules.direction();
+        let direction = self.ops.direction(self.rules);
         (0..self.nodes.len())
             .filter(|index| self.nodes[*index].goal.is_some())
             .min_by(|left, right| {
@@ -1648,7 +1647,10 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
     }
 
     /// The best plan found so far, replayed, for an `incomplete` result.
-    fn stopped(mut self, cause: PlanStopCause) -> Result<PlanResult, PlanSearchError> {
+    fn stopped(
+        mut self,
+        cause: PlanStopCause<O::Stop, O::Retained>,
+    ) -> Result<PlanResult<O::Step, O::Stop, O::Retained>, PlanSearchError<O::Stop>> {
         let best = self.best();
         // A conjunction with no value on the way refutes (ADR-018 UE-6): no
         // plan is a claim, so none is reported.
@@ -1680,15 +1682,19 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
 
     /// Replay the plan of node `index`, or the substituted plan.
     ///
-    /// The replay runs under its own allowance ([`PlanRules::begin_replay`])
+    /// The replay runs under its own allowance ([`PlanOperations::begin_replay`])
     /// and recomputes the plan's objective; a value that differs from the
     /// one the search found for the node is a method failure.
-    fn replayed(&mut self, index: usize) -> Result<(ReportedPlan, Rational), PlanSearchError> {
-        self.rules.begin_replay();
+    fn replayed(
+        &mut self,
+        index: usize,
+    ) -> Result<(ReportedPlan<O::Step>, Rational), PlanSearchError<O::Stop>> {
+        self.ops.begin_replay(self.rules);
         let lengths = self.request.lengths;
         let (plan, value) = match self.request.fault {
             Some(PlanFault::ReportPlan(operations)) => replay::substitute(
                 self.system,
+                self.ops,
                 &mut *self.rules,
                 operations,
                 lengths,
@@ -1701,8 +1707,14 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
                     scenarios: self.nodes[index].scenarios.clone(),
                     steps,
                 };
-                let value =
-                    replay::replay(self.system, &mut *self.rules, &plan, lengths, self.kind)?;
+                let value = replay::replay(
+                    self.system,
+                    self.ops,
+                    &mut *self.rules,
+                    &plan,
+                    lengths,
+                    self.kind,
+                )?;
                 (plan, value)
             }
         };
@@ -1716,7 +1728,9 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
 
     /// Build the result of a complete exploration.
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-    fn settle(mut self) -> Result<PlanResult, PlanSearchError> {
+    fn settle(
+        mut self,
+    ) -> Result<PlanResult<O::Step, O::Stop, O::Retained>, PlanSearchError<O::Stop>> {
         if let Some((state, clause)) = self.undefined.take() {
             // A contract conjunction has no value at a reachable state, so
             // the exploration is not known complete: never `optimal` or
@@ -1731,7 +1745,7 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
         }
         let best = self.best();
         let potential = self.kind == ObjectiveKind::StepSum
-            && self.rules.direction() == Direction::Minimize
+            && self.ops.direction(self.rules) == Direction::Minimize
             && self.negative_step.is_none();
         let kind = if best.is_some() && potential {
             CertificateKind::Potential
@@ -1754,8 +1768,10 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
                 written.forge_accumulated(*entry, value.clone())
             }
             Some(PlanFault::ForgePolicyStates { entry, source }) => {
-                if let Err(stop) = written.forge_policy_states(*entry, *source, &mut *self.rules) {
-                    return self.stopped(stop_cause(stop));
+                if let Err(stop) =
+                    written.forge_policy_states(*entry, *source, &mut *self.rules, self.ops)
+                {
+                    return self.stopped(self.ops.stop_cause(stop));
                 }
             }
             Some(PlanFault::ForgeInitialValue { value }) => {
@@ -1765,7 +1781,12 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
         }
         let entries = written.entries();
         let goal_value = best.and_then(|index| self.nodes[index].goal.clone());
-        let transport = certificate::transport(written, self.request.lengths, self.request.limits);
+        let transport = certificate::transport::<R, O>(
+            self.ops,
+            written,
+            self.request.lengths,
+            self.request.limits,
+        );
         let outcome = match self.checker.check(
             self.system,
             transport,
@@ -1823,7 +1844,7 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
                     certificate: Some(report),
                     certified: false,
                     explored: self.explored,
-                    cause: Some(stop_cause(*stop)),
+                    cause: Some(self.ops.stop_cause(*stop)),
                     negative_step: self.negative_step,
                 });
             }
@@ -1836,9 +1857,9 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
             Err(error) => return Err(error),
         };
         let objective = Some(value);
-        let plan_bound = self.rules.objective_bound(&plan.view());
+        let plan_bound = self.ops.objective_bound(self.rules, plan.view());
         let unattained = plan_bound.as_ref().is_some_and(|(bound, attained)| {
-            self.rules.direction() == Direction::Minimize
+            self.ops.direction(self.rules) == Direction::Minimize
                 && !attained
                 && objective.as_ref().is_some_and(|value| bound < value)
         });
@@ -1866,10 +1887,10 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
     }
 }
 
-pub(crate) fn prefix_of<K>(
-    nodes: &[Node<K>],
+pub(crate) fn prefix_of<K, S: Clone>(
+    nodes: &[Node<K, S>],
     mut index: usize,
-) -> (Vec<ModelSimState>, Vec<PlanStep>) {
+) -> (Vec<ModelSimState>, Vec<S>) {
     let mut states = vec![nodes[index].state.clone()];
     let mut steps = Vec::new();
     while let Some((parent, step)) = &nodes[index].parent {
@@ -1886,7 +1907,10 @@ pub(crate) fn zero() -> Rational {
     Rational::from_integer(filament_exact::Integer::from(0_i64))
 }
 
-pub(crate) fn limit_reached(limit: PlanLimit, value: u64) -> PlanStopCause {
+pub(crate) fn limit_reached<E: std::fmt::Debug, T>(
+    limit: PlanLimit,
+    value: u64,
+) -> PlanStopCause<E, T> {
     PlanStopCause::LimitReached {
         limit: limit.member(),
         value,
@@ -1906,7 +1930,10 @@ fn setting_for(limit: PlanLimit) -> Setting {
 
 /// An expansion stop: an evaluation-meter denial names its counter; any
 /// other stop is a failure of the model system.
-fn expansion_stop(stop: ExpansionStop, system: &ModelSystem<'_>) -> Stop {
+fn expansion_stop<E: std::fmt::Debug, T>(
+    stop: ExpansionStop,
+    system: &ModelSystem<'_>,
+) -> Stop<E, T> {
     match stop.limit {
         Some(ExpansionLimit::EvaluationMeter(kind)) => {
             let counter = kind.as_str();

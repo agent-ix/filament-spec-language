@@ -10,6 +10,7 @@
 //! every status, `null` where the status gives it no value, with every
 //! value in FSpec FR-181's typed value form.
 
+use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, RuleStop};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
@@ -404,10 +405,10 @@ pub struct OutcomeHeader<'h> {
 #[implements("FR-262-AC-14")]
 pub fn plan_outcome(
     header: OutcomeHeader<'_>,
-    result: &mut PlanResult,
+    result: &mut PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
     plan: Option<&RenderedPlan>,
     output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
-) -> Result<Value, fsl_analyze::plan_search::PlanSearchError> {
+) -> Result<Value, fsl_analyze::plan_search::PlanSearchError<RuleStop>> {
     if matches!(result.cause, Some(PlanStopCause::NativeFailure(_))) {
         if let Some(PlanStopCause::NativeFailure(original)) = result.cause.take() {
             return Err(*original);
@@ -560,9 +561,9 @@ fn limits_member(limits: &PlanSearchLimits) -> Value {
 #[implements("FR-1010-AC-4", "FR-1021-AC-3")]
 #[implements("FR-262-AC-14")]
 fn cause_member(
-    cause: PlanStopCause,
+    cause: PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete>,
     mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
-) -> Result<Value, fsl_analyze::plan_search::PlanSearchError> {
+) -> Result<Value, fsl_analyze::plan_search::PlanSearchError<RuleStop>> {
     Ok(match cause {
         PlanStopCause::NativeFailure(original) => return Err(*original),
         PlanStopCause::LimitReached {
@@ -607,7 +608,7 @@ fn cause_member(
 fn family_incomplete_member(
     cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
     owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
-) -> Result<Value, fsl_analyze::plan_search::PlanSearchError> {
+) -> Result<Value, fsl_analyze::plan_search::PlanSearchError<RuleStop>> {
     let owner =
         owner.ok_or(fsl_analyze::plan_search::PlanSearchError::IncompleteProjectionPending)?;
     let mut value = json!({
@@ -639,7 +640,7 @@ mod tests {
     #[test]
     #[ix_trace_rs::trace("FR-262-AC-14")]
     fn native_plan_stop_returns_the_original_failure_before_json() {
-        use fsl_analyze::plan_search::{PlanSearchError, PlanStopCause, RuleStop};
+        use fsl_analyze::plan_search::{PlanSearchError, PlanStopCause};
         let stop = fsl_eval::simulation::ExpansionStop::allocation(usize::MAX);
         let original = PlanSearchError::Expansion(Box::new(stop));
         assert!(matches!(

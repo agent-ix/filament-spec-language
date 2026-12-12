@@ -97,8 +97,8 @@ paths = [
 [[crates]]
 name = "fsl-engine-plan"
 rank = 2
-# The implementation now lives in its own Cargo source root. These names are
-# assigned to fsl-analyze below only for its retained public facade modules.
+# The producer and its required operation interface live in this source root.
+# Analyzer's plan modules bind the native reader, steps and stops above it.
 paths = []
 
 [[crates]]

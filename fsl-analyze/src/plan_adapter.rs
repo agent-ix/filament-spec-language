@@ -9,6 +9,7 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::ident::PopulationName;
 use fsl_package::CheckedPackage;
+use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, RuleStop};
 use fsl_semantics::check::CheckedSynthesis;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -17,7 +18,7 @@ use crate::plan_search::{
     self, Direction, PlanCertificateChecker, PlanLengths, PlanResult, PlanSearchError,
     PlanSearchLimits,
 };
-use crate::plan_source::{PlanSourceError, SourcePlan};
+use fsl_replay::plan_certificate::{CheckedPlanReader, PlanReaderError};
 
 /// The typed form used to write an objective result.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -174,7 +175,7 @@ pub enum PlanModelError {
     /// The checked plan shape or its source bound is inconsistent.
     InvalidCheckedPlan(&'static str),
     /// The initial state could not be expanded under the request limits.
-    InitialExpansion(PlanSearchError),
+    InitialExpansion(PlanSearchError<RuleStop>),
     /// The initial snapshot violates a declared population bound.
     PopulationOutOfBound {
         /// The bounded population's authored name.
@@ -285,7 +286,7 @@ pub fn select_plan_policies<'a>(
                 format!("the clause `{name}` is not over an object of the plan grammar's model"),
             ));
         }
-        if lengths.max() > 0 && !SourcePlan::supports_positive_policy(node) {
+        if lengths.max() > 0 && !CheckedPlanReader::supports_positive_policy(node) {
             return Err(refuse(
                 fsl_foundation::Code::UnsupportedConstruct,
                 "not-yet-implemented",
@@ -419,13 +420,13 @@ fn quantity_value_form(
 pub enum PlanAdapterError {
     /// The checked declaration or its rules could not be adapted.
     #[error(transparent)]
-    Source(#[from] PlanSourceError),
+    Source(#[from] PlanReaderError),
     /// A checked plan expression faulted while search evaluated it.
     #[error("a checked plan expression faulted: {0}")]
     EvaluationFault(String),
     /// The search stopped without a settled plan result.
     #[error(transparent)]
-    Search(#[from] PlanSearchError),
+    Search(#[from] PlanSearchError<RuleStop>),
 }
 
 /// Inputs the command edge has admitted before asking for a plan search.
@@ -481,8 +482,14 @@ impl<'a> PlanAdapterInput<'a> {
 #[implements("FSpec-FR-801", "FSpec-FR-804", "FR-1011-AC-1")]
 pub fn search_plan<'a>(
     input: PlanAdapterInput<'a>,
-    checker: &mut impl PlanCertificateChecker,
-) -> Result<(SourcePlan<'a>, PlanResult), PlanAdapterError> {
+    checker: &mut impl PlanCertificateChecker<RuleStop, RetainedPlanSemanticIncomplete>,
+) -> Result<
+    (
+        CheckedPlanReader<'a>,
+        PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
+    ),
+    PlanAdapterError,
+> {
     let PlanAdapterInput {
         package,
         synthesis,
@@ -494,7 +501,7 @@ pub fn search_plan<'a>(
         cancel,
         fault,
     } = input;
-    let mut rules = SourcePlan::new(package, synthesis, system, policies, scalar_limits)?;
+    let mut rules = CheckedPlanReader::new(package, synthesis, system, policies, scalar_limits)?;
     let result = plan_search::search(
         system,
         &mut rules,
@@ -618,8 +625,18 @@ impl<E> PlanRenderFailure<E> {
 #[implements("FR-1012-AC-12", "FR-1011-AC-1")]
 pub fn execute_plan_with<T, E>(
     input: PlanExecutionInput<'_>,
-    render: impl FnOnce(&ModelSystem<'_>, &SourcePlan<'_>, &PlanResult) -> Result<T, E>,
-) -> Result<(PlanResult, T), PlanRenderFailure<E>> {
+    render: impl FnOnce(
+        &ModelSystem<'_>,
+        &CheckedPlanReader<'_>,
+        &PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
+    ) -> Result<T, E>,
+) -> Result<
+    (
+        PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
+        T,
+    ),
+    PlanRenderFailure<E>,
+> {
     let PlanExecutionInput {
         package,
         synthesis,
@@ -651,6 +668,7 @@ pub fn execute_plan_with<T, E>(
         package,
         synthesis,
         policies.clone(),
+        crate::plan_source::checker_stop_cause,
         fsl_replay::check_plan_certificate,
     );
     system.cancel_plan_with(cancel);
