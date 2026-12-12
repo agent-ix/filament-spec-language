@@ -183,8 +183,7 @@ fn owned_protocol_step_charges_remaining_members_after_transition_removal() {
     let result = read_protocol_step_owned_with_budget(
         json!({
             "transition":{"type":"protocol-transition"},
-            "post_state":{"key":"WzAsW11d"},
-            "send_record":{"value":true}
+            "post_state":{"key":"WzAsW11d"}
         }),
         "/prefix/0".to_owned(),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
@@ -196,7 +195,7 @@ fn owned_protocol_step_charges_remaining_members_after_transition_removal() {
     );
 
     result.expect("valid owned protocol step");
-    assert_eq!(last_work_charge.get(), 60);
+    assert_eq!(last_work_charge.get(), 36);
 }
 
 #[trace("FR-217-AC-11")]
