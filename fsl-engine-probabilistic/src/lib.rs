@@ -1,6 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg_attr(not(test), deny(unreachable_pub))]
 //! The exact probabilistic producer engine (EN-5, ADR-040 D-2).
+#![cfg_attr(
+    not(feature = "test-support"),
+    doc = r#"
+The default feature set exposes the producer's public funding interface.
+
+```
+# use ix_trace_rs::trace;
+# #[trace("FR-059-AC-25")]
+# fn default_probability_funding_is_public() {
+use fsl_engine_probabilistic::exact_probabilistic::route::ProbabilityFunding;
+# }
+# default_probability_funding_is_public();
+```
+
+The private scenario entry requires the existing `test-support` feature.
+
+```compile_fail,E0432
+# use ix_trace_rs::trace;
+# #[trace("FR-059-AC-25")]
+# fn default_private_probability_scenario_is_unavailable() {
+use fsl_engine_probabilistic::exact_probabilistic::assert_private_probability_scenario;
+# }
+# default_private_probability_scenario_is_unavailable();
+```
+"#
+)]
 #![forbid(unsafe_code)]
 
 use fsl_engine_kernel::{engine_kernel, model_check, zone_check};
