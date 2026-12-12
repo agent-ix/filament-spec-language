@@ -243,6 +243,10 @@ pub struct HyperCheckRequest<'a> {
 /// pulling when the item settles, and propagate a pull refusal before finish.
 /// Return `None` only for an unfinished combination. The callback type does
 /// not enforce faithfulness for arbitrary supplied operations.
+/// The caller also supplies trusted producer key encoding: encode the given
+/// native key canonically under the supplied identity limit, preserving native
+/// refusals. Arbitrary encoders can lie; no supplied callback enters the core
+/// certificate checker or authenticates its own output.
 ///
 /// # Errors
 ///
@@ -257,12 +261,23 @@ pub fn check_hyper(
         NonZeroUsize,
         &mut dyn FnMut() -> Result<Option<InstanceVerdict<Option<HyperOutcome>>>, ModelCheckRefusal>,
     ) -> Result<Option<Combined<Option<HyperOutcome>>>, ModelCheckRefusal>,
+    encode_product_key: fn(
+        &fsl_eval::hyper::HyperKey,
+        IdentityLimits,
+    ) -> Result<fsl_replay::ProductStateKey, ModelCheckRefusal>,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
-    check_hyper_inner(request, cancel, None, None, combine_instances)
+    check_hyper_inner(
+        request,
+        cancel,
+        None,
+        None,
+        combine_instances,
+        encode_product_key,
+    )
 }
 
 /// The analyzer's accounting-aware producer entry, requiring the same faithful
-/// instance combination operation as [`check_hyper`].
+/// instance combination and trusted key encoding operations as [`check_hyper`].
 #[implements("FR-621-AC-37")]
 #[doc(hidden)]
 pub fn check_hyper_capturing_reductions(
@@ -274,6 +289,10 @@ pub fn check_hyper_capturing_reductions(
         NonZeroUsize,
         &mut dyn FnMut() -> Result<Option<InstanceVerdict<Option<HyperOutcome>>>, ModelCheckRefusal>,
     ) -> Result<Option<Combined<Option<HyperOutcome>>>, ModelCheckRefusal>,
+    encode_product_key: fn(
+        &fsl_eval::hyper::HyperKey,
+        IdentityLimits,
+    ) -> Result<fsl_replay::ProductStateKey, ModelCheckRefusal>,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
     check_hyper_inner(
         request,
@@ -281,6 +300,7 @@ pub fn check_hyper_capturing_reductions(
         Some(used),
         Some(accounting),
         combine_instances,
+        encode_product_key,
     )
 }
 
@@ -291,6 +311,7 @@ fn check_hyper_inner(
     used_reductions: Option<&std::cell::Cell<bool>>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     combine_instances: CombineInstances,
+    encode_product_key: EncodeProductKey,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let clause = request.clause;
@@ -377,6 +398,7 @@ fn check_hyper_inner(
     let copy = clause.fairness_preserving_copy_group();
     let run = Run {
         combine_instances,
+        encode_product_key,
         accounting: accounting.map(RefCell::new),
         used_reductions,
         request: &request,
@@ -1028,8 +1050,14 @@ type CombineInstances = fn(
     &mut dyn FnMut() -> Result<Option<InstanceVerdict<Option<HyperOutcome>>>, ModelCheckRefusal>,
 ) -> Result<Option<Combined<Option<HyperOutcome>>>, ModelCheckRefusal>;
 
+type EncodeProductKey = fn(
+    &fsl_eval::hyper::HyperKey,
+    IdentityLimits,
+) -> Result<fsl_replay::ProductStateKey, ModelCheckRefusal>;
+
 struct Run<'r, 'a> {
     combine_instances: CombineInstances,
+    encode_product_key: EncodeProductKey,
     accounting: Option<RefCell<&'r mut Result<ItemAccounting, AccountingError>>>,
     used_reductions: Option<&'r std::cell::Cell<bool>>,
     request: &'r HyperCheckRequest<'a>,
@@ -1089,11 +1117,10 @@ impl<'a> Run<'_, 'a> {
                     .enumerate()
                     .map(|(index, member)| {
                         let state = run.state_at(ProductStateId(index))?;
-                        let key = fsl_replay::product_state_key(
+                        let key = (self.encode_product_key)(
                             &run.product.key(&state),
                             self.request.limits.identity,
-                        )
-                        .map_err(|_| fault("hyper-product-certificate-key"))?;
+                        )?;
                         Ok((key, state.property, member.findings.clone()))
                     })
                     .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;

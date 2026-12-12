@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::num::NonZeroUsize;
 
 use filament_exact::Cancel;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_engine_kernel::instance_records::InstanceFold;
 use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 use fsl_replay::{Combined, HyperOutcome, InstanceRecordStep, InstanceVerdict};
@@ -21,7 +22,12 @@ pub fn check_hyper(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
-    fsl_engine_explicit::model_check::check_hyper(request, cancel, combine_instances)
+    fsl_engine_explicit::model_check::check_hyper(
+        request,
+        cancel,
+        combine_instances,
+        encode_product_key,
+    )
 }
 
 pub(crate) fn check_hyper_capturing_reductions(
@@ -36,7 +42,17 @@ pub(crate) fn check_hyper_capturing_reductions(
         used,
         accounting,
         combine_instances,
+        encode_product_key,
     )
+}
+
+fn encode_product_key(
+    key: &fsl_eval::hyper::HyperKey,
+    identity: IdentityLimits,
+) -> Result<fsl_replay::ProductStateKey, ModelCheckRefusal> {
+    fsl_replay::product_state_key(key, identity).map_err(|_| {
+        fsl_engine_kernel::model_check::refusal::fault("hyper-product-certificate-key")
+    })
 }
 
 #[implements("FR-176-AC-8", "FR-177-AC-11", "FR-177-AC-12")]
