@@ -108,19 +108,34 @@ fn prepare_with_a_cancelled_handle_is_cancelled() {
 #[test]
 fn unsafe_code_appears_only_in_the_exec_module() {
     let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    for entry in std::fs::read_dir(sources).expect("src exists") {
-        let path = entry.expect("an entry").path();
-        let text = std::fs::read_to_string(&path).expect("readable");
-        let code: String = text
-            .lines()
-            .filter(|line| !line.trim_start().starts_with("//"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let uses_unsafe = code.contains("unsafe ") || code.contains("unsafe{");
-        let allows = code.contains("allow(unsafe_code)");
-        let is_exec = path.file_name().is_some_and(|name| name == "exec.rs");
-        assert_eq!(uses_unsafe, is_exec, "{path:?}");
-        assert!(!allows || is_exec || path.ends_with("lib.rs"), "{path:?}");
+    let mut directories = vec![sources.clone()];
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(directory).expect("source directory exists") {
+            let entry = entry.expect("a source entry");
+            let path = entry.path();
+            let file_type = entry.file_type().expect("source entry type");
+            if file_type.is_dir() {
+                directories.push(path);
+                continue;
+            }
+            if !file_type.is_file()
+                || path.extension().and_then(|extension| extension.to_str()) != Some("rs")
+            {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("readable");
+            let code: String = text
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let uses_unsafe = code.contains("unsafe ") || code.contains("unsafe{");
+            let allows = code.contains("allow(unsafe_code)");
+            let is_exec = path == sources.join("exec.rs");
+            let is_lib = path == sources.join("lib.rs");
+            assert_eq!(uses_unsafe, is_exec, "{path:?}");
+            assert!(!allows || is_lib, "{path:?}");
+        }
     }
 }
 
