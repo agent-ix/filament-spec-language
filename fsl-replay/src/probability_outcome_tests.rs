@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use crate::settle::settlement::TerminalRecordSettlement;
+use fsl_replay_settle::settle::settlement::TerminalRecordSettlement;
 use crate::probability_certificate::{mixed_initial_acceptance, ExactProbabilityCertificateCheck};
 use ix_trace_rs::trace;
 

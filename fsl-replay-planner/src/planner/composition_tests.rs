@@ -18,7 +18,7 @@ use super::tests::{
     settled, slot, weak_each, PACKAGE,
 };
 use super::*;
-use fsl_replay_outcome::outcome::ItemLabel;
+use fsl_replay_base::outcome::label::ItemLabel;
 use fsl_replay_base::proof_result::{
     Certification, CertificationPolicy, InconclusiveCause, PremiseOutcome, ProofBasis,
     TerminalRecord, TerminalValue,

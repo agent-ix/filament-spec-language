@@ -41,3 +41,6 @@ mod replay_composite;
 #[cfg(test)]
 #[path = "../../fsl-bench/src/rss.rs"]
 mod rss_fixture;
+#[cfg(test)]
+#[path = "../../fsl-replay-spine/src/spine/call/fixtures.rs"]
+mod call_fixtures;

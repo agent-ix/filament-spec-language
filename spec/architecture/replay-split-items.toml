@@ -25,6 +25,55 @@
 # these rows record the compiler-required public access, without facade exports.
 
 [[item]]
+item = "fsl_replay_outcome::outcome::cause_value"
+widened = "fsl-replay-planner"
+
+[[item]]
+item = "fsl_replay_settle::recording_accounting::OutcomeAccounting"
+widened = "fsl-replay-outcome"
+
+[[item]]
+item = "fsl_replay_settle::recording_accounting::OutcomeAccounting::core"
+widened = "fsl-replay-outcome"
+
+[[item]]
+item = "fsl_replay_settle::recording_accounting::OutcomeAccounting::from_recording_owner"
+widened = "fsl-replay-outcome"
+
+[[item]]
+item = "fsl_replay_settle::recording_accounting::OutcomeAccounting::from_partial_recording_failure"
+widened = "fsl-replay-outcome"
+
+[[item]]
+item = "fsl_replay_settle::recording_accounting::OutcomeAccounting::from_original_recording"
+widened = "fsl-replay-outcome"
+
+[[item]]
+item = "fsl_replay_settle::recording_accounting::OutcomeAccounting::is_empty"
+widened = "fsl-replay-outcome"
+
+[[item]]
+item = "fsl_replay_settle::recording_accounting::OutcomeAccounting::from_identity"
+widened = "fsl-replay-outcome"
+
+[[item]]
+item = "fsl_replay_settle::recording_accounting::OutcomeAccounting::empty"
+widened = "fsl-replay-outcome"
+
+[[item]]
+item = "fsl_replay_settle::recording_accounting::OutcomeAccounting::from_terminal"
+widened = "fsl-replay-outcome"
+
+[[item]]
+item = "fsl_replay_settle::recording_accounting::OutcomeAccounting::from_admitted_terminal"
+widened = "fsl-replay-outcome"
+
+[[item]]
+item = "fsl_replay_settle::recording_accounting::OutcomeAccounting::from_graph"
+widened = "fsl-replay-outcome"
+
+
+[[item]]
 item = "fsl_replay_engine::execute::charges"
 widened = "fsl-replay-clause"
 
@@ -86,6 +135,10 @@ widened = "fsl-replay-clause"
 
 [[item]]
 item = "fsl_replay_engine::model_check::derivation::Derived"
+widened = "fsl-replay-clause"
+
+[[item]]
+item = "fsl_replay_engine::model_check::derivation::Derived::into_parts"
 widened = "fsl-replay-clause"
 
 [[item]]

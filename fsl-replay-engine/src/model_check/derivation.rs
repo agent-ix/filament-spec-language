@@ -32,6 +32,14 @@ pub struct Derived {
     pub(crate) record: Option<SeparatingWitnessRecord>,
 }
 
+impl Derived {
+    /// Consume the derived basis and its record without exposing construction.
+    #[doc(hidden)]
+    pub fn into_parts(self) -> (SettlementBasis, Option<SeparatingWitnessRecord>) {
+        (self.basis, self.record)
+    }
+}
+
 /// FR-265: walk `clause`'s decision path from its claim root over
 /// `evaluation`'s recorded decisions (ADR-031 SW-2): into the body of a
 /// `let`, the selected branch of an `if`, the operand of `not`, the operand

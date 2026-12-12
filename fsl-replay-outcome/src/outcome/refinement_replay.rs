@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public refinement replay facts from the actual typed replay settlement.
 
+use fsl_replay_base::result::CauseCodecError;
+use fsl_replay_base::result::DisagreementCause;
+use fsl_replay_base::model_check::limits::ReachedLimit;
+use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
@@ -49,20 +53,20 @@ impl RefinementReplayOutput {
     /// # Errors
     /// Returns the shared cause refusal or an unknown/inconsistent limit tuple.
     #[implements("FR-630-AC-14")]
-    pub fn validate_shape(&self) -> Result<(), crate::CauseCodecError> {
+    pub fn validate_shape(&self) -> Result<(), CauseCodecError> {
         match self {
             Self::ReproducedWithEvaluatedWitness { .. } => Ok(()),
             Self::Inconclusive { cause, .. } => {
-                crate::DisagreementCause::validate_json_shape(&serde_json::to_string(cause)?)
+                DisagreementCause::validate_json_shape(&serde_json::to_string(cause)?)
             }
             Self::Stopped {
                 limit,
                 value,
                 setting,
                 ..
-            } => crate::ReachedLimit::from_wire(limit, setting, *value)
+            } => ReachedLimit::from_wire(limit, setting, *value)
                 .map(|_| ())
-                .ok_or(crate::CauseCodecError::Shape("replay limit")),
+                .ok_or(CauseCodecError::Shape("replay limit")),
         }
     }
 
@@ -73,20 +77,20 @@ impl RefinementReplayOutput {
     #[implements("FR-630-AC-14")]
     pub fn from_settlement(
         refinement: &str,
-        settlement: &crate::RefinementTraceSettlement,
-    ) -> Result<Self, crate::CauseCodecError> {
+        settlement: &RefinementTraceSettlement,
+    ) -> Result<Self, CauseCodecError> {
         let target = RefinementReplayTarget {
             refinement: refinement.to_owned(),
         };
         Ok(match settlement {
-            crate::RefinementTraceSettlement::Reproduced { .. } => {
+            RefinementTraceSettlement::Reproduced { .. } => {
                 Self::ReproducedWithEvaluatedWitness { target }
             }
-            crate::RefinementTraceSettlement::Inconclusive(cause) => Self::Inconclusive {
+            RefinementTraceSettlement::Inconclusive(cause) => Self::Inconclusive {
                 target,
                 cause: serde_json::from_str(&cause.to_json(None)?)?,
             },
-            crate::RefinementTraceSettlement::Stopped(reached) => Self::Stopped {
+            RefinementTraceSettlement::Stopped(reached) => Self::Stopped {
                 target,
                 limit: reached.limit.as_str().to_owned(),
                 value: reached.value,

@@ -3494,8 +3494,9 @@ fn settle_state_clause_report(
     // and record; every other disposition keeps `unavailable`.
     if let (Some(derived), ClauseRunStage::Evaluate) = (derived, report.disposition.stage()) {
         if report.disposition.truth().is_some() {
-            report.basis = derived.basis;
-            report.witness = derived.record;
+            let (basis, record) = derived.into_parts();
+            report.basis = basis;
+            report.witness = record;
         }
     }
     if report.disposition.truth() == Some(false) {

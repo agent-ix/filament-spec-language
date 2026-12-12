@@ -15,7 +15,7 @@ use super::{
     settle::{fairness_value, fold_certifications, label_str},
     Budget, PlannerCause, PlannerValue,
 };
-use fsl_replay_outcome::outcome::ItemLabel;
+use fsl_replay_base::outcome::label::ItemLabel;
 use fsl_replay_base::proof_result::{
     Certification, CertificationPolicy, InconclusiveCause, PremiseOutcome, TerminalValue,
     TransferReason,

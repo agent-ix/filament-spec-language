@@ -19,6 +19,21 @@
 //! violation; the label `undefined` appears only as the category of a
 //! non-proof evaluation outcome such as `execute`.
 
+use fsl_replay_base::result::CauseCodecError;
+use fsl_replay_base::reference_codec::ReferenceOutput;
+use fsl_replay_base::proof_result::ExactRational;
+use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal;
+use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
+use fsl_replay_base::proof_result::axes::OutcomeAxes;
+use fsl_replay_base::bounds::ReplayLimits;
+use fsl_foundation::budget::DiagnosticReadContext;
+use fsl_replay_base::shared_wire::diagnostic::DiagnosticReadError;
+use fsl_replay_base::request::ReplayRequestRefusal;
+use fsl_replay_base::refinement::vocabulary::ProtocolSystemsRefusal;
+use fsl_replay_certificate_check::model_check::replay::native_wire::project_native_protocol_output;
+use fsl_replay_certificate_check::model_check::replay::native_wire::clone_recording_read_json;
+use fsl_replay_base::result::runtime_value_path_json;
+use fsl_replay_base::result::incomplete_fields_json;
 use fsl_replay_spine::spine::call::RunRefusalExt as _;
 use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 use fsl_replay_base::outcome::accounting::ItemAccountingExt as _;
@@ -30,16 +45,13 @@ use fsl_replay_base::outcome::locus::WireNodeExt as _;
 use fsl_replay_base::proof_result::IncompleteCauseExt as _;
 use fsl_replay_base::proof_result::RetainedUncertifiedProofExt as _;
 use fsl_replay_base::shared_wire::bound::verdict::UndecidedCauseExt as _;
-pub use fsl_replay_base::proof_result::RecordingObservationStorage;
-/// Public accounting types.
-pub mod accounting {
-    pub use fsl_replay_base::outcome::accounting::{AccountingCompositionReadError, AccountingCount, AccountingDiagnostics, AccountingError, AccountingMethod, AccountingReadError, AccountingRecord, AccountingSeed, AccountingSettlement, AccountingWithDiagnostics, BackendTool, EmptyToolMember, FingerprintAccounting, ItemAccounting};
-}
+use fsl_replay_base::proof_result::RecordingObservationStorage;
+use fsl_replay_base::outcome::accounting;
 pub(crate) use fsl_replay_base::outcome::diagnostic;
-pub use fsl_replay_base::outcome::engine;
+use fsl_replay_base::outcome::engine;
 pub(crate) use fsl_replay_base::outcome::front_end_values;
-pub use fsl_replay_settle::recording_accounting;
-pub use self::diagnostic::{
+use fsl_replay_settle::recording_accounting;
+use self::diagnostic::{
     native_allocation_details, ItemDiagnostic, OutcomeDiagnostic, RecordingDiagnostic,
     RecordingDocumentDiagnostics,
 };
@@ -48,24 +60,24 @@ pub(crate) use fsl_replay_base::outcome::call_record;
 pub(crate) use fsl_replay_base::outcome::call_site_refusal;
 pub(crate) use fsl_replay_base::outcome::front_end_refusal;
 pub(crate) use fsl_replay_base::outcome::label;
-pub use self::label::{
+use self::label::{
     undefined_reason, ItemLabel, Operation, ResultLimit, Stop, OUTCOME_FORMAT, OUTCOME_SCHEMA_1,
 };
 pub(crate) use fsl_replay_base::outcome::locus;
-pub use self::locus::{DocumentObjectLocus, OutcomeLocus, WireLocus, WireNode};
+use self::locus::{DocumentObjectLocus, OutcomeLocus, WireLocus, WireNode};
 use fsl_replay_base::outcome::locus::hex_bytes;
 pub(crate) use locus::snapshot_admission_locus;
 pub(crate) use fsl_replay_base::outcome::statistical_wire;
-pub use self::statistical_wire::statistical_verdict_wire;
+use self::statistical_wire::statistical_verdict_wire;
 pub(crate) use fsl_replay_base::outcome::wire_values;
-pub use self::wire_values::{StateGraphInstance, TaskTransitionWire};
+use self::wire_values::{StateGraphInstance, TaskTransitionWire};
 
 use filament_semantic_value::catalog::CatalogCoded;
 use fsl_replay_base::outcome::attempt_outcome;
-pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
+use attempt_outcome::ConformanceAttemptOutcomeOutput;
 use fsl_replay_base::outcome::recording;
 pub(crate) use fsl_replay_base::outcome::recording_vocabulary;
-pub use recording_vocabulary::{
+use recording_vocabulary::{
     ConformanceClosureOutput, ConformanceGlobalOutput, ConformanceInstanceRecoveryOutput,
     ConformanceMessageBoundOutput, ConformanceObligationOutput, ConformanceProjectionOutput,
     ConformanceRecordingIdentity, ConformanceRecoveryOutcome, ConformanceReplayOutput, NoPrefix,
@@ -76,11 +88,11 @@ use fsl_replay_base::outcome::recording_header;
 use fsl_replay_base::outcome::schema;
 pub(crate) use fsl_replay_base::outcome::spine_stage;
 use fsl_replay_base::outcome::unspelled;
-pub use recording::read_recording_result_entry;
+use recording::read_recording_result_entry;
 pub(crate) use recording::{is_recording_result_entry, is_recording_result_member};
 use fsl_replay_base::outcome::recording_header::{RecordingHeaderDetail, RecordingHeaderScalar, RecordingHeaderValue};
 use fsl_replay_base::outcome::schema::outcome_schema;
-pub use unspelled::UnspelledMember;
+use unspelled::UnspelledMember;
 pub(crate) use fsl_replay_base::outcome::counterexample;
 mod proof_basis_funding;
 mod refinement_replay;
@@ -89,13 +101,13 @@ pub(crate) use counterexample::{
     ProtocolWireKind,
 };
 pub use refinement_replay::{RefinementReplayOutput, RefinementReplayTarget};
-pub use fsl_replay_base::outcome::hint;
-pub use fsl_replay_certificate_check::certificate::task_product::{
+use fsl_replay_base::outcome::hint;
+use fsl_replay_certificate_check::certificate::task_product::{
     replay_task_product_trace, TaskProductTraceReplayRefusal,
 };
 pub(crate) use counterexample::protocol_step_members_with;
-pub use counterexample::read_protocol_step_owned_with_budget;
-pub use counterexample::{
+use counterexample::read_protocol_step_owned_with_budget;
+use counterexample::{
     assignments_wire, assignments_wire_with_enum_members, graph_evidence_wire,
     graph_evidence_wire_for_parameters, graph_undefined_occurrence, hyper_counterexample_wire,
     package_graph_undefined_occurrence, probabilistic_undefined_wire, probabilistic_wire,
@@ -112,7 +124,7 @@ pub use counterexample::{
 };
 
 use fsl_replay_base::proof_result::solver_basis::{BoundDimension, SolverHorizon};
-pub use fsl_replay_spine::spine::{read_outcome_diagnostics, OutcomeDiagnosticRead};
+use fsl_replay_spine::spine::{read_outcome_diagnostics, OutcomeDiagnosticRead};
 use filament_exact::{CancelCause, Integer};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation;
@@ -126,9 +138,9 @@ use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 
-use fsl_replay_certificate_check::certificate::CertificateRule;
+use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
 use fsl_replay_base::model_check::state_graph::WitnessSource;
-use crate::outcome::spine_stage::SpineStage;
+use fsl_replay_base::outcome::spine_stage::SpineStage;
 use fsl_replay_base::proof_result::settling::{proof_source, take_load_buffering_diagnostics};
 use fsl_replay_base::proof_result::verdict_label::ResultLabel;
 use fsl_replay_base::proof_result::{
@@ -140,16 +152,18 @@ use fsl_replay_base::proof_result::{
 use fsl_replay_base::result::{DisagreementCause, ReplayResult};
 use fsl_replay_base::shared_wire::bound::verdict::Decision;
 use fsl_replay_base::shared_wire::{LocatedReason, StateLocus, TransitionIdentity};
-use fsl_replay_clause::spine::clause::ClauseRunReport;
+use fsl_replay_clause::spine::clause::{ClauseDisposition, ClauseRunReport};
+use fsl_replay_spine::spine::native_result::item_record;
+use fsl_replay_base::result::wire::temporal::ReasonWire;
 use fsl_replay_spine::spine::{
     classify_clause_run,
-    item_record, CallOutcome, CallRefusal, CheckedUnit, ClauseDisposition, CompileRefusal,
-    EmittedUnit, FrontEndFailure, ParsedUnitSource, ReasonWire, RunRefusal, TemporalUndefinedCause,
+    CallOutcome, CallRefusal, CheckedUnit, CompileRefusal,
+    EmittedUnit, FrontEndFailure, ParsedUnitSource, RunRefusal, TemporalUndefinedCause,
     TemporalVerdict,
 };
 use fsl_replay_spine::spine::front_end_report::{cancelled_diagnostic, fault_diagnostic, front_end_failure_report, FrontEndReport};
-use fsl_replay_engine::statistical::verdict::StatisticalVerdict;
-use crate::ReplayRefusal;
+use fsl_replay_base::statistical::verdict::StatisticalVerdict;
+use fsl_replay_engine::execute::ReplayRefusal;
 use filament_semantic_value::fairness::PropertyForm;
 
 /// The format refusal projection consumed by the replay outcome facade.
@@ -252,7 +266,7 @@ pub enum OutcomeItemError {
     Unspelled(#[from] CounterexampleWireError),
     /// The request's output owner refused incomplete-cause projection or encoding.
     #[error(transparent)]
-    CauseProjection(#[from] crate::CauseCodecError),
+    CauseProjection(#[from] CauseCodecError),
 }
 
 /// The `type` of a `hybrid-trace` disagreement (FR-450 "Settlement").
@@ -350,7 +364,7 @@ pub fn certificate_identity_wire(
         model: &'a str,
         ordinal: u32,
     }
-    let identity = crate::ObligationIdentity::from_claim_occurrence(claim)?;
+    let identity = fsl_package::ObligationIdentity::from_claim_occurrence(claim)?;
     serde_json::to_value(Identity {
         node_id: WireNode::of(identity.node()),
         model,
@@ -488,9 +502,9 @@ pub struct ItemCause {
     #[serde(skip_serializing_if = "Option::is_none")]
     counter: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    lower: Option<fsl_replay_base::proof_result::ExactRational>,
+    lower: Option<ExactRational>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    upper: Option<fsl_replay_base::proof_result::ExactRational>,
+    upper: Option<ExactRational>,
     #[serde(skip_serializing_if = "Option::is_none")]
     setting: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -594,7 +608,7 @@ enum ItemLocus {
 #[serde(untagged)]
 enum CauseTransition {
     Native(TransitionIdentity<'static>),
-    Backend(crate::ReferenceOutput),
+    Backend(ReferenceOutput),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -602,7 +616,7 @@ enum CauseTransition {
 enum VerdictOutput {
     Native(serde_json::Value),
     Instance(StateGraphInstance),
-    Backend(crate::ReferenceOutput),
+    Backend(ReferenceOutput),
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -613,7 +627,7 @@ enum ProofBasisOutput {
     SharedSource(
         #[serde(serialize_with = "serialize_shared_proof_basis")] std::sync::Arc<TerminalValue>,
     ),
-    Backend(crate::ReferenceOutput),
+    Backend(ReferenceOutput),
 }
 
 enum BasisPreparation {
@@ -626,7 +640,7 @@ impl BasisPreparation {
     fn for_record(
         record: &TerminalRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<Self, crate::CauseCodecError> {
+    ) -> Result<Self, CauseCodecError> {
         let owned = match record.value() {
             TerminalValue::Proved { basis, .. }
                 if ItemLabel::of(record.value()) == ItemLabel::Proved
@@ -1165,11 +1179,11 @@ impl ItemCause {
         self.required.as_deref()
     }
     /// The original lower endpoint.
-    pub fn lower(&self) -> Option<&crate::ExactRational> {
+    pub fn lower(&self) -> Option<&ExactRational> {
         self.lower.as_ref()
     }
     /// The original upper endpoint.
-    pub fn upper(&self) -> Option<&crate::ExactRational> {
+    pub fn upper(&self) -> Option<&ExactRational> {
         self.upper.as_ref()
     }
     /// The original text position.
@@ -1290,8 +1304,8 @@ impl RecordingDocumentDiagnosticStorage {
         location: RecordingDocumentDiagnosticLocation<'_>,
         pointer_capacity: usize,
         locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
-        use crate::NativeProtocolPrefixRefusal as P;
+    ) -> Result<Self, NativeProtocolPrefixRefusal> {
+        use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as P;
         use filament_contract_model::NativeJoinChargeKind as Kind;
         let mut own = |text: &str| -> Result<String, P> {
             fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
@@ -1418,7 +1432,7 @@ impl RecordingDocumentDiagnosticStorage {
 /// terminal record and its category.
 #[derive(Debug, Serialize)]
 #[serde(bound(serialize = "D: ProjectedDiagnosticEncoding"))]
-pub struct OutcomeItem<D = crate::RecordedDiagnosticStream> {
+pub struct OutcomeItem<D = RecordedDiagnosticStream> {
     request_index: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     record: Option<OutcomeItemRecord>,
@@ -1505,7 +1519,7 @@ pub struct OutcomeItem<D = crate::RecordedDiagnosticStream> {
     /// FR-622: the four outcome axes of a `monitor` item, copied from its
     /// clause run; absent on every item not built from a clause run.
     #[serde(skip_serializing_if = "Option::is_none")]
-    axes: Option<crate::OutcomeAxes>,
+    axes: Option<OutcomeAxes>,
     /// The FR-990 per-obligation, closure and global conformance result.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     protocol_conformance: Option<ProtocolConformanceOutput>,
@@ -1554,7 +1568,7 @@ impl OutcomeItemRecord {
 
 mod diagnostic_encoding {
     pub trait Sealed {}
-    impl Sealed for crate::RecordedDiagnosticStream {}
+    impl Sealed for RecordedDiagnosticStream {}
     impl<D: Sealed + ?Sized> Sealed for &D {}
 }
 
@@ -1563,7 +1577,7 @@ mod diagnostic_encoding {
 /// capability. Implementations are sealed to the owning result format.
 pub trait ProjectedDiagnosticEncoding: Serialize + diagnostic_encoding::Sealed {}
 
-impl ProjectedDiagnosticEncoding for crate::RecordedDiagnosticStream {}
+impl ProjectedDiagnosticEncoding for RecordedDiagnosticStream {}
 impl<D: ProjectedDiagnosticEncoding + ?Sized> ProjectedDiagnosticEncoding for &D {}
 
 impl<D> OutcomeItem<D> {
@@ -1603,7 +1617,7 @@ impl<D> OutcomeItem<D> {
         }
     }
     /// The existing backend proof basis, when this storage carries one.
-    pub fn backend_basis(&self) -> Option<&crate::ReferenceOutput> {
+    pub fn backend_basis(&self) -> Option<&ReferenceOutput> {
         match self.basis.as_ref()? {
             ProofBasisOutput::Backend(basis) => Some(basis),
             ProofBasisOutput::Native(_)
@@ -1634,7 +1648,7 @@ impl<D> OutcomeItem<D> {
         self.position
     }
     /// The original temporal axes.
-    pub fn axes(&self) -> Option<crate::OutcomeAxes> {
+    pub fn axes(&self) -> Option<OutcomeAxes> {
         self.axes
     }
     /// The original measured decision.
@@ -2224,7 +2238,7 @@ impl RecordingFailureStorage {
         indices: &[RequestIndex],
         pointer_capacity: usize,
         locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<Self, NativeProtocolPrefixRefusal> {
         Self::prepare_using(
             indices,
             pointer_capacity,
@@ -2248,7 +2262,7 @@ impl RecordingFailureStorage {
         pointer_capacity: usize,
         locus: filament_contract_model::NativeJoinLocus,
         backend: impl Fn(RequestIndex) -> Option<&'a str>,
-    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<Self, NativeProtocolPrefixRefusal> {
         let mut charge = |kind, amount, at| {
             fsl_replay_engine::protocol_analysis::admit_recording_read_charge(
                 original, cancel, kind, amount, at,
@@ -2271,7 +2285,7 @@ impl RecordingFailureStorage {
         cancel: &filament_exact::Cancel,
         pointer_capacity: usize,
         locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<(), NativeProtocolPrefixRefusal> {
         use filament_contract_model::NativeJoinChargeKind;
         let mut charge = |kind, amount, at| {
             fsl_replay_engine::protocol_analysis::admit_recording_read_charge(
@@ -2305,7 +2319,7 @@ impl RecordingFailureStorage {
                 locus,
             )?;
             buffer.try_reserve_exact(pointer_capacity).map_err(|_| {
-                crate::NativeProtocolPrefixRefusal::Key(
+                NativeProtocolPrefixRefusal::Key(
                     fsl_eval::simulation::model::ModelKeyError::Encoding(
                         fsl_eval::simulation::EncodingRefusal::Allocation {
                             requested: pointer_capacity,
@@ -2327,9 +2341,9 @@ impl RecordingFailureStorage {
             filament_contract_model::NativeJoinChargeKind,
             u128,
             filament_contract_model::NativeJoinLocus,
-        ) -> Result<(), crate::NativeProtocolPrefixRefusal>,
-    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
-        use crate::NativeProtocolPrefixRefusal as Refusal;
+        ) -> Result<(), NativeProtocolPrefixRefusal>,
+    ) -> Result<Self, NativeProtocolPrefixRefusal> {
+        use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as Refusal;
         use filament_contract_model::NativeJoinChargeKind;
         charge(NativeJoinChargeKind::Work, indices.len() as u128, locus)?;
         let item_bytes = indices
@@ -2658,7 +2672,7 @@ impl RecordingDiagnosticStorage {
         backend: &str,
         pointer_capacity: usize,
         locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<Self, NativeProtocolPrefixRefusal> {
         let mut charge = |kind, amount, at| {
             fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
                 system, original, cancel, kind, amount, at,
@@ -3110,7 +3124,7 @@ impl SharedConformancePrefixOutput {
         original: &fsl_eval::simulation::model::ReferenceBudget,
         cancel: &filament_exact::Cancel,
         locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<serde_json::Value, crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<serde_json::Value, NativeProtocolPrefixRefusal> {
         use filament_contract_model::NativeJoinChargeKind as K;
         // Verify the actual original owner and observe its latched first denial
         // before touching or copying any metadata.
@@ -3124,7 +3138,7 @@ impl SharedConformancePrefixOutput {
         )?;
         let raw = raw_payload
             .as_object_mut()
-            .ok_or(crate::NativeProtocolPrefixRefusal::Fault(
+            .ok_or(NativeProtocolPrefixRefusal::Fault(
                 "prepared recording prefix raw payload is an object",
             ))?;
         fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
@@ -3137,11 +3151,11 @@ impl SharedConformancePrefixOutput {
         )?;
         let obligations =
             raw.remove("obligations")
-                .ok_or(crate::NativeProtocolPrefixRefusal::Fault(
+                .ok_or(NativeProtocolPrefixRefusal::Fault(
                     "prepared recording prefix owns its original obligations",
                 ))?;
         if !obligations.is_array() {
-            return Err(crate::NativeProtocolPrefixRefusal::Fault(
+            return Err(NativeProtocolPrefixRefusal::Fault(
                 "prepared prefix obligations are an array",
             ));
         }
@@ -3172,7 +3186,7 @@ impl SharedConformancePrefixOutput {
             )?;
         }
         if let Some(summaries) = &self.summaries {
-            let value = crate::project_native_protocol_output(
+            let value = project_native_protocol_output(
                 system,
                 original,
                 cancel,
@@ -3207,7 +3221,7 @@ impl SharedConformancePrefixOutput {
         )?;
         if let Some(label) = self.label {
             let label =
-                crate::project_native_protocol_output(system, original, cancel, &label, locus)?;
+                project_native_protocol_output(system, original, cancel, &label, locus)?;
             shared_prefix_payload_member(
                 &mut output,
                 "label",
@@ -3240,7 +3254,7 @@ fn shared_prefix_payload_member<M: fsl_eval::simulation::protocol::MemoryModel>(
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
-) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+) -> Result<(), NativeProtocolPrefixRefusal> {
     use filament_contract_model::NativeJoinChargeKind as K;
     fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
         system,
@@ -3261,7 +3275,7 @@ fn shared_prefix_payload_member<M: fsl_eval::simulation::protocol::MemoryModel>(
     )?;
     let mut key = String::new();
     key.try_reserve_exact(name.len()).map_err(|_| {
-        crate::NativeProtocolPrefixRefusal::Key(
+        NativeProtocolPrefixRefusal::Key(
             fsl_eval::simulation::model::ModelKeyError::Encoding(
                 fsl_eval::simulation::EncodingRefusal::Allocation {
                     requested: name.len(),
@@ -3281,7 +3295,7 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
-) -> Result<serde_json::Value, crate::NativeProtocolPrefixRefusal> {
+) -> Result<serde_json::Value, NativeProtocolPrefixRefusal> {
     fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
         system,
         original,
@@ -3367,7 +3381,7 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
         occurrence_index: None,
     } = cause
     else {
-        return Err(crate::NativeProtocolPrefixRefusal::Fault(
+        return Err(NativeProtocolPrefixRefusal::Fault(
             "prepared prefix cause is in the original closed native family",
         ));
     };
@@ -3375,7 +3389,7 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     macro_rules! member {
         ($name:literal,$value:expr) => {{
             let value =
-                crate::project_native_protocol_output(system, original, cancel, $value, locus)?;
+                project_native_protocol_output(system, original, cancel, $value, locus)?;
             shared_prefix_payload_member(
                 &mut output,
                 $name,
@@ -3398,7 +3412,7 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     }
     if let Some(limit) = limit {
         let CauseLimit::Name(name) = limit else {
-            return Err(crate::NativeProtocolPrefixRefusal::Fault(
+            return Err(NativeProtocolPrefixRefusal::Fault(
                 "prepared native prefix limit is its original name",
             ));
         };
@@ -3430,14 +3444,14 @@ fn shared_prefix_diagnostic_payload<M: fsl_eval::simulation::protocol::MemoryMod
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
-) -> Result<serde_json::Value, crate::NativeProtocolPrefixRefusal> {
+) -> Result<serde_json::Value, NativeProtocolPrefixRefusal> {
     let mut output = serde_json::Map::new();
     let (item_code, item_cause, item_detail) = diagnostic::item_parts(diagnostic);
     let code =
-        crate::project_native_protocol_output(system, original, cancel, item_code, locus)?;
+        project_native_protocol_output(system, original, cancel, item_code, locus)?;
     shared_prefix_payload_member(&mut output, "code", code, system, original, cancel, locus)?;
     if !item_cause.is_empty() {
-        let cause = crate::project_native_protocol_output(
+        let cause = project_native_protocol_output(
             system,
             original,
             cancel,
@@ -3466,7 +3480,7 @@ fn shared_prefix_detail_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
-) -> Result<serde_json::Value, crate::NativeProtocolPrefixRefusal> {
+) -> Result<serde_json::Value, NativeProtocolPrefixRefusal> {
     use filament_contract_model::NativeJoinChargeKind as K;
     loop {
         fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
@@ -3494,7 +3508,7 @@ fn shared_prefix_detail_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
                     let Some((name, value)) = fields.next() else {
                         break;
                     };
-                    let cloned = crate::clone_recording_read_json(original, cancel, value, locus)?;
+                    let cloned = clone_recording_read_json(original, cancel, value, locus)?;
                     shared_prefix_payload_member(
                         &mut output,
                         name,
@@ -3527,7 +3541,7 @@ fn shared_prefix_detail_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
                     }
                     let value = &fields.values[at];
                     let projected = match value.scalar {
-                        RecordingHeaderScalar::Text => crate::project_native_protocol_output(
+                        RecordingHeaderScalar::Text => project_native_protocol_output(
                             system,
                             original,
                             cancel,
@@ -3535,7 +3549,7 @@ fn shared_prefix_detail_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
                             locus,
                         )?,
                         RecordingHeaderScalar::Static(value) => {
-                            crate::project_native_protocol_output(
+                            project_native_protocol_output(
                                 system, original, cancel, value, locus,
                             )?
                         }
@@ -3546,7 +3560,7 @@ fn shared_prefix_detail_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
                             shared_prefix_signed_payload(value, system, original, cancel, locus)?
                         }
                         RecordingHeaderScalar::Bool(value) => {
-                            crate::project_native_protocol_output(
+                            project_native_protocol_output(
                                 system, original, cancel, &value, locus,
                             )?
                         }
@@ -3590,7 +3604,7 @@ fn shared_prefix_integer_buffer(
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
-) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+) -> Result<(), NativeProtocolPrefixRefusal> {
     use filament_contract_model::NativeJoinChargeKind as K;
     let mut digits = 1u128;
     loop {
@@ -3633,7 +3647,7 @@ fn shared_prefix_unsigned_payload<M: fsl_eval::simulation::protocol::MemoryModel
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
-) -> Result<serde_json::Value, crate::NativeProtocolPrefixRefusal> {
+) -> Result<serde_json::Value, NativeProtocolPrefixRefusal> {
     shared_prefix_integer_buffer(value, false, system, original, cancel, locus)?;
     // serde_json's public From<u128> uses its bounded itoa buffer then copies
     // the admitted digits. Its infallible copy has the existing owned-number
@@ -3647,7 +3661,7 @@ fn shared_prefix_signed_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
-) -> Result<serde_json::Value, crate::NativeProtocolPrefixRefusal> {
+) -> Result<serde_json::Value, NativeProtocolPrefixRefusal> {
     fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
         system,
         original,
@@ -3748,18 +3762,19 @@ fn measured(verdict: &StatisticalVerdict) -> (&'static str, Option<ItemCause>) {
     }
 }
 
-impl OutcomeItem {
-    /// The FR-331 cause member of a terminal record, without copying its
-    /// native cause or consuming the record's diagnostic fields.
-    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
-    pub(crate) fn cause_value(record: &TerminalRecord) -> Option<serde_json::Value> {
-        let item = Self::terminal_item(record);
-        let ItemCauseMember::Present { cause: Some(cause) } = item.cause else {
-            return None;
-        };
-        serde_json::to_value(cause).ok()
-    }
+/// The FR-331 cause member of a terminal record, without copying its
+/// native cause or consuming the record's diagnostic fields.
+#[doc(hidden)]
+#[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
+pub fn cause_value(record: &TerminalRecord) -> Option<serde_json::Value> {
+    let item = OutcomeItem::terminal_item(record);
+    let ItemCauseMember::Present { cause: Some(cause) } = item.cause else {
+        return None;
+    };
+    serde_json::to_value(cause).ok()
+}
 
+impl OutcomeItem {
     /// Whether the item's cause is a `certificate-rejected` whose rule FSpec
     /// FR-331 does not list at its locus.
     fn has_unlisted_rejection_pair(&self) -> bool {
@@ -4175,7 +4190,7 @@ impl OutcomeItem {
     pub fn wire_from_terminal_using(
         record: &TerminalRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<serde_json::Value, crate::CauseCodecError> {
+    ) -> Result<serde_json::Value, CauseCodecError> {
         let item = Self::terminal_item_using(record, owner)?.borrow_terminal_diagnostics(record);
         Self::admit_wire_bytes(&item, owner)?;
         Ok(serde_json::to_value(item)?)
@@ -4187,7 +4202,7 @@ impl OutcomeItem {
     pub fn from_terminal_using(
         record: &mut TerminalRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<Self, crate::CauseCodecError> {
+    ) -> Result<Self, CauseCodecError> {
         let item = Self::terminal_item_using(record, owner)?;
         Self::admit_terminal_item(item, record, owner)
     }
@@ -4196,14 +4211,14 @@ impl OutcomeItem {
     fn terminal_item_using(
         record: &TerminalRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<Self, crate::CauseCodecError> {
+    ) -> Result<Self, CauseCodecError> {
         accounting::ItemAccounting::admit_warning_views(record, owner).map_err(|failure| {
             match failure {
                 accounting::AccountingError::OutputAdmission(failure) => {
-                    crate::CauseCodecError::OutputAdmission(failure)
+                    CauseCodecError::OutputAdmission(failure)
                 }
                 accounting::AccountingError::WarningStorageOverflow => {
-                    crate::CauseCodecError::PathAdmissionSizeOverflow
+                    CauseCodecError::PathAdmissionSizeOverflow
                 }
                 _ => unreachable!("warning view admission returns only size or output denial"),
             }
@@ -4218,22 +4233,22 @@ impl OutcomeItem {
                         .len()
                         .checked_add(cause.cause.len())
                         .and_then(|bytes| bytes.checked_add(2 * std::mem::size_of::<String>()))
-                        .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?,
+                        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?,
                     None => cause.measured_bytes(),
                 })
-                .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?;
+                .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
             owner
                 .admit_output_materialization(additional)
-                .map_err(crate::CauseCodecError::OutputAdmission)?;
+                .map_err(CauseCodecError::OutputAdmission)?;
         }
         let preparation = BasisPreparation::for_record(record, owner)?;
         let mut item = Self::terminal_item_with_basis(record, preparation);
         item.accounting = recording_accounting::OutcomeAccounting::from_admitted_terminal(record);
         if let Some(cause) = family_cause {
-            let fields = crate::incomplete_fields_json(cause, owner)?;
+            let fields = incomplete_fields_json(cause, owner)?;
             let value_path = cause
                 .source_value_path()
-                .map(|path| crate::runtime_value_path_json(path, Some(owner)))
+                .map(|path| runtime_value_path_json(path, Some(owner)))
                 .transpose()?;
             if let ItemCauseMember::Present {
                 cause: Some(item_cause),
@@ -4254,7 +4269,7 @@ impl OutcomeItem {
     fn admit_wire_bytes(
         item: &impl Serialize,
         owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<(), crate::CauseCodecError> {
+    ) -> Result<(), CauseCodecError> {
         struct Counter(usize);
         impl std::io::Write for Counter {
             fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -4272,18 +4287,18 @@ impl OutcomeItem {
         serde_json::to_writer(&mut counter, item)?;
         owner
             .admit_output_bytes(counter.0)
-            .map_err(crate::CauseCodecError::OutputAdmission)
+            .map_err(CauseCodecError::OutputAdmission)
     }
 
     fn borrow_terminal_diagnostics(
         self,
         record: &TerminalRecord,
-    ) -> OutcomeItem<&crate::RecordedDiagnosticStream> {
+    ) -> OutcomeItem<&RecordedDiagnosticStream> {
         match self.try_map_load_buffering_diagnostics(|_| {
             Ok::<
                 _,
                 Box<(
-                    Option<crate::RecordedDiagnosticStream>,
+                    Option<RecordedDiagnosticStream>,
                     core::convert::Infallible,
                 )>,
             >(record.load_buffering_diagnostics())
@@ -4298,17 +4313,17 @@ impl OutcomeItem {
         item: Self,
         record: &mut TerminalRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<Self, crate::CauseCodecError> {
+    ) -> Result<Self, CauseCodecError> {
         let borrowed = item.borrow_terminal_diagnostics(record);
         Self::admit_wire_bytes(&borrowed, owner)?;
         let mut item = match borrowed.try_map_load_buffering_diagnostics(|_| {
             Ok::<
                 _,
                 Box<(
-                    Option<&crate::RecordedDiagnosticStream>,
+                    Option<&RecordedDiagnosticStream>,
                     core::convert::Infallible,
                 )>,
-            >(None::<crate::RecordedDiagnosticStream>)
+            >(None::<RecordedDiagnosticStream>)
         }) {
             Ok(item) => item,
             Err((_, never)) => match never {},
@@ -4342,7 +4357,7 @@ impl OutcomeItem {
         let item = Self::analyze_item_using(record, counterexample, undefined, owner)?
             .borrow_terminal_diagnostics(record);
         Self::admit_wire_bytes(&item, owner)?;
-        Ok(serde_json::to_value(item).map_err(crate::CauseCodecError::from)?)
+        Ok(serde_json::to_value(item).map_err(CauseCodecError::from)?)
     }
 
     #[implements("FR-286-AC-4", "FR-286-AC-14", "FSpec-FR-331-AC-87")]
@@ -4552,9 +4567,9 @@ impl OutcomeItem {
     #[must_use]
     pub fn with_backend_graph_output(
         mut self,
-        instance: Option<crate::ReferenceOutput>,
-        counterexample: Option<crate::ReferenceOutput>,
-        evidence: Option<crate::ReferenceOutput>,
+        instance: Option<ReferenceOutput>,
+        counterexample: Option<ReferenceOutput>,
+        evidence: Option<ReferenceOutput>,
     ) -> Self {
         self.instance = instance.map(VerdictOutput::Backend);
         self.counterexample = counterexample.map(VerdictOutput::Backend);
@@ -4772,7 +4787,7 @@ fn witnesses_beyond_limit(verdict: &StatisticalVerdict) -> Option<WitnessesBeyon
         .filter(|witness| {
             !matches!(
                 &witness.value,
-                fsl_replay_engine::statistical::verdict::WitnessValue::Undefined(_)
+                fsl_replay_base::statistical::verdict::WitnessValue::Undefined(_)
             )
         })
         .count();
@@ -4865,7 +4880,7 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
                 };
                 Some(ItemCause::undefined_evaluation(
                     format!("position {}", undefined.at.index()),
-                    crate::undefined_reason(&undefined.cause),
+                    fsl_replay_base::outcome::label::undefined_reason(&undefined.cause),
                 ))
             }
             TemporalVerdict::Indeterminate { at, reason } => Some(ItemCause {
@@ -5197,8 +5212,8 @@ struct ParseUsage {
     used: String,
 }
 
-impl From<&crate::outcome::front_end_values::ParseReport> for ParsedOutcome {
-    fn from(report: &crate::outcome::front_end_values::ParseReport) -> Self {
+impl From<&fsl_replay_base::outcome::front_end_values::ParseReport> for ParsedOutcome {
+    fn from(report: &fsl_replay_base::outcome::front_end_values::ParseReport) -> Self {
         let count = |value: usize| value.to_string();
         Self {
             kind: "parsed",
@@ -5701,7 +5716,7 @@ pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, Outcom
 #[implements("FSpec-FR-331-AC-81", "FR-621-AC-38")]
 pub fn read_outcome_document_bounded(
     bytes: &[u8],
-    limits: crate::ReplayLimits,
+    limits: ReplayLimits,
 ) -> Result<OutcomeDocumentRead, OutcomeReadError> {
     read_outcome_document_in_context(bytes, Some(limits), None)
 }
@@ -5713,8 +5728,8 @@ pub fn read_outcome_document_bounded(
 #[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-81")]
 pub fn read_outcome_document_with_diagnostics(
     bytes: &[u8],
-    limits: crate::ReplayLimits,
-    context: &crate::DiagnosticReadContext<'_>,
+    limits: ReplayLimits,
+    context: &DiagnosticReadContext<'_>,
 ) -> Result<OutcomeDocumentRead, OutcomeReadError> {
     read_outcome_document_in_context(bytes, Some(limits), Some(context))
 }
@@ -5722,8 +5737,8 @@ pub fn read_outcome_document_with_diagnostics(
 #[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-81")]
 fn read_outcome_document_in_context(
     bytes: &[u8],
-    limits: Option<crate::ReplayLimits>,
-    context: Option<&crate::DiagnosticReadContext<'_>>,
+    limits: Option<ReplayLimits>,
+    context: Option<&DiagnosticReadContext<'_>>,
 ) -> Result<OutcomeDocumentRead, OutcomeReadError> {
     let _canonical =
         filament_canonical::read(bytes, limits.map_or(u64::MAX, |limits| limits.input_bytes))?;
@@ -5751,7 +5766,7 @@ pub fn read_outcome_document_owned(
 #[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-81")]
 fn read_outcome_document_owned_in_context(
     wire: serde_json::Value,
-    context: Option<&crate::DiagnosticReadContext<'_>>,
+    context: Option<&DiagnosticReadContext<'_>>,
 ) -> Result<OutcomeDocumentRead, OutcomeReadError> {
     let mut accounting_omissions = Vec::new();
     if let Some(items) = wire.get("items").and_then(serde_json::Value::as_array) {
@@ -5807,7 +5822,7 @@ fn read_outcome_document_owned_in_context(
     }
     let has_stream = items.iter().any(|item| member(item, STREAM).is_some());
     if context.is_none() && has_stream {
-        return Err(crate::DiagnosticReadError::ContextRequired.into());
+        return Err(DiagnosticReadError::ContextRequired.into());
     }
     if let Some(context) = context {
         let mut streams = Vec::new();
@@ -5824,14 +5839,14 @@ fn read_outcome_document_owned_in_context(
                     ))
                 })?;
             if !context.items.iter().any(|item| item.request_index == index) {
-                return Err(crate::DiagnosticReadError::ItemContext(index).into());
+                return Err(DiagnosticReadError::ItemContext(index).into());
             }
             if streams.iter().any(|(prior, _, _)| *prior == index) {
-                return Err(crate::DiagnosticReadError::ItemContext(index).into());
+                return Err(DiagnosticReadError::ItemContext(index).into());
             }
             let stream = member(item, STREAM)
                 .map(|(within, value)| {
-                    serde_json::from_value::<crate::RecordedDiagnosticStream>(value.clone())
+                    serde_json::from_value::<RecordedDiagnosticStream>(value.clone())
                         .map_err(|source| OutcomeReadError::Member {
                             path: format!("/items/{position}/{within}{STREAM}"),
                             source,
@@ -6105,10 +6120,10 @@ impl OutcomeDocument {
     /// or an internal fault. It carries no items.
     #[cfg(feature = "filament-extraction")]
     pub fn from_native_fence_failure(
-        failure: &StageFailure<crate::outcome::front_end_values::FenceCheckCause>,
+        failure: &StageFailure<fsl_replay_base::outcome::front_end_values::FenceCheckCause>,
     ) -> Self {
-        let refused = |cause: &crate::outcome::front_end_values::FenceCheckCause| {
-            let crate::outcome::front_end_values::FenceCheckCause::Extraction(diagnostic) = cause;
+        let refused = |cause: &fsl_replay_base::outcome::front_end_values::FenceCheckCause| {
+            let fsl_replay_base::outcome::front_end_values::FenceCheckCause::Extraction(diagnostic) = cause;
             Self::new(Operation::Check, None, cause.code().category()).with_diagnostics(vec![
                 OutcomeDiagnostic::new(None, cause.code().as_str(), None, diagnostic.to_string()),
             ])
@@ -6431,7 +6446,7 @@ impl OutcomeDocument {
     pub fn from_parse(result: &Result<Staged<ParsedUnitSource>, FrontEndFailure>) -> Self {
         match result {
             Ok(staged) => {
-                let parsed = crate::outcome::front_end_values::ParseReport {
+                let parsed = fsl_replay_base::outcome::front_end_values::ParseReport {
                     source: staged.value().source().reference().clone(),
                     path: staged.value().source().path().to_owned(),
                     bytes: staged.value().source().text().len(),
@@ -6585,7 +6600,7 @@ impl OutcomeDocument {
     /// row position identifies the failed row, without a partial result.
     pub fn from_replay_output_failure(
         row_position: usize,
-        error: &fsl_replay_base::result::CauseCodecError,
+        error: &CauseCodecError,
     ) -> Self {
         replay_row_output_failure(row_position, error)
     }
@@ -6618,7 +6633,7 @@ impl OutcomeDocument {
         artifact_identity: Option<&fsl_foundation::source::provenance::RawSourceRef>,
     ) -> Self {
         let locus = match refusal {
-            ReplayRefusal::Request(crate::ReplayRequestRefusal::PackageMember { .. })
+            ReplayRefusal::Request(ReplayRequestRefusal::PackageMember { .. })
             | ReplayRefusal::PackageSources(_)
             | ReplayRefusal::DependencySources { .. }
             | ReplayRefusal::DependencySelections(_)
@@ -6692,7 +6707,7 @@ impl OutcomeDocument {
                 .native_allocation_requested()
                 .map(|requested| native_allocation_details(requested, None)),
             ReplayRefusal::RefinementSubject(refusal) => match refusal.as_ref() {
-                crate::ProtocolSystemsRefusal::Package(package) => match package.as_ref() {
+                ProtocolSystemsRefusal::Package(package) => match package.as_ref() {
                     fsl_eval::simulation::model::PendingPackageForm::World(
                         fsl_package::BareSelectionFailure::NativeJoin(failure),
                     )
@@ -6731,7 +6746,7 @@ impl OutcomeDocument {
     fn from_replay_row(
         arm: &ReplayResult,
         row_position: usize,
-        row: Result<serde_json::Value, fsl_replay_base::result::CauseCodecError>,
+        row: Result<serde_json::Value, CauseCodecError>,
     ) -> Self {
         match row {
             Ok(row) => {
@@ -6754,7 +6769,7 @@ impl OutcomeDocument {
     pub fn from_call(
         outcome: &mut CallOutcome,
         mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
-    ) -> Result<Self, fsl_replay_base::result::CauseCodecError> {
+    ) -> Result<Self, CauseCodecError> {
         let mut document = Self::new(
             Operation::Execute,
             match outcome {
@@ -6783,11 +6798,11 @@ impl OutcomeDocument {
             CallOutcome::FamilyIncomplete(cause) => {
                 let owner = output_owner
                     .as_deref_mut()
-                    .ok_or(fsl_replay_base::result::CauseCodecError::OutputAdmissionUnavailable)?;
+                    .ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
                 let fields = fsl_replay_base::result::keep_incomplete_fields_json(cause, owner)?;
                 let value_path = cause
                     .source_value_path()
-                    .map(|path| crate::runtime_value_path_json(path, output_owner.as_deref_mut()))
+                    .map(|path| runtime_value_path_json(path, output_owner.as_deref_mut()))
                     .transpose()?;
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::FamilyIncomplete {
                     code: cause.code.clone(),
@@ -6819,7 +6834,7 @@ impl OutcomeDocument {
     pub fn from_run(
         result: &mut Result<CallOutcome, Box<RunRefusal>>,
         owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
-    ) -> Result<Self, fsl_replay_base::result::CauseCodecError> {
+    ) -> Result<Self, CauseCodecError> {
         match result {
             Ok(outcome) => Self::from_call(outcome, owner),
             Err(refusal) => Ok(Self::from_run_refusal(Operation::Execute, refusal)),
@@ -7038,7 +7053,7 @@ fn package_artifact_pointer(pointer: &str) -> String {
 #[implements("FR-286-AC-21")]
 fn replay_row_output_failure(
     row_position: usize,
-    error: &fsl_replay_base::result::CauseCodecError,
+    error: &CauseCodecError,
 ) -> OutcomeDocument {
     let mut diagnostic = OutcomeDiagnostic::from_cause_codec_error(error);
     diagnostic::set_message(&mut diagnostic, format!("replay result row at position {row_position} did not serialize: {error}"));
@@ -7157,7 +7172,7 @@ pub fn move_load_buffering_diagnostics_to_outcome<D, E>(
     let mut diagnostic = None;
     let terminal = match terminal.try_map_load_buffering_diagnostics(|original| {
         diagnostic = original;
-        Ok::<_, (Option<D>, core::convert::Infallible)>(None::<crate::RecordedDiagnosticStream>)
+        Ok::<_, (Option<D>, core::convert::Infallible)>(None::<RecordedDiagnosticStream>)
     }) {
         Ok(terminal) => terminal,
         Err((_, never)) => match never {},

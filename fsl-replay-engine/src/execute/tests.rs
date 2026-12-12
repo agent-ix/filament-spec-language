@@ -861,7 +861,8 @@ fn tc_444_an_input_counterexample_refuses_without_source_observation() {
 #[trace("TC-444", "FR-098-AC-21")]
 #[test]
 fn tc_444_a_non_function_target_refuses_before_the_recompile() {
-    use crate::{FrameOperation, ReplayTarget, TargetMember};
+    use fsl_replay_base::witness::FrameOperation;
+    use fsl_replay_base::target::{ReplayTarget, TargetMember};
     let frame = ReplayTarget::FrameOperation(FrameOperation {
         object: name(&["Config", "ConfigVersion"]),
         operation: Identifier::new("attemptUpdate").unwrap(),
@@ -3093,10 +3094,8 @@ fn tc_904_a_value_report_carries_the_sent_claim_on_every_outcome() {
 
 mod operator_arm {
     use super::*;
-    use crate::{
-        GeneratedFault, NativeOutcome, OperandRefusal, OperatorClaim, OperatorIdentity,
-        OperatorParityResult, ScalarClaim, ScalarOperand, ScalarOperation,
-    };
+    use crate::scalar::{GeneratedFault, NativeOutcome, OperandRefusal, OperatorClaim, OperatorIdentity, ScalarClaim, ScalarOperand, ScalarOperation};
+    use crate::execute::operator_parity::OperatorParityResult;
     use fsl_semantics::check::{LeafTerm, LiteralValue, MemberTerm};
 
     fn int(value: i64) -> Integer {

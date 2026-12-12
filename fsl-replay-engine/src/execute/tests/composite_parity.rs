@@ -1522,7 +1522,7 @@ fn tc_907_each_occurrence_of_a_shared_node_settles_under_its_own_identity() {
 #[trace("TC-907", "FR-358-AC-3")]
 #[test]
 fn tc_907_every_outcome_carries_the_full_claim() {
-    use crate::{CompositeEvidence, CompositeIdentity};
+    use crate::scalar::{CompositeEvidence, CompositeIdentity};
 
     let unit = unit();
     let claim = || unit.claim("f", EqualityOperator::Equal, unit.covering());

@@ -16,8 +16,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use super::*;
-use fsl_replay_outcome::outcome::ItemLabel;
-use fsl_replay_base::proof_result::plugin_read::read_plugin_inconclusive_cause;
+use fsl_replay_base::outcome::label::ItemLabel;
+use fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_inconclusive_cause;
 use fsl_replay_base::proof_result::{
     Certification, FslOnlyCause, InconclusiveCause, PluginResultRefusal, PremiseOutcome,
     ProofBasis, RetainedUncertifiedProof, TerminalRecord, TerminalValue, TransferReason,

@@ -68,7 +68,8 @@ impl RecordedRecordingAccounting {
 
 /// The nested outcome view of the same owned accounting data.
 #[derive(Clone, Debug)]
-pub(super) struct OutcomeAccounting {
+#[doc(hidden)]
+pub struct OutcomeAccounting {
     core: Result<Option<ItemAccounting>, AccountingError>,
     original_recording: Option<RecordedRecordingAccounting>,
     omit_partial_failure_err: bool,
@@ -98,11 +99,13 @@ impl Serialize for OutcomeAccounting {
 
 impl OutcomeAccounting {
     /// Borrow the already-built accounting core and its original error.
-    pub(super) fn core(&self) -> Result<Option<&ItemAccounting>, &AccountingError> {
+    #[doc(hidden)]
+    pub fn core(&self) -> Result<Option<&ItemAccounting>, &AccountingError> {
         self.core.as_ref().map(Option::as_ref)
     }
     #[implements("FR-621-AC-42")]
-    pub(super) fn from_recording_owner(original: RecordedRecordingAccounting) -> Self {
+    #[doc(hidden)]
+    pub fn from_recording_owner(original: RecordedRecordingAccounting) -> Self {
         Self {
             core: Ok(None),
             original_recording: Some(original),
@@ -113,7 +116,8 @@ impl OutcomeAccounting {
     /// Chosen only by the original partial acquisition-failure attachment.
     /// The actual Err remains owned; direct serialization still fails on it.
     #[implements("FR-621-AC-42", "FR-990-AC-20")]
-    pub(super) fn from_partial_recording_failure(original: RecordedRecordingAccounting) -> Self {
+    #[doc(hidden)]
+    pub fn from_partial_recording_failure(original: RecordedRecordingAccounting) -> Self {
         Self {
             core: Ok(None),
             original_recording: Some(original),
@@ -122,7 +126,8 @@ impl OutcomeAccounting {
     }
 
     #[implements("FR-621-AC-42")]
-    pub(super) fn from_original_recording(core: Result<ItemAccounting, AccountingError>) -> Self {
+    #[doc(hidden)]
+    pub fn from_original_recording(core: Result<ItemAccounting, AccountingError>) -> Self {
         Self {
             core: core.map(Some),
             original_recording: None,
@@ -130,7 +135,8 @@ impl OutcomeAccounting {
         }
     }
 
-    pub(super) fn is_empty(&self) -> bool {
+    #[doc(hidden)]
+    pub fn is_empty(&self) -> bool {
         if let Some(original) = &self.original_recording {
             return self.omit_partial_failure_err && original.original().is_err();
         }
@@ -138,7 +144,8 @@ impl OutcomeAccounting {
     }
 
     #[implements("FR-286-AC-3")]
-    pub(super) fn from_identity(
+    #[doc(hidden)]
+    pub fn from_identity(
         request_index: RequestIndex,
         settled_by: AccountingSettlement,
     ) -> Self {
@@ -149,7 +156,8 @@ impl OutcomeAccounting {
         }
     }
 
-    pub(super) fn empty() -> Self {
+    #[doc(hidden)]
+    pub fn empty() -> Self {
         Self {
             core: Ok(None),
             original_recording: None,
@@ -157,7 +165,8 @@ impl OutcomeAccounting {
         }
     }
 
-    pub(super) fn from_terminal(record: &TerminalRecord) -> Self {
+    #[doc(hidden)]
+    pub fn from_terminal(record: &TerminalRecord) -> Self {
         Self {
             core: ItemAccounting::from_terminal(record).map(Some),
             original_recording: None,
@@ -166,7 +175,8 @@ impl OutcomeAccounting {
     }
 
     #[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]
-    pub(super) fn from_admitted_terminal(record: &TerminalRecord) -> Self {
+    #[doc(hidden)]
+    pub fn from_admitted_terminal(record: &TerminalRecord) -> Self {
         Self {
             core: ItemAccounting::from_admitted_terminal(record).map(Some),
             original_recording: None,
@@ -174,7 +184,8 @@ impl OutcomeAccounting {
         }
     }
 
-    pub(super) fn from_graph(
+    #[doc(hidden)]
+    pub fn from_graph(
         index: RequestIndex,
         record: &fsl_replay_base::proof_result::state_graph_record::StateGraphRecord,
     ) -> Self {

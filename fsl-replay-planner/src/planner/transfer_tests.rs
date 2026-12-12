@@ -5,7 +5,7 @@ use serde_json::json;
 
 use super::{settle_transfer, Budget, TransferPremiseValue, TransferSettlement};
 use super::{StepArm, StepForStep, StepRow};
-use fsl_replay_outcome::outcome::ItemLabel;
+use fsl_replay_base::outcome::label::ItemLabel;
 use fsl_replay_base::proof_result::{Certification, CertificationPolicy};
 
 fn node(name: &str) -> NodeKey {

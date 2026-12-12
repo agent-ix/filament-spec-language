@@ -37,8 +37,12 @@ use serde_json::{Map, Value};
 
 use super::json::MAX_COUNT;
 use super::key::ClaimKind;
-use fsl_replay_certificate_check::not_digitisable::NotDigitisable;
-use fsl_replay_base::proof_result::plugin_read::{
+use fsl_replay_base::not_digitisable::vocabulary::NotDigitisable;
+use fsl_replay_base::outcome::recording::{
+    is_recording_result_entry, is_recording_result_member, read_recording_result_entry,
+};
+use fsl_replay_base::outcome::recording_vocabulary::{OutcomeReadError, RecordingResultCause};
+use fsl_replay_certificate_check::proof_result::plugin_read::{
     read_plugin_basis, read_plugin_certification, read_plugin_inconclusive_cause,
 };
 use fsl_replay_base::proof_result::settling::{refuted_record, settled_record, SettledEvidence};
@@ -619,27 +623,27 @@ fn read_entry(entry: &Value, origin: EntryOrigin) -> Result<ResultEntry, Defect>
     // Step 5.
     check_defined(members, &shape)?;
     if members.get("kind").and_then(Value::as_str) == Some("global-conformance") {
-        fsl_replay_outcome::outcome::read_recording_result_entry(entry).map_err(|error| match error {
-            fsl_replay_outcome::outcome::OutcomeReadError::Recording { cause, pointer, .. } => Defect::new(
+        read_recording_result_entry(entry).map_err(|error| match error {
+            OutcomeReadError::Recording { cause, pointer, .. } => Defect::new(
                 pointer,
                 match cause {
-                    fsl_replay_outcome::outcome::RecordingResultCause::MissingMember => {
+                    RecordingResultCause::MissingMember => {
                         EntryCause::MissingMember
                     }
-                    fsl_replay_outcome::outcome::RecordingResultCause::UnknownMember => {
+                    RecordingResultCause::UnknownMember => {
                         EntryCause::UnknownMember
                     }
-                    fsl_replay_outcome::outcome::RecordingResultCause::InvalidValue => EntryCause::InvalidValue,
+                    RecordingResultCause::InvalidValue => EntryCause::InvalidValue,
                 },
             ),
             // This value-only reader constructs only the Recording variant; byte,
             // schema and accounting errors belong to the enclosing document reader.
-            fsl_replay_outcome::outcome::OutcomeReadError::Diagnostics(_)
-            | fsl_replay_outcome::outcome::OutcomeReadError::Canonical(_)
-            | fsl_replay_outcome::outcome::OutcomeReadError::Encoding(_)
-            | fsl_replay_outcome::outcome::OutcomeReadError::Schema(_)
-            | fsl_replay_outcome::outcome::OutcomeReadError::SchemaDefinition(_)
-            | fsl_replay_outcome::outcome::OutcomeReadError::Member { .. } => {
+            OutcomeReadError::Diagnostics(_)
+            | OutcomeReadError::Canonical(_)
+            | OutcomeReadError::Encoding(_)
+            | OutcomeReadError::Schema(_)
+            | OutcomeReadError::SchemaDefinition(_)
+            | OutcomeReadError::Member { .. } => {
                 unreachable!("recording subtree reader returned a document-level error")
             }
         })?;
@@ -716,8 +720,8 @@ fn check_defined(members: &Map<String, Value>, shape: &Shape) -> Result<(), Defe
                 && !shape.optional.contains(name)
                 && !shape.one_of.contains(name)
                 && !(members.get("kind").and_then(Value::as_str) == Some("global-conformance")
-                    && fsl_replay_outcome::outcome::is_recording_result_entry(members)
-                    && fsl_replay_outcome::outcome::is_recording_result_member(name))
+                    && is_recording_result_entry(members)
+                    && is_recording_result_member(name))
         })
         .collect();
     // Exactly one of a group: the later one in member-name order is the

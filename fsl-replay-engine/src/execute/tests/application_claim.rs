@@ -705,7 +705,7 @@ fn kernel_spine(
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &fsl_replay_spine::spine::DependencyInput::default(),
         SpineLimits::default(),
-        fsl_replay_spine::spine::ComposeModes {
+        crate::composition_fixture::ComposeModes {
             check_mode: Some(filament_semantic_value::checking::CheckMode::Kernel),
             function_modes: modes,
         },

@@ -17,3 +17,6 @@ mod request_fixture;
 #[cfg(test)]
 #[path = "../../fsl-replay-spine/src/spine/composition_fixture.rs"]
 mod composition_fixture;
+#[cfg(test)]
+#[path = "../../fsl-replay-spine/src/spine/call/fixtures.rs"]
+mod call_fixtures;

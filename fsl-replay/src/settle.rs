@@ -2,7 +2,7 @@
 //! Public settlement paths and the remaining coordinated zone adapter.
 
 pub use fsl_replay_settle::settle::{
-    exact_probabilistic, plugin_counterexample_record, plugin_replay, settlement,
+    plugin_counterexample_record,
     settle_contract_outcome, settle_value_outcome, ProofBasisSettlement,
     TerminalRecordCrossCheck, TerminalRecordSettlement,
 };

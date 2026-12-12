@@ -14,7 +14,7 @@ use super::{
     read_result_entry, read_settlement_request_with_budget, settle, Budget, DependencyGraphs,
     EntryOrigin, ReadLimits, RequestRefusal, SettleRefusal, SettlementRequest, SlotValue,
 };
-use fsl_replay_outcome::outcome::ItemLabel;
+use fsl_replay_base::outcome::label::ItemLabel;
 use fsl_replay_base::proof_result::CertificationPolicy;
 
 /// The QSL planner result envelope format.

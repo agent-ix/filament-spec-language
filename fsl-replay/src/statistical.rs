@@ -20,6 +20,5 @@ pub use fsl_replay_engine::statistical::{
     SampledWitnessReplay, StatisticalBoundReadError, StatisticalVerdictRead,
     StatisticalVerdictReadError, WitnessReadStop, WitnessReader, WitnessReading, WitnessReplay,
 };
-pub use fsl_replay_settle::statistical::settle;
 pub use fsl_replay_base::statistical::settle::vocabulary::{NotStatisticalRequest, StatisticalRecord, SubjectLimits};
 

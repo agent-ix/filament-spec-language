@@ -33,7 +33,7 @@ use super::settle::{
     decide, fairness_value, fold_certification, item_outcome, Budget, PlannerCause, PlannerResult,
     PlannerValue, SettleRefusal, SlotOutcome, SlotValue,
 };
-use fsl_replay_outcome::outcome::ItemLabel;
+use fsl_replay_base::outcome::label::ItemLabel;
 use fsl_replay_base::proof_result::Certification;
 
 /// The relation by which a discharger implies a premise (FSpec FR-489

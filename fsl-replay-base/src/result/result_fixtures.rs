@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg(test)]
-use crate::identity::TracePosition;
-use crate::result::{DecidingElement, SeparatingWitnessRecord, WitnessCheck};
+use fsl_replay_base::identity::TracePosition;
+use fsl_replay_base::result::{DecidingElement, SeparatingWitnessRecord, WitnessCheck};
 use filament_exact::{ScalarLimits, Value};
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::value_path::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
@@ -34,7 +34,7 @@ pub fn record(value_path: Vec<&str>) -> SeparatingWitnessRecord {
     use filament_semantic_value::value_path::ObservationIdentity;
     SeparatingWitnessRecord {
         quantifier: Some(OccurrenceKey::new(
-            crate::test_support::fixture_node(7),
+            fsl_replay_base::test_support::fixture_node(7),
             Origin::new(Role::new("expression"), 0),
         )),
         deciding_comparison: None,
@@ -50,7 +50,7 @@ pub fn record(value_path: Vec<&str>) -> SeparatingWitnessRecord {
                 identity: "high".to_owned(),
             },
             subject: ValuePathSubject::Built(OccurrenceKey::new(
-                crate::test_support::fixture_node(8),
+                fsl_replay_base::test_support::fixture_node(8),
                 Origin::new(Role::new("expression"), 0),
             )),
             steps: value_path

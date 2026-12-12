@@ -1085,7 +1085,7 @@ fn admitted_composite_keys_are_the_keys_replay_converts_against() {
          record Holder { flag: Boolean; pair: Pair; }\n\
          function p using v(x: Holder): Boolean pure { x.flag }\n",
     );
-    let admitted = crate::compile_admitted(fsl_replay_spine::spine::compile::CompileRequest::new(
+    let admitted = crate::compile_entry::compile_admitted(fsl_replay_spine::spine::compile::CompileRequest::new(
         fsl_replay_spine::spine::compile::CompileUnit {
             source: SourceIdentity::new(AUTHORITY, IDENTITY),
             package_name: "fixture".to_owned(),
@@ -1140,7 +1140,7 @@ fn admitted_union_node_is_what_replay_converts_a_union_witness_against() {
          function p using v(x: Shape): Boolean pure \
          { case x { Empty: false; Circle(r): r > 3; } }\n",
     );
-    let admitted = crate::compile_admitted(fsl_replay_spine::spine::compile::CompileRequest::new(
+    let admitted = crate::compile_entry::compile_admitted(fsl_replay_spine::spine::compile::CompileRequest::new(
         fsl_replay_spine::spine::compile::CompileUnit {
             source: SourceIdentity::new(AUTHORITY, IDENTITY),
             package_name: "fixture".to_owned(),
@@ -1188,7 +1188,7 @@ fn admitted_unit_ids_are_the_units_replay_converts_against() {
          unit km : Length = rational(1000, 1) * m;\n\
          function p using v(x: Quantity<m>): Boolean pure { false }\n",
     );
-    let admitted = crate::compile_admitted(fsl_replay_spine::spine::compile::CompileRequest::new(
+    let admitted = crate::compile_entry::compile_admitted(fsl_replay_spine::spine::compile::CompileRequest::new(
         fsl_replay_spine::spine::compile::CompileUnit {
             source: SourceIdentity::new(AUTHORITY, IDENTITY),
             package_name: "fixture".to_owned(),
@@ -1233,7 +1233,7 @@ fn admitted_unit_ids_are_the_units_replay_converts_against() {
 #[trace("TC-906", "FR-098-AC-35")]
 #[test]
 fn tc_906_a_replayed_value_beyond_a_unit_bound_refuses_before_the_call() {
-    let model = fsl_replay_spine::spine::bounded_record_fixture(
+    let model = crate::call_fixtures::bounded_record_fixture(
         "function span using v(r: M::Span): Boolean pure { false }",
     );
     let compiled = spine(&model.source, &model.packages);

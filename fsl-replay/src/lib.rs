@@ -600,7 +600,7 @@ use fsl_replay_engine::monitor_plan;
 use fsl_replay_certificate_check::not_digitisable;
 use fsl_replay_spine::object_environment;
 use fsl_replay_spine::object_reference_witness;
-pub use fsl_replay_outcome::outcome;
+pub mod outcome;
 
 /// FR-286: the typed refusal pairs produced by replay and its spine.
 pub use fsl_replay_base::CATALOG_PAIRS;
@@ -854,10 +854,7 @@ pub mod spine {
     #[cfg(test)]
     pub(crate) use call_fixtures::bounded_record_fixture;
     #[cfg(test)]
-    #[path = "../../../fsl-replay-spine/src/spine/composition_fixture.rs"]
-    mod composition_fixture;
-    #[cfg(test)]
-    pub(crate) use composition_fixture::{compose, compose_in_mode, composed_declaration, ComposeModes, ComposedUnit};
+    pub(crate) use crate::composition_fixture::{compose, compose_in_mode, composed_declaration, ComposeModes, ComposedUnit};
     pub(crate) use fsl_replay_base::{
         limits::spine_limits::ExternalPackageBytes,
         outcome::label::kernel_undefined_reason,
@@ -1034,7 +1031,7 @@ pub use limits::model_check_limits::ProbabilityDocumentIoLimits;
 pub use limits::spine_limits::{StageLimitNameRefusal, StageLimits};
 pub use limits::CertificateCheckLimits;
 pub use proof_result::certificate_locus::{CertificateLocus, QueryPart};
-pub use settle::plugin_replay::ReplayRunToken;
+pub use fsl_replay_settle::settle::plugin_replay::ReplayRunToken;
 pub use spine::call_requirements::{
     call_requirements_for, run_with_requirements, CallRequirement, CallRequirements,
     RunWithRequirements,
@@ -1166,8 +1163,8 @@ pub use model_check::hyper_smt_outcome::{
 };
 pub use model_check::hyper_smt_query::{encode_hyper_query, HyperQuery};
 pub use proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
-pub use settle::exact_probabilistic::settle_exact_prob_build_issue;
-pub use settle::exact_probabilistic::ExactProbBuildRecord;
+pub use fsl_replay_settle::settle::exact_probabilistic::settle_exact_prob_build_issue;
+pub use fsl_replay_settle::settle::exact_probabilistic::ExactProbBuildRecord;
 pub use spine::compile::{CompileRequest, CompileUnit};
 pub use spine::EmittedUnit;
 /// The SMT replay API for HP-2 products, kept together as the replay module's
@@ -1344,11 +1341,11 @@ pub use instance_records::{Combined, InstanceRecordStep, InstanceVerdict};
 pub use not_digitisable::{
     digital_closed_constraint, not_digitisable_from_state_graph, NotDigitisable, NotDigitisableRule,
 };
-pub use outcome::diagnostic::OutcomeDiagnostic;
-pub use outcome::label::{undefined_reason, ItemLabel, Operation, OUTCOME_FORMAT};
-pub use outcome::locus::OutcomeLocus;
+pub use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+pub use fsl_replay_base::outcome::label::{undefined_reason, ItemLabel, Operation, OUTCOME_FORMAT};
+pub use fsl_replay_base::outcome::locus::OutcomeLocus;
 pub use outcome::move_load_buffering_diagnostics_to_outcome;
-pub use outcome::wire_values::StateGraphInstance;
+pub use fsl_replay_base::outcome::wire_values::StateGraphInstance;
 pub use outcome::{
     assignments_wire, assignments_wire_with_enum_members, certificate_identity_wire,
     claim_locus_wire, graph_evidence_wire, graph_evidence_wire_for_parameters,
@@ -1448,11 +1445,11 @@ pub use proof_result::plugin_read::{
     read_plugin_hybrid_counterexample_over, read_plugin_inconclusive_cause,
     read_plugin_inconclusive_cause_over,
 };
-pub use settle::plugin_replay::{
+pub use fsl_replay_settle::settle::plugin_replay::{
     PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal,
 };
 pub use proof_result::scalar_agreement::ScalarAgreement;
-pub use settle::settlement::HyperTerminalRetentionError;
+pub use fsl_replay_settle::settle::settlement::HyperTerminalRetentionError;
 pub use proof_result::warning_retention::RecordWarning;
 pub use proof_result::{
     read_backend_provider_envelope, read_backend_provider_envelope_with_diagnostics,

@@ -5,6 +5,8 @@
 //! been mapped to it; FR-331-AC-87 instead specifies a semantic-incomplete
 //! diagnostic and is not a resource-funding criterion.
 
+use fsl_replay_base::result::CauseCodecError;
+use fsl_replay_base::proof_result::solver_basis::SolverMethod;
 use super::*;
 use fsl_replay_base::proof_result::{AppliedReduction, ExactBound, ExactEntry, ExactOrBounds, ExactRational};
 use filament_exact::{ObjectReference, ValueFundingRequest};
@@ -19,7 +21,7 @@ mod tests;
 pub(super) enum FundedBasis {
     Native(ProofBasis),
     BoundedSolver {
-        method: crate::SolverMethod,
+        method: SolverMethod,
         horizon: fsl_replay_base::proof_result::solver_basis::SolverHorizon,
         jumps: u64,
         exhaustive: Vec<fsl_replay_base::proof_result::solver_basis::BoundDimension>,
@@ -42,37 +44,37 @@ impl Serialize for FundedBasis {
     }
 }
 
-fn work(owner: &mut OutputAdmission, count: usize) -> Result<(), crate::CauseCodecError> {
+fn work(owner: &mut OutputAdmission, count: usize) -> Result<(), CauseCodecError> {
     owner
         .admit_work(
-            u64::try_from(count).map_err(|_| crate::CauseCodecError::PathAdmissionSizeOverflow)?,
+            u64::try_from(count).map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
         )
-        .map_err(crate::CauseCodecError::OutputAdmission)
+        .map_err(CauseCodecError::OutputAdmission)
 }
 
-fn storage(owner: &mut OutputAdmission, bytes: usize) -> Result<(), crate::CauseCodecError> {
+fn storage(owner: &mut OutputAdmission, bytes: usize) -> Result<(), CauseCodecError> {
     owner
         .admit_value_funding(ValueFundingRequest::InitializePayload {
             initialized_bytes: bytes,
         })
-        .map_err(crate::CauseCodecError::OutputAdmission)?;
+        .map_err(CauseCodecError::OutputAdmission)?;
     owner
         .admit_value_funding(ValueFundingRequest::Reserve { bytes })
-        .map_err(crate::CauseCodecError::OutputAdmission)
+        .map_err(CauseCodecError::OutputAdmission)
 }
 
-fn text(source: &str, owner: &mut OutputAdmission) -> Result<String, crate::CauseCodecError> {
+fn text(source: &str, owner: &mut OutputAdmission) -> Result<String, CauseCodecError> {
     work(
         owner,
         source
             .len()
             .checked_add(1)
-            .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?,
+            .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?,
     )?;
     storage(owner, source.len())?;
     let mut copied = String::new();
     copied.try_reserve_exact(source.len()).map_err(|_| {
-        crate::CauseCodecError::ProofBasisAllocation {
+        CauseCodecError::ProofBasisAllocation {
             requested: source.len(),
         }
     })?;
@@ -83,17 +85,17 @@ fn text(source: &str, owner: &mut OutputAdmission) -> Result<String, crate::Caus
 fn vector<T, U>(
     source: &[T],
     owner: &mut OutputAdmission,
-    mut copy: impl FnMut(&T, &mut OutputAdmission) -> Result<U, crate::CauseCodecError>,
-) -> Result<Vec<U>, crate::CauseCodecError> {
+    mut copy: impl FnMut(&T, &mut OutputAdmission) -> Result<U, CauseCodecError>,
+) -> Result<Vec<U>, CauseCodecError> {
     work(owner, source.len())?;
     let bytes = std::alloc::Layout::array::<U>(source.len())
-        .map_err(|_| crate::CauseCodecError::PathAdmissionSizeOverflow)?
+        .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?
         .size();
     storage(owner, bytes)?;
     let mut copied = Vec::new();
     copied
         .try_reserve_exact(source.len())
-        .map_err(|_| crate::CauseCodecError::ProofBasisAllocation { requested: bytes })?;
+        .map_err(|_| CauseCodecError::ProofBasisAllocation { requested: bytes })?;
     for value in source {
         copied.push(copy(value, owner)?);
     }
@@ -103,24 +105,24 @@ fn vector<T, U>(
 fn rational(
     source: &filament_exact::Rational,
     owner: &mut OutputAdmission,
-) -> Result<filament_exact::Rational, crate::CauseCodecError> {
+) -> Result<filament_exact::Rational, CauseCodecError> {
     let mut admission = fsl_replay_base::result::identity_admission::IdentityAdmission::new(owner);
     let copied = source.try_clone_with_budget(&mut admission);
     admission.stopped()?;
-    copied.map_err(crate::CauseCodecError::ProofBasisIntegerCopy)
+    copied.map_err(CauseCodecError::ProofBasisIntegerCopy)
 }
 
 fn exact(
     source: &ExactRational,
     owner: &mut OutputAdmission,
-) -> Result<ExactRational, crate::CauseCodecError> {
+) -> Result<ExactRational, CauseCodecError> {
     rational(source.value(), owner).map(ExactRational::new)
 }
 
 fn bound(
     source: &ExactBound,
     owner: &mut OutputAdmission,
-) -> Result<ExactBound, crate::CauseCodecError> {
+) -> Result<ExactBound, CauseCodecError> {
     work(owner, 1)?;
     match source {
         ExactBound::Finite(value) => exact(value, owner).map(ExactBound::Finite),
@@ -131,21 +133,21 @@ fn bound(
 fn reference(
     source: &ObjectReference,
     owner: &mut OutputAdmission,
-) -> Result<ObjectReference, crate::CauseCodecError> {
+) -> Result<ObjectReference, CauseCodecError> {
     source
         .try_clone_with_funding(&mut |event| owner.admit_value_funding(event))
         .map_err(|failure| match failure {
             filament_exact::ValueFundingError::Policy(failure) => {
-                crate::CauseCodecError::OutputAdmission(failure)
+                CauseCodecError::OutputAdmission(failure)
             }
-            failure => crate::CauseCodecError::ProofBasisIdentityCopy(failure),
+            failure => CauseCodecError::ProofBasisIdentityCopy(failure),
         })
 }
 
 fn entry(
     source: &ExactEntry,
     owner: &mut OutputAdmission,
-) -> Result<ExactEntry, crate::CauseCodecError> {
+) -> Result<ExactEntry, CauseCodecError> {
     work(owner, 1)?;
     let value = match &source.value {
         ExactOrBounds::Exact { value } => ExactOrBounds::Exact {
@@ -176,7 +178,7 @@ fn entry(
 fn symmetry(
     source: &SymmetryClass,
     owner: &mut OutputAdmission,
-) -> Result<SymmetryClass, crate::CauseCodecError> {
+) -> Result<SymmetryClass, CauseCodecError> {
     work(owner, 1)?;
     Ok(SymmetryClass {
         population: filament_checked::key::DeclarationKey {
@@ -190,7 +192,7 @@ fn symmetry(
 fn reduction(
     source: &AppliedReduction,
     owner: &mut OutputAdmission,
-) -> Result<AppliedReduction, crate::CauseCodecError> {
+) -> Result<AppliedReduction, CauseCodecError> {
     work(owner, 1)?;
     Ok(match source {
         AppliedReduction::Symmetry {
@@ -216,7 +218,7 @@ fn reduction(
 fn witness(
     source: &fsl_replay_base::model_check::state_graph::WitnessSource,
     owner: &mut OutputAdmission,
-) -> Result<fsl_replay_base::model_check::state_graph::WitnessSource, crate::CauseCodecError> {
+) -> Result<fsl_replay_base::model_check::state_graph::WitnessSource, CauseCodecError> {
     use fsl_replay_base::model_check::state_graph::WitnessSource;
     work(owner, 1)?;
     Ok(match source {
@@ -240,11 +242,11 @@ fn witness(
 pub(super) fn project(
     source: &ProofBasis,
     owner: &mut OutputAdmission,
-) -> Result<ProofBasisOutput, crate::CauseCodecError> {
+) -> Result<ProofBasisOutput, CauseCodecError> {
     work(owner, 1)?;
     owner
         .admit_output_materialization(fsl_replay_base::proof_result::shared_storage_bytes::<FundedBasis>())
-        .map_err(crate::CauseCodecError::OutputAdmission)?;
+        .map_err(CauseCodecError::OutputAdmission)?;
     let copied = match source {
         ProofBasis::Checks { success_checks } => FundedBasis::Native(ProofBasis::Checks {
             success_checks: *success_checks,
@@ -294,13 +296,13 @@ pub(super) fn project(
             let bytes = std::alloc::Layout::array::<
                 fsl_replay_base::proof_result::solver_basis::BoundDimension,
             >(exhaustive.len())
-            .map_err(|_| crate::CauseCodecError::PathAdmissionSizeOverflow)?
+            .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?
             .size();
             storage(owner, bytes)?;
             let mut dimensions = Vec::new();
             dimensions
                 .try_reserve_exact(exhaustive.len())
-                .map_err(|_| crate::CauseCodecError::ProofBasisAllocation { requested: bytes })?;
+                .map_err(|_| CauseCodecError::ProofBasisAllocation { requested: bytes })?;
             dimensions.extend(exhaustive.iter().copied());
             FundedBasis::BoundedSolver {
                 method: *method,

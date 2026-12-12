@@ -24,7 +24,7 @@ use super::key::{extent_class_spelling, ExtentClass, FairnessKey, KeyWireError};
 use super::request::{
     EnvironmentRecord, PremiseResult, RecordSupplies, SettlementRequest, SlotFill,
 };
-use fsl_replay_outcome::outcome::ItemLabel;
+use fsl_replay_base::outcome::label::ItemLabel;
 use fsl_replay_base::proof_result::{
     Certification, CertificationPolicy, IncompleteCause, InconclusiveCause, PremiseOutcome,
     SettlementBasis, TerminalValue, TransferReason, UnavailabilityCause,
@@ -632,7 +632,7 @@ pub(super) fn item_outcome(
     }
     let proved = label == ItemLabel::Proved;
     let cause = match value {
-        TerminalValue::Inconclusive(_) => fsl_replay_outcome::outcome::OutcomeItem::cause_value(&result.record)
+        TerminalValue::Inconclusive(_) => fsl_replay_outcome::outcome::cause_value(&result.record)
             .map(|value| PlannerCause::Wire {
                 member: "cause",
                 value: Arc::new(value),
@@ -646,7 +646,7 @@ pub(super) fn item_outcome(
                 value: Arc::new(diagnostic.clone()),
             })
             .or_else(|| {
-                fsl_replay_outcome::outcome::OutcomeItem::cause_value(&result.record).map(|value| PlannerCause::Wire {
+                fsl_replay_outcome::outcome::cause_value(&result.record).map(|value| PlannerCause::Wire {
                     member: "cause",
                     value: Arc::new(value),
                 })
@@ -657,7 +657,7 @@ pub(super) fn item_outcome(
             .as_ref()
             .map_or_else(
                 || {
-                    fsl_replay_outcome::outcome::OutcomeItem::cause_value(&result.record).map(|value| {
+                    fsl_replay_outcome::outcome::cause_value(&result.record).map(|value| {
                         PlannerCause::Wire {
                             member: "cause",
                             value: Arc::new(value),
