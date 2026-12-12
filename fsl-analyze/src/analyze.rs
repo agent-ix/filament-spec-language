@@ -764,7 +764,11 @@ pub use fsl_replay::SubjectBinding;
 pub use fsl_replay::{checked_subject, subject_binding, subject_run_limits};
 
 /// [`checked_subject`] of a producer's model subject, with its proof bounds.
-pub use crate::engine_kernel::subject::checked_model_subject;
+pub fn checked_model_subject<'a>(
+    subject: &fsl_eval::model_subject::ModelSubject<'a>,
+) -> Option<fsl_replay::CheckedSubject<'a>> {
+    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+}
 
 /// The binding of each of `subjects`, in order: what a product closure
 /// request carries per alias (FR-1051 "No producer objects").

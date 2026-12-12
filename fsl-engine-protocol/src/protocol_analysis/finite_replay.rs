@@ -1045,6 +1045,7 @@ impl Run<'_, '_> {
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
         cancel: &filament_exact::Cancel,
         materializer: &mut dyn FiniteReplayMaterializer,
+        subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<fsl_replay::CheckedSubject<'s>>,
     ) -> Result<RefutedClaim, ReplayFault> {
         let subject = self.subject.subject(over.clone())?;
         let roles: Vec<(String, String)> = subject
@@ -1088,6 +1089,7 @@ impl Run<'_, '_> {
         };
         let certificate =
             fsl_engine_kernel::model_check::protocol_certificate::protocol_certificate_request(
+                subject_builder,
                 self.subject.subject(over.clone())?,
                 &[],
                 item,
@@ -1214,6 +1216,7 @@ pub fn replay_trace(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &filament_exact::Cancel,
     materializer: &mut dyn FiniteReplayMaterializer,
+    subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<fsl_replay::CheckedSubject<'s>>,
 ) -> Result<FiniteReplayReport, ReplayFault> {
     let subject = run.subject;
     Ok(match subject.replay(trace)? {
@@ -1241,6 +1244,7 @@ pub fn replay_trace(
                 output_owner,
                 cancel,
                 materializer,
+                subject_builder,
             )?;
             FiniteReplayReport::UndefinedStep {
                 refuted: Box::new(refuted),
@@ -1266,6 +1270,7 @@ pub fn replay_trace(
                         output_owner,
                         cancel,
                         materializer,
+                        subject_builder,
                     )?)
                 }
                 None => None,
@@ -1371,6 +1376,7 @@ impl<'a> PackageFiniteReplay<'a> {
         cancel: &filament_exact::Cancel,
         materializer: &mut dyn FiniteReplayMaterializer,
         no_letters: &dyn ModelLetters,
+        subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<fsl_replay::CheckedSubject<'s>>,
     ) -> Result<RefutedClaim, ReplayFault> {
         let model = ModelSystem::new(self.simulation())
             .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
@@ -1482,6 +1488,7 @@ impl<'a> PackageFiniteReplay<'a> {
         };
         let certificate =
             fsl_engine_kernel::model_check::protocol_certificate::protocol_certificate_request(
+                subject_builder,
                 subject,
                 &[],
                 item,
@@ -1562,6 +1569,7 @@ pub fn package_replay_trace<'a>(
     cancel: &filament_exact::Cancel,
     materializer: &mut dyn FiniteReplayMaterializer,
     no_letters: &dyn ModelLetters,
+    subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<fsl_replay::CheckedSubject<'s>>,
 ) -> Result<FiniteReplayReport, ReplayFault> {
     let input = run.package.input();
     let binding = &run.binding;
@@ -1699,6 +1707,7 @@ pub fn package_replay_trace<'a>(
                     cancel,
                     materializer,
                     no_letters,
+                    subject_builder,
                 )?;
                 return Ok(FiniteReplayReport::UndefinedStep {
                     refuted: Box::new(refuted),
@@ -1715,6 +1724,7 @@ pub fn package_replay_trace<'a>(
                         cancel,
                         materializer,
                         no_letters,
+                        subject_builder,
                     )?),
                     None => None,
                 };

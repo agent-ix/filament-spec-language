@@ -60,8 +60,8 @@ pub use check::choose_protocol_ample_for_test;
 #[doc(hidden)]
 pub use check::ProtocolFinalizer;
 pub use check::{
-    check_model, check_protocol, check_protocol_constrained, protocol_certificate_request,
-    ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,
+    check_model, check_protocol, check_protocol_constrained, ModelCheckRequest,
+    ModelCheckRequestIdentity, ProtocolCheckRequest,
 };
 #[doc(hidden)]
 pub use check::{

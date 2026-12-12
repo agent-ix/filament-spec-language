@@ -160,6 +160,7 @@ fn config_request<'a>(
     meter: ScalarLimits,
 ) -> CertificateRequest<'a> {
     fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+        fsl_analyze::analyze::checked_model_subject,
         &world.subject(meter),
         &[],
         &ModelCheckItem::Clause {
@@ -743,6 +744,7 @@ fn unit_check(
     subject.simulation.meter = meter;
     check(
         &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            fsl_analyze::analyze::checked_model_subject,
             &subject,
             &[],
             &ModelCheckItem::Clause {
@@ -1081,6 +1083,7 @@ impl<'p> Production<'p> {
     /// The checker's request for the clause read through `letters`.
     fn request(&self, letters: &'p dyn ModelLetters) -> CertificateRequest<'p> {
         fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            fsl_analyze::analyze::checked_model_subject,
             &self.world.unlimited(),
             &[],
             &ModelCheckItem::Clause {

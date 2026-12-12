@@ -221,6 +221,7 @@ pub(crate) fn finite_replay_item<'a>(
                 output_owner,
                 cancel,
                 &mut materializer,
+                crate::analyze::checked_model_subject,
             ) {
                 Ok(report) => Ok(EngineReport::FiniteReplay(Box::new(report))),
                 Err(error @ super::finite_replay::ReplayFault::Settlement(_)) => {
@@ -280,6 +281,7 @@ pub(crate) fn package_finite_replay_item<'a>(
                 cancel,
                 &mut materializer,
                 &no_letters,
+                crate::analyze::checked_model_subject,
             ) {
                 Ok(report) => Ok(EngineReport::FiniteReplay(Box::new(report))),
                 Err(error @ super::finite_replay::ReplayFault::Settlement(_)) => {

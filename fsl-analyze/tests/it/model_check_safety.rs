@@ -478,6 +478,7 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
         },
         stutter_closure: false,
         certificate: fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            fsl_analyze::analyze::checked_model_subject,
             &world.subject(&["a", "b"], UNLIMITED),
             &temporal_clock_selections,
             &ModelCheckItem::Clause {
@@ -1865,6 +1866,7 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
     .expect("the package lists the clause");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+        fsl_analyze::analyze::checked_model_subject,
         &world.subject(&["c"], UNLIMITED),
         &temporal_clock_selections,
         &ModelCheckItem::Clause {

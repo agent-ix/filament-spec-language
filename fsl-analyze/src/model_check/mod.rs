@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public facade for the explicit-state engine and its analyzer-side SMT adapter.
 
+use ix_trace_rs::implements;
+
 #[cfg(feature = "test-support")]
 pub(crate) use fsl_engine_explicit::model_check::check_protocol_finalizing;
 #[cfg(all(test, feature = "test-support"))]
@@ -12,19 +14,18 @@ pub use fsl_engine_explicit::model_check::{
     check_and_settle_state_graph_with_accounting, check_hyper, check_model, check_model_relation,
     check_model_relation_input, check_protocol, check_protocol_constrained, check_refinement,
     check_single_existential, check_state_graph, closure, generators, instance_groups,
-    not_preserving, preserves, protocol_certificate_request, retain, retain_reduced, unoffered,
-    AbstractProtocolBinding, Ample, Atoms, Choice, ClosureRefusal, ExploredStateGraph,
-    FingerprintBits, FingerprintOptions, FingerprintSeed, GraphEdge, GraphExploration, GraphNode,
-    GraphStats, HyperCheckRequest, HyperRefusal, InstanceGroup, LivenessRefusal, ModelCheckRefusal,
-    ModelCheckRequest, ModelCheckRequestIdentity, ModelRelationCheckRequest, ModelRelationInput,
-    ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats, Por, PredicateLabel, Product,
-    ProductFinding, ProductKey, ProductReconstruction, ProductState, ProductStateId,
-    ProductTransition, PropertyComponent, ProtocolCheckRequest, RefinementCheckRequest,
-    RequestRefusal, RetainError, RetainedEdge, RetainedGraph, RetainedState,
-    RetainedTransitionSystem, SettledStateGraphRun, SingleExistentialRequest, SingleExistentialRun,
-    SpillStorageError, StateGraphItem, StateGraphNodeIndex, StateGraphPipelineRefusal,
-    StateGraphRequest, StateGraphRun, StateRebuildError, SubjectContext, SubjectIdentity,
-    TableForm,
+    not_preserving, preserves, retain, retain_reduced, unoffered, AbstractProtocolBinding, Ample,
+    Atoms, Choice, ClosureRefusal, ExploredStateGraph, FingerprintBits, FingerprintOptions,
+    FingerprintSeed, GraphEdge, GraphExploration, GraphNode, GraphStats, HyperCheckRequest,
+    HyperRefusal, InstanceGroup, LivenessRefusal, ModelCheckRefusal, ModelCheckRequest,
+    ModelCheckRequestIdentity, ModelRelationCheckRequest, ModelRelationInput, ModelRelationOutcome,
+    ModelRelationRefusal, ModelRelationStats, Por, PredicateLabel, Product, ProductFinding,
+    ProductKey, ProductReconstruction, ProductState, ProductStateId, ProductTransition,
+    PropertyComponent, ProtocolCheckRequest, RefinementCheckRequest, RequestRefusal, RetainError,
+    RetainedEdge, RetainedGraph, RetainedState, RetainedTransitionSystem, SettledStateGraphRun,
+    SingleExistentialRequest, SingleExistentialRun, SpillStorageError, StateGraphItem,
+    StateGraphNodeIndex, StateGraphPipelineRefusal, StateGraphRequest, StateGraphRun,
+    StateRebuildError, SubjectContext, SubjectIdentity, TableForm,
 };
 pub(crate) use fsl_engine_explicit::model_check::{
     check_hyper_capturing_reductions, check_model_relation_input_with_accounting,
@@ -44,3 +45,29 @@ pub use fsl_engine_explicit::model_check::{digital, manifest};
 
 /// Analyzer-side SMT request binding and settlement adapter.
 pub mod smt;
+
+/// Build a protocol certificate request from the run's plain subject data.
+/// A package-route clause supplies its claim occurrence; a source-route
+/// clause can be located in its checked package. No letters or evaluator
+/// from the run are retained in the request.
+#[implements("FR-1051-AC-4")]
+pub fn protocol_certificate_request<'a>(
+    subject: fsl_eval::model_subject::ProtocolSubject<'a>,
+    temporal_clock_selections: &'a [fsl_package_base::TemporalClockSelection],
+    item: fsl_replay::ModelCheckItem<'_>,
+    max_store_buffer: Option<u64>,
+    max_messages: Option<u64>,
+    max_live_instances: Option<u64>,
+    claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
+) -> Option<fsl_replay::ProtocolCertificateRequest<'a>> {
+    fsl_engine_kernel::model_check::protocol_certificate::protocol_certificate_request(
+        crate::analyze::checked_model_subject,
+        subject,
+        temporal_clock_selections,
+        item,
+        max_store_buffer,
+        max_messages,
+        max_live_instances,
+        claim,
+    )
+}
