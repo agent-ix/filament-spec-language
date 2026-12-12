@@ -62,6 +62,7 @@ mod refinement_fixture;
 mod time_lock_item;
 mod timed_admitted_program_route;
 mod timed_hidden_candidates;
+mod timed_probability_checker;
 mod timed_product_certificate;
 mod timed_refinement;
 mod timed_refinement_certificate;
@@ -69,6 +70,7 @@ mod timed_refinement_liveness;
 mod timed_state_graph;
 #[path = "../support/timed_world.rs"]
 mod timed_world;
+mod timed_zone_checker;
 mod undefined_guard_refutes;
 #[path = "../support/units.rs"]
 mod units;

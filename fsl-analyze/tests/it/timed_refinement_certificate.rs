@@ -271,10 +271,13 @@ fn a_timed_abstract_refinement_returns_a_replayable_certificate() {
     );
 
     let mut altered = certificate.clone();
-    crate::timed_world::edit_zone(&mut altered.nodes[certificate.initials[0]].zone, |zone| {
-        zone.reset(2, &Integer::one())
-            .expect("the auxiliary clock is a zone clock");
-    });
+    crate::timed_zone_checker::edit_zone(
+        &mut altered.nodes[certificate.initials[0]].zone,
+        |zone| {
+            zone.reset(2, &Integer::one())
+                .expect("the auxiliary clock is a zone clock");
+        },
+    );
     assert!(matches!(
         verdict(&world, &altered),
         ZoneCertificateVerdict::Rejected(_)
@@ -930,7 +933,7 @@ fn a_forged_step_level_locked_entry_that_diverges_is_a_bad_state() {
         .expect("the locked entry node");
     forged.obligation = obligation(&live);
     let dim = forged.nodes[entry].zone.dim();
-    crate::timed_world::edit_zone(&mut forged.nodes[entry].zone, |zone| {
+    crate::timed_zone_checker::edit_zone(&mut forged.nodes[entry].zone, |zone| {
         *zone = Zone::universe(dim);
     });
     assert_zone_verdict!(
@@ -970,10 +973,13 @@ fn a_hidden_field_timed_abstract_refinement_returns_a_replayable_certificate() {
     );
 
     let mut altered = certificate.clone();
-    crate::timed_world::edit_zone(&mut altered.nodes[certificate.initials[0]].zone, |zone| {
-        zone.reset(2, &Integer::one())
-            .expect("the auxiliary clock is a zone clock");
-    });
+    crate::timed_zone_checker::edit_zone(
+        &mut altered.nodes[certificate.initials[0]].zone,
+        |zone| {
+            zone.reset(2, &Integer::one())
+                .expect("the auxiliary clock is a zone clock");
+        },
+    );
     assert!(matches!(
         verdict(&world, &altered),
         ZoneCertificateVerdict::Rejected(_)

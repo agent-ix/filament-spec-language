@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use crate::counter;
+use crate::counter::CounterStarts as _;
+use filament_exact::Cancel;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
+use fsl_eval::model_subject::{ModelLetters, ModelSubject};
+use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::model::{ClauseLetters, PackageModelInput};
+use fsl_package::{EmitLimits, EmitRequest, V2ReadLimits};
+use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
+use ix_trace_rs::trace;
+
+fn routes(
+    formula: &str,
+    control: impl Fn(
+        &ModelSubject<'_>,
+        &filament_checked::model::temporal::CheckedTemporalClause,
+        &ClauseLetters<'_, '_>,
+        &OccurrenceKey,
+    ),
+) {
+    let document = counter::document(false);
+    let (package, _) = counter::package_with_activated_clause(
+        &document,
+        counter::CONTRACT,
+        "Capture",
+        "on origin",
+        formula,
+    );
+    let mut documents = crate::shared_world::ModelDocuments::new(document);
+    let initial = vec![documents.start("initial", &[("c", 0)])];
+    let source = counter::subject(&package, &documents, initial, &["c"], counter::UNLIMITED);
+    let system = ModelSystem::new(source.simulation.clone()).expect("source subject admits");
+    let node = &package.checked().temporal_clauses()[0];
+    let claim = fsl_replay::node_occurrence(node);
+    let letters = system.clause_letters(node).expect("source letters");
+    control(&source, node.clause(), &letters, &claim);
+
+    let emit = EmitLimits::fixture();
+    let emission = fsl_package::emit(&package, &EmitRequest::original(emit)).expect("emission");
+    let limits = V2ReadLimits::bounded(1 << 24);
+    let read = fsl_package::read_evaluation_emission(
+        &package,
+        &emission,
+        fsl_semantics::library::LibraryName::new(package.checked().package_name())
+            .expect("package name"),
+        &documents.packages,
+        limits,
+        emit,
+        fsl_package::SourceWitnessSupplier::new(&emission),
+    )
+    .expect("strict package read");
+    let mut budget = limits.native_join_limits().budget();
+    let supply = fsl_package::source_supply(&read, &mut budget).expect("original source witnesses");
+    let bare = supply.bare(&read, &mut budget).expect("witnesses join");
+    let owner = PackageModelInput::of(&bare, &documents.packages, source.simulation.normalization)
+        .expect("package model input")
+        .with_reference_budget(
+            std::sync::Arc::new(std::sync::Mutex::new(budget)),
+            filament_semantic_value::identity_limits::IdentityLimits {
+                input_bytes: 1 << 24,
+            },
+        );
+    let (clause, _) = owner
+        .temporal_clause_with_source(&claim, 10_000)
+        .expect("package clause");
+    let mut packaged = source;
+    packaged.simulation.input = owner.input();
+    let system = ModelSystem::new(packaged.simulation.clone()).expect("package subject admits");
+    let letters = system
+        .package_clause_letters(&clause, claim.node())
+        .expect("package letters");
+    control(&packaged, &clause, &letters, &claim);
+}
+
+fn run(
+    subject: &ModelSubject<'_>,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    letters: &dyn ModelLetters,
+) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    check_model(
+        ModelCheckRequest {
+            subject: ModelSubject {
+                simulation: subject.simulation.clone(),
+                proof_bounds: subject.proof_bounds.clone(),
+            },
+            workers: 1,
+            temporal_clock_selections: &[],
+            item: ModelCheckItem::Clause { clause, letters },
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            reductions: Default::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        },
+        &Cancel::new(),
+    )
+}
+
+#[test]
+#[trace("FR-337-AC-12")]
+fn production_capture_lanes_preserve_the_unbounded_capture_denial() {
+    routes(
+        "capture n: Integer = c.value; always holds(c.value >= n)",
+        |subject, clause, letters, _| {
+            let refusal = run(subject, clause, letters).expect_err("unbounded capture refused");
+            assert!(
+                matches!(refusal, ModelCheckRefusal::CaptureRead { clause, capture }
+                if clause == "Capture" && capture == "n")
+            );
+            assert_eq!(letters.observations(), 0, "denial precedes any observation");
+        },
+    );
+}
+
+#[test]
+#[trace("FR-337-AC-12", "FR-338-AC-27")]
+fn production_capture_lanes_decide_and_retain_a_checked_certificate() {
+    routes(
+        "always holds(c.value >= 0)",
+        |subject, clause, letters, _| {
+            assert!(matches!(
+                run(subject, clause, letters).expect("capture-free run"),
+                ModelCheckOutcome::Holds { .. }
+            ));
+        },
+    );
+    routes(
+        "capture n: Int[0, 3] = c.value; always holds(c.value >= n)",
+        |subject, clause, letters, claim| {
+            let outcome = run(subject, clause, letters).expect("bounded capture decides");
+            let ModelCheckOutcome::Holds {
+                certificate: fsl_replay::ProofCertificate::Closure(certificate),
+                ..
+            } = outcome
+            else {
+                panic!("bounded capture retains a closure certificate: {outcome:?}");
+            };
+            assert!(!certificate.states.is_empty());
+            let request = ModelCheckRequest::certificate_request_over(
+                |subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                },
+                subject,
+                &[],
+                &ModelCheckItem::Clause { clause, letters },
+                Some(claim),
+                Default::default(),
+            )
+            .expect("checker request names the actual source/package owner");
+            assert!(matches!(
+                fsl_replay::check_closure(
+                    &request,
+                    &certificate,
+                    &ModelCheckLimits::default(),
+                    &Cancel::new()
+                )
+                .expect("independent checker runs"),
+                fsl_replay::TemporalCertificateCheck::Accepted
+            ));
+            for state in &certificate.states {
+                let key: serde_json::Value =
+                    serde_json::from_slice(state.automaton_state.as_bytes())
+                        .expect("canonical automaton key");
+                let branches = key[2][1].as_array().expect("safety branches");
+                assert!(!branches.is_empty());
+                for branch in branches {
+                    let obligations = branch[0].as_array().expect("obligations");
+                    assert!(!obligations.is_empty());
+                    for obligation in obligations {
+                        let vector = obligation
+                            .as_array()
+                            .expect("obligation")
+                            .last()
+                            .expect("capture vector");
+                        assert_eq!(vector[0], "captures");
+                        assert_eq!(vector[1].as_array().expect("read captures").len(), 1);
+                        assert_eq!(
+                            vector[1][0][1],
+                            serde_json::json!({"type":"integer","value":"0"})
+                        );
+                        assert!(vector[2].is_null());
+                    }
+                }
+            }
+        },
+    );
+}

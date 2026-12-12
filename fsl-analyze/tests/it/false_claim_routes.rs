@@ -105,7 +105,7 @@ const CORPUS: &[Entry] = &[
     Entry {
         route: "R-27",
         ticket: "QSL-3478",
-        file: "../fsl-engine-zone/src/zone_check/certificate/false_claim_tests.rs",
+        file: "tests/it/zone_certificate/false_claim_tests.rs",
         test: "seed_qsl_3478_always_possible_forgery_is_rejected",
         asserts: "RankBroken",
         forged: true,
@@ -113,7 +113,7 @@ const CORPUS: &[Entry] = &[
     Entry {
         route: "R-28",
         ticket: "QSL-3478",
-        file: "../fsl-engine-zone/src/zone_check/certificate/false_claim_tests.rs",
+        file: "tests/it/zone_certificate/false_claim_tests.rs",
         test: "seed_qsl_3478_unique_path_is_decided_violated",
         asserts: "Violated",
         forged: false,
@@ -257,7 +257,7 @@ const CORPUS: &[Entry] = &[
     Entry {
         route: "R-26",
         ticket: "QSL-3550",
-        file: "../fsl-engine-zone/src/zone_check/certificate/false_claim_tests.rs",
+        file: "tests/it/zone_certificate/false_claim_tests.rs",
         test: "r26_possible_certificate_of_the_refuted_claim_is_decided_violated",
         asserts: "Violated",
         forged: false,

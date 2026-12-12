@@ -35,6 +35,7 @@ use fsl_semantics::model::observation::{declared_type_universe_for, ObservationL
 use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use serde_json::{json, Value as Json};
 
+#[path = "prob_world/native_operations.rs"]
 pub(crate) mod native_operations;
 
 /// Cancel a request at its first dense elimination poll, after row conversion.

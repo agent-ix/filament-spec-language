@@ -325,7 +325,7 @@ fn the_zone_search_frees_an_absent_option_clock() {
             .nodes
             .iter()
             .filter(|node| {
-                let zone = crate::timed_world::zone_of(&node.zone);
+                let zone = crate::timed_zone_checker::zone_of(&node.zone);
                 (1..zone.dim()).any(|clock| free(&zone, clock))
             })
             .count(),

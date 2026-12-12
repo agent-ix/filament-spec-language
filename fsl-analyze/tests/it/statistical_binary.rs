@@ -29,6 +29,7 @@ mod statistical_model;
 mod statistical_settlement;
 mod statistical_witness_support;
 mod statistical_witness_wire;
+mod timed_probability_checker;
 #[path = "../support/timed_world.rs"]
 mod timed_world;
 mod ue6_statistical;

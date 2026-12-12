@@ -33,6 +33,7 @@ mod state_space_oracle;
 #[path = "../support/state_space_oracle.rs"]
 mod state_space_oracle_support;
 mod timed_oracle;
+mod timed_probability_checker;
 #[path = "../support/timed_world.rs"]
 mod timed_world;
 #[path = "../support/units.rs"]
