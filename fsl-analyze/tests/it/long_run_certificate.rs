@@ -147,6 +147,7 @@ fn assert_long_run_dense_limit(name: &str) {
         IdentityLimits::default(),
         &mut admission,
         &cancel,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
     )
     .expect("the product fits the working storage bound") else {
         panic!("the long-run product must build");

@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original authored constants and carry-closed region caps.
 
+use crate::exact_probabilistic::route::ProbabilityFunding;
 use filament_checked::model::probabilistic::DelayDistribution;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::Weighting;
 use filament_exact::{IntegerDecimalBudget, Rational, Reservation};
 use fsl_eval::simulation::model::{ModelKeyError, TimedSystem};
-use fsl_replay::{
-    ExactProbLimits, ModelCheckLimit, ProbabilityDocumentError, ProbabilityKeyAdmission,
-};
+use fsl_replay::{ExactProbLimits, ModelCheckLimit, ProbabilityDocumentError};
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -28,7 +27,7 @@ fn limit(limit: ModelCheckLimit, value: u64) -> Error {
     .into()
 }
 
-fn denied(budget: &mut ProbabilityKeyAdmission<'_>) -> ProbabilityDocumentError {
+fn denied<'fund>(budget: &mut impl ProbabilityFunding<'fund>) -> ProbabilityDocumentError {
     budget.refusal(ModelKeyError::Denied)
 }
 
@@ -38,12 +37,12 @@ fn denied(budget: &mut ProbabilityKeyAdmission<'_>) -> ProbabilityDocumentError 
 /// Resets and every Given support contribute denominators, including disabled
 /// nested Fresh constructors, without inventing additional clock boundaries.
 #[implements("FR-196-AC-27", "FR-196-AC-30", "FR-204-AC-45", "FR-924-AC-10")]
-pub fn derive(
+pub fn derive<'fund>(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &filament_exact::Cancel,
-    budget: &mut ProbabilityKeyAdmission<'_>,
+    budget: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<Grid, Error> {
     let ProbForm::LongRunFraction {
         predicate,

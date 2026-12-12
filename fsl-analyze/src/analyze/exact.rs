@@ -13,6 +13,8 @@ use timed_route::{fairness_free_route, region_product, timed_route, TimedRoute};
 mod accounting;
 mod bound_members;
 mod candidate;
+use crate::exact_probabilistic::route::{FundedProbability, ProbabilityFunding};
+use candidate::build_product;
 mod chain_search;
 #[cfg(test)]
 mod charge_tests;
@@ -1476,6 +1478,7 @@ fn run_timed(
         work.clone(),
         region,
         cancel,
+        candidate::NativeProbabilityOperations,
     ) {
         Ok(built) => built,
         Err(refusal) => return build_refusal(refusal, subject),
@@ -1988,6 +1991,7 @@ pub(super) fn on_each_window_document(
             states: vec![start],
             binding,
         },
+        candidate::NativeProbabilityOperations,
     )
     .map_err(build_failure)?;
     accounting::built(accounting, &built);
@@ -2606,6 +2610,7 @@ fn run_timed_mean(
         work.clone(),
         region,
         cancel,
+        candidate::NativeProbabilityOperations,
     ) {
         Ok(built) => built,
         Err(refusal) => {
@@ -3798,87 +3803,6 @@ fn admit_subjects<'a>(cx: &ProductCx<'a>, shape: &Shape<'_>) -> Step<Admitted<'a
 
 /// The product build of the claim: under the candidate budget where the form
 /// keeps one, with the undefined-read re-exploration of the budgeted builder.
-fn build_product(
-    cx: &ProductCx<'_>,
-    mut request: ProductRequest<'_>,
-    candidate_budget: Option<&mut candidate::CandidateBudget<'_>>,
-    accounting: &mut accounting::Capture,
-) -> Step<(ProbBuild, Option<PropertyMonitor>)> {
-    let claim = cx.claim;
-    let limits = cx.limits;
-    let cancel = cx.cancel;
-    let work = &cx.work;
-    let simulation = &cx.simulation;
-    let subject = cx.subject();
-    let built = if let Some(budget) = candidate_budget {
-        use crate::exact_probabilistic::{
-            build_retaining_monitor_with_budget_in_scope, BudgetedProductError,
-        };
-        record_work_checkpoint(ExactWorkPhase::ProofOnlyBuild, work, false);
-        let identity = budget.identity;
-        let mut admission = budget.admission();
-        let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
-        match build_retaining_monitor_with_budget_in_scope(
-            accounting::product(accounting, request),
-            identity,
-            &mut admission,
-            work.clone(),
-            cancel,
-        ) {
-            Ok(built) => built,
-            Err(BudgetedProductError::Product(error)) => {
-                return stop(build_refusal(error, subject))
-            }
-            Err(BudgetedProductError::Key(error)) => {
-                return stop(document_failure_at_claim(
-                    admission.refusal(error),
-                    subject,
-                    claim,
-                ));
-            }
-            Err(BudgetedProductError::Undefined(_)) => {
-                record_work_checkpoint(ExactWorkPhase::ProofOnlyBuild, work, true);
-                // The proof-only budgeted builder does not retain a failing path.
-                // Re-explore only that case under the same finite state, edge,
-                // expansion and evaluation limits; keys are bounded by the
-                // model identity owner, then admitted again by native replay.
-                let undefined_request = ProductRequest {
-                    subject: fsl_eval::model_subject::ModelSubject {
-                        simulation: simulation.clone(),
-                        proof_bounds,
-                    },
-                    claim,
-                    limits,
-                };
-                record_work_checkpoint(ExactWorkPhase::UndefinedReexploration, work, false);
-                let result = build_retaining_monitor_in_scope(
-                    accounting::product(accounting, undefined_request),
-                    work.clone(),
-                    cancel,
-                );
-                record_work_checkpoint(
-                    ExactWorkPhase::UndefinedReexploration,
-                    work,
-                    result.is_ok(),
-                );
-                match result {
-                    Ok(built) => built,
-                    Err(error) => return stop(build_refusal(error, subject)),
-                }
-            }
-        }
-    } else {
-        match build_retaining_monitor_in_scope(
-            accounting::product(accounting, request),
-            work.clone(),
-            cancel,
-        ) {
-            Ok(built) => built,
-            Err(error) => return stop(build_refusal(error, subject)),
-        }
-    };
-    Ok(built)
-}
 
 /// The product the build settled on, its lower completion when the build
 /// stopped partway, and the property monitor it kept.

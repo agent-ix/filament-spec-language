@@ -29,11 +29,110 @@ use fsl_eval::simulation::model::{
     workload_mean_time, ClaimForm, DelayClass, ModelSystem, PredicateReading, ReadFrom,
     RouteConditions, TimedSystem,
 };
-use fsl_replay::ProbabilityKeyAdmission;
 use ix_trace_rs::implements;
 use num_traits::Zero;
 
 use super::digital;
+
+#[cfg(test)]
+pub(super) mod native_test_operations;
+
+#[cfg(test)]
+use fsl_replay::ProbabilityKeyAdmission;
+
+/// The caller's native operations on each existing probability accounting view.
+///
+/// A view borrows the supplied meter, cumulative storage and cancellation. The
+/// caller never substitutes a new work allowance or resets the storage prefix.
+pub trait ProbabilityOperations: Copy {
+    /// A native view borrowing one original caller scope.
+    type Admission<'a>: FundedProbability<'a>;
+
+    /// Borrow the original scope for one or more native operations.
+    fn admission<'a>(
+        &self,
+        meter: &'a mut filament_exact::Meter,
+        storage: &'a mut u64,
+        storage_bound: u64,
+        cancel: &'a Cancel,
+    ) -> Self::Admission<'a>;
+}
+
+/// Native identity operations funded by the caller's original probability scope.
+///
+/// Implementations retain the original meter, cumulative storage, cancellation
+/// handle and first refusal. The producer supplies geometry and physical sums;
+/// the caller supplies their native encoding and copying operations.
+pub trait ProbabilityFunding<'a>: fsl_eval::simulation::model::ModelRestoreBudget {
+    /// The original cancellation handle, independent of this mutable borrow.
+    fn cancel(&self) -> &'a Cancel;
+
+    /// Check storage against the cumulative prefix without reserving it.
+    fn check_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied>;
+
+    /// Reserve storage against the cumulative prefix.
+    fn reserve_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied>;
+
+    /// Read canonical identity bytes under the same caller admission.
+    fn read_identity(
+        &mut self,
+        bytes: &[u8],
+        identity: IdentityLimits,
+    ) -> Result<filament_canonical::Document, ModelKeyError>;
+
+    /// Recover the original refusal, including the first admission denial.
+    fn refusal(&mut self, error: ModelKeyError) -> fsl_replay::ProbabilityDocumentError;
+
+    /// Recover the original expansion or key refusal.
+    fn expansion_refusal(
+        &mut self,
+        error: fsl_eval::simulation::model::ModelKeyExpansionError,
+    ) -> fsl_replay::ProbabilityDocumentError;
+}
+
+/// Native codecs and copies on the same funded view as the producer's model work.
+pub trait FundedProbability<'a>: ProbabilityFunding<'a> {
+    /// Encode identity events under the same caller admission.
+    fn encode_identity(
+        &mut self,
+        value: &impl filament_canonical::Encode,
+        identity: IdentityLimits,
+    ) -> Result<Vec<u8>, ModelKeyError>;
+
+    /// Encode a delay accumulator from the producer's physical sums.
+    fn digital_key_with_delay(
+        &mut self,
+        input: fsl_replay::DigitalProductKeyInput,
+        unit: &filament_exact::NodeKey,
+        true_sum: &filament_exact::Rational,
+        total_sum: &filament_exact::Rational,
+        identity: IdentityLimits,
+    ) -> Result<fsl_replay::ProbabilityProductKey, ModelKeyError>;
+
+    /// Encode the producer's general geometry with original native metadata.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Borrow the native encoder's existing inputs."
+    )]
+    fn general_region_key(
+        &mut self,
+        key: &fsl_replay::RegionKey,
+        control: &fsl_replay::GeneralLongRunControl,
+        pending: Option<&[u8]>,
+        model: &[u8],
+        clocks: &[Vec<u8>],
+        binding: Option<&filament_exact::ObjectReference>,
+        unit: &filament_exact::NodeKey,
+        identity: IdentityLimits,
+    ) -> Result<fsl_replay::ProbabilityProductKey, ModelKeyError>;
+
+    /// Copy an original native control under this same admission.
+    fn clone_general_control(
+        &mut self,
+        control: &fsl_replay::GeneralLongRunControl,
+        identity: IdentityLimits,
+    ) -> Result<fsl_replay::GeneralLongRunControl, ModelKeyError>;
+}
 
 /// Each condition a row of the table tests, as EN-5 reads it.
 #[implements("FR-877-AC-7", "FR-877-AC-10", "FR-877-AC-15")]
@@ -115,7 +214,7 @@ pub(super) fn delay_class(
 pub(super) fn delay_class_with_admission(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut dyn ProbabilityFunding<'_>,
 ) -> Result<Option<DelayClass>, super::ProductRefusal> {
     delay_class_in(system, claim, Some(admission))
 }
@@ -124,7 +223,7 @@ pub(super) fn delay_class_with_admission(
 fn delay_class_in(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
-    mut admission: Option<&mut ProbabilityKeyAdmission<'_>>,
+    mut admission: Option<&mut dyn ProbabilityFunding<'_>>,
 ) -> Result<Option<DelayClass>, super::ProductRefusal> {
     if let Some(admission) = admission.as_deref_mut() {
         admission.work(1).map_err(|_| {

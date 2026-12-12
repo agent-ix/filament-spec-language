@@ -2,6 +2,7 @@
 //! Original model-source locks attached only to actual Ready positions.
 
 use super::*;
+use crate::exact_probabilistic::route::ProbabilityOperations;
 use filament_exact::WorkScope;
 
 impl Source {
@@ -16,7 +17,7 @@ impl Source {
         reason = "Borrow the existing physical source, grid and original caller accounting owners."
     )]
     #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-921-AC-33")]
-    pub fn mark_ready_source_locks(
+    pub fn mark_ready_source_locks<N: ProbabilityOperations>(
         &mut self,
         timed: &TimedSystem<'_, '_>,
         claim: fsl_replay::ClaimRef<'_>,
@@ -27,13 +28,14 @@ impl Source {
         storage: &mut u64,
         storage_bound: u64,
         cancel: &Cancel,
+        operations: N,
     ) -> Result<bool, Error> {
         if needed.len() != self.positions.len() {
             return Err(ProbabilityDocumentError::MalformedMember("state").into());
         }
         {
             let mut meter = work.meter();
-            let mut admission = ProbabilityKeyAdmission::new(
+            let mut admission = operations.admission(
                 &mut meter,
                 storage,
                 storage_bound.min(limits.document.storage_bytes),
@@ -75,11 +77,12 @@ impl Source {
                 storage,
                 storage_bound,
                 cancel,
+                operations,
             ) {
                 Ok(source) => source,
                 Err(ProductRefusal::TimedFormShape { .. }) => {
                     let mut meter = work.meter();
-                    let mut admission = ProbabilityKeyAdmission::new(
+                    let mut admission = operations.admission(
                         &mut meter,
                         storage,
                         storage_bound.min(limits.document.storage_bytes),
@@ -92,7 +95,7 @@ impl Source {
         };
         let source = &*self.continuation.insert(source);
         let mut meter = work.meter();
-        let mut admission = ProbabilityKeyAdmission::new(
+        let mut admission = operations.admission(
             &mut meter,
             storage,
             storage_bound.min(limits.document.storage_bytes),
@@ -293,7 +296,7 @@ mod tests {
                         storage,
                         limits.document.storage_bytes,
                         cancel
-                    )
+                    , crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
                     .unwrap());
                 assert!(source
                     .product
@@ -427,7 +430,7 @@ mod tests {
                         storage,
                         limits.document.storage_bytes,
                         cancel,
-                    )
+                     crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
                     .unwrap();
                 assert!(!source.product.decided.iter().any(|(state, _)| *state == root),
                 "repeated positive reset races have a genuinely divergent original continuation");
@@ -483,7 +486,7 @@ mod tests {
                         storage,
                         limits.document.storage_bytes,
                         cancel,
-                    )
+                     crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
                     .unwrap();
                 assert!(
                     source.continuation.is_some(),
@@ -524,7 +527,7 @@ mod tests {
                     }
                     let result = source.mark_ready_source_locks(
                         timed, claim, grid, &needed, limits, work, storage, paid, cancel,
-                    );
+                     crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations);
                     if cancelled {
                         assert!(matches!(
                             result,

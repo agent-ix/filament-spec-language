@@ -48,7 +48,16 @@ mod receipt_tests {
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = Cancel::new();
         let limits = ExactProbLimits::default();
-        let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(false)).unwrap();
+        let mut builder = configured(
+            &system,
+            timed,
+            claim,
+            &limits,
+            &cancel,
+            Some(false),
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        )
+        .unwrap();
         let Err(Halt::Undefined(path)) = builder.explore() else {
             panic!("A at the first original tie makes the target undefined");
         };
@@ -95,7 +104,16 @@ mod receipt_tests {
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = Cancel::new();
         let limits = ExactProbLimits::default();
-        let mut builder = configured(&system, timed, claim, &limits, &cancel, None).unwrap();
+        let mut builder = configured(
+            &system,
+            timed,
+            claim,
+            &limits,
+            &cancel,
+            None,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        )
+        .unwrap();
         let Err(Halt::Undefined(path)) = builder.explore() else {
             panic!("the actual first A post must make P undefined");
         };
@@ -141,7 +159,16 @@ mod receipt_tests {
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = Cancel::new();
         let limits = ExactProbLimits::default();
-        let mut builder = configured(&system, timed, claim, &limits, &cancel, None).unwrap();
+        let mut builder = configured(
+            &system,
+            timed,
+            claim,
+            &limits,
+            &cancel,
+            None,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        )
+        .unwrap();
         let Err(Halt::Undefined(path)) = builder.explore() else {
             panic!("actual undefined source prefix");
         };

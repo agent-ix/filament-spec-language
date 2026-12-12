@@ -2,6 +2,7 @@
 //! A preserved original clock with a finite bound excludes divergent time.
 
 use super::*;
+use crate::exact_probabilistic::route::ProbabilityFunding;
 use filament_checked::model::task::ClockOp;
 
 impl Source {
@@ -14,10 +15,10 @@ impl Source {
     /// edge, numerical policy, fairness condition or predicate value is used.
     #[implements("FR-204-AC-44", "FR-921-AC-33")]
     #[implements("FR-204-AC-45")]
-    pub fn mark_ready_persistent_locks(
+    pub fn mark_ready_persistent_locks<'fund>(
         &mut self,
         timed: &TimedSystem<'_, '_>,
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut impl ProbabilityFunding<'fund>,
     ) -> Result<bool, Error> {
         let count = timed.places().len();
         let states = self.positions.len();

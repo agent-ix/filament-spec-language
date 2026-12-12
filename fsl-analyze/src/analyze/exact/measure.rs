@@ -81,6 +81,7 @@ pub(super) fn run(
             accounting::timed_product(accounting, timed_request),
             work.clone(),
             cancel,
+            candidate::NativeProbabilityOperations,
         ) {
             Ok((ProbBuild::Undefined(path), monitor)) => {
                 return undefined::run(
@@ -130,6 +131,7 @@ pub(super) fn run(
             accounting::product(accounting, request),
             work.clone(),
             cancel,
+            candidate::NativeProbabilityOperations,
         ),
     };
     if let Ok((built, _)) = &built {

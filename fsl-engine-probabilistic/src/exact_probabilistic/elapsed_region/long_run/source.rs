@@ -25,16 +25,19 @@ use fsl_eval::simulation::model::{
 };
 use fsl_replay::{
     ActivationPhase, DigitalTail, GeneralLongRunControl, ProbabilityDocumentError,
-    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
-    ProbabilityProductKey, Schedule,
+    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityProductKey, Schedule,
 };
 
 use super::super::super::super::{
     ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction, ProductKind, ProductRefusal,
 };
+#[cfg(test)]
+use super::super::super::reserve_source_queue_capacity_with;
 use super::super::super::source_collections::{SourceMap, SourceSet};
-use super::super::super::Builder as DigitalBuilder;
 use super::{grid::Grid, Geometry};
+use crate::exact_probabilistic::route::{FundedProbability, ProbabilityFunding};
+#[cfg(test)]
+use fsl_replay::ProbabilityKeyAdmission;
 
 #[path = "source/key.rs"]
 mod key;
@@ -66,10 +69,10 @@ mod continuation;
 mod persistent;
 
 #[implements("FR-204-AC-45")]
-fn admitted_invariants(
+fn admitted_invariants<'fund>(
     timed: &TimedSystem<'_, '_>,
     state: &ModelSimState,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<Vec<fsl_eval::simulation::model::PlaceConstraint>, Error> {
     let cancel = admission.cancel();
     Ok(timed
@@ -78,10 +81,10 @@ fn admitted_invariants(
 }
 
 #[implements("FR-204-AC-45")]
-fn admitted_urgent(
+fn admitted_urgent<'fund>(
     timed: &TimedSystem<'_, '_>,
     state: &ModelSimState,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<bool, Error> {
     let cancel = admission.cancel();
     Ok(timed
@@ -90,10 +93,10 @@ fn admitted_urgent(
 }
 
 #[implements("FR-204-AC-45")]
-fn admitted_quiescent(
+fn admitted_quiescent<'fund>(
     timed: &TimedSystem<'_, '_>,
     state: &ModelSimState,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<bool, Error> {
     let cancel = admission.cancel();
     Ok(timed
@@ -102,11 +105,11 @@ fn admitted_quiescent(
 }
 
 #[implements("FR-204-AC-45")]
-fn admitted_live(
+fn admitted_live<'fund>(
     timed: &TimedSystem<'_, '_>,
     place: &fsl_eval::simulation::model::ClockPlace,
     state: &ModelSimState,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<bool, Error> {
     let cancel = admission.cancel();
     timed
@@ -115,8 +118,8 @@ fn admitted_live(
 }
 
 #[implements("FR-204-AC-45")]
-fn capacity_request(
-    admission: &mut ProbabilityKeyAdmission<'_>,
+fn capacity_request<'fund>(
+    admission: &mut impl ProbabilityFunding<'fund>,
     bytes: Option<usize>,
 ) -> Result<(), ModelKeyError> {
     let bytes = bytes.ok_or(ModelKeyError::SizeOverflow)?;
@@ -126,8 +129,8 @@ fn capacity_request(
 }
 
 #[implements("FR-204-AC-45")]
-pub fn reserve_capacity<T>(
-    admission: &mut ProbabilityKeyAdmission<'_>,
+pub fn reserve_capacity<'fund, T>(
+    admission: &mut impl ProbabilityFunding<'fund>,
     values: &mut Vec<T>,
     additional: usize,
 ) -> Result<(), ProbabilityDocumentError> {
@@ -135,7 +138,7 @@ pub fn reserve_capacity<T>(
         .work(1)
         .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
     let mut reserve = |bytes| capacity_request(admission, bytes);
-    let result = DigitalBuilder::reserve_source_capacity_with(
+    let result = super::super::super::reserve_source_capacity_with(
         values,
         additional,
         &mut Some((&mut reserve, &mut |error| error)),
@@ -144,8 +147,8 @@ pub fn reserve_capacity<T>(
 }
 
 #[implements("FR-204-AC-45")]
-pub fn collection_work(
-    admission: &mut ProbabilityKeyAdmission<'_>,
+pub fn collection_work<'fund>(
+    admission: &mut impl ProbabilityFunding<'fund>,
     units: Option<usize>,
 ) -> Result<(), ProbabilityDocumentError> {
     let units = units
@@ -208,10 +211,10 @@ impl Source {
     /// never supply another opportunity to discard the run.
     #[implements("FR-196-AC-15", "FR-196-AC-16", "FR-204-AC-44", "FSpec-FR-725-AC-15")]
     #[implements("FSpec-FR-421-AC-19")]
-    pub fn waiting_physical_end(
+    pub fn waiting_physical_end<'fund>(
         &self,
         state: ProbStateId,
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut impl ProbabilityFunding<'fund>,
     ) -> Result<bool, Error> {
         admission
             .work(
@@ -225,10 +228,10 @@ impl Source {
 
     #[implements("FR-196-AC-15", "FR-196-AC-16", "FR-204-AC-44", "FSpec-FR-725-AC-15")]
     #[implements("FR-204-AC-45")]
-    pub fn waiting_end_position(
+    pub fn waiting_end_position<'fund>(
         &self,
         state: ProbStateId,
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut impl ProbabilityFunding<'fund>,
     ) -> Result<bool, Error> {
         let mut visit = || {
             admission
@@ -281,11 +284,7 @@ impl Source {
     }
 
     #[implements("FR-196-AC-31", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
-    pub fn schedule_for(
-        &self,
-        state: ProbStateId,
-        choice: &ProductAction,
-    ) -> Option<&Schedule> {
+    pub fn schedule_for(&self, state: ProbStateId, choice: &ProductAction) -> Option<&Schedule> {
         let mut selected = None;
         for edge in self.product.edges.iter().filter(|edge| {
             edge.from == state
@@ -485,7 +484,7 @@ struct Draw<E = ()> {
     effect: E,
 }
 
-struct Builder<'b, 's, 'm, 'a, K> {
+struct Builder<'b, 's, 'm, A, K> {
     system: &'s ModelSystem<'m>,
     timed: &'b TimedSystem<'s, 'm>,
     predicate: &'b CheckedPredicate,
@@ -497,7 +496,7 @@ struct Builder<'b, 's, 'm, 'a, K> {
     scale: u64,
     limits: ProbabilityDocumentLimits,
     cancel: &'b Cancel,
-    admission: ProbabilityKeyAdmission<'a>,
+    admission: A,
     key: K,
     source: Source,
     known: SourceMap<Vec<u8>, usize>,
@@ -507,12 +506,10 @@ struct Builder<'b, 's, 'm, 'a, K> {
     windows: Vec<Option<Rc<Vec<planner::Window>>>>,
 }
 
-impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
+impl<'b, 's, 'm, 'a, A, K> Builder<'b, 's, 'm, A, K>
 where
-    K: FnMut(
-        &Position,
-        &mut ProbabilityKeyAdmission<'a>,
-    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+    A: FundedProbability<'a>,
+    K: FnMut(&Position, &mut A) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
     #[implements("FR-196-AC-30", "FR-204-AC-45", "FSpec-FR-725-AC-20")]
     fn expand_pending(&mut self) -> Result<(), Error> {
@@ -565,7 +562,7 @@ where
 
     #[implements("FR-204-AC-45")]
     fn reserve_capacity<T>(
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut A,
         values: &mut Vec<T>,
         additional: usize,
     ) -> Result<(), Error> {
@@ -574,7 +571,7 @@ where
 
     #[implements("FR-204-AC-45")]
     fn reserve_queue_capacity<T>(
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut A,
         values: &mut VecDeque<T>,
         additional: usize,
     ) -> Result<(), Error> {
@@ -582,7 +579,7 @@ where
             .work(1)
             .map_err(|_| Error::Document(admission.refusal(ModelKeyError::Denied)))?;
         let mut reserve = |bytes| capacity_request(admission, bytes);
-        let result = DigitalBuilder::reserve_source_queue_capacity_with(
+        let result = super::super::super::reserve_source_queue_capacity_with(
             values,
             additional,
             &mut Some((&mut reserve, &mut |error| error)),
@@ -591,20 +588,14 @@ where
     }
 
     #[implements("FR-204-AC-45")]
-    fn retained_buffer<T>(
-        admission: &mut ProbabilityKeyAdmission<'_>,
-        count: usize,
-    ) -> Result<Vec<T>, Error> {
+    fn retained_buffer<T>(admission: &mut A, count: usize) -> Result<Vec<T>, Error> {
         let mut values = Vec::new();
         Self::reserve_capacity(admission, &mut values, count)?;
         Ok(values)
     }
 
     #[implements("FR-204-AC-45")]
-    fn copied_scalars<T: Copy>(
-        admission: &mut ProbabilityKeyAdmission<'_>,
-        original: &[T],
-    ) -> Result<Vec<T>, Error> {
+    fn copied_scalars<T: Copy>(admission: &mut A, original: &[T]) -> Result<Vec<T>, Error> {
         let mut values = Self::retained_buffer(admission, original.len())?;
         Self::collection_work(admission, Some(original.len()))?;
         values.extend_from_slice(original);
@@ -612,16 +603,13 @@ where
     }
 
     #[implements("FR-204-AC-45")]
-    fn collection_work(
-        admission: &mut ProbabilityKeyAdmission<'_>,
-        units: Option<usize>,
-    ) -> Result<(), Error> {
+    fn collection_work(admission: &mut A, units: Option<usize>) -> Result<(), Error> {
         collection_work(admission, units).map_err(Error::Document)
     }
 
     #[implements("FR-204-AC-45")]
     fn compare_key_bytes(
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut A,
         left: &[u8],
         right: &[u8],
     ) -> Result<std::cmp::Ordering, Error> {
@@ -632,7 +620,7 @@ where
     #[implements("FR-204-AC-45")]
     fn known_id(
         known: &SourceMap<Vec<u8>, usize>,
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut A,
         key: &[u8],
     ) -> Result<Option<usize>, Error> {
         Ok(known
@@ -645,7 +633,7 @@ where
     #[implements("FR-204-AC-45")]
     fn copy_schedule(
         schedule: &Schedule,
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut A,
         cancel: &Cancel,
     ) -> Result<Schedule, Error> {
         Schedule::read_canonical_with_budget(
@@ -658,10 +646,7 @@ where
     }
 
     #[implements("FR-204-AC-45")]
-    fn copy_key_bytes(
-        admission: &mut ProbabilityKeyAdmission<'_>,
-        bytes: &[u8],
-    ) -> Result<Vec<u8>, Error> {
+    fn copy_key_bytes(admission: &mut A, bytes: &[u8]) -> Result<Vec<u8>, Error> {
         Self::collection_work(admission, Some(bytes.len()))?;
         let mut copied = Vec::new();
         Self::reserve_capacity(admission, &mut copied, bytes.len())?;
@@ -671,7 +656,7 @@ where
 
     #[implements("FR-204-AC-45")]
     fn retain_distinct_key(
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut A,
         distinct: &mut SourceSet<Vec<u8>>,
         key: &ProbabilityProductKey,
     ) -> Result<bool, Error> {
@@ -692,9 +677,9 @@ where
     #[implements("FR-204-AC-45")]
     fn copy_owned_instance(
         instance: &ModelInstance,
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut A,
     ) -> Result<ModelInstance, Error> {
-        DigitalBuilder::copy_source_instance_with(instance, |text| {
+        super::super::super::copy_source_instance_with(instance, |text| {
             String::from_utf8(Self::copy_key_bytes(admission, text.as_bytes())?)
                 .map_err(|_| Error::Document(ProbabilityDocumentError::MalformedMember("binding")))
         })
@@ -704,7 +689,7 @@ where
     fn copy_post_key(
         instance: Option<&ModelInstance>,
         key: ProbabilityProductKey,
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut A,
     ) -> Result<Box<ProbKey>, Error> {
         let copied = ProbKey {
             binding: instance
@@ -940,12 +925,10 @@ fn zero() -> Rational {
     Rational::from_integer(Integer::from(0_u64))
 }
 
-impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
+impl<'b, 's, 'm, 'a, A, K> Builder<'b, 's, 'm, A, K>
 where
-    K: FnMut(
-        &Position,
-        &mut ProbabilityKeyAdmission<'a>,
-    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+    A: FundedProbability<'a>,
+    K: FnMut(&Position, &mut A) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
     #[implements("FR-196-AC-25", "FR-204-AC-45")]
     fn record_enabled(&mut self, at: usize) -> Result<(), Error> {
@@ -1524,12 +1507,10 @@ struct LawSite<'g, 'steps> {
     steps: &'steps [fsl_eval::simulation::model::GuardedStep],
 }
 
-impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
+impl<'b, 's, 'm, 'a, A, K> Builder<'b, 's, 'm, A, K>
 where
-    K: FnMut(
-        &Position,
-        &mut ProbabilityKeyAdmission<'a>,
-    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+    A: FundedProbability<'a>,
+    K: FnMut(&Position, &mut A) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
     #[implements("FR-196-AC-25", "FR-204-AC-43")]
     fn laws(&mut self, at: usize) -> Result<Vec<Law>, Error> {
@@ -2071,12 +2052,10 @@ where
     }
 }
 
-impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
+impl<'b, 's, 'm, 'a, A, K> Builder<'b, 's, 'm, A, K>
 where
-    K: FnMut(
-        &Position,
-        &mut ProbabilityKeyAdmission<'a>,
-    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+    A: FundedProbability<'a>,
+    K: FnMut(&Position, &mut A) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
     #[implements("FR-922-AC-14", "FR-204-AC-45")]
     fn cloned_geometry(&mut self, at: usize) -> Result<Geometry, Error> {
@@ -2403,18 +2382,16 @@ where
 /// Workload dispatch retains its original Ready identity shares.
 /// `key` is the shared native wire owner's caller-funded projection only.
 #[implements("FR-196-AC-30", "FR-204-AC-45", "FSpec-FR-725-AC-20")]
-pub(super) fn every_free<'b, 's, 'm, 'a, K>(
+pub(super) fn every_free<'b, 's, 'm, 'a, A, K>(
     subject: Subject<'b, 's, 'm>,
     limits: ProbabilityDocumentLimits,
     cancel: &'b Cancel,
-    admission: ProbabilityKeyAdmission<'a>,
+    admission: A,
     key: K,
 ) -> Result<Source, Error>
 where
-    K: FnMut(
-        &Position,
-        &mut ProbabilityKeyAdmission<'a>,
-    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+    A: FundedProbability<'a>,
+    K: FnMut(&Position, &mut A) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
     let Subject {
         timed,
@@ -2568,7 +2545,7 @@ where
             pending: None,
         };
         let at = builder.intern(position)?;
-        Builder::<K>::reserve_capacity(
+        Builder::<A, K>::reserve_capacity(
             &mut builder.admission,
             &mut builder.source.product.initial,
             1,
@@ -2578,7 +2555,9 @@ where
             builder
                 .instance
                 .as_ref()
-                .map(|instance| Builder::<K>::copy_owned_instance(instance, &mut builder.admission))
+                .map(|instance| {
+                    Builder::<A, K>::copy_owned_instance(instance, &mut builder.admission)
+                })
                 .transpose()?,
             ProbStateId(at),
         ));
@@ -2591,11 +2570,11 @@ where
 
 /// Construct keys from the original source owners without JSON staging.
 #[implements("FR-196-AC-28", "FR-196-AC-30", "FR-204-AC-45")]
-pub fn every_free_native<'b, 's, 'm, 'a>(
+pub fn every_free_native<'b, 's, 'm, 'a, A: FundedProbability<'a>>(
     subject: Subject<'b, 's, 'm>,
     limits: ProbabilityDocumentLimits,
     cancel: &'b Cancel,
-    mut admission: ProbabilityKeyAdmission<'a>,
+    mut admission: A,
 ) -> Result<Source, Error> {
     let timed = subject.timed;
     let grid = subject.grid;
@@ -2836,7 +2815,11 @@ mod tests {
         let copied = {
             let mut admission =
                 ProbabilityKeyAdmission::new(&mut meter, &mut storage, prefix + bytes, &cancel);
-            Builder::<CapacityKey>::copy_owned_instance(&instance, &mut admission).unwrap()
+            Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::copy_owned_instance(
+                &instance,
+                &mut admission,
+            )
+            .unwrap()
         };
         assert_eq!(copied, instance);
         for (original, copied) in fields.iter().zip([
@@ -2851,7 +2834,11 @@ mod tests {
         let error = {
             let mut admission =
                 ProbabilityKeyAdmission::new(&mut meter, &mut storage, spent + bytes - 1, &cancel);
-            Builder::<CapacityKey>::copy_owned_instance(&instance, &mut admission).unwrap_err()
+            Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::copy_owned_instance(
+                &instance,
+                &mut admission,
+            )
+            .unwrap_err()
         };
         assert!(
             matches!(error, Error::Document(ProbabilityDocumentError::Limit {
@@ -2870,14 +2857,17 @@ mod tests {
             let mut admission =
                 ProbabilityKeyAdmission::new(&mut meter, &mut storage, spent, &cancel);
             assert!(
-                matches!(Builder::<CapacityKey>::copy_owned_instance(&instance, &mut admission),
+                matches!(Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::copy_owned_instance(&instance, &mut admission),
                 Err(Error::Document(ProbabilityDocumentError::Accounting(record)))
                     if record.limit_kind == LimitKind::WorkUnits)
             );
             cancel.cancel(CancelCause::Deadline);
             cancel.cancel(CancelCause::Requested);
             assert!(matches!(
-                Builder::<CapacityKey>::copy_owned_instance(&instance, &mut admission),
+                Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::copy_owned_instance(
+                    &instance,
+                    &mut admission
+                ),
                 Err(Error::Document(ProbabilityDocumentError::Cancelled(
                     CancelCause::Deadline
                 )))
@@ -2909,7 +2899,12 @@ mod tests {
                 prefix + fields + layout,
                 &cancel,
             );
-            Builder::<CapacityKey>::copy_post_key(Some(&instance), key, &mut admission).unwrap()
+            Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::copy_post_key(
+                Some(&instance),
+                key,
+                &mut admission,
+            )
+            .unwrap()
         };
         assert_eq!(storage, prefix + fields + layout);
         let certificate = copied.certificate_state.as_ref().unwrap();
@@ -2933,8 +2928,11 @@ mod tests {
             let mut admission =
                 ProbabilityKeyAdmission::new(&mut meter, &mut storage, prefix + key_bytes, &cancel);
             ProbabilityProductKey::from_canonical_bytes(
-                Builder::<CapacityKey>::copy_key_bytes(&mut admission, certificate.as_bytes())
-                    .unwrap(),
+                Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::copy_key_bytes(
+                    &mut admission,
+                    certificate.as_bytes(),
+                )
+                .unwrap(),
             )
         };
         let spent = storage;
@@ -2942,8 +2940,12 @@ mod tests {
         let error = {
             let mut admission =
                 ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
-            Builder::<CapacityKey>::copy_post_key(Some(&instance), next, &mut admission)
-                .unwrap_err()
+            Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::copy_post_key(
+                Some(&instance),
+                next,
+                &mut admission,
+            )
+            .unwrap_err()
         };
         assert!(
             matches!(error, Error::Document(ProbabilityDocumentError::Limit {
@@ -2972,7 +2974,11 @@ mod tests {
             let mut admission =
                 ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 24, &cancel);
             assert_eq!(
-                Builder::<CapacityKey>::copy_key_bytes(&mut admission, &bytes).unwrap(),
+                Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::copy_key_bytes(
+                    &mut admission,
+                    &bytes
+                )
+                .unwrap(),
                 bytes
             );
         }
@@ -3004,7 +3010,10 @@ mod tests {
             };
             let mut admission =
                 ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
-            let result = Builder::<CapacityKey>::copy_key_bytes(&mut admission, &bytes);
+            let result = Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::copy_key_bytes(
+                &mut admission,
+                &bytes,
+            );
             match (case, result) {
                 (0, Ok(copied)) => assert_eq!(copied, bytes),
                 (
@@ -3065,10 +3074,13 @@ mod tests {
                 7_usize,
                 11_usize,
                 &mut admission,
-                Builder::<CapacityKey>::collection_work,
-                Builder::<CapacityKey>::reserve_capacity,
+                Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::collection_work,
+                Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::reserve_capacity,
                 |admission, left, right| {
-                    Builder::<CapacityKey>::collection_work(admission, Some(1))?;
+                    Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::collection_work(
+                        admission,
+                        Some(1),
+                    )?;
                     Ok(left.cmp(right))
                 },
             );
@@ -3530,7 +3542,7 @@ mod tests {
                 limits.storage_bytes,
                 &cancel,
             );
-            let mut builder = Builder::<CapacityKey> {
+            let mut builder = Builder::<ProbabilityKeyAdmission<'_>, CapacityKey> {
                 system: &system,
                 timed: &timed,
                 predicate,
@@ -3616,10 +3628,24 @@ mod tests {
         let mut pending = VecDeque::new();
         let mut labels = Vec::new();
         for value in 0..17_u64 {
-            Builder::<CapacityKey>::reserve_capacity(&mut admission, &mut rows, 1).unwrap();
-            Builder::<CapacityKey>::reserve_queue_capacity(&mut admission, &mut pending, 1)
-                .unwrap();
-            Builder::<CapacityKey>::reserve_capacity(&mut admission, &mut labels, 1).unwrap();
+            Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::reserve_capacity(
+                &mut admission,
+                &mut rows,
+                1,
+            )
+            .unwrap();
+            Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::reserve_queue_capacity(
+                &mut admission,
+                &mut pending,
+                1,
+            )
+            .unwrap();
+            Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::reserve_capacity(
+                &mut admission,
+                &mut labels,
+                1,
+            )
+            .unwrap();
             rows.push(value);
             pending.push_back(value);
             labels.push(value % 2 == 0);
@@ -3632,7 +3658,7 @@ mod tests {
 
         let mut untouched = VecDeque::<usize>::new();
         let mut requests = 0;
-        let error = DigitalBuilder::reserve_source_queue_capacity_with(
+        let error = reserve_source_queue_capacity_with(
             &mut untouched,
             1,
             &mut Some((
@@ -3646,7 +3672,7 @@ mod tests {
         assert_eq!(error, Err(71), "the first original callback error survives");
         assert_eq!(requests, 1);
         assert_eq!((untouched.len(), untouched.capacity()), (0, 0));
-        DigitalBuilder::reserve_source_queue_capacity_with::<_, std::convert::Infallible>(
+        reserve_source_queue_capacity_with::<_, std::convert::Infallible>(
             &mut untouched,
             1,
             &mut None,
@@ -3688,9 +3714,18 @@ mod tests {
             let mut rows = Vec::<u64>::new();
             let mut pending = VecDeque::<usize>::new();
             for error in [
-                Builder::<CapacityKey>::reserve_capacity(&mut admission, &mut rows, 1).unwrap_err(),
-                Builder::<CapacityKey>::reserve_queue_capacity(&mut admission, &mut pending, 1)
-                    .unwrap_err(),
+                Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::reserve_capacity(
+                    &mut admission,
+                    &mut rows,
+                    1,
+                )
+                .unwrap_err(),
+                Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::reserve_queue_capacity(
+                    &mut admission,
+                    &mut pending,
+                    1,
+                )
+                .unwrap_err(),
             ] {
                 match (case, error) {
                     (
@@ -3733,9 +3768,18 @@ mod tests {
         {
             let mut admission =
                 ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 20, &cancel);
-            Builder::<CapacityKey>::reserve_capacity(&mut admission, &mut rows, 1).unwrap();
-            Builder::<CapacityKey>::reserve_queue_capacity(&mut admission, &mut pending, 1)
-                .unwrap();
+            Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::reserve_capacity(
+                &mut admission,
+                &mut rows,
+                1,
+            )
+            .unwrap();
+            Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::reserve_queue_capacity(
+                &mut admission,
+                &mut pending,
+                1,
+            )
+            .unwrap();
         }
         rows.resize(rows.capacity(), 7);
         pending.resize(pending.capacity(), 9);
@@ -3748,9 +3792,18 @@ mod tests {
         let bound = before + u64::try_from(std::mem::size_of::<u64>()).unwrap();
         let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
         for error in [
-            Builder::<CapacityKey>::reserve_capacity(&mut admission, &mut rows, 1).unwrap_err(),
-            Builder::<CapacityKey>::reserve_queue_capacity(&mut admission, &mut pending, 1)
-                .unwrap_err(),
+            Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::reserve_capacity(
+                &mut admission,
+                &mut rows,
+                1,
+            )
+            .unwrap_err(),
+            Builder::<ProbabilityKeyAdmission<'_>, CapacityKey>::reserve_queue_capacity(
+                &mut admission,
+                &mut pending,
+                1,
+            )
+            .unwrap_err(),
         ] {
             assert!(matches!(
                 error,
@@ -4932,7 +4985,12 @@ mod potential_law_tests {
         let copied = originals
             .iter()
             .map(|schedule| {
-                Builder::<CopyKey>::copy_schedule(schedule, &mut admission, &cancel).unwrap()
+                Builder::<ProbabilityKeyAdmission<'_>, CopyKey>::copy_schedule(
+                    schedule,
+                    &mut admission,
+                    &cancel,
+                )
+                .unwrap()
             })
             .collect::<Vec<_>>();
         drop(originals);
@@ -4968,8 +5026,12 @@ mod potential_law_tests {
         {
             let mut admission =
                 ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 30, &cancel);
-            let copied =
-                Builder::<CopyKey>::copy_schedule(original, &mut admission, &cancel).unwrap();
+            let copied = Builder::<ProbabilityKeyAdmission<'_>, CopyKey>::copy_schedule(
+                original,
+                &mut admission,
+                &cancel,
+            )
+            .unwrap();
             assert_eq!(encoded_schedule(&copied), expected);
         }
         let native_spent = storage;
@@ -4982,7 +5044,11 @@ mod potential_law_tests {
                 ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
             match (
                 short,
-                Builder::<CopyKey>::copy_schedule(original, &mut admission, &cancel),
+                Builder::<ProbabilityKeyAdmission<'_>, CopyKey>::copy_schedule(
+                    original,
+                    &mut admission,
+                    &cancel,
+                ),
             ) {
                 (false, Ok(copied)) => {
                     assert_eq!(copied.as_bytes(), expected);
@@ -5037,7 +5103,11 @@ mod potential_law_tests {
             let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, 31, &cancel);
             match (
                 deadline,
-                Builder::<CopyKey>::copy_schedule(&schedules[0], &mut admission, &cancel),
+                Builder::<ProbabilityKeyAdmission<'_>, CopyKey>::copy_schedule(
+                    &schedules[0],
+                    &mut admission,
+                    &cancel,
+                ),
             ) {
                 (false, Err(Error::Document(ProbabilityDocumentError::Accounting(error)))) => {
                     assert_eq!(error.limit_kind, LimitKind::WorkUnits);
@@ -5108,73 +5178,6 @@ mod potential_law_tests {
             "the original Given wait control is materialized"
         );
     }
-
-    #[trace("FR-196-AC-31", "FR-204-AC-45")]
-    #[test]
-    fn genuine_native_fire_copy_stops_at_late_tie_without_refunding_given_prefix() {
-        let source = native_copy_history();
-        let fire = source
-            .positions
-            .iter()
-            .find_map(|position| match &position.control {
-                control @ GeneralLongRunControl::Fire { given, tie, .. }
-                    if given.len() == 3 && tie.len() == 3 =>
-                {
-                    Some(control)
-                }
-                _ => None,
-            })
-            .expect("a genuine complete Fire control");
-        let GeneralLongRunControl::Fire {
-            ready, given, tie, ..
-        } = fire
-        else {
-            unreachable!()
-        };
-        let fire_before = fire.to_json().unwrap();
-        let original_given = source
-            .positions
-            .iter()
-            .find_map(|position| match &position.control {
-                control @ GeneralLongRunControl::Given {
-                    ready: old,
-                    given: rows,
-                    ..
-                } if old == ready && rows == given => Some(control),
-                _ => None,
-            })
-            .expect("a genuine Given counterpart with the same complete prefix");
-        let work = WorkScope::new(crate::timed_world::METER);
-        let cancel = Cancel::new();
-        let mut meter = work.meter();
-        let mut storage = 31;
-        {
-            let mut admission =
-                ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 30, &cancel);
-            let copied = original_given
-                .clone_with_budget(IdentityLimits::default(), &mut admission, &cancel)
-                .map_err(|error| admission.refusal(error))
-                .unwrap();
-            assert_eq!(copied.to_json().unwrap(), original_given.to_json().unwrap());
-        }
-        let given_spent = storage;
-        let mut storage = 31;
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, given_spent, &cancel);
-        let result = fire
-            .clone_with_budget(IdentityLimits::default(), &mut admission, &cancel)
-            .map_err(|error| admission.refusal(error));
-        assert!(matches!(result, Err(ProbabilityDocumentError::Limit {
-            limit: ProbabilityDocumentLimit::StorageBytes, bound, actual,
-        }) if bound == given_spent && actual == given_spent
-            + u64::try_from(tie.len() * std::mem::size_of::<Schedule>()).unwrap()));
-        drop(admission);
-        assert_eq!(
-            storage, given_spent,
-            "all genuine Given fields were copied before the denied tie allocation"
-        );
-        assert_eq!(fire.to_json().unwrap(), fire_before);
-    }
 }
 
 #[cfg(test)]
@@ -5197,10 +5200,13 @@ mod observation_index_tests {
             index,
             (),
             admission,
-            Builder::<NativeKey>::collection_work,
-            Builder::<NativeKey>::reserve_capacity,
+            Builder::<ProbabilityKeyAdmission<'_>, NativeKey>::collection_work,
+            Builder::<ProbabilityKeyAdmission<'_>, NativeKey>::reserve_capacity,
             |admission, left, right| {
-                Builder::<NativeKey>::collection_work(admission, Some(1))?;
+                Builder::<ProbabilityKeyAdmission<'_>, NativeKey>::collection_work(
+                    admission,
+                    Some(1),
+                )?;
                 Ok(left.cmp(right))
             },
         )
@@ -5235,14 +5241,20 @@ mod observation_index_tests {
             assert_eq!(insert(&mut indices, 5, &mut admission).unwrap(), Some(()));
             assert!(indices
                 .get_by(&9, &mut |left, right| {
-                    Builder::<NativeKey>::collection_work(&mut admission, Some(1))?;
+                    Builder::<ProbabilityKeyAdmission<'_>, NativeKey>::collection_work(
+                        &mut admission,
+                        Some(1),
+                    )?;
                     Ok::<_, Error>(left.cmp(right))
                 })
                 .unwrap()
                 .is_some());
             assert!(indices
                 .get_by(&4, &mut |left, right| {
-                    Builder::<NativeKey>::collection_work(&mut admission, Some(1))?;
+                    Builder::<ProbabilityKeyAdmission<'_>, NativeKey>::collection_work(
+                        &mut admission,
+                        Some(1),
+                    )?;
                     Ok::<_, Error>(left.cmp(right))
                 })
                 .unwrap()
@@ -5365,378 +5377,5 @@ mod observation_index_tests {
 }
 
 #[cfg(test)]
-mod planner_buffer_tests {
-    use super::*;
-    use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
-    use ix_trace_rs::trace;
-
-    type NativeKey = fn(
-        &Position,
-        &mut ProbabilityKeyAdmission<'_>,
-    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>;
-
-    #[allow(
-        clippy::type_complexity,
-        reason = "Move genuine native source payloads and the original accounting owners into the buffer controls."
-    )]
-    fn original_planner_payloads() -> (
-        Vec<ProbabilityProductKey>,
-        Position,
-        u64,
-        WorkScope,
-        Cancel,
-        u64,
-    ) {
-        let world = crate::timed_world::general_original_share_world(
-            false,
-            ">= rational(1,4)",
-            "<= rational(3,4)",
-        );
-        let cancel = Cancel::new();
-        let work = WorkScope::new(crate::timed_world::METER);
-        let system =
-            ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
-        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Lower");
-        let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
-            panic!("native delay fraction")
-        };
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
-        let instance = system
-            .claim_bindings(&claim.over().unwrap().1)
-            .unwrap()
-            .into_instances()
-            .pop()
-            .unwrap();
-        let reference = world.reference("c");
-        let exact_limits = crate::exact_probabilistic::ExactProbLimits::default();
-        let limits = ProbabilityDocumentLimits::for_exact(&exact_limits, system.meter_limits());
-        let mut meter = work.meter();
-        let mut storage = 23;
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, &cancel);
-        let grid =
-            super::super::grid::derive(&timed, claim, &exact_limits, &cancel, &mut admission)
-                .unwrap();
-        let keys = key::NativeKeys::new(
-            &timed,
-            (&grid.caps, grid.scale),
-            Some(&reference),
-            None,
-            IdentityLimits::default(),
-            &mut admission,
-            &cancel,
-        )
-        .unwrap();
-        let initial = timed
-            .initial_with_budget(IdentityLimits::default(), &mut admission, &cancel)
-            .unwrap()
-            .remove(0);
-        let mut live = Vec::new();
-        for (at, place) in timed.places().iter().enumerate() {
-            if admitted_live(&timed, place, initial.discrete(), &mut admission).unwrap() {
-                live.push(at);
-            }
-        }
-        let live_caps = live.iter().map(|at| grid.caps[*at]).collect::<Vec<_>>();
-        let places = vec![fsl_replay::ClockPlace::Integer(0); live.len()];
-        let region = crate::exact_probabilistic::region::Region::of(&live_caps, &places).unwrap();
-        let source = Source {
-            product: ProbProduct {
-                states: Vec::new(),
-                kind: ProductKind::Mdp,
-                edges: Vec::new(),
-                initial: Vec::new(),
-                decided: Vec::new(),
-                labels: Vec::new(),
-                fairness_operations: Vec::new(),
-                fairness: Vec::new(),
-            },
-            positions: Vec::new(),
-            enabled: Vec::new(),
-            observations: SourceSet::new(true),
-            dead: Vec::new(),
-            residual_choice: false,
-            physical_locks: Vec::new(),
-            continuation: None,
-        };
-        let mut builder = Builder {
-            system: &system,
-            timed: &timed,
-            predicate,
-            claim,
-            activation: None,
-            binding: Some(&reference),
-            instance: Some(instance),
-            caps: &grid.caps,
-            scale: grid.scale,
-            limits,
-            cancel: &cancel,
-            admission,
-            key: |position: &Position, budget: &mut ProbabilityKeyAdmission<'_>| {
-                keys.key(&timed, position, budget, &cancel)
-            },
-            source,
-            known: SourceMap::new(true),
-            pending: VecDeque::new(),
-            windows: Vec::new(),
-        };
-        let (phase, held) = builder.observe(&initial, None).unwrap();
-        let (model, _) = initial.into_parts();
-        let position = Position {
-            model: Rc::new(model),
-            geometry: Geometry {
-                corner: vec![0; live.len()],
-                live,
-                region,
-            },
-            phase,
-            control: GeneralLongRunControl::Ready { held },
-            tail: DigitalTail::Running,
-            selected: None,
-            pending: None,
-        };
-        let root = builder.intern(position).unwrap();
-        let instance = Builder::<NativeKey>::copy_owned_instance(
-            builder.instance.as_ref().unwrap(),
-            &mut builder.admission,
-        )
-        .unwrap();
-        builder
-            .source
-            .product
-            .initial
-            .push((0, Some(instance), ProbStateId(root)));
-        let windows = builder.current_windows(root).unwrap();
-        assert_eq!(
-            windows.len(),
-            3,
-            "two original A identities and one B identity"
-        );
-        assert!(Rc::ptr_eq(
-            &windows,
-            &builder.current_windows(root).unwrap()
-        ));
-        let first = builder.ready_reference(root).unwrap();
-        assert_eq!(
-            first,
-            *builder.source.product.states[root]
-                .certificate_state
-                .as_ref()
-                .unwrap()
-        );
-        assert_ne!(
-            first.as_bytes().as_ptr(),
-            builder.source.product.states[root]
-                .certificate_state
-                .as_ref()
-                .unwrap()
-                .as_bytes()
-                .as_ptr()
-        );
-        builder.expand_pending().unwrap();
-        assert!(
-            Rc::ptr_eq(&windows, &builder.current_windows(root).unwrap()),
-            "the original Ready cache is reused after all physical posts"
-        );
-        let mut due_controls = 0;
-        for at in 0..builder.source.positions.len() {
-            if matches!(
-                builder.source.positions[at].control,
-                GeneralLongRunControl::Fire { .. } | GeneralLongRunControl::Tied { .. }
-            ) {
-                let (fire, due) = builder.due(at).unwrap();
-                assert!(!due.is_empty());
-                assert!(Builder::<NativeKey>::known_id(
-                    &builder.known,
-                    &mut builder.admission,
-                    fire.as_bytes()
-                )
-                .unwrap()
-                .is_some());
-                due_controls += 1;
-                if due_controls == 2 {
-                    break;
-                }
-            }
-        }
-        assert!(due_controls > 0);
-        let position = builder.source.positions.pop().unwrap();
-        let keys = std::mem::take(&mut builder.source.product.states)
-            .into_iter()
-            .map(|state| state.certificate_state.unwrap())
-            .collect::<Vec<_>>();
-        assert!(keys.len() > 2);
-        drop(builder);
-        (keys, position, storage, work, cancel, limits.storage_bytes)
-    }
-
-    #[trace("FR-196-AC-29", "FR-196-AC-31", "FR-204-AC-45")]
-    #[test]
-    fn general_planner_buffers_keep_native_ready_cache_due_and_payloads() {
-        let (keys, position, storage, _, _, _) = original_planner_payloads();
-        assert!(storage > 23);
-        assert!(keys.windows(2).any(|pair| pair[0] != pair[1]));
-        assert!(!position.geometry.live.is_empty());
-    }
-
-    #[trace("FR-204-AC-45")]
-    #[test]
-    fn general_planner_scalar_copy_keeps_exact_prefix_short_work_and_deadline() {
-        let (_, position, mut storage, work, cancel, _) = original_planner_payloads();
-        let original = &position.geometry.corner;
-        assert!(!original.is_empty());
-        let bytes = u64::try_from(original.len() * std::mem::size_of::<u64>()).unwrap();
-        let mut meter = work.meter();
-        let paid = storage;
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, paid + bytes, &cancel);
-        let copied = Builder::<NativeKey>::copied_scalars(&mut admission, original).unwrap();
-        assert_eq!(copied, *original);
-        assert_ne!(copied.as_ptr(), original.as_ptr());
-        drop(admission);
-        assert_eq!(storage, paid + bytes);
-        let paid = storage;
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, paid + bytes - 1, &cancel);
-        assert!(
-            matches!(Builder::<NativeKey>::copied_scalars(&mut admission, original),
-            Err(Error::Document(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, actual, .. })) if actual == paid + bytes)
-        );
-        drop(admission);
-        assert_eq!(storage, paid);
-        let remaining = crate::timed_world::METER.work_units - work.consumed_work();
-        work.meter()
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
-            .unwrap();
-        let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, paid, &cancel);
-        assert!(
-            matches!(Builder::<NativeKey>::copied_scalars(&mut admission, original),
-            Err(Error::Document(ProbabilityDocumentError::Accounting(record))) if record.limit_kind == LimitKind::WorkUnits)
-        );
-        drop(admission);
-        cancel.cancel(CancelCause::Deadline);
-        cancel.cancel(CancelCause::Requested);
-        let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, paid, &cancel);
-        assert!(matches!(
-            Builder::<NativeKey>::copied_scalars(&mut admission, original),
-            Err(Error::Document(ProbabilityDocumentError::Cancelled(
-                CancelCause::Deadline
-            )))
-        ));
-        drop(admission);
-        assert_eq!(storage, paid);
-    }
-
-    #[trace("FR-204-AC-45")]
-    #[test]
-    fn general_distinct_byte_storage_copies_native_duplicates_then_stops_growth() {
-        let (keys, _, mut storage, work, cancel, original_bound) = original_planner_payloads();
-        let mut meter = work.meter();
-        let mut distinct = SourceSet::new(true);
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, original_bound, &cancel);
-        assert!(
-            Builder::<NativeKey>::retain_distinct_key(&mut admission, &mut distinct, &keys[0])
-                .unwrap()
-        );
-        assert_ne!(
-            distinct.keys().next().unwrap().as_ptr(),
-            keys[0].as_bytes().as_ptr()
-        );
-        drop(admission);
-        let paid = storage;
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, original_bound, &cancel);
-        assert!(!Builder::<NativeKey>::retain_distinct_key(
-            &mut admission,
-            &mut distinct,
-            &keys[0]
-        )
-        .unwrap());
-        drop(admission);
-        assert_eq!(
-            storage,
-            paid + u64::try_from(keys[0].as_bytes().len()).unwrap()
-        );
-        let mut next = 1;
-        loop {
-            let SourceMap::Admitted(records) = &distinct else {
-                panic!("native admitted set")
-            };
-            if records.len() == records.capacity() {
-                break;
-            }
-            let mut admission =
-                ProbabilityKeyAdmission::new(&mut meter, &mut storage, original_bound, &cancel);
-            assert!(Builder::<NativeKey>::retain_distinct_key(
-                &mut admission,
-                &mut distinct,
-                &keys[next]
-            )
-            .unwrap());
-            next += 1;
-        }
-        let SourceMap::Admitted(records) = &distinct else {
-            unreachable!()
-        };
-        let old = records.len();
-        let requested =
-            u64::try_from(records.capacity() * 2 * std::mem::size_of::<(Vec<u8>, ())>()).unwrap();
-        let key = &keys[next];
-        let key_bytes = u64::try_from(key.as_bytes().len()).unwrap();
-        let paid = storage;
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, paid + key_bytes, &cancel);
-        assert!(
-            matches!(Builder::<NativeKey>::retain_distinct_key(&mut admission, &mut distinct, key),
-            Err(Error::Document(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, actual, .. })) if actual == paid + key_bytes + requested)
-        );
-        drop(admission);
-        assert_eq!(
-            storage,
-            paid + key_bytes,
-            "the input copy stays spent after record-growth refusal"
-        );
-        assert_eq!(distinct.len(), old);
-    }
-
-    #[trace("FR-204-AC-45")]
-    #[test]
-    fn general_planner_queue_admits_descriptor_and_moves_complete_native_position() {
-        let (_, position, mut storage, work, cancel, _) = original_planner_payloads();
-        let model = Rc::as_ptr(&position.model);
-        let corner = position.geometry.corner.as_ptr();
-        let bytes = u64::try_from(std::mem::size_of::<(Position, Vec<Schedule>)>()).unwrap();
-        let paid = storage;
-        let mut meter = work.meter();
-        let mut queue: VecDeque<(Position, Vec<Schedule>)> = VecDeque::new();
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, paid + bytes - 1, &cancel);
-        assert!(
-            matches!(Builder::<NativeKey>::reserve_queue_capacity(&mut admission, &mut queue, 1),
-            Err(Error::Document(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, actual, .. })) if actual == paid + bytes)
-        );
-        assert!(queue.is_empty());
-        drop(admission);
-        assert_eq!(storage, paid);
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, paid + bytes, &cancel);
-        Builder::<NativeKey>::reserve_queue_capacity(&mut admission, &mut queue, 1).unwrap();
-        queue.push_back((position, Vec::new()));
-        let (position, _) = queue.pop_front().unwrap();
-        assert_eq!(Rc::as_ptr(&position.model), model);
-        assert_eq!(position.geometry.corner.as_ptr(), corner);
-        drop(admission);
-        assert_eq!(storage, paid + bytes);
-        let paid = storage;
-        let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, paid, &cancel);
-        Builder::<NativeKey>::reserve_queue_capacity(&mut admission, &mut queue, 1).unwrap();
-        queue.push_back((position, Vec::new()));
-        assert_eq!(Rc::as_ptr(&queue.front().unwrap().0.model), model);
-        drop(admission);
-        assert_eq!(
-            storage, paid,
-            "existing descriptor capacity is reused without rebilling moved payloads"
-        );
-    }
-}
+#[path = "source/planner_buffer_tests.rs"]
+mod planner_buffer_tests;

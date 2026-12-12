@@ -7,9 +7,9 @@ use fsl_replay::ClockPlace;
 use ix_trace_rs::implements;
 
 #[implements("FR-204-AC-45")]
-fn lock_places(
+fn lock_places<'fund>(
     region: &Region,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<Vec<ClockPlace>, ProbabilityDocumentError> {
     region.places_with(
         admission,
@@ -24,12 +24,10 @@ fn lock_places(
     )
 }
 
-impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
+impl<'b, 's, 'm, 'a, A, K> Builder<'b, 's, 'm, A, K>
 where
-    K: FnMut(
-        &Position,
-        &mut ProbabilityKeyAdmission<'a>,
-    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+    A: FundedProbability<'a>,
+    K: FnMut(&Position, &mut A) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
     /// Every original completed race outside `bad` has EXACT elapsed zero:
     /// COMMIT belongs to the strict lawful pre-fire region, not its rounded

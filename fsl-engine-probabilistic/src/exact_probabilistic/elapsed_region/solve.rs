@@ -1077,8 +1077,16 @@ mod tests {
         limits.model.limits.max_transitions = 131_072;
         limits.document.storage_bytes = 256 << 20;
         let work = WorkScope::new(system.meter_limits());
-        let (built, analysis) = super::super::build(&system, timed, claim, &limits, cancel, true)
-            .expect("the actual producer regions close");
+        let (built, analysis) = super::super::build(
+            &system,
+            timed,
+            claim,
+            &limits,
+            cancel,
+            true,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        )
+        .expect("the actual producer regions close");
         let ProbBuild::Built(product) = built else {
             panic!("complete product")
         };

@@ -5,9 +5,12 @@
 //! Native source Fire controls retain the original race law, including ties
 //! that a rounded corner does not preserve as literal endpoint ties.
 
+use crate::exact_probabilistic::route::ProbabilityFunding;
 use filament_exact::{IntegerDecimalBudget, Reservation};
 use fsl_eval::simulation::model::{GuardedStep, ModelKeyError, TimedSystem};
-use fsl_replay::{ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityKeyAdmission};
+#[cfg(test)]
+use fsl_replay::ProbabilityKeyAdmission;
+use fsl_replay::{ProbabilityDocumentError, ProbabilityDocumentLimit};
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 
@@ -44,13 +47,13 @@ impl Geometry {
     /// region owner derives the simultaneous image; no concrete corner is
     /// substituted for the actual pre-operation clocks.
     #[implements("FR-922-AC-14", "FR-204-AC-43", "FR-196-AC-29")]
-    pub(super) fn post(
+    pub(super) fn post<'fund>(
         &self,
         timed: &TimedSystem<'_, '_>,
         step: &GuardedStep,
         caps: &[u64],
         scale: u64,
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut impl ProbabilityFunding<'fund>,
     ) -> Result<Option<Self>, ProbabilityDocumentError> {
         self.post_image(timed, step, caps, scale, false, admission)
     }
@@ -58,26 +61,26 @@ impl Geometry {
     /// Same original post map while an original tie is still being processed.
     /// COMMIT is carried unchanged; an authored operation cannot reset it.
     #[implements("FR-922-AC-14", "FR-196-AC-28", "FR-204-AC-43")]
-    pub(super) fn post_committed(
+    pub(super) fn post_committed<'fund>(
         &self,
         timed: &TimedSystem<'_, '_>,
         step: &GuardedStep,
         caps: &[u64],
         scale: u64,
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut impl ProbabilityFunding<'fund>,
     ) -> Result<Option<Self>, ProbabilityDocumentError> {
         self.post_image(timed, step, caps, scale, true, admission)
     }
 
     #[implements("FR-922-AC-14", "FR-196-AC-28", "FR-204-AC-43")]
-    fn post_image(
+    fn post_image<'fund>(
         &self,
         timed: &TimedSystem<'_, '_>,
         step: &GuardedStep,
         caps: &[u64],
         scale: u64,
         keep_commit: bool,
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut impl ProbabilityFunding<'fund>,
     ) -> Result<Option<Self>, ProbabilityDocumentError> {
         let count = timed.places().len();
         let dimensions = count
@@ -190,13 +193,13 @@ pub(super) struct LawCell {
 /// these timestamps nonnegative. Only independently irrelevant saturated
 /// coordinates may lack an origin. A corner is deliberately not an input.
 #[implements("FR-196-AC-29", "FR-204-AC-45")]
-pub(super) fn intersect_actual_region(
+pub(super) fn intersect_actual_region<'fund>(
     cell: &mut Dbm,
     region: &Region,
     now: usize,
     origins: &[Option<usize>],
     scalar_bits: u64,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<(), ProbabilityDocumentError> {
     if origins.len() != region.caps().len() || now >= cell.dim() {
         return Err(ProbabilityDocumentError::MalformedMember("state"));
@@ -299,13 +302,13 @@ pub(super) fn intersect_actual_region(
 }
 
 #[implements("FR-196-AC-29", "FR-204-AC-45")]
-pub(super) fn intersect_bound(
+pub(super) fn intersect_bound<'fund>(
     cell: &mut Dbm,
     left: usize,
     right: usize,
     bound: Bound,
     scalar_bits: u64,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<(), ProbabilityDocumentError> {
     // Incremental DBM closure inspects a quadratic number of entries. Its
     // canonical output is scanned before another scalar is admitted.
@@ -341,10 +344,10 @@ pub(super) fn intersect_bound(
 /// original guards, proposal windows and complete draw/post law before this
 /// operation; neither the closure nor its corner establishes those premises.
 #[implements("FR-196-AC-29", "FR-203-AC-29", "FR-204-AC-45")]
-pub(super) fn close_law_cell(
+pub(super) fn close_law_cell<'fund>(
     original: &Dbm,
     scalar_bits: u64,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<Option<LawCell>, ProbabilityDocumentError> {
     admission
         .work(1)

@@ -31,7 +31,16 @@ fn source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes() {
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let limits = ExactProbLimits::default();
         let cancel = Cancel::new();
-        let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();
+        let mut builder = configured(
+            &system,
+            timed,
+            claim,
+            &limits,
+            &cancel,
+            Some(true),
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        )
+        .unwrap();
         let mut scalar = system.meter_limits();
         if case == 1 {
             scalar.integer_bits = 3;
@@ -104,7 +113,16 @@ fn admitted_source_valuation_and_grid_conversion_keep_legacy_exact_values() {
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let limits = ExactProbLimits::default();
     let cancel = Cancel::new();
-    let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();
+    let mut builder = configured(
+        &system,
+        timed,
+        claim,
+        &limits,
+        &cancel,
+        Some(true),
+        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+    )
+    .unwrap();
     builder.scale = 2;
     builder.caps = vec![100, 100, u64::MAX];
     let clocks = [0, 3, u64::MAX];
@@ -153,7 +171,16 @@ fn source_scheduled_identity_copy_denies_the_original_retained_prefix() {
     assert!(!identity.operation.is_empty());
     let limits = ExactProbLimits::default();
     let cancel = Cancel::new();
-    let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();
+    let mut builder = configured(
+        &system,
+        timed,
+        claim,
+        &limits,
+        &cancel,
+        Some(true),
+        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+    )
+    .unwrap();
     let work = WorkScope::new(system.meter_limits());
     let mut meter = work.meter();
     let mut storage = 19;
@@ -191,7 +218,16 @@ fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling()
     assert!(!constraints.iter().all(|bound| bound.holds(&clocks)));
     let limits = ExactProbLimits::default();
     let cancel = Cancel::new();
-    let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();
+    let mut builder = configured(
+        &system,
+        timed,
+        claim,
+        &limits,
+        &cancel,
+        Some(true),
+        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+    )
+    .unwrap();
     let mut scalar = system.meter_limits();
     scalar.integer_bits = 3;
     let work = WorkScope::new(scalar);
@@ -240,7 +276,7 @@ fn source_capacity_growth_uses_original_prefix_before_changing_the_buffer() {
             &cancel,
         )));
         let mut values: Vec<u64> = Vec::new();
-        let refusal = Builder::reserve_source_capacity(Some(&admission), &mut values, 1)
+        let refusal = reserve_source_capacity(Some(&admission), &mut values, 1)
             .expect_err("original consumed storage/work/cancel refuses the actual growth request");
         assert!(values.is_empty());
         assert_eq!(
@@ -296,7 +332,7 @@ fn source_capacity_growth_remains_geometric_and_preserves_legacy_none() {
     )));
     let mut values = Vec::new();
     for value in 0_u64..64 {
-        Builder::reserve_source_capacity(Some(&admission), &mut values, 1).unwrap_or_else(|_| {
+        reserve_source_capacity(Some(&admission), &mut values, 1).unwrap_or_else(|_| {
             panic!("geometric requested layouts fit the original cumulative bound")
         });
         values.push(value);
@@ -305,7 +341,12 @@ fn source_capacity_growth_remains_geometric_and_preserves_legacy_none() {
     drop(admission);
     assert!(storage > 11 && storage <= 4096);
     let mut legacy: Vec<u64> = Vec::new();
-    assert!(Builder::reserve_source_capacity(None, &mut legacy, 64).is_ok());
+    assert!(reserve_source_capacity(
+        None::<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+        &mut legacy,
+        64
+    )
+    .is_ok());
     assert_eq!(
         legacy.capacity(),
         0,
@@ -326,7 +367,16 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue() {
     let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let limits = ExactProbLimits::default();
-    let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();
+    let mut builder = configured(
+        &system,
+        timed,
+        claim,
+        &limits,
+        &cancel,
+        Some(true),
+        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+    )
+    .unwrap();
     let initial = builder
         .timed
         .initial()

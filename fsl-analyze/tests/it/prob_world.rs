@@ -35,6 +35,8 @@ use fsl_semantics::model::observation::{declared_type_universe_for, ObservationL
 use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use serde_json::{json, Value as Json};
 
+pub(crate) mod native_operations;
+
 /// Cancel a request at its first dense elimination poll, after row conversion.
 pub(crate) fn assert_dense_elimination_cancelled(request: ProductRequest<'_>) {
     use filament_exact::{Cancel, CancelCause};

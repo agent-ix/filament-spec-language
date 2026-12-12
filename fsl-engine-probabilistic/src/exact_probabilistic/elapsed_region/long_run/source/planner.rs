@@ -5,15 +5,17 @@ use filament_checked::model::probabilistic::ProbScheduler;
 use filament_exact::Rational;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::ScheduledIdentity;
+#[cfg(test)]
+use fsl_replay::ProbabilityKeyAdmission;
 use fsl_replay::{
-    GeneralLongRunControl, ProbabilityDocumentError, ProbabilityKeyAdmission,
-    ProbabilityProductKey, Schedule,
+    GeneralLongRunControl, ProbabilityDocumentError, ProbabilityProductKey, Schedule,
 };
 use ix_trace_rs::implements;
 
 use super::super::Geometry;
 use super::{admitted_urgent, law_cell, Builder, Error, Law, Position};
 use crate::exact_probabilistic::region::Region;
+use crate::exact_probabilistic::route::FundedProbability;
 
 /// Legal proposal regions of one original full Schedule. Each region was
 /// derived using all native positive current draws and all feasible posts.
@@ -24,12 +26,10 @@ pub(super) struct Window {
     pub(super) regions: Vec<Region>,
 }
 
-impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
+impl<'b, 's, 'm, 'a, A, K> Builder<'b, 's, 'm, A, K>
 where
-    K: FnMut(
-        &Position,
-        &mut ProbabilityKeyAdmission<'a>,
-    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+    A: FundedProbability<'a>,
+    K: FnMut(&Position, &mut A) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
     /// The original Fire and its due set, including through the public
     /// current-argument intermediate. Never replace Fire by the last post.
@@ -791,7 +791,7 @@ mod work_tests {
                 pending: None,
             })
             .unwrap();
-        let instance = Builder::<NativeKey>::copy_owned_instance(
+        let instance = Builder::<ProbabilityKeyAdmission<'_>, NativeKey>::copy_owned_instance(
             builder.instance.as_ref().unwrap(),
             &mut builder.admission,
         )
@@ -845,7 +845,7 @@ mod work_tests {
         assert_eq!(tied.iter().filter(|due| **due).count(), 1);
         let early_tied = tied.iter().map(|due| !due).collect::<Vec<_>>();
         let before_copy = work.consumed_work();
-        let copied = Builder::<NativeKey>::copy_schedule(
+        let copied = Builder::<ProbabilityKeyAdmission<'_>, NativeKey>::copy_schedule(
             &windows[0].schedule,
             &mut builder.admission,
             &cancel,
@@ -870,7 +870,7 @@ mod work_tests {
         ), "a feasible original plan's remaining resource stop is an error, never an empty candidate");
         assert!(
             matches!(
-                Builder::<NativeKey>::copy_schedule(
+                Builder::<ProbabilityKeyAdmission<'_>, NativeKey>::copy_schedule(
                     &windows[0].schedule, &mut builder.admission, &cancel,
                 ),
                 Err(Error::Document(ProbabilityDocumentError::Accounting(error)))
