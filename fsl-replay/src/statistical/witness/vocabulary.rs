@@ -1,13 +1,51 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What a witness reader returns (ADR-039 rank 0). The reader interface and
-//! the replay stay in the parent module.
+//! The witness reader interface and its responses (ADR-039 rank 0).
+//! Replay and claim evaluation stay with their owning implementations.
 
 use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_eval::simulation::{
-    SampleEnd, SampleStop, SampledDisagreement, SampledReplayRefusal, SampledStep,
+    SampleEnd, SampleStop, SampledDisagreement, SampledPosition, SampledReplayRefusal, SampledStep,
 };
 
-use crate::statistical::verdict::WitnessValue;
+use crate::statistical::verdict::{SampledWitness, TestProvenance, WitnessValue};
+
+/// The seam to the layer-A engine that read the claim when the witness was
+/// kept (FR-189 "Per sample").
+pub trait WitnessReader {
+    /// Read the claim on `positions`, the positions the replay of
+    /// `witness`, an untimed sample of `test`, reaches (the start first),
+    /// with no sampler (FSpec FR-410 "Witness replay"). The reading takes
+    /// each step from the record; one that needs a step past it disagrees
+    /// with [`SampledDisagreement::End`]. A long-run fraction, whose only
+    /// witness is an undefined one, is read at the record's last position.
+    ///
+    /// # Errors
+    ///
+    /// A [`WitnessReadStop`] when the claim cannot be read.
+    fn read_replayed(
+        &mut self,
+        test: &TestProvenance,
+        witness: &SampledWitness,
+        positions: &[SampledPosition],
+    ) -> Result<RecordedReading, WitnessReadStop>;
+
+    /// Replay `witness`, a timed sample of `test` at `trace` under `seed`
+    /// with the delay grid `q`, from its recorded draws with the window rule
+    /// of the claim and no sampler, and read the claim on the replayed run
+    /// (FR-254 "Replay of draws", FSpec FR-410 "Witness replay").
+    /// Implementations that do not read timed claims keep the default
+    /// refusal.
+    fn read_recorded(
+        &mut self,
+        _test: &TestProvenance,
+        _seed: u64,
+        _trace: u64,
+        _q: u32,
+        _witness: &SampledWitness,
+    ) -> Result<RecordedReading, WitnessReadStop> {
+        Err(WitnessReadStop::TimedUnsupported)
+    }
+}
 
 /// What the claim reads on one recomputed sample (FR-193 "Replay"): the
 /// value it would keep as a witness, and the sample's steps.
