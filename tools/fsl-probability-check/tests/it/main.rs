@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 mod bounded;
 mod launcher;
+mod source_substitution;
 mod cyclic;
 #[path = "../../../../fsl-analyze/tests/it/provider_schema_support.rs"]
 mod provider_schema_support;

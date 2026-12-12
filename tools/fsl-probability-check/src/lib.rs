@@ -836,11 +836,14 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-282-AC-12")]
-fn run<C: Compiler>() -> Result<Value, String> {
+fn run<C: Compiler>(
+    arguments: impl Iterator<Item = String>,
+    stdin: impl Read,
+) -> Result<Value, String> {
     let mut input = None;
     let mut bound = 16_777_216_u64;
     let cancel = Cancel::new();
-    let mut arguments = std::env::args().skip(1);
+    let mut arguments = arguments;
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--max-input-bytes" => {
@@ -858,7 +861,7 @@ fn run<C: Compiler>() -> Result<Value, String> {
     }
     let reader: Box<dyn Read> = match input {
         Some(path) => Box::new(std::fs::File::open(path).map_err(|error| error.to_string())?),
-        None => Box::new(std::io::stdin()),
+        None => Box::new(stdin),
     };
     let mut bytes = Vec::new();
     reader
@@ -872,9 +875,15 @@ fn run<C: Compiler>() -> Result<Value, String> {
     check::<C>(request, &cancel)
 }
 
-impl<C: Compiler> Termination for Command<C> {
-    fn report(self) -> ExitCode {
-        let (value, code) = match run::<C>() {
+impl<C: Compiler> Command<C> {
+    /// Run the same checker over the supplied process arguments and streams.
+    pub fn execute(
+        self,
+        arguments: impl Iterator<Item = String>,
+        stdin: impl Read,
+        mut output: impl Write,
+    ) -> ExitCode {
+        let (value, code) = match run::<C>(arguments, stdin) {
             Ok(value) => {
                 let code = match value.get("status").and_then(Value::as_str) {
                     Some("accepted" | "reproduced") => 0,
@@ -885,11 +894,16 @@ impl<C: Compiler> Termination for Command<C> {
             }
             Err(error) => (json!({"status":"stopped", "reason":error}), 2),
         };
-        let mut output = std::io::stdout().lock();
         if serde_json::to_writer(&mut output, &value).is_err() || output.write_all(b"\n").is_err() {
             return ExitCode::from(3);
         }
         ExitCode::from(code)
+    }
+}
+
+impl<C: Compiler> Termination for Command<C> {
+    fn report(self) -> ExitCode {
+        self.execute(std::env::args().skip(1), std::io::stdin(), std::io::stdout().lock())
     }
 }
 
