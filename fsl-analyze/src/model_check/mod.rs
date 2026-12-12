@@ -71,6 +71,7 @@ pub fn check_and_settle_state_graph(
 
 /// Settle a native state-graph run through the replay map while retaining the
 /// producer's actual accounting metadata on success and refusal.
+#[implements("FR-621-AC-37")]
 #[allow(
     clippy::result_large_err,
     reason = "accounting uses the same evidence-preserving native refusal as the main path"
