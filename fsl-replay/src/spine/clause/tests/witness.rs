@@ -1074,7 +1074,7 @@ fn native_result_two_one_declared_type_round_trips_the_writer_bytes() {
     let report = run("AllBelow", Snapshot::Low, "child");
     let bytes = crate::spine::write_clause_run_result(&report).unwrap();
     assert_eq!(
-        crate::spine::native_result_reencode_for_tests(&bytes),
+        crate::spine::native_result::reencode_clause_document(&bytes),
         bytes
     );
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -3892,14 +3892,14 @@ fn assert_count_refusal_fails_the_domain_step() {
         function z using v(x: Integer): Zero pure { count<Zero>(m in ints(sequence[x]): m > 0) }\n\
         function ints using v(xs: Sequence<Integer>[0, 3]): Sequence<Integer>[0, 3] pure { xs }\n\
         invariant RefusedDomain using v on Config::ConfigVersion at current { forall(n in ints(sequence[0, z(self.versionNumber)]): n < 500) }\n";
-    let compiled = crate::spine::lifecycle::compose_in_mode(
+    let compiled = crate::spine::compose_in_mode(
         source(),
         "witness.native",
         text.as_bytes(),
         &packages,
         &DependencyInput::default(),
         SpineLimits::default(),
-        crate::spine::lifecycle::ComposeModes {
+        crate::spine::ComposeModes {
             check_mode: Some(CheckMode::Linked),
             function_modes: &BTreeMap::from([("z".to_owned(), CheckMode::Kernel)]),
         },

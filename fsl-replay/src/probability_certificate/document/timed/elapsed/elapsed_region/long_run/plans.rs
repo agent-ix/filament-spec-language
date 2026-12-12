@@ -552,6 +552,7 @@ pub(super) fn laws_at_fire(
 
 #[cfg(test)]
 mod tests {
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
     use filament_exact::Integer;
     use fsl_eval::simulation::model::ClockValuation;

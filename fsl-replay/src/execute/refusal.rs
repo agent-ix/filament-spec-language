@@ -26,6 +26,21 @@ use crate::target::{ReplayEntry, ReplayTarget, TargetMember};
 use crate::witness::{DecodeRefusal, FrameOperation};
 use fsl_foundation::QualifiedName;
 
+/// Internal operations on [`ReplayTarget`] used by higher replay layers.
+pub(crate) trait ReplayTargetExt: Sized {
+    /// The target member's pointer, or the replay root when this is an
+    /// internal model-subject selector.
+    fn member_pointer(&self) -> &'static str;
+}
+
+impl ReplayTargetExt for ReplayTarget {
+    fn member_pointer(&self) -> &'static str {
+        self.member()
+            .map(TargetMember::pointer)
+            .unwrap_or("/replay")
+    }
+}
+
 mod catalog;
 pub(crate) mod causes;
 pub(crate) use causes::{

@@ -2,5 +2,5 @@
 //! Native instance verdict and combination data; producer selection lives in
 //! `fsl-engine-kernel`.
 
-mod vocabulary;
+use fsl_replay_base::instance_records::vocabulary;
 pub use vocabulary::{Combined, InstanceRecordStep, InstanceVerdict};

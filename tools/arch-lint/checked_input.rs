@@ -118,7 +118,7 @@ const ADDRESSING_TYPES: [&str; 10] = [
 
 /// The stage-entry crates: layer 5 `fsl-eval`, layer R `fsl-route` and the
 /// layer-6 `replay` facade `fsl-replay` (minus [`SPINE`]).
-const STAGE_CRATES: [&str; 3] = ["fsl-eval/src", "fsl-route/src", "fsl-replay/src"];
+const STAGE_CRATES: [&str; 5] = ["fsl-eval/src", "fsl-route/src", "fsl-replay/src", "fsl-replay-base/src", "fsl-replay-spine/src"];
 
 /// The workspace crates the stage crates depend on whose `pub use` items are
 /// followed: source directory and the crate name as a path spells it.
@@ -132,7 +132,7 @@ const REEXPORTING_CRATES: [(&str, &str); 6] = [
 ];
 
 /// The `spine` module of `fsl-replay`: its file and its directory.
-const SPINE: [&str; 2] = ["fsl-replay/src/spine.rs", "fsl-replay/src/spine/"];
+const SPINE: [&str; 3] = ["fsl-replay-spine/src/spine.rs", "fsl-replay/src/spine/", "fsl-replay-spine/src/spine/"];
 
 /// Which rule a finding breaks.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]

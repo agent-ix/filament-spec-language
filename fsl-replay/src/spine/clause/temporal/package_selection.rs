@@ -11,6 +11,9 @@
 //! are built as [`super::run_temporal`] builds them. A package holds no
 //! source text, so a refused condition names no region.
 
+use fsl_replay_spine::replay_model_input::PackageModelCheckInputExt as _;
+use fsl_replay_spine::spine::trace_input::TraceInputExt as _;
+use fsl_replay_base::result::TemporalDecisiveExt as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::CheckedTemporalClause;

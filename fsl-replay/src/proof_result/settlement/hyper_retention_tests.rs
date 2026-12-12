@@ -139,7 +139,7 @@ fn hyper_retaining_preserves_box_and_one_source_with_same_owner_reuse() {
     let TerminalValue::Shared(native_source) = &original.value else {
         panic!("one shared native value")
     };
-    let TerminalValue::Shared(terminal_source) = &terminal.value else {
+    let TerminalValue::Shared(terminal_source) = terminal.storage_value() else {
         panic!("same source in terminal")
     };
     assert!(Arc::ptr_eq(native_source, terminal_source));

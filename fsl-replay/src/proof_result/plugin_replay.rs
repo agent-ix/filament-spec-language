@@ -11,6 +11,8 @@
 //! the application claim). Every other item is non-replayable and settles
 //! `inconclusive` with cause `replay-refused` (ADR-029 PL-7).
 
+use fsl_replay_spine::spine::lifecycle::CheckedUnitExt as _;
+use fsl_replay_spine::spine::lifecycle::AdmittedModelsExt as _;
 use filament_exact::NodeKey;
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;

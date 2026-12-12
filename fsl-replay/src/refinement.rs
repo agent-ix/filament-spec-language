@@ -21,7 +21,7 @@ mod replay_subject;
 mod step;
 mod step_view;
 pub(crate) mod subject;
-pub(crate) mod vocabulary;
+pub(crate) use fsl_replay_base::refinement::vocabulary;
 
 #[cfg(feature = "test-support")]
 pub use self::protocol_system::{

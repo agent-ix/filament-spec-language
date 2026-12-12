@@ -262,6 +262,8 @@ fn inspect(root: &Path) -> Result<Findings> {
         "fsl-package",
         "fsl-package-read",
         "fsl-replay",
+        "fsl-replay-base",
+        "fsl-replay-spine",
         "fsl-eval",
         "fsl-command",
         "fsl-analyze",

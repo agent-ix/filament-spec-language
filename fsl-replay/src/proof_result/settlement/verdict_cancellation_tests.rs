@@ -60,7 +60,7 @@ fn owning_verdict_cancellation_moves_diagnostics_and_clears_prior_proof_evidence
                 certification: Certification::Uncertified,
             },
         );
-        original.backend = has_backend.then(|| BackendId::new("cvc5"));
+        original.set_fixture_backend(has_backend.then(|| BackendId::new("cvc5")));
         let mut original = original
             .with_cross_check(CrossCheckRun::Ran(CrossCheck {
                 tool: "z3".into(),

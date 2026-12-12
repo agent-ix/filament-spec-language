@@ -11,6 +11,7 @@ use filament_contract_model::CheckedPackageV2;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::protocol::ProtocolRefusal;
 use fsl_foundation::{BackendId, Code, RequestIndex};
+use fsl_replay::protocol_analysis::SettleProtocolAnalysis as _;
 use fsl_replay::protocol_analysis::{
     projection_counterexample_wire, realizability_counterexample_wire, AnalysisOutcome,
     ProtocolAnalysisCounterexample,

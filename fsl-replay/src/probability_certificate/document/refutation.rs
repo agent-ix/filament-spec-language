@@ -11,6 +11,8 @@
 //! chain, which this checker derives itself; no producer component list or
 //! qualitative set is read.
 
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
+use fsl_replay_base::proof_result::claim_forms::SubsystemBoundKindExt as _;
 use super::*;
 pub(crate) use crate::proof_result::claim_forms::SubsystemBoundKind;
 use ix_trace_rs::implements;

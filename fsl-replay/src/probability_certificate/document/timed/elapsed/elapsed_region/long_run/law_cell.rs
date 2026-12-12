@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Independent original-clock law cells for the General elapsed graph.
-//! Strict feasibility precedes closure; the original minimum label survives it.
+//! General elapsed graph law cells use original clocks and retain the minimum label through closure.
 
 #[cfg(test)]
 mod causal_assignment;
@@ -1825,6 +1824,7 @@ impl LawCell {
 
 #[cfg(test)]
 mod tests {
+    use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
     use ix_trace_rs::trace;
 

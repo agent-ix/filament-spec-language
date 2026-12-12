@@ -3,6 +3,8 @@
 //! operations over a caller-owned handle, and compose to a checked,
 //! emitted package.
 
+use fsl_replay_spine::spine::lifecycle::CheckedUnitExt as _;
+use fsl_replay_base::limits::CallerLimitsExt as _;
 use fsl_package_base::EmitLimits;
 use fsl_semantics::check::capability_wire;
 use fsl_semantics::check::Edge;
@@ -527,7 +529,7 @@ fn forms_refusal_is_attributed_to_its_declaration_and_source() {
     let cancel = Cancel::new();
     let parse_source = |location: &str, bytes: &str| {
         let source = SourceIdentity::new("agent-ix", location);
-        super::parse_unit(
+        super::fixture_parse_unit(
             source,
             "unit.native",
             bytes.as_bytes(),
@@ -540,12 +542,11 @@ fn forms_refusal_is_attributed_to_its_declaration_and_source() {
     };
     let root = parse_source("test:lifecycle-root", &root_bytes);
     let library = parse_source("test:lifecycle-library", &library_bytes);
-    assert!(root.protocol_forms_refusal.is_none());
+    assert!(root.fixture_forms_refusal().is_none());
     assert_eq!(root.unit().forms().len(), 3);
     assert_eq!(library.unit().forms().len(), 2, "W and Z forms survive");
     let forms_refusal = library
-        .protocol_forms_refusal
-        .as_ref()
+        .fixture_forms_refusal()
         .expect("the recovering CST produces an S2 refusal");
     assert!(matches!(
         &forms_refusal.cause,
@@ -2312,7 +2313,7 @@ fn syntax_refusal_does_not_suppress_clean_protocol_emission() {
     let standalone_nodes = |name: &str| {
         let checked = checked_protocol_source(source(&protocol_source(name, true)).as_bytes());
         let emission = emit(
-            &checked.package,
+            checked.package(),
             &fsl_package::EmitRequest::new(EmitLimits::fixture())
                 .through_original_operation()
                 .protocol_results(),
@@ -4370,7 +4371,7 @@ fn the_effective_limits_a_checked_package_records_are_the_defaults() {
         .unwrap_or_else(|failure| panic!("the fixture checks: {failure:?}"))
         .into_value();
     assert_eq!(
-        checked.package.checked().effective_limits(),
+        checked.package().checked().effective_limits(),
         CheckingLimits::default()
     );
 }

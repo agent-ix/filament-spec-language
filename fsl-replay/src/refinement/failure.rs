@@ -8,7 +8,7 @@ pub(crate) use crate::proof_result::refinement_values::{
 };
 use crate::proof_result::InconclusiveCause;
 
-pub(crate) mod vocabulary;
+pub(crate) use fsl_replay_base::refinement::failure::vocabulary;
 pub use vocabulary::{
     CandidateStep, ProtocolPathNode, ProtocolPathRef, ProtocolTrace, StepResult, StepVerdict, Taken,
 };

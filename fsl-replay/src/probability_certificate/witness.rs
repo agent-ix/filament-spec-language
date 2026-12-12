@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independent checked-subject replay of finite probabilistic witnesses.
 
+use fsl_replay_base::exact_probabilistic::ProbabilitySubsystemCertificateExt as _;
 use super::*;
 pub use crate::exact_probabilistic::{
     ProbabilisticCounterexample, ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness,
@@ -1470,34 +1471,5 @@ fn check_bits(value: &Rational, max: u64) -> Result<(), ProbabilityWitnessError>
         })
     } else {
         Ok(())
-    }
-}
-
-impl From<ProbabilityDocumentError> for ProbabilityWitnessError {
-    #[implements("FR-921-AC-29")]
-    fn from(error: ProbabilityDocumentError) -> Self {
-        match error {
-            ProbabilityDocumentError::Subject(failure) => Self::Subject(failure),
-            ProbabilityDocumentError::Limit { limit, bound, .. } => Self::Limit {
-                limit: limit.model_limit(),
-                value: bound,
-            },
-            ProbabilityDocumentError::Cancelled(cause) => {
-                Self::Graph(ExactProbabilityGraphError::Cancelled(cause))
-            }
-            ProbabilityDocumentError::Graph(error) => Self::Graph(error),
-            ProbabilityDocumentError::Build(issue) => Self::Build(issue),
-            ProbabilityDocumentError::Accounting(incomplete) => Self::Limit {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: incomplete.limit_kind,
-                },
-                value: incomplete.limit,
-            },
-            ProbabilityDocumentError::IntegerText { bit_bound, .. } => Self::Limit {
-                limit: ModelCheckLimit::ExactProbMaxRationalBits,
-                value: bit_bound,
-            },
-            _ => Self::Refused,
-        }
     }
 }

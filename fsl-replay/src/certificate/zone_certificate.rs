@@ -84,7 +84,7 @@
 mod divergence;
 mod identity;
 pub(crate) mod retention;
-pub(crate) mod vocabulary;
+pub(crate) use fsl_replay_base::certificate::zone_certificate::vocabulary;
 mod wire;
 pub(crate) use crate::limits::CertificateCheckLimits;
 pub(crate) use crate::reference_codec::{ZoneCertificateReferenceError, ZoneCertificateWireError};

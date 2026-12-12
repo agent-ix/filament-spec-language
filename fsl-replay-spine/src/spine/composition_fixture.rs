@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg(test)]
+//! Test-only composition of the four public lifecycle operations.
+use crate::spine::lifecycle::{check_units_controlled, CheckControls};
+use crate::spine::{
+    admit_parsed_unit_list, check, package, parse, refusal_or_fault, select, select_units,
+    AdmittedModels, CheckedUnit, CompileRefusal, DependencyInput, EmittedUnit, ParseRequest,
+    SpineLimits, UnitCheckOptions,
+};
+use filament_exact::Cancel;
+use filament_semantic_value::checking::CheckMode;
+use fsl_foundation::{source::Source, SourceIdentity};
+use fsl_package as pkg;
+use std::{collections::BTreeMap, sync::Arc};
+
+/// One unit through all four operations, over a handle nobody cancels: the
+/// compile the spine's unit tests use to build their fixtures. Production
+/// callers compose the operations themselves.
+#[derive(Debug)]
+pub struct ComposedUnit {
+    /// The S4 in-process package.
+    pub package: Arc<pkg::CheckedPackage>,
+    /// The emitted wire bytes for the compiled package.
+    pub emitted: pkg::EmittedPackage,
+    /// The source and evidence retained with the emitted package.
+    pub emitted_unit: EmittedUnit,
+    /// The unit's own source.
+    pub source: Source,
+    /// The checked unit returned by S3 and S4.
+    pub checked: CheckedUnit,
+    /// The admitted model set selected for this unit.
+    pub models: AdmittedModels,
+}
+
+/// [`ComposedUnit`] of `bytes` under `limits`.
+pub fn compose(
+    source: SourceIdentity,
+    path: &str,
+    bytes: &[u8],
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    dependencies: &DependencyInput,
+    limits: SpineLimits,
+) -> Result<ComposedUnit, Box<CompileRefusal>> {
+    compose_in_mode(
+        source,
+        path,
+        bytes,
+        packages,
+        dependencies,
+        limits,
+        ComposeModes {
+            check_mode: None,
+            function_modes: &BTreeMap::new(),
+        },
+    )
+}
+
+/// Function-body checking modes for a composed test unit.
+pub struct ComposeModes<'a> {
+    pub check_mode: Option<CheckMode>,
+    pub function_modes: &'a BTreeMap<String, CheckMode>,
+}
+
+/// [`compose`] with every function body checked under `check_mode` (`None`
+/// is `Linked`), the way a `Kernel` package is produced.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
+)]
+pub fn compose_in_mode(
+    source: SourceIdentity,
+    path: &str,
+    bytes: &[u8],
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    dependencies: &DependencyInput,
+    limits: SpineLimits,
+    modes: ComposeModes<'_>,
+) -> Result<ComposedUnit, Box<CompileRefusal>> {
+    let ComposeModes {
+        check_mode,
+        function_modes,
+    } = modes;
+    let cancel = Cancel::new();
+    let refusal = |failure| match refusal_or_fault(failure) {
+        Ok(refusal) => refusal,
+        Err(fault) => panic!("the front end faulted: {fault:?}"),
+    };
+    let parsed = parse(
+        &ParseRequest {
+            source: &source,
+            path,
+            bytes,
+        },
+        limits.source,
+        &cancel,
+    )
+    .map_err(refusal)?
+    .into_value();
+    let models = select(&parsed, packages, limits.model, &cancel)
+        .map_err(refusal)?
+        .into_value();
+    let checked = if let Some(check_mode) = check_mode {
+        let admitted = admit_parsed_unit_list(vec![parsed], dependencies)?;
+        let models = select_units(&admitted, packages, limits.model, limits.source, &cancel)
+            .map_err(refusal)?
+            .into_value();
+        check_units_controlled(
+            &admitted,
+            UnitCheckOptions {
+                check_mode: Some(check_mode),
+                ..UnitCheckOptions::new(
+                    "fixture".to_owned(),
+                    &models,
+                    dependencies,
+                    limits,
+                    &cancel,
+                )
+            },
+            CheckControls {
+                function_modes: Some(function_modes),
+                ..CheckControls::default()
+            },
+        )
+        .map_err(refusal)?
+        .into_value()
+        .into_iter()
+        .next()
+        .expect("one admitted unit checks to one unit")
+    } else {
+        check(
+            &parsed,
+            crate::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                dependencies,
+                limits,
+                &cancel,
+            ),
+        )
+        .map_err(refusal)?
+        .into_value()
+    };
+    let emitted = package(&checked, limits.package, &cancel)
+        .map_err(refusal)?
+        .into_value();
+    record_declarations(checked.package());
+    let emitted_package = emitted.package().clone();
+    Ok(ComposedUnit {
+        emitted: emitted_package,
+        emitted_unit: emitted,
+        source: checked.source().clone(),
+        package: checked.shared_package().clone(),
+        checked,
+        models,
+    })
+}
+
+thread_local! {
+    /// The `declaration` occurrence of each function of each composed
+    /// package, by the callable's own node key: the key a `function` replay
+    /// request carries for the predicate claim (FR-098).
+    static DECLARATIONS: std::cell::RefCell<BTreeMap<filament_exact::NodeKey, filament_semantic_value::provenance::OccurrenceKey>> =
+        const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
+/// Remember the `declaration` occurrence of each function of `package`.
+fn record_declarations(package: &pkg::CheckedPackage) {
+    use filament_exact::{Origin, Role};
+    use filament_semantic_value::provenance::OccurrenceKey;
+    let graph = package.checker_record();
+    for state in (0..).map_while(|index| graph.checked().functions().function_state(index)) {
+        if let Some(callable) = graph.checked().functions().callable(state.name()) {
+            let key = OccurrenceKey::new(
+                callable.identity().clone(),
+                Origin::new(Role::new("declaration"), 0),
+            );
+            DECLARATIONS.with(|declarations| {
+                declarations
+                    .borrow_mut()
+                    .insert(callable.identity().clone(), key);
+            });
+        }
+    }
+}
+
+/// The `declaration` occurrence of the callable `callable` in a package
+/// [`compose`]d on this thread.
+pub fn composed_declaration(
+    callable: &filament_exact::NodeKey,
+) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
+    DECLARATIONS.with(|declarations| declarations.borrow().get(callable).cloned())
+}

@@ -337,12 +337,12 @@ mod tests {
     use ix_trace_rs::trace;
     use serde_json::{json, Value as Json};
 
-    const IDENTITY: &str = crate::reference_codec::reference_fixture::PACKAGE_IDENTITY;
+    const IDENTITY: &str = crate::reference_fixture::PACKAGE_IDENTITY;
 
     /// The checked unit: one hyper clause over two traces of ConfigVersion.
     fn unit(body: &str) -> ComposedUnit {
         let packages =
-            package_input([crate::reference_codec::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
+            package_input([crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
                 .expect("the original ConfigVersion domain admits");
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
@@ -374,7 +374,7 @@ mod tests {
 
     fn inputs(listed: &[(&str, i64)], universe: &[&str], second_population: bool) -> Inputs {
         let mut document: Json =
-            serde_json::from_str(crate::reference_codec::reference_fixture::DOMAIN_PACKAGE)
+            serde_json::from_str(crate::reference_fixture::DOMAIN_PACKAGE)
                 .expect("the domain parses");
         // Creation stays finite: an absent universe key is a creatable object.
         for declaration in document["types"].as_array_mut().expect("types") {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked bounded fairness, using the shared model-operation target identity.
 
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::*;
 use crate::certificate::scc::ComponentVisit;
 use filament_canonical::{Encode, Error, Sink, Writer};

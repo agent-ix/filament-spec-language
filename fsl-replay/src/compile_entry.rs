@@ -2,6 +2,8 @@
 //! The compile entries: [`compile_package`], [`compile_admitted`] and the
 //! checked-closure acquisition, each over the one spine recompile replay runs.
 
+use fsl_replay_spine::spine::DependencyInputExt as _;
+use fsl_replay_spine::spine::lifecycle::EmittedUnitExt as _;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::diagnostic::FaultEnvelope;
 use fsl_semantics::library::LibraryName;

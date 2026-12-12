@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The replay adapter for CG's existing refinement run-record byte format.
 
+use fsl_replay_spine::application::CheckedClosureHandleExt as _;
 use filament_exact::Cancel;
 use fsl_foundation::diagnostic::FaultEnvelope;
 use ix_trace_rs::implements;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The shared canonical body of a deterministic or randomized scheduler entry.
 
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::timed::{charge_work, reserve_storage};
 use super::*;
 use crate::ProbabilisticSchedulerChoice;

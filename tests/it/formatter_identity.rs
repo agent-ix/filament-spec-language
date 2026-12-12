@@ -2007,7 +2007,7 @@ fn replay_composite_and_model_units_keep_format_identity() {
 #[test]
 fn dependency_library_and_scalar_variants_keep_format_identity() {
     use fsl_replay::spine::SuppliedLibrary;
-    let fixture = include_str!("../../fsl-replay/src/spine/dependency_tests.rs");
+    let fixture = include_str!("../../fsl-replay-spine/src/spine/dependency_tests.rs");
     let header = source_literal(fixture, "HEADER");
     let h = source_literal(fixture, "H");
     let compile = |body: &str, caller: &str| {
@@ -2096,7 +2096,7 @@ fn dependency_library_and_scalar_variants_keep_format_identity() {
 fn dependency_chain_and_order_variants_keep_format_identity() {
     use crate::support::front_end::dependency_fixture_identity;
     use fsl_replay::spine::SuppliedLibrary;
-    let fixture = include_str!("../../fsl-replay/src/spine/dependency_tests.rs");
+    let fixture = include_str!("../../fsl-replay-spine/src/spine/dependency_tests.rs");
     let header = source_literal(fixture, "HEADER");
     let h = source_literal(fixture, "H");
     let library = |identity: &str, name: &str, body: &str| SuppliedLibrary {
@@ -2181,7 +2181,7 @@ fn replay_importing_and_call_mapping_units_keep_format_identity() {
         dependency_fixture_identity(SourceIdentity::new("agent-ix", "test:replay"), "test:replay",
             &format!("{header}import \"test/units\" as u;\nfunction q using v(x: Int[0, 9]): Boolean pure {{ u::big(x) }}\n"), vec![library]);
     }
-    let fixture = include_str!("../../fsl-replay/src/spine/call/tests.rs");
+    let fixture = include_str!("../../fsl-replay-spine/src/spine/call/tests.rs");
     let source = source_literal(fixture, "FIXTURE_F");
     emitted(
         SourceIdentity::new("agent-ix", "spine-run-fixture"),
@@ -2359,7 +2359,7 @@ fn admission_corpus_authored_units_keep_format_identity() {
 #[trace("TC-885", "FR-003-AC-9")]
 #[test]
 fn package_dependent_library_keeps_format_identity() {
-    let fixture = include_str!("../../fsl-replay/src/spine/dependency_tests.rs");
+    let fixture = include_str!("../../fsl-replay-spine/src/spine/dependency_tests.rs");
     let document = include_bytes!("../fixtures/spine-model.semantic-ir.json");
     let body = fixture_text(
         function_literal(
@@ -2427,7 +2427,7 @@ fn wide_integer_fixture_units_keep_checked_identity() {
     // The repository-native TC-909 admitted vectors, including its comment
     // between unary minus and the i128::MIN magnitude.
     let header = source_literal(
-        include_str!("../../fsl-replay/src/spine/wide_integer_tests.rs"),
+        include_str!("../../fsl-replay-spine/src/spine/wide_integer_tests.rs"),
         "HEADER",
     );
     for (parameter, body) in [

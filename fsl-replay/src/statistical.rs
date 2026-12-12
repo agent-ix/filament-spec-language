@@ -24,11 +24,11 @@ pub use crate::shared_wire::bound::verdict::{
     BoundComparison, Decision, SampledUndefined, UndecidedCause,
 };
 
-pub(crate) mod claim;
+pub(crate) use fsl_replay_base::statistical::claim;
 mod result_reader;
 pub(crate) mod settle;
-pub(crate) mod verdict;
-mod vocabulary;
+pub(crate) use fsl_replay_base::statistical::verdict;
+use fsl_replay_base::statistical::vocabulary;
 mod witness;
 
 pub use claim::{ClaimForm, VerdictBound};

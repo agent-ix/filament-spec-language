@@ -2,6 +2,7 @@
 //! FR-098 (TC-444): the replay executor over real complete-V1 source,
 //! recompiled through the spine.
 
+use crate::execute::refusal::ReplayTargetExt as _;
 use filament_semantic_value::catalog::Category;
 use std::collections::BTreeMap;
 

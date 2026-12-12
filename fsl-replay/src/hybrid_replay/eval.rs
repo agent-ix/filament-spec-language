@@ -6,6 +6,7 @@
 //! stretch of instants is split at the roots of every polynomial a decision
 //! read, so each resulting cell takes one value throughout.
 
+use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
 use std::cmp::Ordering;
 
 use filament_exact::Rational;

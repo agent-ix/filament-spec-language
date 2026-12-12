@@ -132,26 +132,26 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     shared(
         "S-12",
-        "fsl_replay::product_action::ProductAction::free_delays",
+        "fsl_replay_base::product_action::ProductAction::free_delays",
         1,
     ),
     shared(
         "S-12",
-        "fsl_replay::product_action::ProductAction::parse",
+        "fsl_replay_base::product_action::ProductAction::parse",
         6,
     ),
     shared(
         "S-12",
-        "fsl_replay::product_action::ProductAction::to_bytes",
+        "fsl_replay_base::product_action::ProductAction::to_bytes",
         1,
     ),
-    shared("S-12", "fsl_replay::product_action::Schedule::of", 26),
+    shared("S-12", "fsl_replay_base::product_action::Schedule::of", 26),
     shared(
         "S-12",
-        "fsl_replay::product_action::Schedule::read_transition",
+        "fsl_replay_base::product_action::Schedule::read_transition",
         3,
     ),
-    call("P-11", "fsl_replay::hybrid_replay::trace::admit", 3),
+    call("P-11", "fsl_replay_base::hybrid_replay::trace::admit", 3),
     call(
         "P-11",
         "fsl_replay::hybrid_replay::class::polynomial_class_gap",

@@ -4,6 +4,7 @@
 //! refusal drops it, and `MonitorMember` clones, compares and drops it from a
 //! heap stack.
 
+use fsl_replay_base::probability_certificate::vocabulary::DigitalTailExt as _;
 use super::{
     canonical_json, digital_probability_product_key, DigitalClockKey, DigitalDeadlineKey,
     DigitalProductKeyInput, DigitalTail, MonitorMember, RegionKey,

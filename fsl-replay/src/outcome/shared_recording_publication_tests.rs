@@ -142,11 +142,7 @@ fn shared_prefix_uses_original_disposition_and_rejects_contradictory_summary_met
         .clone();
     let terminal =
         TerminalRecord::disposition_invalid_request(RequestIndex::new(0), catalog, detail.clone());
-    let diagnostic = ItemDiagnostic {
-        code: catalog.code(),
-        cause: catalog.cause(),
-        detail: ItemDiagnosticDetail::Ordinary(detail),
-    };
+    let diagnostic = diagnostic::item_diagnostic(catalog.code(), catalog.cause(), ItemDiagnosticDetail::Ordinary(detail));
     let prefix = SharedConformancePrefixOutput::from_terminal(
         3,
         Arc::clone(&raw),
@@ -195,11 +191,7 @@ fn shared_prefix_uses_original_disposition_and_rejects_contradictory_summary_met
         code: Some(Code::InvalidRuntimeInput.as_str().to_owned()),
         ..ItemCause::kind(crate::proof_result::ProofRefusalCause::IncompleteInput.as_str())
     });
-    let diagnostic = ItemDiagnostic {
-        code: catalog.code(),
-        cause: catalog.cause(),
-        detail: ItemDiagnosticDetail::Ordinary(serde_json::Map::new()),
-    };
+    let diagnostic = diagnostic::item_diagnostic(catalog.code(), catalog.cause(), ItemDiagnosticDetail::Ordinary(serde_json::Map::new()));
     let expected_cause = serde_json::to_value(&cause).unwrap();
     let expected_diagnostic = serde_json::to_value(&diagnostic).unwrap();
     let prefix = SharedConformancePrefixOutput::from_terminal(

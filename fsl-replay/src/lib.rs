@@ -41,6 +41,426 @@
 //! ```compile_fail,E0432
 //! use fsl_replay::Category;
 //! ```
+//!
+//! # Facade contracts
+//!
+//! ## Declared domains
+//!
+//! Clients can build a declared domain using only the types exported by `fsl_replay`.
+//!
+//! ```
+//! use fsl_replay::{
+//!     DeclaredDomain, DomainKey, DomainKind, FiniteBound, Integer, ProofBound, NodeKey,
+//! };
+//!
+//! let parameter = NodeKey::new(
+//!     "package",
+//!     vec![filament_exact::PathSegment::Text("x".to_owned())],
+//!     0,
+//! )?;
+//! let bound = FiniteBound::integer_range(Integer::from(0_i64), Integer::from(9_i64))?;
+//! let domain = DomainKey::Node { node: parameter.clone(), path: Vec::new() };
+//! let declared = DeclaredDomain::new(ProofBound::new(domain, Some(DomainKind::Integer), bound)?);
+//! assert_eq!(declared.domain(), &DomainKey::Node { node: parameter, path: Vec::new() });
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! ## Hyper product identity
+//!
+//! ```compile_fail,E0451
+//! use fsl_replay::HyperProductIdentity;
+//!
+//! fn minted() -> HyperProductIdentity {
+//!     HyperProductIdentity {
+//!         clause: todo!(),
+//!         subjects: Vec::new(),
+//!         instance: Vec::new(),
+//!     }
+//! }
+//! ```
+//!
+//! ```compile_fail,E0277
+//! use fsl_replay::HyperProductIdentity;
+//!
+//! fn serializes<T: serde::Serialize>() {}
+//! serializes::<HyperProductIdentity>();
+//! ```
+//!
+//! ```compile_fail,E0277
+//! use fsl_replay::HyperProductIdentity;
+//!
+//! fn deserializes<T: serde::de::DeserializeOwned>() {}
+//! deserializes::<HyperProductIdentity>();
+//! ```
+//!
+//! ## Terminal record evidence
+//!
+//! ```compile_fail
+//! use fsl_replay::{RequestIndex, TerminalRecord, TerminalValue};
+//!
+//! // A terminal value alone is not enough evidence to construct a record.
+//! let _ = TerminalRecord::new(RequestIndex::new(0), TerminalValue::Refuted);
+//! ```
+//!
+//! A replay result supplies the evidence required by the constructor.
+//!
+//! ```no_run
+//! use fsl_foundation::BackendId;
+//! use fsl_replay::{ReplayResult, RequestIndex, TerminalRecord};
+//!
+//! # let replay: ReplayResult = unimplemented!();
+//! let _ = TerminalRecord::new(
+//!     RequestIndex::new(0),
+//!     BackendId::new("backend"),
+//!     replay,
+//! );
+//! ```
+//!
+//! A successful proof likewise requires a producing backend.  There is no
+//! constructor that accepts a bare `Proved` value.
+//!
+//! ```compile_fail
+//! use fsl_replay::{RequestIndex, TerminalRecord};
+//!
+//! let _ = TerminalRecord::proved(RequestIndex::new(0), 1);
+//! ```
+//!
+//! The following call supplies the required backend.
+//!
+//! ```
+//! use fsl_foundation::BackendId;
+//! use fsl_replay::{RequestIndex, TerminalRecord};
+//!
+//! let _ = TerminalRecord::proved(RequestIndex::new(0), BackendId::new("backend"), 1);
+//! ```
+//!
+//! ## Settlement visibility
+//!
+//! Clients can record a failed result with its backend. Only the settlement
+//! implementation may attach evidence to a record.
+//!
+//! ```
+//! # use ix_trace_rs::trace;
+//! # #[trace("FR-289-AC-3")]
+//! # fn control() {
+//! use fsl_foundation::BackendId;
+//! use fsl_replay::{RequestIndex, TerminalRecord};
+//!
+//! let _ = TerminalRecord::failed(RequestIndex::new(0), BackendId::new("backend"));
+//! # }
+//! # control();
+//! ```
+//!
+//! The general record constructor is crate-private.
+//!
+//! ```compile_fail,E0624
+//! # use ix_trace_rs::trace;
+//! # #[trace("FR-289-AC-3")]
+//! # fn constructor_is_private() {
+//! use fsl_foundation::BackendId;
+//! use fsl_replay::{RequestIndex, TerminalRecord, TerminalValue};
+//!
+//! let _ = TerminalRecord::with_backend(
+//!     RequestIndex::new(0),
+//!     BackendId::new("backend"),
+//!     TerminalValue::Refuted,
+//! );
+//! # }
+//! # constructor_is_private();
+//! ```
+//!
+//! The facade's `settle` module omits the internal record builders.
+//!
+//! ```compile_fail,E0425
+//! # use ix_trace_rs::trace;
+//! # #[trace("FR-289-AC-3")]
+//! # fn kit_is_not_at_settle() {
+//! use fsl_foundation::BackendId;
+//! use fsl_replay::RequestIndex;
+//!
+//! let _ = fsl_replay::settle::refuted_record(RequestIndex::new(0), BackendId::new("backend"), None);
+//! # }
+//! # kit_is_not_at_settle();
+//! ```
+//!
+//! The module that defines those builders is private.
+//!
+//! ```compile_fail,E0603
+//! # use ix_trace_rs::trace;
+//! # #[trace("FR-289-AC-3")]
+//! # fn kit_module_is_private() {
+//! use fsl_foundation::BackendId;
+//! use fsl_replay::RequestIndex;
+//!
+//! let _ = fsl_replay::proof_result::settling::refuted_record(
+//!     RequestIndex::new(0),
+//!     BackendId::new("backend"),
+//!     None,
+//! );
+//! # }
+//! # kit_module_is_private();
+//! ```
+//!
+//! ## Nominal declarations
+//!
+//! Only the owner can construct a nominal declaration.
+//!
+//! ```compile_fail
+//! fn forge(package: fsl_semantics::library::LibraryName, node: filament_exact::NodeKey) {
+//!     let _ = fsl_replay::NominalDeclaration {
+//!         package,
+//!         node: node.clone(),
+//!         key: node,
+//!         qualified_name: vec![],
+//!         form: fsl_replay::NominalDeclarationForm::Record,
+//!         members: vec![],
+//!     };
+//! }
+//! ```
+//!
+//! ## Checked closures
+//!
+//! The facade keeps the checked package private.
+//!
+//! ```compile_fail
+//! fn inspect(handle: &fsl_replay::CheckedClosureHandle) {
+//!     let _ = &handle.package;
+//! }
+//! ```
+//!
+//! ## Callable selections
+//!
+//! ```compile_fail
+//! fn forge(selection: &fsl_replay::CallableSelection) {
+//!     let _ = selection.acquisition;
+//! }
+//! ```
+//!
+//! ## Nested call sites
+//!
+//! ```compile_fail
+//! fn forge(site: fsl_replay::NestedCallSite) {
+//!     let _ = site.location;
+//! }
+//! ```
+//!
+//! The exported struct has private fields, so clients cannot construct a literal.
+//!
+//! ```compile_fail
+//! fn forge(owner: fsl_semantics::library::LibraryName, location: filament_semantic_value::location::ExpressionLocation) {
+//!     let _ = fsl_replay::NestedCallSite { owner, location };
+//! }
+//! ```
+//!
+//! ## Object environment serialization
+//!
+//! ```
+//! use fsl_replay::{
+//!     write_object_environment, DeclarationKey, EnvironmentLabels, EnvironmentModel, EnvironmentObject,
+//!     EnvironmentPopulation, SnapshotValue,
+//! };
+//!
+//! let node = EnvironmentObject {
+//!     key: "a".to_owned(),
+//!     type_identity: DeclarationKey {
+//!         package: "test/graph".to_owned(),
+//!         node: "ix://test/graph/Node".to_owned(),
+//!     },
+//!     fields: vec![
+//!         (
+//!             "items".to_owned(),
+//!             SnapshotValue::sequence(vec![SnapshotValue::integer("3")]),
+//!         ),
+//!         ("next".to_owned(), SnapshotValue::absent()),
+//!     ],
+//! };
+//! let document = write_object_environment(
+//!     EnvironmentLabels {
+//!         authority: "agent-ix".to_owned(),
+//!         identity: "ix://test/graph/environment".to_owned(),
+//!     },
+//!     &EnvironmentModel {
+//!         identity: "test/graph".to_owned(),
+//!     },
+//!     &[EnvironmentPopulation {
+//!         population: fsl_semantics::model::key::PopulationKey::decode(
+//!             "ix://test/graph/G".to_owned(),
+//!         ),
+//!         complete: true,
+//!         objects: vec![node],
+//!     }],
+//! )
+//! .unwrap();
+//! assert_eq!(document.member().identity().identity, "ix://test/graph/environment");
+//! ```
+//!
+//! ## Object references
+//!
+//! ```
+//! use fsl_replay::{object_reference_witness, DeclarationKey, ObjectReferenceError, ModelNormalizationLimits};
+//!
+//! let limits = ModelNormalizationLimits::default();
+//! let node = DeclarationKey { package: "test/graph".to_owned(), node: "ix://test/graph/Node".to_owned() };
+//! // No model is selected, so no model declares `Node`.
+//! let refusal = object_reference_witness(
+//!     &[],
+//!     &fsl_semantics::model::intake::ModelPackageInput::new(),
+//!     limits,
+//!     &node,
+//!     "a",
+//! );
+//! assert!(matches!(refusal, Err(ObjectReferenceError::UndeclaredType(_))));
+//! ```
+//!
+//! ## Function selection (TC-166)
+//!
+//! Selection requires a typed [`QualifiedName`]. An unknown function produces
+//! [`CallSiteRefusal::UnknownFunction`]. Passing a bare `&str` fails at compile time.
+//!
+//! ```compile_fail,E0277
+//! # use fsl_replay::{call_site, CallSiteUnit, DependencyInput, Identifier, QualifiedName, SourceIdentity};
+//! # let unit = "language \"ix:native\" edition \"1-draft\";\n\
+//! #     profile v = \"filament.value.complete/v1\";\n\
+//! #     function f using v(x: Int[0, 9]): Integer pure { x + 5 }\n";
+//! let f = QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap();
+//! let parser = fsl_cst::ParserContext::new();
+//! let site = call_site(
+//!     &parser,
+//!     SourceIdentity::new("a", "u"),
+//!     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
+//!     &fsl_semantics::model::intake::ModelPackageInput::new(),
+//!     &DependencyInput::default(),
+//!     &fsl_replay::RequestClocks::default(),
+//!     "f",
+//! )
+//! .unwrap();
+//! assert_eq!(site.site.parameters[0].0.as_str(), "x");
+//! ```
+//!
+//! Selecting `f` by its `QualifiedName` locates its parameter.
+//!
+//! ```
+//! # use fsl_replay::{call_site, CallSiteUnit, DependencyInput, Identifier, QualifiedName, SourceIdentity};
+//! # let unit = "language \"ix:native\" edition \"1-draft\";\n\
+//! #     profile v = \"filament.value.complete/v1\";\n\
+//! #     function f using v(x: Int[0, 9]): Integer pure { x + 5 }\n";
+//! let f = QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap();
+//! let parser = fsl_cst::ParserContext::new();
+//! let site = call_site(
+//!     &parser,
+//!     SourceIdentity::new("a", "u"),
+//!     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
+//!     &fsl_semantics::model::intake::ModelPackageInput::new(),
+//!     &DependencyInput::default(),
+//!     &fsl_replay::RequestClocks::default(),
+//!     &f,
+//! )
+//! .unwrap();
+//! assert_eq!(site.site.parameters[0].0.as_str(), "x");
+//! ```
+//!
+//! ## Wrong-stage input does not compile
+//!
+//! Checking requires a [`spine::ParsedUnitSource`]. The first example fails
+//! because it supplies raw bytes. The second uses the parsed unit.
+//!
+//! ```compile_fail,E0308
+//! # use fsl_replay::spine::{
+//! #     check, AdmittedModels, DependencyInput, SpineLimits, UnitCheckOptions,
+//! # };
+//! # use filament_exact::Cancel;
+//! let _ = check(
+//!     b"language \"ix:native\" edition \"1-draft\";",
+//!     UnitCheckOptions::new(
+//!         "fixture".to_owned(),
+//!         &AdmittedModels::default(),
+//!         &DependencyInput::default(),
+//!         SpineLimits::default(),
+//!         &Cancel::new(),
+//!     ),
+//! );
+//! ```
+//!
+//! ```
+//! # use fsl_replay::spine::{
+//! #     check, AdmittedModels, DependencyInput, ParsedUnitSource, SpineLimits, UnitCheckOptions,
+//! # };
+//! # use filament_exact::Cancel;
+//! fn control(parsed: &ParsedUnitSource) {
+//!     let _ = check(
+//!         parsed,
+//!         UnitCheckOptions::new(
+//!             "fixture".to_owned(),
+//!             &AdmittedModels::default(),
+//!             &DependencyInput::default(),
+//!             SpineLimits::default(),
+//!             &Cancel::new(),
+//!         ),
+//!     );
+//! }
+//! ```
+//!
+//! Emission requires a [`spine::CheckedUnit`]. Parsing alone is insufficient.
+//!
+//! ```compile_fail
+//! # use fsl_replay::spine::{package, PackageEmissionLimits, ParsedUnitSource};
+//! # use filament_exact::Cancel;
+//! fn emit(parsed: &ParsedUnitSource) {
+//!     let _ = package(parsed, PackageEmissionLimits::default(), &Cancel::new());
+//! }
+//! ```
+//!
+//! ```
+//! # use fsl_replay::spine::{package, CheckedUnit, PackageEmissionLimits};
+//! # use filament_exact::Cancel;
+//! fn control(checked: &CheckedUnit) {
+//!     let _ = package(checked, PackageEmissionLimits::default(), &Cancel::new());
+//! }
+//! ```
+//!
+//! ## Static subject identity
+//!
+//! A static subject exposes neither package identity nor emitted bytes.
+//!
+//! ```compile_fail
+//! fn checked_identity(subject: &fsl_replay::spine::StaticSubject) -> &str {
+//!     subject.checked_package_identity()
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! fn emitted_bytes(subject: &fsl_replay::spine::StaticSubject) -> &[u8] {
+//!     subject.emitted_bytes()
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! fn convert_to_bytes(subject: fsl_replay::spine::StaticSubject) -> Vec<u8> {
+//!     subject.into()
+//! }
+//! ```
+//!
+//! ## Reference output retention
+//!
+//! The public operation charges the complete carrier to the caller.
+//!
+//! ```
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-277-AC-14")]
+//! fn retain(scope: &mut fsl_replay::ReferenceScope<'_, '_, '_, '_>, value: serde_json::Value) {
+//!     let _ = scope.retain_completed_output(&value);
+//! }
+//! ```
+//!
+//! A facade caller cannot bypass that charge by supplying an owned value.
+//!
+//! ```compile_fail,E0624
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-059-AC-25")]
+//! fn bypass(scope: &mut fsl_replay::ReferenceScope<'_, '_, '_, '_>, value: serde_json::Value) {
+//!     let _ = scope.retain_value(value);
+//! }
+//! ```
 
 #![forbid(unsafe_code)]
 
@@ -79,11 +499,11 @@ macro_rules! test_support_public {
 mod shared_world;
 
 #[cfg(test)]
-pub(crate) mod test_support;
+pub(crate) use fsl_replay_base::test_support;
 
 #[cfg(all(not(test), feature = "test-support"))]
 #[doc(hidden)]
-pub mod test_support;
+pub use fsl_replay_base::test_support;
 
 #[cfg(test)]
 extern crate self as fsl_replay;
@@ -106,11 +526,16 @@ mod refinement_cas;
 #[path = "../../fsl-analyze/tests/support/timed_hand_models.rs"]
 mod timed_hand_models;
 
-mod admitted;
-mod fault;
-mod reference_budget;
+use fsl_replay_base::fault;
+use fsl_replay_base::reference_budget;
+use fsl_replay_base::reference_codec;
+use fsl_replay_spine::admitted;
 pub use reference_budget::NormalizationReferenceBudget;
-mod reference_codec;
+#[cfg(test)]
+#[path = "../../examples/config-version/spine_unit.rs"]
+mod reference_fixture;
+#[cfg(not(test))]
+use fsl_replay_spine::application;
 pub use outcome::statistical_verdict_wire;
 pub use outcome::ConformanceAttemptOutcomeOutput;
 pub use outcome::{
@@ -124,10 +549,11 @@ pub use reference_codec::{
     with_model_output_context, ReferenceCodec, ReferenceCodecError, ReferenceFailure,
     ReferenceHelper, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind, ReferenceScope,
 };
+#[cfg(test)]
 mod application;
-pub mod backends;
-mod bounds;
-mod build_inventory;
+use fsl_replay_base::bounds;
+pub use fsl_replay_spine::backends;
+use fsl_replay_spine::build_inventory;
 mod call_replay_context;
 /// Canonical checked-expression atom labels shared by lowering and reporting.
 pub mod canonical_atom;
@@ -136,50 +562,48 @@ mod clause_evaluation;
 mod compile_entry;
 mod composite;
 pub mod contract_check;
-mod exact_probabilistic;
+use fsl_replay_base::exact_probabilistic;
 mod execute;
 #[cfg(test)]
-mod heavy_test;
+use fsl_replay_base::heavy_test;
 mod hybrid;
 mod hybrid_replay;
-mod id_text;
-mod identity;
+use fsl_replay_base::id_text;
+use fsl_replay_base::identity;
 mod instance_records;
-mod limits;
+use fsl_replay_base::limits;
 mod model_check;
-mod replay_model_input;
+use fsl_replay_spine::replay_model_input;
 pub use replay_model_input::{PackageEvaluator, PackageModelCheckInput, PackageWindowEvaluation};
 mod scalar_smt;
-mod solver_status;
-pub use solver_status::SolverStatus;
-mod task_transition;
 use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
+use fsl_replay_base::solver_status;
+use fsl_replay_base::task_transition;
 pub use model_check::digital_state_graph::{
     explore_digital_state_graph, DigitalGraphEdge, DigitalGraphLimit, DigitalStateGraph,
 };
+pub use solver_status::SolverStatus;
 pub use task_transition::TaskTransitionTemplate;
 mod monitor_plan;
 mod not_digitisable;
-mod object_environment;
-mod object_reference_witness;
+use fsl_replay_spine::object_environment;
+use fsl_replay_spine::object_reference_witness;
 pub mod outcome;
 
 /// FR-286: the typed refusal pairs produced by replay and its spine.
-pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] =
-    shared_wire::diagnostic::CATALOG_PAIRS;
+pub use fsl_replay_base::CATALOG_PAIRS;
 pub mod plan_certificate;
-pub mod plan_certificate_transport;
 pub use certificate::plan::{
-    check_plan_certificate, PlanCertificateCheckFailure,
-    PlanCertificateCheckRequest, PlanCertificateCheckStop, PlanCertificateOutcome,
-    PlanCertificateRule,
+    check_plan_certificate, PlanCertificateCheckFailure, PlanCertificateCheckRequest,
+    PlanCertificateCheckStop, PlanCertificateOutcome, PlanCertificateRule,
 };
+pub use fsl_replay_base::plan_certificate_transport;
 pub mod planner;
 mod probability_certificate;
 mod probability_certificate_wire;
-mod product_action;
+use fsl_replay_base::product_action;
 mod proof_result;
 pub mod protocol_analysis;
 pub mod refinement;
@@ -189,7 +613,24 @@ mod refinement_query;
 mod request;
 mod result;
 mod scalar;
-pub mod shared_wire;
+/// Wire values shared by the replay readers and writers.
+pub mod shared_wire {
+    pub(crate) use fsl_replay_base::shared_wire::{
+        bound, diagnostic, fairness, identity_from_wire, identity_octets, kernel_diagnostic_fields,
+        kernel_diagnostic_pair, model_step, request_clocks, validate_diagnostic_context,
+        witness_record, SAMPLE_AUTHORITY,
+    };
+    pub use fsl_replay_base::shared_wire::{
+        graph_evidence, join_pointer_with, node_id_text, protocol_send_record_wire,
+        protocol_send_record_wire_with_budget, protocol_transition_wire,
+        protocol_transition_wire_with_budget, protocol_wire_from_native, state_key_from_text,
+        state_key_text, typed_value_wire, BoundForm, DbmBound, DiagnosticItemContext,
+        DiagnosticProjectionError, DiagnosticReadContext, DiagnosticReadError,
+        DiagnosticStreamReservation, DiagnosticWhere, LocatedReason, ProbabilisticBound,
+        RationalObject, RecordedDiagnosticCause, RecordedDiagnosticStream, StateLocus,
+        TransitionIdentity, WireDefect, WireDefectKind,
+    };
+}
 pub use shared_wire::diagnostic::output_admission_catalog;
 pub use shared_wire::{
     DiagnosticItemContext, DiagnosticProjectionError, DiagnosticReadContext, DiagnosticReadError,
@@ -197,17 +638,230 @@ pub use shared_wire::{
     RecordedDiagnosticStream,
 };
 pub mod settle;
-pub mod source_inventory;
-pub mod spine;
-mod spine_eval_api;
+pub use fsl_replay_spine::source_inventory;
+/// Source operations and higher replay operations at the public facade.
+pub mod spine {
+    #[cfg(feature = "test-support")]
+    pub use fsl_replay_spine::spine::package_with_temporal_selections_and_probe;
+    pub use fsl_replay_spine::spine::{
+        admission_evidence, admit_canonical_value_form, admit_parsed_unit_list,
+        bind_scalar_operands, canonical_function_arguments, check, check_units,
+        check_with_profile_catalog, classify_clause_run, classify_compile, classify_refusal,
+        core_vocabulary, default_accounting, effective_form, extension_forms,
+        from_source_diagnostic, invalid_snapshot_relationship_identity, item_run_disposition_value,
+        item_run_result_value, node_key_form, package, package_with_temporal_selections, parse,
+        parse_selecting_extensions, parse_selecting_extensions_context, parse_with_context,
+        parse_with_extensions, parse_with_extensions_context, preflight_unit_list, query_proof,
+        read_canonical_clause_run_request, read_clause_run_request, read_clause_selection,
+        read_cover, read_evidence_ledger, read_labelled, read_ledger, read_lower_boundary,
+        read_native_run_result, read_native_run_result_bounded, read_outcome_diagnostics,
+        read_progress_assertion, read_route_result, read_sample_text, read_trace_binding,
+        refusal_or_fault, relationship_call_outcome, relationship_package_selection,
+        request_available_package_selections, request_check_selections, request_model_selections,
+        request_package_selections, run, run_package, same_clause_run_disposition, sample_position,
+        select, select_units, snapshot_relationship_member, temporal_disposition_json,
+        tl_support_of, undefined_item_disposition_value, universe_form,
+        unknown_snapshot_relationship, write_clause_run_result, write_clause_run_result_for,
+        write_clause_run_result_for_with_admission, write_clause_run_result_for_with_extraction,
+        write_ledger, AdmittedModels, AdmittedUnitList, AnchorWire, ArgumentDefect, AtomReading,
+        AvailabilityState, BindIdentityCause, BindOutcome, BindRefusal, BindingWire, BoundOperand,
+        BoundScalarOperands, BuildProvenance, Call, CallArgument, CallIncomplete, CallLocation,
+        CallLocus, CallLocusRecord, CallOrigin, CallOutcome, CallRefusal, CallSnapshot, CallValue,
+        CanonicalValueReadError, CheckRefusals, CheckSubject, CheckedUnit, CheckingLimits,
+        Classification, ClauseArgument, ClauseArgumentValue, ClauseArgumentWire, ClauseRef,
+        ClauseRequestParts, ClauseRunRecord, ClauseRunRequest, ClauseRunSelection,
+        ClauseRunSelectionWire, ClauseRunSource, ClauseRunStage, ClauseSelectionParts,
+        ClauseSelectionPartsKind, ClauseSelectionWire, ClockSelectionCause,
+        ClockSelectionDeclaration, ClockSelectionRefusal, ClosureRead, CommandErrorRecord,
+        CompileRefusal, ComponentKind, CorrectionRefusal, CounterexampleRead, CoverWire,
+        DeclarationProfileComponent, DependencyComponent, DependencyInput, DependencyInputRefusal,
+        DependencyLimits, DependencyReferenceComponent, DimensionRead, DocumentObject,
+        DomainPackages, EffectiveIdRead, EmitRefusal, EmittedUnit, EvaluationUsage,
+        EvidenceLedgerFile, EvidenceLedgerReadError, EvidenceLimits, ExportLimits,
+        ExtractionBinding, ExtractionBody, ExtractionMap, ExtractionOriginal, ExtractionOutcome,
+        ExtractionPosition, ExtractionRecord, ExtractionRegion, ExtractionSegment,
+        ExtractionSegments, ExtractionSpan, FairnessGranularityRead, FairnessKindRead,
+        FairnessOperationRead, FairnessRead, FenceCheckCause, FieldValue, FieldsView,
+        FiniteWindowAssessment, FormatMarker, FrameSelectionWire, FrontEndFailure,
+        FrontEndFailurePayload, FunctionSelectionWire, GuardRead, IdentityEncodingRefusal,
+        ImportRefusal, IndeterminateReasonRead, InvalidClock, ItemRunOutcome, KindAvailability,
+        Label, Labelled, LateCutoff, LateInputs, Located, LocatedCheckRefusal, LowerBoundaryWire,
+        ModelBindingRead, ModelComponent, ModelStepRead, ModelTransitionRead,
+        NativeConstructionFailure, NativeRunLimits, NativeRunOutcome, NativeRunReadError,
+        NativeRunResult, NativeRunResultError, NestedRefusal, ObjectReferenceWire, ObligationState,
+        ObservationLimitsWire, ObservedValuation, OperandSource, OperationClause, OperationName,
+        OrderKeyWire, OutcomeDiagnosticRead, OverObject, PackageAtomAttributionFailure,
+        PackageCallResult, PackageEmissionLimits, PackageRun, PackageSourceAttributionFailure,
+        PackageViews, ParseReport, ParseRequest, ParsedUnitSource, PendingObligation,
+        ProfileCatalogInput, ProfileCheckFailure, ProfileClosureStatus, ProfileComponent,
+        ProfileUseAdmission, ProfileUseKind, ProfileUseResult, ProgressLedger, ProgressLedgerEntry,
+        ProgressLimitReached, ProgressLimits, ProgressLowerBoundary, ProgressRefusal,
+        ProgressValue, ProgressValueRead, ProgressWire, ProtocolAnalysisKind,
+        ProtocolAnalysisRecord, ProtocolAnalysisSettlement, ProtocolCheckSite,
+        ProtocolIncompleteCause, ProtocolInconclusiveCause, ProtocolProofBasis, ProtocolProofCause,
+        ProtocolProofCorrespondence, ProtocolProofDisposition, ProtocolProofRequest,
+        ProtocolProofResult, ProtocolRecordError, ProtocolResult, ProtocolSettlementEntry,
+        ReachedLimit, RefinementClass, RefusalCause, RefusalLocus, RelationWire,
+        RelationshipSelection, RequestClocks, RoleComponent, RoleKind, RouteResult,
+        RunClassification, RunPosition, RunRefusal, RunRelation, RunRequest, RunSpan,
+        ScalarOccurrence, SemanticDiagnostic, SemanticSeverity, SourceComponent, SourceHolder,
+        SourceLocus, SourceRef, SpineLimits, SpineStage, StampInterval, StateClauseExecutionPoints,
+        StaticSubject, StepTag, StructureError, SubjectUnavailable, SuppliedLibrary,
+        SuppliedObservation, TemporalClockSelection, TemporalIndeterminateReason, TemporalOutcome,
+        TemporalPositionRefusal, TemporalRecord, TemporalRefusal, TemporalTraceParts,
+        TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict, TemporalWindowRefusal,
+        TimedObservation, TimestampedCover, TimestampedMissingValuation, TimestampedObservation,
+        TimestampedOrderKey, TimestampedParts, TimestampedWindow, TlClosure, TlSupport, TlTarget,
+        TlUnmatched, TraceBinding, TraceInput, TypeDeclaration, TypeReport, TypeRequirement,
+        UndefinedLocusRead, UnitBoundDefect, UnitCheckOptions, UnitListRefusal,
+        UnsupportedDiagnostic, ValueInvariantEvaluation, WireArgument, DEFAULT_LIVE_OCCURRENCES,
+        DEFAULT_MODEL_MAX_CANDIDATES, DEFAULT_WORK_UNITS, EMIT_OUTPUT_BYTES_DEFAULT,
+        EVIDENCE_LEDGER_FORMAT, I2_NATIVE_JOIN_STORAGE_DEFAULT, SAMPLE_AUTHORITY,
+    };
+    pub(crate) use fsl_replay_spine::spine::{call_requirements, compile, protocol_replay};
+    #[cfg(feature = "filament-extraction")]
+    pub use fsl_replay_spine::spine::{
+        check_fences, FenceArtifact, FenceArtifactMetadata, FenceCheckRequest, FenceDiagnostic,
+        FenceReport, FenceResult, FilamentFenceCheckCause,
+    };
+    #[cfg(feature = "filament-extraction")]
+    pub use fsl_replay_spine::spine::{
+        check_native_fences, CheckLimits, NativeFenceDiagnostic, NativeFenceReport,
+        NativeFenceRequest, NativeFenceResult, NativeFenceUnit,
+    };
+    pub(crate) mod clause;
+    pub use clause::{
+        admit_progress, assertion_json, assertion_of, authenticate_emission,
+        authenticate_package_trace, clause_trace_binding, disposition_report, incomplete_json,
+        incomplete_of, name_clause_atom, package_function_claim_refusal,
+        package_function_claim_report, package_function_claim_snapshot_refusal, pending_report,
+        profile_reads, render_clause_atom, run_bare_value_invariants, run_clause, run_clause_batch,
+        run_package_behaviours, run_package_sampled, run_package_snapshots,
+        run_package_state_clause, run_package_temporal, run_package_trace_subject,
+        run_package_valuation, run_program_batch, run_temporal_behaviours, run_temporal_valuation,
+        run_trace_subject_clause, run_value_invariants, settle_correction, settle_run_correction,
+        temporal_batch_exit_code, temporal_batch_outcome, AdmittedLate, AdmittedPosition,
+        AdmittedValue, Advance, AuthenticatedTemporalSelection, AuthenticationFailure,
+        CarriedClauseLimits, ClauseDisposition, ClauseMark, ClauseOpen, ClauseProgress,
+        ClauseRefusal, ClauseRun, ClauseRunBatchOutcome, ClauseRunBatchRefusal, ClauseRunRefusal,
+        ClauseRunUsage, ClauseState, ClauseTraceKind, ConsequentContext, ConsequentContextKind,
+        ConsequentContextRef, ConsequentEventRefusal, ConsequentObservationLimits,
+        ConsequentSourceEvent, ConsequentSourceEvents, ConsequentState, CorrectionRecord,
+        FiniteWindowPremises, FiniteWindowReport, FiniteWindowReportView, FiniteWindowSupport,
+        LateEntry, PackageAuthentication, PackageBehaviours, PackageSampledRequest,
+        PackageSelectionNotRead, PackageSnapshotRequest, PackageStateClauseRequest,
+        PackageTemporalRequest, PackageTraceSubjectRequest, PackagesStage, ProgramBatchCallOutcome,
+        ProgramBatchItemResult, ProgramBatchOutcome, ProgramBatchRefusal, ProgramBatchSelection,
+        ProgramCompilationRequest, RenderedClauseAtom, RunBinding, SharedFiniteWindowReport,
+        TemporalAuthentication, TemporalBounds, TemporalValuation, TraceRefusal,
+        TraceSubjectClauseRequest, ValueInvariantsBatchFailure, ValueInvariantsBatchOutcome,
+        ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT,
+    };
+    pub(crate) mod protocol_premises;
+    mod protocol_structure;
+    pub use protocol_structure::{arena_names, replay_protocol_analysis, ProtocolReplayRefusal};
+    #[cfg(test)]
+    pub(crate) mod call_site;
+    mod native_result;
+    mod refinement;
+    #[cfg(not(test))]
+    use fsl_replay_spine::spine::bind;
+    #[cfg(not(test))]
+    pub(crate) use fsl_replay_spine::spine::call_site;
+    #[cfg(test)]
+    mod bind {
+        pub(super) use fsl_replay_spine::spine::bind::*;
+        #[cfg(test)]
+        mod tests;
+    }
+    #[cfg(not(test))]
+    use fsl_replay_spine::spine::lifecycle;
+    #[cfg(test)]
+    mod lifecycle {
+        #[cfg(test)]
+        use fsl_replay_base::limits::spine_limits::{ExternalPackageBytes, PackageEmissionLimits};
+        pub(super) use fsl_replay_spine::spine::lifecycle::*;
+        #[cfg(test)]
+        use fsl_semantics::library::extension::HeldExtensions;
+        #[cfg(test)]
+        mod tests;
+    }
+
+    #[cfg(not(test))]
+    use fsl_replay_spine::spine::call;
+    use fsl_replay_spine::spine::{
+        clause_request, evidence_ledger, package_call, progress, run_vocabulary, temporal_verdict,
+        trace_input,
+    };
+    #[cfg(test)]
+    mod call {
+        pub(super) use fsl_replay_spine::spine::call::*;
+        #[cfg(test)]
+        mod tests;
+    }
+    #[cfg(not(test))]
+    use fsl_replay_spine::spine::run_value;
+    #[cfg(test)]
+    mod run_value {
+        pub(super) use fsl_replay_spine::spine::run_value::*;
+        #[cfg(test)]
+        mod accounting_tests;
+        #[cfg(test)]
+        #[path = "../../../../fsl-replay-spine/src/spine/run_value/fixture.rs"]
+        mod fixture;
+    }
+    #[cfg(test)]
+    #[path = "../../../fsl-replay-spine/src/spine/call/fixtures.rs"]
+    pub(crate) mod call_fixtures;
+    #[cfg(test)]
+    #[path = "../../../fsl-replay-spine/src/spine/call_location_fixture.rs"]
+    pub(crate) mod call_location_fixture;
+    #[cfg(test)]
+    #[path = "../../../fsl-replay-spine/src/spine/fixture_ids.rs"]
+    pub(crate) mod fixture_ids;
+    #[cfg(test)]
+    #[path = "../../../fsl-replay-spine/src/spine/spine_model.rs"]
+    pub(crate) mod spine_model;
+    #[cfg(test)]
+    use fsl_replay_base::outcome::front_end_refusal::LocatedAssemblyRefusal;
+    #[cfg(test)]
+    #[path = "../../../fsl-replay-spine/src/spine/carrier_fixture.rs"]
+    pub(crate) mod reference_codec_tests;
+    #[cfg(test)]
+    pub(crate) use call_fixtures::bounded_record_fixture;
+    #[cfg(test)]
+    #[path = "../../../fsl-replay-spine/src/spine/composition_fixture.rs"]
+    mod composition_fixture;
+    #[cfg(test)]
+    pub(crate) use composition_fixture::{compose, compose_in_mode, composed_declaration, ComposeModes, ComposedUnit};
+    pub(crate) use fsl_replay_base::{
+        limits::spine_limits::ExternalPackageBytes,
+        outcome::label::kernel_undefined_reason,
+        result::wire::temporal::{replay_locus_wire, replay_outcome_wire, ReasonWire},
+        shared_wire::fairness::fairness_wire,
+    };
+    pub(crate) use fsl_replay_spine::spine::{
+        call::{convert_outcome, run_reading},
+        lifecycle::{
+            check_for_continuation, check_units_controlled, parse_for_continuation, CheckControls,
+        },
+        native_result::{item_record, temporal::undefined_cause},
+        run_value::unit_bound_defect,
+    };
+    #[cfg(test)]
+    pub(crate) use fsl_replay_spine::spine::{
+        call::{run_compiled, CallSources},
+    };
+}
+use fsl_replay_spine::spine_eval_api;
 pub mod statistical;
-mod supplied_limits;
-mod target;
-mod timed;
+use fsl_replay_base::supplied_limits;
+use fsl_replay_base::target;
+use fsl_replay_base::timed;
 pub mod value_check;
-mod witness;
-mod witness_entry_name;
-mod written_operation;
+use fsl_replay_base::witness;
+use fsl_replay_base::witness_entry_name;
+use fsl_replay_base::written_operation;
 pub use written_operation::{OperationIdentities, OperationRestoreRefusal};
 
 use fsl_package::{ModelIdentity, ObligationIdentity};
@@ -275,29 +929,12 @@ pub use admitted::{
     AdmittedDimensionEquivalence, AdmittedEnum, AdmittedEnumCase, AdmittedLookupRefusal,
     AdmittedRefusal, AdmittedResource, AdmittedUnionMember, AdmittedUnit,
 };
-pub use application::{
-    ApplicationBeginRefusal, ApplicationEnvironment, ApplicationRegistry, CallableLookupRefusal,
-    CallableSelection, CheckedApplicationProgress, CheckedApplicationSession,
-    CheckedClosureCompilation, CheckedClosureHandle, ClosureOwnerRefusal, NestedCallOccurrence,
-    NestedCallSite, NestedCallSiteRefusal, NominalDeclaration, NominalDeclarationForm,
-    NominalDeclarationMember, NominalDeclarationRefusal, SelectionRefusal,
-};
 pub use bounds::{BoundExceeded, ReplayLimits, DEFAULT_REPLAY_INPUT_BYTES};
 pub use build_inventory::{
     build_inventory, Advertisement, Application, BuildInventory, Consumer, Family, Profile,
 };
 pub use call_replay_context::{
     run_with_replay_context, CallReplayContext, ReplayContextRun, RunWithReplayContext,
-};
-pub use proof_result::plugin_replay::ReplayRunToken;
-pub use spine::call_requirements::{
-    call_requirements_for, run_with_requirements, CallRequirement, CallRequirements,
-    RunWithRequirements,
-};
-pub use spine::call_site::{
-    call_site, locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal, CallSiteSelection,
-    CallSiteUnit, ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite, ImportedFunctionName,
-    ImportedFunctionSite, OperationSite, PopulationSite, ValueParitySite,
 };
 pub use certificate::closed_form::check::{
     check_closed_form, CertificateRefusal, ClaimTriple, ClosedFormResult,
@@ -360,9 +997,9 @@ pub use certificate::task_product::{
 pub use certificate::zone::{LuBounds, Zone, ZoneError};
 pub use certificate::zone_certificate::retention::ZoneCertificateScope;
 #[cfg(feature = "test-support")]
-pub use certificate::zone_certificate::AbstractPackageProvision;
-#[cfg(feature = "test-support")]
 pub use certificate::zone_certificate::AbstractModelJoinSupply;
+#[cfg(feature = "test-support")]
+pub use certificate::zone_certificate::AbstractPackageProvision;
 pub use certificate::zone_certificate::{
     check_free_delay_zone_certificate, check_state_graph_certificate, check_zone_certificate,
     check_zone_certificate_accounted, read_stored_certificate, AcceptanceSet, CertEdge, CertNode,
@@ -378,10 +1015,27 @@ pub use certificate::{CertificateMember, CertificateRule};
 pub use fsl_foundation::ident::{PopulationName, PopulationRef};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
 pub use fsl_package_base::wire_id::{structural_key, WireGraph, WireIdError};
+pub use fsl_replay_spine::application::{
+    ApplicationBeginRefusal, ApplicationEnvironment, ApplicationRegistry, CallableLookupRefusal,
+    CallableSelection, CheckedApplicationProgress, CheckedApplicationSession,
+    CheckedClosureCompilation, CheckedClosureHandle, ClosureOwnerRefusal, NestedCallOccurrence,
+    NestedCallSite, NestedCallSiteRefusal, NominalDeclaration, NominalDeclarationForm,
+    NominalDeclarationMember, NominalDeclarationRefusal, SelectionRefusal,
+};
+pub use fsl_replay_spine::spine::call_site::{
+    call_site, locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal, CallSiteSelection,
+    CallSiteUnit, ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite, ImportedFunctionName,
+    ImportedFunctionSite, OperationSite, PopulationSite, ValueParitySite,
+};
+pub use limits::model_check_limits::ProbabilityDocumentIoLimits;
 pub use limits::spine_limits::{StageLimitNameRefusal, StageLimits};
 pub use limits::CertificateCheckLimits;
-pub use limits::model_check_limits::ProbabilityDocumentIoLimits;
 pub use proof_result::certificate_locus::{CertificateLocus, QueryPart};
+pub use proof_result::plugin_replay::ReplayRunToken;
+pub use spine::call_requirements::{
+    call_requirements_for, run_with_requirements, CallRequirement, CallRequirements,
+    RunWithRequirements,
+};
 // FR-491: the state-clause evaluation entry and its typed result, at the root
 // so CG names them without naming `spine` (ADR-011 FB-05, T-12 rule (a)).
 pub use clause_evaluation::{
@@ -394,9 +1048,7 @@ pub use filament_checked::integer_division::AdmittedIntegerDivision;
 pub use fsl_semantics::check::admit_integer_division;
 pub use fsl_semantics::value::{DefinitionReference, DefinitionRole};
 
-pub use crate::hybrid_replay::{
-    ExactCheck, ExactRecord, ReplayRecord, StaticCheck, StaticReplay,
-};
+pub use crate::hybrid_replay::{ExactCheck, ExactRecord, ReplayRecord, StaticCheck, StaticReplay};
 pub use crate::proof_result::bound_dimension::BoundDimension;
 pub use crate::proof_result::solver_basis::ClaimHorizon;
 pub use crate::proof_result::solver_basis::NegativeHorizon;
@@ -405,20 +1057,18 @@ pub use crate::proof_result::solver_basis::SolverHorizon;
 pub use crate::proof_result::solver_basis::SolverMethod;
 pub use crate::proof_result::solver_basis::SolverOutcome;
 pub use crate::proof_result::solver_basis::SolverStop;
-pub use spine::call_site::value_identity::{
-    value_parity_obligation, IdentityEncodeError, ValueParityArgument, ValueParityPreimage,
-};
-pub use spine::compile::{CompileRequest, CompileUnit};
 pub use compile_entry::{
     acquire_checked_closure, acquire_checked_closure_with_integer_division, compile_admitted,
     compile_package,
 };
+#[cfg(test)]
+pub(crate) use composite::parity::{identity_tie, parity_preimage};
+pub use composite::{replay_composite_parity, settle_verified_shadow};
 pub use composite::{
     CompositeParityReport, CompositeParityResult, IncompleteStage, VerifiedShadowReport,
     VerifiedShadowResult,
 };
 pub use exact_probabilistic::ExactProbBuildIssue;
-pub use exact_probabilistic::ExactProbBuildRecord;
 pub use execute::refusal::causes::{
     DependencySelectionsCause, FrameIdentityMismatch, MalformedOperationReason, PackageReadRefusal,
     ParityBoundRefusal, ScalarIdentityMismatch,
@@ -426,14 +1076,14 @@ pub use execute::refusal::causes::{
 #[cfg(feature = "bench-counters")]
 pub use execute::ParseCounts;
 pub use execute::{
-    parity_obligation, replay, replay_operator_parity,
-    replay_value_parity, BoundEntries, Domain, ParityArgument,
-    ParityPreimage, ReplayJob, ReplayRefusal, ReplayRoute, ValueParityReport, ValueParityResult,
+    parity_obligation, replay, replay_operator_parity, replay_value_parity, BoundEntries, Domain,
+    ParityArgument, ParityPreimage, ReplayJob, ReplayRefusal, ReplayRoute, ValueParityReport,
+    ValueParityResult,
 };
-pub use composite::{replay_composite_parity, settle_verified_shadow};
-#[cfg(test)]
-pub(crate) use composite::parity::{identity_tie, parity_preimage};
 pub use fsl_foundation::{InvalidQualifiedName, QualifiedName};
+pub use fsl_replay_spine::spine::call_site::value_identity::{
+    value_parity_obligation, IdentityEncodeError, ValueParityArgument, ValueParityPreimage,
+};
 pub use hybrid::{
     check_exact_hybrid_plan_certificate, hybrid_locus_site, hybrid_locus_wire,
     hybrid_plugin_proof_record, settle_hybrid_candidates, AdmittedHybridProcessItem,
@@ -512,6 +1162,8 @@ pub use model_check::hyper_smt_outcome::{
 pub use model_check::hyper_smt_query::{encode_hyper_query, HyperQuery};
 pub use proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
 pub use settle::exact_probabilistic::settle_exact_prob_build_issue;
+pub use settle::exact_probabilistic::ExactProbBuildRecord;
+pub use spine::compile::{CompileRequest, CompileUnit};
 pub use spine::EmittedUnit;
 /// The SMT replay API for HP-2 products, kept together as the replay module's
 /// narrow downstream surface (FR-315).
@@ -523,21 +1175,21 @@ pub mod replay {
 pub use crate::proof_result::verdict_label::CertificateChecker;
 pub use crate::proof_result::verdict_label::Execution;
 pub use crate::proof_result::verdict_label::ResultLabel;
+pub use limits::model_check_limits::{
+    ExactProbLimit, ExactProbLimits, ModelCheckLimits, DEFAULT_EXACT_PROB_MAX_CLOCKS,
+    DEFAULT_EXACT_PROB_MAX_CLOCK_CAP, DEFAULT_EXACT_PROB_MAX_CLOCK_SCALE,
+    DEFAULT_EXACT_PROB_MAX_ITERATIONS, DEFAULT_EXACT_PROB_MAX_POLICY_ITERATIONS,
+    DEFAULT_EXACT_PROB_MAX_PRECISION_BITS, DEFAULT_EXACT_PROB_MAX_RATIONAL_BITS,
+    DEFAULT_EXACT_PROB_MAX_WITNESS_PATHS, DEFAULT_EXACT_PROB_PRECISION_BITS,
+    DEFAULT_MAX_AUTOMATON_STATES, DEFAULT_MAX_RELATION_TUPLES, DEFAULT_MAX_WALK_STEPS,
+    DEFAULT_MAX_WITNESS_SET, DEFAULT_WITNESS_SAMPLES,
+};
 pub use model_check::identity::{
     node_occurrence, ClauseHyperIdentity, ClauseIdentity, ClauseRootRefusal, StateGraphIdentity,
 };
 pub use model_check::item::{
     CheckItem, CheckItemData, Instance, InvariantClause, ItemRefusal, LivenessTranslation,
     ModelCheckItem, OwnedCheckItem, Translation,
-};
-pub use limits::model_check_limits::{
-    ExactProbLimit, ExactProbLimits, ModelCheckLimits,
-    DEFAULT_EXACT_PROB_MAX_CLOCKS, DEFAULT_EXACT_PROB_MAX_CLOCK_CAP,
-    DEFAULT_EXACT_PROB_MAX_CLOCK_SCALE, DEFAULT_EXACT_PROB_MAX_ITERATIONS,
-    DEFAULT_EXACT_PROB_MAX_POLICY_ITERATIONS, DEFAULT_EXACT_PROB_MAX_PRECISION_BITS,
-    DEFAULT_EXACT_PROB_MAX_RATIONAL_BITS, DEFAULT_EXACT_PROB_MAX_WITNESS_PATHS,
-    DEFAULT_EXACT_PROB_PRECISION_BITS, DEFAULT_MAX_AUTOMATON_STATES, DEFAULT_MAX_RELATION_TUPLES,
-    DEFAULT_MAX_WALK_STEPS, DEFAULT_MAX_WITNESS_SET, DEFAULT_WITNESS_SAMPLES,
 };
 pub use model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit, DEFAULT_WITNESS_SEED};
 pub use model_check::outcome::{
@@ -639,21 +1291,19 @@ pub use refinement::read::vocabulary::{
     RefinementRead, RefinementWorld, RefinementWorldView, StepMapping,
 };
 pub use refinement::{
-    AbstractClass, AbstractInitial, AbstractProtocolBinding,
+    read_package_refinement, AbstractClass, AbstractInitial, AbstractProtocolBinding,
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
     AssumptionTarget, CandidateFairHop, CandidateFairState, CandidateFairStep,
-    CandidateLivenessError, CandidateStep, ConcreteStep, EvalFailure, HiddenSlot,
-    HistoryValues, LivenessHalf, MappedState, MappingFailure,
-    MappingUndetermined, OpenArgumentRows, PackageRefinement,
-    read_package_refinement, PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep,
+    CandidateLivenessError, CandidateStep, ConcreteStep, EvalFailure, HiddenSlot, HistoryValues,
+    LivenessHalf, MappedState, MappingFailure, MappingUndetermined, OpenArgumentRows,
+    PackageRefinement, PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep,
     ProtocolAssumptionFairness, ProtocolAssumptionReason, ProtocolAssumptionWitness,
     ProtocolCandidate, ProtocolClassKey, ProtocolPathNode, ProtocolPathRef, ProtocolRelationError,
     ProtocolStateRelation, ProtocolStep, ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal,
     ProtocolTrace, RefinementOutcome, RefinementPosition, RefinementReplayRequest,
-    RefinementSystems, RefinementWitness, RefinementWitnessError,
-    RequiredTemporalFairness, SafetyOutcome, SafetyUndecided, SourceRefinement, StateIndex,
-    StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken, Undetermined,
-    UnsteppedConstruct,
+    RefinementSystems, RefinementWitness, RefinementWitnessError, RequiredTemporalFairness,
+    SafetyOutcome, SafetyUndecided, SourceRefinement, StateIndex, StepResult, StepVerdict,
+    StepViewRefusal, SubjectRefusal, Taken, Undetermined, UnsteppedConstruct,
 };
 // The equality operator a composite parity claim names (FR-358).
 pub use filament_semantic_value::declaration::EqualityOperator;
@@ -678,7 +1328,6 @@ pub use crate::proof_result::cross_check_vocabulary::CrossCheckRefusal;
 pub use crate::proof_result::cross_check_vocabulary::CrossCheckRun;
 pub use crate::proof_result::cross_check_vocabulary::CrossCheckVerdict;
 pub use crate::proof_result::cross_check_vocabulary::SmtCrossCheckTool;
-pub use proof_result::axes::{ActivationAxis, ExecutionAxis, OutcomeAxes, TruthAxis};
 pub use exact_probabilistic::{
     ExactProbabilityCertificate, ExactProbabilityValue, ProbabilisticCounterexample,
     ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness, ProbabilityWitnessPath,
@@ -688,8 +1337,7 @@ pub use filament_contract_model::{std001_code, Std001Code};
 pub use fsl_foundation::{BackendId, Code, RequestIndex};
 pub use instance_records::{Combined, InstanceRecordStep, InstanceVerdict};
 pub use not_digitisable::{
-    digital_closed_constraint, not_digitisable_from_state_graph, NotDigitisable,
-    NotDigitisableRule,
+    digital_closed_constraint, not_digitisable_from_state_graph, NotDigitisable, NotDigitisableRule,
 };
 pub use outcome::diagnostic::OutcomeDiagnostic;
 pub use outcome::label::{undefined_reason, ItemLabel, Operation, OUTCOME_FORMAT};
@@ -744,31 +1392,30 @@ pub use probability_certificate::{
     write_measure_probability_certificate, write_on_each_window_document,
     write_probability_certificate, write_probability_proof_document,
     write_probability_proof_document_with_work_scope, write_reset_long_run_probability_certificate,
-    write_scheduler_choice,
-    write_value_bounds_certificate, write_value_bounds_measure_certificate,
+    write_scheduler_choice, write_value_bounds_certificate, write_value_bounds_measure_certificate,
     write_value_bounds_proof_document, write_weighted_long_run_probability_certificate,
     ActivationPhase, BoundMembers, CertificateRole, ChainRefusal, ClaimBinding, ClaimClock,
     ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput,
-    DigitalProductKeyRead, DigitalTail,
-    ExactProbabilityAcceptance, ExactProbabilityCertificateCheck, GeneralLongRunControl,
-    GeneralLongRunDocument, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow,
-    LongRunProbabilityComponent, LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind,
-    MeasureProbabilityDocument, OnEachInstances, OnEachOutcome, OnEachWindowActivation,
-    OnEachWindowDocument, OnEachWindowReset, OnEachWindowResetPolicy, OnEachWindowRoot,
-    ProbabilityCertificateDocument, ProbabilityCertificateLocus, ProbabilityCertificatePart,
-    ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityConditional,
-    ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
-    ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus, ProbabilityKeyAdmission,
-    ProbabilityLimitReading, ProbabilityObjective, ProbabilityPackageRequest,
-    ProbabilityProductKey, ProbabilityProofDocument, ProbabilityRewardObjective,
-    ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySourceRequest,
-    ProbabilityStateEvent, ProbabilityValueFreeAcceptance, ProbabilityWitnessError,
-    ProbabilityWitnessReplay, ProofProfile, RegionClock, RegionKey, ReproducedProbabilityWitness,
-    ReproducedTimedChain, ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument,
-    ResetLongRunInterval, ResetLongRunProjection, ResetLongRunRealization, ResetLongRunScope,
-    ResetLongRunSide, TimedChain, TimedChainBranch, TimedChainState, TimedProbabilityForm,
-    TimedProbabilityObjective, TimedProbabilityRoute, ValueBoundsMeasureCertificate,
-    ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
+    DigitalProductKeyRead, DigitalTail, ExactProbabilityAcceptance,
+    ExactProbabilityCertificateCheck, GeneralLongRunControl, GeneralLongRunDocument,
+    LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
+    LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind, MeasureProbabilityDocument,
+    OnEachInstances, OnEachOutcome, OnEachWindowActivation, OnEachWindowDocument,
+    OnEachWindowReset, OnEachWindowResetPolicy, OnEachWindowRoot, ProbabilityCertificateDocument,
+    ProbabilityCertificateLocus, ProbabilityCertificatePart, ProbabilityCertificateRejection,
+    ProbabilityCertificateRule, ProbabilityConditional, ProbabilityDocumentError,
+    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityDocumentPathSegment,
+    ProbabilityDocumentWireLocus, ProbabilityKeyAdmission, ProbabilityLimitReading,
+    ProbabilityObjective, ProbabilityPackageRequest, ProbabilityProductKey,
+    ProbabilityProofDocument, ProbabilityRewardObjective, ProbabilitySourceError,
+    ProbabilitySourceLimits, ProbabilitySourceRequest, ProbabilityStateEvent,
+    ProbabilityValueFreeAcceptance, ProbabilityWitnessError, ProbabilityWitnessReplay,
+    ProofProfile, RegionClock, RegionKey, ReproducedProbabilityWitness, ReproducedTimedChain,
+    ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument, ResetLongRunInterval,
+    ResetLongRunProjection, ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide,
+    TimedChain, TimedChainBranch, TimedChainState, TimedProbabilityForm, TimedProbabilityObjective,
+    TimedProbabilityRoute, ValueBoundsMeasureCertificate, ValueBoundsPolicyHint,
+    ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
     WeightedLongRunProbabilityDocument, WorkloadFreeDelayRefusal,
 };
 #[cfg(feature = "test-support")]
@@ -786,6 +1433,7 @@ pub use product_action::{
     ClassDelta, FreeDelay, FreeDelayActionRow, FreeDelayRow, FreeDelaysRace, FreeRacer, GivenRacer,
     NotMixedRace, ProductAction, ProductActionError, ProductActionRefusal, Schedule,
 };
+pub use proof_result::axes::{ActivationAxis, ExecutionAxis, OutcomeAxes, TruthAxis};
 pub use proof_result::native_prefix_refusal::{
     NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
 };
@@ -899,14 +1547,14 @@ pub use object_environment::{
     ObjectEnvironmentRefusal, ObjectEnvironmentWriteError,
 };
 pub use object_reference_witness::{object_reference_witness, ObjectReferenceError};
+pub use request::decoder::{
+    decode as decode_replay_request, decode_package_route as decode_replay_request_package_route,
+    to_wire as replay_request_to_wire, ReplayRequestWire,
+};
 pub use request::{
     ByteProvision, DependencyEntry, DependencyEntryWire, InvocationIdentityCause,
     PackageMemberCause, ReplayPackage, ReplayPackageAdmissionRefusal, ReplayRequest,
     ReplayRequestRefusal, StateEnvironment,
-};
-pub use request::decoder::{
-    decode as decode_replay_request, decode_package_route as decode_replay_request_package_route,
-    to_wire as replay_request_to_wire, ReplayRequestWire,
 };
 
 pub use result::{
@@ -937,9 +1585,7 @@ pub use scalar::{
     Refinement, ScalarAgreementView, ScalarClaim, ScalarOperand, ScalarOperation, ScalarOperator,
     ScalarOutcome, ValueClaim, ValueIdentity, VerifiedShadow,
 };
-pub use spine::clause::{
-    DerivationRefusal, FrameReplayResult, StateClauseReplayResult,
-};
+pub use spine::clause::{DerivationRefusal, FrameReplayResult, StateClauseReplayResult};
 
 /// Decode a frame replay request before passing typed request data to the spine.
 #[implements("FR-116-AC-1")]
@@ -978,7 +1624,8 @@ pub fn derive_state_clause_witness(
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
 ) -> Result<Option<SeparatingWitnessRecord>, DerivationRefusal> {
-    let request = crate::request::decoder::decode(wire, replay_limits).map_err(ReplayRefusal::Request)?;
+    let request =
+        crate::request::decoder::decode(wire, replay_limits).map_err(ReplayRefusal::Request)?;
     spine::clause::derive_state_clause_witness_from_request(
         request,
         packages,
@@ -1016,9 +1663,6 @@ pub use fsl_semantics::model::observation::{
     SnapshotValue,
 };
 pub use witness::StateClauseCounterexample;
-
-#[cfg(test)]
-mod test_clock_reference;
 
 #[cfg(test)]
 pub(crate) use test_support::{

@@ -11,6 +11,9 @@
 //! supplied document. The settlement is then the typed executors', over the
 //! trace the native subject established.
 
+use fsl_replay_base::outcome::counterexample::ProtocolCounterexampleWireExt as _;
+use fsl_replay_base::outcome::counterexample::ModelCounterexampleWireExt as _;
+use fsl_replay_base::shared_wire::StateLocusExt as _;
 use super::*;
 use crate::limits::CallerLimits;
 use crate::model_check::counterexample::{ModelStep, StepSite};
@@ -421,17 +424,17 @@ impl WireRun<'_> {
             .try_initial()
             .map_err(|error| refused(ModelTraceRefusal::Protocol(error.into())))?;
         let count = initial.len();
-        let mut current = initial.into_iter().nth(wire.initial_state).ok_or_else(|| {
+        let mut current = initial.into_iter().nth(wire.initial_state()).ok_or_else(|| {
             refused(ModelTraceRefusal::InitialState {
-                index: wire.initial_state,
+                index: wire.initial_state(),
                 count,
             })
         })?;
-        let mut prefix: Vec<ModelStep<ProtocolTransition>> = Vec::with_capacity(wire.steps.len());
-        for step in &wire.steps {
+        let mut prefix: Vec<ModelStep<ProtocolTransition>> = Vec::with_capacity(wire.steps().len());
+        for step in wire.steps() {
             let expansion = match expand(system, &current)? {
                 Ok(expansion) => expansion,
-                Err(_) => return Err(native(&step.pointer)),
+                Err(_) => return Err(native(step.pointer())),
             };
             let matched = matching_protocol_successor(
                 step,
@@ -452,7 +455,7 @@ impl WireRun<'_> {
                             "transition"
                         }
                     };
-                    return Err(native(format!("{}/{member}", step.pointer)));
+                    return Err(native(format!("{}/{member}", step.pointer())));
                 }
             };
             prefix.push(ModelStep {
@@ -462,7 +465,7 @@ impl WireRun<'_> {
             });
             current = next;
         }
-        let kind = match wire.kind {
+        let kind = match wire.kind() {
             crate::outcome::ProtocolWireKind::Formula => CounterexampleKind::Formula,
             crate::outcome::ProtocolWireKind::Deadlock => CounterexampleKind::Deadlock,
         };
@@ -495,19 +498,19 @@ impl WireRun<'_> {
         } else {
             Vec::new()
         };
-        let lasso = wire.looped.then(|| crate::Lasso {
-            entry: if wire.terminal_stutter {
+        let lasso = wire.looped().then(|| crate::Lasso {
+            entry: if wire.terminal_stutter() {
                 prefix.len()
             } else {
-                wire.stem
+                wire.stem()
             },
-            terminal_stutter: wire.terminal_stutter,
+            terminal_stutter: wire.terminal_stutter(),
             terminal_stutter_delay: None,
         });
         let payload = TemporalCounterexample::<ProtocolTransition> {
-            initial_state: wire.initial_state,
+            initial_state: wire.initial_state(),
             prefix,
-            over_binding: wire.bound.then(|| self.subject.over.clone()),
+            over_binding: wire.bound().then(|| self.subject.over.clone()),
             fairness,
             kind,
             lasso,
@@ -580,11 +583,11 @@ pub fn replay_protocol_wire(
         return Err(native("/max_live_instances"));
     }
     let shell = TemporalCounterexample::<ProtocolTransition> {
-        initial_state: wire.initial_state,
+        initial_state: wire.initial_state(),
         prefix: Vec::new(),
         over_binding: None,
         fairness: Vec::new(),
-        kind: match wire.kind {
+        kind: match wire.kind() {
             crate::outcome::ProtocolWireKind::Formula => CounterexampleKind::Formula,
             crate::outcome::ProtocolWireKind::Deadlock => CounterexampleKind::Deadlock,
         },
@@ -1834,12 +1837,13 @@ pub fn read_native_protocol_step_owned<M: MemoryModel>(
         .work(12usize.saturating_mul((usize::BITS - map.len().leading_zeros()) as usize * 2 + 1))?;
     let send_record = map.remove("send_record");
     scope.poll()?;
-    Ok(crate::ProtocolWireStep {
+    Ok(fsl_replay_base::outcome::counterexample::ProtocolStepMembers {
         pointer,
         transition,
         send_record,
         post_state,
-    })
+    }
+    .into())
 }
 
 /// Clone an immutable original recording result under its private read owner's

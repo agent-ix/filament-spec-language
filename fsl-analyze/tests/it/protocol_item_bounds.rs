@@ -148,7 +148,7 @@ fn premise_options_preserve_unstated_and_empty_on_both_routes() {
 fn native_premise_presence_reaches_structural_keys() {
     use fsl_analyze::analyze::document::{resolve_items, settle_run, AnalyzeRun};
     use fsl_analyze::analyze::Engines;
-    use fsl_replay::protocol_analysis::ProtocolAnalysisKey;
+    use fsl_replay::protocol_analysis::{ProtocolAnalysisKey, SettleProtocolAnalysis as _};
 
     let ws = Workspace::new("premise-native-keys");
     let mut knowledge = premise_item();

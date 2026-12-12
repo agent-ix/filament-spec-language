@@ -9,7 +9,12 @@ use filament_contract_model::CheckedNodePathSegment;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use super::*;
+use crate::spine::{ProtocolAnalysisSettlement, ProtocolAnalysisRecord, NativeRunReadError, ProtocolAnalysisKind, ProtocolInconclusiveCause, ProtocolRecordError, ProtocolSettlementEntry};
+use crate::protocol_analysis::{ProtocolAnalysisKey, SettleProtocolAnalysis as _};
+use crate::result::SeparatingWitnessRecord;
+use crate::proof_result::verdict_label::{Execution, ResultLabel, Truth};
+use crate::proof_result::SettlementBasis;
+use filament_contract_model::CheckedNodeId;
 use crate::proof_result::{Certification, ProofBasis, TerminalValue};
 use crate::protocol_analysis::{
     AnalysisOutcome, AnalyzerIdentity, AssessedRoot, AssessedRootDraft, BoundsDraft, MissingMember,
@@ -511,7 +516,7 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
     });
     let capped = TerminalValue::Shared(unsupported_basis).cap_certification_from_bytes();
     assert!(matches!(
-        ProtocolSettlementEntry::of(&capped, 8),
+        ProtocolAnalysisRecord::new(projection(), &ProtocolAnalysisSettlement { value: capped, label: ResultLabel::Proved, execution: Execution::Completed, truth: Truth::Satisfied, basis: SettlementBasis::ClosedScope }, None),
         Err(ProtocolRecordError::NotProtocolSettlement)
     ));
 }

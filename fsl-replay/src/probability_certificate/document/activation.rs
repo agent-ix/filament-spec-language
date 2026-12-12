@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Contextual exact first-activation evidence on the original General chain.
 
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::*;
 
 #[implements("FR-196-AC-15", "FR-921-AC-33", "FSpec-FR-725-AC-15")]

@@ -26,6 +26,7 @@ mod progress;
 mod refusal;
 mod snapshot;
 
+use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
 pub use progress::ClauseProgress;
 pub use refusal::ClauseRefusal;
 

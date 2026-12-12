@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Finite expected-elapsed lower evidence under an offered digital TS-5 policy.
 
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::super::super::{ProbabilisticSchedulerChoice, ValueRelation};
 use super::*;
 use filament_checked::model::probabilistic::ProbScheduler;

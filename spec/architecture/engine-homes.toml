@@ -137,6 +137,7 @@ owners = [
     { crate = "fsl-engine-kernel", role = "kernel" },
     { crate = "fsl-analyze", role = "adapter" },
     { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
+    { crate = "fsl-replay-base", role = "vocabulary", source = "fsl-replay-base/src" },
 ]
 
 [[mirrored_modules]]
@@ -145,6 +146,7 @@ owners = [
     { crate = "fsl-engine-protocol", role = "engine" },
     { crate = "fsl-analyze", role = "adapter" },
     { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
+    { crate = "fsl-replay-base", role = "vocabulary", source = "fsl-replay-base/src" },
 ]
 
 [[mirrored_modules]]
@@ -152,7 +154,7 @@ name = "exact_probabilistic"
 owners = [
     { crate = "fsl-engine-probabilistic", role = "engine" },
     { crate = "fsl-engine-kernel", role = "kernel" },
-    { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
+    { crate = "fsl-replay-base", role = "vocabulary", source = "fsl-replay-base/src" },
 ]
 
 [[mirrored_modules]]
@@ -161,6 +163,7 @@ owners = [
     { crate = "fsl-engine-statistical", role = "engine" },
     { crate = "fsl-analyze", role = "adapter" },
     { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
+    { crate = "fsl-replay-base", role = "vocabulary", source = "fsl-replay-base/src" },
 ]
 
 [[mirrored_modules]]
@@ -169,6 +172,7 @@ owners = [
     { crate = "fsl-engine-arms", role = "engine" },
     { crate = "fsl-engine-kernel", role = "kernel" },
     { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
+    { crate = "fsl-replay-base", role = "vocabulary", source = "fsl-replay-base/src" },
 ]
 
 [[mirrored_modules]]
@@ -176,6 +180,7 @@ name = "value_check"
 owners = [
     { crate = "fsl-engine-arms", role = "engine" },
     { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
+    { crate = "fsl-replay-base", role = "vocabulary", source = "fsl-replay-base/src" },
 ]
 
 [[mirrored_modules]]

@@ -15,7 +15,7 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use crate::spine::call_site::value_identity::IdentityEncodeError;
 use crate::scalar::operator::ScalarOperator;
 
-mod vocabulary;
+use fsl_replay_base::execute::refusal::causes::vocabulary;
 
 pub use vocabulary::{MalformedOperationReason, PackageReadRefusal};
 

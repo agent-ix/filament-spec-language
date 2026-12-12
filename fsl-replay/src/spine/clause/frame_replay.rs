@@ -12,6 +12,7 @@
 //! over the invocation, admitted by FR-106 from the byte provision, and
 //! settles an FR-072 result on the envelope's arm.
 
+use fsl_replay_base::request::ByteProvisionExt as _;
 use crate::execute::FrameIdentityMismatch;
 use filament_checked::model::operation::CheckedOperationFrame;
 use filament_exact::NodeKey;

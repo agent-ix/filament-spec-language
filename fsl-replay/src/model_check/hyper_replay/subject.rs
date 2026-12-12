@@ -14,7 +14,7 @@ use crate::execute::refusal::ReplayRefusal;
 
 use super::{shape_error, HyperReplay};
 
-mod vocabulary;
+use fsl_replay_base::model_check::hyper_replay::subject::vocabulary;
 pub use vocabulary::HyperReplayRequest;
 
 #[implements("FR-1051-AC-4")]

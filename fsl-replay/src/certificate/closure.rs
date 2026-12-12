@@ -129,7 +129,7 @@ use zero_progress::{ZeroGraph, ZeroProgressStop};
 
 mod zero_progress;
 
-pub(crate) mod vocabulary;
+pub(crate) use fsl_replay_base::certificate::closure::vocabulary;
 pub use vocabulary::{
     CertificateRejection, CertificateRequest, ProtocolCertificateRequest, TemporalCertificateCheck,
 };

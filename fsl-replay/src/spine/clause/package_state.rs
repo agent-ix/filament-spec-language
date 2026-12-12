@@ -13,6 +13,7 @@
 //! its consequent source events and its separating witness) have a package form
 //! here, over the admitted projection.
 
+use fsl_replay_spine::replay_model_input::PackageModelCheckInputExt as _;
 use std::collections::BTreeMap;
 
 use filament_checked::model::observation::Observation;

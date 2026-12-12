@@ -10,7 +10,7 @@
 
 use filament_exact::Rational;
 
-pub(super) mod vocabulary;
+pub(super) use fsl_replay_base::probability_certificate::timed_chain::vocabulary;
 pub use vocabulary::{ChainRefusal, TimedChain, TimedChainBranch, TimedChainState};
 
 /// The checker's acceptance of a refuting chain: the only evidence a

@@ -11,6 +11,7 @@
 //! above `c` is saturated, whatever its fraction: the order of fractions
 //! matters only among clocks at most `c` (Alur-Dill).
 
+use fsl_replay_base::probability_certificate::vocabulary::DigitalTailExt as _;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -23,7 +24,7 @@ use filament_exact::Cancel;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
 
-mod types;
+use fsl_replay_base::probability_certificate::region_key::types;
 pub use types::{ClaimClock, ClockPlace, Corner, RegionClock};
 
 fn claim_clock_cap(claim: ClaimClock) -> Option<u64> {

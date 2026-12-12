@@ -223,6 +223,8 @@ fn check_workspace(workspace: &Path) -> Result<Vec<String>> {
         "fsl-semantics-library/src",
         "fsl-semantics-check/src",
         "fsl-replay/src",
+        "fsl-replay-base/src",
+        "fsl-replay-spine/src",
         "fsl-eval/src",
         "fsl-jit/src",
         "fsl-bench/src",
