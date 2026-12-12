@@ -740,7 +740,7 @@ impl BarePackage<'_> {
             );
             sources.push(source);
         }
-        if let Some(node) = timed.iter().find(|node| !consumed.contains(node)) {
+        if let Some(node) = timed.iter().find(|node| !consumed.contains(*node)) {
             return Err(BareTimedModelFailure::Unread(node.clone()));
         }
         Ok((models, sources))
