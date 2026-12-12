@@ -163,6 +163,42 @@ fn owned_protocol_step_polls_after_invalid_post_state() {
     assert!(polled.get());
 }
 
+#[trace("FR-895-AC-57")]
+#[test]
+fn owned_protocol_step_charges_remaining_members_after_transition_removal() {
+    let mut budget = crate::reference_codec::tests::Budget::new(4096, 4096);
+    let cancel = filament_exact::Cancel::new();
+    let last_work_charge = std::cell::Cell::new(0);
+    let mut work = |units: usize| {
+        last_work_charge.set(units);
+        Ok::<(), crate::NativeProtocolPrefixRefusal>(())
+    };
+    let mut join = |parts: &[&str], token: Option<&str>| {
+        Ok::<_, crate::NativeProtocolPrefixRefusal>(format!(
+            "{}{}",
+            parts.join(""),
+            token.unwrap_or_default()
+        ))
+    };
+    let result = read_protocol_step_owned_with_budget(
+        json!({
+            "transition":{"type":"protocol-transition"},
+            "post_state":{"key":"WzAsW11d"},
+            "send_record":{"value":true}
+        }),
+        "/prefix/0".to_owned(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &mut budget,
+        &cancel,
+        &mut work,
+        &mut join,
+        &mut || Ok::<_, crate::NativeProtocolPrefixRefusal>(()),
+    );
+
+    result.expect("valid owned protocol step");
+    assert_eq!(last_work_charge.get(), 60);
+}
+
 #[trace("FR-217-AC-11")]
 #[test]
 fn protocol_counterexample_uses_the_same_raw_step_reader_and_numeric_selector() {
