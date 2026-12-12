@@ -41,6 +41,7 @@ use crate::hybrid_replay::counterexample::{HybridCounterexample, HybridCounterex
 use filament_semantic_value::catalog::Category;
 
 pub(crate) mod replay;
+pub(crate) mod temporal;
 #[cfg(test)]
 mod value;
 use crate::shared_wire::witness_record::{present, ElementSlot, Elements, RecordWire};
@@ -864,3 +865,4 @@ mod hybrid_duplicate_member_tests {
         }
     }
 }
+

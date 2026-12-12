@@ -167,6 +167,8 @@ paths = [
     # rank.
     "refinement::failure::vocabulary", "refinement::step::vocabulary",
     "refinement::history::vocabulary", "certificate::simulation::vocabulary",
+    # Plain replay refusal causes; the refusal behavior stays at certificate rank.
+    "execute::refusal::causes::vocabulary",
     # A task-product key is plain data; its checker stays at certificate rank.
     "certificate::task_product::key",
     # The probability document's ceilings, timed route and form, and workload
@@ -233,7 +235,7 @@ rank = 4
 paths = [
     "model_check::existential_settle", "model_check::graph_settle",
     "model_check::hyper_settle", "model_check::refinement_settle", "model_check::settle",
-    "model_check::step_safety", "model_check::step_settle",
+    "model_check::step_safety", "model_check::step_settle", "statistical::settle",
     "proof_result::cross_check", "proof_result::plugin",
     "proof_result::plugin_replay", "proof_result::settlement", "call_replay_context",
     "outcome::recording_accounting", "result::wire::replay", "settle", "settle::contract_check",

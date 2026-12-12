@@ -191,7 +191,7 @@ fn fr192_ac9_fixed_n_preflight_settles_required_count_without_partial_basis() {
         assert_eq!(*required, Integer::from(expected_count));
         assert_eq!((partial.samples, partial.draws), (0, 0));
         assert_eq!(probe.calls, 0);
-        let record = fsl_replay::statistical::settle_statistical(
+        let record = fsl_replay::settle::settle_statistical(
             outcome,
             fsl_replay::statistical::SubjectLimits {
                 expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 2 },

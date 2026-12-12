@@ -23,6 +23,7 @@ use fsl_analyze::analyze::{
     SubjectBinding, TemporalItem,
 };
 use fsl_foundation::{BackendId, RequestIndex};
+use fsl_replay::settle::TerminalRecordCrossCheck;
 use fsl_replay::{
     CertificateCheckLimits, Certification, ModelCheckItem, Operation, OutcomeDocument, OutcomeItem,
     OutcomeStage, SmtProofBasis, SmtProofOutcome, SmtQueryKind, TerminalRecord, TerminalValue,

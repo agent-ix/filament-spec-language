@@ -115,9 +115,9 @@ use crate::certificate::subject::{
     own_item, own_item_clause, protocol_subject, OwnClause, SubjectPackage,
 };
 use crate::certificate::{CertificateLocus, CertificateMember, CertificateRule};
+use crate::limits::model_check_limits::ModelCheckLimits;
 use crate::model_check::identity::ClauseRootRefusal;
 use crate::model_check::item::{CheckItem, ItemRefusal, ModelCheckItem};
-use crate::limits::model_check_limits::ModelCheckLimits;
 use crate::model_check::limits::ModelCheckLimit;
 pub(crate) use crate::proof_result::proof_certificate::{ClosureCertificate, ProductStateRef};
 use crate::proof_result::{IncompleteCause, InstanceBound, MemoryBound, MemoryBoundMember};
@@ -349,7 +349,7 @@ fn check_model(
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     // FR-1051 "No producer objects": the subject, the clause, its letters
     // and the item are the checker's own, read from the checked package.
-    let subject = request.subject.model_subject();
+    let subject = crate::certificate::subject::subject_model(&request.subject);
     let simulation = subject.simulation.clone();
     let system = if matches!(request.item, CheckItem::DeadlockFreedom) {
         admit_read_identities(simulation, &subject.proof_bounds)

@@ -115,6 +115,7 @@ pub use outcome::statistical_verdict_wire;
 pub use outcome::ConformanceAttemptOutcomeOutput;
 pub use outcome::{read_protocol_step, read_protocol_step_owned, ProtocolWireStep};
 pub use reference_codec::admit_native_value_bytes;
+pub use reference_codec::written_native_json_with_budget;
 pub use reference_codec::{
     with_model_output_context, ReferenceCodec, ReferenceCodecError, ReferenceFailure,
     ReferenceHelper, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind, ReferenceScope,
@@ -617,21 +618,25 @@ pub use proof_result::refinement_values::{
     MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure,
     RefinementTraceSettlement, StepArgument, StepRejection, TerminalSuccessDirection,
 };
+pub use refinement::read::vocabulary::{
+    FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
+    RefinementRead, RefinementWorld, RefinementWorldView, StepMapping,
+};
 pub use refinement::{
     AbstractClass, AbstractInitial, AbstractProtocolBinding, AbstractProtocolSystem,
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
     AssumptionTarget, CandidateFairHop, CandidateFairState, CandidateFairStep,
-    CandidateLivenessError, CandidateStep, ConcreteStep, EvalFailure, FieldMapping, HiddenSlot,
-    HistoryValues, LivenessHalf, MappedState, MappingExpression, MappingFailure, MappingTarget,
-    MappingUndetermined, ObjectMapping, OpenArgumentRows, PackageRefinement,
-    PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep, PopulationMapping,
+    CandidateLivenessError, CandidateStep, ConcreteStep, EvalFailure, HiddenSlot,
+    HistoryValues, LivenessHalf, MappedState, MappingFailure,
+    MappingUndetermined, OpenArgumentRows, PackageRefinement,
+    PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep,
     ProtocolAssumptionFairness, ProtocolAssumptionReason, ProtocolAssumptionWitness,
     ProtocolCandidate, ProtocolClassKey, ProtocolPathNode, ProtocolPathRef, ProtocolRelationError,
     ProtocolStateRelation, ProtocolStep, ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal,
-    ProtocolTrace, RefinementOutcome, RefinementPosition, RefinementRead, RefinementReplayRequest,
-    RefinementSystems, RefinementWitness, RefinementWitnessError, RefinementWorld,
+    ProtocolTrace, RefinementOutcome, RefinementPosition, RefinementReplayRequest,
+    RefinementSystems, RefinementWitness, RefinementWitnessError,
     RequiredTemporalFairness, SafetyOutcome, SafetyUndecided, SourceRefinement, StateIndex,
-    StepMapping, StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken, Undetermined,
+    StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken, Undetermined,
     UnsteppedConstruct,
 };
 // The equality operator a composite parity claim names (FR-358).

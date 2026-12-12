@@ -10,6 +10,7 @@ use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::StateKey;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::RequestIndex;
+use fsl_replay::settle::TerminalRecordSettlement;
 use fsl_replay::{
     probabilistic_undefined_wire, probabilistic_wire, CounterexampleWireError, ExactProbLimits,
     ExactProbabilityGraphError, IncompleteCause, ModelCheckLimit, ModelCheckLimits,

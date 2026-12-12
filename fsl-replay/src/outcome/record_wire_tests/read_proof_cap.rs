@@ -2,6 +2,7 @@
 //! A proof capped from bytes, as the outcome item and the instance sum see it.
 
 use crate::proof_result::read_proof_cap_fixtures::{basis_buffer, owner, proof, with_stream};
+use crate::proof_result::settling::{set_cross_check, settled_record, storage_value, SettledEvidence};
 use crate::proof_result::*;
 use fsl_foundation::BackendId;
 use fsl_foundation::RequestIndex;
@@ -27,12 +28,19 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
     let source = Arc::clone(source);
     let original_basis = basis_buffer(&native);
     let before = (output.work_units(), output.output_bytes());
-    let mut record =
-        TerminalRecord::with_backend(RequestIndex::new(7), BackendId::new("cap-fixture"), native);
-    record.cross_check = Some(crate::CrossCheckRun::Ran(crate::CrossCheck {
-        tool: "z3".to_owned(),
-        verdict: crate::CrossCheckVerdict::Proved,
-    }));
+    let mut record = settled_record(
+        RequestIndex::new(7),
+        BackendId::new("cap-fixture"),
+        native,
+        SettledEvidence::default(),
+    );
+    set_cross_check(
+        &mut record,
+        crate::CrossCheckRun::Ran(crate::CrossCheck {
+            tool: "z3".to_owned(),
+            verdict: crate::CrossCheckVerdict::Proved,
+        }),
+    );
     let record = with_stream(record);
     let stream = std::ptr::from_ref(record.load_buffering_diagnostics().unwrap().native());
     let _ = allocation_counter::measure(|| {});
@@ -65,7 +73,7 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
         crate::OutcomeAxes::of_record(capped.value(), false),
         crate::OutcomeAxes::of_record(&sibling, false)
     );
-    let TerminalValue::ProofView(view) = capped.storage_value() else {
+    let TerminalValue::ProofView(view) = storage_value(&capped) else {
         panic!("checked effective proof view");
     };
     assert!(Arc::ptr_eq(view.source(), &source));
@@ -98,12 +106,17 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
     );
     assert_eq!(sibling.certification(), Some(Certification::Certified));
     assert_eq!(basis_buffer(capped.value()), original_basis);
-    let original_record =
-        TerminalRecord::with_backend(RequestIndex::new(8), BackendId::new("cap-fixture"), sibling);
-    let trusted = TerminalRecord::with_backend(
+    let original_record = settled_record(
+        RequestIndex::new(8),
+        BackendId::new("cap-fixture"),
+        sibling,
+        SettledEvidence::default(),
+    );
+    let trusted = settled_record(
         RequestIndex::new(9),
         BackendId::new("cap-fixture"),
         proof(Certification::Trusted),
+        SettledEvidence::default(),
     );
     assert_eq!(
         crate::combine_instance_records(&[capped, original_record, trusted]),

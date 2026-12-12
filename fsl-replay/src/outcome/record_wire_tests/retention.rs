@@ -4,6 +4,8 @@
 use crate::proof_result::retention_fixtures::{
     original, owner, reduction_buffer, uncertified_proof,
 };
+use crate::proof_result::settlement::TerminalRecordSettlement;
+use crate::proof_result::settling::{settled_record, SettledEvidence};
 use crate::proof_result::*;
 use fsl_foundation::budget::OutputAdmission;
 use ix_trace_rs::trace;
@@ -116,20 +118,21 @@ fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
     assert_eq!(wire["result"], "proved");
     assert_eq!(wire["certification"], "certified");
 
-    let record = TerminalRecord::with_backend(
+    let record = settled_record(
         RequestIndex::new(1),
         BackendId::new("backend"),
         retained(
             TerminalValue::Unsupported(UnavailabilityCause::Disposition),
             &mut output,
         ),
+        SettledEvidence::default(),
     );
-    assert!(record.disposed);
+    assert!(record.settled_by_disposition());
     assert!(
         record.diagnostic().is_some(),
         "shared disposition keeps its required diagnostic"
     );
-    assert!(record.disposition_detail.is_some());
+    assert!(record.disposition_detail().is_some());
 
     let refuted = retained(TerminalValue::Refuted, &mut output);
     assert!(matches!(
@@ -172,10 +175,11 @@ fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
 #[trace("FR-1052-AC-1", "FR-1052-AC-5", "FSpec-FR-331-AC-87")]
 fn certification_policy_retains_basis_once_and_wire_view_keeps_same_source() {
     use crate::{BackendId, OutcomeItem, RequestIndex, TerminalRecord};
-    let record = Box::new(TerminalRecord::with_backend(
+    let record = Box::new(settled_record(
         RequestIndex::new(3),
         BackendId::new("backend"),
         uncertified_proof(),
+        SettledEvidence::default(),
     ));
     let address = record.as_ref() as *const TerminalRecord;
     let basis = reduction_buffer(record.value());
