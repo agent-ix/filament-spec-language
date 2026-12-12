@@ -118,12 +118,14 @@ pub mod checked_package {
     }
 
     /// Only the owner of the original private snapshot type can read it.
+    #[implements("FR-640-AC-17")]
     pub fn link_snapshot<T: 'static>(package: &CheckedPackage) -> Option<&T> {
         package.link_snapshot.as_deref()?.downcast_ref()
     }
 
     /// Store link data once, on a fresh package. A raw emission map is
     /// never interpreted by base and cannot stand in for the writer's type.
+    #[implements("FR-640-AC-17")]
     pub fn linked<T: Send + Sync + 'static>(
         graph: SourceCheckedGraph,
         dependencies: BTreeMap<LibraryName, Arc<CheckedPackage>>,

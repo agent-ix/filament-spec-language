@@ -35,6 +35,7 @@ pub fn emitted_package_name(package: &CheckedPackage) -> Option<&str> {
 pub(super) struct LinkSnapshot(pub(super) BTreeMap<LibraryName, Arc<Emission>>);
 
 /// The exact emission selected by this importer, independent of later emits.
+#[implements("FR-640-AC-17")]
 pub fn dependency_emission<'a>(
     package: &'a CheckedPackage,
     identity: &LibraryName,
