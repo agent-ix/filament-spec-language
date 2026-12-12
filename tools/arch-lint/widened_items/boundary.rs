@@ -588,7 +588,7 @@ mod tests {
                 let found = check_replay_boundary(dir.path(), &allowed).unwrap();
                 assert_eq!(found.len(), 1, "{found:?}");
                 assert!(found[0].contains(FACADE), "{found:?}");
-                assert!(found[0].contains(&format!("{kind} at")), "{found:?}");
+                assert!(found[0].contains(&format!("{kind} dependency at")), "{found:?}");
                 assert!(found[0].contains(".upper"), "{found:?}");
             }
         }
