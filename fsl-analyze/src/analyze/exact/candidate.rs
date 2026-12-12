@@ -7,6 +7,180 @@ use fsl_replay::ProbabilityKeyAdmission;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+/// Native operations on an existing probability admission. This adapter owns
+/// neither a replacement meter nor a replacement cumulative storage count.
+pub(super) struct NativeProbabilityAdmission<'a>(ProbabilityKeyAdmission<'a>);
+
+impl<'a> NativeProbabilityAdmission<'a> {
+    pub(super) fn new(admission: ProbabilityKeyAdmission<'a>) -> Self {
+        Self(admission)
+    }
+}
+
+impl filament_exact::Reservation for NativeProbabilityAdmission<'_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
+        filament_exact::Reservation::reserve(&mut self.0, bytes)
+    }
+}
+
+impl filament_canonical::Reservation for NativeProbabilityAdmission<'_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+        filament_canonical::Reservation::reserve(&mut self.0, bytes)
+    }
+}
+
+impl filament_exact::IntegerDecimalBudget for NativeProbabilityAdmission<'_> {
+    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
+        filament_exact::IntegerDecimalBudget::work(&mut self.0, units)
+    }
+}
+
+impl fsl_eval::simulation::model::ModelKeyBudget for NativeProbabilityAdmission<'_> {
+    fn permit_key_allocation(
+        &mut self,
+        requested: usize,
+    ) -> Result<(), filament_exact::ReservationDenied> {
+        fsl_eval::simulation::model::ModelKeyBudget::permit_key_allocation(&mut self.0, requested)
+    }
+
+    fn initialize_key_storage(
+        &mut self,
+        initialized_bytes: usize,
+    ) -> Result<(), filament_exact::ReservationDenied> {
+        fsl_eval::simulation::model::ModelKeyBudget::initialize_key_storage(
+            &mut self.0,
+            initialized_bytes,
+        )
+    }
+
+    fn preserve_key_failure(
+        &mut self,
+        original: fsl_eval::simulation::model::ModelKeyError,
+    ) -> fsl_eval::simulation::model::ModelKeyError {
+        fsl_eval::simulation::model::ModelKeyBudget::preserve_key_failure(&mut self.0, original)
+    }
+
+    fn integer(
+        &mut self,
+        value: &filament_exact::Integer,
+    ) -> Result<(), filament_exact::ReservationDenied> {
+        fsl_eval::simulation::model::ModelKeyBudget::integer(&mut self.0, value)
+    }
+
+    fn owned_storage(
+        &mut self,
+        units: u128,
+    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+        fsl_eval::simulation::model::ModelKeyBudget::owned_storage(&mut self.0, units)
+    }
+}
+
+impl fsl_eval::simulation::model::ModelRestoreBudget for NativeProbabilityAdmission<'_> {
+    fn meter(&mut self) -> &mut filament_exact::Meter {
+        fsl_eval::simulation::model::ModelRestoreBudget::meter(&mut self.0)
+    }
+}
+
+impl<'a> crate::exact_probabilistic::route::FundedProbability<'a>
+    for NativeProbabilityAdmission<'a>
+{
+    fn cancel(&self) -> &'a Cancel {
+        self.0.cancel()
+    }
+
+    fn check_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied> {
+        self.0.check_storage(bytes)
+    }
+
+    fn reserve_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied> {
+        self.0.reserve_storage(bytes)
+    }
+
+    fn encode_identity(
+        &mut self,
+        value: &impl filament_canonical::Encode,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Result<Vec<u8>, fsl_eval::simulation::model::ModelKeyError> {
+        self.0.encode_identity(value, identity)
+    }
+
+    fn read_identity(
+        &mut self,
+        bytes: &[u8],
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Result<filament_canonical::Document, fsl_eval::simulation::model::ModelKeyError> {
+        self.0.read_identity(bytes, identity)
+    }
+
+    fn refusal(
+        &mut self,
+        error: fsl_eval::simulation::model::ModelKeyError,
+    ) -> ProbabilityDocumentError {
+        self.0.refusal(error)
+    }
+
+    fn expansion_refusal(
+        &mut self,
+        error: fsl_eval::simulation::model::ModelKeyExpansionError,
+    ) -> ProbabilityDocumentError {
+        self.0.expansion_refusal(error)
+    }
+
+    fn digital_key_with_delay(
+        &mut self,
+        input: fsl_replay::DigitalProductKeyInput,
+        unit: &filament_exact::NodeKey,
+        true_sum: &Rational,
+        total_sum: &Rational,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
+        let cancel = self.0.cancel();
+        fsl_replay::digital_probability_product_key_with_delay(
+            input,
+            unit,
+            true_sum,
+            total_sum,
+            identity,
+            &mut self.0,
+            cancel,
+        )
+    }
+
+    fn general_region_key(
+        &mut self,
+        key: &fsl_replay::RegionKey,
+        control: &fsl_replay::GeneralLongRunControl,
+        pending: Option<&[u8]>,
+        model: &[u8],
+        clocks: &[Vec<u8>],
+        binding: Option<&ObjectReference>,
+        unit: &filament_exact::NodeKey,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
+        let cancel = self.0.cancel();
+        key.encode_general_from_canonical_with_budget(
+            control,
+            pending,
+            model,
+            clocks,
+            binding,
+            unit,
+            identity,
+            &mut self.0,
+            cancel,
+        )
+    }
+
+    fn clone_general_control(
+        &mut self,
+        control: &fsl_replay::GeneralLongRunControl,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Result<fsl_replay::GeneralLongRunControl, fsl_eval::simulation::model::ModelKeyError> {
+        let cancel = self.0.cancel();
+        control.clone_with_budget(identity, &mut self.0, cancel)
+    }
+}
+
 pub(super) fn rational_bytes(value: &Rational) -> usize {
     usize::try_from(
         value

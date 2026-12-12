@@ -35,6 +35,81 @@ use num_traits::Zero;
 
 use super::digital;
 
+/// Native identity operations funded by the caller's original probability scope.
+///
+/// Implementations retain the original meter, cumulative storage, cancellation
+/// handle and first refusal. The producer supplies geometry and physical sums;
+/// the caller supplies their native encoding and copying operations.
+pub trait FundedProbability<'a>:
+    fsl_eval::simulation::model::ModelRestoreBudget + filament_canonical::Reservation
+{
+    /// The original cancellation handle, independent of this mutable borrow.
+    fn cancel(&self) -> &'a Cancel;
+
+    /// Check storage against the cumulative prefix without reserving it.
+    fn check_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied>;
+
+    /// Reserve storage against the cumulative prefix.
+    fn reserve_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied>;
+
+    /// Encode identity events under the same caller admission.
+    fn encode_identity(
+        &mut self,
+        value: &impl filament_canonical::Encode,
+        identity: IdentityLimits,
+    ) -> Result<Vec<u8>, ModelKeyError>;
+
+    /// Read canonical identity bytes under the same caller admission.
+    fn read_identity(
+        &mut self,
+        bytes: &[u8],
+        identity: IdentityLimits,
+    ) -> Result<filament_canonical::Document, ModelKeyError>;
+
+    /// Recover the original refusal, including the first admission denial.
+    fn refusal(&mut self, error: ModelKeyError) -> fsl_replay::ProbabilityDocumentError;
+
+    /// Recover the original expansion or key refusal.
+    fn expansion_refusal(
+        &mut self,
+        error: fsl_eval::simulation::model::ModelKeyExpansionError,
+    ) -> fsl_replay::ProbabilityDocumentError;
+
+    /// Encode a delay accumulator from the producer's physical sums.
+    fn digital_key_with_delay(
+        &mut self,
+        input: fsl_replay::DigitalProductKeyInput,
+        unit: &filament_exact::NodeKey,
+        true_sum: &filament_exact::Rational,
+        total_sum: &filament_exact::Rational,
+        identity: IdentityLimits,
+    ) -> Result<fsl_replay::ProbabilityProductKey, ModelKeyError>;
+
+    /// Encode the producer's general geometry with original native metadata.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Borrow the native encoder's existing inputs."
+    )]
+    fn general_region_key(
+        &mut self,
+        key: &fsl_replay::RegionKey,
+        control: &fsl_replay::GeneralLongRunControl,
+        pending: Option<&[u8]>,
+        model: &[u8],
+        clocks: &[Vec<u8>],
+        binding: Option<&filament_exact::ObjectReference>,
+        unit: &filament_exact::NodeKey,
+        identity: IdentityLimits,
+    ) -> Result<fsl_replay::ProbabilityProductKey, ModelKeyError>;
+
+    /// Copy an original native control under this same admission.
+    fn clone_general_control(
+        &mut self,
+        control: &fsl_replay::GeneralLongRunControl,
+        identity: IdentityLimits,
+    ) -> Result<fsl_replay::GeneralLongRunControl, ModelKeyError>;
+}
+
 /// Each condition a row of the table tests, as EN-5 reads it.
 #[implements("FR-877-AC-7", "FR-877-AC-10", "FR-877-AC-15")]
 pub fn conditions(
