@@ -74,6 +74,7 @@ mod outcome {
     };
     pub(crate) use fsl_replay_base::outcome::{counterexample, hint, ItemLabel, WireLocus};
 }
+mod source_replay;
 mod spine;
 mod state_key;
 mod trace_refusal;

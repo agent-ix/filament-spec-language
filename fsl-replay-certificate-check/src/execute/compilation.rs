@@ -110,48 +110,6 @@ pub fn acquire_checked_closure<W: SourceWriter>(
     retain_compiled_closure(&compiled.checked, compiled.emitted, compiled.package)
 }
 
-use crate::probability_certificate::{
-    CompiledProbability, ProbabilityPreparation, ProbabilitySourceError,
-};
-
-impl<'a> ProbabilityPreparation<'a> {
-    /// Run S3 and S4 under the original request. E4 is needed only for
-    /// package comparison or the held certificate's structural node IDs.
-    pub fn compile<W: SourceWriter>(
-        self,
-    ) -> Result<CompiledProbability<'a>, ProbabilitySourceError> {
-        let checked = spine::check::<W>(
-            &self.parsed,
-            spine::UnitCheckOptions::new(
-                self.package_name.clone(),
-                &self.models,
-                &DependencyInput::default(),
-                self.limits.spine,
-                self.cancel,
-            ),
-        )
-        .map_err(|failure| ProbabilitySourceError::Compile(Box::new(failure)))?
-        .into_value();
-        if self.emitted.is_none() {
-            self.check_owner(&checked)?;
-        }
-        let emission = if self.emitted.is_some() || self.held() {
-            Some(
-                spine::package::<W>(&checked, self.limits.spine.package, self.cancel)
-                    .map_err(|failure| ProbabilitySourceError::Compile(Box::new(failure)))?
-                    .into_value(),
-            )
-        } else {
-            None
-        };
-        Ok(CompiledProbability {
-            request: self,
-            checked,
-            emission,
-        })
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod fixtures {
     use super::*;

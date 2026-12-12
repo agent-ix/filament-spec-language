@@ -31,7 +31,9 @@ use crate::certificate::zone_certificate::{
     check_state_graph_certificate, read_stored_certificate, CertifiedItem,
     StateGraphCertificateDecision, ZoneCertificateRequest, ZoneCertificateVerdict,
 };
-use crate::execute::recompile::{request_limits, SourceRequest, SourceResult};
+use crate::execute::recompile::request_limits;
+use crate::certificate::source::{SourcePhase, SourceRequest, SourceResult};
+use std::ops::ControlFlow;
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::ModelStep;
 use crate::model_check::graph_evidence_read::{
@@ -64,7 +66,7 @@ pub struct GraphInput<'a> {
 }
 
 /// Validate the graph envelope before the producer recompiles the request.
-pub fn prepare_model_graph<'a>(
+fn prepare_model_graph<'a>(
     wire: ReplayRequestWire,
     packages: &'a ModelPackageInput,
     subject: &'a ModelTraceSubject,
@@ -104,7 +106,47 @@ pub fn prepare_model_graph<'a>(
 #[implements("FR-170-AC-5", "FR-170-AC-7")]
 #[implements("FR-1051-AC-20", "FR-1051-AC-21")]
 #[implements("FR-1051-AC-4")]
-pub fn replay_model_graph(
+pub fn replay_model_graph<'a>(
+    step: GraphReplay<'a>,
+) -> GraphVerdict<'a> {
+    replay_model_graph_with_temporal_selections(step)
+}
+
+/// The original source inputs or the compilation the checker requested.
+/// The default entry supplies an empty selection and a fresh cancellation handle.
+pub type GraphReplay<'a> = SourcePhase<(
+    ReplayRequestWire,
+    &'a ModelPackageInput,
+    &'a ModelTraceSubject,
+    &'a [fsl_package_base::TemporalClockSelection],
+    &'a PackageProvision,
+    ReplayLimits,
+    &'a Cancel,
+), SourceResult<GraphInput<'a>>>;
+
+/// Compilation is a request for work, never a successful graph verdict.
+pub type GraphVerdict<'a> = Result<
+    ControlFlow<crate::result::ReplayResult, SourceRequest<'a, GraphInput<'a>>>, ReplayRefusal,
+>;
+
+/// Replay a graph with the original temporal selections.
+pub fn replay_model_graph_with_temporal_selections<'a>(step: GraphReplay<'a>) -> GraphVerdict<'a> {
+    replay_model_graph_with_cancel_and_temporal_selections(step)
+}
+
+/// Admit the envelope once and check the retained evidence after compilation.
+pub fn replay_model_graph_with_cancel_and_temporal_selections<'a>(
+    step: GraphReplay<'a>,
+) -> GraphVerdict<'a> {
+    match step {
+        SourcePhase::Input((wire, packages, subject, selections, provision, limits, cancel)) =>
+            prepare_model_graph(wire, packages, subject, selections, provision, limits, cancel)
+                .map(ControlFlow::Continue),
+        SourcePhase::Compiled(source) => check_graph(source).map(ControlFlow::Break),
+    }
+}
+
+fn check_graph(
     source: SourceResult<GraphInput<'_>>,
 ) -> Result<crate::result::ReplayResult, ReplayRefusal> {
     let GraphInput { subject, provision, cancel } = source.subject;

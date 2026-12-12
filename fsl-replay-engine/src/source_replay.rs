@@ -19,6 +19,7 @@ use fsl_replay_base::{
     target::ModelSubjectTarget,
     witness::{FamilyPayload, WitnessEnvelope},
 };
+use fsl_replay_certificate_check::certificate::source::{SourcePhase, SourceRequest, SourceResult};
 use fsl_replay_certificate_check::{
     certificate::closed_form::{
         check::{self, CertificateRefusal, ClaimTriple, ClosedFormResult},
@@ -40,6 +41,24 @@ use fsl_replay_certificate_check::{
 };
 use fsl_semantics::model::intake::ModelPackageInput;
 use std::borrow::Borrow;
+use std::ops::ControlFlow;
+
+/// Drive the checker through admission and compilation. Only the checker
+/// chooses what to compile, how to handle a refusal and when to return.
+fn run_source<'a, I, T, V, E>(
+    input: I,
+    check: fn(SourcePhase<I, SourceResult<T>>) -> Result<ControlFlow<V, SourceRequest<'a, T>>, E>,
+) -> Result<V, E> {
+    let mut phase = SourcePhase::Input(input);
+    loop {
+        match check(phase)? {
+            ControlFlow::Break(verdict) => return Ok(verdict),
+            ControlFlow::Continue(request) => {
+                phase = SourcePhase::Compiled(request.compile::<UseEmissionBudget>());
+            }
+        }
+    }
+}
 
 /// Replay an ordinary model trace with the original entry cancellation poll.
 pub fn replay_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
@@ -51,15 +70,19 @@ pub fn replay_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    let input = replay::prepare_ordinary_model_trace(
-        wire,
-        packages,
-        ModelTraceEvidence { subject, envelope },
-        reference_budget,
-        replay_limits,
-        cancel,
-    )?;
-    replay::replay_model_trace(input.compile::<UseEmissionBudget>())
+    run_source(
+        (
+            wire,
+            packages,
+            None,
+            ModelTraceEvidence { subject, envelope },
+            reference_budget,
+            &[][..],
+            replay_limits,
+            cancel,
+        ),
+        replay::replay_model_trace,
+    )
 }
 
 /// Replay a trace with the selected temporal clocks.
@@ -74,17 +97,19 @@ pub fn replay_model_trace_with_temporal_selections<
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    let input = replay::prepare_model_trace(
-        wire,
-        packages,
-        None,
-        evidence,
-        reference_budget,
-        temporal_selections,
-        replay_limits,
-        cancel,
-    )?;
-    replay::replay_model_trace(input.compile::<UseEmissionBudget>())
+    run_source(
+        (
+            wire,
+            packages,
+            None,
+            evidence,
+            reference_budget,
+            temporal_selections,
+            replay_limits,
+            cancel,
+        ),
+        replay::replay_model_trace_with_temporal_selections,
+    )
 }
 
 /// Replay the selected model subject against its witness.
@@ -96,20 +121,22 @@ pub fn replay_model_subject<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    let input = replay::prepare_model_trace(
-        wire,
-        packages,
-        Some(evidence.target),
-        ModelTraceEvidence {
-            subject: evidence.subject,
-            envelope: evidence.envelope,
-        },
-        reference_budget,
-        &[],
-        replay_limits,
-        cancel,
-    )?;
-    replay::replay_model_trace(input.compile::<UseEmissionBudget>())
+    run_source(
+        (
+            wire,
+            packages,
+            Some(evidence.target),
+            ModelTraceEvidence {
+                subject: evidence.subject,
+                envelope: evidence.envelope,
+            },
+            reference_budget,
+            &[][..],
+            replay_limits,
+            cancel,
+        ),
+        replay::replay_model_subject,
+    )
 }
 
 /// Replay a protocol trace with the selected clocks.
@@ -124,17 +151,19 @@ pub fn replay_protocol_trace_with_temporal_selections<
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    let input = replay::prepare_protocol_trace(
-        wire,
-        packages,
-        None,
-        subject,
-        envelope,
-        reference_budget,
-        temporal_selections,
-        replay_limits,
-    )?;
-    replay::replay_protocol_trace(input.compile::<UseEmissionBudget>())
+    run_source(
+        (
+            wire,
+            packages,
+            None,
+            subject,
+            envelope,
+            reference_budget,
+            temporal_selections,
+            replay_limits,
+        ),
+        replay::replay_protocol_trace_with_temporal_selections,
+    )
 }
 
 /// Replay the protocol trace for its generated model root.
@@ -149,17 +178,19 @@ pub fn replay_protocol_trace_from_model_subject<
     reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    let input = replay::prepare_protocol_trace(
-        wire,
-        packages,
-        Some((target, None)),
-        subject,
-        envelope,
-        reference_budget,
-        &[],
-        replay_limits,
-    )?;
-    replay::replay_protocol_trace(input.compile::<UseEmissionBudget>())
+    run_source(
+        (
+            wire,
+            packages,
+            Some((target, None)),
+            subject,
+            envelope,
+            reference_budget,
+            &[][..],
+            replay_limits,
+        ),
+        replay::replay_protocol_trace_from_model_subject,
+    )
 }
 
 /// Replay the protocol repeat occurrence with the selected clocks.
@@ -176,17 +207,19 @@ pub fn replay_protocol_model_subject_with_temporal_selections<
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    let input = replay::prepare_protocol_trace(
-        wire,
-        packages,
-        Some((target, Some(protocol_occurrence))),
-        subject,
-        envelope,
-        reference_budget,
-        temporal_selections,
-        replay_limits,
-    )?;
-    replay::replay_protocol_trace(input.compile::<UseEmissionBudget>())
+    run_source(
+        (
+            wire,
+            packages,
+            Some((target, Some(protocol_occurrence))),
+            subject,
+            envelope,
+            reference_budget,
+            temporal_selections,
+            replay_limits,
+        ),
+        replay::replay_protocol_model_subject_with_temporal_selections,
+    )
 }
 
 /// Replay a graph witness without additional temporal selections.
@@ -197,13 +230,17 @@ pub fn replay_model_graph(
     provision: &PackageProvision,
     replay_limits: ReplayLimits,
 ) -> Result<ReplayResult, ReplayRefusal> {
-    replay_model_graph_with_temporal_selections(
-        wire,
-        packages,
-        subject,
-        &[],
-        provision,
-        replay_limits,
+    run_source(
+        (
+            wire,
+            packages,
+            subject,
+            &[][..],
+            provision,
+            replay_limits,
+            &Cancel::new(),
+        ),
+        graph_replay::replay_model_graph,
     )
 }
 
@@ -216,14 +253,17 @@ pub fn replay_model_graph_with_temporal_selections(
     provision: &PackageProvision,
     replay_limits: ReplayLimits,
 ) -> Result<ReplayResult, ReplayRefusal> {
-    replay_model_graph_with_cancel_and_temporal_selections(
-        wire,
-        packages,
-        subject,
-        temporal_clock_selections,
-        provision,
-        replay_limits,
-        &Cancel::new(),
+    run_source(
+        (
+            wire,
+            packages,
+            subject,
+            temporal_clock_selections,
+            provision,
+            replay_limits,
+            &Cancel::new(),
+        ),
+        graph_replay::replay_model_graph_with_temporal_selections,
     )
 }
 
@@ -237,16 +277,18 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ReplayResult, ReplayRefusal> {
-    let input = graph_replay::prepare_model_graph(
-        wire,
-        packages,
-        subject,
-        temporal_clock_selections,
-        provision,
-        replay_limits,
-        cancel,
-    )?;
-    graph_replay::replay_model_graph(input.compile::<UseEmissionBudget>())
+    run_source(
+        (
+            wire,
+            packages,
+            subject,
+            temporal_clock_selections,
+            provision,
+            replay_limits,
+            cancel,
+        ),
+        graph_replay::replay_model_graph_with_cancel_and_temporal_selections,
+    )
 }
 
 /// Compile the requested source and check its closed-form result.
@@ -258,8 +300,10 @@ pub fn check_closed_form(
     result: &ClosedFormResult,
     cancel: &Cancel,
 ) -> Result<ClosedFormCheck, CertificateRefusal> {
-    let input = check::prepare_closed_form(request, packages, item, claim, result, cancel)?;
-    check::check_closed_form(input.compile::<UseEmissionBudget>())
+    run_source(
+        (request, packages, item, claim, result, cancel),
+        check::check_closed_form,
+    )
 }
 
 /// Compile the supplied package and independently check its probability certificate.

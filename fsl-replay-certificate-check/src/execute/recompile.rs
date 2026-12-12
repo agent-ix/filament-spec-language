@@ -335,52 +335,6 @@ pub fn spine_run_count() -> u64 {
     SPINE_RUNS.with(std::cell::Cell::get)
 }
 
-/// A checker-decoded request awaiting the producer's real source compilation.
-/// The checker retains the exact subject, limits and selections in this value.
-pub struct SourceRequest<'a, T> {
-    request: Result<ReplayRequest, ReplayRefusal>,
-    packages: &'a fsl_semantics::model::intake::ModelPackageInput,
-    selections: &'a [fsl_package_base::TemporalClockSelection],
-    limits: ReplayLimits,
-    subject: T,
-}
-
-/// The result of that compilation, still paired with its original request.
-/// No caller can substitute a different package, subject or allowance.
-pub struct SourceResult<T> {
-    pub(crate) compiled: Result<(ReplayRequest, CallerLimits, Recompiled), ReplayRefusal>,
-    pub(crate) subject: T,
-}
-
-impl<'a, T> SourceRequest<'a, T> {
-    pub(crate) fn new(
-        request: Result<ReplayRequest, ReplayRefusal>,
-        packages: &'a fsl_semantics::model::intake::ModelPackageInput,
-        selections: &'a [fsl_package_base::TemporalClockSelection],
-        limits: ReplayLimits,
-        subject: T,
-    ) -> Self {
-        Self { request, packages, selections, limits, subject }
-    }
-
-    /// Compile in the producer. Keep refusals in the same envelope so the
-    /// checker applies its original cancellation and refusal precedence.
-    pub fn compile<W: SourceWriter>(self) -> SourceResult<T> {
-        let compiled = self.request.and_then(|request| {
-            let limits = request_limits(
-                request.stage_limits(),
-                request.accounting_limits(),
-                self.limits,
-            )?;
-            let compiled = recompile_with_temporal_selections::<W>(
-                &request, self.packages, &limits, self.selections,
-            )?;
-            Ok((request, limits, compiled))
-        });
-        SourceResult { compiled, subject: self.subject }
-    }
-}
-
 /// Recompile the request's one source unit from the byte provision against
 /// the dependency input its `dependencies` entries build, with every domain
 /// package the provision carries under its package identity as I1's
