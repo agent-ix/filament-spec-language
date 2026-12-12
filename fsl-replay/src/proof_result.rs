@@ -2,7 +2,7 @@
 //! Proof adapters that depend on replay execution.
 pub(crate) mod cross_check;
 pub(crate) mod plugin;
-pub(crate) mod plugin_read;
+pub(crate) use fsl_replay_certificate_check::proof_result::plugin_read;
 pub(crate) mod plugin_replay;
 pub(crate) mod settlement;
 pub use fsl_replay_base::proof_result::{AppliedReduction, BackendProviderSource, BoundsExploration, BoundsMethod, Certification, CertificationPolicy, CrossCheckRefused, DeclineCode, EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum, FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused, PluginResultRefusal, PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal, Proviso, RecordWarnings, RecordedWarning, RecordedWarningView, RecordingObservationStorage, ReportedInconclusiveCause, RetainedClauseSemanticIncomplete, RetainedLoadBufferingWarning, RetainedUncertifiedProof, RetainedWarningSource, SettlementBasis, SharedCertificateLocus, SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord, TerminalRecordParts, TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason, UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure, read_backend_provider_envelope, read_backend_provider_envelope_with_diagnostics, read_plugin_cause_kind};

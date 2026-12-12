@@ -5,7 +5,7 @@
 //! from the compiled package, with the unit's source, the domain package and
 //! the observation documents in the byte provision.
 
-use crate::execute::refusal::ReplayTargetExt as _;
+use crate::execute::refusal::target_member_pointer;
 use super::frame::object;
 use super::frame_replay::{
     config_version_unit, packet, request, unit_for, wire, witness_source, Unit, IDENTITY,
@@ -1112,7 +1112,7 @@ fn a_replay_target_the_entry_does_not_read_refuses_before_the_recompile() {
                     assert_eq!(refusal.code(), fsl_foundation::Code::InvalidRuntimeInput);
                     assert_eq!(refusal.cause(), Some("unknown-member"));
                     assert_eq!(
-                        target.member_pointer(),
+                        target_member_pointer(target),
                         match request_target {
                             ReplayTarget::Declaration { .. } => "/replay/function",
                             _ => "/replay/frame_operation",

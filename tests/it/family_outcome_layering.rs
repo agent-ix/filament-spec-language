@@ -74,6 +74,7 @@ fn family_outcome_types_are_defined_in_no_fsl_crate() {
             "fsl-replay/src",
             "fsl-replay-base/src",
             "fsl-replay-spine/src",
+            "fsl-replay-certificate-check/src",
         ],
     )
     .expect("the definition scan runs cleanly");

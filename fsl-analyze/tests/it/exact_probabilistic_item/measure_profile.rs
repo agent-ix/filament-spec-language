@@ -3108,6 +3108,20 @@ fn mixed_initial_quantile_settles_only_activating_initial_one() {
         panic!("{accepted:?}");
     };
     assert_eq!(accepted.value(), &ratio(3, 4));
+    // Settle the real acceptance, including the inactive initial. A supplied
+    // extremum must agree with the independent coverage.
+    let checked = ExactProbabilityCertificateCheck::Accepted(accepted);
+    let settle_checked = |extremum| {
+        fsl_replay::TerminalRecord::proved_by_exact_certificate(
+            fsl_foundation::RequestIndex::new(0),
+            fsl_foundation::BackendId::new("en-5"),
+            &checked,
+            extremum,
+            None,
+        )
+    };
+    assert!(settle_checked(None).is_some());
+    assert!(settle_checked(Some(fsl_replay::Extremum::Min)).is_none());
     // Total certificate coverage still includes the nonactivating initial.
     let mut forged = document;
     for part in ["numerator", "denominator"] {

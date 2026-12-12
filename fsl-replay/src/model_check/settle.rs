@@ -16,6 +16,7 @@
 //! An SMT temporal proof settles through [`settle_smt_proof`], which invokes
 //! FR-314's [`check_smt_proof`] only when the outcome carries a certificate.
 
+use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
 use fsl_replay_base::model_check::outcome::UndecidedCauseExt as _;
 pub use crate::proof_result::verdict_label::Truth;
 pub(crate) use crate::proof_result::verdict_label::{CertificateChecker, Execution, ResultLabel};
@@ -49,7 +50,7 @@ use crate::model_check::counterexample::TemporalCounterexample;
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::outcome::{MemoryCause, ModelCheckOutcome, ReductionCause, RunStats};
 use crate::model_check::replay::{
-    no_value_cause, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement,
+    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement,
 };
 use crate::proof_result::proof_certificate::ProofCertificate;
 use crate::proof_result::settling::{
@@ -63,7 +64,7 @@ use crate::proof_result::{
     TerminalValue, UnavailabilityCause, WeakAccessFailure as OutcomeWeakAccessFailure,
 };
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::model_subject::ProtocolSubject;
+use fsl_replay_certificate_check::settlement_diagnostics as diagnostics;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::model::ProtocolDefinition;
 use fsl_eval::simulation::protocol::{
@@ -1100,13 +1101,7 @@ fn settle_protocol_check_product(
         certificate.max_messages,
     ) {
         SubjectMemory::Sc => {
-            crate::certificate::subject::subject_simulation(&certificate.subject.model)
-                .input
-                .protocol_definition(&certificate.subject.protocol)
-                .is_some_and(|definition| match definition {
-                    ProtocolDefinition::Source(protocol) => !protocol.channels().is_empty(),
-                    ProtocolDefinition::Package(form) => !form.channels.is_empty(),
-                })
+            diagnostics::has_channels(&certificate.subject)
                 .then_some(MemoryBound {
                     member: MemoryBoundMember::MaxMessages,
                     value: certificate
@@ -1124,9 +1119,7 @@ fn settle_protocol_check_product(
         }),
     };
     if legacy_warnings {
-        match load_buffering_warnings(&crate::certificate::subject::protocol_subject(
-            &certificate.subject,
-        )) {
+        match diagnostics::load_buffering_warnings(&certificate.subject) {
             Ok(warnings) => product.record.warnings = warnings.into(),
             // FR-220, FR-126: the pre-check stopped on the budget the run's own
             // construction stopped on, before any state was explored. It decided
@@ -1164,10 +1157,7 @@ fn settle_protocol_check_product(
     // instance bound it ran under and whether a state of the run reached it,
     // by the engine's run, whatever it settled, or by the closure checker's
     // re-expansion.
-    let input = &crate::certificate::subject::subject_simulation(&certificate.subject.model).input;
-    let on_each = input
-        .protocol_definition(&certificate.subject.protocol)
-        .is_some_and(|definition| input.protocol_activates_on_each(&definition));
+    let on_each = diagnostics::activates_on_each(&certificate.subject);
     product.record.instance_bound = on_each.then(|| StatedInstanceBound {
         bound: InstanceBound {
             value: live_instance_bound(certificate.max_live_instances),
@@ -1181,61 +1171,6 @@ fn settle_protocol_check_product(
     Ok(product)
 }
 
-/// FR-226: EN-1's pre-check warnings for `subject`, one per load-buffering
-/// shape of a `parallel` resolved to `ra`.
-///
-/// # Errors
-///
-/// The stop when the pre-check stops on a budget (FR-220), and `None` when
-/// it cannot classify the subject otherwise, which the run already did.
-fn load_buffering_warnings(
-    subject: &ProtocolSubject<'_>,
-) -> Result<Vec<RecordWarning>, Option<ExpansionStop>> {
-    let model = ModelSystem::new(subject.model.simulation.clone()).map_err(|_| None)?;
-    let input = &subject.model.simulation.input;
-    let definition = input.protocol_definition(&subject.protocol).ok_or(None)?;
-    let shapes = match definition {
-        ProtocolDefinition::Source(protocol) => load_buffering_shapes(
-            &model,
-            protocol,
-            &subject.memory,
-            &subject.over,
-            &subject.capacities,
-        ),
-        ProtocolDefinition::Package(form) => {
-            let package = PackageProtocolProgram::with_memory(input, *form, subject.memory.clone())
-                .map_err(|_| None)?;
-            let capacities = fsl_eval::simulation::protocol::Capacities::admit_input(
-                input,
-                &subject.protocol,
-                &subject.capacities,
-            )
-            .map_err(|_| None)?;
-            // FR-882-AC-3: a scalar `over` ranges over its bounded domain, so
-            // the engine enumerates it; a reference `over` is the subject's own.
-            let over = match &package.over_type {
-                ValueType::Reference(object_type) => Some(Value::Reference(
-                    model
-                        .written_reference(object_type.clone(), &subject.over)
-                        .map_err(|_| None)?,
-                )),
-                _ => None,
-            };
-            package_load_buffering_shapes(&model, &package, over.as_ref(), &capacities)
-        }
-    }
-    .map_err(|refusal| match refusal {
-        ProtocolRefusal::InitialStop(stop) if !stop.is_internal_failure() => Some(stop),
-        _ => None,
-    })?;
-    Ok(shapes
-        .into_iter()
-        .map(|shape| RecordWarning::LoadBufferingShape {
-            load: shape.load,
-            store: shape.store,
-        })
-        .collect())
-}
 
 /// FR-439's `weak-access-shape` cause of `shape`: its site, its
 /// transition's and its shape's canonical texts; `None` when either has no
@@ -1478,12 +1413,12 @@ fn settle_with_source<T: SubjectTransition>(
                 // EN-1 builds only fair lassos (ADR-019 FS-7), so replay's refusal
                 // of one as unfair is a disagreement between the two (SV-4).
                 Err(ReplayRefusal::UnfairLasso { .. }) => {
-                    row_inconclusive(InconclusiveCause::ReplayParity(no_value_cause()))
+                    row_without_replay_value()
                 }
                 Err(ReplayRefusal::ModelTrace(refusal))
                     if matches!(*refusal, ModelTraceRefusal::UnfairProtocolLasso { .. }) =>
                 {
-                    row_inconclusive(InconclusiveCause::ReplayParity(no_value_cause()))
+                    row_without_replay_value()
                 }
                 Err(refusal) => row_refused(refusal)?,
             },
@@ -1972,7 +1907,7 @@ mod family_incomplete_settlement_tests {
     #[trace("FR-090-AC-27", "FR-259-AC-7")]
     fn rejected_locus_denial_keeps_rule_locus_and_typed_owner_failure() {
         use crate::certificate::settlement::ModelCheckSettlementError;
-        use crate::certificate::{CertificateLocus, CertificateRule};
+        use crate::{CertificateLocus, CertificateRule};
         use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 
         let locus = "/proof/rejected".to_owned();
@@ -2648,3 +2583,13 @@ mod retained_terminal_tests {
 
 #[cfg(test)]
 mod diagnostic_ownership_tests;
+
+/// A failed counterexample replay produced no terminal value.
+fn row_without_replay_value() -> Row {
+    use crate::result::{DisagreementCause, ReplayResultVerdict};
+    use filament_semantic_value::catalog::Category;
+    row_inconclusive(InconclusiveCause::ReplayParity(DisagreementCause::NoValue {
+        proved: ReplayResultVerdict::from_category(Category::Violation),
+        replayed: ReplayResultVerdict::from_category(Category::Incomplete),
+    }))
+}
