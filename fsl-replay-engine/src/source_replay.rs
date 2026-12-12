@@ -1,8 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Bind source compilation to the package writer. The checker retains the
 //! request, its evidence and the admission and verdict operations.
+//!
+//! Source requests are private to this rank, including the typed model,
+//! graph, protocol and claim continuations (FR-1051-AC-4).
+//!
+//! ```compile_fail,E0603
+//! use fsl_replay_engine::certificate::source::SourceRequest;
+//! use fsl_replay_spine::spine::SourceWriter;
+//! fn substitute<W: SourceWriter, T>(request: SourceRequest<'_, T>) {
+//!     let _ = request.compile::<W>();
+//! }
+//! ```
 
-use ix_trace_rs::implements;
+use crate::{
+    certificate::{
+        closed_form::check,
+        source::{SourcePhase, SourceRequest, SourceResult},
+    },
+    model_check::{graph_replay, replay},
+    probability_certificate::{self as probability, CompiledProbability, ProbabilityPreparation},
+    probability_certificate_wire as wire_check,
+};
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::{model::ReferenceBudget, protocol::ProtocolTransition};
@@ -20,27 +39,26 @@ use fsl_replay_base::{
     target::ModelSubjectTarget,
     witness::{FamilyPayload, WitnessEnvelope},
 };
-use fsl_replay_certificate_check::certificate::source::{SourcePhase, SourceRequest, SourceResult};
+use fsl_replay_certificate_check::execute::recompile::{
+    recompile_with_temporal_selections_and_counter, request_limits, NoopParseCallCounter,
+};
 use fsl_replay_certificate_check::{
     certificate::closed_form::{
-        check::{self, CertificateRefusal, ClaimTriple, ClosedFormResult},
+        check::{CertificateRefusal, ClaimTriple, ClosedFormResult},
         recompute::ClosedFormCheck,
     },
     execute::ReplayRefusal,
-    model_check::{
-        graph_replay,
-        replay::{self, ModelSubjectReplayEvidence, ModelTraceEvidence},
-    },
+    model_check::replay::{ModelSubjectReplayEvidence, ModelTraceEvidence},
     probability_certificate::{
-        self as probability, ExactProbabilityCertificateCheck, ProbabilityPackageRequest,
-        ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySourceRequest,
+        ExactProbabilityCertificateCheck, ProbabilityPackageRequest, ProbabilitySourceError,
+        ProbabilitySourceLimits, ProbabilitySourceRequest,
     },
-    probability_certificate_wire::{
-        self as wire_check, CertificateCheck, ProbabilityCertificateWireError,
-    },
+    probability_certificate_wire::{CertificateCheck, ProbabilityCertificateWireError},
     request::decoder::ReplayRequestWire,
 };
+use fsl_replay_spine::spine::{self, DependencyInput};
 use fsl_semantics::model::intake::ModelPackageInput;
+use ix_trace_rs::implements;
 use std::borrow::Borrow;
 use std::ops::ControlFlow;
 
@@ -52,9 +70,13 @@ impl ProbabilityWork<'_, '_> {
     pub fn compile(self) {
         match self.0 {
             Task::Certificate { request, reply } => {
-                *reply = Some(request.compile::<UseEmissionBudget>());
+                *reply = Some(request.compile());
             }
-            Task::Kernel { subject, options, reply } => {
+            Task::Kernel {
+                subject,
+                options,
+                reply,
+            } => {
                 *reply = Some(
                     fsl_replay_spine::spine::check::<UseEmissionBudget>(subject, options)
                         .map(|stage| stage.into_value()),
@@ -77,7 +99,7 @@ fn run_source<'a, I, T, V, E>(
         match check(phase)? {
             ControlFlow::Break(verdict) => return Ok(verdict),
             ControlFlow::Continue(request) => {
-                phase = SourcePhase::Compiled(request.compile::<UseEmissionBudget>());
+                phase = SourcePhase::Compiled(request.compile());
             }
         }
     }
@@ -341,7 +363,7 @@ fn run_probability<'a, I, E: From<ProbabilitySourceError>>(
         match check(phase)? {
             ControlFlow::Break(verdict) => return Ok(verdict),
             ControlFlow::Continue(request) => {
-                phase = SourcePhase::Compiled(request.compile::<UseEmissionBudget>()?);
+                phase = SourcePhase::Compiled(request.compile()?);
             }
         }
     }
@@ -386,4 +408,85 @@ pub fn check_probability_certificate(
         (&request, packages, subject, certificate, limits, cancel),
         wire_check::check_probability_certificate,
     )
+}
+
+impl<T> SourceRequest<'_, T> {
+    /// Compile in the producer. Keep refusals in the same envelope so the
+    /// checker applies its original cancellation and refusal precedence.
+    fn compile(self) -> SourceResult<T> {
+        let compiled = self.request.and_then(|request| {
+            let limits = request_limits(
+                request.stage_limits(),
+                request.accounting_limits(),
+                self.limits,
+            )?;
+            let compiled = recompile_with_temporal_selections_and_counter::<UseEmissionBudget, _>(
+                &request,
+                self.packages,
+                &limits,
+                self.selections,
+                &mut NoopParseCallCounter,
+            )?;
+            Ok((request, limits, compiled))
+        });
+        SourceResult {
+            compiled,
+            subject: self.subject,
+        }
+    }
+}
+
+impl<'a> ProbabilityPreparation<'a> {
+    /// Run S3 and S4 under the original request. E4 is needed only for
+    /// package comparison or the held certificate's structural node IDs.
+    #[implements("FR-282-AC-20")]
+    fn compile(mut self) -> Result<CompiledProbability<'a>, ProbabilitySourceError> {
+        let emit = self.emitted.is_some() || self.checked_for_emission.is_some();
+        let checked = match self.checked_for_emission.take() {
+            Some(checked) => checked,
+            None => spine::check::<UseEmissionBudget>(
+                &self.parsed,
+                spine::UnitCheckOptions::new(
+                    self.package_name.clone(),
+                    &self.models,
+                    &DependencyInput::default(),
+                    self.limits.spine,
+                    self.cancel,
+                ),
+            )
+            .map_err(|failure| ProbabilitySourceError::Compile(Box::new(failure)))?
+            .into_value(),
+        };
+        let emission = if emit {
+            Some(
+                spine::package::<UseEmissionBudget>(
+                    &checked,
+                    self.limits.spine.package,
+                    self.cancel,
+                )
+                .map_err(|failure| match &failure {
+                    fsl_foundation::diagnostic::StageFailure::Refused(refusal)
+                        if matches!(
+                            refusal.as_ref(),
+                            spine::CompileRefusal::Emit(
+                                spine::EmitRefusal::SourceUseContextChanged,
+                                _
+                            )
+                        ) =>
+                    {
+                        ProbabilitySourceError::PackageMismatch
+                    }
+                    _ => ProbabilitySourceError::Compile(Box::new(failure)),
+                })?
+                .into_value(),
+            )
+        } else {
+            None
+        };
+        Ok(CompiledProbability {
+            request: self,
+            checked,
+            emission,
+        })
+    }
 }

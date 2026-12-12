@@ -4,17 +4,14 @@
 
 use filament_exact::{Cancel, Identifier};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 
 use crate::certificate::closed_form::task_set::{admit_schedule_subject, admit_task_set};
-use crate::certificate::source::{SourcePhase, SourceRequest, SourceResult};
 use crate::execute::refusal::ReplayRefusal;
 use crate::{
-    ClosedFormCheck, ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, ReplayRequest,
-    ScheduleSubject, TaskSetRefusal,
+    ClosedFormCheck, ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, ScheduleSubject,
+    TaskSetRefusal,
 };
-use std::ops::ControlFlow;
 
 /// The claim occurrence selected by FR-454: `[node, "claim", ordinal]`.
 pub type ClaimTriple = OccurrenceKey;
@@ -56,82 +53,14 @@ pub enum CertificateRefusal {
     },
 }
 
-/// The exact claim and certificate associated with a source request.
-pub struct ClosedFormInput<'a> {
-    claim: &'a ClaimTriple,
-    result: &'a ClosedFormResult,
-    cancel: &'a Cancel,
-}
-
-/// Validate the obligation before paying for source compilation.
-#[implements("FR-201-AC-87")]
-fn prepare_closed_form<'a>(
-    request: ReplayRequest,
-    packages: &'a ModelPackageInput,
-    item: &fsl_package_base::ObligationIdentity,
-    claim: &'a ClaimTriple,
-    result: &'a ClosedFormResult,
-    cancel: &'a Cancel,
-) -> Result<SourceRequest<'a, ClosedFormInput<'a>>, CertificateRefusal> {
-    let claim_identity = fsl_package_base::ObligationIdentity::from_claim_occurrence(claim)
-        .map_err(CertificateRefusal::ObligationIdentity)?;
-    if item != &result.originating_obligation || result.originating_obligation != claim_identity {
-        return Err(CertificateRefusal::ObligationIdentityMismatch {
-            item: item.clone(),
-            result: result.originating_obligation.clone(),
-            claim: claim_identity,
-        });
-    }
-    let limits = request.limits();
-    Ok(SourceRequest::new(
-        Ok(request),
-        packages,
-        &[],
-        limits,
-        ClosedFormInput {
-            claim,
-            result,
-            cancel,
-        },
-    ))
-}
-
-/// Read the recompiled task set and independently check the evidence in exact rationals.
-#[implements("FR-248-AC-1", "FR-201-AC-87")]
-pub fn check_closed_form<'a>(
-    step: SourcePhase<
-        (
-            ReplayRequest,
-            &'a ModelPackageInput,
-            &'a fsl_package_base::ObligationIdentity,
-            &'a ClaimTriple,
-            &'a ClosedFormResult,
-            &'a Cancel,
-        ),
-        SourceResult<ClosedFormInput<'a>>,
-    >,
-) -> Result<ControlFlow<ClosedFormCheck, SourceRequest<'a, ClosedFormInput<'a>>>, CertificateRefusal>
-{
-    match step {
-        SourcePhase::Input((request, packages, item, claim, result, cancel)) => {
-            prepare_closed_form(request, packages, item, claim, result, cancel)
-                .map(ControlFlow::Continue)
-        }
-        SourcePhase::Compiled(source) => check_task_set(source).map(ControlFlow::Break),
-    }
-}
-
+/// Recover the selected task set from a checked package and check the result.
 #[implements("FR-248-AC-1")]
-fn check_task_set(
-    source: SourceResult<ClosedFormInput<'_>>,
+pub fn check_task_set(
+    checked: &fsl_package_base::CheckedPackage,
+    claim: &ClaimTriple,
+    result: &ClosedFormResult,
+    cancel: &Cancel,
 ) -> Result<ClosedFormCheck, CertificateRefusal> {
-    let ClosedFormInput {
-        claim,
-        result,
-        cancel,
-    } = source.subject;
-    let (_, _, recompiled) = source.compiled.map_err(CertificateRefusal::Recompile)?;
-    let checked = recompiled.checked.package();
     let model = checked.checked().task_sets();
     let checked_claim = model
         .claims()

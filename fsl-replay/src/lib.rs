@@ -1501,12 +1501,10 @@ pub use probability_certificate::{ProbabilityCheckSubject, ProbabilitySubjectInp
 /// admitted request can produce the corresponding sealed reply. The ordinary
 /// source and package checks at the crate root bind the production writer.
 pub mod probability_compilation {
-    pub use fsl_replay_certificate_check::certificate::source::SourcePhase;
-    pub use fsl_replay_certificate_check::probability_certificate::{
+    pub use fsl_replay_engine::probability_certificate::{
         check_probability_certificate_package, check_probability_certificate_source,
-        CompiledProbability, ProbabilityPreparation,
+        CompiledProbability, ProbabilityPreparation, ProbabilityWork, SourcePhase,
     };
-    pub use fsl_replay_engine::probability_certificate::ProbabilityWork;
 }
 
 pub use probability_certificate_wire::{

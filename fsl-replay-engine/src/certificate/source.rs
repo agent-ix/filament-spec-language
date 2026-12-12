@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source replay keeps the evidence together across the compilation boundary.
 
-use crate::bounds::ReplayLimits;
-use crate::execute::{recompile::Recompiled, ReplayRefusal};
-use crate::limits::CallerLimits;
-use crate::request::ReplayRequest;
+use fsl_replay_base::bounds::ReplayLimits;
+use fsl_replay_base::limits::CallerLimits;
+use fsl_replay_base::request::ReplayRequest;
+use fsl_replay_certificate_check::execute::{recompile::Recompiled, ReplayRefusal};
 
 /// A checker receives either the original evidence or the sealed compilation
 /// it requested. Only the second case can produce a successful verdict.

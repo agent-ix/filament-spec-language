@@ -4,10 +4,16 @@
 //! source_replay binds the writer and can never choose the verdict.
 
 use ix_trace_rs::implements;
-use fsl_replay_certificate_check::probability_certificate::{
-    CompiledProbability, ProbabilityPreparation, ProbabilitySourceError,
-};
+mod source;
+
+pub use crate::certificate::source::SourcePhase;
+use fsl_replay_certificate_check::probability_certificate::ProbabilitySourceError;
 use fsl_replay_spine::spine::{CheckSubject, CheckedUnit, FrontEndFailure, UnitCheckOptions};
+pub use source::{
+    check_probability_certificate_package, check_probability_certificate_source,
+    CompiledProbability, ProbabilityPreparation,
+};
+pub(crate) use source::{check_recompiled, prepare_package, ProbabilityInputs, ProbabilityRoute};
 
 /// An opaque, single-use compilation. The launcher can run it or drop it.
 /// It cannot choose a writer, inject an encoder or recover the receiving slot.

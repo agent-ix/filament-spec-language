@@ -36,7 +36,6 @@ pub mod product;
 mod recording;
 pub(crate) mod scc;
 pub mod simulation;
-pub mod source;
 pub mod smt;
 pub mod state_graph;
 pub mod subject;

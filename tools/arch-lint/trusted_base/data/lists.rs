@@ -330,15 +330,15 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-14", "R-21"],
     ),
     (
-        "fsl_replay_certificate_check::probability_certificate_wire::check_probability_certificate",
+        "fsl_replay_engine::probability_certificate_wire::check_probability_certificate",
         EN5,
     ),
     (
-        "fsl_replay_certificate_check::probability_certificate::source::check_probability_certificate_source",
+        "fsl_replay_engine::probability_certificate::source::check_probability_certificate_source",
         EN5,
     ),
     (
-        "fsl_replay_certificate_check::probability_certificate::source::check_probability_certificate_package",
+        "fsl_replay_engine::probability_certificate::source::check_probability_certificate_package",
         EN5,
     ),
     (
@@ -421,7 +421,7 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-44"],
     ),
     (
-        "fsl_replay_certificate_check::certificate::closed_form::check::check_closed_form",
+        "fsl_replay_engine::certificate::closed_form::check::check_closed_form",
         &["R-45"],
     ),
     (
@@ -444,11 +444,11 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
     ("fsl_replay_certificate_check::hybrid_replay::exact_replay", &["R-47"]),
     ("fsl_replay_certificate_check::hybrid_replay::static_replay", &["R-48"]),
     (
-        "fsl_replay_certificate_check::model_check::replay::replay_model_trace",
+        "fsl_replay_engine::model_check::replay::replay_model_trace",
         &["R-49", "R-50"],
     ),
     (
-        "fsl_replay_certificate_check::model_check::replay::replay_model_trace_with_temporal_selections",
+        "fsl_replay_engine::model_check::replay::replay_model_trace_with_temporal_selections",
         &["R-49", "R-50"],
     ),
     (
@@ -460,7 +460,7 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-50"],
     ),
     (
-        "fsl_replay_certificate_check::model_check::replay::replay_model_subject",
+        "fsl_replay_engine::model_check::replay::replay_model_subject",
         &["R-49", "R-50"],
     ),
     (
@@ -476,7 +476,7 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-51"],
     ),
     (
-        "fsl_replay_certificate_check::model_check::replay::replay_protocol_trace_with_temporal_selections",
+        "fsl_replay_engine::model_check::replay::replay_protocol_trace_with_temporal_selections",
         &["R-51"],
     ),
     (
@@ -484,7 +484,7 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-51"],
     ),
     (
-        "fsl_replay_certificate_check::model_check::replay::replay_protocol_trace_from_model_subject",
+        "fsl_replay_engine::model_check::replay::replay_protocol_trace_from_model_subject",
         &["R-51"],
     ),
     (
@@ -492,7 +492,7 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-51"],
     ),
     (
-        "fsl_replay_certificate_check::model_check::replay::replay_protocol_model_subject_with_temporal_selections",
+        "fsl_replay_engine::model_check::replay::replay_protocol_model_subject_with_temporal_selections",
         &["R-51"],
     ),
     (
@@ -512,15 +512,15 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-53"],
     ),
     (
-        "fsl_replay_certificate_check::model_check::graph_replay::replay_model_graph",
+        "fsl_replay_engine::model_check::graph_replay::replay_model_graph",
         &["R-54"],
     ),
     (
-        "fsl_replay_certificate_check::model_check::graph_replay::replay_model_graph_with_temporal_selections",
+        "fsl_replay_engine::model_check::graph_replay::replay_model_graph_with_temporal_selections",
         &["R-54"],
     ),
     (
-        "fsl_replay_certificate_check::model_check::graph_replay::replay_model_graph_with_cancel_and_temporal_selections",
+        "fsl_replay_engine::model_check::graph_replay::replay_model_graph_with_cancel_and_temporal_selections",
         &["R-54"],
     ),
     (

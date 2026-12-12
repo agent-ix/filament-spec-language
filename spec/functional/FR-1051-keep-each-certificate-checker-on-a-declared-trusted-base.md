@@ -689,11 +689,25 @@ The exact-plan certificate entry independently validates the original native sch
   inline copy; it does not claim to prove the function's semantics. Aliased
   free and associated function calls are resolved as in "Names and
   detection"; a registered method is called by its resolved associated path.
+- The following source entries are defined in checker files of
+  `fsl_replay_engine`. Their route identifiers and decisions are unchanged.
+  The producer binds compilation privately. The independent checks over the
+  resulting subjects remain in `fsl_replay_certificate_check`.
+
+  | Module in `fsl_replay_engine` | Source entries |
+  | --- | --- |
+  | `probability_certificate::source` | `check_probability_certificate_source`, `check_probability_certificate_package` |
+  | `probability_certificate_wire` | `check_probability_certificate` |
+  | `certificate::closed_form::check` | `check_closed_form` |
+  | `model_check::graph_replay` | `replay_model_graph`, `replay_model_graph_with_temporal_selections`, `replay_model_graph_with_cancel_and_temporal_selections` |
+  | `model_check::replay` | `replay_model_trace`, `replay_model_trace_with_temporal_selections`, `replay_model_subject` |
+  | `model_check::replay` | `replay_protocol_trace_from_model_subject`, `replay_protocol_model_subject_with_temporal_selections`, `replay_protocol_trace_with_temporal_selections` |
+
 - The registered rule sets and admissions are:
 
   | Rule | Canonical owner | Source and package entry family |
   | --- | --- | --- |
-  | probability-certificate | `probability_certificate::source::check_recompiled` | probability source and package certificate checks |
+  | probability-certificate | `fsl_replay_engine::probability_certificate::source::check_recompiled` | probability source and package certificate checks |
   | model-trace | `model_check::replay::settle` | model trace replay |
   | model-trace-fairness | `model_check::replay::admit_replay_fairness` | model trace replay, including checked-source replay |
   | protocol-trace | `model_check::replay::ProtocolReplay::settle` | protocol trace replay |
