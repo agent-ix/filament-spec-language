@@ -4,12 +4,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{Integer, Origin, Role};
+use filament_exact::{Integer, NodeKey, Origin, Role};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::fairness::PropertyForm;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
-use fsl_foundation::{BackendId, Code, RequestIndex, SourceIdentity};
+use fsl_foundation::{BackendId, Code, ReductionKind, RequestIndex, SourceIdentity};
+use fsl_replay_base::proof_result::solver_basis::{SolverHorizon, SolverMethod};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
