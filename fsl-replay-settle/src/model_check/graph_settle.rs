@@ -507,7 +507,7 @@ mod stop_custody_tests {
     fn terminal_limit_projection_leaves_the_original_run_cause_unchanged() {
         let cause = Arc::new(IncompleteCause::ResourceExhausted);
         let reached = ReachedLimit {
-            limit: crate::ModelCheckLimit::MaxStates,
+            limit: fsl_replay_base::model_check::limits::ModelCheckLimit::MaxStates,
             value: 3,
         };
         let row = row_stopped_shared_run(&cause, Some(reached));
@@ -515,7 +515,7 @@ mod stop_custody_tests {
         assert!(matches!(
             row.value.native_value(),
             TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: crate::ModelCheckLimit::MaxStates,
+                limit: fsl_replay_base::model_check::limits::ModelCheckLimit::MaxStates,
                 value: 3,
                 required: None,
             })

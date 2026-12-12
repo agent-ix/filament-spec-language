@@ -477,7 +477,7 @@ impl From<&InputRefusal> for InputWire {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{InputArmResult, ReplayResultVerdict, WitnessCheck};
+    use fsl_replay_base::result::{InputArmResult, ReplayResultVerdict, WitnessCheck};
     use filament_semantic_value::catalog::Category;
     use filament_semantic_value::supplied_stop::{
         SuppliedContext, SuppliedEvent, SuppliedLimit, SuppliedLimitKind, SuppliedPhase,

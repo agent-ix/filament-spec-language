@@ -30,7 +30,7 @@ fn owning_verdict_cancellation_moves_diagnostics_and_clears_prior_proof_evidence
                 )
                 .unwrap();
         let mut grant = grant();
-        grant.retained_bytes = crate::DiagnosticStreamReservation::retained_bytes()
+        grant.retained_bytes = fsl_replay_base::shared_wire::diagnostic::DiagnosticStreamReservation::retained_bytes()
             .checked_add(pair_bytes)
             .unwrap();
         let request = filament_exact::Cancel::new();
@@ -38,7 +38,7 @@ fn owning_verdict_cancellation_moves_diagnostics_and_clears_prior_proof_evidence
         let owner = grant.budget(&request);
         let diagnostic_cancel = owner.cancellation_token();
         let _diagnostic_count = diagnostic_cancel.count_charges();
-        let reservation = crate::DiagnosticStreamReservation::new(&owner).unwrap();
+        let reservation = fsl_replay_base::shared_wire::diagnostic::DiagnosticStreamReservation::new(&owner).unwrap();
         owner.retain(pair_bytes).unwrap();
         let warnings = vec![LoadBufferingWarning::LoadBufferingShape { load, store }];
         let diagnostic_cause = DiagnosticCause::from_native(

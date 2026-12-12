@@ -195,7 +195,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
-    use crate::CertificateLocus;
+    use fsl_replay_base::proof_result::certificate_locus::CertificateLocus;
 
     /// TC-551 step 4, settlement only: a holding obligation settles
     /// `Proved{Inductive{1}}`, `Certified` only on a verified certificate.
@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn a_rejected_certificate_settles_inconclusive_never_proved() {
         let locus = CertificateLocus::Query {
-            part: crate::QueryPart::Step { row: None },
+            part: fsl_replay_base::proof_result::certificate_locus::QueryPart::Step { row: None },
         };
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {

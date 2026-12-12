@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original record ownership; no H-production or wire-projection oracle.
 
-use fsl_replay_settle::model_check::settle::{model_terminal, try_map_model_diagnostics};
-use fsl_replay_base::model_check::settle::record::ModelCheckRecord;
-use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, RunStats};
-use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
-use fsl_replay_base::proof_result::RecordWarning;
-use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::{BackendId, RequestIndex};
 use filament_exact::{Cancel, CancelCause, ScalarLimits};
+use filament_semantic_value::model_transition::ModelTransition;
 use fsl_foundation::budget::{
     BudgetStop, DiagnosticGrant, DiagnosticStop, DiagnosticWarningStream, OutputAdmission,
     OutputAdmissionLimits,
 };
 use fsl_foundation::diagnostic::DiagnosticEvaluation;
+use fsl_foundation::{BackendId, RequestIndex};
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, RunStats};
+use fsl_replay_base::model_check::settle::record::ModelCheckRecord;
+use fsl_replay_base::proof_result::RecordWarning;
+use fsl_replay_settle::model_check::settle::{model_terminal, try_map_model_diagnostics};
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use ix_trace_rs::trace;
 
@@ -23,7 +23,9 @@ type OriginalStream =
     DiagnosticWarningStream<ModelTransition, DiagnosticEvaluation<ReferenceOrigins>>;
 
 fn settled() -> ModelCheckRecord {
-    use fsl_replay_base::certificate::subject::vocabulary::{CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits};
+    use fsl_replay_base::certificate::subject::vocabulary::{
+        CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
+    };
     use fsl_replay_certificate_check::certificate::closure::CertificateRequest;
     let packages = fsl_semantics::model::intake::ModelPackageInput::default();
     let composed = crate::composition_fixture::compose(
@@ -39,16 +41,28 @@ fn settled() -> ModelCheckRecord {
     // settle before consulting it, just as the original panic checker did.
     let certificate = CertificateRequest {
         subject: CheckedSubject {
-            package: SubjectPackage::Source { package: &composed.package, read: None },
-            binding: SubjectBinding { packages: &packages, snapshots: &snapshots, initial: Vec::new(), universes: Vec::new() },
-            limits: SubjectRunLimits {
-                normalization: Default::default(), observation: Default::default(),
-                expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 0 },
-                meter: ScalarLimits::default(), emit: fsl_package::EmitLimits::fixture(),
+            package: SubjectPackage::Source {
+                package: &composed.package,
+                read: None,
             },
-            proof_bounds: Vec::new(), reference_budget: None,
+            binding: SubjectBinding {
+                packages: &packages,
+                snapshots: &snapshots,
+                initial: Vec::new(),
+                universes: Vec::new(),
+            },
+            limits: SubjectRunLimits {
+                normalization: Default::default(),
+                observation: Default::default(),
+                expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 0 },
+                meter: ScalarLimits::default(),
+                emit: fsl_package::EmitLimits::fixture(),
+            },
+            proof_bounds: Vec::new(),
+            reference_budget: None,
         },
-        package_provision: Ok(None), temporal_clock_selections: &[],
+        package_provision: Ok(None),
+        temporal_clock_selections: &[],
         item: fsl_replay_base::model_check::item::CheckItem::DeadlockFreedom,
         smt_encoding: Default::default(),
     };
@@ -356,9 +370,8 @@ fn prepared_original_targets_receive_the_native_stop_without_late_construction()
     // denial. The transfer below only moves existing fields.
     let model = settled();
     let expected_model = settled();
-    let mut terminal =
-        model_terminal(settled(), RequestIndex::new(0), BackendId::new("en-1"))
-            .expect("original terminal prepared before diagnostics");
+    let mut terminal = model_terminal(settled(), RequestIndex::new(0), BackendId::new("en-1"))
+        .expect("original terminal prepared before diagnostics");
     let mut expected_terminal =
         model_terminal(settled(), RequestIndex::new(0), BackendId::new("en-1"))
             .expect("prepare the expected terminal independently");

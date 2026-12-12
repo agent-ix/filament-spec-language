@@ -14,3 +14,9 @@ mod replay_packages;
 #[cfg(test)]
 #[path = "../../fsl-replay-certificate-check/src/request/fixture.rs"]
 mod request_fixture;
+#[cfg(test)]
+#[path = "../../fsl-replay-spine/src/spine/composition_fixture.rs"]
+mod composition_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_config_version.rs"]
+mod config_version_fixture;

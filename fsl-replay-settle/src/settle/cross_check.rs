@@ -222,7 +222,9 @@ mod shared_value_tests {
     use super::*;
     use fsl_replay_base::proof_result::settling::storage_value;
     use fsl_replay_base::proof_result::SharedCertificateLocus;
-    use crate::{CertificateLocus, CertificateRule, QueryPart, ReplayResultVerdict};
+    use fsl_replay_base::proof_result::certificate_locus::{CertificateLocus, QueryPart};
+    use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
+    use fsl_replay_base::result::ReplayResultVerdict;
     use filament_semantic_value::catalog::Category;
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use ix_trace_rs::trace;
@@ -242,7 +244,7 @@ mod shared_value_tests {
             CrossCheckVerdict::Inconclusive,
         ] {
             let native = TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
-                crate::DisagreementCause::NoValue {
+                fsl_replay_base::result::DisagreementCause::NoValue {
                     proved: ReplayResultVerdict::from_category(Category::Violation),
                     replayed: ReplayResultVerdict::from_category(Category::Inconclusive),
                 },
@@ -287,15 +289,15 @@ mod shared_value_tests {
             output_bytes: 65_536,
         });
         owner.admit_work(3).unwrap();
-        let retained = crate::RetainedRefinementTraceSettlement::try_retain(
-            crate::RefinementTraceSettlement::Inconclusive(crate::DisagreementCause::NoValue {
+        let retained = crate::model_check::refinement_settle::RetainedRefinementTraceSettlement::try_retain(
+            fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement::Inconclusive(fsl_replay_base::result::DisagreementCause::NoValue {
                 proved: ReplayResultVerdict::from_category(Category::Violation),
                 replayed: ReplayResultVerdict::from_category(Category::Inconclusive),
             }),
             &mut owner,
         )
         .unwrap();
-        let crate::RefinementTraceSettlement::Inconclusive(original) =
+        let fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement::Inconclusive(original) =
             retained.borrowed_settlement()
         else {
             panic!("the fixture retains a native parity disagreement");
@@ -311,7 +313,7 @@ mod shared_value_tests {
         .unwrap_err();
         assert_eq!(
             refused.refusal,
-            crate::PluginResultRefusal::FslOnlyCause(crate::FslOnlyCause::ReplayParity)
+            fsl_replay_base::proof_result::PluginResultRefusal::FslOnlyCause(fsl_replay_base::proof_result::FslOnlyCause::ReplayParity)
         );
         let InconclusiveCause::RetainedRefinementReplayParity(returned) = refused.original else {
             panic!("plugin refusal must return its original retained parity cause");

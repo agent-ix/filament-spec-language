@@ -15,8 +15,8 @@ fn owner(bytes: u64) -> OutputAdmission {
     })
 }
 
-fn report(value: TerminalValue) -> crate::StateGraphRecord {
-    crate::StateGraphRecord {
+fn report(value: TerminalValue) -> fsl_replay_base::proof_result::state_graph_record::StateGraphRecord {
+    fsl_replay_base::proof_result::state_graph_record::StateGraphRecord {
         value,
         state_constraint: true,
         label: ResultLabel::Unsupported,
@@ -42,7 +42,7 @@ fn report(value: TerminalValue) -> crate::StateGraphRecord {
     }
 }
 
-fn assert_metadata(record: &crate::StateGraphRecord) {
+fn assert_metadata(record: &fsl_replay_base::proof_result::state_graph_record::StateGraphRecord) {
     assert!(record.state_constraint);
     assert_eq!(record.label, ResultLabel::Unsupported);
     assert_eq!(record.basis, SettlementBasis::Unavailable);

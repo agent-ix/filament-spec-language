@@ -654,7 +654,8 @@ fn timed_stopped(cause: TimedRefinementStop, cancel: &Cancel) -> ZoneCheckRecord
 mod tests {
     use super::*;
     use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
-    use fsl_replay::{CertificateLocus, CertificateRule};
+    use fsl_replay_base::proof_result::certificate_locus::CertificateLocus;
+    use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
 
     #[test]
     fn replay_materialization_denial_keeps_its_native_owner_failure() {

@@ -20,3 +20,6 @@ mod composition_fixture;
 #[cfg(test)]
 #[path = "../../fsl-replay-spine/src/spine/call/fixtures.rs"]
 mod call_fixtures;
+#[cfg(test)]
+#[path = "../../tests/support/replay_config_version.rs"]
+mod config_version_fixture;

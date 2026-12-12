@@ -354,8 +354,8 @@ mod tests {
     use fsl_replay_spine::spine::call_site::value_identity::callable_parameter_keys;
     use fsl_replay_spine::spine::{self, default_accounting, ParseRequest};
     use fsl_replay_base::witness::WitnessValue;
-    use crate::ReplayLimits;
-    use crate::{TerminalRecord, TerminalValue};
+    use fsl_replay_base::bounds::ReplayLimits;
+    use fsl_replay_base::proof_result::{TerminalRecord, TerminalValue};
     use fsl_foundation::SettingLimits;
     use ix_trace_rs::trace;
 
@@ -375,7 +375,7 @@ mod tests {
             canonical_values: false,
             snapshot: None,
             function: "q".to_owned(),
-            arguments: vec![crate::CallArgument {
+            arguments: vec![fsl_replay_spine::spine::call::CallArgument {
                 parameter: "x".to_owned(),
                 value: Value::Integer(Integer::from(3_i64)),
             }],
@@ -384,16 +384,16 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        let source_invocation = crate::test_invocation_ref();
-        let invocation = crate::test_invocation_ref();
+        let source_invocation = fsl_replay_base::test_support::test_invocation_ref();
+        let invocation = fsl_replay_base::test_support::test_invocation_ref();
         let observation = ObservationIdentity {
             authority: "fixture".to_owned(),
             identity: "selected-observation".to_owned(),
         };
         let source_documents =
             fsl_replay_base::test_support::function_source_documents(&source_invocation, &observation);
-        run_with_replay_context(crate::ReplayContextRun {
-            unit: crate::CompileUnit {
+        run_with_replay_context(crate::call_replay_context::ReplayContextRun {
+            unit: fsl_replay_spine::spine::compile::CompileUnit {
                 source: SourceIdentity::new("a", "u"),
                 package_name: "fixture".to_owned(),
                 path: "unit.native",
@@ -425,11 +425,11 @@ mod tests {
         let dependencies = DependencyInput::default();
         let cancel = Cancel::new();
         let function_modes = BTreeMap::new();
-        let modes = spine::ComposeModes {
+        let modes = crate::composition_fixture::ComposeModes {
             check_mode: Some(CheckMode::Kernel),
             function_modes: &function_modes,
         };
-        let composed = spine::compose_in_mode(
+        let composed = crate::composition_fixture::compose_in_mode(
             identity,
             "unit.native",
             source.as_bytes(),
@@ -442,10 +442,10 @@ mod tests {
         let checked = &composed.checked;
         let models = &composed.models;
         let emitted = &composed.emitted_unit;
-        let outcome = spine::run_compiled(
+        let outcome = fsl_replay_spine::spine::call::run_compiled(
             checked,
             models,
-            spine::CallSources {
+            fsl_replay_spine::spine::call::CallSources {
                 package_name: "fixture",
                 packages: &packages,
                 model_limits: limits.spine.model,
@@ -465,8 +465,8 @@ mod tests {
             &call.function,
         )
         .expect("requirements associate with the call");
-        let source_invocation = crate::test_invocation_ref();
-        let invocation = crate::test_invocation_ref();
+        let source_invocation = fsl_replay_base::test_support::test_invocation_ref();
+        let invocation = fsl_replay_base::test_support::test_invocation_ref();
         let observation = ObservationIdentity {
             authority: "fixture".to_owned(),
             identity: "selected-observation".to_owned(),
@@ -575,14 +575,14 @@ mod tests {
         let packages = fsl_model_intake::package_input([]).expect("no model packages");
         let dependencies = DependencyInput::default();
         let function_modes = BTreeMap::new();
-        let composed = spine::compose_in_mode(
+        let composed = crate::composition_fixture::compose_in_mode(
             identity,
             "unit.native",
             source.as_bytes(),
             &packages,
             &dependencies,
             limits,
-            spine::ComposeModes {
+            crate::composition_fixture::ComposeModes {
                 check_mode: Some(CheckMode::Kernel),
                 function_modes: &function_modes,
             },
@@ -643,8 +643,8 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        let source_invocation = crate::test_invocation_ref();
-        let invocation = crate::test_invocation_ref();
+        let source_invocation = fsl_replay_base::test_support::test_invocation_ref();
+        let invocation = fsl_replay_base::test_support::test_invocation_ref();
         let observation = ObservationIdentity {
             authority: "fixture".to_owned(),
             identity: "selected-observation".to_owned(),
@@ -653,8 +653,8 @@ mod tests {
             fsl_replay_base::test_support::function_source_documents(&source_invocation, &observation);
         let refusal = run_with_replay_context_using_allocator(
             &allocator,
-            crate::ReplayContextRun {
-                unit: crate::CompileUnit {
+            crate::call_replay_context::ReplayContextRun {
+                unit: fsl_replay_spine::spine::compile::CompileUnit {
                     source: SourceIdentity::new("a", "u"),
                     package_name: "fixture".to_owned(),
                     path: "unit.native",
@@ -726,7 +726,7 @@ mod tests {
             ) {
                 // Use the same literal oracle as the plugin request test,
                 // independent of the replay setting predicate.
-                let expected = (!fsl_replay_base::request::REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES
+                let expected = (!crate::request_fixture::REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES
                     .contains(&name))
                 .then_some(&bound);
                 assert_eq!(wire.stage_limits.get(name), expected, "{name}");
@@ -736,7 +736,7 @@ mod tests {
         let settled = plugin_counterexample_record(RequestIndex::new(0), plugin(), replayed);
         assert!(matches!(
             settled.value(),
-            TerminalValue::Inconclusive(crate::InconclusiveCause::ReplayParity(_))
+            TerminalValue::Inconclusive(fsl_replay_base::proof_result::InconclusiveCause::ReplayParity(_))
         ));
         assert_eq!(settled.backend(), Some(&plugin()));
     }
@@ -758,7 +758,7 @@ mod tests {
             canonical_values: false,
             snapshot: None,
             function: "r".to_owned(),
-            arguments: vec![crate::CallArgument {
+            arguments: vec![fsl_replay_spine::spine::call::CallArgument {
                 parameter: "x".to_owned(),
                 value: Value::Integer(Integer::from(0_i64)),
             }],
@@ -789,7 +789,7 @@ mod tests {
         let expected = fsl_replay_engine::execute::process_provider_obligation(
             member.occurrence().node(),
             member.occurrence().origin(),
-            &crate::BoundEntries::new(bounds.to_vec()).unwrap(),
+            &fsl_replay_engine::execute::BoundEntries::new(bounds.to_vec()).unwrap(),
         )
         .unwrap();
         assert_eq!(wire.obligation_identity, expected);
@@ -822,21 +822,21 @@ mod tests {
             .expect("a member is an application item");
         let packages = fsl_model_intake::package_input([]).unwrap();
         let function_modes = BTreeMap::new();
-        let composed = spine::compose_in_mode(
+        let composed = crate::composition_fixture::compose_in_mode(
             identity,
             "unit.native",
             source.as_bytes(),
             &packages,
             &DependencyInput::default(),
             CallerLimits::default().spine,
-            spine::ComposeModes {
+            crate::composition_fixture::ComposeModes {
                 check_mode: Some(filament_semantic_value::checking::CheckMode::Kernel),
                 function_modes: &function_modes,
             },
         )
         .expect("the oracle compiles independently under Kernel");
-        let source_invocation = crate::test_invocation_ref();
-        let invocation = crate::test_invocation_ref();
+        let source_invocation = fsl_replay_base::test_support::test_invocation_ref();
+        let invocation = fsl_replay_base::test_support::test_invocation_ref();
         let observation = ObservationIdentity {
             authority: "fixture".to_owned(),
             identity: "selected-observation".to_owned(),
@@ -871,7 +871,7 @@ mod tests {
             assert_eq!(format!("{a:?}"), format!("{b:?}"));
         }
         match (&ours.source, &theirs.source) {
-            (crate::ReplaySource::Input(ours), crate::ReplaySource::Input(theirs)) => {
+            (fsl_replay_base::witness::ReplaySource::Input(ours), fsl_replay_base::witness::ReplaySource::Input(theirs)) => {
                 assert_eq!(ours.len(), theirs.len());
                 for (ours, theirs) in ours.iter().zip(theirs) {
                     assert_eq!(ours.parameter, theirs.parameter);
@@ -921,7 +921,7 @@ mod tests {
             canonical_values: false,
             snapshot: None,
             function: function.to_owned(),
-            arguments: vec![crate::CallArgument {
+            arguments: vec![fsl_replay_spine::spine::call::CallArgument {
                 parameter: "x".to_owned(),
                 value: Value::Integer(Integer::from(x)),
             }],
@@ -949,7 +949,7 @@ mod tests {
         let r_x = kernel_member_request(&source, &undefined, "r", 3);
         assert!(matches!(
             settle(r_x).value(),
-            TerminalValue::Inconclusive(crate::InconclusiveCause::ReplayParity(_))
+            TerminalValue::Inconclusive(fsl_replay_base::proof_result::InconclusiveCause::ReplayParity(_))
         ));
         let incomplete =
             run_with_replay_context_kernel(&source, CallerLimits::default(), &call("q", 3, 0));

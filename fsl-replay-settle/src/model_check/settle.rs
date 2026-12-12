@@ -2136,7 +2136,7 @@ mod diagnostic_handoff_tests {
         );
         assert!(matches!(
             terminal.warnings().next(),
-            Some(fsl_replay_base::proof_result::recorded_warning::RecordedWarningView::LoadBufferingShape { .. })
+            Some(fsl_replay_base::proof_result::RecordedWarningView::LoadBufferingShape { .. })
         ));
         let stream = terminal
             .load_buffering_diagnostics()
