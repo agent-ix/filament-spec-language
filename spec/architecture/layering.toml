@@ -266,6 +266,7 @@ normal = [
     "fsl-inspect",
     "fsl-model-intake",
     "fsl-package",
+    "fsl-package-base", # ADR-043: qualification reads the base-owned package data.
     "fsl-replay",
     "fsl-route",
     "fsl-semantics",
@@ -614,7 +615,8 @@ normal = [
     "fsl-foundation",
     "fsl-semantics",
 ]
-dev = []
+# ADR-043: forms and the published fixture model are used only by base tests.
+dev = ["filament-specification-qualification", "fsl-forms"]
 build = []
 exact_normal = [
     "filament-canonical",
@@ -644,12 +646,17 @@ normal = [
     "filament-walk",
     "fsl-foundation",
     "fsl-package-base",
+    "filament-specification-qualification", # ADR-043: optional test-support fixture reader.
+    "tempfile", # ADR-043: optional test-support filesystem fixture.
     "fsl-semantics",
 ]
 dev = [
     "filament-checked",
     "filament-contract-model",
     "filament-specification-qualification",
+    "fsl-cst",
+    "fsl-forms",
+    "fsl-model-intake",
     "fsl-package-base",
     "fsl-semantics",
 ]
@@ -663,6 +670,8 @@ exact_normal = [
     "filament-walk",
     "fsl-foundation",
     "fsl-package-base",
+    "filament-specification-qualification",
+    "tempfile",
     "fsl-semantics",
     "ix-trace-rs",
     "serde",
@@ -812,6 +821,7 @@ normal = [
     "fsl-foundation",
     "fsl-package",
     "fsl-package-base",
+    "fsl-package-read",
     "fsl-semantics",
     "filament-canonical",
 ]
@@ -826,6 +836,7 @@ exact_normal = [
     "fsl-foundation",
     "fsl-package",
     "fsl-package-base",
+    "fsl-package-read",
     "fsl-semantics",
     "ix-trace-rs",
     "filament-canonical",
@@ -1347,10 +1358,12 @@ normal = [
     "fsl-forms",
     "fsl-foundation",
     "fsl-package",
+    "fsl-package-base", # ADR-043: benchmark setup uses PackageProvision.
     "fsl-proptest-policy",
     "fsl-replay",
     "fsl-route",
     "fsl-semantics",
+    "fsl-engine-explicit", # ADR-040 D-10: optional engine-probe counters.
     "filament-canonical",
 ]
 dev = []
