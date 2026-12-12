@@ -350,12 +350,21 @@ check-test-support-off:
 	cargo check --locked -p fsl-command --lib --bins
 	cargo check --locked -p fsl-conformance --lib --bins
 	cargo check --locked -p fsl-cst --lib --bins
+	cargo check --locked -p fsl-engine-arms --lib --bins
+	cargo check --locked -p fsl-engine-explicit --lib --bins
+	cargo check --locked -p fsl-engine-kernel --lib --bins
+	cargo check --locked -p fsl-engine-probabilistic --lib --bins
+	cargo check --locked -p fsl-engine-protocol --lib --bins
+	cargo check --locked -p fsl-engine-statistical --lib --bins
 	cargo check --locked -p fsl-engine-zone --lib --bins
 	cargo check --locked -p fsl-eval --lib --bins
+	cargo check --locked -p fsl-eval-kernel --lib --bins
+	cargo check --locked -p fsl-export --lib --bins
 	cargo check --locked -p fsl-forms --lib --bins
 	cargo check --locked -p fsl-jit --lib --bins
 	cargo check --locked -p fsl-model-intake --lib --bins
 	cargo check --locked -p fsl-package --lib --bins
+	cargo check --locked -p fsl-package-read --lib --bins
 	cargo check --locked -p fsl-package-write --lib --bins
 	cargo check --locked -p fsl-package-base --lib --bins
 	cargo check --locked -p fsl-qualification --lib --bins
