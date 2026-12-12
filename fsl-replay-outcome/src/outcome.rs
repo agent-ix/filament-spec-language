@@ -171,6 +171,7 @@ use filament_semantic_value::fairness::PropertyForm;
 ///
 /// This keeps the public facade signature in the replay vocabulary while the
 /// conversion below preserves the formatter's typed diagnostic.
+#[doc(hidden)]
 pub struct FormatOutcomeRefusal {
     category: Category,
     diagnostic: OutcomeDiagnostic,

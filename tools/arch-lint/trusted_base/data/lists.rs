@@ -238,7 +238,7 @@ pub(super) const B12: &[&str] = &[
     "fsl_replay_certificate_check::not_digitisable::not_digitisable_from_state_graph",
     "fsl_replay_base::outcome::counterexample::state_key_wire",
     "fsl_replay_base::outcome::counterexample::task_source_transition_wire",
-    "fsl_replay::outcome::OutcomeDocumentRead",
+    "fsl_replay_outcome::outcome::OutcomeDocumentRead",
     "fsl_replay_base::outcome::recording_vocabulary::OutcomeReadError",
     "fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError",
     "fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentPathSegment",
@@ -413,7 +413,7 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-43"],
     ),
     (
-        "fsl_replay::refinement_query::RefinementQueryRequest::check_smt_proof",
+        "fsl_replay_engine::refinement_query::RefinementQueryRequest::check_smt_proof",
         &["R-43"],
     ),
     (
@@ -703,7 +703,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
         "fsl_replay_base::shared_wire::transition::protocol_wire_from_native",
         "C-1",
     ),
-    ("fsl_replay::outcome::read_outcome_document", "C-1"),
+    ("fsl_replay_outcome::outcome::read_outcome_document", "C-1"),
     ("fsl_replay_certificate_check::probability_certificate::digital_probability_product_key", "C-1"),
     ("fsl_replay_certificate_check::probability_certificate::document::key::delay::digital_probability_product_key_with_delay", "C-1"),
     // Canonical codecs for supplied model, monitor, activation, pending and root

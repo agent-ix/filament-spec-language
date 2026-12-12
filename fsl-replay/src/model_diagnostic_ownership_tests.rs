@@ -31,7 +31,7 @@ fn settled() -> ModelCheckRecord {
     let composed = crate::composition_fixture::compose(
         fsl_foundation::SourceIdentity::new("diagnostic", "bound-record"),
         "bound-record.native",
-        b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n",
+        b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction ready using v(): Boolean pure { true }\n",
         &packages,
         &fsl_replay_spine::spine::DependencyInput::default(),
         fsl_replay_spine::spine::SpineLimits::default(),

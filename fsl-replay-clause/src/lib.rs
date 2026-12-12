@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! ADR-039 rank 4: clause execution over compiled units.
 
+#![forbid(unsafe_code)]
+
 pub mod canonical_atom;
 pub mod clause_evaluation;
 pub mod spine;

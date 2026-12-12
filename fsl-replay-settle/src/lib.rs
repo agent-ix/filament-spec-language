@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! ADR-039 rank 4: settlement from engine and checker outcomes.
 
+#![forbid(unsafe_code)]
+
 pub mod call_replay_context;
 pub mod model_check;
 pub mod recording_accounting;
