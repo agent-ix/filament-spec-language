@@ -30,7 +30,11 @@ use crate::model_check::hyper_smt_outcome::{
 use crate::limits::model_check_limits::ModelCheckLimits;
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::ModelTraceSettlement;
-use crate::model_check::settle::{Execution, ResultLabel, Row, Truth, EXPLICIT_STATE, K_INDUCTION};
+use crate::model_check::settle::{
+    row_failed, row_incomplete, row_inconclusive, row_proof, row_proved, row_refused, row_refuted,
+    row_stopped_run, row_unsupported, Execution, ResultLabel, Row, Truth, EXPLICIT_STATE,
+    K_INDUCTION,
+};
 use crate::witness::FamilyPayload;
 use filament_checked::model::hyper::HyperForm;
 use filament_exact::Cancel;
@@ -496,7 +500,7 @@ fn settle_hyper_check_with(
                     matches!(reduction, crate::AppliedReduction::Symmetry { .. })
                 }) =>
             {
-                Row::proof(
+                row_proof(
                     ProofBasis::Exhaustive,
                     Certification::Uncertified,
                     SettlementBasis::ClosedScope,
@@ -505,7 +509,7 @@ fn settle_hyper_check_with(
             HyperOutcome::HoldsReduced {
                 scope: super::hyper_outcome::HyperReducedScope::ClosedExecutions,
                 ..
-            } => Row::proof(
+            } => row_proof(
                 ProofBasis::Exhaustive,
                 Certification::Certified,
                 SettlementBasis::ClosedScope,
@@ -548,7 +552,7 @@ fn settle_hyper_check_with(
                     match checked {
                         crate::ProductClosureCheck::Accepted => {}
                         crate::ProductClosureCheck::Rejected(rejection) => {
-                            stopped = Some(Row::inconclusive(certificate_rejection_cause(
+                            stopped = Some(row_inconclusive(certificate_rejection_cause(
                                 rejection, output,
                             )?));
                             break;
@@ -564,11 +568,11 @@ fn settle_hyper_check_with(
                                 }
                                 _ => None,
                             };
-                            stopped = Some(Row::stopped_run(cause, reached));
+                            stopped = Some(row_stopped_run(cause, reached));
                             break;
                         }
                         crate::ProductClosureCheck::FamilyIncomplete(cause) => {
-                            stopped = Some(Row::stopped_run(
+                            stopped = Some(row_stopped_run(
                                 IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                                 None,
                             ));
@@ -577,7 +581,7 @@ fn settle_hyper_check_with(
                     }
                 }
                 let row = stopped.unwrap_or_else(|| {
-                    Row::proof(
+                    row_proof(
                         ProofBasis::Exhaustive,
                         Certification::Certified,
                         SettlementBasis::ClosedScope,
@@ -586,17 +590,17 @@ fn settle_hyper_check_with(
                 row
             }
             HyperOutcome::HoldsClosed { .. } => {
-                Row::proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope)
+                row_proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope)
             }
             HyperOutcome::HoldsUnchecked { .. } => {
-                Row::incomplete(IncompleteCause::CertificateUnchecked, None)
+                row_incomplete(IncompleteCause::CertificateUnchecked, None)
             }
             HyperOutcome::FingerprintComplete {
                 fingerprint_bits,
                 fingerprint_seed,
                 fingerprint_key_inputs,
                 ..
-            } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            } => row_inconclusive(InconclusiveCause::FingerprintCollisionBound {
                 fingerprint_bits: *fingerprint_bits,
                 fingerprint_seed: *fingerprint_seed,
                 fingerprint_key_inputs: *fingerprint_key_inputs,
@@ -606,18 +610,18 @@ fn settle_hyper_check_with(
                     return Err(HyperSettleRefusal::ReductionFormNotRepresentable);
                 }
                 HyperReductionCause::Unsupported { reduction } => {
-                    Row::unsupported(UnavailabilityCause::UnsupportedReduction {
+                    row_unsupported(UnavailabilityCause::UnsupportedReduction {
                         reduction: *reduction,
                     })
                 }
                 HyperReductionCause::SymmetryBroken { population, cause } => {
-                    Row::inconclusive(InconclusiveCause::SymmetryBroken {
+                    row_inconclusive(InconclusiveCause::SymmetryBroken {
                         population: population.clone(),
                         cause: cause.clone(),
                     })
                 }
                 HyperReductionCause::ConstraintReached { boundary_states } => {
-                    Row::inconclusive(InconclusiveCause::ConstraintReached {
+                    row_inconclusive(InconclusiveCause::ConstraintReached {
                         boundary_states: *boundary_states,
                     })
                 }
@@ -628,12 +632,12 @@ fn settle_hyper_check_with(
             } => match replay(payload, output) {
                 Ok(ModelTraceSettlement::Reproduced { .. }) => {
                     counterexample = Some(payload.as_ref().clone());
-                    Row::refuted(SettlementBasis::DecisiveCounterexample)
+                    row_refuted(SettlementBasis::DecisiveCounterexample)
                 }
                 Ok(ModelTraceSettlement::Inconclusive(cause)) => {
-                    Row::inconclusive(InconclusiveCause::ReplayParity(cause))
+                    row_inconclusive(InconclusiveCause::ReplayParity(cause))
                 }
-                Ok(ModelTraceSettlement::FamilyIncomplete(cause)) => Row::stopped_run(
+                Ok(ModelTraceSettlement::FamilyIncomplete(cause)) => row_stopped_run(
                     IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                     None,
                 ),
@@ -643,9 +647,9 @@ fn settle_hyper_check_with(
                     count: held,
                 }) => {
                     count = held;
-                    Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
+                    row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
                 }
-                Err(refusal) => Row::refused(refusal)?,
+                Err(refusal) => row_refused(refusal)?,
             },
             HyperOutcome::BoundReached {
                 depth: reached,
@@ -654,9 +658,9 @@ fn settle_hyper_check_with(
             } => {
                 depth = Some(*reached);
                 covers = Some(*reading);
-                Row::inconclusive(InconclusiveCause::BoundReached { depth: *reached })
+                row_inconclusive(InconclusiveCause::BoundReached { depth: *reached })
             }
-            HyperOutcome::Undecided { cause, .. } => Row::inconclusive(cause.inconclusive()),
+            HyperOutcome::Undecided { cause, .. } => row_inconclusive(cause.inconclusive()),
             HyperOutcome::Stopped { .. } => {
                 let HyperOutcome::Stopped {
                     cause,
@@ -670,7 +674,7 @@ fn settle_hyper_check_with(
                     unreachable!("the selected stopped outcome owns its cause")
                 };
                 count = reached;
-                Row::stopped_run(cause, limit)
+                row_stopped_run(cause, limit)
             }
         })
     })();
@@ -741,7 +745,7 @@ fn is_certified_proof(value: &TerminalValue) -> bool {
 fn shared_family_row(
     cause: std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>,
 ) -> Row {
-    Row::stopped_run(IncompleteCause::SharedFamilySemanticIncomplete(cause), None)
+    row_stopped_run(IncompleteCause::SharedFamilySemanticIncomplete(cause), None)
 }
 
 /// Each limit of the run with its value and origin, in member order.
@@ -814,7 +818,7 @@ pub fn settle_hyper_smt(
         | HyperSmtResult::EncodingRefused { .. } => K_INDUCTION,
     };
     let row = match HyperProductIdentity::of(item) {
-        Err(SmtEncodingRefusal::Fault(_)) => Row::failed(),
+        Err(SmtEncodingRefusal::Fault(_)) => row_failed(),
         Err(refusal) => return Err(HyperSettleRefusal::ItemIdentity(Box::new(refusal))),
         Ok(identity) => {
             let Ok(named) = &outcome.product else {
@@ -827,7 +831,7 @@ pub fn settle_hyper_smt(
             }
             match &outcome.result {
                 HyperSmtResult::InductionNotClosed { depth } => {
-                    Row::inconclusive(InconclusiveCause::InductionNotClosed { depth: *depth })
+                    row_inconclusive(InconclusiveCause::InductionNotClosed { depth: *depth })
                 }
                 HyperSmtResult::Inductive { depth } => {
                     inductive_row(item, *depth, witness, replay_limits, limits, cancel)?
@@ -847,12 +851,12 @@ pub fn settle_hyper_smt(
                     ) {
                         Ok(ModelTraceSettlement::Reproduced { .. }) => {
                             row_counterexample = Some((**counterexample).clone());
-                            Row::refuted(SettlementBasis::DecisiveCounterexample)
+                            row_refuted(SettlementBasis::DecisiveCounterexample)
                         }
                         Ok(ModelTraceSettlement::Inconclusive(cause)) => {
-                            Row::inconclusive(InconclusiveCause::ReplayParity(cause))
+                            row_inconclusive(InconclusiveCause::ReplayParity(cause))
                         }
-                        Ok(ModelTraceSettlement::FamilyIncomplete(cause)) => Row::stopped_run(
+                        Ok(ModelTraceSettlement::FamilyIncomplete(cause)) => row_stopped_run(
                             IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                             None,
                         ),
@@ -861,20 +865,20 @@ pub fn settle_hyper_smt(
                         }
                         Ok(ModelTraceSettlement::Stopped { reached, count }) => {
                             replay_count = count;
-                            Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
+                            row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
                         }
-                        Err(refusal) => Row::refused(refusal)?,
+                        Err(refusal) => row_refused(refusal)?,
                     }
                 }
                 HyperSmtResult::BoundReached { depth } => {
                     depth_record = Some(*depth);
                     covers_record = Some(BoundCovers::JointSteps);
-                    Row::inconclusive(InconclusiveCause::BoundReached { depth: *depth })
+                    row_inconclusive(InconclusiveCause::BoundReached { depth: *depth })
                 }
                 HyperSmtResult::Unknown { depth, .. } => {
-                    Row::inconclusive(InconclusiveCause::InductionNotClosed { depth: *depth })
+                    row_inconclusive(InconclusiveCause::InductionNotClosed { depth: *depth })
                 }
-                HyperSmtResult::TimedOut { .. } => Row::incomplete(IncompleteCause::TimedOut, None),
+                HyperSmtResult::TimedOut { .. } => row_incomplete(IncompleteCause::TimedOut, None),
                 HyperSmtResult::LimitStopped { limit, .. } => {
                     if !matches!(
                         limit.limit,
@@ -882,11 +886,11 @@ pub fn settle_hyper_smt(
                     ) {
                         return Err(HyperSettleRefusal::LimitNotApplicable { limit: limit.limit });
                     }
-                    Row::stopped_run(IncompleteCause::ResourceExhausted, Some(*limit))
+                    row_stopped_run(IncompleteCause::ResourceExhausted, Some(*limit))
                 }
-                HyperSmtResult::BackendFault { .. } => Row::failed(),
+                HyperSmtResult::BackendFault { .. } => row_failed(),
                 HyperSmtResult::Cancelled { source, .. } => {
-                    Row::incomplete(IncompleteCause::Cancelled { source: *source }, None)
+                    row_incomplete(IncompleteCause::Cancelled { source: *source }, None)
                 }
                 HyperSmtResult::EncodingRefused { refusal } => encoding_refusal(refusal)?,
             }
@@ -927,12 +931,12 @@ fn inductive_row(
             for system in systems {
                 match system.try_initial() {
                     Ok(initial) if initial.is_empty() => {
-                        return Ok(Row::inconclusive(InconclusiveCause::NoInitialState))
+                        return Ok(row_inconclusive(InconclusiveCause::NoInitialState))
                     }
                     Ok(_) => {}
                     Err(stop) => {
                         native_stop = Some(stop);
-                        return Ok(Row::failed());
+                        return Ok(row_failed());
                     }
                 }
             }
@@ -941,9 +945,9 @@ fn inductive_row(
             if fsl_semantics::source::has_universal_match(clause)
                 && !matches!(checked_witness, Some(MatchWitnessCheck::Accepted))
             {
-                return Ok(Row::inconclusive(InconclusiveCause::VacuousMatch));
+                return Ok(row_inconclusive(InconclusiveCause::VacuousMatch));
             }
-            Ok(Row::proof(
+            Ok(row_proof(
                 ProofBasis::Inductive { depth },
                 Certification::Uncertified,
                 SettlementBasis::DecisiveWitness,
@@ -955,7 +959,7 @@ fn inductive_row(
     }
     Ok(match derived {
         Ok(Ok(row)) => row,
-        Ok(Err(_)) | Err(_) => Row::failed(),
+        Ok(Err(_)) | Err(_) => row_failed(),
     })
 }
 
@@ -964,9 +968,9 @@ fn encoding_refusal(refusal: &SmtEncodingRefusal) -> Result<Row, HyperSettleRefu
         SmtEncodingRefusal::Allocation { .. } => {
             Err(HyperSettleRefusal::ItemIdentity(Box::new(refusal.clone())))
         }
-        SmtEncodingRefusal::Fault(_) => Ok(Row::failed()),
+        SmtEncodingRefusal::Fault(_) => Ok(row_failed()),
         SmtEncodingRefusal::Refused(SmtRefusal::MatchConjunct { .. }) => {
-            Ok(Row::inconclusive(InconclusiveCause::MatchUndetermined))
+            Ok(row_inconclusive(InconclusiveCause::MatchUndetermined))
         }
         SmtEncodingRefusal::Refused(SmtRefusal::TooLarge {
             measure,
@@ -986,16 +990,16 @@ fn encoding_refusal(refusal: &SmtEncodingRefusal) -> Result<Row, HyperSettleRefu
                 limit: limit_kind,
                 value: *limit,
             };
-            Ok(Row::stopped_run(
+            Ok(row_stopped_run(
                 IncompleteCause::ResourceExhausted,
                 Some(reached),
             ))
         }
         SmtEncodingRefusal::Refused(SmtRefusal::HyperBody { .. })
         | SmtEncodingRefusal::Refused(SmtRefusal::FieldSort { .. })
-        | SmtEncodingRefusal::Refused(SmtRefusal::OutOfFragment { .. }) => Ok(Row::unsupported(
-            UnavailabilityCause::UnsupportedSmtFragment,
-        )),
+        | SmtEncodingRefusal::Refused(SmtRefusal::OutOfFragment { .. }) => {
+            Ok(row_unsupported(UnavailabilityCause::UnsupportedSmtFragment))
+        }
         SmtEncodingRefusal::Refused(SmtRefusal::QueryKind { kind, .. }) => {
             Err(HyperSettleRefusal::QueryKind { kind })
         }
