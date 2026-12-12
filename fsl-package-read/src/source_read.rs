@@ -793,6 +793,9 @@ impl ClosureReader<'_> {
             .rev()
             .map(|(identity, _)| (identity.clone(), false))
             .collect();
+        // A finite tree may select two versions of one name. The held
+        // identity map can then have a cycle even when the tree has none.
+        let mut active = BTreeSet::new();
         while let Some((identity, expanded)) = pending.pop() {
             if self.admitted.contains_key(&identity) {
                 continue;
@@ -805,8 +808,18 @@ impl ClosureReader<'_> {
                         identity: identity.clone(),
                     })?;
             if !expanded {
+                if identity.as_str() == package.checked().package_name()
+                    || !active.insert(identity.clone())
+                {
+                    return Err(ImportViewRefusal::DependencyCycle { identity });
+                }
                 pending.push((identity, true));
                 for (dependency, _) in held.direct_dependency_selections().rev() {
+                    if active.contains(dependency) {
+                        return Err(ImportViewRefusal::DependencyCycle {
+                            identity: dependency.clone(),
+                        });
+                    }
                     if !self.admitted.contains_key(dependency) {
                         pending.push((dependency.clone(), false));
                     }
@@ -821,6 +834,7 @@ impl ClosureReader<'_> {
                         refusal: None,
                     })?;
             let read = self.read_emitted(held, emission, identity.clone())?;
+            active.remove(&identity);
             self.admitted.insert(identity, read.admitted);
         }
         Ok(())
