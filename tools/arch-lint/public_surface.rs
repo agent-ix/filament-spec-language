@@ -100,6 +100,7 @@ fn check_with_baseline_indexed(
                 } else {
                     extracted_source_package(workspace_root, &key.package)
                         .is_some_and(|source| source == origin.package)
+                        || engine_homes_replacement_is_planned(workspace_root, key, origin)
                 };
                 if !same_crate && !planned_extraction {
                     passed = false;
@@ -108,7 +109,10 @@ fn check_with_baseline_indexed(
                         "{key}: replacement origin row {origin} is not an allowed same-crate or planned extraction replacement"
                     );
                 }
-                if !same_crate && !same_replacement_item(key, origin) {
+                if !same_crate
+                    && !same_replacement_item(key, origin)
+                    && !engine_homes_replacement_is_planned(workspace_root, key, origin)
+                {
                     passed = false;
                     let _ = writeln!(
                         report,
@@ -268,6 +272,46 @@ fn extracted_source_package(workspace_root: &Path, package: &str) -> Option<Stri
         }
     }
     None
+}
+
+/// Accept an exact module move only when the engine homes plan assigns that
+/// module to the destination crate. The source spelling is the historical
+/// fsl-command wire module path.
+fn engine_homes_replacement_is_planned(
+    workspace_root: &Path,
+    key: &ApiKey,
+    origin: &ApiKey,
+) -> bool {
+    if origin.package != "fsl-command"
+        || origin.kind != key.kind
+        || origin.path.strip_prefix("command::wire::") != Some(key.path.as_str())
+    {
+        return false;
+    }
+    let Some(module) = key.path.split("::").next() else {
+        return false;
+    };
+    let Ok(contents) = fs::read_to_string(workspace_root.join("spec/architecture/engine-homes.toml")) else {
+        return false;
+    };
+    let Ok(plan) = contents.parse::<toml::Value>() else {
+        return false;
+    };
+    plan.get("crates")
+        .and_then(toml::Value::as_array)
+        .is_some_and(|crates| {
+            crates.iter().any(|entry| {
+                let package = entry
+                    .get("package")
+                    .or_else(|| entry.get("name"))
+                    .and_then(toml::Value::as_str);
+                let owns_module = entry
+                    .get("paths")
+                    .and_then(toml::Value::as_array)
+                    .is_some_and(|paths| paths.iter().any(|path| path.as_str() == Some(module)));
+                package == Some(key.package.as_str()) && owns_module
+            })
+        })
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2045,29 +2089,33 @@ fn is_public(visibility: &Visibility) -> bool {
 }
 
 fn has_test_support(attributes: &[Attribute]) -> bool {
-    fn requires_test_support(meta: &syn::Meta) -> bool {
+    fn can_be_enabled_without_test_support(meta: &syn::Meta) -> bool {
         match meta {
             syn::Meta::NameValue(value) => {
-                value.path.is_ident("feature")
+                !(value.path.is_ident("feature")
                     && matches!(
                         &value.value,
                         syn::Expr::Lit(syn::ExprLit {
                             lit: syn::Lit::Str(feature),
                             ..
                         }) if feature.value() == "test-support"
-                    )
+                    ))
             }
             syn::Meta::List(list) if list.path.is_ident("all") => list
                 .parse_args_with(
                     syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
                 )
-                .is_ok_and(|nested| nested.iter().any(requires_test_support)),
+                .is_ok_and(|nested| nested.iter().all(can_be_enabled_without_test_support)),
             syn::Meta::List(list) if list.path.is_ident("any") => list
                 .parse_args_with(
                     syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
                 )
-                .is_ok_and(|nested| !nested.is_empty() && nested.iter().any(requires_test_support)),
-            _ => false,
+                .is_ok_and(|nested| {
+                    !nested.is_empty() && nested.iter().any(can_be_enabled_without_test_support)
+                }),
+            syn::Meta::Path(path) if path.is_ident("test") => false,
+            // Other cfg values may be true without the test-support feature.
+            _ => true,
         }
     }
 
@@ -2078,7 +2126,10 @@ fn has_test_support(attributes: &[Attribute]) -> bool {
                     syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
                 )
                 .is_ok_and(|predicates| {
-                    predicates.len() == 1 && predicates.first().is_some_and(requires_test_support)
+                    predicates.len() == 1
+                        && predicates
+                            .first()
+                            .is_some_and(|predicate| !can_be_enabled_without_test_support(predicate))
                 })
     })
 }
@@ -2796,7 +2847,8 @@ fn invalid_baseline(line: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        check_with_baseline, check_with_origin_and_baseline, planned_owner,
+        check_with_baseline, check_with_origin_and_baseline, engine_homes_replacement_is_planned,
+        has_test_support, planned_owner,
         replay_base_origin_aliases, replay_replacement_is_planned, replay_split_assignments,
         same_replacement_item, scan_public_surface, ApiKey, PlannedSourcePaths,
     };
@@ -3268,7 +3320,7 @@ pub enum PlainOther { Other }\npub fn ignored() {}\npub struct WireStruct;\npub 
         fs::write(root.path().join("consumer/src/lib.rs"), "use provider::{Metrics, PublicAlias, Service, Used, ViaGlob};\npub struct Local;\nimpl provider::Hooks for Local { fn called(&self) {} }\npub struct Wrapped { metrics: Metrics }\npub fn use_api(_: Used) { let service: Service = Service; service.called(); let alias: PublicAlias = PublicAlias; alias.works(); let _: ViaGlob = ViaGlob; let wrapped = Wrapped { metrics: Metrics { used: 1, dormant: 0, value: 0 } }; assert_eq!(wrapped.metrics.used, 1); let decoy = LocalDecoy { value: 2 }; assert_eq!(decoy.value, 2); }\npub struct LocalDecoy { value: usize }\npub fn use_hook(hook: &dyn provider::Hooks) { hook.called(); }\n").unwrap();
         fs::write(
             root.path().join("consumer/tests/api.rs"),
-            "use provider::{MacroUsed, SupportOnly, TestOnly};\nfn exercise(_: MacroUsed, _: SupportOnly, _: TestOnly) {}\n",
+            "use provider::{MacroUsed, MixedSupport, SupportOnly, TestOnly};\nfn exercise(_: MacroUsed, _: SupportOnly, _: TestOnly, _: MixedSupport) {}\n",
         )
         .unwrap();
         root
@@ -3500,6 +3552,13 @@ pub enum PlainOther { Other }\npub fn ignored() {}\npub struct WireStruct;\npub 
             .keys()
             .map(|key| key.path.as_str())
             .collect::<std::collections::BTreeSet<_>>();
+        let mixed_support = ApiKey {
+            package: "provider".to_owned(),
+            kind: "struct".to_owned(),
+            path: "MixedSupport".to_owned(),
+        };
+        assert!(scan.items.contains(&mixed_support));
+        assert!(scan.unused.contains_key(&mixed_support));
         assert!(paths.contains("ordinary_feature"));
         for excluded in ["PureTestOnly"] {
             assert!(!scan.items.iter().any(|key| key.path == excluded));
@@ -3520,6 +3579,51 @@ pub enum PlainOther { Other }\npub fn ignored() {}\npub struct WireStruct;\npub 
                 "missing unused public item: {retained}"
             );
         }
+    }
+
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn any_cfg_requires_test_support_only_when_every_production_alternative_does() {
+        let support_only: syn::Attribute =
+            syn::parse_quote!(#[cfg(any(test, feature = "test-support"))]);
+        let mixed_alternative: syn::Attribute =
+            syn::parse_quote!(#[cfg(any(feature = "test-support", feature = "production"))]);
+        assert!(has_test_support(std::slice::from_ref(&support_only)));
+        assert!(!has_test_support(std::slice::from_ref(&mixed_alternative)));
+    }
+
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn engine_homes_allows_only_the_listed_module_move_from_fsl_command() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let architecture = root.path().join("spec/architecture");
+        fs::create_dir_all(&architecture).expect("architecture directory");
+        fs::write(
+            architecture.join("engine-homes.toml"),
+            "[[crates]]\nname = \"fsl-analyze\"\npaths = [\"tl_lowering_result\"]\n",
+        )
+        .expect("plan fixture");
+        let origin = ApiKey {
+            package: "fsl-command".to_owned(),
+            kind: "enum".to_owned(),
+            path: "command::wire::tl_lowering_result::ClassificationLossKind".to_owned(),
+        };
+        let moved = ApiKey {
+            package: "fsl-analyze".to_owned(),
+            kind: "enum".to_owned(),
+            path: "tl_lowering_result::ClassificationLossKind".to_owned(),
+        };
+        assert!(engine_homes_replacement_is_planned(root.path(), &moved, &origin));
+
+        let unlisted = ApiKey {
+            path: "unlisted::ClassificationLossKind".to_owned(),
+            ..moved
+        };
+        assert!(!engine_homes_replacement_is_planned(
+            root.path(),
+            &unlisted,
+            &origin
+        ));
     }
 
     #[trace("FR-060-AC-11")]

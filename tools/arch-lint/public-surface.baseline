@@ -148,7 +148,7 @@ baseline	fsl-analyze	enum	provider::ScalarSmtModelFailure
 baseline	fsl-analyze	enum	provider::ScalarSmtSettlementRefusal
 baseline	fsl-analyze	enum	provider::UnusableCounterexample
 baseline	fsl-analyze	enum	step_simulation::StepSimulationRefusal
-baseline	fsl-analyze	enum	tl_lowering_result::ClassificationLossKind
+baseline	fsl-analyze	enum	tl_lowering_result::ClassificationLossKind	replaces	fsl-command	enum	command::wire::tl_lowering_result::ClassificationLossKind
 baseline	fsl-analyze	enum	tl_lowering_result::CorrespondenceLossKind
 baseline	fsl-analyze	enum	tl_lowering_result::Dimension
 baseline	fsl-analyze	enum	tl_lowering_result::Fragment
@@ -1669,7 +1669,7 @@ baseline	fsl-analyze	variant	tl_adapter::TlLoweringError::UnboundedNeedsLasso
 baseline	fsl-analyze	variant	tl_adapter::TlLoweringError::UnknownCorrespondence
 baseline	fsl-analyze	variant	tl_adapter::TlLoweringError::Valuation
 baseline	fsl-analyze	variant	tl_adapter::TlLoweringError::WindowAggregate
-baseline	fsl-analyze	variant	tl_lowering_result::ClassificationLossKind::ClassificationLoss
+baseline	fsl-analyze	variant	tl_lowering_result::ClassificationLossKind::ClassificationLoss	replaces	fsl-command	variant	command::wire::tl_lowering_result::ClassificationLossKind::ClassificationLoss
 baseline	fsl-analyze	variant	tl_lowering_result::CorrespondenceLossKind::CorrespondenceLoss
 baseline	fsl-analyze	variant	tl_lowering_result::Dimension::Closure
 baseline	fsl-analyze	variant	tl_lowering_result::Dimension::Direction
