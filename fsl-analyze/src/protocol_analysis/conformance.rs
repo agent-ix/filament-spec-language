@@ -731,9 +731,12 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
     original: &fsl_eval::simulation::model::ReferenceBudget,
     assessed_root: Option<&fsl_replay::protocol_analysis::AssessedRootDraft>,
 ) -> crate::analyze::EngineReport {
-    use filament_contract_model::NativeJoinChargeKind;
+    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
     use std::sync::Arc;
-    let locus = recording_native_locus(index);
+    let locus = NativeJoinLocus {
+        source: NativeJoinLocusSource::AdapterRow(index.get()),
+        form: "recording_native_assessment",
+    };
     let selection = RecordingSelection {
         population,
         capacities,
@@ -1214,17 +1217,6 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         counterexample: None,
         stats: None,
     }))
-}
-
-#[implements("FR-895-AC-56", "FR-621-AC-42", "FR-990-AC-9")]
-fn recording_native_locus(
-    index: fsl_foundation::RequestIndex,
-) -> filament_contract_model::NativeJoinLocus {
-    use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
-    NativeJoinLocus {
-        source: NativeJoinLocusSource::AdapterRow(index.get()),
-        form: "recording_native_assessment",
-    }
 }
 
 #[implements("FR-895-AC-58", "FR-896-AC-5", "FR-990-AC-19")]
