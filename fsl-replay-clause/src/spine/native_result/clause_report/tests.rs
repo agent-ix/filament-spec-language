@@ -208,7 +208,7 @@ mod family_incomplete_call_wire_tests {
 }
 
 mod execution_refusal_tests {
-    use fsl_replay_spine::spine::call_location_fixture::location;
+    use crate::call_location_fixture::location;
     use fsl_replay_spine::spine::RunRefusal;
     use filament_eval::{
         ExecutionBackendChoice, PrepareLimitReached, PrepareSetting, UnsupportedCause,

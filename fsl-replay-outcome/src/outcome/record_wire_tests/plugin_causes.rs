@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A hybrid plugin cause written as an outcome item.
 
-use fsl_replay_base::proof_result::plugin_read::*;
+use fsl_replay_certificate_check::proof_result::plugin_read::*;
 use fsl_replay_base::proof_result::solver_basis::SolverHorizon;
 use fsl_replay_base::proof_result::*;
 use filament_exact::Integer;
@@ -35,7 +35,7 @@ fn hybrid_plugin_cause_reads_insufficient_horizon() {
     assert_eq!(*jumps, 1);
     assert_eq!(
         exhaustive,
-        &BTreeSet::from([crate::BoundDimension::Time])
+        &BTreeSet::from([fsl_replay_base::proof_result::bound_dimension::BoundDimension::Time])
     );
     let mut record = TerminalRecord::from_plugin_inconclusive(RequestIndex::new(0), plugin(), read)
         .expect("plugin cause is admitted");

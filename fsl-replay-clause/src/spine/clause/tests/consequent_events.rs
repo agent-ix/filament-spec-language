@@ -8,9 +8,8 @@ use super::*;
 use crate::spine::clause::ClauseRunReport;
 use crate::spine::clause::run_clause;
 use fsl_foundation::consequent::{ConsequentContextKind, ConsequentObservationLimits};
-use fsl_foundation::consequent::{
-    ConsequentEventRefusal, ConsequentSourceEvent, ConsequentSourceEvents, ConsequentState,
-};
+use crate::spine::clause::{ConsequentEventRefusal, ConsequentSourceEvent, ConsequentSourceEvents};
+use fsl_foundation::consequent::ConsequentState;
 use filament_checked::node::{Connective, NodeKind};
 use fsl_foundation::source::provenance::SourceRegion;
 

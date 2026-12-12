@@ -35,9 +35,9 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
     );
     set_cross_check(
         &mut record,
-        crate::CrossCheckRun::Ran(crate::CrossCheck {
+        fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckRun::Ran(fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheck {
             tool: "z3".to_owned(),
-            verdict: crate::CrossCheckVerdict::Proved,
+            verdict: fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckVerdict::Proved,
         }),
     );
     let record = with_stream(record);
@@ -59,8 +59,8 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
     assert_eq!((output.work_units(), output.output_bytes()), before);
     assert_eq!(capped.value().category(), sibling.category());
     assert_eq!(
-        crate::ItemLabel::of(capped.value()),
-        crate::ItemLabel::Proved
+        fsl_replay_base::outcome::label::ItemLabel::of(capped.value()),
+        fsl_replay_base::outcome::label::ItemLabel::Proved
     );
     assert_eq!(
         capped.value().certification(),
@@ -69,8 +69,8 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
     assert_eq!(sibling.certification(), Some(Certification::Certified));
     assert_eq!(basis_buffer(capped.value()), original_basis);
     assert_eq!(
-        crate::OutcomeAxes::of_record(capped.value(), false),
-        crate::OutcomeAxes::of_record(&sibling, false)
+        fsl_replay_base::proof_result::axes::OutcomeAxes::of_record(capped.value(), false),
+        fsl_replay_base::proof_result::axes::OutcomeAxes::of_record(&sibling, false)
     );
     let TerminalValue::ProofView(view) = storage_value(&capped) else {
         panic!("checked effective proof view");
@@ -86,15 +86,15 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
         before,
         "idempotent cap reuses custody"
     );
-    let wire = crate::OutcomeItem::wire_from_terminal_using(&capped, &mut output).unwrap();
+    let wire = crate::outcome::OutcomeItem::wire_from_terminal_using(&capped, &mut output).unwrap();
     assert_eq!(wire["result"], "proved");
     assert_eq!(wire["category"], "success");
     assert_eq!(wire["certification"], "uncertified");
     assert_eq!(
         wire["cross_check"],
-        serde_json::to_value(crate::CrossCheck {
+        serde_json::to_value(fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheck {
             tool: "z3".to_owned(),
-            verdict: crate::CrossCheckVerdict::Proved,
+            verdict: fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckVerdict::Proved,
         })
         .unwrap()
     );

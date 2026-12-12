@@ -331,7 +331,7 @@ fn a_parameter_refusal_locus_names_the_parameter_and_its_pointer() {
             panic!("expected a {cause} refusal, got {:?}", report.disposition);
         };
         assert_eq!(record.catalog.cause(), cause);
-        let locus = fsl_replay_base::outcome::snapshot_admission_locus(record, &invocation, None)
+        let locus = fsl_replay_base::outcome::locus::snapshot_admission_locus(record, &invocation, None)
             .expect("a document locus");
         assert_eq!(
             serde_json::to_value(locus).expect("the locus serializes"),
@@ -388,7 +388,7 @@ fn an_untyped_parameter_refusal_locus_names_the_parameter_not_the_operation() {
         record.fields.get("member").map(String::as_str),
         Some("bump")
     );
-    let locus = fsl_replay_base::outcome::snapshot_admission_locus(record, &invocation, None)
+    let locus = fsl_replay_base::outcome::locus::snapshot_admission_locus(record, &invocation, None)
         .expect("a document locus");
     assert_eq!(
         serde_json::to_value(locus).expect("the locus serializes"),

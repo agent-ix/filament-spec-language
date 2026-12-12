@@ -475,7 +475,7 @@ fn replay(case: Case) -> Result<FrameReplayResult, ReplayRefusal> {
     replay_frame(case.wire, &case.envelope, fsl_replay_base::bounds::ReplayLimits::default())
 }
 
-fn witness_arm(result: &FrameReplayResult) -> &crate::WitnessArmResult {
+fn witness_arm(result: &FrameReplayResult) -> &fsl_replay_base::result::WitnessArmResult {
     match result.result() {
         ReplayResult::Witness(arm) => arm,
         ReplayResult::Input(arm) => panic!("expected the witness arm, got {arm:?}"),
@@ -971,7 +971,7 @@ fn an_object_that_cannot_declare_operations_is_malformed() {
             &refusal,
             ReplayRefusal::MalformedOperationTarget { operation, reason, .. }
                 if operation.to_string() == "Config::VersionNumber::attemptUpdate"
-                    && *reason == crate::MalformedOperationReason::NotAnObjectType
+                    && *reason == fsl_replay_base::execute::refusal::causes::vocabulary::MalformedOperationReason::NotAnObjectType
         ),
         "{refusal:?}"
     );

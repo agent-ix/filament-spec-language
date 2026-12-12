@@ -34,6 +34,7 @@ use fsl_replay_certificate_check::model_check::replay::native_wire::project_nati
 use fsl_replay_certificate_check::model_check::replay::native_wire::clone_recording_read_json;
 use fsl_replay_base::result::runtime_value_path_json;
 use fsl_replay_base::result::incomplete_fields_json;
+use fsl_replay_certificate_check::execute::refusal::ReplayAllocation;
 use fsl_replay_spine::spine::call::RunRefusalExt as _;
 use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 use fsl_replay_base::outcome::accounting::ItemAccountingExt as _;
@@ -7207,9 +7208,9 @@ mod tests {
     use serde_json::{json, Value};
 
     use super::*;
-    use crate::CertificateLocus;
-    use crate::statistical;
-    use crate::SpillStorageFailure;
+    use fsl_replay_base::proof_result::certificate_locus::CertificateLocus;
+    use fsl_replay_engine::statistical;
+    use fsl_replay_base::proof_result::SpillStorageFailure;
     use filament_exact::NodeKey;
     use fsl_foundation::diagnostic::Locus;
     use fsl_foundation::QualifiedName;
@@ -8054,8 +8055,8 @@ mod tests {
     };
 
     /// One unit of the `fixture` package.
-    fn fixture_unit(bytes: &str) -> crate::CompileUnit<'_> {
-        crate::CompileUnit {
+    fn fixture_unit(bytes: &str) -> fsl_replay_spine::spine::compile::CompileUnit<'_> {
+        fsl_replay_spine::spine::compile::CompileUnit {
             source: SourceIdentity::new("agent-ix", "test:outcome"),
             package_name: "fixture".to_owned(),
             path: "unit.native",
@@ -8232,7 +8233,7 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        let mut outcome = run(crate::RunRequest::new(
+        let mut outcome = run(fsl_replay_spine::spine::call::RunRequest::new(
             fixture_unit(FIXTURE),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
@@ -8385,7 +8386,7 @@ mod tests {
         );
         assert!(matches!(
             OutcomeItem::wire_from_terminal_using(&owned, &mut refusing),
-            Err(crate::CauseCodecError::OutputAdmission(
+            Err(fsl_replay_base::result::CauseCodecError::OutputAdmission(
                 fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { consumed: 0, .. }
             ))
         ));
@@ -8829,12 +8830,12 @@ mod tests {
             "registry": [],
             "aggregate": {"status": "incomplete", "gaps": []}
         });
-        let facts = [crate::DiagnosticItemContext {
+        let facts = [fsl_foundation::budget::DiagnosticItemContext {
             request_index: RequestIndex::new(0),
             applicable: true,
             disposition_settled: false,
         }];
-        let context = crate::DiagnosticReadContext {
+        let context = fsl_foundation::budget::DiagnosticReadContext {
             grant: None,
             items: &facts,
         };
@@ -8879,7 +8880,7 @@ mod tests {
         );
         assert!(matches!(
             OutcomeDocument::from_call(&mut CallOutcome::FamilyIncomplete(cause), Some(&mut owner)),
-            Err(crate::CauseCodecError::IncompleteProjection(
+            Err(fsl_replay_base::result::CauseCodecError::IncompleteProjection(
                 IncompleteProjectionState::Unavailable
             ))
         ));
@@ -9495,7 +9496,8 @@ mod tests {
         use fsl_eval::automaton::AutomatonStateKey;
         use fsl_eval::simulation::StateKey;
 
-        use crate::{ProductStateRef, QueryPart};
+        use fsl_replay_base::proof_result::proof_certificate::ProductStateRef;
+        use fsl_replay_base::proof_result::certificate_locus::QueryPart;
 
         let published = |path: &str| -> Value {
             let bytes = filament_specification::published_file(path).expect("FSpec publishes it");
@@ -9617,20 +9619,20 @@ mod tests {
             (
                 CertificateRule::BadState,
                 CertificateLocus::Query {
-                    part: crate::QueryPart::Base,
+                    part: fsl_replay_base::proof_result::certificate_locus::QueryPart::Base,
                 },
             ),
             (
                 CertificateRule::QueryMismatch,
                 CertificateLocus::ProofStep {
-                    part: crate::QueryPart::Unrolling,
+                    part: fsl_replay_base::proof_result::certificate_locus::QueryPart::Unrolling,
                     index: 0,
                 },
             ),
             (
                 CertificateRule::ProofStepInvalid,
                 CertificateLocus::Query {
-                    part: crate::QueryPart::Step { row: None },
+                    part: fsl_replay_base::proof_result::certificate_locus::QueryPart::Step { row: None },
                 },
             ),
             (
@@ -9668,14 +9670,14 @@ mod tests {
             (
                 CertificateRule::NotRefutation,
                 CertificateLocus::Query {
-                    part: crate::QueryPart::Base,
+                    part: fsl_replay_base::proof_result::certificate_locus::QueryPart::Base,
                 },
                 "not-refutation",
             ),
             (
                 CertificateRule::NotRefutation,
                 CertificateLocus::ProofStep {
-                    part: crate::QueryPart::Base,
+                    part: fsl_replay_base::proof_result::certificate_locus::QueryPart::Base,
                     index: 2,
                 },
                 "not-refutation",
@@ -9683,7 +9685,7 @@ mod tests {
             (
                 CertificateRule::Malformed,
                 CertificateLocus::Query {
-                    part: crate::QueryPart::Unrolling,
+                    part: fsl_replay_base::proof_result::certificate_locus::QueryPart::Unrolling,
                 },
                 "malformed",
             ),
@@ -9703,7 +9705,7 @@ mod tests {
     #[trace("TC-770", "FR-286-AC-3")]
     #[test]
     fn certificate_query_wire_keeps_every_rule_and_query_part() {
-        use crate::QueryPart;
+        use fsl_replay_base::proof_result::certificate_locus::QueryPart;
 
         // The rules FR-331 lists at a query part (`CertificateRule::listed_at`);
         // any other rule there is refused as `certificate-rejection-pair`.
@@ -9786,7 +9788,7 @@ mod tests {
     #[trace("TC-770", "FR-286-AC-3")]
     #[test]
     fn proof_step_wire_preserves_each_part_and_canonical_index() {
-        use crate::QueryPart;
+        use fsl_replay_base::proof_result::certificate_locus::QueryPart;
 
         for (part, expected_part) in [
             (QueryPart::Unrolling, "unrolling"),
@@ -9891,7 +9893,7 @@ mod tests {
     fn replay_verdict_disagreement_writes_exact_replay_parity() {
         let proved = ReplayResultVerdict::from_category(Category::Violation);
         let replayed = ReplayResultVerdict::from_category(Category::Success);
-        let replay = crate::WitnessArmResult::settle(
+        let replay = fsl_replay_base::result::WitnessArmResult::settle(
             proved,
             replayed,
             Category::Success,
@@ -9935,6 +9937,39 @@ mod tests {
     #[trace("FSpec-FR-331-AC-74")]
     #[test]
     fn terminal_causes_use_their_own_spellings() {
+        use crate::replay_execution::{input, name, parameter, proved, request, spine, AUTHORITY, IDENTITY};
+        use fsl_replay_engine::scalar::{ScalarOutcome, ValueClaim};
+
+        let source = proved();
+        let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+        let compiled = spine(&source, &packages);
+        let function = name(&["f"]);
+        let site = fsl_replay_spine::spine::call_site::call_site(
+            &fsl_cst::ParserContext::new(),
+            SourceIdentity::new(AUTHORITY, IDENTITY),
+            fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), IDENTITY, source.as_bytes()),
+            &packages,
+            &fsl_replay_spine::spine::DependencyInput::default(),
+            &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
+            &function,
+        ).expect("the real function is located");
+        let mut wire = request(source.as_bytes(), &compiled, function, input(parameter(&compiled, "f", 0), 1));
+        wire.obligation_identity = site.site.value_parity.expect("an integer value claim").obligation_identity;
+        let mut output = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: wire.accounting_limits.work_units,
+                output_bytes: u64::MAX,
+            },
+        );
+        let report = fsl_replay_engine::execute::replay_value_parity(
+            wire,
+            &packages,
+            ValueClaim { generated: ScalarOutcome::Value(filament_exact::Value::Integer(filament_exact::Integer::from(2_i64))) },
+            ReplayLimits::default(),
+            &mut output,
+        );
+        assert!(matches!(report.result(), fsl_replay_engine::execute::ValueParityResult::Agrees { .. }), "{report:?}");
+        let scalar_agrees = report.terminal_value();
         let parity = DisagreementCause::Verdicts {
             proved: ReplayResultVerdict::from_category(Category::Success),
             replayed: ReplayResultVerdict::from_category(Category::Violation),
@@ -10005,7 +10040,7 @@ mod tests {
             (
                 TerminalValue::Inconclusive(InconclusiveCause::StateGraphReductionNotPreserving {
                     reduction: fsl_foundation::ReductionKind::Symmetry,
-                    form: crate::StateGraphPropertyForm::UniquePath,
+                    form: fsl_replay_base::model_check::state_graph::StateGraphPropertyForm::UniquePath,
                 }),
                 json!({
                     "result": "inconclusive",
@@ -10018,40 +10053,7 @@ mod tests {
                 }),
             ),
             (
-                TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(
-                    fsl_replay_engine::scalar::scalar_agreement(
-                        fsl_replay_engine::scalar::ScalarClaim::Function(Box::new(crate::ValueIdentity {
-                            obligation: fsl_package_base::ObligationIdentity::new(
-                                fsl_replay_base::test_support::fixture_node(1),
-                                None,
-                                0,
-                            ),
-                            package: fsl_replay_certificate_check::request::decoder::tests::raw_package_descriptor("fixture", &[]),
-                            function: Some(
-                                QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
-                            ),
-                            source: crate::ReplaySource::Input(Vec::new()),
-                            limits: filament_exact::ScalarLimits {
-                                integer_bits: 1,
-                                decimal_digits: 1,
-                                scale_expansion: 1,
-                                text_input_bytes: 1,
-                                text_scalars: 1,
-                                normalized_scalars: 1,
-                                unit_edges: 1,
-                                value_occurrences: 1,
-                                work_units: 1,
-                                result_units: 1,
-                                projection_bytes: 1,
-                            },
-                            occurrence_key: None,
-                            supplied:
-                                filament_semantic_value::supplied_stop::SuppliedLimits::default(),
-                            generated: fsl_replay_engine::scalar::ScalarOutcome::OutOfRange,
-                        })),
-                        fsl_replay_engine::scalar::ScalarOutcome::OutOfRange,
-                    ),
-                )),
+                scalar_agrees,
                 json!({"result": "inconclusive", "cause": {"kind": "scalar-agrees"}, "category": "inconclusive"}),
             ),
             (
@@ -10251,7 +10253,7 @@ mod tests {
     #[test]
     fn a_reached_budget_set_by_operand_names_its_setting() {
         let run_under = |operand: &str| {
-            let accounting = crate::CallerLimits::from_operands([operand])
+            let accounting = fsl_replay_base::limits::CallerLimits::from_operands([operand])
                 .expect("a settings operand")
                 .accounting
                 .0;
@@ -10267,7 +10269,7 @@ mod tests {
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
             };
-            let mut outcome = run(crate::RunRequest::new(
+            let mut outcome = run(fsl_replay_spine::spine::call::RunRequest::new(
                 fixture_unit(FIXTURE),
                 &fsl_semantics::model::intake::ModelPackageInput::new(),
                 &DependencyInput::default(),
@@ -10312,7 +10314,7 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        let mut outcome = run(crate::RunRequest::new(
+        let mut outcome = run(fsl_replay_spine::spine::call::RunRequest::new(
             fixture_unit(FIXTURE),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
@@ -10337,7 +10339,7 @@ mod tests {
             supplied: Default::default(),
             ..call
         };
-        let mut outcome = run(crate::RunRequest::new(
+        let mut outcome = run(fsl_replay_spine::spine::call::RunRequest::new(
             fixture_unit(FIXTURE),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
@@ -10705,7 +10707,7 @@ mod tests {
         // Physical allocation remains on the positive canonical/schema/reader
         // path; the owner-form exception never weakens the shared validator.
         let physical = OutcomeDocument::from_replay_refusal(&ReplayRefusal::WitnessCodec(
-            crate::CauseCodecError::ProofBasisAllocation { requested: 4096 },
+            fsl_replay_base::result::CauseCodecError::ProofBasisAllocation { requested: 4096 },
         ));
         assert_eq!(physical.diagnostics()[0].code(), "resource_exhausted");
         assert_eq!(physical.diagnostics()[0].cause(), Some("allocation-failed"));
@@ -10785,7 +10787,7 @@ mod tests {
     #[trace("TC-2963", "FR-286-AC-21")]
     #[test]
     fn a_refused_replay_outcome_has_null_result() {
-        let refusal = ReplayRefusal::Request(crate::ReplayRequestRefusal::MissingReplayTarget);
+        let refusal = ReplayRefusal::Request(fsl_replay_base::request::ReplayRequestRefusal::MissingReplayTarget);
         let document = OutcomeDocument::from_replay(&Err(refusal));
         assert_eq!(document.operation(), Operation::Replay);
         assert!(!document.has_result());
@@ -10823,7 +10825,7 @@ mod tests {
         function: &str,
         cancel: &Cancel,
     ) -> Result<CallOutcome, Box<RunRefusal>> {
-        run(crate::RunRequest::new(
+        run(fsl_replay_spine::spine::call::RunRequest::new(
             fixture_unit(text),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
@@ -11121,7 +11123,7 @@ mod tests {
             "{wire}"
         );
 
-        let defensive = crate::PluginReplayRefusal::UnresolvedDependency {
+        let defensive = fsl_replay_settle::settle::plugin_replay::PluginReplayRefusal::UnresolvedDependency {
             identity: "test/lib".to_owned(),
         }
         .diagnostic(0);

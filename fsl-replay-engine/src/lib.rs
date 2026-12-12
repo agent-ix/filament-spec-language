@@ -46,3 +46,19 @@ mod rss_fixture;
 mod call_fixtures;
 
 pub mod protocol_witness;
+
+#[cfg(test)]
+#[path = "../../tests/support/replay_config_version.rs"]
+mod config_version_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_clause_request.rs"]
+mod clause_request_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_nodes_fixture.rs"]
+mod nodes_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_clause_compile.rs"]
+mod clause_compile_fixture;
+#[cfg(test)]
+#[path = "../../fsl-replay-clause/src/temporal_fixture.rs"]
+mod temporal_fixture;

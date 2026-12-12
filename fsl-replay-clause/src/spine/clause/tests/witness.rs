@@ -96,10 +96,12 @@ fn assert_derived_fields(
     match (actual, expected) {
         (None, None) => {}
         (Some(actual), Some(expected)) => {
-            assert_eq!(actual.basis, expected.basis);
+            let (actual_basis, actual_record) = actual.clone().into_parts();
+            let (expected_basis, expected_record) = expected.clone().into_parts();
+            assert_eq!(actual_basis, expected_basis);
             assert!(records_equal(
-                actual.record.as_ref(),
-                expected.record.as_ref(),
+                actual_record.as_ref(),
+                expected_record.as_ref(),
                 owner
             ));
         }
@@ -2909,7 +2911,7 @@ fn tc_3121_absent_quantifier_and_different_comparison_records_still_mismatch() {
         Some(
             (&derive(&unit, "AllBelow", Snapshot::High, "mid")
                 .expect("AllBelow derives a quantifier record")
-                .record
+                .into_parts().1
                 .expect("the AllBelow record is decisive"))
         ),
         &mut comparison_owner
@@ -2917,7 +2919,7 @@ fn tc_3121_absent_quantifier_and_different_comparison_records_still_mismatch() {
 
     let mut different = derive(&unit, "MatchesParent", Snapshot::High, "mid")
         .expect("MatchesParent derives a comparison")
-        .record
+        .into_parts().1
         .expect("the comparison is decisive");
     different.operands = Some([integer(600), integer(1)]);
     let (wire, envelope) = replay_case(
@@ -3321,7 +3323,7 @@ fn input_source() -> ReplaySource {
     ReplaySource::Input(Vec::new())
 }
 
-fn witness_arm(result: &StateClauseReplayResult) -> &crate::WitnessArmResult {
+fn witness_arm(result: &StateClauseReplayResult) -> &fsl_replay_base::result::WitnessArmResult {
     match result.result() {
         ReplayResult::Witness(arm) => arm,
         ReplayResult::Input(arm) => panic!("expected the witness arm, got {arm:?}"),

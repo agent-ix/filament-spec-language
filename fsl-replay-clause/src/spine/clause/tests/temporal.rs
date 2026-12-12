@@ -767,7 +767,7 @@ fn a_fairness_premise_over_a_supplied_trace_is_unsupported() {
 #[trace("TC-1269", "FR-109-AC-13")]
 #[test]
 fn a_temporal_run_refuses_consequent_events_typed() {
-    use fsl_foundation::consequent::{ConsequentEventRefusal, ConsequentSourceEvents};
+    use crate::spine::clause::{ConsequentEventRefusal, ConsequentSourceEvents};
     let held = report(lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]));
     assert_eq!(held.disposition.truth(), Some(true));
     assert_eq!(
@@ -4404,7 +4404,7 @@ fn source_provision(
 #[trace("FR-125-AC-13")]
 #[test]
 fn a_model_closure_without_initial_states_refuses_before_instances() {
-    use crate::ClosureCertificate;
+    use fsl_replay_base::proof_result::proof_certificate::ClosureCertificate;
     use fsl_replay_certificate_check::certificate::closure::{check_closure, CertificateRequest, ClosureRefusal};
     use fsl_replay_certificate_check::certificate::subject::{
         CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
@@ -4485,7 +4485,7 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
 /// omitted unrelated clock reach the empty subject; an invalid selection
 /// refuses the package.
 fn closure_path_reemits_in(library: &str) {
-    use crate::ClosureCertificate;
+    use fsl_replay_base::proof_result::proof_certificate::ClosureCertificate;
     use fsl_replay_certificate_check::certificate::closure::{check_closure, CertificateRequest, ClosureRefusal};
     use fsl_replay_certificate_check::certificate::subject::{
         CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,

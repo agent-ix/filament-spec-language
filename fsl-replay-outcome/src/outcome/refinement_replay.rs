@@ -108,8 +108,8 @@ mod tests {
     #[test]
     #[trace("FR-630-AC-14", "FSpec-FR-379-AC-15")]
     fn actual_replay_stop_retains_its_limit_and_refinement_target() {
-        let settlement = crate::RefinementTraceSettlement::Stopped(crate::ReachedLimit {
-            limit: crate::ModelCheckLimit::MaxStates,
+        let settlement = fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement::Stopped(fsl_replay_base::model_check::limits::ReachedLimit {
+            limit: fsl_replay_base::model_check::limits::ModelCheckLimit::MaxStates,
             value: 17,
         });
         let output = RefinementReplayOutput::from_settlement("CasTwice", &settlement).unwrap();
@@ -121,7 +121,7 @@ mod tests {
         assert_eq!(wire["target"]["refinement"], "CasTwice");
         assert_eq!(wire["limit"], "max_states");
         assert_eq!(wire["value"], 17);
-        assert_eq!(wire["setting"], crate::ModelCheckLimit::MaxStates.setting());
+        assert_eq!(wire["setting"], fsl_replay_base::model_check::limits::ModelCheckLimit::MaxStates.setting());
         assert_eq!(
             serde_json::from_value::<RefinementReplayOutput>(wire.clone()).unwrap(),
             output
@@ -130,7 +130,7 @@ mod tests {
         contradicting["setting"] = serde_json::json!("model_check.max_transitions");
         let wrong: RefinementReplayOutput = serde_json::from_value(contradicting.clone()).unwrap();
         assert!(wrong.validate_shape().is_err());
-        contradicting["setting"] = serde_json::json!(crate::ModelCheckLimit::MaxStates.setting());
+        contradicting["setting"] = serde_json::json!(fsl_replay_base::model_check::limits::ModelCheckLimit::MaxStates.setting());
         contradicting["status"] = serde_json::json!("reproduced-with-evaluated-witness");
         assert!(serde_json::from_value::<RefinementReplayOutput>(contradicting).is_err());
     }

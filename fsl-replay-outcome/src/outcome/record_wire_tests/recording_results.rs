@@ -3,7 +3,7 @@
 //! reader admits.
 
 use crate::outcome::{read_recording_result_entry, OutcomeReadError, RecordingResultCause};
-use crate::read_outcome_document;
+use crate::outcome::read_outcome_document;
 use fsl_replay_base::test_support::recording_result_entry as entry;
 #[path = "../../../../fsl-replay-base/src/outcome/recording/refusal_fixture.rs"]
 mod refusal_fixture;
@@ -12,15 +12,15 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 fn native_item(
-    terminal: &mut crate::TerminalRecord,
-    diagnostics: Vec<crate::OutcomeDiagnostic>,
+    terminal: &mut fsl_replay_base::proof_result::TerminalRecord,
+    diagnostics: Vec<fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic>,
 ) -> Value {
     typed_item(terminal, diagnostics, true)
 }
 
 fn typed_item(
-    terminal: &mut crate::TerminalRecord,
-    diagnostics: Vec<crate::OutcomeDiagnostic>,
+    terminal: &mut fsl_replay_base::proof_result::TerminalRecord,
+    diagnostics: Vec<fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic>,
     nest_terminal_members: bool,
 ) -> Value {
     use crate::outcome::{
@@ -73,9 +73,9 @@ fn analyze_document(item: Value) -> Value {
 #[trace("FR-990-AC-20", "FR-621-AC-42")]
 #[test]
 fn recording_identity_echo_without_result_payload_is_not_a_result_entry() {
-    use crate::{
-        BackendId, DeclineCode, OutcomeDiagnostic, ProofRefusalCause, RequestIndex, TerminalRecord,
-    };
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause, TerminalRecord};
+    use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
     use fsl_foundation::diagnostic::CatalogCode;
 
     let identity = json!({
@@ -136,10 +136,9 @@ fn recording_identity_echo_without_result_payload_is_not_a_result_entry() {
 }
 
 fn evidence_item(selection: bool) -> Value {
-    use crate::{
-        BackendId, DeclineCode, OutcomeDiagnostic, OutcomeLocus, ProofRefusalCause, RequestIndex,
-        TerminalRecord,
-    };
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause, TerminalRecord};
+    use fsl_replay_base::outcome::{diagnostic::OutcomeDiagnostic, locus::OutcomeLocus};
     use fsl_foundation::diagnostic::CatalogCode;
     let pointer = if selection {
         "/request/items/0/recording/selection"
@@ -347,16 +346,16 @@ fn recording_lifecycle_evidence_uses_nested_terminal_and_exact_document_correlat
 #[trace("FR-990-AC-20", "FR-621-AC-42")]
 #[test]
 fn recording_disposition_serializes_its_diagnostic_in_the_record_and_reads_back() {
-    use crate::OutcomeLocus;
+    use fsl_replay_base::outcome::locus::OutcomeLocus;
     let pointer = "/request/items/0/recording/selection";
-    let mut terminal = crate::TerminalRecord::disposition_invalid_request(
-        crate::RequestIndex::new(0),
+    let mut terminal = fsl_replay_base::proof_result::TerminalRecord::disposition_invalid_request(
+        fsl_foundation::RequestIndex::new(0),
         fsl_foundation::diagnostic::CatalogCode::new("invalid-request", "invalid-value"),
         [("member".to_owned(), json!(pointer))]
             .into_iter()
             .collect(),
     );
-    let diagnostic = crate::OutcomeDiagnostic::new(
+    let diagnostic = fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::new(
         Some("invalid-value"),
         "invalid-request",
         Some(OutcomeLocus::Document {
@@ -399,19 +398,18 @@ fn recording_disposition_serializes_its_diagnostic_in_the_record_and_reads_back(
 #[test]
 fn recording_finite_native_stop_shapes_retain_actual_terminal_and_require_context_for_accounting_omission(
 ) {
-    use crate::{
-        BackendId, DeclineCode, IncompleteCause, ModelCheckLimit, ProofRefusalCause, RequestIndex,
-        TerminalRecord,
-    };
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay_base::proof_result::{DeclineCode, IncompleteCause, ProofRefusalCause, TerminalRecord};
+    use fsl_replay_base::model_check::limits::ModelCheckLimit;
     use fsl_foundation::diagnostic::CatalogCode;
     let backend = || BackendId::new("fsl-analyze");
     let terminal = |cause| TerminalRecord::incomplete(RequestIndex::new(0), backend(), cause);
     let terminals = vec![
         terminal(IncompleteCause::Cancelled {
-            source: crate::CancelCause::Requested,
+            source: filament_exact::CancelCause::Requested,
         }),
         terminal(IncompleteCause::Cancelled {
-            source: crate::CancelCause::Deadline,
+            source: filament_exact::CancelCause::Deadline,
         }),
         terminal(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::IdentityInputBytes,
@@ -451,7 +449,7 @@ fn recording_finite_native_stop_shapes_retain_actual_terminal_and_require_contex
         refusal(&omitted, RecordingResultCause::MissingMember, "/accounting");
         let mut failure = analyze_document(omitted);
         failure["category"] = json!("refusal");
-        failure["diagnostics"] = serde_json::to_value(vec![crate::OutcomeDiagnostic::new(
+        failure["diagnostics"] = serde_json::to_value(vec![fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::new(
             Some("invalid-value"),
             "invalid_result",
             None,
@@ -497,7 +495,9 @@ fn recording_finite_native_stop_shapes_retain_actual_terminal_and_require_contex
 #[test]
 fn recording_acquisition_display_requires_exact_disposition_accounting_and_carrying_failure_frame()
 {
-    use crate::{OutcomeDiagnostic, RequestIndex, TerminalRecord};
+    use fsl_foundation::RequestIndex;
+    use fsl_replay_base::proof_result::TerminalRecord;
+    use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
     use fsl_foundation::diagnostic::CatalogCode;
     let detail = json!({"pointer":"/obligations/0/bad~0~1member","locus":"/items/0"})
         .as_object()
@@ -598,7 +598,8 @@ fn recording_acquisition_display_requires_exact_disposition_accounting_and_carry
 }
 
 fn unsupported_item() -> Value {
-    use crate::{BackendId, RequestIndex, TerminalRecord};
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay_base::proof_result::TerminalRecord;
     use fsl_foundation::diagnostic::CatalogCode;
     let mut terminal = TerminalRecord::disposition_unsupported_by(
         RequestIndex::new(0),

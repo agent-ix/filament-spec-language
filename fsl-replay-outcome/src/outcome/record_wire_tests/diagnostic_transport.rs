@@ -25,8 +25,8 @@ fn funded_outcome_moves_original_diagnostics_only_after_admission() {
         output_bytes: 0,
     });
     assert!(matches!(
-        crate::OutcomeItem::from_terminal_using(&mut terminal, &mut denied),
-        Err(crate::CauseCodecError::OutputAdmission(_))
+        crate::outcome::OutcomeItem::from_terminal_using(&mut terminal, &mut denied),
+        Err(fsl_replay_base::result::CauseCodecError::OutputAdmission(_))
     ));
     assert!(std::ptr::eq(
         terminal.load_buffering_diagnostics().unwrap().native(),
@@ -38,13 +38,13 @@ fn funded_outcome_moves_original_diagnostics_only_after_admission() {
         output_bytes: 65_536,
     });
     let borrowed_wire =
-        crate::OutcomeItem::wire_from_analyze_using(&terminal, None, None, &mut funded)
+        crate::outcome::OutcomeItem::wire_from_analyze_using(&terminal, None, None, &mut funded)
             .expect("funded borrowed analyze output");
     assert!(std::ptr::eq(
         terminal.load_buffering_diagnostics().unwrap().native(),
         original
     ));
-    let item = crate::OutcomeItem::from_analyze_using(&mut terminal, None, None, &mut funded)
+    let item = crate::outcome::OutcomeItem::from_analyze_using(&mut terminal, None, None, &mut funded)
         .expect("funded diagnostic handoff");
     assert!(terminal.load_buffering_diagnostics().is_none());
     let item = item
@@ -53,7 +53,7 @@ fn funded_outcome_moves_original_diagnostics_only_after_admission() {
             Ok::<
                 _,
                 Box<(
-                    Option<crate::RecordedDiagnosticStream>,
+                    Option<fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream>,
                     core::convert::Infallible,
                 )>,
             >(stream)
@@ -110,7 +110,7 @@ fn native_frame_storage_stops_move_through_zero_grant_terminal_transport() {
             _ => panic!("the native frame storage failure retains its exact typed payload"),
         }
         let stream =
-            crate::RecordedDiagnosticStream::from_inline(DiagnosticWarningStream::Incomplete {
+            fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream::from_inline(DiagnosticWarningStream::Incomplete {
                 warnings: Vec::new().into(),
                 cause: cause_record,
                 usage: before,
@@ -129,7 +129,7 @@ fn native_frame_storage_stops_move_through_zero_grant_terminal_transport() {
                 certification: Certification::Uncertified,
             }
         ));
-        let original_item = crate::OutcomeItem::from_terminal(&mut terminal);
+        let original_item = crate::outcome::OutcomeItem::from_terminal(&mut terminal);
         assert!(terminal.load_buffering_diagnostics().is_none());
         let item = serde_json::to_value(&original_item).unwrap();
         let diagnostic = &item["load_buffering_diagnostics"];
@@ -158,14 +158,14 @@ fn native_frame_storage_stops_move_through_zero_grant_terminal_transport() {
                 .as_object_mut()
                 .unwrap()
                 .remove("detail");
-            assert!(serde_json::from_value::<crate::RecordedDiagnosticStream>(malformed).is_err());
+            assert!(serde_json::from_value::<fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream>(malformed).is_err());
         }
         assert!(diagnostic["cause"].get("setting").is_none());
         assert!(diagnostic["cause"].get("limit").is_none());
         let mut original_stream = None;
         original_item
             .try_map_load_buffering_diagnostics::<
-                crate::RecordedDiagnosticStream,
+                fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream,
                 core::convert::Infallible,
             >(|stream| {
                 original_stream = stream;
@@ -193,12 +193,12 @@ fn native_frame_storage_stops_move_through_zero_grant_terminal_transport() {
         }
         terminal = terminal.with_load_buffering_diagnostics(stream);
         let source = source(terminal);
-        let facts = [crate::DiagnosticItemContext {
+        let facts = [fsl_foundation::budget::DiagnosticItemContext {
             request_index: RequestIndex::new(0),
             applicable: true,
             disposition_settled: false,
         }];
-        let context = crate::DiagnosticReadContext {
+        let context = fsl_foundation::budget::DiagnosticReadContext {
             grant: Some(&grant),
             items: &facts,
         };
@@ -246,7 +246,7 @@ fn cross_check_reconstruction_keeps_stream_and_genuine_verdict_phase_authority()
         serde_json::to_value(settled.load_buffering_diagnostics()).unwrap(),
         before
     );
-    let item = serde_json::to_value(crate::OutcomeItem::from_terminal(&mut settled)).unwrap();
+    let item = serde_json::to_value(crate::outcome::OutcomeItem::from_terminal(&mut settled)).unwrap();
     assert_eq!(item["load_buffering_diagnostics"]["status"], "incomplete");
     assert_eq!(
         item["load_buffering_diagnostics"]["warnings"],
@@ -265,14 +265,14 @@ fn outcome_contextual_reader_keeps_empty_incomplete_and_checks_the_actual_grant(
     let mut record = with_stop(DiagnosticStop::Budget(
         fsl_foundation::budget::BudgetStop::Cancelled(CancelCause::Deadline),
     ));
-    let document = crate::OutcomeDocument::settled(
-        crate::Operation::Prove,
+    let document = crate::outcome::OutcomeDocument::settled(
+        fsl_replay_base::outcome::label::Operation::Prove,
         None,
-        vec![crate::OutcomeItem::from_terminal(&mut record)],
+        vec![crate::outcome::OutcomeItem::from_terminal(&mut record)],
     );
     let document = document.with_empty_lifecycle_members();
     let bytes = fsl_foundation::canonical_json::encode(&serde_json::json!({
-        "format": crate::OUTCOME_FORMAT,
+        "format": fsl_replay_base::outcome::label::OUTCOME_FORMAT,
         "operation": "prove",
         "last_stage": null,
         "category": document.category().as_str(),
@@ -285,23 +285,23 @@ fn outcome_contextual_reader_keeps_empty_incomplete_and_checks_the_actual_grant(
     }))
     .unwrap();
     let grant = grant();
-    let facts = [crate::DiagnosticItemContext {
+    let facts = [fsl_foundation::budget::DiagnosticItemContext {
         request_index: RequestIndex::new(0),
         applicable: true,
         disposition_settled: false,
     }];
-    let context = crate::DiagnosticReadContext {
+    let context = fsl_foundation::budget::DiagnosticReadContext {
         grant: Some(&grant),
         items: &facts,
     };
     let limits = ReplayLimits::default().with_input_bytes(u64::try_from(bytes.len()).unwrap());
     assert!(matches!(
-        crate::read_outcome_document(&bytes),
-        Err(crate::OutcomeReadError::Diagnostics(
-            crate::DiagnosticReadError::ContextRequired
+        crate::outcome::read_outcome_document(&bytes),
+        Err(crate::outcome::OutcomeReadError::Diagnostics(
+            fsl_replay_base::shared_wire::diagnostic::DiagnosticReadError::ContextRequired
         ))
     ));
-    let read = crate::read_outcome_document_with_diagnostics(&bytes, limits, &context).unwrap();
+    let read = crate::outcome::read_outcome_document_with_diagnostics(&bytes, limits, &context).unwrap();
     assert_eq!(
         read.items()[0]["load_buffering_diagnostics"]["status"],
         "incomplete"
@@ -313,16 +313,16 @@ fn outcome_contextual_reader_keeps_empty_incomplete_and_checks_the_actual_grant(
     let mut insufficient = grant;
     insufficient.retained_bytes = 0;
     assert!(matches!(
-        crate::read_outcome_document_with_diagnostics(
+        crate::outcome::read_outcome_document_with_diagnostics(
             &bytes,
             limits,
-            &crate::DiagnosticReadContext {
+            &fsl_foundation::budget::DiagnosticReadContext {
                 grant: Some(&insufficient),
                 items: &facts
             }
         ),
-        Err(crate::OutcomeReadError::Diagnostics(
-            crate::DiagnosticReadError::UsageExceeded(_)
+        Err(crate::outcome::OutcomeReadError::Diagnostics(
+            fsl_replay_base::shared_wire::diagnostic::DiagnosticReadError::UsageExceeded(_)
         ))
     ));
 }

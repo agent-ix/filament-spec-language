@@ -5,10 +5,11 @@
 //! inflate FR-331-AC-87's unrelated semantic-incomplete diagnostic evidence.
 
 use super::*;
-use crate::proof_result::{
+use fsl_replay_base::proof_result::{
     BoundsExploration, BoundsMethod, Certification, InconclusiveCause, Proviso,
 };
-use crate::{RequestIndex, TerminalRecord, TerminalValue};
+use fsl_foundation::RequestIndex;
+use fsl_replay_base::proof_result::{TerminalRecord, TerminalValue};
 use filament_exact::{Integer, Rational};
 use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
 
@@ -37,8 +38,8 @@ fn dynamic_basis() -> ProofBasis {
         entries: vec![ExactEntry {
             initial: 3,
             binding: Some(ObjectReference::new(
-                crate::fixture_universe(1),
-                crate::fixture_effective(2),
+                fsl_replay_base::test_support::fixture_universe(1),
+                fsl_replay_base::test_support::fixture_effective(2),
                 filament_exact::ObjectId::new("bound").unwrap(),
             )),
             instance: None,
@@ -89,7 +90,7 @@ fn basis_projection_zero_denial_precedes_copy_on_both_public_owned_routes() {
         let mut output = owner(0, 1_000_000);
         assert!(matches!(
             OutcomeItem::from_terminal_using(&mut record, &mut output),
-            Err(crate::CauseCodecError::OutputAdmission(
+            Err(fsl_replay_base::result::CauseCodecError::OutputAdmission(
                 OutputAdmissionFailure::Work {
                     limit: 0,
                     consumed: 0,
@@ -102,7 +103,7 @@ fn basis_projection_zero_denial_precedes_copy_on_both_public_owned_routes() {
         let mut output = owner(1_000_000, 0);
         assert!(
             matches!(OutcomeItem::wire_from_terminal_using(&record, &mut output),
-            Err(crate::CauseCodecError::OutputAdmission(OutputAdmissionFailure::OutputBytes { limit: 0, consumed: 0, requested })) if requested > 0)
+            Err(fsl_replay_base::result::CauseCodecError::OutputAdmission(OutputAdmissionFailure::OutputBytes { limit: 0, consumed: 0, requested })) if requested > 0)
         );
         assert_eq!(entries_pointer(original_basis(&record)), identity);
         assert_eq!(output.output_bytes(), 0);
@@ -136,7 +137,7 @@ fn basis_projection_exact_and_one_byte_short_preserve_original_and_same_wire() {
     short.admit_work(3).unwrap();
     short.admit_output_materialization(7).unwrap();
     assert!(
-        matches!(project(&source, &mut short), Err(crate::CauseCodecError::OutputAdmission(OutputAdmissionFailure::OutputBytes { limit, .. })) if limit == bytes - 1)
+        matches!(project(&source, &mut short), Err(fsl_replay_base::result::CauseCodecError::OutputAdmission(OutputAdmissionFailure::OutputBytes { limit, .. })) if limit == bytes - 1)
     );
     assert_eq!(entries_pointer(&source), identity);
     assert!(short.output_bytes() >= 7);
@@ -146,7 +147,7 @@ fn basis_projection_exact_and_one_byte_short_preserve_original_and_same_wire() {
 
 #[test]
 fn basis_projection_canonical_frame_preserves_every_variant_and_bounded_dimensions() {
-    use crate::model_check::state_graph::WitnessSource;
+    use fsl_replay_base::model_check::state_graph::WitnessSource;
     let cases = [
         ("bounded-proof", ProofBasis::Checks { success_checks: 9 }),
         ("exhaustive", ProofBasis::Exhaustive),
@@ -181,19 +182,19 @@ fn basis_projection_canonical_frame_preserves_every_variant_and_bounded_dimensio
         (
             "closed-form",
             ProofBasis::ClosedForm {
-                analysis: crate::ClosedFormAnalysis::FixedPriorityRta,
+                analysis: fsl_replay_base::proof_result::claim_forms::ClosedFormAnalysis::FixedPriorityRta,
             },
         ),
         (
             "bounded-solver",
             ProofBasis::BoundedSolver {
-                method: crate::SolverMethod::DeltaComplete,
-                horizon: crate::SolverHorizon::new(
+                method: fsl_replay_base::proof_result::solver_basis::SolverMethod::DeltaComplete,
+                horizon: fsl_replay_base::proof_result::solver_basis::SolverHorizon::new(
                     Rational::new(Integer::from(13_i64), Integer::from(17_i64)).unwrap(),
                 )
                 .unwrap(),
                 jumps: 19,
-                exhaustive: [crate::BoundDimension::Jumps, crate::BoundDimension::Time]
+                exhaustive: [fsl_replay_base::proof_result::bound_dimension::BoundDimension::Jumps, fsl_replay_base::proof_result::bound_dimension::BoundDimension::Time]
                     .into_iter()
                     .collect(),
             },
@@ -201,7 +202,7 @@ fn basis_projection_canonical_frame_preserves_every_variant_and_bounded_dimensio
         (
             "inductive-solver",
             ProofBasis::InductiveSolver {
-                method: crate::SolverMethod::InductiveEnclosure,
+                method: fsl_replay_base::proof_result::solver_basis::SolverMethod::InductiveEnclosure,
             },
         ),
         (

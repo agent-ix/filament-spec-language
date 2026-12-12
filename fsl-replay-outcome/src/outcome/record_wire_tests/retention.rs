@@ -2,7 +2,7 @@
 //! Retained terminal values written as outcome items.
 
 use fsl_replay_base::proof_result::RetainedUncertifiedProofExt as _;
-use fsl_replay_base::proof_result::retention_fixtures::{
+use crate::retention_fixtures::{
     original, owner, reduction_buffer, uncertified_proof,
 };
 use fsl_replay_settle::settle::settlement::TerminalRecordSettlement;
@@ -20,7 +20,9 @@ fn terminal_retention_has_native_wire_label_and_preserves_record_storage() {
         measured_encoded_bytes, read_backend_provider_envelope, BackendProviderSource,
         ProofResultRefusal,
     };
-    use crate::{OutcomeItem, RequestIndex, TerminalRecord};
+    use crate::outcome::OutcomeItem;
+    use fsl_foundation::RequestIndex;
+    use fsl_replay_base::proof_result::TerminalRecord;
     let mut output = owner(65536);
     let (left, right) = original()
         .try_split_for_retention(&mut output)
@@ -81,10 +83,10 @@ fn terminal_retention_has_native_wire_label_and_preserves_record_storage() {
 #[test]
 #[trace("FSpec-FR-331-AC-87", "FR-069-AC-1")]
 fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
-    use crate::{
-        BackendId, Certification, OutcomeAxes, OutcomeItem, RequestIndex, TerminalRecord,
-        TerminalRecordRefusal,
-    };
+    use crate::outcome::OutcomeItem;
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay_base::proof_result::{Certification, TerminalRecord, TerminalRecordRefusal};
+    use fsl_replay_base::proof_result::axes::OutcomeAxes;
     // Public storage may wrap a scalar even though the splitting policy
     // keeps it inline. Admit those fixture sources on the same real owner
     // so normalization is tested independently of that optimization.
@@ -108,7 +110,7 @@ fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
         proof.category(),
         filament_semantic_value::catalog::Category::Success
     );
-    assert_eq!(crate::ItemLabel::of(&proof), crate::ItemLabel::Proved);
+    assert_eq!(fsl_replay_base::outcome::label::ItemLabel::of(&proof), fsl_replay_base::outcome::label::ItemLabel::Proved);
     assert_eq!(
         OutcomeAxes::of_record(&proof, false),
         OutcomeAxes::of_record(proof.native_value(), false)
@@ -175,7 +177,9 @@ fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
 #[test]
 #[trace("FR-1052-AC-1", "FR-1052-AC-5", "FSpec-FR-331-AC-87")]
 fn certification_policy_retains_basis_once_and_wire_view_keeps_same_source() {
-    use crate::{BackendId, OutcomeItem, RequestIndex, TerminalRecord};
+    use crate::outcome::OutcomeItem;
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay_base::proof_result::TerminalRecord;
     let record = Box::new(settled_record(
         RequestIndex::new(3),
         BackendId::new("backend"),

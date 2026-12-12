@@ -60,7 +60,7 @@ fn temporal_shared_family_cause_keeps_original_arc_through_terminal_wire() {
     ));
     assert_eq!(cause.as_str(), "family-semantic-incomplete");
     assert!(terminal.value().measured_bytes() > 0);
-    let wire = crate::OutcomeItem::wire_from_terminal_using(&terminal, &mut owner)
+    let wire = crate::outcome::OutcomeItem::wire_from_terminal_using(&terminal, &mut owner)
         .expect("the same owner funds canonical output");
     assert_eq!(wire["cause"]["kind"], "family-semantic-incomplete");
     assert_eq!(wire["cause"]["code"], "semantic_incomplete");
@@ -146,10 +146,10 @@ fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
         work_units: 768, // cumulative over the three encodings below
         output_bytes: 65_536,
     });
-    let wire = crate::OutcomeItem::wire_from_terminal_using(&terminal, &mut owner).unwrap();
+    let wire = crate::outcome::OutcomeItem::wire_from_terminal_using(&terminal, &mut owner).unwrap();
     assert_eq!(
         wire,
-        crate::OutcomeItem::wire_from_terminal_using(&owned, &mut owner).unwrap(),
+        crate::outcome::OutcomeItem::wire_from_terminal_using(&owned, &mut owner).unwrap(),
     );
     assert_eq!(wire["cause"]["kind"], "family-semantic-incomplete");
     assert_eq!(wire["cause"]["code"], "semantic_incomplete");
@@ -172,8 +172,8 @@ fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
         output_bytes: 0,
     });
     assert!(matches!(
-        crate::OutcomeItem::wire_from_terminal_using(&terminal, &mut denied_output),
-        Err(crate::CauseCodecError::OutputAdmission(
+        crate::outcome::OutcomeItem::wire_from_terminal_using(&terminal, &mut denied_output),
+        Err(fsl_replay_base::result::CauseCodecError::OutputAdmission(
             fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { consumed: 0, .. }
         ))
     ));
@@ -194,7 +194,7 @@ fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
     assert_eq!(lifetime.strong_count(), 1);
     assert_eq!(
         wire,
-        crate::OutcomeItem::wire_from_terminal_using(&outer, &mut owner).unwrap()
+        crate::outcome::OutcomeItem::wire_from_terminal_using(&outer, &mut owner).unwrap()
     );
     assert!(std::ptr::eq(
         outer
@@ -226,9 +226,9 @@ fn retained_refinement_parity_keeps_native_identity_wire_and_reader_bound() {
         replayed: ReplayResultVerdict::from_category(Category::Violation),
         given: None,
         derived: None,
-        failure: crate::WitnessFailure::Separation {
+        failure: fsl_replay_base::result::WitnessFailure::Separation {
             step: fsl_foundation::witness::SeparationStep::Body,
-            reason: crate::SeparationReason::Refused(crate::SeparationRefusal {
+            reason: fsl_replay_base::result::SeparationReason::Refused(fsl_replay_base::result::SeparationRefusal {
                 code: "invalid_runtime_input".to_owned(),
                 cause: "original-refinement-parity".repeat(64),
                 fields: std::collections::BTreeMap::new(),
@@ -302,9 +302,9 @@ fn retained_refinement_parity_keeps_native_identity_wire_and_reader_bound() {
         output_bytes: 65_536,
     });
     let retained_wire =
-        crate::OutcomeItem::wire_from_terminal_using(&retained.items[0], &mut owner)
+        crate::outcome::OutcomeItem::wire_from_terminal_using(&retained.items[0], &mut owner)
             .expect("the caller funds projection of the retained native cause");
-    let owned_wire = crate::OutcomeItem::wire_from_terminal_using(&owned.items[0], &mut owner)
+    let owned_wire = crate::outcome::OutcomeItem::wire_from_terminal_using(&owned.items[0], &mut owner)
         .expect("the same caller funds the existing owned projection");
     assert_eq!(retained_wire, owned_wire);
     assert_eq!(retained_wire["cause"]["kind"], "replay-parity");
@@ -315,8 +315,8 @@ fn retained_refinement_parity_keeps_native_identity_wire_and_reader_bound() {
         output_bytes: 0,
     });
     assert!(matches!(
-        crate::OutcomeItem::wire_from_terminal_using(&retained.items[0], &mut denied_output),
-        Err(crate::CauseCodecError::OutputAdmission(
+        crate::outcome::OutcomeItem::wire_from_terminal_using(&retained.items[0], &mut denied_output),
+        Err(fsl_replay_base::result::CauseCodecError::OutputAdmission(
             fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { consumed: 0, .. }
         ))
     ));
@@ -367,8 +367,8 @@ fn retained_family_cause_keeps_source_identity_and_funded_wire_parity() {
         },
     );
     assert_eq!(
-        crate::OutcomeItem::wire_from_terminal_using(&retained, &mut owner).unwrap(),
-        crate::OutcomeItem::wire_from_terminal_using(&owned, &mut owner).unwrap(),
+        crate::outcome::OutcomeItem::wire_from_terminal_using(&retained, &mut owner).unwrap(),
+        crate::outcome::OutcomeItem::wire_from_terminal_using(&owned, &mut owner).unwrap(),
     );
     let other = Arc::new(fsl_eval::simulation::model::ClauseOutcome::NotBoolean);
     let returned = RetainedClauseSemanticIncomplete::new(Arc::clone(&other))
@@ -446,7 +446,7 @@ fn a_disposition_marked_unsupported_record_carries_its_diagnostic_and_no_cause()
             "unsupported-requested-capability"
         ))
     );
-    let item = serde_json::to_value(crate::OutcomeItem::from_terminal(&mut record))
+    let item = serde_json::to_value(crate::outcome::OutcomeItem::from_terminal(&mut record))
         .expect("an item is JSON");
     assert!(item.get("cause").is_none(), "{item}");
     assert_eq!(item["diagnostic"]["code"], "unsupported_projection");

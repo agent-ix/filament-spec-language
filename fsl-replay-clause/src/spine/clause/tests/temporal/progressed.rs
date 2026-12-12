@@ -8,8 +8,9 @@
 //! the TC-1299 table, never the evaluator's own output.
 
 use super::*;
+use crate::spine::clause::FiniteWindowReport;
 use fsl_replay_spine::spine::{
-    FiniteWindowReport, ProgressLedger, ProgressLowerBoundary, TemporalIndeterminateReason,
+    ProgressLedger, ProgressLowerBoundary, TemporalIndeterminateReason,
 };
 use fsl_foundation::progress::{
     ContradictedDimension, ProgressAssertion, ProgressClosure, ProgressCompleteness,

@@ -9,6 +9,10 @@ mod wire_replay;
 pub use wire_replay::{derive_state_clause_witness, replay_frame, replay_state_clause};
 
 #[cfg(test)]
+#[path = "../../fsl-replay-spine/src/spine/call_location_fixture.rs"]
+mod call_location_fixture;
+
+#[cfg(test)]
 #[path = "../../tests/support/replay_packages.rs"]
 mod replay_packages;
 #[cfg(test)]

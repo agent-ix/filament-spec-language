@@ -4,7 +4,7 @@
 use crate::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay_base::proof_result::warning_retention_fixtures::{owner, transition, warnings};
 use fsl_replay_base::proof_result::*;
-use crate::OutcomeItem;
+use crate::outcome::OutcomeItem;
 use fsl_foundation::budget::OutputAdmissionFailure;
 use fsl_foundation::BackendId;
 use fsl_foundation::RequestIndex;
@@ -92,7 +92,7 @@ fn warning_retaining_deduplicates_decoded_identity_and_keeps_distinct_pairs() {
 #[trace("FR-226-AC-6")]
 fn warning_retaining_wire_denial_does_not_drain_original_source() {
     let bytes = u64::try_from(fsl_replay_base::proof_result::shared_storage_bytes::<
-        Vec<crate::RecordWarning>,
+        Vec<fsl_replay_base::proof_result::RecordWarning>,
     >())
     .unwrap();
     let mut output = owner(1024, bytes);
@@ -105,7 +105,7 @@ fn warning_retaining_wire_denial_does_not_drain_original_source() {
         Err(AccountingError::OutputOwnerRequired)
     ));
     assert!(
-        matches!(OutcomeItem::wire_from_terminal_using(&record, &mut output), Err(crate::CauseCodecError::OutputAdmission(OutputAdmissionFailure::OutputBytes { consumed, .. })) if consumed == bytes)
+        matches!(OutcomeItem::wire_from_terminal_using(&record, &mut output), Err(fsl_replay_base::result::CauseCodecError::OutputAdmission(OutputAdmissionFailure::OutputBytes { consumed, .. })) if consumed == bytes)
     );
     assert_eq!(native.len(), 1);
     let warning = record.warnings().next().unwrap();

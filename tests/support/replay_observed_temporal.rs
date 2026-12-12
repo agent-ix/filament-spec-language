@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+use crate::temporal_fixture::fixture;
 #![cfg(test)]
 //! Original private observed-temporal source and packet fixtures.
 use crate::clause_request_fixture::document_ref_and_bytes;

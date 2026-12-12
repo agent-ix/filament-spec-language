@@ -1834,6 +1834,9 @@ mod temporal_input_fixture;
 mod witness_fixture;
 #[cfg(test)]
 mod clause_temporal_outcome_tests;
+
+#[cfg(test)]
+mod clause_malformed_trace_outcome_tests;
 #[cfg(test)]
 mod clause_item_cause_tests;
 #[cfg(test)]

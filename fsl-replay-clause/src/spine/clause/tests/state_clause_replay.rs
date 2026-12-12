@@ -39,7 +39,7 @@ fn derive_state_clause_witness(
     wire: ReplayRequestWire,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     limits: fsl_replay_base::bounds::ReplayLimits,
-) -> Result<Option<crate::SeparatingWitnessRecord>, crate::spine::clause::DerivationRefusal> {
+) -> Result<Option<fsl_replay_base::result::SeparatingWitnessRecord>, crate::spine::clause::DerivationRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     crate::derive_state_clause_witness(wire, &packages, envelope, limits)
 }
@@ -286,7 +286,7 @@ fn case_with_comparison_witness(
 
 /// Returns FR-265's comparison record for the same clause-run selection and
 /// documents carried by a replay case.
-fn comparison_witness(clause: &str, documents: &Documents) -> crate::SeparatingWitnessRecord {
+fn comparison_witness(clause: &str, documents: &Documents) -> fsl_replay_base::result::SeparatingWitnessRecord {
     let selection = ClauseSelection {
         name: clause.to_owned(),
         input: documents.observation.clone(),
@@ -343,7 +343,7 @@ fn case_targeting_with_witness(
     source: ReplaySource,
     request_target: ReplayTarget,
     envelope_target: ReplayTarget,
-    witness: Option<crate::SeparatingWitnessRecord>,
+    witness: Option<fsl_replay_base::result::SeparatingWitnessRecord>,
     adjust: impl FnOnce(&mut ReplayRequestWire, &mut (NodeKey, OccurrenceKey)),
 ) -> Case {
     let mut identity = clause_identity(&unit, clause);
@@ -388,7 +388,7 @@ pub(super) fn replay(case: Case) -> Result<StateClauseReplayResult, ReplayRefusa
     replay_state_clause(case.wire, &case.envelope, fsl_replay_base::bounds::ReplayLimits::default())
 }
 
-pub(super) fn witness_arm(result: &StateClauseReplayResult) -> &crate::WitnessArmResult {
+pub(super) fn witness_arm(result: &StateClauseReplayResult) -> &fsl_replay_base::result::WitnessArmResult {
     match result.result() {
         ReplayResult::Witness(arm) => arm,
         ReplayResult::Input(arm) => panic!("expected the witness arm, got {arm:?}"),

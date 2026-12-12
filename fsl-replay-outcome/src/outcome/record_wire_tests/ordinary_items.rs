@@ -12,20 +12,20 @@ use serde_json::Value;
 #[trace("FR-621-AC-33", "FR-621-AC-35")]
 fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader(
 ) -> Result<(), fsl_replay_base::NativeProtocolPrefixRefusal> {
-    use fsl_replay_settle::model_check::settle::{Execution, ResultLabel, Truth};
-    let record = crate::StateGraphRecord {
-        value: crate::TerminalValue::Refuted,
+    use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
+    let record = fsl_replay_base::proof_result::state_graph_record::StateGraphRecord {
+        value: fsl_replay_base::proof_result::TerminalValue::Refuted,
         state_constraint: false,
         label: ResultLabel::Refuted,
-        basis: crate::SettlementBasis::DecisiveCounterexample,
+        basis: fsl_replay_base::proof_result::SettlementBasis::DecisiveCounterexample,
         execution: Execution::Completed,
         truth: Truth::Violated,
-        method: crate::EXPLICIT_STATE,
+        method: fsl_replay_settle::model_check::settle::EXPLICIT_STATE,
         max_depth: None,
         limits: [
-            (crate::ModelCheckLimit::MaxStates, 0),
-            (crate::ModelCheckLimit::MaxTransitions, 0),
-            (crate::ModelCheckLimit::MaxAutomatonStates, 0),
+            (fsl_replay_base::model_check::limits::ModelCheckLimit::MaxStates, 0),
+            (fsl_replay_base::model_check::limits::ModelCheckLimit::MaxTransitions, 0),
+            (fsl_replay_base::model_check::limits::ModelCheckLimit::MaxAutomatonStates, 0),
         ],
         limit_reached: None,
         seed: 0,
@@ -34,9 +34,9 @@ fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader(
         end: None,
         undefined: None,
     };
-    let mut terminal = crate::TerminalRecord::from_value(
+    let mut terminal = fsl_replay_base::proof_result::TerminalRecord::from_value(
         fsl_foundation::RequestIndex::new(0),
-        crate::TerminalValue::Refuted,
+        fsl_replay_base::proof_result::TerminalValue::Refuted,
     );
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
@@ -45,12 +45,12 @@ fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader(
         },
     );
     let item =
-        crate::OutcomeItem::from_state_graph_using(&mut terminal, &record, &mut output_owner)
+        crate::outcome::OutcomeItem::from_state_graph_using(&mut terminal, &record, &mut output_owner)
             .expect("the test owner admits the ordinary state-graph item");
-    let document = crate::OutcomeDocument::settled(crate::Operation::Analyze, None, vec![item])
+    let document = crate::outcome::OutcomeDocument::settled(fsl_replay_base::outcome::label::Operation::Analyze, None, vec![item])
         .with_empty_analyze_members();
     let original = serde_json::json!({
-        "format": crate::OUTCOME_FORMAT,
+        "format": fsl_replay_base::outcome::label::OUTCOME_FORMAT,
         "operation": "analyze",
         "last_stage": null,
         "category": document.category().as_str(),
@@ -65,7 +65,7 @@ fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader(
     candidate["items"][0]["ordinary_detail"] =
         serde_json::from_str(r#"{"ratio":1.25,"small":1e-7}"#).unwrap();
     let bytes = serde_json::to_vec(&candidate).unwrap();
-    let shared = crate::read_outcome_document(&bytes)
+    let shared = crate::outcome::read_outcome_document(&bytes)
         .expect("the original ordinary outcome reader admits these exact scalar values");
     let actual = ordinary(&original_budget(1_000_000, 1_000_000), &bytes, &original)?;
     assert_eq!(actual["items"][0], shared.items()[0]);
@@ -75,7 +75,7 @@ fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader(
     );
     assert!(
         matches!(
-            crate::materialize_recording_read_json(
+            fsl_replay_certificate_check::model_check::replay::native_wire::materialize_recording_read_json(
                 &original_budget(1_000_000, 1_000_000),
                 &Cancel::new(),
                 &bytes,
@@ -83,7 +83,7 @@ fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader(
                 &original,
                 LOCUS,
             ),
-            Err(crate::NativeProtocolPrefixRefusal::NumberHintMismatch { pointer })
+            Err(fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::NumberHintMismatch { pointer })
                 if pointer == "/items/0/ordinary_detail/ratio"
         ),
         "the existing strict operation keeps its original contract"

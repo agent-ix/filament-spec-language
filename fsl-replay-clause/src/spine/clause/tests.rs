@@ -1617,7 +1617,7 @@ fn checked_invariant_and_call_fault_both_report_the_same_internal_failure_shape(
     );
     let fault = match mapped {
         Err(fault) => match *fault {
-            super::super::RunRefusal::Fault(fault) => fault,
+            fsl_replay_spine::spine::RunRefusal::Fault(fault) => fault,
             other => panic!("expected RunRefusal::Fault, got {other:?}"),
         },
         Ok(outcome) => panic!("expected Err(Fault(..)), got {outcome:?}"),
@@ -4485,7 +4485,6 @@ mod invocation_parameters;
 
 mod layers;
 mod link_replay;
-mod malformed_trace;
 mod model_gate;
 
 mod one_source;
@@ -4493,7 +4492,6 @@ mod operation_contract_run;
 mod ordered_end_positions;
 mod postcondition_range;
 mod pre_call_invocation;
-mod protocol_premises;
 pub(super) mod receiver_frames;
 mod refinement;
 mod run_identity;

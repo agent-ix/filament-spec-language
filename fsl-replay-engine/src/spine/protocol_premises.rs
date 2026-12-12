@@ -9,6 +9,9 @@ use fsl_package::protocol_view::protocol_view;
 
 use crate::protocol_analysis::{choice_premises, pair_channels, PremiseRefusal, ProtocolPremises};
 
+#[cfg(test)]
+mod tests;
+
 /// Groups (a) and (b) of the clause `protocol`, read only through
 /// `fsl_package::protocol_view` (PA-3). Groups (c) and (d) are `None`:
 /// no premise is inferred (PA-8).
