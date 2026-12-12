@@ -16,6 +16,7 @@ mod product_action;
 mod proof_result;
 mod reference_budget;
 mod reference_codec;
+mod request;
 mod result;
 pub mod shared_wire;
 mod solver_status;
@@ -85,12 +86,23 @@ mod hybrid_replay {
     mod locus;
     mod poly;
     mod real;
+    mod record;
+    #[cfg(test)]
     pub(crate) mod stack;
     pub(crate) mod trace;
+    mod vocabulary;
+
+    pub use record::{ExactCheck, ExactRecord, ReplayRecord, StaticCheck, StaticReplay};
+    pub use trace::{
+        ExactInterval, HybridTrace, HybridWireRefusal, TraceBefore, TraceJump, TraceState,
+    };
+    pub use vocabulary::UnsupportedConstruct;
 }
 
 mod instance_records {
     mod vocabulary;
+
+    pub use vocabulary::{Combined, InstanceRecordStep, InstanceVerdict};
 }
 
 mod model_check {

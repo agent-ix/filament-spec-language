@@ -22,6 +22,24 @@ pub(crate) mod statistical_wire;
 mod unspelled;
 pub(crate) mod wire_values;
 
+pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
+pub(crate) use counterexample::ProtocolWireKind;
+pub use counterexample::{CounterexampleWireError, TemporalCounterexampleReadRefusal};
+pub use diagnostic::OutcomeDiagnostic;
+pub use label::{undefined_reason, ItemLabel, ResultLimit, Stop, OUTCOME_SCHEMA_1};
+pub use locus::{OutcomeLocus, WireLocus};
+pub use recording::read_recording_result_entry;
+pub use recording_vocabulary::{
+    ConformanceClosureOutput, ConformanceGlobalOutput, ConformanceInstanceRecoveryOutput,
+    ConformanceMessageBoundOutput, ConformanceObligationOutput, ConformanceProjectionOutput,
+    ConformanceRecordingIdentity, ConformanceRecoveryOutcome, ConformanceReplayOutput, NoPrefix,
+    OutcomeReadError, ProtocolConformanceFrame, PublishedGlobal, PublishedPrefix,
+    PublishedRecording, RecordingConformanceOutput, RecordingResultCause,
+};
+pub use statistical_wire::statistical_verdict_wire;
+pub use unspelled::UnspelledMember;
+pub use wire_values::{StateGraphInstance, TaskTransitionWire};
+
 #[cfg(test)]
 mod selection_pair_tests {
     use super::diagnostic::OutcomeDiagnostic;

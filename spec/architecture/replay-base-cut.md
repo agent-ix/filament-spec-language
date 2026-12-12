@@ -1,7 +1,7 @@
 # Replay base extraction
 
-Prepared against `f2c7725c4c7bb5ba9b2903f3368c06120cf5e9b8` for ADR-039's
-combined base and spine cut. The source boundaries are the longest-prefix
+ADR-039 extracts the base and spine in two commits in one PR.
+The source boundaries are the longest-prefix
 `envelopes` and `spine` ownership in `replay-split.toml`, including its
 item-level outcome rows. This document is an execution checklist, not a new
 boundary rule or a readiness count.
@@ -23,14 +23,34 @@ boundary rule or a readiness count.
   ADR-011 `6`; rank 0 is enforced by the split plans, not a new layer name.
 - `replay-base-split.toml` is an inactive source-root plan for the extracted
   base. It gives mixed parents only base children. Its direction ceilings
-  are zero. The inactive cycle value 19 is a placeholder within the existing
-  combined budget, not a new allowance. At activation measure all three source
-  roots and split the pre-cut cycle budget between their plans: the three
+  are zero. Both inactive cycle shares start unassigned. At activation
+  measure all three source roots and split the pre-cut cycle budget. The three
   `scc_modules` ceilings for base, spine and the retained facade must sum to
   no more than the then-current pre-cut ceiling (19 at this preparation
   revision). Never duplicate an allowance between the active plans.
 - `replay-spine-split.toml` is the corresponding inactive rank-1 plan. Its
   cycle allowance is unassigned until measurement at the physical cut.
+
+Reconcile the following mixed parents with the landed source before registration.
+
+- Move `request.rs` and its `package` subtree to base. Keep the decoder,
+  its test module and the test-only omitted-stage oracle together above base.
+  Replace the decoder's parent glob with explicit imports. The call-site
+  and call-requirement prefixes have no source children in the prepared
+  request tree. Register only actual rank-1 children at the cut.
+- Retain `hybrid_replay::{record,trace,vocabulary}` with their data peers
+  in base. Keep the stack helper test-only. Keep byte accounting in
+  `result.rs` and the exact and static checkers in the facade. Move
+  `proof_result::{bound_dimension,vocabulary}` with their parent.
+- For F, keep the clause exports and the three protocol exports
+  (`arena_names`, `replay_protocol_analysis`, `ProtocolReplayRefusal`) in
+  the facade. Resolve the remaining refinement exports independently.
+- Retain the higher tests in `application` (executor counts and division),
+  `spine::call_site` (request decoding), `spine::bind` (executor fixtures)
+  and `spine::lifecycle` (recompile refusals) at their caller boundary.
+  Keep the timed, shared-world and refinement fixtures with the facade.
+  They name higher APIs and have no rank-1 callers. Check doctest imports
+  separately, including the refusal and compile-fail controls.
 
 The base's `statistical::witness::vocabulary` registration includes the
 landed `WitnessReader` interface and its input-independent timed refusal
@@ -159,17 +179,20 @@ snapshot, raise a ceiling, or split source merely to satisfy a size number.
 
 ## Validation for the actual extraction PR
 
-For lane readiness, use ix-build with explicit `--units 2 --memory 8GiB`,
-Cargo `-j 2` and `--test-threads=2` under the shared-host allocation.
-Check the new base, spine, facade and each other touched crate separately
-with default features and `--all-targets`. Run focused tests for the affected
+Use ix-build with `--units 4 --memory 14GiB`, Cargo `-j 4` and
+`--test-threads=4`. Use `--units 2` for arch-lint. Check the new base,
+spine, facade, each other touched crate and every consumer of a moved item
+separately with default features and `--all-targets`. Run focused tests for the affected
 behavior and criteria, including the widened-item guard and loader cases; preserve
 valid existing evidence when bodies are unchanged. Do not add tests merely
 to pin a file move, rename or former path. Review the actual facade diff,
 consumer source references and FR-1051 classifications. Obtain one fresh
 independent combined-boundary review; its record stays on the ticket.
 
-Submit the ready cut to the QSL-4540 merge train. The train owns the batch's
+Before READY, compare crate-split, layering, trusted-base and the size and
+panic ratchets with current main. Resolve new findings in source. Record
+the main SHA, standalone pass count and focused filters on QSL-4540.
+The train owns the batch's
 workspace all-target compile and final architecture/ratchet guards against
 the batch's recorded base. Its focused union includes applicable high-risk
 source/package parity, false-claim and negative controls, bytes, work and
@@ -177,8 +200,7 @@ cancellation, moved-test discovery and independent package visibility checks.
 Feature configurations beyond defaults require a changed-path reason, not
 a blanket full-suite or all-feature sweep. READY queues the combined astra
 review; high-risk integration requires REVIEWED PASS at that same head.
-Do not duplicate the train checks as per-PR lane gates
-or merge the cut directly. Integrate main only for a real conflict or the
+Leave integration to the train. Integrate main only for a real conflict or the
 train's integration step. Keep unrelated pre-existing defects with their
 owning tickets and fix forward any breakage caused by this cut.
 

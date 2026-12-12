@@ -4,6 +4,7 @@
 pub(crate) mod assumption_witness;
 pub(crate) mod axes;
 mod basis_wire;
+pub(crate) mod bound_dimension;
 pub(crate) mod certificate_locus;
 pub(crate) mod certificate_refusals;
 pub(crate) mod certificate_rule;
@@ -12,8 +13,6 @@ pub(crate) mod closed_form_outcome;
 pub(crate) mod cross_check_vocabulary;
 pub(crate) mod failed_step;
 pub(crate) mod graph_replay_values;
-pub(crate) mod hybrid_record;
-pub(crate) mod hybrid_trace;
 pub(crate) mod native_prefix_refusal;
 mod plugin_refusal;
 pub(crate) mod proof_certificate;
@@ -31,6 +30,7 @@ pub(crate) mod state_graph_certificate;
 pub(crate) mod state_graph_record;
 mod tool_failure;
 pub(crate) mod verdict_label;
+pub(crate) mod vocabulary;
 pub(crate) mod warning_retention;
 mod wire_members;
 
