@@ -1023,6 +1023,7 @@ pub fn preflight_model_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexampl
     "FR-128-AC-13",
     "FR-128-AC-20"
 )]
+#[implements("FR-1051-AC-4", "FR-1051-AC-20")]
 pub fn check_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     input: TraceInput<'_, P>,
     package: &CheckedPackage,
@@ -1122,6 +1123,7 @@ pub fn check_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
 }
 
 /// Preserve the trace's original cancellation if compilation stopped.
+#[implements("FR-128-AC-20")]
 pub fn trace_refusal<P: FamilyPayload>(
     input: &TraceInput<'_, P>,
     error: ReplayRefusal,
@@ -1129,6 +1131,7 @@ pub fn trace_refusal<P: FamilyPayload>(
     original_cancellation(input.cancel, error)
 }
 
+#[implements("FR-128-AC-20")]
 fn original_cancellation(cancel: &Cancel, error: ReplayRefusal) -> ReplayRefusal {
     if error.code() == Code::Cancelled {
         if let Some(cause) = cancel.tripped() {
@@ -1535,6 +1538,7 @@ pub fn preflight_protocol_trace<
 /// }
 /// ```
 #[implements("FR-217-AC-1", "FR-217-AC-2", "FR-217-AC-3", "FR-217-AC-10")]
+#[implements("FR-1051-AC-4", "FR-1051-AC-20")]
 pub fn check_protocol_trace<
     P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
 >(
