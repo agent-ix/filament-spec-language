@@ -7,6 +7,31 @@ use fsl_replay::ProbabilityKeyAdmission;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+#[cfg(test)]
+mod funded_key_tests;
+
+/// Supplies native operations on the accounting views the producer already uses.
+pub(super) struct NativeProbabilityOperations;
+
+impl crate::exact_probabilistic::route::ProbabilityOperations for NativeProbabilityOperations {
+    type Admission<'a> = NativeProbabilityAdmission<'a>;
+
+    fn admission<'a>(
+        &self,
+        meter: &'a mut filament_exact::Meter,
+        storage: &'a mut u64,
+        storage_bound: u64,
+        cancel: &'a Cancel,
+    ) -> Self::Admission<'a> {
+        NativeProbabilityAdmission::new(ProbabilityKeyAdmission::new(
+            meter,
+            storage,
+            storage_bound,
+            cancel,
+        ))
+    }
+}
+
 /// Native operations on an existing probability admission. This adapter owns
 /// neither a replacement meter nor a replacement cumulative storage count.
 pub(super) struct NativeProbabilityAdmission<'a>(ProbabilityKeyAdmission<'a>);

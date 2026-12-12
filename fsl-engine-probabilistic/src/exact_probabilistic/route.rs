@@ -35,6 +35,24 @@ use num_traits::Zero;
 
 use super::digital;
 
+/// The caller's native operations on each existing probability accounting view.
+///
+/// A view borrows the supplied meter, cumulative storage and cancellation. The
+/// caller never substitutes a new work allowance or resets the storage prefix.
+pub trait ProbabilityOperations {
+    /// A native view borrowing one original caller scope.
+    type Admission<'a>: FundedProbability<'a>;
+
+    /// Borrow the original scope for one or more native operations.
+    fn admission<'a>(
+        &self,
+        meter: &'a mut filament_exact::Meter,
+        storage: &'a mut u64,
+        storage_bound: u64,
+        cancel: &'a Cancel,
+    ) -> Self::Admission<'a>;
+}
+
 /// Native identity operations funded by the caller's original probability scope.
 ///
 /// Implementations retain the original meter, cumulative storage, cancellation
