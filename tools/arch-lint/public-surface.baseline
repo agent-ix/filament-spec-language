@@ -41340,8 +41340,8 @@ origin	fsl-replay	method	contract_check::ContractClaim::bound
 baseline	fsl-replay	method	contract_check::ContractClaim::bound
 origin	fsl-replay	method	contract_check::ContractClaim::claim
 baseline	fsl-replay	method	contract_check::ContractClaim::claim
-origin	fsl-replay	method	contract_check::ContractClaim::refusal
-baseline	fsl-replay	method	contract_check::ContractClaim::refusal
+origin	fsl-replay	function	contract_check::contract_claim_refusal
+baseline	fsl-replay	function	contract_check::contract_claim_refusal
 origin	fsl-replay	method	contract_check::ContractClaim::subject
 baseline	fsl-replay	method	contract_check::ContractClaim::subject
 origin	fsl-replay	method	contract_check::ContractForm::as_str
