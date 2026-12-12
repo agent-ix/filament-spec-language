@@ -569,6 +569,7 @@ fn unbounded_operation_contract_item_is_written_requires_bound() {
     );
     assert_eq!(item["category"], "unsupported", "{item}");
     let record = &item["record"];
+    assert_eq!(record["backend"], "contract-checker", "{item}");
     assert_eq!(record["settled_by"], "disposition", "{item}");
     assert_eq!(record["result"], "unsupported", "{item}");
     assert_eq!(
@@ -585,8 +586,8 @@ fn unbounded_operation_contract_item_is_written_requires_bound() {
     members.sort_unstable();
     assert_eq!(
         members,
-        ["diagnostic", "result", "settled_by"],
-        "a disposition has no backend, basis or certification: {item}"
+        ["backend", "diagnostic", "result", "settled_by"],
+        "the checker's disposition keeps its backend without basis or certification: {item}"
     );
 }
 
