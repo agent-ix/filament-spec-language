@@ -638,13 +638,20 @@ fn construct_enablers(packages: &[PackageDependencies]) -> Vec<String> {
     found
 }
 
-/// FR-400-AC-1: `fsl-semantics-check` is the only crate that enables
-/// `filament-checked`'s `construct` feature, in any table.
+/// FR-400-AC-1: only `fsl-semantics-check` enables `construct` in a shipped
+/// dependency; `fsl-eval-kernel` enables it only in its dev-dependencies for
+/// differential test inputs.
 #[trace("FR-400-AC-1", "TC-390")]
 #[test]
-fn only_fsl_semantics_check_enables_the_construct_feature() {
+fn only_fsl_semantics_check_ships_the_construct_feature() {
     let enablers = construct_enablers(&workspace_dependencies());
-    assert_eq!(enablers, ["fsl-semantics-check in [dependencies]"]);
+    assert_eq!(
+        enablers,
+        [
+            "fsl-eval-kernel in [dev-dependencies]",
+            "fsl-semantics-check in [dependencies]"
+        ]
+    );
 }
 
 /// FR-400-AC-1: a fixture manifest in which `fsl-eval` enables `construct`
