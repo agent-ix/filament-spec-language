@@ -33,6 +33,7 @@
 //!   product-closure checker, SMT encoders, plan policy).
 
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
+use fsl_replay::plan_certificate::{RetainedPlanSemanticIncomplete, RuleStop};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -47,11 +48,11 @@ use fsl_analyze::plan_search::{
     search, CertificateOutcome, PlanCertificateChecker, PlanLengths, PlanSearchLimits,
     PlanSearchRequest, PlanStatus, PlanStopCause,
 };
-use fsl_analyze::plan_source::SourcePlan;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ModelSystem, PopulationUniverse};
 use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
+use fsl_replay::plan_certificate::CheckedPlanReader;
 use fsl_replay::{
     check_closure, check_components, check_product_closure, encode_hyper_query,
     encode_temporal_smt_query, ClosureCertificate, ComponentCertificate, HyperQueryRequest,
@@ -74,7 +75,7 @@ use crate::shared_world::ModelDocuments;
 
 struct AcceptCertificate;
 
-impl PlanCertificateChecker for AcceptCertificate {
+impl PlanCertificateChecker<RuleStop, RetainedPlanSemanticIncomplete> for AcceptCertificate {
     fn check(
         &mut self,
         _system: &ModelSystem<'_>,
@@ -82,7 +83,7 @@ impl PlanCertificateChecker for AcceptCertificate {
         _budget: fsl_foundation::budget::Budget,
         _cancel: &Cancel,
         _plan_value: Option<&filament_exact::Rational>,
-    ) -> Result<CertificateOutcome, PlanStopCause> {
+    ) -> Result<CertificateOutcome, PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete>> {
         Ok(CertificateOutcome::Accepted)
     }
 }
@@ -1235,9 +1236,14 @@ fn check_plan_policies(cases: &[Case]) {
                     .map_err(|failure| format!("{failure:?}"))?;
                 let node = &library.package.checked().temporal_clauses()[0];
                 let synthesis = &library.package.checker_record().syntheses()[0];
-                let mut rules =
-                    SourcePlan::new(&library.package, synthesis, &system, vec![node], UNLIMITED)
-                        .map_err(|error| format!("{error:?}"))?;
+                let mut rules = CheckedPlanReader::new(
+                    &library.package,
+                    synthesis,
+                    &system,
+                    vec![node],
+                    UNLIMITED,
+                )
+                .map_err(|error| format!("{error:?}"))?;
                 let mut checker = AcceptCertificate;
                 search(
                     &system,
@@ -2056,7 +2062,7 @@ fn plan_policy_refuses_conflicting_identity() {
     let node = &library.package.checked().temporal_clauses()[0];
     let synthesis = &library.package.checker_record().syntheses()[0];
 
-    let rules = SourcePlan::new(&library.package, synthesis, &system, vec![node], UNLIMITED)
+    let rules = CheckedPlanReader::new(&library.package, synthesis, &system, vec![node], UNLIMITED)
         .map(|_| ())
         .map_err(|error| format!("{error:?}"));
     let listed = system
@@ -2095,7 +2101,7 @@ fn a_conflict_outside_the_over_type_refuses_nothing() {
         panic!("an object type: {over:?}");
     };
 
-    SourcePlan::new(&library.package, synthesis, &system, vec![node], UNLIMITED)
+    CheckedPlanReader::new(&library.package, synthesis, &system, vec![node], UNLIMITED)
         .map(|_| ())
         .expect("the plan rules admit the subject");
     let listed = system
