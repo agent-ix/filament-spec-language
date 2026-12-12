@@ -758,6 +758,7 @@ pub mod spine {
         ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT,
     };
     pub(crate) mod protocol_premises;
+    pub use protocol_premises::protocol_premises_from_view;
     mod protocol_structure;
     pub use protocol_structure::{arena_names, replay_protocol_analysis, ProtocolReplayRefusal};
     #[cfg(test)]

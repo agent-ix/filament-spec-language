@@ -6,9 +6,10 @@
 use super::frame_replay::unit_for;
 use super::*;
 use crate::protocol_analysis::{
-    choice_premises, pair_channels, protocol_premises_from_view, CapacityPremise, DeliveryPremise,
+    choice_premises, pair_channels, CapacityPremise, DeliveryPremise,
     OrderingPremise, OverflowPremise, PremiseRefusal,
 };
+use crate::spine::protocol_premises_from_view;
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
 };
