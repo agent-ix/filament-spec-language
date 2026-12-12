@@ -196,7 +196,18 @@ impl Policy {
             ] {
                 let mut seen = BTreeSet::new();
                 for edge in edges {
-                    if !known.contains(edge.as_str()) {
+                    if edge.is_empty() {
+                        return Err(invalid(format!(
+                            "{} has empty {kind} policy target",
+                            rule.name
+                        )));
+                    }
+                    if !known.contains(edge.as_str())
+                        && policy
+                            .governed_prefixes
+                            .iter()
+                            .any(|prefix| edge.starts_with(prefix))
+                    {
                         return Err(invalid(format!(
                             "{} has unknown {kind} policy target {edge}",
                             rule.name
@@ -329,7 +340,7 @@ impl Policy {
         })
     }
 
-    #[implements("FR-059-AC-12", "FR-059-AC-14", "FR-059-AC-15")]
+    #[implements("FR-059-AC-12", "FR-059-AC-13", "FR-059-AC-14", "FR-059-AC-15")]
     fn check(&self, metadata: &Value) -> Result<Vec<String>> {
         let malformed = || Error::new(Code::InvalidMetadata, "unexpected cargo metadata shape");
         let packages = metadata["packages"].as_array().ok_or_else(malformed)?;
@@ -360,6 +371,24 @@ impl Policy {
                 continue;
             };
             let dependencies = package["dependencies"].as_array().ok_or_else(malformed)?;
+            let declared: BTreeSet<_> = dependencies
+                .iter()
+                .map(|dependency| dependency["name"].as_str().ok_or_else(malformed))
+                .collect::<Result<_>>()?;
+            for (kind, targets) in [
+                ("normal", &rule.normal),
+                ("dev", &rule.dev),
+                ("build", &rule.build),
+            ] {
+                for target in targets {
+                    if !known.contains(target.as_str()) && !declared.contains(target.as_str()) {
+                        return Err(invalid(format!(
+                            "{} has unknown {kind} policy target {target}",
+                            rule.name
+                        )));
+                    }
+                }
+            }
             let mut normal = BTreeSet::new();
             for dependency in dependencies {
                 let target = dependency["name"].as_str().ok_or_else(malformed)?;

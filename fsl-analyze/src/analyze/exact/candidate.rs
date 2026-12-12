@@ -17,6 +17,9 @@ mod canonical_vectors_tests;
 #[cfg(test)]
 mod native_reservation_observer;
 
+#[cfg(all(test, feature = "test-support"))]
+mod private_probability_scenarios;
+
 /// Supplies native operations on the accounting views the producer already uses.
 #[derive(Clone, Copy)]
 pub(super) struct NativeProbabilityOperations;

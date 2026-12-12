@@ -492,8 +492,24 @@ fn invalid_or_missing_policies_fail_instead_of_skipping_the_check() {
             "duplicate normal policy edge lower",
         ),
         (
-            POLICY.replace("normal = [\"lower\"]", "normal = [\"missing\"]"),
-            "unknown normal policy target missing",
+            POLICY.replace("normal = [\"lower\"]", "normal = [\"\"]"),
+            "empty normal policy target",
+        ),
+        (
+            POLICY.replace("dev = [\"upper\"]", "dev = [\"\"]"),
+            "empty dev policy target",
+        ),
+        (
+            POLICY.replace("build = []", "build = [\"\"]"),
+            "empty build policy target",
+        ),
+        (
+            POLICY.replace("normal = [\"lower\"]", "normal = [\"fsl-missing\"]"),
+            "unknown normal policy target fsl-missing",
+        ),
+        (
+            POLICY.replace("normal = [\"lower\"]", "normal = [\"unlisted\"]"),
+            "unknown normal policy target unlisted",
         ),
     ] {
         let dir = fixture();
@@ -503,6 +519,40 @@ fn invalid_or_missing_policies_fail_instead_of_skipping_the_check() {
     let dir = fixture();
     fs::remove_file(dir.path().join("spec/architecture/layering.toml")).unwrap();
     assert_result(run(dir.path()), 3, "layering.toml");
+}
+
+#[trace("FR-059-AC-13")]
+#[test]
+fn unlisted_third_party_policy_targets_are_valid() {
+    let dir = fixture();
+    let mut vendors = Vec::new();
+    for name in ["serde", "base64"] {
+        let vendor = tempfile::tempdir().unwrap();
+        write(
+            vendor.path(),
+            "Cargo.toml",
+            &format!(
+                "[workspace]\n[package]\nname = {name:?}\nversion = \"0.1.0\"\nedition = \"2021\"\n"
+            ),
+        );
+        write(vendor.path(), "src/lib.rs", "");
+        vendors.push(vendor);
+    }
+    let policy = POLICY
+        .replace("normal = []", "normal = [\"serde\"]")
+        .replace("dev = [\"upper\"]", "dev = [\"upper\", \"base64\"]");
+    write(dir.path(), "spec/architecture/layering.toml", &policy);
+    let serde_path = format!("{{ path = {:?} }}", vendors[0].path());
+    let base64_path = format!("{{ path = {:?} }}", vendors[1].path());
+    edge(dir.path(), "lower", "dependencies", "serde", &serde_path);
+    edge(
+        dir.path(),
+        "lower",
+        "dev-dependencies",
+        "base64",
+        &base64_path,
+    );
+    assert_result(run(dir.path()), 0, "PASS");
 }
 
 #[trace("FR-059-AC-14")]

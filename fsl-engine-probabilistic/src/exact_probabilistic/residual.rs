@@ -2676,8 +2676,16 @@ impl ConcreteRun {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod stack_tests;
+
+#[cfg(feature = "test-support")]
+pub(super) fn run_private_scenario<'model, S: super::private_scenarios::Scenario<'model>>(
+    name: &str,
+    scenario: &mut S,
+) -> bool {
+    stack_tests::run_scenario(name, scenario)
+}
 
 #[cfg(test)]
 mod tests;

@@ -4,8 +4,6 @@
 use crate::exact_probabilistic::route::ProbabilityFunding;
 use filament_exact::{IntegerDecimalBudget, Reservation};
 use fsl_eval::simulation::model::ModelKeyError;
-#[cfg(test)]
-use fsl_replay::ProbabilityKeyAdmission;
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use fsl_replay_base::probability_certificate::region_key::types::ClockPlace;
 use fsl_replay_base::product_action::Schedule;
@@ -431,37 +429,17 @@ fn intersect_corner<'fund>(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use filament_exact::Cancel;
-    use ix_trace_rs::trace;
-
-    #[trace("FR-204-AC-10", "FR-204-AC-45")]
-    #[test]
-    fn general_native_proposal_relation_does_not_allocate_its_configured_scalar_ceiling() {
-        let ready = Geometry {
-            live: vec![0],
-            region: Region::of(&[2], &[fsl_replay::ClockPlace::Integer(0)]).unwrap(),
-            corner: vec![0],
-        };
-        let windows = [Region::of(&[2], &[fsl_replay::ClockPlace::Integer(1)]).unwrap()];
-        let mut retained = None;
-        for scalar_bits in [64, 1 << 20] {
-            let cancel = Cancel::new();
-            let mut meter =
-                crate::exact_probabilistic::unbounded::default_refinement_meter(&cancel);
-            let mut storage = 91;
-            let mut admission =
-                ProbabilityKeyAdmission::new(&mut meter, &mut storage, 4096, &cancel);
-            assert!(
-                !has_distinct_proposals(&ready, &windows, scalar_bits, &mut admission).unwrap()
-            );
-            drop(admission);
-            if let Some(previous) = retained {
-                assert_eq!(storage, previous);
-            }
-            retained = Some(storage);
-        }
-    }
+#[cfg(feature = "test-support")]
+pub(super) fn run_scenario<
+    'model,
+    S: crate::exact_probabilistic::private_scenarios::Scenario<'model>,
+>(
+    name: &str,
+    scenario: &mut S,
+) -> bool {
+    tests::run_scenario(name, scenario)
 }
+
+#[cfg(feature = "test-support")]
+#[path = "law_cell_tests.rs"]
+mod tests;
