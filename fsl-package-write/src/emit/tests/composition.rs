@@ -1782,3 +1782,26 @@ fn a_diamond_reads_each_completed_dependency_once() {
     assert!(admitted.package(&shared.identity).is_some());
     assert_eq!(crate::read::strict_read_count() - before, 4);
 }
+
+#[trace("FR-640-AC-17")]
+#[test]
+fn a_raw_link_cannot_pair_a_dependency_with_another_graphs_bytes() {
+    use fsl_package_base::internal::checked_package::{direct_selection, linked};
+    use std::collections::BTreeMap;
+
+    let original = dependency("test/base", POSITIVE);
+    let different = dependency("test/base", &POSITIVE.replace("> 0", "> 1"));
+    let expected = emit_checked(&original.package).expect("original");
+    let replacement = emit_checked(&different.package).expect("other graph");
+    assert_ne!(expected.package().bytes(), replacement.package().bytes());
+    let id = original.identity;
+    let forged = linked(
+        root_graph(),
+        BTreeMap::from([(id.clone(), Arc::clone(&original.package))]),
+        BTreeMap::from([(id.clone(), direct_selection(original.package))]),
+        BTreeMap::from([(id.clone(), Arc::new(replacement))]),
+        BTreeSet::from([id.clone()]),
+    );
+    let request = crate::EmitRequest::new(ceiling()).linked(&id);
+    assert!(crate::emit(&forged, &request).is_none(), "unbound link was readable");
+}
