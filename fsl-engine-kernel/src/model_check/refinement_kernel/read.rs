@@ -4,10 +4,12 @@
 use filament_checked::model::refinement::CheckedHistoryRow;
 use filament_checked::model::refinement::CheckedStepTarget;
 use filament_semantic_value::fairness::FairnessConstraint;
-use fsl_replay::refinement_data::{ObjectMappingView, RefinementMemberView, StepMappingView};
-use fsl_replay::{
+use fsl_replay_base::refinement::read::vocabulary::{
     FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
     RefinementRead, StepMapping,
+};
+use fsl_replay_base::refinement::read::vocabulary::{
+    ObjectMappingView, RefinementMemberView, StepMappingView,
 };
 use fsl_semantics::check::{AbstractSide, AbstractStepClass, RefinementFairness};
 use ix_trace_rs::implements;
@@ -219,7 +221,7 @@ pub(super) fn step_target(row: &dyn StepMapping) -> MappingTarget<'_> {
             CheckedStepTarget::Any => MappingTarget::Any,
         },
         StepMappingView::Package(owner) => match &owner.target {
-            fsl_replay::refinement_data::PackageTarget::Operation(operation) => {
+            fsl_replay_base::refinement::package::vocabulary::Target::Operation(operation) => {
                 MappingTarget::Abstract {
                     operation: &operation.key,
                     target_type: Some(&operation.target_type),
@@ -232,9 +234,11 @@ pub(super) fn step_target(row: &dyn StepMapping) -> MappingTarget<'_> {
                     binds_result: operation.binds_result,
                 }
             }
-            fsl_replay::refinement_data::PackageTarget::Stutter => MappingTarget::Stutter,
-            fsl_replay::refinement_data::PackageTarget::Any => MappingTarget::Any,
-            fsl_replay::refinement_data::PackageTarget::ProtocolNode {
+            fsl_replay_base::refinement::package::vocabulary::Target::Stutter => {
+                MappingTarget::Stutter
+            }
+            fsl_replay_base::refinement::package::vocabulary::Target::Any => MappingTarget::Any,
+            fsl_replay_base::refinement::package::vocabulary::Target::ProtocolNode {
                 protocol,
                 node,
                 arguments,

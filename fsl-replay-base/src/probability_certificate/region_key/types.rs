@@ -3,6 +3,9 @@
 
 use serde_json::Value;
 
+use crate::probability_certificate::monitor_member::MonitorMember;
+use crate::probability_certificate::vocabulary::DigitalTail;
+
 /// Where one clock lies, in base units.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClockPlace {
@@ -74,4 +77,31 @@ pub struct Corner {
     pub coordinates: Vec<u64>,
     /// Ticks per base unit in which the coordinates are counted.
     pub ticks_per_unit: u64,
+}
+
+/// The checked semantic components of one region or boundary-region key.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RegionKey {
+    /// The checked claim's `over` binding, or `None` when there is no binding.
+    pub binding: Option<Value>,
+    /// The complete non-clock simulation-state form.
+    pub discrete: Value,
+    /// FR-196's closed time-unit form.
+    pub unit: Value,
+    /// The FR-196 LCD scale of the constraint constants.
+    pub scale: u64,
+    /// Every model clock; the encoder orders them by their identity bytes.
+    pub clocks: Vec<RegionClock>,
+    /// The clocks the claim adds.
+    pub claim_clocks: Vec<ClaimClock>,
+    /// TS-5 tail control for the state.
+    pub tail: DigitalTail,
+    /// The checked claim's monitor state, or `None` when it has no monitor.
+    pub monitor: Option<MonitorMember>,
+    /// The checked claim's exact measure accumulator, if present.
+    pub accumulator: Option<Value>,
+    /// The actual pending draw control, if present.
+    pub pending: Option<Value>,
+    /// The corner, for a boundary-region key; `None` for a region key.
+    pub corner: Option<Corner>,
 }

@@ -137,11 +137,11 @@ fn b_response_time_results(
                 &(match &task.wcet {
                     Wcet::Single(budget) | Wcet::Dual { hi: budget, .. } => budget,
                 })
-                    .div(match &task.arrival {
-                        Arrival::Periodic { period } => period,
-                        Arrival::Sporadic { min_interarrival } => min_interarrival,
-                    })
-                    .expect("positive period"),
+                .div(match &task.arrival {
+                    Arrival::Periodic { period } => period,
+                    Arrival::Sporadic { min_interarrival } => min_interarrival,
+                })
+                .expect("positive period"),
             )
         });
         assert_eq!(utilization, load);

@@ -27,7 +27,7 @@ use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
-use fsl_replay::ModelCheckLimit;
+use fsl_replay_base::model_check::limits::ModelCheckLimit;
 use ix_trace_rs::implements;
 
 use super::digital::source_collections::{state_admission, SourceMap, SourceSet, StateAdmission};

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original native accounting views for caller-owned probability fixtures.
+use fsl_replay::{NativeGeneralLongRunControl, NativeRegionKey};
 use ix_trace_rs::implements;
 
 /// Native fixture operations borrowing the producer's original accounting scope.
@@ -137,6 +138,58 @@ impl<'a> fsl_analyze::exact_probabilistic::route::ProbabilityFunding<'a>
         identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Result<filament_canonical::Document, fsl_eval::simulation::model::ModelKeyError> {
         self.0.read_identity(bytes, identity)
+    }
+
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
+    fn ordinary_region_key(
+        &mut self,
+        key: &fsl_replay::RegionKey,
+        model: &[u8],
+        clocks: &[Vec<u8>],
+        binding: Option<&filament_exact::ObjectReference>,
+        unit: &filament_exact::NodeKey,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<fsl_replay::ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
+        key.encode_from_canonical_with_budget(
+            model,
+            clocks,
+            binding,
+            unit,
+            identity,
+            &mut self.0,
+            cancel,
+        )
+    }
+
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
+    fn pending_product_key(
+        &mut self,
+        key: &fsl_replay::ProbabilityProductKey,
+        pending: &[u8],
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<fsl_replay::ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
+        fsl_replay::pending_product_key_with_budget(key, pending, identity, &mut self.0, cancel)
+    }
+
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
+    fn activated_product_key(
+        &mut self,
+        key: &fsl_replay::ProbabilityProductKey,
+        instance: &filament_exact::ObjectReference,
+        phase: fsl_replay::ActivationPhase,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<fsl_replay::ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
+        fsl_replay::activated_product_key_with_budget(
+            key,
+            instance,
+            phase,
+            identity,
+            &mut self.0,
+            cancel,
+        )
     }
 
     #[implements("FR-204-AC-45")]

@@ -8,10 +8,11 @@
 use filament_exact::Meter;
 use fsl_eval::hyper::{ComponentStep, HyperTransition, ParameterBinding};
 use fsl_eval::temporal::{evaluate_projected_prefix, TemporalOutcome};
-use fsl_replay::{
-    BoundCovers, HyperCounterexample, HyperCounterexampleKind, HyperOutcome, ModelCheckLimit,
-    StepMark,
+use fsl_replay_base::model_check::hyper_counterexample::{
+    HyperCounterexample, HyperCounterexampleKind, StepMark,
 };
+use fsl_replay_base::model_check::hyper_outcome::{BoundCovers, HyperOutcome};
+use fsl_replay_base::model_check::limits::ModelCheckLimit;
 
 use super::{
     exhausted, fault, tree_path, widen, InstanceRun, Positions, ProductStateId, RetainedEdge, Run,

@@ -1499,7 +1499,10 @@ pub(crate) fn run(root: &Path, plan_path: &Path) -> Result<(String, bool)> {
         "  top-level modules: {}; largest cycle: {} modules, {} of {} lines\n",
         counts.modules, counts.scc_modules, counts.scc_lines, counts.total_lines
     ));
-    report.push_str(&format!("  largest component: {}\n", counts.scc_names.join(", ")));
+    report.push_str(&format!(
+        "  largest component: {}\n",
+        counts.scc_names.join(", ")
+    ));
     report.push_str(&format!(
         "  cross-crate pairs: {}; upward: {}; sideways: {}\n",
         counts.cross,
@@ -1507,6 +1510,13 @@ pub(crate) fn run(root: &Path, plan_path: &Path) -> Result<(String, bool)> {
         counts.sideways.len()
     ));
     let mut passed = true;
+    for problem in outside_problems(root, &policy)? {
+        passed = false;
+        report.push_str(&format!("  FAIL split dependency: {problem}\n"));
+    }
+    if policy.source == "fsl-replay/src" {
+        report.push_str("  probability scenario feature boundary: declared workspace normal/build defaults and ordinary features; target conditions combined, external feature bodies not inspected\n");
+    }
     for (label, found, limit) in [
         ("upward", counts.upward.len(), ratchet.upward),
         ("sideways", counts.sideways.len(), ratchet.sideways),
@@ -1629,6 +1639,35 @@ pub(crate) fn run(root: &Path, plan_path: &Path) -> Result<(String, bool)> {
 
 /// ADR-039 criterion 3's guards, for a plan that names its packages.
 #[implements("FR-059-AC-25")]
+fn outside_problems(root: &Path, policy: &Policy) -> Result<Vec<String>> {
+    if policy.source == "fsl-replay/src" {
+        if policy.consumer_crate.as_deref() != Some("fsl-replay") {
+            return Err(Error::new(
+                Code::LayeringPolicy,
+                "a replay facade plan must register consumer_crate = fsl-replay",
+            ));
+        }
+        let layering = arch_lint::layering::Policy::load(root)?;
+        return widened_items::check_replay_boundary(root, &|package, target, kind| {
+            layering
+                .permits_dependency(package, target, kind)
+                .map_err(|error| error.to_string())
+        })
+        .map_err(|error| Error::new(Code::LayeringPolicy, error));
+    }
+    let Some(facade) = policy
+        .consumer_crate
+        .as_deref()
+        .filter(|_| policy.crates.iter().any(|krate| krate.package.is_some()))
+    else {
+        return Ok(Vec::new());
+    };
+    widened_items::check_outside_dependencies(root, facade)
+        .map_err(|error| Error::new(Code::LayeringPolicy, error))
+}
+
+/// Measured widened rows remain independent of dependency registration.
+#[implements("FR-059-AC-25")]
 fn widened_problems(root: &Path, policy: &Policy, table: &Table) -> Result<Vec<String>> {
     let ranks: BTreeMap<String, u8> = policy
         .crates
@@ -1662,7 +1701,7 @@ fn widened_problems(root: &Path, policy: &Policy, table: &Table) -> Result<Vec<S
                 .map(|path| (path.split("::").map(str::to_owned).collect(), krate.rank))
         })
         .collect();
-    widened_items::check(root, facade, &ranks, &facade_ranks, &rows)
+    widened_items::check_widened(root, facade, &ranks, &facade_ranks, &rows)
         .map_err(|error| Error::new(Code::LayeringPolicy, error))
 }
 
@@ -1751,10 +1790,48 @@ paths = ["top"]
         for (path, text) in files {
             write(dir.path(), &format!("fsl-replay/src/{path}"), text);
         }
-        write(dir.path(), "Cargo.toml", "members = [\"fsl-replay\"]\n");
+        register_replay_boundary(dir.path());
         write(dir.path(), CONSUMERS, "# inventory\nCargo.toml\n");
         write(dir.path(), ITEMS, "item = []\n");
         dir
+    }
+
+    fn register_replay_boundary(root: &Path) {
+        let names = [
+            "fsl-replay",
+            "fsl-replay-base",
+            "fsl-engine-arms",
+            "fsl-engine-explicit",
+            "fsl-engine-kernel",
+            "fsl-engine-plan",
+            "fsl-engine-probabilistic",
+            "fsl-engine-protocol",
+            "fsl-engine-statistical",
+            "fsl-engine-zone",
+        ];
+        write(
+            root,
+            "Cargo.toml",
+            &format!("[workspace]\nmembers = {names:?}\n"),
+        );
+        let mut policy = "version = 1\nexternal = []\ngoverned_prefixes = [\"fsl-\"]\n".to_owned();
+        for name in names {
+            write(
+                root,
+                &format!("{name}/Cargo.toml"),
+                &format!("[package]\nname = {name:?}\n"),
+            );
+            if name != "fsl-replay" {
+                write(root, &format!("{name}/src/lib.rs"), "");
+            }
+            let normal = if name.starts_with("fsl-engine-") {
+                vec!["fsl-replay-base"]
+            } else {
+                Vec::new()
+            };
+            policy.push_str(&format!("[[packages]]\nname = {name:?}\nlayer = \"6\"\ncore = false\nnormal = {normal:?}\ndev = []\nbuild = []\n"));
+        }
+        write(root, "spec/architecture/layering.toml", &policy);
     }
 
     /// `run` itself applies the widened guards to a plan that names packages,
@@ -1768,15 +1845,6 @@ paths = ["top"]
             "name = \"low\"\npackage = \"fsl-replay-base\"",
         );
         write(dir.path(), DATA, &policy);
-        write(
-            dir.path(),
-            "Cargo.toml",
-            "[workspace]\nmembers = [\"fsl-replay\", \"fsl-replay-base\"]\n",
-        );
-        for name in ["fsl-replay", "fsl-replay-base"] {
-            let manifest = format!("[package]\nname = \"{name}\"\n");
-            write(dir.path(), &format!("{name}/Cargo.toml"), &manifest);
-        }
         write(
             dir.path(),
             "fsl-replay-base/src/lib.rs",
@@ -1797,6 +1865,75 @@ paths = ["top"]
         assert!(report.contains("no caller in the higher crate"), "{report}");
         assert!(!report.contains("unknown class"), "{report}");
         assert!(report.contains("no longer cross: 0"), "{report}");
+    }
+
+    #[test]
+    #[trace("FR-059-AC-25", "FR-059-AC-15")]
+    fn the_replay_boundary_requires_all_engines_and_checks_base_kinds_without_items() {
+        let dir = fixture(&[]);
+        let policy = POLICY
+            .replace("items = \"spec/architecture/replay-split-items.toml\"", "")
+            .replace(
+                "name = \"low\"",
+                "name = \"low\"\npackage = \"fsl-replay-base\"",
+            );
+        write(dir.path(), DATA, &policy);
+        fs::remove_file(dir.path().join(ITEMS)).unwrap();
+        for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
+            write(dir.path(), "fsl-engine-statistical/Cargo.toml", &format!("[package]\nname = \"fsl-engine-statistical\"\n[{section}]\nfsl-replay-base = {{}}\n"));
+            let (report, passed) = run(dir.path()).unwrap();
+            if section == "build-dependencies" {
+                assert!(!passed, "{report}");
+                assert!(
+                    report.contains("build at fsl-engine-statistical/Cargo.toml"),
+                    "{report}"
+                );
+            } else {
+                assert!(passed, "{report}");
+            }
+        }
+        write(
+            dir.path(),
+            "fsl-engine-statistical/Cargo.toml",
+            "[package]\nname = \"fsl-engine-statistical\"\n[dependencies]\nfsl-replay = {}\n",
+        );
+        let (report, passed) = run(dir.path()).unwrap();
+        assert!(!passed, "{report}");
+        assert!(
+            report.contains("fsl-engine-statistical -> fsl-replay: forbidden normal dependency"),
+            "{report}"
+        );
+        write(
+            dir.path(),
+            "fsl-engine-statistical/Cargo.toml",
+            "[package]\nname = \"fsl-engine-statistical\"\n",
+        );
+        write(dir.path(), "fsl-engine-probabilistic/Cargo.toml", "[package]\nname = \"fsl-engine-probabilistic\"\n[features]\ndefault = [\"test-support\"]\ntest-support = []\n");
+        let (report, passed) = run(dir.path()).unwrap();
+        assert!(!passed, "{report}");
+        assert!(
+            report.contains(
+                "declared production feature path enables fsl-engine-probabilistic/test-support"
+            ),
+            "{report}"
+        );
+        fs::remove_file(dir.path().join("fsl-engine-zone/src/lib.rs")).unwrap();
+        let (report, passed) = run(dir.path()).unwrap();
+        assert!(!passed, "{report}");
+        assert!(
+            report.contains("required source root for fsl-engine-zone"),
+            "{report}"
+        );
+        write(
+            dir.path(),
+            DATA,
+            &policy.replace("consumer_crate = \"fsl-replay\"", ""),
+        );
+        let error = run(dir.path()).unwrap_err();
+        assert!(
+            error.to_string().contains("must register consumer_crate"),
+            "{error}"
+        );
     }
 
     #[test]

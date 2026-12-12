@@ -11,8 +11,8 @@ use filament_exact::{
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::ModelKeyError;
 use fsl_replay::{
-    GeneralLongRunControl, ProbabilityDocumentError, ProbabilityDocumentLimit,
-    ProbabilityDocumentLimits, Schedule,
+    GeneralLongRunControl, NativeGeneralLongRunControl, ProbabilityDocumentError,
+    ProbabilityDocumentLimit, ProbabilityDocumentLimits, Schedule,
 };
 use ix_trace_rs::trace;
 

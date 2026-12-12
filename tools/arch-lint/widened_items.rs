@@ -18,6 +18,10 @@ use syn::visit::Visit;
 
 use crate::walk;
 
+mod boundary;
+
+pub use boundary::{check_outside_dependencies, check_replay_boundary};
+
 /// The longest chain of re-exports one path is followed through.
 const REEXPORT_HOPS: usize = 16;
 
@@ -91,25 +95,45 @@ pub fn check(
     rows: &[WidenedRow],
 ) -> Result<Vec<String>, String> {
     let packages = packages(root)?;
+    let mut problems = boundary::dependency_problems(&packages.members, facade, None)?;
+    problems.extend(check_items(
+        &packages.members,
+        facade,
+        ranks,
+        facade_ranks,
+        rows,
+    )?);
+    Ok(problems)
+}
+
+/// Check measured widened rows independently of declared dependency edges.
+/// The dispatcher checks dependencies even when it has no items file.
+#[implements("FR-059-AC-25")]
+pub fn check_widened(
+    root: &Path,
+    facade: &str,
+    ranks: &BTreeMap<String, u8>,
+    facade_ranks: &BTreeMap<Vec<String>, u8>,
+    rows: &[WidenedRow],
+) -> Result<Vec<String>, String> {
+    check_items(&packages(root)?.members, facade, ranks, facade_ranks, rows)
+}
+
+#[implements("FR-059-AC-25")]
+fn check_items(
+    packages: &BTreeMap<String, Package>,
+    facade: &str,
+    ranks: &BTreeMap<String, u8>,
+    facade_ranks: &BTreeMap<Vec<String>, u8>,
+    rows: &[WidenedRow],
+) -> Result<Vec<String>, String> {
     let prefix = format!("{facade}-");
     let mut problems = Vec::new();
-    for (name, package) in &packages {
-        if name == facade || name.starts_with(&prefix) {
-            continue;
-        }
-        for dependency in package.dependencies.iter() {
-            if dependency.starts_with(&prefix) {
-                problems.push(format!(
-                    "{name} depends on the split crate {dependency}; only {facade} and its split crates may"
-                ));
-            }
-        }
-    }
 
     let mut scans = BTreeMap::new();
     let mut facade_scan = Scan::default();
     let mut reexports = BTreeMap::new();
-    for (name, package) in &packages {
+    for (name, package) in packages {
         if name != facade && !name.starts_with(&prefix) {
             continue;
         }
@@ -259,7 +283,14 @@ fn follow(reexports: &BTreeMap<Vec<String>, Vec<String>>, path: &[String]) -> Ve
 
 struct Package {
     root: PathBuf,
-    dependencies: BTreeSet<String>,
+    manifest: String,
+    dependencies: Vec<boundary::DependencyEdge>,
+    features: BTreeMap<String, Vec<String>>,
+}
+
+struct WorkspacePackages {
+    members: BTreeMap<String, Package>,
+    separate_build_features: bool,
 }
 
 fn manifest(path: &Path) -> Result<toml::Value, String> {
@@ -269,13 +300,17 @@ fn manifest(path: &Path) -> Result<toml::Value, String> {
         .map_err(|error| format!("cannot parse {}: {error}", path.display()))
 }
 
-fn packages(root: &Path) -> Result<BTreeMap<String, Package>, String> {
+#[implements("FR-059-AC-25")]
+fn packages(root: &Path) -> Result<WorkspacePackages, String> {
     let workspace = manifest(&root.join("Cargo.toml"))?;
+    let separate_build_features = boundary::separate_build_features(&workspace)?;
     let shared = workspace
         .get("workspace")
         .and_then(|workspace| workspace.get("dependencies"));
     let mut members = crate::size_ratchet::workspace_members(root)?;
     members.push(root.to_path_buf());
+    members.sort();
+    members.dedup();
     let mut packages = BTreeMap::new();
     for member in members {
         let value = manifest(&member.join("Cargo.toml"))?;
@@ -286,44 +321,32 @@ fn packages(root: &Path) -> Result<BTreeMap<String, Package>, String> {
         else {
             continue;
         };
-        let targets = value
-            .get("target")
-            .and_then(toml::Value::as_table)
-            .into_iter()
-            .flat_map(|targets| targets.values());
-        let dependencies = std::iter::once(&value)
-            .chain(targets)
-            .flat_map(|table| {
-                ["dependencies", "dev-dependencies", "build-dependencies"]
-                    .iter()
-                    .filter_map(|section| table.get(section)?.as_table())
-            })
-            .flatten()
-            .map(|(alias, specification)| {
-                let inherited = specification
-                    .get("workspace")
-                    .and_then(toml::Value::as_bool)
-                    == Some(true);
-                let specification = shared
-                    .and_then(|shared| shared.get(alias))
-                    .filter(|_| inherited)
-                    .unwrap_or(specification);
-                specification
-                    .get("package")
-                    .and_then(toml::Value::as_str)
-                    .unwrap_or(alias)
-                    .to_owned()
-            })
-            .collect();
-        packages.insert(
-            name.to_owned(),
-            Package {
-                root: member,
-                dependencies,
-            },
-        );
+        let path = member.join("Cargo.toml");
+        let relative = path.strip_prefix(root).unwrap_or(&path);
+        let dependencies = boundary::declared_dependencies(&value, shared, relative)?;
+        let features = boundary::declared_features(&value, relative)?;
+        if packages
+            .insert(
+                name.to_owned(),
+                Package {
+                    root: member,
+                    manifest: relative.display().to_string(),
+                    dependencies,
+                    features,
+                },
+            )
+            .is_some()
+        {
+            return Err(format!(
+                "{}: duplicate workspace package {name}",
+                relative.display()
+            ));
+        }
     }
-    Ok(packages)
+    Ok(WorkspacePackages {
+        members: packages,
+        separate_build_features,
+    })
 }
 
 fn sources(source_root: &Path) -> Result<Vec<Source>, String> {
@@ -740,13 +763,13 @@ mod tests {
     const BASE: &str = "#[doc(hidden)]\npub fn hex_bytes() {}\n";
     const ENGINE: &str = "use app_base::hex_bytes;\nfn read() { hex_bytes(); }\n";
 
-    fn write(root: &Path, relative: &str, contents: &str) {
+    pub(super) fn write(root: &Path, relative: &str, contents: &str) {
         let path = root.join(relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, contents).unwrap();
     }
 
-    fn member(root: &Path, name: &str, dependencies: &str, lib: &str) {
+    pub(super) fn member(root: &Path, name: &str, dependencies: &str, lib: &str) {
         let manifest = format!("[package]\nname = \"{name}\"\n[dependencies]\n{dependencies}");
         write(root, &format!("{name}/Cargo.toml"), &manifest);
         write(root, &format!("{name}/src/lib.rs"), lib);
@@ -917,7 +940,7 @@ mod tests {
         );
         assert_eq!(
             facade_problems(&dir, "app_base::hex_bytes", &[("high", 3)]),
-            ["tool depends on the split crate app-base; only app and its split crates may"]
+            ["tool depends on the split crate app-base; only app and its split crates may (normal at tool/Cargo.toml [dependencies].app-base)"]
         );
     }
 

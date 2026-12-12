@@ -74,7 +74,7 @@ pub use check::{
     every_protocol_step_is_visible_for_test, ProtocolFinalizer,
 };
 pub use fingerprint::{FingerprintBits, FingerprintOptions, FingerprintSeed};
-pub use fsl_replay::SubjectIdentity;
+pub use fsl_replay_base::model_check::subject_identity::SubjectIdentity;
 pub use graph::{
     retain, retain_reduced, Ample, Choice, GraphExploration, ProductStateId, RetainError,
     RetainedEdge, RetainedGraph, RetainedState, RetainedTransitionSystem, StateRebuildError,

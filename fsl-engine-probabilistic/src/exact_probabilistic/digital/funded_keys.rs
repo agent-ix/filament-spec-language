@@ -62,16 +62,17 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
             corner: None,
         };
         let mut admission = admission.borrow_mut();
-        key.encode_from_canonical_with_budget(
-            &model,
-            &self.source_clock_identities,
-            None,
-            &self.timed.source().unit_node(),
-            IdentityLimits::default(),
-            &mut *admission,
-            self.cancel,
-        )
-        .map_err(|error| admission_error(admission.refusal(error)))
+        admission
+            .ordinary_region_key(
+                &key,
+                &model,
+                &self.source_clock_identities,
+                None,
+                &self.timed.source().unit_node(),
+                IdentityLimits::default(),
+                self.cancel,
+            )
+            .map_err(|error| admission_error(admission.refusal(error)))
     }
 
     #[implements("FR-196-AC-6", "FR-196-AC-10")]
@@ -454,7 +455,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
     #[implements("FR-196-AC-25", "FR-204-AC-45")]
     pub(super) fn with_key_budget<T>(
         &self,
-        apply: impl FnOnce(&mut dyn ModelKeyBudget) -> Result<T, ModelKeyError>,
+        apply: impl FnOnce(&mut dyn ProbabilityFunding<'_>) -> Result<T, ModelKeyError>,
     ) -> Step<T> {
         if let Some(admission) = &self.caller_admission {
             let mut admission = admission.borrow_mut();
@@ -485,14 +486,13 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
         state: &DState,
         binding: usize,
         pending: Option<&Pending>,
-        budget: &mut dyn ModelKeyBudget,
+        budget: &mut dyn ProbabilityFunding<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
         let key = match pending {
-            Some(pending) => fsl_replay::pending_product_key_with_budget(
+            Some(pending) => budget.pending_product_key(
                 &key,
                 &pending.identity_bytes,
                 IdentityLimits::default(),
-                budget,
                 self.cancel,
             )?,
             None => key,
@@ -508,12 +508,11 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                             .flatten()
                     })
                     .ok_or(ModelKeyError::Unsupported("original activation instance"))?;
-                fsl_replay::activated_product_key_with_budget(
+                budget.activated_product_key(
                     &key,
                     instance,
                     phase,
                     IdentityLimits::default(),
-                    budget,
                     self.cancel,
                 )
             }

@@ -10,7 +10,7 @@ use fsl_eval::simulation::model::ModelSystem;
 use ix_trace_rs::implements;
 
 use crate::probability_certificate::timed_chain::vocabulary::{ChainRefusal, TimedChain};
-use crate::product_action::ProbabilityProductKey;
+use crate::product_action::{ProbabilityProductKey, Schedule};
 use crate::proof_result::certificate_refusals::ExactProbabilityGraphError;
 
 /// A distinct exhausted ceiling in the closed certificate profile.
@@ -428,6 +428,85 @@ impl From<ExactProbabilityGraphError> for ProbabilityDocumentError {
             | ExactProbabilityGraphError::UnsupportedBinding
             | ExactProbabilityGraphError::UnsupportedClaimForm => Self::Unsupported,
             other => Self::Graph(other),
+        }
+    }
+}
+
+/// The seven closed General monitor stages. References retain complete native
+/// keys; schedules retain their original raw canonical owner.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum GeneralLongRunControl {
+    /// An original actual position.
+    Ready {
+        /// Predicate held at this position.
+        held: bool,
+    },
+    /// Free waiting before the current plan is committed.
+    Free {
+        /// Predicate inherited from the actual position.
+        held: bool,
+        /// The original ready position, never a later free-wait position.
+        ready: ProbabilityProductKey,
+    },
+    /// The full current Given vector, public before any free proposal.
+    Given {
+        /// Predicate inherited from the actual position.
+        held: bool,
+        /// Original ready position.
+        ready: ProbabilityProductKey,
+        /// Complete Given vector in strictly increasing Schedule order.
+        given: Vec<(Schedule, u64)>,
+    },
+    /// Committed original minimum tie at the actual pre-fire corner.
+    Fire {
+        /// Predicate inherited from the actual position.
+        held: bool,
+        /// Original ready position.
+        ready: ProbabilityProductKey,
+        /// Immutable complete Given vector.
+        given: Vec<(Schedule, u64)>,
+        /// Original nonempty minimum tie in strictly increasing Schedule order.
+        tie: Vec<Schedule>,
+    },
+    /// Physical waiting under one committed plan.
+    Wait {
+        /// Predicate inherited from the actual position.
+        held: bool,
+        /// Immutable target fire key.
+        fire: ProbabilityProductKey,
+    },
+    /// Remaining due identities, retaining the original fire law.
+    Tied {
+        /// Predicate at the latest actual position.
+        held: bool,
+        /// Original fire key, never a previous tied key.
+        fire: ProbabilityProductKey,
+        /// Nonempty remaining due identities in strictly increasing order.
+        remaining: Vec<Schedule>,
+    },
+    /// One selected operation with its public pending draw in the key.
+    Operation {
+        /// Predicate inherited from the physical pre-position.
+        held: bool,
+        /// Complete physical pre-position.
+        physical_pre: ProbabilityProductKey,
+        /// Original operation identity, including nonrandom arguments.
+        identity: Box<Schedule>,
+    },
+}
+
+impl GeneralLongRunControl {
+    /// The held predicate; an inactive instance uses the false sentinel.
+    #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    pub fn held(&self) -> bool {
+        match self {
+            Self::Ready { held }
+            | Self::Free { held, .. }
+            | Self::Given { held, .. }
+            | Self::Fire { held, .. }
+            | Self::Wait { held, .. }
+            | Self::Tied { held, .. }
+            | Self::Operation { held, .. } => *held,
         }
     }
 }

@@ -46,17 +46,25 @@ use fsl_eval::simulation::{
     TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
-use fsl_replay::{
-    ClosureCertificate, CounterexampleKind, GraphUndefined, IncompleteCause, ItemRefusal,
-    ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep, OpenCause, ProductStateRef,
-    ReductionCause, RunEnd, RunStats, TemporalCounterexample, UndecidedCause, UndefinedEvaluation,
-    UndefinedLocus, UndefinedSite,
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+use fsl_replay_base::model_check::counterexample::{
+    CounterexampleKind, ModelStep, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus,
+    UndefinedSite,
 };
+use fsl_replay_base::model_check::item::ItemRefusal;
+use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::model_check::outcome::{
+    ModelCheckOutcome, ReductionCause, RunStats, UndecidedCause,
+};
+use fsl_replay_base::model_check::state_graph::OpenCause;
+use fsl_replay_base::proof_result::proof_certificate::{ClosureCertificate, ProductStateRef};
+use fsl_replay_base::proof_result::state_graph_record::{GraphUndefined, RunEnd};
+use fsl_replay_base::proof_result::IncompleteCause;
 
 use super::super::ample::Por;
 use super::{
     cancelled, expansion_stop, stopped, Budgets, ExploredStateGraph, GraphEdge, GraphNode,
-    GraphStats, Halt, InstanceView, StateGraphNodeIndex, ParentLink, PredicateLabel,
+    GraphStats, Halt, InstanceView, ParentLink, PredicateLabel, StateGraphNodeIndex,
 };
 use crate::model_check::check::{widen, EN1_STATE_OVERHEAD_BYTES};
 use crate::model_check::fingerprint::fingerprint;
@@ -484,8 +492,8 @@ impl Exploration<'_, '_, '_> {
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
         mut accounting: Option<
             &mut Result<
-                fsl_replay::outcome::accounting::ItemAccounting,
-                fsl_replay::outcome::accounting::AccountingError,
+                fsl_replay_base::outcome::accounting::ItemAccounting,
+                fsl_replay_base::outcome::accounting::AccountingError,
             >,
         >,
     ) -> Result<Explored, ModelCheckRefusal> {
@@ -629,8 +637,8 @@ impl Exploration<'_, '_, '_> {
         known: &mut SeenSet,
         mut accounting: Option<
             &mut Result<
-                fsl_replay::outcome::accounting::ItemAccounting,
-                fsl_replay::outcome::accounting::AccountingError,
+                fsl_replay_base::outcome::accounting::ItemAccounting,
+                fsl_replay_base::outcome::accounting::AccountingError,
             >,
         >,
     ) -> Result<Result<(), Halt>, ModelCheckRefusal> {
@@ -1041,8 +1049,8 @@ impl Exploration<'_, '_, '_> {
         walk: &mut Walk,
         accounting: Option<
             &mut Result<
-                fsl_replay::outcome::accounting::ItemAccounting,
-                fsl_replay::outcome::accounting::AccountingError,
+                fsl_replay_base::outcome::accounting::ItemAccounting,
+                fsl_replay_base::outcome::accounting::AccountingError,
             >,
         >,
     ) -> Vec<u8> {
@@ -1144,9 +1152,10 @@ impl Exploration<'_, '_, '_> {
                     stats,
                 },
                 RunEnd::Completed => ModelCheckOutcome::Holds {
-                    certificate: fsl_replay::ProofCertificate::Closure(deadlock_certificate(
-                        graph,
-                    )?),
+                    certificate:
+                        fsl_replay_base::proof_result::proof_certificate::ProofCertificate::Closure(
+                            deadlock_certificate(graph)?,
+                        ),
                     stats,
                 },
             },

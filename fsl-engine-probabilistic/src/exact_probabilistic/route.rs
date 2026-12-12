@@ -34,12 +34,6 @@ use num_traits::Zero;
 
 use super::digital;
 
-#[cfg(test)]
-pub(super) mod native_test_operations;
-
-#[cfg(test)]
-use fsl_replay::ProbabilityKeyAdmission;
-
 /// The caller's native operations on each existing probability accounting view.
 ///
 /// A view borrows the supplied meter, cumulative storage and cancellation. The
@@ -80,14 +74,52 @@ pub trait ProbabilityFunding<'a>: fsl_eval::simulation::model::ModelRestoreBudge
         identity: IdentityLimits,
     ) -> Result<filament_canonical::Document, ModelKeyError>;
 
+    /// Encode ordinary producer geometry with the original native metadata.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Borrow the native encoder's existing inputs."
+    )]
+    fn ordinary_region_key(
+        &mut self,
+        key: &fsl_replay_base::probability_certificate::region_key::types::RegionKey,
+        model: &[u8],
+        clocks: &[Vec<u8>],
+        binding: Option<&filament_exact::ObjectReference>,
+        unit: &filament_exact::NodeKey,
+        identity: IdentityLimits,
+        cancel: &Cancel,
+    ) -> Result<fsl_replay_base::product_action::ProbabilityProductKey, ModelKeyError>;
+
+    /// Attach the original pending draw using this same native admission.
+    fn pending_product_key(
+        &mut self,
+        key: &fsl_replay_base::product_action::ProbabilityProductKey,
+        pending: &[u8],
+        identity: IdentityLimits,
+        cancel: &Cancel,
+    ) -> Result<fsl_replay_base::product_action::ProbabilityProductKey, ModelKeyError>;
+
+    /// Attach the original instance and phase using this same native admission.
+    fn activated_product_key(
+        &mut self,
+        key: &fsl_replay_base::product_action::ProbabilityProductKey,
+        instance: &filament_exact::ObjectReference,
+        phase: fsl_replay_base::probability_certificate::vocabulary::ActivationPhase,
+        identity: IdentityLimits,
+        cancel: &Cancel,
+    ) -> Result<fsl_replay_base::product_action::ProbabilityProductKey, ModelKeyError>;
+
     /// Recover the original refusal, including the first admission denial.
-    fn refusal(&mut self, error: ModelKeyError) -> fsl_replay::ProbabilityDocumentError;
+    fn refusal(
+        &mut self,
+        error: ModelKeyError,
+    ) -> fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 
     /// Recover the original expansion or key refusal.
     fn expansion_refusal(
         &mut self,
         error: fsl_eval::simulation::model::ModelKeyExpansionError,
-    ) -> fsl_replay::ProbabilityDocumentError;
+    ) -> fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 }
 
 /// Native codecs and copies on the same funded view as the producer's model work.
@@ -102,12 +134,12 @@ pub trait FundedProbability<'a>: ProbabilityFunding<'a> {
     /// Encode a delay accumulator from the producer's physical sums.
     fn digital_key_with_delay(
         &mut self,
-        input: fsl_replay::DigitalProductKeyInput,
+        input: fsl_replay_base::probability_certificate::vocabulary::DigitalProductKeyInput,
         unit: &filament_exact::NodeKey,
         true_sum: &filament_exact::Rational,
         total_sum: &filament_exact::Rational,
         identity: IdentityLimits,
-    ) -> Result<fsl_replay::ProbabilityProductKey, ModelKeyError>;
+    ) -> Result<fsl_replay_base::product_action::ProbabilityProductKey, ModelKeyError>;
 
     /// Encode the producer's general geometry with original native metadata.
     #[allow(
@@ -116,22 +148,25 @@ pub trait FundedProbability<'a>: ProbabilityFunding<'a> {
     )]
     fn general_region_key(
         &mut self,
-        key: &fsl_replay::RegionKey,
-        control: &fsl_replay::GeneralLongRunControl,
+        key: &fsl_replay_base::probability_certificate::region_key::types::RegionKey,
+        control: &fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl,
         pending: Option<&[u8]>,
         model: &[u8],
         clocks: &[Vec<u8>],
         binding: Option<&filament_exact::ObjectReference>,
         unit: &filament_exact::NodeKey,
         identity: IdentityLimits,
-    ) -> Result<fsl_replay::ProbabilityProductKey, ModelKeyError>;
+    ) -> Result<fsl_replay_base::product_action::ProbabilityProductKey, ModelKeyError>;
 
     /// Copy an original native control under this same admission.
     fn clone_general_control(
         &mut self,
-        control: &fsl_replay::GeneralLongRunControl,
+        control: &fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl,
         identity: IdentityLimits,
-    ) -> Result<fsl_replay::GeneralLongRunControl, ModelKeyError>;
+    ) -> Result<
+        fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl,
+        ModelKeyError,
+    >;
 }
 
 /// Each condition a row of the table tests, as EN-5 reads it.
@@ -139,7 +174,7 @@ pub trait FundedProbability<'a>: ProbabilityFunding<'a> {
 pub fn conditions(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     cancel: &Cancel,
 ) -> Result<Option<RouteConditions>, fsl_eval::simulation::ExpansionStop> {
     let Some(delays) = delay_class(system, claim) else {
@@ -188,12 +223,18 @@ pub fn conditions(
 
 /// Whether every operation of `claim`'s subject has a `discrete` delay, so
 /// that no delay is the scheduler's (FR-204 "Admission").
-pub fn every_delay_given(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
+pub fn every_delay_given(
+    system: &ModelSystem<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
+) -> bool {
     matches!(delay_class(system, claim), Some(DelayClass::Given))
 }
 
 /// Whether no operation of the subject has a delay line (every delay is free).
-pub fn every_delay_free(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
+pub fn every_delay_free(
+    system: &ModelSystem<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
+) -> bool {
     matches!(delay_class(system, claim), Some(DelayClass::Free))
 }
 
@@ -203,7 +244,7 @@ pub fn every_delay_free(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_
 #[implements("FR-877-AC-20", "FR-877-AC-21")]
 pub(super) fn delay_class(
     system: &ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
 ) -> Option<DelayClass> {
     delay_class_in(system, claim, None).expect("the unbudgeted classifier has no admission refusal")
 }
@@ -213,7 +254,7 @@ pub(super) fn delay_class(
 #[implements("FR-204-AC-45")]
 pub(super) fn delay_class_with_admission(
     system: &ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     admission: &mut dyn ProbabilityFunding<'_>,
 ) -> Result<Option<DelayClass>, super::ProductRefusal> {
     delay_class_in(system, claim, Some(admission))
@@ -222,7 +263,7 @@ pub(super) fn delay_class_with_admission(
 #[implements("FR-204-AC-45")]
 fn delay_class_in(
     system: &ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     mut admission: Option<&mut dyn ProbabilityFunding<'_>>,
 ) -> Result<Option<DelayClass>, super::ProductRefusal> {
     if let Some(admission) = admission.as_deref_mut() {
@@ -334,7 +375,7 @@ fn delay_class_in(
 
 /// The form of `claim` and whether its value is the maximum of a reach,
 /// until or deadline event (the minimum of the matching `always`).
-fn claim_form(claim: fsl_replay::ClaimRef<'_>) -> (ClaimForm, bool) {
+fn claim_form(claim: fsl_semantics::source::ClaimRef<'_>) -> (ClaimForm, bool) {
     let at_most = |bound: &Bound| matches!(bound, Bound::AtMost(_));
     match &claim.form() {
         ProbForm::Reach { bound, target } => {
@@ -557,7 +598,7 @@ fn untimed_or_other(formula: &CheckedTemporalFormula) -> ClaimForm {
 }
 
 /// `A` of an elapsed measure, whose first position the measure starts at.
-fn elapsed_from<'c>(claim: fsl_replay::ClaimRef<'c>) -> Option<&'c CheckedPredicate> {
+fn elapsed_from<'c>(claim: fsl_semantics::source::ClaimRef<'c>) -> Option<&'c CheckedPredicate> {
     match claim.claim().form() {
         ProbForm::Quantile {
             measure: BoundedMeasure::Elapsed { from, .. },
@@ -582,7 +623,7 @@ fn elapsed_from<'c>(claim: fsl_replay::ClaimRef<'c>) -> Option<&'c CheckedPredic
 fn holds_at_every_initial(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     from: &CheckedPredicate,
     cancel: &Cancel,
 ) -> Result<bool, fsl_eval::simulation::ExpansionStop> {
@@ -624,5 +665,13 @@ fn holds_at_every_initial(
     Ok(true)
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 mod paid_delay_class_tests;
+
+#[cfg(feature = "test-support")]
+pub(super) fn run_private_scenario<'model, S: super::private_scenarios::Scenario<'model>>(
+    name: &str,
+    scenario: &mut S,
+) -> bool {
+    paid_delay_class_tests::run_scenario(name, scenario)
+}

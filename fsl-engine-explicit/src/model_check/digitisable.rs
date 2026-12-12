@@ -18,7 +18,7 @@ use filament_checked::model::temporal::UnaryTemporal;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::TemporalUpper;
 use fsl_eval::simulation::model::{SearchItem, TimedSystem, EN1_DIGITAL};
-use fsl_replay::{NotDigitisable, NotDigitisableRule};
+use fsl_replay_base::not_digitisable::vocabulary::{NotDigitisable, NotDigitisableRule};
 
 use ix_trace_rs::implements;
 

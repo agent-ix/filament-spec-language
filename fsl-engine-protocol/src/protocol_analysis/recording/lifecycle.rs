@@ -4,6 +4,11 @@
 use std::collections::BTreeMap;
 
 use filament_exact::NodeKey;
+use fsl_replay_base::outcome::counterexample::{read_protocol_step_owned, ProtocolWireStep};
+use fsl_replay_base::outcome::recording_vocabulary::{
+    ConformanceInstanceRecoveryOutput, ConformanceRecoveryOutcome, RecordingConformanceOutput,
+};
+use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixMember;
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
@@ -60,14 +65,14 @@ const PREPARED_HANDLES_STORAGE: u128 = (std::mem::size_of::<super::RecordingAsse
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum NativeAuthority {
     Incomplete {
-        source: Option<fsl_replay::NativeProtocolPrefixRefusal>,
+        source: Option<NativeProtocolPrefixRefusal>,
     },
     EvidenceRefused(RecordingRefusal),
-    OriginalStopped(fsl_replay::NativeProtocolPrefixRefusal),
+    OriginalStopped(NativeProtocolPrefixRefusal),
     OwnerRefused(RecordingRefusal),
     Complete {
         horizon: usize,
-        summaries: std::sync::Arc<Vec<fsl_replay::ConformanceInstanceRecoveryOutput>>,
+        summaries: std::sync::Arc<Vec<ConformanceInstanceRecoveryOutput>>,
         registrations: Vec<CoveredRegistration>,
     },
 }
@@ -102,7 +107,7 @@ impl RecordingNativeFacts {
     }
 
     /// Original native failure that prevented a covering prefix, without inventing an input fault.
-    pub fn prefix_refusal(&self) -> Option<&fsl_replay::NativeProtocolPrefixRefusal> {
+    pub fn prefix_refusal(&self) -> Option<&NativeProtocolPrefixRefusal> {
         match &self.authority {
             NativeAuthority::Incomplete { source } => source.as_ref(),
             NativeAuthority::EvidenceRefused(error) => error.native_prefix(),
@@ -113,7 +118,7 @@ impl RecordingNativeFacts {
     }
 
     /// The original refusal classified as stopped.
-    pub fn stopped(&self) -> Option<&fsl_replay::NativeProtocolPrefixRefusal> {
+    pub fn stopped(&self) -> Option<&NativeProtocolPrefixRefusal> {
         match &self.authority {
             NativeAuthority::OriginalStopped(error) => Some(error),
             _ => None,
@@ -130,7 +135,7 @@ impl RecordingNativeFacts {
     /// Share the original funded supplement without copying instance keys or rows.
     pub fn instance_recovery_handle(
         &self,
-    ) -> Option<&std::sync::Arc<Vec<fsl_replay::ConformanceInstanceRecoveryOutput>>> {
+    ) -> Option<&std::sync::Arc<Vec<ConformanceInstanceRecoveryOutput>>> {
         match &self.authority {
             NativeAuthority::Complete { summaries, .. } => Some(summaries),
             _ => None,
@@ -138,7 +143,7 @@ impl RecordingNativeFacts {
     }
 
     /// Only complete native coverage makes final owner summaries publishable.
-    pub fn instance_recovery(&self) -> Option<&[fsl_replay::ConformanceInstanceRecoveryOutput]> {
+    pub fn instance_recovery(&self) -> Option<&[ConformanceInstanceRecoveryOutput]> {
         match &self.authority {
             NativeAuthority::Complete { summaries, .. } => Some(summaries.as_slice()),
             _ => None,
@@ -190,7 +195,7 @@ const MAX_SELECTOR: u64 = (1_u64 << 53) - 1;
 #[derive(Clone, Debug)]
 pub(super) struct PreparedLifecycle {
     pub initial_state: usize,
-    pub steps: Vec<fsl_replay::outcome::ProtocolWireStep>,
+    pub steps: Vec<ProtocolWireStep>,
     initial_pointer: String,
     send_record_pointers: Vec<String>,
     post_state_pointers: Vec<String>,
@@ -822,7 +827,7 @@ pub(super) fn metadata_text(
     charge(ChargeKind::Storage, value.len() as u128)?;
     let mut result = String::new();
     result.try_reserve_exact(value.len()).map_err(|_| {
-        RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Key(
+        RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
             fsl_eval::simulation::model::ModelKeyError::Encoding(
                 fsl_eval::simulation::EncodingRefusal::Allocation {
                     requested: value.len(),
@@ -849,14 +854,14 @@ fn metadata_member(
         .and_then(|length| length.checked_add(member.len()))
         .and_then(|length| length.checked_add(escapes))
         .ok_or_else(|| {
-            RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Key(
+            RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
                 fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
             ))
         })?;
     charge(ChargeKind::Storage, length as u128)?;
     let mut result = String::new();
     result.try_reserve_exact(length).map_err(|_| {
-        RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Key(
+        RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
             fsl_eval::simulation::model::ModelKeyError::Encoding(
                 fsl_eval::simulation::EncodingRefusal::Allocation { requested: length },
             ),
@@ -881,7 +886,7 @@ fn metadata_index(
     use std::fmt::Write;
     // Reserve the real maximum index text capacity before std's stack formatter.
     let length = base.len().checked_add(21).ok_or_else(|| {
-        RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Key(
+        RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
             fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
         ))
     })?;
@@ -889,7 +894,7 @@ fn metadata_index(
     charge(ChargeKind::Storage, length as u128)?;
     let mut result = String::new();
     result.try_reserve_exact(length).map_err(|_| {
-        RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Key(
+        RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
             fsl_eval::simulation::model::ModelKeyError::Encoding(
                 fsl_eval::simulation::EncodingRefusal::Allocation { requested: length },
             ),
@@ -976,7 +981,7 @@ pub(super) fn metadata_reserve<T>(
 ) -> Result<(), RecordingRefusal> {
     charge(ChargeKind::Work, 1)?;
     let needed = values.len().checked_add(extra).ok_or_else(|| {
-        RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Key(
+        RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
             fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
         ))
     })?;
@@ -986,32 +991,26 @@ pub(super) fn metadata_reserve<T>(
             .checked_mul(2)
             .map(|capacity| capacity.max(needed))
             .ok_or_else(|| {
-                RecordingRefusal::native_prefix_failure(
-                    fsl_replay::NativeProtocolPrefixRefusal::Key(
-                        fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
-                    ),
-                )
+                RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
+                    fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+                ))
             })?;
         let bytes = capacity
             .checked_mul(std::mem::size_of::<T>())
             .ok_or_else(|| {
-                RecordingRefusal::native_prefix_failure(
-                    fsl_replay::NativeProtocolPrefixRefusal::Key(
-                        fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
-                    ),
-                )
+                RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
+                    fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+                ))
             })?;
         charge(ChargeKind::Storage, bytes as u128)?;
         values
             .try_reserve_exact(capacity - values.len())
             .map_err(|_| {
-                RecordingRefusal::native_prefix_failure(
-                    fsl_replay::NativeProtocolPrefixRefusal::Key(
-                        fsl_eval::simulation::model::ModelKeyError::Encoding(
-                            fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
-                        ),
+                RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
+                    fsl_eval::simulation::model::ModelKeyError::Encoding(
+                        fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
                     ),
-                )
+                ))
             })?;
     }
     Ok(())
@@ -1305,11 +1304,7 @@ fn prepare_with(
         &super::ObservationEvidence,
         String,
     ) -> Result<NodeKey, RecordingRefusal>,
-    step_reader: &mut dyn FnMut(
-        Value,
-        String,
-    )
-        -> Result<fsl_replay::outcome::ProtocolWireStep, RecordingRefusal>,
+    step_reader: &mut dyn FnMut(Value, String) -> Result<ProtocolWireStep, RecordingRefusal>,
 ) -> Result<Option<PreparedLifecycle>, RecordingRefusal> {
     if original_indices.len() != document.observations.len() {
         return Err(RecordingRefusal::fault(
@@ -1499,10 +1494,10 @@ fn prepare_structural(
                 .map_err(|_| fail("invalid-value", pointer))
         },
         &mut |value, pointer| {
-            fsl_replay::read_protocol_step_owned(value, pointer).map_err(|source| {
-                RecordingRefusal::native_prefix_failure(
-                    fsl_replay::NativeProtocolPrefixRefusal::StepWire(source),
-                )
+            read_protocol_step_owned(value, pointer).map_err(|source| {
+                RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::StepWire(
+                    source,
+                ))
             })
         },
     )
@@ -1512,7 +1507,7 @@ use crate::protocol_analysis::ProducerNativeProtocolPrefixView;
 use fsl_eval::simulation::protocol::{
     MemoryModel, ProtocolSystem, RecordingRegistrationView, Status, StepKind,
 };
-use fsl_replay::NativeProtocolPrefixRefusal;
+use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal;
 
 fn incomplete() -> NativeAuthority {
     NativeAuthority::Incomplete { source: None }
@@ -1672,8 +1667,8 @@ fn recovery_outcome(status: Status) -> Option<&'static str> {
     }
 }
 
-fn summary(outcome: &str) -> Option<fsl_replay::ConformanceRecoveryOutcome> {
-    use fsl_replay::ConformanceRecoveryOutcome as R;
+fn summary(outcome: &str) -> Option<ConformanceRecoveryOutcome> {
+    use fsl_replay_base::outcome::recording_vocabulary::ConformanceRecoveryOutcome as R;
     match outcome {
         "untriggered" => Some(R::Untriggered),
         "pending" => Some(R::Pending),
@@ -2447,7 +2442,7 @@ fn inspect_origin<'p, M: MemoryModel>(
     let mut summaries = Vec::new();
     prefix.reserve_items(&mut summaries, 1)?;
     prefix.admit_owned_storage((external.authority().len() + external.identity().len()) as u128)?;
-    summaries.push(fsl_replay::ConformanceInstanceRecoveryOutput {
+    summaries.push(ConformanceInstanceRecoveryOutput {
         instance: external.clone(),
         outcome,
     });
@@ -2476,7 +2471,7 @@ fn inspect_origin<'p, M: MemoryModel>(
         });
     }
     prefix.admit_owned_storage(
-        (std::mem::size_of::<Vec<fsl_replay::ConformanceInstanceRecoveryOutput>>()
+        (std::mem::size_of::<Vec<ConformanceInstanceRecoveryOutput>>()
             + 2 * std::mem::size_of::<usize>()) as u128,
     )?;
     let summaries = std::sync::Arc::new(summaries);
@@ -3064,13 +3059,13 @@ fn inspect_on_each<M: MemoryModel>(
             ));
         };
         prefix.admit_owned_storage((key.authority().len() + key.identity().len()) as u128 + 1)?;
-        summaries.push(fsl_replay::ConformanceInstanceRecoveryOutput {
+        summaries.push(ConformanceInstanceRecoveryOutput {
             instance: (*key).clone(),
             outcome,
         });
     }
     prefix.admit_owned_storage(
-        (std::mem::size_of::<Vec<fsl_replay::ConformanceInstanceRecoveryOutput>>()
+        (std::mem::size_of::<Vec<ConformanceInstanceRecoveryOutput>>()
             + 2 * std::mem::size_of::<usize>()) as u128,
     )?;
     Ok(NativeAuthority::Complete {
@@ -3367,13 +3362,9 @@ fn classify_prefix(
         }
         NativeProtocolPrefixRefusal::Mismatch { step, member } => {
             let pointers = match member {
-                fsl_replay::NativeProtocolPrefixMember::SendRecord => {
-                    Some(&mut prepared.send_record_pointers)
-                }
-                fsl_replay::NativeProtocolPrefixMember::PostState => {
-                    Some(&mut prepared.post_state_pointers)
-                }
-                fsl_replay::NativeProtocolPrefixMember::Transition => None,
+                NativeProtocolPrefixMember::SendRecord => Some(&mut prepared.send_record_pointers),
+                NativeProtocolPrefixMember::PostState => Some(&mut prepared.post_state_pointers),
+                NativeProtocolPrefixMember::Transition => None,
             };
             pointers
                 .and_then(|pointers| pointers.get_mut(*step))
@@ -3383,7 +3374,7 @@ fn classify_prefix(
     };
     match failure {
         failure @ (NativeProtocolPrefixRefusal::Mismatch {
-            member: fsl_replay::NativeProtocolPrefixMember::Transition,
+            member: NativeProtocolPrefixMember::Transition,
             ..
         }
         | NativeProtocolPrefixRefusal::Key(ModelKeyError::Unsupported(_))
@@ -3702,10 +3693,7 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         &super::RecordingAssessment,
         &AdmittedRecording,
         Option<&NodeKey>,
-    ) -> Result<
-        Arc<fsl_replay::outcome::RecordingConformanceOutput>,
-        RecordingRefusal,
-    >,
+    ) -> Result<Arc<RecordingConformanceOutput>, RecordingRefusal>,
 ) -> Result<Arc<super::RecordingAssessment>, RecordingRefusal> {
     let super::NativeSubject { system, .. } = native;
     if !same_original_scope(input, &document.protocol, system) {

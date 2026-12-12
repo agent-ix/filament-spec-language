@@ -3,11 +3,175 @@
 
 pub use fsl_engine_protocol::protocol_analysis::recording::*;
 
+use super::recording_workflow_bindings::RecordingWorkflowBindings;
 use fsl_engine_protocol::protocol_analysis::recording as producer;
 use fsl_engine_protocol::protocol_analysis::recording_input::Input as CheckedPackage;
-#[cfg(feature = "test-support")]
+use fsl_engine_protocol::protocol_analysis::recording_request::{
+    ActivatedRolePopulation, RecordingCompensationLimits,
+};
 use ix_trace_rs::implements;
 use std::sync::Arc;
+
+/// Assess through the original engine and genuine temporal monitor binding.
+///
+/// # Errors
+/// Preserves the original recording admission and resource refusals.
+pub fn assess_recording(
+    package: &fsl_package::CheckedPackage,
+    bytes: &[u8],
+    selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+) -> Result<RecordingAssessment, RecordingRefusal> {
+    producer::assess_recording(
+        package,
+        bytes,
+        selected_execution_instance,
+        selected_workflow_bindings,
+        monitor_requirement,
+    )
+}
+
+/// Assess through the original engine and genuine temporal monitor binding.
+///
+/// # Errors
+/// Preserves the original recording admission and resource refusals.
+pub fn assess_recording_incrementally(
+    package: &fsl_package::CheckedPackage,
+    bytes: &[u8],
+    selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+) -> Result<Vec<RecordingAssessment>, PrefixRefusal> {
+    producer::assess_recording_incrementally(
+        package,
+        bytes,
+        selected_execution_instance,
+        selected_workflow_bindings,
+        monitor_requirement,
+    )
+}
+
+/// Assess through the original engine and genuine temporal monitor binding.
+///
+/// # Errors
+/// Preserves the original recording admission and resource refusals.
+pub fn assess_recording_with_population(
+    package: &fsl_package::CheckedPackage,
+    bytes: &[u8],
+    population: Option<&[ActivatedRolePopulation]>,
+    selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+) -> Result<RecordingAssessment, RecordingRefusal> {
+    producer::assess_recording_with_population(
+        package,
+        bytes,
+        population,
+        selected_execution_instance,
+        selected_workflow_bindings,
+        monitor_requirement,
+    )
+}
+
+/// Assess through the original engine and genuine temporal monitor binding.
+///
+/// # Errors
+/// Preserves the original recording admission and resource refusals.
+#[cfg(feature = "test-support")]
+pub fn recording_assessment_package(
+    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+    selected_protocol: &str,
+    bytes: &[u8],
+    selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    compensation_limits: &RecordingCompensationLimits,
+) -> Result<RecordingAssessment, RecordingRefusal> {
+    producer::recording_assessment_package(
+        input,
+        selected_protocol,
+        bytes,
+        selected_execution_instance,
+        selected_workflow_bindings,
+        compensation_limits,
+        monitor_requirement,
+    )
+}
+
+/// Run the original temporal requirement monitor at the recording's call point.
+#[implements("FR-895-AC-8")]
+pub(super) fn monitor_requirement(
+    package: &fsl_package::CheckedPackage,
+    clause_name: &str,
+    subject: filament_exact::ValueType,
+    samples: &[filament_exact::Value],
+    closed: bool,
+) -> Option<(RecordingVerdict, Option<RecordingCause>)> {
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
+    let sources = [];
+    let request = fsl_monitor::monitor::MonitorRequest {
+        clauses: vec![fsl_monitor::monitor::MonitorClause {
+            name: clause_name.to_owned(),
+            over: None,
+        }],
+        trace: fsl_monitor::monitor::MonitorTrace::Samples { subject, samples },
+        snapshots: &snapshots,
+        packages: &packages,
+        sources: &sources,
+        temporal_selections: &[],
+    };
+    let limits = fsl_monitor::monitor::MonitorLimits {
+        observation: fsl_semantics::model::observation::ObservationLimits::default(),
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        accounting: filament_exact::ScalarLimits {
+            integer_bits: u64::MAX,
+            decimal_digits: u64::MAX,
+            scale_expansion: u64::MAX,
+            text_input_bytes: u64::MAX,
+            text_scalars: u64::MAX,
+            normalized_scalars: u64::MAX,
+            unit_edges: u64::MAX,
+            value_occurrences: u64::MAX,
+            work_units: u64::MAX,
+            result_units: u64::MAX,
+            projection_bytes: u64::MAX,
+        },
+        max_window_values: fsl_monitor::monitor::DEFAULT_MAX_WINDOW_VALUES,
+        retained_positions: fsl_monitor::monitor::DEFAULT_RETAINED_POSITIONS,
+        retained_identities: fsl_monitor::monitor::DEFAULT_RETAINED_IDENTITIES,
+    };
+    let outcome =
+        fsl_monitor::monitor::monitor(package, &request, &limits, &filament_exact::Cancel::new())
+            .ok()?
+            .into_value();
+    match outcome.records.first()?.verdict {
+        fsl_monitor::monitor::MonitorVerdict::Tested => Some((RecordingVerdict::Satisfied, None)),
+        fsl_monitor::monitor::MonitorVerdict::Violated
+        | fsl_monitor::monitor::MonitorVerdict::Undefined => {
+            Some((RecordingVerdict::Violated, Some(RecordingCause::Unexpected)))
+        }
+        fsl_monitor::monitor::MonitorVerdict::Inactive if closed => {
+            Some((RecordingVerdict::Satisfied, None))
+        }
+        fsl_monitor::monitor::MonitorVerdict::Inactive => Some((RecordingVerdict::Pending, None)),
+        _ => None,
+    }
+}
+
+#[implements("FR-895-AC-56", "FR-895-AC-57")]
+fn project_native_recording_value<
+    M: fsl_eval::simulation::protocol::MemoryModel,
+    T: filament_canonical::FixedShape + ?Sized,
+>(
+    native: NativeSubject<'_, '_, M>,
+    value: &T,
+) -> Result<serde_json::Value, fsl_replay::NativeProtocolPrefixRefusal> {
+    fsl_replay::project_native_protocol_output(
+        native.system,
+        native.original,
+        native.cancel,
+        value,
+        native.locus,
+    )
+}
 
 fn native_recording_operations<M: fsl_eval::simulation::protocol::MemoryModel>(
 ) -> NativeRecordingOperations<M> {
@@ -31,6 +195,14 @@ fn native_recording_operations<M: fsl_eval::simulation::protocol::MemoryModel>(
                 native.locus,
             )
         },
+        project_workflow_instance: project_native_recording_value::<
+            M,
+            fsl_foundation::WorkflowInstanceKey,
+        >,
+        project_role_instance: project_native_recording_value::<M, RecordingRoleInstance>,
+        project_occurrence_ordinal: project_native_recording_value::<M, u64>,
+        project_premises: project_native_recording_value::<M, [RecordingPremise]>,
+        project_compact_index: project_native_recording_value::<M, usize>,
     }
 }
 
@@ -179,6 +351,7 @@ pub fn recording_assessment_decision(
         selected_protocol,
         bytes,
         RecordingSelection {
+            monitor_requirement: monitor_requirement,
             population,
             capacities,
             compensation_limits,
@@ -298,6 +471,7 @@ mod tests {
             "Flow",
             b"{}",
             RecordingSelection {
+                monitor_requirement: super::monitor_requirement,
                 population: None,
                 capacities: &[],
                 compensation_limits: &limits,
@@ -401,5 +575,113 @@ mod tests {
                 assert_entry_keeps_first(native, &first);
             });
         }
+    }
+
+    #[test]
+    #[trace("FR-895-AC-57")]
+    fn native_recording_projection_operations_preserve_concrete_values() {
+        with_original(1_000_000, 1_000_000, |system, original, cancel| {
+            let native = NativeSubject {
+                system,
+                original,
+                cancel,
+                locus: NativeJoinLocus {
+                    source: NativeJoinLocusSource::AdapterRow(20),
+                    form: "recording-projection-operations",
+                },
+            };
+            let operations = native_recording_operations();
+            let workflow_instance = fsl_foundation::WorkflowInstanceKey::try_new(
+                "recording-test".to_owned(),
+                vec![0, 255, 128],
+            )
+            .expect("valid workflow instance key");
+            let role_instance = super::RecordingRoleInstance {
+                authority: "recording-test".to_owned(),
+                identity: "role-7".to_owned(),
+            };
+            let ordinal = 7_u64;
+            let premises = [super::RecordingPremise {
+                kind: super::RecordingPremiseKind::Branch,
+                instance: Some(workflow_instance.clone()),
+                node: "Flow::Main::Branch".to_owned(),
+                role_instance: Some(role_instance.clone()),
+            }];
+            let compact_index = 3_usize;
+
+            assert_eq!(
+                (operations.project_workflow_instance)(native, &workflow_instance)
+                    .expect("project workflow instance"),
+                serde_json::to_value(&workflow_instance).expect("serialize workflow instance")
+            );
+            assert_eq!(
+                (operations.project_role_instance)(native, &role_instance)
+                    .expect("project role instance"),
+                serde_json::to_value(&role_instance).expect("serialize role instance")
+            );
+            assert_eq!(
+                (operations.project_occurrence_ordinal)(native, &ordinal)
+                    .expect("project occurrence ordinal"),
+                serde_json::to_value(ordinal).expect("serialize occurrence ordinal")
+            );
+            assert_eq!(
+                (operations.project_premises)(native, premises.as_slice())
+                    .expect("project closure premises"),
+                serde_json::to_value(premises.as_slice()).expect("serialize closure premises")
+            );
+            assert_eq!(
+                (operations.project_compact_index)(native, &compact_index)
+                    .expect("project compact index"),
+                serde_json::to_value(compact_index).expect("serialize compact index")
+            );
+
+            let spent = original.0.lock().unwrap().consumed();
+            assert!(spent.work > 0 && spent.storage > 0);
+            (operations.charge)(
+                native,
+                NativeJoinChargeKind::Work,
+                u128::from(1_000_000 - spent.work),
+            )
+            .expect("consume the remaining original work allowance");
+            let exhausted = original.0.lock().unwrap().consumed();
+            assert_eq!(exhausted.work, 1_000_000);
+            assert_eq!(exhausted.storage, spent.storage);
+
+            let first = (operations.project_workflow_instance)(native, &workflow_instance)
+                .expect_err("projection cannot replenish preconsumed original work");
+            assert!(matches!(
+                &first,
+                NativeProtocolPrefixRefusal::Budget {
+                    denied,
+                    consumed,
+                    limits,
+                    locus: Some(actual),
+                } if denied.kind == NativeJoinChargeKind::Work
+                    && denied.amount == 1
+                    && *consumed == exhausted
+                    && limits.work == 1_000_000
+                    && limits.storage == 1_000_000
+                    && *actual == native.locus
+            ));
+            assert_eq!(original.0.lock().unwrap().consumed(), exhausted);
+
+            let repeated = (operations.project_role_instance)(native, &role_instance)
+                .expect_err("another typed projection retains the first original denial");
+            assert_eq!(repeated, first);
+            assert_eq!(original.0.lock().unwrap().consumed(), exhausted);
+
+            cancel.cancel(CancelCause::Requested);
+            let later = NativeSubject {
+                locus: NativeJoinLocus {
+                    source: NativeJoinLocusSource::AdapterRow(21),
+                    form: "later-recording-projection",
+                },
+                ..native
+            };
+            let after_cancel = (operations.project_workflow_instance)(later, &workflow_instance)
+                .expect_err("cancellation cannot replace or resume the first unpaid projection");
+            assert_eq!(after_cancel, first);
+            assert_eq!(original.0.lock().unwrap().consumed(), exhausted);
+        });
     }
 }

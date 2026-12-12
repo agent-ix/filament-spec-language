@@ -4,7 +4,9 @@ mod worker_determinism_tests {
     use crate::counter;
     use crate::counter::CounterStarts as _;
     use filament_semantic_value::checking::CheckMode;
-    use fsl_replay::{ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome};
+    use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+    use fsl_replay_base::model_check::limits::ModelCheckLimit;
+    use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
     use fsl_route::reductions::Reductions;
     use ix_trace_rs::trace;
 
@@ -155,7 +157,7 @@ mod worker_determinism_tests {
     #[trace("FR-126-AC-27", "FR-125-AC-16")]
     #[test]
     fn only_a_cancellation_of_the_earlier_search_discards_a_kept_refutation() {
-        let stats = |product_states| fsl_replay::RunStats {
+        let stats = |product_states| fsl_replay_base::model_check::outcome::RunStats {
             product_states,
             ..Default::default()
         };
