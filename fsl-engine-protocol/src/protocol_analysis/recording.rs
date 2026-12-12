@@ -25,6 +25,9 @@ use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::protocol::ChannelDelivery;
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use fsl_foundation::WorkflowInstanceKey;
+use fsl_replay_base::outcome::attempt_outcome::ConformanceAttemptOutcomeOutput;
+use fsl_replay_base::outcome::recording_vocabulary::RecordingConformanceOutput;
+use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal;
 use fsl_semantics::model::{key::PopulationKey, object_environment::ObjectEnvironment};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -51,18 +54,10 @@ pub struct NativeRecordingOperations<M: fsl_eval::simulation::protocol::MemoryMo
         NativeSubject<'_, '_, M>,
         filament_contract_model::NativeJoinChargeKind,
         u128,
-    ) -> Result<
-        (),
-        fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
-    >,
+    ) -> Result<(), NativeProtocolPrefixRefusal>,
     /// Admit ownership of the same JSON value before it is retained.
-    pub json_ownership: fn(
-        NativeSubject<'_, '_, M>,
-        &serde_json::Value,
-    ) -> Result<
-        (),
-        fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
-    >,
+    pub json_ownership:
+        fn(NativeSubject<'_, '_, M>, &serde_json::Value) -> Result<(), NativeProtocolPrefixRefusal>,
     /// Project an original workflow instance through its native identity owner.
     pub project_workflow_instance: NativeRecordingProjection<M, WorkflowInstanceKey>,
     /// Project an original role instance through the native fixed-shape owner.
@@ -76,13 +71,8 @@ pub struct NativeRecordingOperations<M: fsl_eval::simulation::protocol::MemoryMo
 }
 
 /// A borrowed, funded projection for one concrete recording value type.
-pub type NativeRecordingProjection<M, T: ?Sized> = fn(
-    NativeSubject<'_, '_, M>,
-    &T,
-) -> Result<
-    serde_json::Value,
-    fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
->;
+pub type NativeRecordingProjection<M, T: ?Sized> =
+    fn(NativeSubject<'_, '_, M>, &T) -> Result<serde_json::Value, NativeProtocolPrefixRefusal>;
 
 /// Required admission for raw recording reads that retain their original ledger.
 pub type RecordingReadCharge = fn(
@@ -91,10 +81,7 @@ pub type RecordingReadCharge = fn(
     filament_contract_model::NativeJoinChargeKind,
     u128,
     filament_contract_model::NativeJoinLocus,
-) -> Result<
-    (),
-    fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
->;
+) -> Result<(), NativeProtocolPrefixRefusal>;
 
 /// The kept indices, deciding position, checked node, separating witness and
 /// witness JSON of one prepared recording counterexample.
@@ -179,8 +166,7 @@ pub struct RecordingObligation {
     /// Observation indices that witness the verdict.
     pub witness: Vec<usize>,
     /// Distinct admitted compensation attempts, present only on compensation rows.
-    pub attempt_outcomes:
-        Option<Vec<fsl_replay_base::outcome::attempt_outcome::ConformanceAttemptOutcomeOutput>>,
+    pub attempt_outcomes: Option<Vec<ConformanceAttemptOutcomeOutput>>,
     /// FR-059 compensation violations in their wire-defined order.
     pub violations: Vec<String>,
     /// FR-059 inputs that may still arrive on an open recording.
@@ -327,9 +313,7 @@ pub struct RecordingAssessment {
     #[serde(skip)]
     pub(crate) native: Option<std::sync::Arc<RecordingNativeFacts>>,
     #[serde(skip)]
-    pub(crate) safe_output: Option<
-        std::sync::Arc<fsl_replay_base::outcome::recording_vocabulary::RecordingConformanceOutput>,
-    >,
+    pub(crate) safe_output: Option<std::sync::Arc<RecordingConformanceOutput>>,
 }
 
 impl RecordingAssessment {
@@ -378,11 +362,7 @@ impl RecordingAssessment {
     pub fn native_facts(&self) -> Option<&RecordingNativeFacts> {
         self.native.as_deref()
     }
-    pub fn safe_output(
-        &self,
-    ) -> Option<
-        &std::sync::Arc<fsl_replay_base::outcome::recording_vocabulary::RecordingConformanceOutput>,
-    > {
+    pub fn safe_output(&self) -> Option<&std::sync::Arc<RecordingConformanceOutput>> {
         self.safe_output.as_ref()
     }
 }
@@ -476,8 +456,7 @@ pub struct RecordingRefusal {
     pointer: Option<String>,
     native: Option<RecordingNativeFailure>,
     native_catalog: Option<CatalogCode>,
-    safe_output:
-        Option<Arc<fsl_replay_base::outcome::recording_vocabulary::RecordingConformanceOutput>>,
+    safe_output: Option<Arc<RecordingConformanceOutput>>,
 }
 
 impl PartialEq for RecordingRefusal {
@@ -626,7 +605,7 @@ impl RecordingAllowanceProbe {
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum RecordingNativeFailure {
     Join(fsl_package_base::NativeJoinFailure),
-    Prefix(fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal),
+    Prefix(NativeProtocolPrefixRefusal),
 }
 
 impl std::fmt::Display for RecordingRefusal {
@@ -670,19 +649,13 @@ impl RecordingRefusal {
     /// Move the funded raw output with a later preparation failure.
     /// This grants neither native coverage nor a factory invocation.
     #[implements("FR-895-AC-58")]
-    pub fn with_safe_output(
-        mut self,
-        output: Arc<fsl_replay_base::outcome::recording_vocabulary::RecordingConformanceOutput>,
-    ) -> Self {
+    pub fn with_safe_output(mut self, output: Arc<RecordingConformanceOutput>) -> Self {
         self.safe_output = Some(output);
         self
     }
 
     #[implements("FR-895-AC-58")]
-    fn take_safe_output(
-        &mut self,
-    ) -> Option<Arc<fsl_replay_base::outcome::recording_vocabulary::RecordingConformanceOutput>>
-    {
+    fn take_safe_output(&mut self) -> Option<Arc<RecordingConformanceOutput>> {
         self.safe_output.take()
     }
 
@@ -816,10 +789,7 @@ impl RecordingRefusal {
     }
 
     /// The original prefix failure, retaining its cancellation, identity and limit causes.
-    pub fn native_prefix(
-        &self,
-    ) -> Option<&fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal>
-    {
+    pub fn native_prefix(&self) -> Option<&NativeProtocolPrefixRefusal> {
         match self.native.as_ref() {
             Some(RecordingNativeFailure::Prefix(error)) => Some(error),
             _ => None,
@@ -827,16 +797,14 @@ impl RecordingRefusal {
     }
 
     /// Classify an original prefix failure without moving or cloning its owner.
-    pub fn native_prefix_code(
-        failure: &fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
-    ) -> CatalogCode {
+    pub fn native_prefix_code(failure: &NativeProtocolPrefixRefusal) -> CatalogCode {
         Self::native_prefix_classification(failure).1
     }
 
     /// Original first unpaid amount, consumed count, configured ceiling and locus.
     /// The tuple starts with the existing setting that owns the denied resource.
     pub fn native_prefix_limit(
-        failure: &fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
+        failure: &NativeProtocolPrefixRefusal,
     ) -> Option<(
         fsl_foundation::Setting,
         u128,
@@ -846,7 +814,7 @@ impl RecordingRefusal {
     )> {
         use filament_contract_model::NativeJoinChargeKind as Kind;
         match failure {
-            fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Budget {
+            NativeProtocolPrefixRefusal::Budget {
                 denied,
                 consumed,
                 limits,
@@ -872,7 +840,7 @@ impl RecordingRefusal {
                     *locus,
                 ))
             }
-            fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::ReadStorage {
+            NativeProtocolPrefixRefusal::ReadStorage {
                 attempted,
                 consumed,
                 limit,
@@ -890,7 +858,7 @@ impl RecordingRefusal {
 
     #[implements("FR-895-AC-57")]
     fn native_prefix_classification(
-        failure: &fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
+        failure: &NativeProtocolPrefixRefusal,
     ) -> (RefusalKind, CatalogCode) {
         use fsl_eval::simulation::model::{ModelKeyError as K, ModelKeyExpansionError as X};
         use fsl_eval::simulation::EncodingRefusal as E;
@@ -1056,9 +1024,7 @@ impl RecordingRefusal {
 
     /// Preserve the original typed native failure and its catalog category.
     /// Lifecycle member attribution remains with the post-admission caller.
-    pub fn native_prefix_failure(
-        failure: fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
-    ) -> Self {
+    pub fn native_prefix_failure(failure: NativeProtocolPrefixRefusal) -> Self {
         let (kind, catalog) = Self::native_prefix_classification(&failure);
         let mut refusal = Self::new("native-prefix", String::new(), None);
         refusal.kind = kind;
@@ -1078,7 +1044,7 @@ impl RecordingRefusal {
         self.pointer
             .as_deref()
             .or_else(|| match self.native_prefix() {
-                Some(fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::StepWire(
+                Some(NativeProtocolPrefixRefusal::StepWire(
                     fsl_replay_base::outcome::counterexample::TemporalCounterexampleReadRefusal::MalformedWire {
                         pointer, ..
                     }
@@ -1882,10 +1848,7 @@ pub fn assess_selected_recording_native<
         &RecordingAssessment,
         &AdmittedRecording,
         Option<&filament_exact::NodeKey>,
-    ) -> Result<
-        Arc<fsl_replay_base::outcome::recording_vocabulary::RecordingConformanceOutput>,
-        RecordingRefusal,
-    >,
+    ) -> Result<Arc<RecordingConformanceOutput>, RecordingRefusal>,
 ) -> Result<Arc<RecordingAssessment>, RecordingRefusal> {
     // The added borrowed RawValue selection scans only these original tokens;
     // admit that work before the raw owner captures any evidence ranges.
@@ -1959,10 +1922,7 @@ pub fn assess_selected_recording_native_prefixes<
         &RecordingAssessment,
         &AdmittedRecording,
         Option<&filament_exact::NodeKey>,
-    ) -> Result<
-        Arc<fsl_replay_base::outcome::recording_vocabulary::RecordingConformanceOutput>,
-        RecordingRefusal,
-    >,
+    ) -> Result<Arc<RecordingConformanceOutput>, RecordingRefusal>,
 ) -> Result<SettledAndPrefixes, RecordingRefusal> {
     (operations.charge)(
         native,
@@ -2348,9 +2308,9 @@ fn assess_with_input_retained_clock<'a>(
             definition: &mut |raw| {
                 let text = lifecycle::original_definition_text(raw, bytes)?;
                 fsl_foundation::node_wire::node_key_from_text(text).map_err(|error| {
-                    RecordingRefusal::native_prefix_failure(
-                        fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::NodeWire(error),
-                    )
+                    RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::NodeWire(
+                        error,
+                    ))
                 })
             },
             clock_charge,
@@ -3827,7 +3787,7 @@ fn validate_identities(
                         Some(position),
                     ));
                 };
-                if !fsl_replay_base::outcome::attempt_outcome::ConformanceAttemptOutcomeOutput::is_valid_outcome(outcome) {
+                if !ConformanceAttemptOutcomeOutput::is_valid_outcome(outcome) {
                     return Err(RecordingRefusal::new(
                         "invalid-value",
                         "compensation attempt outcome is not an FR-236 label",
@@ -4976,14 +4936,12 @@ fn compensation_registration_obligations(
             witness.extend(commit_position);
             let attempt_outcomes = attempts
                 .iter()
-                .map(|position| {
-                    fsl_replay_base::outcome::attempt_outcome::ConformanceAttemptOutcomeOutput {
-                        observation: *position,
-                        outcome: document.observations[*position]
-                            .outcome
-                            .clone()
-                            .expect("compensation attempt outcomes were admitted"),
-                    }
+                .map(|position| ConformanceAttemptOutcomeOutput {
+                    observation: *position,
+                    outcome: document.observations[*position]
+                        .outcome
+                        .clone()
+                        .expect("compensation attempt outcomes were admitted"),
                 })
                 .collect();
             let mut violations = Vec::new();
@@ -5822,16 +5780,11 @@ fn recording_value_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     native: &crate::protocol_analysis::ProducerNativeProtocolPrefixView<'_, M>,
     original_bytes: usize,
-) -> Result<
-    Option<Value>,
-    fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
-> {
+) -> Result<Option<Value>, NativeProtocolPrefixRefusal> {
     use fsl_foundation::walk::{fold_reserved, Reservation, ReservationDenied, ReservationRefusal};
     struct Original<'v, 'p, M: fsl_eval::simulation::protocol::MemoryModel> {
         view: &'v crate::protocol_analysis::ProducerNativeProtocolPrefixView<'p, M>,
-        failure: Option<
-            fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
-        >,
+        failure: Option<NativeProtocolPrefixRefusal>,
     }
     impl<M: fsl_eval::simulation::protocol::MemoryModel> Reservation for Original<'_, '_, M> {
         fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
@@ -5872,22 +5825,16 @@ fn recording_value_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
         Err(ReservationRefusal::Allocation { requested }) => {
             Err(recording_value_allocation(requested))
         }
-        Err(ReservationRefusal::Denied { .. }) => {
-            Err(fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Fault(
-                "original fold denial retained by its reservation",
-            ))
-        }
+        Err(ReservationRefusal::Denied { .. }) => Err(NativeProtocolPrefixRefusal::Fault(
+            "original fold denial retained by its reservation",
+        )),
     }
 }
 
-fn recording_value_allocation(
-    requested: usize,
-) -> fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal {
-    fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Key(
-        fsl_eval::simulation::model::ModelKeyError::Encoding(
-            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
-        ),
-    )
+fn recording_value_allocation(requested: usize) -> NativeProtocolPrefixRefusal {
+    NativeProtocolPrefixRefusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+        fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+    ))
 }
 
 /// The existing supplied-record decoder; native mode borrows its original scope.
@@ -5903,8 +5850,7 @@ enum Built<'t> {
     AdmittedRecord(&'t filament_exact::NodeKey, Vec<FieldValue>, Vec<usize>),
 }
 
-type RecordingValueError =
-    Option<fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal>;
+type RecordingValueError = Option<NativeProtocolPrefixRefusal>;
 
 impl<M: fsl_eval::simulation::protocol::MemoryModel> RecordingValue<'_, '_, '_, M> {
     fn work(&self, units: u128) -> Result<(), RecordingValueError> {
@@ -5969,7 +5915,7 @@ impl<'t, M: fsl_eval::simulation::protocol::MemoryModel> Fold for RecordingValue
                     | ValueType::Composite(_)
             )
         {
-            return Err(Some(fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Key(
+            return Err(Some(NativeProtocolPrefixRefusal::Key(
                 fsl_eval::simulation::model::ModelKeyError::Unsupported(
                     "native supplied record type",
                 ),
@@ -6048,7 +5994,7 @@ impl<'t, M: fsl_eval::simulation::protocol::MemoryModel> Fold for RecordingValue
                     .map(Value::Reference)
             }
             (_, ValueType::Option(_)) if self.native.is_some() => {
-                return Err(Some(fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Key(
+                return Err(Some(NativeProtocolPrefixRefusal::Key(
                     fsl_eval::simulation::model::ModelKeyError::Unsupported(
                         "native supplied Option record admission",
                     ),
@@ -6074,7 +6020,7 @@ impl<'t, M: fsl_eval::simulation::protocol::MemoryModel> Fold for RecordingValue
                     declaration.shape()
                 else {
                     if self.native.is_some() {
-                        return Err(Some(fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Key(
+                        return Err(Some(NativeProtocolPrefixRefusal::Key(
                             fsl_eval::simulation::model::ModelKeyError::Unsupported(
                                 "native supplied composite shape",
                             ),
@@ -6162,7 +6108,7 @@ impl<'t, M: fsl_eval::simulation::protocol::MemoryModel> Fold for RecordingValue
             Built::AdmittedRecord(key, mut slots, positions) => {
                 self.work(positions.len() as u128 + slots.len() as u128 + 1)?;
                 if kids.len() != positions.len() {
-                    return Err(Some(fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Fault(
+                    return Err(Some(NativeProtocolPrefixRefusal::Fault(
                         "admitted record child slots",
                     )));
                 }
@@ -6172,11 +6118,9 @@ impl<'t, M: fsl_eval::simulation::protocol::MemoryModel> Fold for RecordingValue
                 if slots.capacity() != slots.len() {
                     self.storage((slots.len() * std::mem::size_of::<FieldValue>()) as u128)?;
                 }
-                let native =
-                    self.native
-                        .ok_or(Some(fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Fault(
-                            "native admitted-record construction retains original scope",
-                        )))?;
+                let native = self.native.ok_or(Some(NativeProtocolPrefixRefusal::Fault(
+                    "native admitted-record construction retains original scope",
+                )))?;
                 // Each slot has the original declaration's admitted field type
                 // and presence. The pinned kernel owner funds its own exact
                 // occurrence work, drop metadata and shared-node allocation.
@@ -6212,7 +6156,7 @@ impl<'t, M: fsl_eval::simulation::protocol::MemoryModel> Fold for RecordingValue
                             recording_value_allocation(requested)
                         }
                         filament_exact::ValueFundingError::Capacity { .. } => {
-                            fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Key(
+                            NativeProtocolPrefixRefusal::Key(
                                 fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
                             )
                         }
@@ -9504,7 +9448,7 @@ fn recording_clock_funding_error(
             RecordingRefusal::native_prefix_failure(recording_value_allocation(requested))
         }
         filament_exact::ValueFundingError::Capacity { .. } => {
-            RecordingRefusal::native_prefix_failure(fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Key(
+            RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
                 fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
             ))
         }
@@ -9622,7 +9566,7 @@ mod exact_clock_funding_tests {
             )
             .unwrap_err();
             let actual = error.native_prefix().expect("actual original source");
-            let fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Budget {
+            let NativeProtocolPrefixRefusal::Budget {
                 denied,
                 locus: actual_locus,
                 ..
@@ -9636,7 +9580,7 @@ mod exact_clock_funding_tests {
             assert_eq!(original.0.lock().unwrap().first_unpaid(), Some(*denied));
             assert!(std::error::Error::source(&error)
                 .unwrap()
-                .downcast_ref::<fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal>()
+                .downcast_ref::<NativeProtocolPrefixRefusal>()
                 .is_some());
             cancel.cancel(filament_exact::CancelCause::Requested);
             let repeated = recording_clock_within(
