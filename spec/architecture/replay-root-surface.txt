@@ -448,8 +448,6 @@ use InputRefusal
 use InputSettlement
 use Instance
 use InstanceBound
-use InstanceFold
-use InstanceRecord
 use InstanceRecordStep
 use InstanceVerdict
 use Integer
@@ -1064,7 +1062,6 @@ use UndefinedPackage
 use UndefinedSite
 use Undetermined
 use UndeterminedStep
-use UnfinishedFold
 use Unresolved
 use UnspelledMember
 use UnsteppedConstruct
@@ -1173,7 +1170,6 @@ use closed_form_analysis
 use closed_form_higher_priority_tasks
 use closed_form_response_bound
 use closed_form_tasks_by_priority
-use combine_instance_records
 use compile_admitted
 use compile_package
 use conditional_measure_probability_certificate

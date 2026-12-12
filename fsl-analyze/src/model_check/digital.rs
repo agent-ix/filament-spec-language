@@ -4,8 +4,9 @@
 use std::num::NonZeroUsize;
 
 use filament_exact::Cancel;
+use fsl_engine_kernel::instance_records::InstanceFold;
 use fsl_eval::model_subject::ModelLetters;
-use fsl_replay::{Combined, InstanceFold, InstanceRecordStep, InstanceVerdict, ModelCheckOutcome};
+use fsl_replay::{Combined, InstanceRecordStep, InstanceVerdict, ModelCheckOutcome};
 use ix_trace_rs::implements;
 
 pub use fsl_engine_explicit::model_check::digital::{

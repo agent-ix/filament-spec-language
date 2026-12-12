@@ -46604,11 +46604,8 @@ baseline	fsl-replay	reexport	Instance::translation
 origin	fsl-replay	reexport	InstanceBound::value
 baseline	fsl-replay	reexport	InstanceBound::value
 origin	fsl-replay	reexport	InstanceRecord
-baseline	fsl-replay	reexport	InstanceRecord
 origin	fsl-replay	reexport	InstanceRecord::state_constraint
-baseline	fsl-replay	reexport	InstanceRecord::state_constraint
 origin	fsl-replay	reexport	InstanceRecord::terminal_value
-baseline	fsl-replay	reexport	InstanceRecord::terminal_value
 origin	fsl-replay	reexport	IntegerInterval
 baseline	fsl-replay	reexport	IntegerInterval
 origin	fsl-replay	reexport	InvalidClock
@@ -49805,7 +49802,6 @@ origin	fsl-replay	reexport	UndeterminedStep::cause
 origin	fsl-replay	reexport	UndeterminedStep::evaluation
 origin	fsl-replay	reexport	UndeterminedStep::new
 origin	fsl-replay	reexport	UnfinishedFold
-baseline	fsl-replay	reexport	UnfinishedFold
 origin	fsl-replay	reexport	Unresolved
 baseline	fsl-replay	reexport	Unresolved
 origin	fsl-replay	reexport	UnspelledMember
@@ -52971,7 +52967,6 @@ baseline	fsl-replay	struct	hybrid_replay::trace::TraceState
 origin	fsl-replay	struct	identity::DefinitionSourceRef
 baseline	fsl-replay	struct	identity::DefinitionSourceRef
 origin	fsl-replay	struct	instance_records::UnfinishedFold
-baseline	fsl-replay	struct	instance_records::UnfinishedFold
 origin	fsl-replay	struct	limits::EngineLimits
 baseline	fsl-replay	struct	limits::EngineLimits
 origin	fsl-replay	struct	limits::WorkerCounts
@@ -54038,7 +54033,6 @@ baseline	fsl-replay	trait	certificate::zone_certificate::obligation_identity::Re
 origin	fsl-replay	trait	hybrid::provider::HybridProvider
 baseline	fsl-replay	trait	hybrid::provider::HybridProvider
 origin	fsl-replay	trait	instance_records::InstanceRecord
-baseline	fsl-replay	trait	instance_records::InstanceRecord
 origin	fsl-replay	trait	model_check::smt_query::SmtQuerySubject
 baseline	fsl-replay	trait	model_check::smt_query::SmtQuerySubject
 origin	fsl-replay	trait	outcome::ProjectedDiagnosticEncoding
@@ -54094,9 +54088,7 @@ baseline	fsl-replay	trait-item	hybrid::provider::HybridProvider::solve
 origin	fsl-replay	trait-item	hybrid::provider::HybridProvider::solve_plan
 baseline	fsl-replay	trait-item	hybrid::provider::HybridProvider::solve_plan
 origin	fsl-replay	trait-item	instance_records::InstanceRecord::state_constraint
-baseline	fsl-replay	trait-item	instance_records::InstanceRecord::state_constraint
 origin	fsl-replay	trait-item	instance_records::InstanceRecord::terminal_value
-baseline	fsl-replay	trait-item	instance_records::InstanceRecord::terminal_value
 origin	fsl-replay	trait-item	model_check::smt_query::SmtQuerySubject::encode_query
 baseline	fsl-replay	trait-item	model_check::smt_query::SmtQuerySubject::encode_query
 origin	fsl-replay	trait-item	outcome::counterexample::WitnessDeclarations::scheduled

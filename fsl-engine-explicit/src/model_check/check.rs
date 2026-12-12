@@ -99,6 +99,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_engine_kernel::instance_records::InstanceFold;
 use fsl_eval::automaton::{
     capture_lanes_supported, closure_shape, invariant_atom, is_safety_translated, translate,
     translate_counted, translate_per_activation, Atom, AutomatonError, AutomatonKind, BoundedState,
@@ -133,10 +134,10 @@ use fsl_foundation::Setting;
 use fsl_package_base::TemporalClockSelection;
 use fsl_replay::{
     AppliedReduction, ClauseRootRefusal, ClosureCertificate, Combined, CounterexampleKind,
-    IncompleteCause, Instance, InstanceBound, InstanceFold, InstanceRecordStep as FoldStep,
-    InstanceVerdict, ItemRefusal, Lasso, MemoryBound, MemoryBoundMember, MemoryCause,
-    ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep,
-    ProductStateRef, ProofCertificate, Proviso, Race, ReachedLimit, ReductionCause, RunStats,
+    IncompleteCause, Instance, InstanceBound, InstanceRecordStep as FoldStep, InstanceVerdict,
+    ItemRefusal, Lasso, MemoryBound, MemoryBoundMember, MemoryCause, ModelCheckItem,
+    ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep, ProductStateRef,
+    ProofCertificate, Proviso, Race, ReachedLimit, ReductionCause, RunStats,
     TemporalCounterexample, Translation, UndecidedCause, UndefinedEvaluation, UndefinedLocus,
     UndefinedSite,
 };

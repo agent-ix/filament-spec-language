@@ -5,8 +5,9 @@ use std::cell::Cell;
 use std::num::NonZeroUsize;
 
 use filament_exact::Cancel;
+use fsl_engine_kernel::instance_records::InstanceFold;
 use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
-use fsl_replay::{Combined, HyperOutcome, InstanceFold, InstanceRecordStep, InstanceVerdict};
+use fsl_replay::{Combined, HyperOutcome, InstanceRecordStep, InstanceVerdict};
 use ix_trace_rs::implements;
 
 use super::{HyperCheckRequest, ModelCheckRefusal};

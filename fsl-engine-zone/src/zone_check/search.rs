@@ -40,6 +40,7 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimedPropertyForm;
 use filament_exact::{Cancel, Integer, Meter, Rational};
+use fsl_engine_kernel::instance_records::InstanceFold;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
     admitted_refutation, admitted_start, claim_start, states_non_zeno, GuardedStep, ModelSimState,
@@ -53,9 +54,9 @@ use fsl_eval::temporal::AtomReading;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::{ReductionKind, Setting, SettingLimits};
 use fsl_replay::{
-    AppliedReduction, Combined, CounterexampleKind, InstanceFold, InstanceRecordStep,
-    InstanceVerdict, Lasso, NonZeno, ReductionCause, TemporalCounterexample, TimedPoint,
-    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    AppliedReduction, Combined, CounterexampleKind, InstanceRecordStep, InstanceVerdict, Lasso,
+    NonZeno, ReductionCause, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
+    UndefinedLocus, UndefinedSite,
 };
 
 use num_bigint::BigInt;

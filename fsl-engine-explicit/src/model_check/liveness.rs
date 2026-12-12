@@ -113,6 +113,7 @@ use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_engine_kernel::instance_records::InstanceFold;
 use fsl_eval::automaton::{
     translate, translate_counted, Atom, AutomatonError, AutomatonKind, Letter, PropertyAutomaton,
     StateId, SubjectKind,
@@ -142,11 +143,11 @@ use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_replay::{
     undefined_finding, AppliedReduction, ClauseIdentity, ClauseRootRefusal, ClosureStutter,
-    Combined, CounterexampleKind, IncompleteCause, Instance, InstanceBound, InstanceFold,
-    InstanceRecordStep, InstanceVerdict, ItemRefusal, Lasso, MemoryBound, MemoryBoundMember,
-    MemoryCause, ModelCheckItem, ModelCheckLimit, ModelCheckOutcome, ModelStep, ProofCertificate,
-    Proviso, ReachedLimit, ReductionCause, RunStats, StepSite, TemporalCounterexample,
-    UndecidedCause, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    Combined, CounterexampleKind, IncompleteCause, Instance, InstanceBound, InstanceRecordStep,
+    InstanceVerdict, ItemRefusal, Lasso, MemoryBound, MemoryBoundMember, MemoryCause,
+    ModelCheckItem, ModelCheckLimit, ModelCheckOutcome, ModelStep, ProofCertificate, Proviso,
+    ReachedLimit, ReductionCause, RunStats, StepSite, TemporalCounterexample, UndecidedCause,
+    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 
 use ix_trace_rs::implements;

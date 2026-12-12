@@ -666,10 +666,7 @@ pub use exact_probabilistic::{
 };
 pub use filament_contract_model::{std001_code, Std001Code};
 pub use fsl_foundation::{BackendId, Code, RequestIndex};
-pub use instance_records::{
-    combine_instance_records, Combined, InstanceFold, InstanceRecord, InstanceRecordStep,
-    InstanceVerdict, UnfinishedFold,
-};
+pub use instance_records::{Combined, InstanceRecordStep, InstanceVerdict};
 pub use not_digitisable::{
     digital_closed_constraint, not_digitisable_from_state_graph, NotDigitisable,
     NotDigitisableRule,
