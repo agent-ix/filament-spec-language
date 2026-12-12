@@ -43,6 +43,8 @@ use fsl_semantics::model::intake::ModelPackageInput;
 use std::borrow::Borrow;
 use std::ops::ControlFlow;
 
+const NO_TEMPORAL_SELECTIONS: &[fsl_package_base::TemporalClockSelection] = &[];
+
 /// Drive the checker through admission and compilation. Only the checker
 /// chooses what to compile, how to handle a refusal and when to return.
 fn run_source<'a, I, T, V, E>(
@@ -77,7 +79,7 @@ pub fn replay_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
             (),
             ModelTraceEvidence { subject, envelope },
             reference_budget,
-            &[][..],
+            NO_TEMPORAL_SELECTIONS,
             replay_limits,
             cancel,
         ),
@@ -131,7 +133,7 @@ pub fn replay_model_subject<P: FamilyPayload + Borrow<TemporalCounterexample>>(
                 envelope: evidence.envelope,
             },
             reference_budget,
-            &[][..],
+            NO_TEMPORAL_SELECTIONS,
             replay_limits,
             cancel,
         ),
@@ -186,7 +188,7 @@ pub fn replay_protocol_trace_from_model_subject<
             subject,
             envelope,
             reference_budget,
-            &[][..],
+            NO_TEMPORAL_SELECTIONS,
             replay_limits,
         ),
         replay::replay_protocol_trace_from_model_subject,
@@ -235,7 +237,7 @@ pub fn replay_model_graph(
             wire,
             packages,
             subject,
-            &[][..],
+            NO_TEMPORAL_SELECTIONS,
             provision,
             replay_limits,
             &Cancel::new(),
