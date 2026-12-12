@@ -2998,6 +2998,29 @@ fn push_equality_fact_witness(
     Ok(())
 }
 
+fn validated_equality_operand_types(
+    row: &EqualityProducerEmissionRow,
+) -> Result<&[fsl_semantics::check::EqualityOperandTypeIdentity], EmitRefusal> {
+    let identity_type_nodes = row.producer_identity().operand_type_nodes();
+    let producer_facts = row.producer_data().operand_type_facts();
+    let missing = || fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
+        application: row.application().clone(),
+    };
+    if identity_type_nodes.len() != producer_facts.len()
+        || identity_type_nodes
+            .iter()
+            .zip(producer_facts)
+            .any(|(identity_fact, producer_fact)| {
+                identity_fact.operand_position != producer_fact.operand_position
+                    || identity_fact.role != producer_fact.role
+                    || identity_fact.operand_position >= 2
+            })
+    {
+        return Err(missing());
+    }
+    Ok(identity_type_nodes)
+}
+
 fn equality_fact_witness_rows(
     graph: &SourceCheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -3011,28 +3034,11 @@ fn equality_fact_witness_rows(
         .collect::<HashMap<_, _>>();
     let mut witnesses = Vec::new();
     for row in rows {
-        let identity_type_nodes = row.producer_identity().operand_type_nodes();
-        if identity_type_nodes.len() != row.producer_data().operand_type_facts().len() {
-            return Err(
-                fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
-                    application: row.application().clone(),
-                },
-            );
-        }
+        let identity_type_nodes = validated_equality_operand_types(row)?;
         for (identity_fact, producer_fact) in identity_type_nodes
             .iter()
             .zip(row.producer_data().operand_type_facts())
         {
-            if identity_fact.operand_position != producer_fact.operand_position
-                || identity_fact.role != producer_fact.role
-                || identity_fact.operand_position >= 2
-            {
-                return Err(
-                    fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
-                        application: row.application().clone(),
-                    },
-                );
-            }
             push_equality_fact_witness(
                 row,
                 &identity_fact.node,
