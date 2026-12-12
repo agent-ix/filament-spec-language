@@ -1220,7 +1220,7 @@ fn admit_digital_state_graph(
             member: "digital_subject",
         });
     }
-    if let Some(declined) = crate::NotDigitisable::of_state_graph(claim, span) {
+    if let Some(declined) = crate::not_digitisable_from_state_graph(claim, span) {
         return Err(refused(ModelTraceRefusal::NotDigitisable(declined)));
     }
     Ok(())

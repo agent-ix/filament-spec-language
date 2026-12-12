@@ -970,7 +970,7 @@ pub enum CheckedApplicationProgress<'a> {
 mod tests {
     use super::*;
     use crate::bounds::ReplayLimits;
-    use crate::request::StageLimits;
+    use crate::limits::spine_limits::StageLimits;
     use crate::spine::{DependencyInput, SuppliedLibrary};
     use crate::{acquire_checked_closure, acquire_checked_closure_with_integer_division};
     use filament_eval::{Body, BodyFailure, ChildRequest, FamilyOutcome, Resume, Transition};

@@ -5,7 +5,7 @@
 //! [`crate::spine`].
 
 use crate::bounds::ReplayLimits;
-use crate::request::StageLimits;
+use crate::limits::spine_limits::StageLimits;
 use crate::spine::{self, DependencyInput};
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::model::intake::ModelPackageInput;

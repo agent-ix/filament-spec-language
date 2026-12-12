@@ -40636,8 +40636,8 @@ baseline	fsl-replay	function	proof_result::read_backend_provider_envelope_with_d
 origin	fsl-replay	function	protocol_analysis::artifact::replay_projection_counterexample
 baseline	fsl-replay	function	protocol_analysis::artifact::replay_projection_counterexample
 baseline	fsl-replay	function	protocol_analysis::counterexample::projection_counterexample_wire	replaces	fsl-replay	method	protocol_analysis::counterexample::ProjectionCounterexample::to_wire
+baseline	fsl-replay	function	protocol_analysis::counterexample::realizability_counterexample_wire	replaces	fsl-replay	method	protocol_analysis::counterexample::RealizabilityCounterexample::to_wire
 origin	fsl-replay	function	protocol_analysis::native_prefix::with_producer_native_protocol_prefix
-baseline	fsl-replay	function	protocol_analysis::native_prefix::with_producer_native_protocol_prefix
 origin	fsl-replay	function	protocol_analysis::read_node_text
 baseline	fsl-replay	function	shared_wire::node_id_text::read_node_text	replaces	fsl-replay	function	protocol_analysis::read_node_text
 origin	fsl-replay	function	protocol_analysis::realizability_replay::replay_realizability_counterexample
@@ -41182,7 +41182,6 @@ baseline	fsl-replay	method	certificate::settlement::ModelCheckSettlementError::r
 origin	fsl-replay	method	certificate::simulation::CertifiedPosition::candidate_clock_block_count
 baseline	fsl-replay	method	certificate::simulation::CertifiedPosition::candidate_clock_block_count
 origin	fsl-replay	method	certificate::simulation::EvaluationOutcome::meter_counter
-baseline	fsl-replay	method	certificate::simulation::EvaluationOutcome::meter_counter
 origin	fsl-replay	method	certificate::simulation::IncompleteLimit::as_str
 baseline	fsl-replay	method	proof_result::failed_step::IncompleteLimit::as_str	replaces	fsl-replay	method	certificate::simulation::IncompleteLimit::as_str
 origin	fsl-replay	method	certificate::simulation::UndeterminedStep::cause
@@ -41190,7 +41189,6 @@ baseline	fsl-replay	method	proof_result::failed_step::UndeterminedStep::cause	re
 origin	fsl-replay	method	certificate::simulation::UndeterminedStep::evaluation
 baseline	fsl-replay	method	proof_result::failed_step::UndeterminedStep::evaluation	replaces	fsl-replay	method	certificate::simulation::UndeterminedStep::evaluation
 origin	fsl-replay	method	certificate::simulation::UndeterminedStep::new
-baseline	fsl-replay	method	certificate::simulation::UndeterminedStep::new
 origin	fsl-replay	method	certificate::smt::SmtProofBasis::proof_basis
 baseline	fsl-replay	method	certificate::smt::SmtProofBasis::proof_basis
 origin	fsl-replay	method	certificate::task_product::TaskArrivalKind::as_str
@@ -41202,25 +41200,25 @@ baseline	fsl-replay	method	certificate::task_product::TaskClosureMethod::as_str
 origin	fsl-replay	method	certificate::task_product::TaskDiagonalOperator::as_str
 baseline	fsl-replay	method	certificate::task_product::TaskDiagonalOperator::as_str
 origin	fsl-replay	method	certificate::task_product::TaskProductCertificate::closed_finite_product
-baseline	fsl-replay	method	certificate::task_product::TaskProductCertificate::closed_finite_product
+baseline	fsl-replay	function	certificate::task_product::task_product_closed_finite_product	replaces	fsl-replay	method	certificate::task_product::TaskProductCertificate::closed_finite_product
 origin	fsl-replay	method	certificate::task_product::TaskProductCertificate::closed_no_release_product
-baseline	fsl-replay	method	certificate::task_product::TaskProductCertificate::closed_no_release_product
+baseline	fsl-replay	function	certificate::task_product::task_product_closed_no_release_product	replaces	fsl-replay	method	certificate::task_product::TaskProductCertificate::closed_no_release_product
 origin	fsl-replay	method	certificate::task_product::TaskProductCertificate::matches_checked_task_set
-baseline	fsl-replay	method	certificate::task_product::TaskProductCertificate::matches_checked_task_set
+baseline	fsl-replay	function	certificate::task_product::task_product_matches_checked_task_set	replaces	fsl-replay	method	certificate::task_product::TaskProductCertificate::matches_checked_task_set
 origin	fsl-replay	method	certificate::task_product::TaskProductCertificate::no_release_from_plan
-baseline	fsl-replay	method	certificate::task_product::TaskProductCertificate::no_release_from_plan
+baseline	fsl-replay	function	certificate::task_product::task_product_no_release_from_plan	replaces	fsl-replay	method	certificate::task_product::TaskProductCertificate::no_release_from_plan
 origin	fsl-replay	method	certificate::task_product::TaskQueueBound::candidate_max_jobs
-baseline	fsl-replay	method	certificate::task_product::TaskQueueBound::candidate_max_jobs
+baseline	fsl-replay	function	certificate::task_product::task_queue_bound_candidate_max_jobs	replaces	fsl-replay	method	certificate::task_product::TaskQueueBound::candidate_max_jobs
 origin	fsl-replay	method	certificate::task_product::TaskQueueBound::from_evaluator_task_set
-baseline	fsl-replay	method	certificate::task_product::TaskQueueBound::from_evaluator_task_set
+baseline	fsl-replay	function	certificate::task_product::task_queue_bounds_from_evaluator_task_set	replaces	fsl-replay	method	certificate::task_product::TaskQueueBound::from_evaluator_task_set
 origin	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::from_wire
-baseline	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::from_wire
+baseline	fsl-replay	function	certificate::task_product::wire::task_product_from_wire	replaces	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::from_wire
 origin	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::from_wire_with_references
-baseline	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::from_wire_with_references
+baseline	fsl-replay	function	certificate::task_product::wire::task_product_from_wire_with_references	replaces	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::from_wire_with_references
 origin	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::to_wire
-baseline	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::to_wire
+baseline	fsl-replay	function	certificate::task_product::wire::task_product_to_wire	replaces	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::to_wire
 origin	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::to_wire_with_references
-baseline	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::to_wire_with_references
+baseline	fsl-replay	function	certificate::task_product::wire::task_product_to_wire_with_references	replaces	fsl-replay	method	certificate::task_product::wire::TaskProductCertificate::to_wire_with_references
 origin	fsl-replay	method	certificate::task_product::wire::TaskProductShapeRefusal::rejection
 origin	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::from_wire
 origin	fsl-replay	method	certificate::task_product::wire::TaskTransitionTemplate::from_wire_with_references
@@ -41337,7 +41335,6 @@ baseline	fsl-replay	method	contract_check::ContractClaim::bound
 origin	fsl-replay	method	contract_check::ContractClaim::claim
 baseline	fsl-replay	method	contract_check::ContractClaim::claim
 origin	fsl-replay	method	contract_check::ContractClaim::refusal
-baseline	fsl-replay	method	contract_check::ContractClaim::refusal
 origin	fsl-replay	method	contract_check::ContractClaim::subject
 baseline	fsl-replay	method	contract_check::ContractClaim::subject
 origin	fsl-replay	method	contract_check::ContractForm::as_str
@@ -42678,7 +42675,7 @@ baseline	fsl-replay	method	probability_certificate::ProbabilityValueFreeAcceptan
 origin	fsl-replay	method	probability_certificate::ProbabilityValueFreeAcceptance::side
 baseline	fsl-replay	method	probability_certificate::ProbabilityValueFreeAcceptance::side
 origin	fsl-replay	method	probability_certificate::document::ProbabilityDocumentError::retain_reference_output
-baseline	fsl-replay	method	probability_certificate::document::ProbabilityDocumentError::retain_reference_output
+baseline	fsl-replay	method	probability_certificate::document::vocabulary::ProbabilityDocumentError::retain_reference_output	replaces	fsl-replay	method	probability_certificate::document::ProbabilityDocumentError::retain_reference_output
 origin	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimit::model_limit
 baseline	fsl-replay	method	probability_certificate::document::vocabulary::ProbabilityDocumentLimit::model_limit	replaces	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimit::model_limit
 origin	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimit::setting
@@ -42730,9 +42727,8 @@ baseline	fsl-replay	method	probability_certificate::document::measure::MeasurePa
 origin	fsl-replay	method	probability_certificate::document::reset_long_run::ResetLongRunControl::to_json
 baseline	fsl-replay	method	probability_certificate::document::reset_long_run::ResetLongRunControl::to_json
 origin	fsl-replay	method	probability_certificate::document::scheduler_choice::super::super::ProbabilisticSchedulerChoice::from_bytes
-baseline	fsl-replay	method	probability_certificate::document::scheduler_choice::super::super::ProbabilisticSchedulerChoice::from_bytes
 origin	fsl-replay	method	probability_certificate::document::scheduler_choice::super::super::ProbabilisticSchedulerChoice::to_bytes
-baseline	fsl-replay	method	probability_certificate::document::scheduler_choice::super::super::ProbabilisticSchedulerChoice::to_bytes
+baseline	fsl-replay	function	probability_certificate::document::scheduler_choice::write_scheduler_choice	replaces	fsl-replay	method	probability_certificate::document::scheduler_choice::super::super::ProbabilisticSchedulerChoice::to_bytes
 origin	fsl-replay	method	probability_certificate::key_admission::ProbabilityKeyAdmission::cancel
 baseline	fsl-replay	method	probability_certificate::key_admission::ProbabilityKeyAdmission::cancel
 origin	fsl-replay	method	probability_certificate::key_admission::ProbabilityKeyAdmission::check_storage
@@ -43139,39 +43135,22 @@ baseline	fsl-replay	method	protocol_analysis::counterexample::ProtocolAnalysisCo
 origin	fsl-replay	method	protocol_analysis::counterexample::ProtocolAnalysisCounterexample::to_wire
 baseline	fsl-replay	method	protocol_analysis::counterexample::ProtocolAnalysisCounterexample::to_wire
 origin	fsl-replay	method	protocol_analysis::counterexample::RealizabilityCounterexample::to_wire
-baseline	fsl-replay	method	protocol_analysis::counterexample::RealizabilityCounterexample::to_wire
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::admit_json_ownership
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::admit_json_ownership
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::admit_owned_storage
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::admit_owned_storage
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::admit_work
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::admit_work
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::bound_record_matches
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::bound_record_matches
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::bound_supplied_value_matches
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::bound_supplied_value_matches
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::business_effect_path_matches
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::business_effect_path_matches
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::checkpoint
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::checkpoint
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::is_empty
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::is_empty
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::len
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::len
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::node_key_json
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::node_key_json
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::recording_reference
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::recording_reference
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::reserve_items
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::reserve_items
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::state_key
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::state_key
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::supplied_value_matches
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::supplied_value_matches
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::transition
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::transition
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::wire_value_matches
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::wire_value_matches
 origin	fsl-replay	method	protocol_analysis::settle::ProtocolAnalysisSettlement::of
 baseline	fsl-replay	method	protocol_analysis::settle::ProtocolAnalysisSettlement::of
 origin	fsl-replay	method	protocol_analysis::strategy::RealizabilityCounterexample::separating_witness
@@ -43291,7 +43270,6 @@ origin	fsl-replay	method	refinement::failure::ProtocolPathRef::to_trace
 baseline	fsl-replay	method	refinement::failure::ProtocolPathRef::to_trace
 origin	fsl-replay	method	refinement::failure::RefinementFailure::position
 origin	fsl-replay	method	refinement::failure::Undetermined::cause
-baseline	fsl-replay	method	refinement::failure::Undetermined::cause
 origin	fsl-replay	method	refinement::history::HistoryValues::get
 baseline	fsl-replay	method	refinement::history::HistoryValues::get
 origin	fsl-replay	method	refinement::history::HistoryValues::iter
@@ -43309,9 +43287,7 @@ baseline	fsl-replay	method	refinement::liveness::AbstractClass::is_taken_along
 origin	fsl-replay	method	refinement::liveness::AbstractClass::is_taken_by
 baseline	fsl-replay	method	refinement::liveness::AbstractClass::is_taken_by
 origin	fsl-replay	method	refinement::outcome::SafetyUndecided::cause
-baseline	fsl-replay	method	refinement::outcome::SafetyUndecided::cause
 origin	fsl-replay	method	refinement::package::PackageRefinement::read
-baseline	fsl-replay	method	refinement::package::PackageRefinement::read
 origin	fsl-replay	method	refinement::package::PackageRefinementRefusal::pending_fact
 baseline	fsl-replay	method	refinement::package::PackageRefinementRefusal::pending_fact
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::assumption_fairness
@@ -45905,7 +45881,6 @@ origin	fsl-replay	reexport	EvaluationOutcome
 origin	fsl-replay	reexport	EvaluationOutcome::Incomplete
 origin	fsl-replay	reexport	EvaluationOutcome::Refused
 origin	fsl-replay	reexport	EvaluationOutcome::meter_counter
-baseline	fsl-replay	reexport	EvaluationOutcome::meter_counter
 origin	fsl-replay	reexport	ExactCheck::Dwell
 baseline	fsl-replay	reexport	ExactCheck::Dwell
 origin	fsl-replay	reexport	ExactCheck::Initial
@@ -49388,15 +49363,11 @@ baseline	fsl-replay	reexport	TaskProductCertificate::abstraction
 origin	fsl-replay	reexport	TaskProductCertificate::clock_ceilings
 baseline	fsl-replay	reexport	TaskProductCertificate::clock_ceilings
 origin	fsl-replay	reexport	TaskProductCertificate::closed_finite_product
-baseline	fsl-replay	reexport	TaskProductCertificate::closed_finite_product
 origin	fsl-replay	reexport	TaskProductCertificate::closed_no_release_product
-baseline	fsl-replay	reexport	TaskProductCertificate::closed_no_release_product
 origin	fsl-replay	reexport	TaskProductCertificate::diagonal_constraints
 baseline	fsl-replay	reexport	TaskProductCertificate::diagonal_constraints
 origin	fsl-replay	reexport	TaskProductCertificate::matches_checked_task_set
-baseline	fsl-replay	reexport	TaskProductCertificate::matches_checked_task_set
 origin	fsl-replay	reexport	TaskProductCertificate::no_release_from_plan
-baseline	fsl-replay	reexport	TaskProductCertificate::no_release_from_plan
 origin	fsl-replay	reexport	TaskProductCertificate::queue_bounds
 baseline	fsl-replay	reexport	TaskProductCertificate::queue_bounds
 origin	fsl-replay	reexport	TaskProductCertificate::subtractions
@@ -49422,9 +49393,7 @@ baseline	fsl-replay	reexport	TaskProductWireError
 origin	fsl-replay	reexport	TaskQueueBound::arrival
 baseline	fsl-replay	reexport	TaskQueueBound::arrival
 origin	fsl-replay	reexport	TaskQueueBound::candidate_max_jobs
-baseline	fsl-replay	reexport	TaskQueueBound::candidate_max_jobs
 origin	fsl-replay	reexport	TaskQueueBound::from_evaluator_task_set
-baseline	fsl-replay	reexport	TaskQueueBound::from_evaluator_task_set
 origin	fsl-replay	reexport	TaskQueueBound::interarrival
 baseline	fsl-replay	reexport	TaskQueueBound::interarrival
 origin	fsl-replay	reexport	TaskQueueBound::max_jitter
@@ -49833,10 +49802,10 @@ baseline	fsl-replay	reexport	UndefinedSite::time
 origin	fsl-replay	reexport	UndefinedSite::transition
 baseline	fsl-replay	reexport	UndefinedSite::transition
 origin	fsl-replay	reexport	UndeterminedStep
+baseline	fsl-replay	reexport	UndeterminedStep
 origin	fsl-replay	reexport	UndeterminedStep::cause
 origin	fsl-replay	reexport	UndeterminedStep::evaluation
 origin	fsl-replay	reexport	UndeterminedStep::new
-baseline	fsl-replay	reexport	UndeterminedStep::new
 origin	fsl-replay	reexport	UnfinishedFold
 baseline	fsl-replay	reexport	UnfinishedFold
 origin	fsl-replay	reexport	Unresolved
@@ -53444,7 +53413,6 @@ baseline	fsl-replay	struct	protocol_analysis::artifact::ProtocolAnalysisEvidence
 origin	fsl-replay	struct	protocol_analysis::artifact::ProtocolReplayResult
 baseline	fsl-replay	struct	protocol_analysis::artifact::ProtocolReplayResult
 origin	fsl-replay	struct	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView
-baseline	fsl-replay	struct	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView
 origin	fsl-replay	struct	protocol_analysis::settle::ProtocolAnalysisSettlement
 baseline	fsl-replay	struct	protocol_analysis::settle::ProtocolAnalysisSettlement
 origin	fsl-replay	struct	protocol_analysis::strategy::BranchDefeat
@@ -73116,4 +73084,4 @@ baseline	fsl-replay	function	refinement::protocol_system::protocol_new	replaces	
 baseline	fsl-replay	function	refinement::protocol_system::protocol_binder_record_bytes	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::binder_record_bytes
 baseline	fsl-replay	function	refinement::protocol_system::protocol_assumption_fairness	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::assumption_fairness
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0xac83e4a3365d2e73
+# active fingerprint: 0x3be027ce0de18ef1

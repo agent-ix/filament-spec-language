@@ -45,6 +45,8 @@ pub use fsl_package::{
 use fsl_semantics::library::LibraryName;
 
 mod clocks;
+pub(crate) mod call_requirements;
+pub(crate) mod call_site;
 pub(crate) mod compile;
 mod run_vocabulary;
 pub use run_vocabulary::{
@@ -74,7 +76,7 @@ pub use crate::spine_eval_api::{
 };
 pub use call::relationship_call_outcome;
 pub(crate) use clocks::ClockLocator;
-pub use clocks::{InvalidClock, RequestClocks};
+pub use crate::shared_wire::request_clocks::{InvalidClock, RequestClocks};
 #[cfg(feature = "filament-extraction")]
 pub use filament_fences::{
     check_fences, FenceArtifact, FenceArtifactMetadata, FenceCheckRequest, FenceDiagnostic,
@@ -111,8 +113,8 @@ pub use lifecycle::{
 };
 pub(crate) use lifecycle::{
     check_for_continuation, check_units_controlled, parse_for_continuation, CheckControls,
-    ExternalPackageBytes,
 };
+pub(crate) use crate::limits::spine_limits::ExternalPackageBytes;
 pub use protocol_structure::{
     arena_names, replay_protocol_analysis, ProtocolReplayRefusal, StructureError,
 };

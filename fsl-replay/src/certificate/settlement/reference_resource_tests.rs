@@ -24,7 +24,8 @@ fn product(rows: usize) -> crate::TaskProductCertificate {
         work_upper: Rational::from_integer(Integer::from(2_i64)),
         max_jobs: 1,
     };
-    crate::TaskProductCertificate::closed_no_release_product(vec![row; rows]).unwrap()
+    crate::certificate::task_product::task_product_closed_no_release_product(vec![row; rows])
+        .unwrap()
 }
 
 fn certificate(product: Option<crate::TaskProductCertificate>) -> crate::ZoneCertificate<()> {
@@ -183,13 +184,16 @@ fn reference_scalar_groups_cannot_reset_the_original_budget() {
             let convert = |product: &crate::TaskProductCertificate,
                            scope: &mut ReferenceScope<'_, '_, '_, '_>| {
                 if restore {
-                    crate::TaskProductCertificate::from_wire_with_references(
-                        &product.to_wire().unwrap(),
+                    crate::certificate::task_product::task_product_from_wire_with_references(
+                        &crate::certificate::task_product::task_product_to_wire(product).unwrap(),
                         scope,
                     )
                     .map(|_| ())
                 } else {
-                    product.to_wire_with_references(scope).map(|_| ())
+                    crate::certificate::task_product::task_product_to_wire_with_references(
+                        product, scope,
+                    )
+                    .map(|_| ())
                 }
             };
             let mut measured = Budget::new(10_000_000, 10_000_000);
@@ -227,18 +231,22 @@ fn reference_scalar_rational_refusal_preserves_shape_and_supported_integers() {
     with_carrier_codec(|codec| {
         let cancel = Cancel::new();
         let limits = filament_canonical::Limits::new(1_000_000);
-        let original = product(1).to_wire().unwrap();
+        let original = crate::certificate::task_product::task_product_to_wire(&product(1)).unwrap();
         for numerator in ["3", "340282366920938463463374607431768211457"] {
             let mut wire = original.clone();
             wire["queue_bounds"][0]["interarrival"] =
                 json!({"numerator":numerator,"denominator":"1"});
             let mut budget = Budget::new(10_000_000, 10_000_000);
-            let restored = crate::TaskProductCertificate::from_wire_with_references(
-                &wire,
-                &mut codec.scope(&mut budget, &cancel, 64, limits),
-            )
-            .unwrap();
-            assert_eq!(restored.to_wire().unwrap(), wire);
+            let restored =
+                crate::certificate::task_product::task_product_from_wire_with_references(
+                    &wire,
+                    &mut codec.scope(&mut budget, &cancel, 64, limits),
+                )
+                .unwrap();
+            assert_eq!(
+                crate::certificate::task_product::task_product_to_wire(&restored).unwrap(),
+                wire
+            );
         }
         for rational in [
             json!({"numerator":"1","denominator":"2"}),
@@ -247,7 +255,7 @@ fn reference_scalar_rational_refusal_preserves_shape_and_supported_integers() {
             let mut wire = original.clone();
             wire["queue_bounds"][0]["interarrival"] = rational;
             let mut budget = Budget::new(10_000_000, 10_000_000);
-            let error = crate::TaskProductCertificate::from_wire_with_references(
+            let error = crate::certificate::task_product::task_product_from_wire_with_references(
                 &wire,
                 &mut codec.scope(&mut budget, &cancel, 64, limits),
             )
@@ -255,12 +263,14 @@ fn reference_scalar_rational_refusal_preserves_shape_and_supported_integers() {
             assert!(matches!(error, crate::TaskProductReferenceError::Reference(
                 ReferenceCodecError::HelperUnavailable { helper: ReferenceHelper::RationalConstruction,
                     tracking: "QSL-3916", pointer }) if pointer == "/queue_bounds/0/interarrival"));
-            let native = crate::TaskProductCertificate::from_wire(&wire).unwrap();
+            let native = crate::certificate::task_product::task_product_from_wire(&wire).unwrap();
             let mut budget = Budget::new(10_000_000, 10_000_000);
             assert_eq!(
-                native
-                    .to_wire_with_references(&mut codec.scope(&mut budget, &cancel, 64, limits))
-                    .unwrap(),
+                crate::certificate::task_product::task_product_to_wire_with_references(
+                    &native,
+                    &mut codec.scope(&mut budget, &cancel, 64, limits)
+                )
+                .unwrap(),
                 wire,
                 "a missing constructor never disables rational encoding"
             );
@@ -289,9 +299,10 @@ fn reference_scalar_rational_refusal_preserves_shape_and_supported_integers() {
         ] {
             let mut wire = original.clone();
             wire["queue_bounds"][0]["interarrival"] = rational;
-            let expected = crate::TaskProductCertificate::from_wire(&wire).unwrap_err();
+            let expected =
+                crate::certificate::task_product::task_product_from_wire(&wire).unwrap_err();
             let mut budget = Budget::new(10_000_000, 10_000_000);
-            let error = crate::TaskProductCertificate::from_wire_with_references(
+            let error = crate::certificate::task_product::task_product_from_wire_with_references(
                 &wire,
                 &mut codec.scope(&mut budget, &cancel, 64, limits),
             )

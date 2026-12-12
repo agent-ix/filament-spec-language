@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The existing General envelope in its exact conditional-reset proof role.
 
-use super::super::super::scheduler_choice::{Alternative, Randomized};
+use super::super::super::scheduler_choice::{read_scheduler_choice, Alternative, Randomized};
 use super::*;
 
 #[derive(Serialize, Deserialize)]
@@ -121,13 +121,8 @@ fn atom(bytes: &[u8], cx: &mut Context<'_>) -> Result<ProductAction, Probability
     if is_reset_choice(bytes) {
         return Ok(ProductAction::Reset);
     }
-    let action = match crate::ProbabilisticSchedulerChoice::from_bytes(
-        bytes,
-        cx.limits,
-        cx.cancel,
-        (cx.meter, cx.storage),
-    )
-    .map_err(|error| at_member(error, "policy"))?
+    let action = match read_scheduler_choice(bytes, cx.limits, cx.cancel, (cx.meter, cx.storage))
+        .map_err(|error| at_member(error, "policy"))?
     {
         crate::ProbabilisticSchedulerChoice::Deterministic(action) => action,
         crate::ProbabilisticSchedulerChoice::Randomized(_) => {

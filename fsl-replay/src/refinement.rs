@@ -12,7 +12,7 @@ pub(crate) mod failure;
 mod history;
 mod liveness;
 pub(crate) mod map;
-mod outcome;
+pub(crate) mod outcome;
 pub(crate) mod package;
 pub(crate) mod protocol_system;
 mod protocol_witness;
@@ -60,7 +60,9 @@ pub use map::{
     map_state, EvalFailure, HiddenSlot, MappedState, MappingFailure, MappingUndetermined,
 };
 pub use outcome::{LivenessHalf, RefinementOutcome, SafetyOutcome, SafetyUndecided};
-pub use package::{OpenArgumentRows, PackageRefinement, PackageRefinementRefusal};
+pub use package::{
+    read_package_refinement, OpenArgumentRows, PackageRefinement, PackageRefinementRefusal,
+};
 pub(crate) use protocol_system::ReplayStop;
 pub(crate) use step::closure_path_node_bytes;
 pub use step::{

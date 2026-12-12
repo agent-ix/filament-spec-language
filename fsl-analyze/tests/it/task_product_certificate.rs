@@ -1181,17 +1181,12 @@ fn an_edf_tie_dispatches_the_canonically_first_task() {
         format_args!("task-product certificate"),
     );
     // A `policy` member is not a task-product certificate.
-    let mut wire = built
-        .certificate
-        .task_product
-        .as_ref()
-        .unwrap()
-        .to_wire()
+    let mut wire = fsl_replay::task_product_to_wire(built.certificate.task_product.as_ref().unwrap())
         .expect("wire");
     wire.as_object_mut()
         .unwrap()
         .insert("policy".to_owned(), serde_json::json!("fixed-priority"));
-    assert!(fsl_replay::TaskProductCertificate::from_wire(&wire).is_err());
+    assert!(fsl_replay::task_product_from_wire(&wire).is_err());
 }
 
 /// ADR-026 TD-6 on the quotient: a `locked` node that reaches time

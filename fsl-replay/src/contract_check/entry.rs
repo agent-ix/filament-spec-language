@@ -9,12 +9,12 @@ use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
 use super::{
-    select_contract, ContractClaim, ContractCounterexample, ContractCounterexampleDocument,
-    ContractForm, ContractOperationIdentity, ContractRefusal, ContractReplayRequest,
-    ContractSelection, ContractSimulationData, ContractSubject, ContractTarget, ReadDocument,
-    ReproducedContractViolation,
+    contract_claim_refusal, select_contract, ContractClaim, ContractCounterexample,
+    ContractCounterexampleDocument, ContractForm, ContractOperationIdentity, ContractRefusal,
+    ContractReplayRequest, ContractSelection, ContractSimulationData, ContractSubject,
+    ContractTarget, ReadDocument, ReproducedContractViolation,
 };
-use crate::{PackageRefinement, RefinementRead, RefinementWorld, SubjectPackage};
+use crate::{read_package_refinement, RefinementRead, RefinementWorld, SubjectPackage};
 
 fn fault(invariant: &'static str) -> ContractRefusal {
     ContractRefusal::Fault(InternalFault::new("contract-check", invariant))
@@ -85,7 +85,7 @@ fn with_target<R>(
     match request.subject.package {
         SubjectPackage::Source { package, .. } => {
             let claim = select_contract(package, &request.claim).map_err(selection)?;
-            if let Some(reason) = claim.refusal() {
+            if let Some(reason) = contract_claim_refusal(&claim) {
                 return Err(ContractRefusal::Unsupported(claim.form, reason));
             }
             if matches!(claim.target, ContractSubject::Simulation { .. }) {
@@ -164,7 +164,7 @@ fn with_package<R>(
     let view = package
         .operation_contract_refinement_view(&declaration.node_id)
         .map_err(|_| fault("package-simulation-refinement-is-readable"))?;
-    let refinement = PackageRefinement::read(view, package, owner, crate::OpenArgumentRows::Admit)
+    let refinement = read_package_refinement(view, package, owner, crate::OpenArgumentRows::Admit)
         .map_err(|_| fault("package-simulation-refinement-is-readable"))?;
     let ordinal = usize::try_from(request.claim.origin().ordinal())
         .map_err(|_| fault("package-simulation-ordinal-is-in-range"))?;

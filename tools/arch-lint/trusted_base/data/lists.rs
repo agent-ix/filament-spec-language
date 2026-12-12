@@ -234,7 +234,7 @@ pub(super) const B12: &[&str] = &[
     "fsl_replay::not_digitisable::digital_closed_constraint",
     "fsl_replay::model_check::counterexample::UndefinedEvaluation::of_contract",
     "fsl_replay::model_check::hyper_counterexample::HyperUndefined::of_closed",
-    "fsl_replay::not_digitisable::vocabulary::NotDigitisable::of_state_graph",
+    "fsl_replay::not_digitisable::not_digitisable_from_state_graph",
     "fsl_replay::outcome::counterexample::state_key_wire",
     "fsl_replay::outcome::counterexample::task_source_transition_wire",
     "fsl_replay::outcome::OutcomeDocumentRead",
@@ -593,6 +593,10 @@ pub(super) const CODEC: &[(&str, &str)] = &[
         "C-1",
     ),
     ("fsl_replay::shared_wire::join_pointer_with", "C-1"),
+    (
+        "fsl_replay::probability_certificate::document::scheduler_choice::write_scheduler_choice",
+        "C-1",
+    ),
     (
         "fsl_replay::shared_wire::transition::protocol_transition_wire_with_budget",
         "C-1",
