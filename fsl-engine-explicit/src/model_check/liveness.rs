@@ -24,7 +24,7 @@
 //! binding, the first phase and model-only pass settle its canonical
 //! breadth-first finding; if neither finds a violation, the second phase
 //! settles that binding's canonical lasso. Each binding settles on its own
-//! (`decide_binding`) and the one fold of `fsl-replay` (`InstanceFold`) picks
+//! (`decide_binding`) and the one fold of `fsl-engine-kernel` (`InstanceFold`) picks
 //! the item's outcome: the first refuted binding refutes the item and ends
 //! the loop; a binding that ends undecided, at a horizon, at a bound, at a
 //! state constraint or on a per-binding limit (`max_candidates`,

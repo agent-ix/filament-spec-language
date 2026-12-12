@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The values the FR-621 instance fold reads and returns (ADR-039 rank 0).
-//! The fold and the record selection stay in the parent module.
+//! The fold and record selection live in `fsl-engine-kernel::instance_records`.
 
 /// One instance's verdict, pushed to an `InstanceFold` in canonical
 /// instance order. `O` is the route's own outcome for the instance.
