@@ -4,8 +4,8 @@
 use super::*;
 
 use fsl_replay::{
-    LongRunPolicyChoice, ProbabilitySubsystemCertificate, ProbabilityWitnessError,
-    ProbabilityWitnessReplay, ProductAction, ResetLongRunDocument, ResetLongRunRealization,
+    LongRunPolicyChoice, ProbabilityWitnessError, ProbabilityWitnessReplay, ProductAction,
+    ResetLongRunDocument, ResetLongRunRealization,
 };
 
 fn typed(document: &Value) -> ResetLongRunDocument {
@@ -187,7 +187,7 @@ fn a_fixed_witness_at_the_excluded_strict_guard_endpoint_is_rejected() {
     )
     .expect("fixed is a wire-valid candidate, before semantic replay");
     witness.subsystem = Some(Box::new(
-        ProbabilitySubsystemCertificate::from_bytes(&bytes, limits(), &Cancel::new())
+        fsl_replay::subsystem_from_bytes(&bytes, limits(), &Cancel::new())
             .expect("candidate subsystem syntax"),
     ));
     let replayed = world.checker().replay_witness(

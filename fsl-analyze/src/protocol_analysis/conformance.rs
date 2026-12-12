@@ -2712,17 +2712,17 @@ fn behavior_report(
                     .is_some_and(|stats| stats.message_bound_limited > 0),
             })
         });
-    let terminal = record
-        .into_terminal(
+    let terminal = fsl_replay::model_terminal(
+        record,
+        index,
+        fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
+    )
+    .unwrap_or_else(|_| {
+        TerminalRecord::failed(
             index,
             fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
         )
-        .unwrap_or_else(|_| {
-            TerminalRecord::failed(
-                index,
-                fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
-            )
-        });
+    });
     crate::analyze::EngineReport::GlobalConformance(Box::new(ConformanceReport {
         recording_owner: None,
         shared_recording_output: None,

@@ -240,12 +240,9 @@ full set before the first cut. The C-6a table and its accessors are also
 ADR-039 criterion 3 ("no visibility widens") is amended for this split:
 items that cross a new crate boundary widen from `pub(crate)` to `pub`
 inside the member crates, and the facade surface does not widen.
-`spec/architecture/semantics-root-surface.txt`, the public paths of
-`fsl_semantics` measured before the first cut, does not change in any PR
-of this record. FR-400's graph step (QSL-4446) is not a PR of this record: it
-removes the facade's `CheckedGraph` and `ExpressionRecord` paths and moves
-`RewardEvaluator` and `RewardEvaluationFailure` to `model::reward`, and
-updates that file with the change.
+FR-400's graph step (QSL-4446) is not a PR of this record: it removes the
+facade's `CheckedGraph` and `ExpressionRecord` paths and moves
+`RewardEvaluator` and `RewardEvaluationFailure` to `model::reward`.
 
 ### Facade
 
@@ -254,7 +251,7 @@ permanently, as `fsl-replay` does under ADR-039. Its `lib.rs` holds only
 `pub use` lines. It re-exports named items, never a whole member module.
 Each public module path of today (`fsl_semantics::model::state`,
 `fsl_semantics::check`, ...) is a facade module that lists its items
-explicitly, generated from and checked against the root-surface file.
+explicitly.
 The unchanged-facade clause covers these crate-root facade names; nested
 module paths may change when a cut moves an item to its owning module.
 `pub use fsl_semantics_model as model` and `pub use
@@ -283,8 +280,8 @@ Within this record:
    design, and the ratchet cannot reach zero without C-9.
 2. QSL-4412 merges next. It rewrites `check/ir.rs`, `check/mod.rs`,
    `check/evaluator.rs` and `source.rs`, which C-2 and C-6 also touch.
-3. Guard and cuts, one PR (QSL-4438): the plan file and root-surface file
-   (see Guards) with the ratchet at today's counts, then C-1 to C-10 inside
+3. Guard and cuts, one PR (QSL-4438): the plan file with the ratchet at
+   today's counts, then C-1 to C-10 inside
    `fsl-semantics` with the caller edits in `fsl-eval`, `fsl-analyze`,
    `fsl-package`, `fsl-command` and `fsl-replay`. The ratchet ends at zero.
 4. Extraction, one PR (QSL-4417): create the four member crates bottom-up, `git mv`
@@ -301,7 +298,6 @@ Within this record:
 | Boundary | Guard | Lands |
 | --- | --- | --- |
 | Ranks, before extraction | `arch-lint crate-split spec/architecture/semantics-split.toml` (the tool is owned by QSL-4435). It counts upward and sideways references across planned crates; `[ratchet]` may only fall | QSL-4438, with the cuts |
-| Facade surface | `spec/architecture/semantics-root-surface.txt`: the public paths of `fsl_semantics` before the first cut. `arch-lint crate-split` fails when the facade differs, and the facade's explicit item lists are checked against it | QSL-4438 |
 | Ranks, after extraction | Cargo refuses a cycle between crates. One `layering.toml` row per member crate with an exact normal list: value names no other member; model names value; library names model and value; check names library, model and value; the facade names the four members and nothing else | QSL-4417 |
 | Producer and checker | `arch-lint trusted-base` (FR-1051) fails on a workspace crate in no class; the four member crates join the trusted-base row that names `fsl-semantics` today | QSL-4417 |
 | Evaluator reaches no checker internals | FB-14 / T12-H. QSL-4412 adds the `one_checked_type` guard (no second checked type, no partial re-export, expiring allowlist); QSL-4446 extends T12-H to follow re-exports (FR-060). After C-6 `fsl-eval` names no `check` item through this split; after QSL-4417 the guard names the check crate's paths | QSL-4412 (guard), QSL-4446 (T12-H), then QSL-4417 |

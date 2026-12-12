@@ -10,6 +10,3 @@ image = "movesrwth/storm@sha256:99d5a50daba4b814f34667d7383a720c723cde71fe7d5720
 [tchecker]
 # MIT. TChecker v0.8, built from this commit.
 commit = "fa36f8aa26bc642510d92b56def4b6220845a588"
-# SHA-256 of the unmodified `tck-reach` binary built from the source commit
-# above (Titan, ix-build r7421, Ubuntu 24.04.5 amd64).
-tck-reach-sha256 = "8c61124e1210582774c2c10c30e201e28c98896b6fb277251882833dfbb6cd4a"

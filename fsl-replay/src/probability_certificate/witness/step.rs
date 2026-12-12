@@ -10,7 +10,7 @@ pub(super) fn same_model_state(
     storage: &mut u64,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityWitnessError> {
-    left.same_model_state_with_limits(right, limits.document, cancel, storage)
+    document::same_model_state_key(left, right, limits.document, cancel, storage)
         .map_err(bounded::document_error)
 }
 
@@ -25,7 +25,7 @@ pub(super) fn same_product_key(
     cancel: &Cancel,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityWitnessError> {
-    left.same_product_key_with_limits(right, limits.document, cancel, storage)
+    document::same_product_key(left, right, limits.document, cancel, storage)
         .map_err(bounded::document_error)
 }
 

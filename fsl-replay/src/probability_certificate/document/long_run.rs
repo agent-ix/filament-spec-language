@@ -928,10 +928,8 @@ fn subject(
                 let bytes = system
                     .state_key_bytes_with_budget(state, identity, budget, cancel)
                     .map_err(Error::Key)?;
-                ProbabilityProductKey::for_model_state_with_budget(
-                    reference, &bytes, identity, budget, cancel,
-                )
-                .map_err(Error::Key)
+                model_product_key_with_budget(reference, &bytes, identity, budget, cancel)
+                    .map_err(Error::Key)
             })
         })();
         encoded.map_err(|error| {

@@ -41,9 +41,14 @@ impl Encode for PendingMember<'_> {
     }
 }
 
-/// Attach the original complete drawn payload through the native key owner.
+/// Attach an original native drawn payload to an ordinary complete key.
+/// All other slots, including an existing reset root, retain their bytes.
+/// The source must have an absent or native tied pending member.
+///
+/// # Errors
+/// Original caller denial, cancellation, malformed key or pending syntax.
 #[implements("FR-196-AC-25", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
-pub(crate) fn pending_product_key_with_budget(
+pub fn pending_product_key_with_budget(
     key: &ProbabilityProductKey,
     pending: &[u8],
     identity: filament_semantic_value::identity_limits::IdentityLimits,
@@ -107,8 +112,15 @@ impl Encode for ResetRoot<'_> {
     }
 }
 
+/// Identify the original initial root of a reset-process state.
+/// A single root retains the original eight-member encoding byte for byte.
+/// This operation accepts an ordinary complete key, never an already rooted key.
+///
+/// # Errors
+/// Refuses an invalid root index or key, and retains the caller's admission
+/// and cancellation failures.
 #[implements("FR-196-AC-18", "FR-196-AC-28", "FSpec-FR-412-AC-41")]
-pub(crate) fn reset_product_key_with_budget(
+pub fn reset_product_key_with_budget(
     key: &ProbabilityProductKey,
     root: u32,
     root_count: usize,
@@ -184,7 +196,18 @@ pub(in crate::probability_certificate) fn reset_source_key_with_scope(
     Ok((ProbabilityProductKey::from_canonical_bytes(bytes), root))
 }
 
-pub(crate) fn model_product_key(
+/// Construct a product key from the bare canonical model state form returned
+/// by `ModelSystem::state_key`, under the caller's byte and storage limits. A
+/// `monitor` makes it the formula key built from the parsed complete FR-338
+/// key; `None` makes it the unbounded FR-196 key. Formula context and state
+/// membership still require independent checking.
+///
+/// # Errors
+///
+/// Malformed/noncanonical input, the actual exhausted certificate ceiling,
+/// the supplied cancellation cause, or a malformed automaton envelope; no
+/// partial key is returned.
+pub fn model_product_key(
     binding: Option<&ObjectReference>,
     model_bytes: &[u8],
     monitor: Option<&fsl_eval::automaton::AutomatonStateKey>,
@@ -409,8 +432,13 @@ impl Encode for Product<'_> {
     }
 }
 
-/// Full FR-196 key construction under the raw identity policy and actual caller.
-pub(crate) fn model_product_key_with_budget(
+/// Construct a complete untimed key under the identity owner's byte policy.
+/// The same caller budget admits canonical parsing, staging and output.
+///
+/// # Errors
+/// Caller denial, cancellation, identity byte or allocator refusal remain
+/// distinct in the model owner's error vocabulary.
+pub fn model_product_key_with_budget(
     binding: Option<&ObjectReference>,
     model_bytes: &[u8],
     identity: filament_semantic_value::identity_limits::IdentityLimits,
@@ -420,7 +448,14 @@ pub(crate) fn model_product_key_with_budget(
     formula_product_key_with_budget(binding, model_bytes, None, identity, budget, cancel)
 }
 
-pub(crate) fn formula_product_key_with_budget(
+/// Construct the complete key using the raw identity policy and the caller's
+/// cumulative work and storage admission; a `monitor` makes it the formula
+/// key.
+///
+/// # Errors
+/// Returns the owner's identity/encoding refusal or caller denial. A denied
+/// budget retains the precise caller work/storage/cancellation cause.
+pub fn formula_product_key_with_budget(
     binding: Option<&ObjectReference>,
     model_bytes: &[u8],
     monitor: Option<&fsl_eval::automaton::AutomatonStateKey>,
@@ -954,8 +989,14 @@ impl Encode for Activated<'_> {
     }
 }
 
-/// `key` with its `instance` and `activation` members set.
-pub(crate) fn activated_product_key(
+/// `key` with its `on each` instance and activation phase members set
+/// (FR-196): the key of the same model state read as one instance of an
+/// `on each` claim, waiting for or past its first activating position.
+///
+/// # Errors
+/// A malformed key, the exhausted certificate ceiling or the supplied
+/// cancellation cause.
+pub fn activated_product_key(
     key: &ProbabilityProductKey,
     instance: &ObjectReference,
     phase: ActivationPhase,
@@ -985,9 +1026,14 @@ pub(crate) fn activated_product_key(
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
-/// The existing activation event owner with the original caller's admission.
+/// Set the original instance and phase through the existing activation
+/// encoder, admitting parsing, staging and output against the same caller.
+///
+/// # Errors
+/// Original cancellation, caller denial, identity ceiling and allocator
+/// causes are retained in the shared model-key error vocabulary.
 #[implements("FR-196-AC-14", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
-pub(crate) fn activated_product_key_with_budget(
+pub fn activated_product_key_with_budget(
     key: &ProbabilityProductKey,
     instance: &ObjectReference,
     phase: ActivationPhase,
@@ -1418,9 +1464,7 @@ mod tests {
     fn real_model_form_is_embedded_once_under_exact_constructor_budgets() {
         let model = super::super::tests::model_bytes(0);
         let cancel = Cancel::new();
-        let make = |limits| {
-            ProbabilityProductKey::for_model_state_with_limits(None, model, limits, &cancel)
-        };
+        let make = |limits| model_product_key(None, model, None, limits, &cancel);
         let expected = make(ProbabilityDocumentIoLimits::default()).unwrap();
         let parsed: Value = serde_json::from_slice(expected.as_bytes()).unwrap();
         assert_eq!(
@@ -1436,7 +1480,7 @@ mod tests {
             expected.as_bytes(),
         ] {
             assert!(
-                ProbabilityProductKey::for_model_state(None, offered).is_err(),
+                model_state_product_key(None, offered).is_err(),
                 "only the actual bare owner form is accepted"
             );
         }
@@ -1495,7 +1539,7 @@ mod tests {
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Deadline);
         assert!(matches!(
-            ProbabilityProductKey::for_model_state_with_limits(None, model, exact, &cancel),
+            model_product_key(None, model, None, exact, &cancel),
             Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
         ));
     }
@@ -1664,10 +1708,9 @@ mod tests {
     {
         let cancel = Cancel::new();
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-        let key = ProbabilityProductKey::for_model_state(None, super::super::tests::model_bytes(0))
-            .unwrap();
+        let key = model_state_product_key(None, super::super::tests::model_bytes(0)).unwrap();
         let (rooted, _) = pending_funded(u64::MAX, &cancel, |budget| {
-            key.with_reset_root_with_budget(1, 2, identity, budget, &cancel)
+            reset_product_key_with_budget(&key, 1, 2, identity, budget, &cancel)
         });
         let rooted = rooted.unwrap();
         let before: Value = serde_json::from_slice(rooted.as_bytes()).unwrap();
@@ -1678,7 +1721,7 @@ mod tests {
             br#"["drawn",[{"node":"A","package":"fixture"},{"receiver":"original"},[{"field":{"node":"x","package":"fixture"},"object":{"receiver":"original"},"path":[],"type":"clock_place"}]],[true]]"#.as_slice(),
         ] {
             let (attached, _) = pending_funded(u64::MAX, &cancel, |budget| {
-                rooted.with_pending_with_budget(pending, identity, budget, &cancel)
+                pending_product_key_with_budget(&rooted, pending, identity, budget, &cancel)
             });
             let attached = attached.unwrap();
             let after: Value = serde_json::from_slice(attached.as_bytes()).unwrap();
@@ -1692,7 +1735,7 @@ mod tests {
         assert!(outputs[0] != outputs[1] && outputs[0] != outputs[2]);
         assert_eq!(
             key.as_bytes(),
-            ProbabilityProductKey::for_model_state(None, super::super::tests::model_bytes(0))
+            model_state_product_key(None, super::super::tests::model_bytes(0))
                 .unwrap()
                 .as_bytes(),
             "no-Pending construction remains byte identical"
@@ -1702,7 +1745,7 @@ mod tests {
             br#"["drawn",[],[]]"#.as_slice(),
         ] {
             assert!(pending_funded(u64::MAX, &cancel, |budget| {
-                key.with_pending_with_budget(pending, identity, budget, &cancel)
+                pending_product_key_with_budget(&key, pending, identity, budget, &cancel)
             })
             .0
             .is_err());
@@ -1714,12 +1757,11 @@ mod tests {
     fn native_pending_substitution_retains_spent_prefix_and_original_cancellation() {
         let cancel = Cancel::new();
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-        let key = ProbabilityProductKey::for_model_state(None, super::super::tests::model_bytes(0))
-            .unwrap();
+        let key = model_state_product_key(None, super::super::tests::model_bytes(0)).unwrap();
         let pending =
             br#"["drawn",[{"node":"A","package":"fixture"},{"receiver":"original"},[]],[]]"#;
         let (first, required) = pending_funded(u64::MAX, &cancel, |budget| {
-            key.with_pending_with_budget(pending, identity, budget, &cancel)
+            pending_product_key_with_budget(&key, pending, identity, budget, &cancel)
         });
         assert!(first.is_ok() && required > 0);
         let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0);
@@ -1727,10 +1769,10 @@ mod tests {
         {
             let mut admission =
                 crate::ProbabilityKeyAdmission::new(&mut meter, &mut used, required, &cancel);
-            key.with_pending_with_budget(pending, identity, &mut admission, &cancel)
+            pending_product_key_with_budget(&key, pending, identity, &mut admission, &cancel)
                 .unwrap();
             assert!(matches!(
-                key.with_pending_with_budget(pending, identity, &mut admission, &cancel),
+                pending_product_key_with_budget(&key, pending, identity, &mut admission, &cancel),
                 Err(fsl_eval::simulation::model::ModelKeyError::Denied)
             ));
         }
@@ -1741,7 +1783,7 @@ mod tests {
         let cancelled = Cancel::new();
         cancelled.cancel(filament_exact::CancelCause::Deadline);
         let (result, spent) = pending_funded(u64::MAX, &cancelled, |budget| {
-            key.with_pending_with_budget(pending, identity, budget, &cancelled)
+            pending_product_key_with_budget(&key, pending, identity, budget, &cancelled)
         });
         assert!(matches!(
             result,

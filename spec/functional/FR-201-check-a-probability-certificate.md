@@ -249,7 +249,7 @@ explicitly unsupported rather than be encoded as this profile.
   probabilities SHALL lie in [0,1].
 - Keys SHALL use FR-196's authoritative complete basis, including the actual
   `binding`, `instance` and `activation`, through the shared
-  `ProbabilityProductKey::for_model_state` helper for the unbounded subset.
+  `model_state_product_key` helper for the unbounded subset.
   This checker profile has no reset process, so its keys use the original
   eight-member representation; FR-196 appends `root` only for a reset
   process over multiple canonical initial roots. The bounded subset SHALL
@@ -467,7 +467,7 @@ No policy, component partition, formula AST or additional body field is added.
   distances reject `RankBroken` at the first differing complete key;
   missing/extra coverage uses the existing malformed-coverage check.
 - Full keys SHALL use FR-196's authoritative model-key and real binding
-  owners through `ProbabilityProductKey::for_model_state`, with actually
+  owners through `model_state_product_key`, with actually
   absent monitor, accumulator and pending components null. Model-only keys,
   local ids, invented transport or substituted bindings are not aliases.
   Identity mismatch refuses before enumeration; independently changed target

@@ -27,7 +27,6 @@
 
 version = 1
 source = "fsl-replay/src"
-surface = "spec/architecture/replay-root-surface.txt"
 consumers = "spec/architecture/replay-path-consumers.txt"
 consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
@@ -62,6 +61,7 @@ paths = [
     "model_check::finite_hyper_replay::data::vocabulary",
     "model_check::finite_hyper_replay::vocabulary",
     "model_check::settle::vocabulary",
+    "model_check::settle::record",
     "statistical::claim", "statistical::verdict",
     "statistical::settle::vocabulary",
     "outcome::call_record", "outcome::call_site_refusal", "outcome::counterexample",

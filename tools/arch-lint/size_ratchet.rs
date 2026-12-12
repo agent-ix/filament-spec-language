@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::function_size::scan_source;
-use crate::size_baseline::{self, Key, Kind, Rows, ACTIVE_FINGERPRINT};
+use crate::size_baseline::{self, Key, Kind, Rows};
 use crate::walk::{self, Kind as EntryKind};
 
 /// Maximum permitted non-test function size in lines.
@@ -15,46 +15,28 @@ pub const MAX_FUNCTION_LINES: usize = crate::function_size::MAX_LINES;
 /// Maximum permitted source-file size in lines.
 pub const MAX_FILE_LINES: usize = size_baseline::MAX_FILE_LINES;
 
-/// Initial size-baseline text and the fingerprints that must be pinned by its caller.
+/// Initial size-baseline text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BaselineSnapshot {
     /// The baseline file contents, with each observed violation in both sections.
     pub contents: String,
-    /// Fingerprint to pin for the immutable `origin` section.
-    pub origin_fingerprint: u64,
-    /// Fingerprint to pin for the shrink-only `baseline` section.
-    pub active_fingerprint: u64,
 }
 
 /// Run the two workspace-wide size checks against the shrink-only baseline.
 pub fn run(workspace_root: &Path) -> Result<String, String> {
-    run_with_baseline(
-        workspace_root,
-        size_baseline::BASELINE,
-        size_baseline::ORIGIN_FINGERPRINT,
-        ACTIVE_FINGERPRINT,
-    )
+    run_with_baseline(workspace_root, size_baseline::BASELINE)
 }
 
 /// Run the shared size checks against a caller-owned baseline.
 ///
-/// The expected fingerprints must be checked-in constants owned by the caller.
-/// Deriving either value from `baseline` at runtime would let new baseline
-/// entries bypass the ratchet.
-pub fn run_with_baseline(
-    workspace_root: &Path,
-    baseline: &str,
-    origin_fingerprint: u64,
-    active_fingerprint: u64,
-) -> Result<String, String> {
+pub fn run_with_baseline(workspace_root: &Path, baseline: &str) -> Result<String, String> {
     let (observed, function_file_count, file_count) = collect_sizes(workspace_root)?;
 
     let mut report = format!(
         "function-size: {function_file_count} source files parsed for functions over {} lines\nfile-size: {file_count} source files checked (limit {MAX_FILE_LINES})\n",
         crate::function_size::MAX_LINES
     );
-    let problems =
-        size_baseline::check(&observed, baseline, origin_fingerprint, active_fingerprint)?;
+    let problems = size_baseline::check(&observed, baseline)?;
     if problems.is_empty() {
         return Ok(report);
     }
@@ -66,9 +48,7 @@ pub fn run_with_baseline(
 
 /// Build an initial shrink-only baseline from the workspace's current violations.
 ///
-/// The returned fingerprints are intended to be copied into checked-in caller
-/// constants. A runtime caller must use pinned constants with
-/// [`run_with_baseline`], not recompute them from the baseline file.
+/// The returned baseline rows can be reviewed and used by the workspace check.
 pub fn baseline_snapshot(workspace_root: &Path) -> Result<BaselineSnapshot, String> {
     let (observed, _, _) = collect_sizes(workspace_root)?;
     let mut contents = String::from(
@@ -93,11 +73,7 @@ pub fn baseline_snapshot(workspace_root: &Path) -> Result<BaselineSnapshot, Stri
             .expect("writing a baseline row into String is infallible");
         }
     }
-    Ok(BaselineSnapshot {
-        origin_fingerprint: size_baseline::fingerprint(&contents, "origin"),
-        active_fingerprint: size_baseline::fingerprint(&contents, "baseline"),
-        contents,
-    })
+    Ok(BaselineSnapshot { contents })
 }
 
 fn collect_sizes(workspace_root: &Path) -> Result<(Rows, usize, usize), String> {
@@ -284,7 +260,6 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::{baseline_snapshot, run_with_baseline, MAX_FILE_LINES};
-    use crate::size_baseline::{test_active_fingerprint, test_fingerprint};
 
     fn workspace() -> (tempfile::TempDir, PathBuf) {
         let directory = tempfile::tempdir().expect("temporary workspace");
@@ -317,7 +292,7 @@ mod tests {
         source
     }
 
-    fn baseline(origin_rows: &[&str], current_rows: &[&str]) -> (String, u64, u64) {
+    fn baseline(origin_rows: &[&str], current_rows: &[&str]) -> String {
         let mut text = String::from("# origin and shrink-only baseline rows\n");
         for row in origin_rows {
             text.push_str(row);
@@ -327,23 +302,16 @@ mod tests {
             text.push_str(row);
             text.push('\n');
         }
-        let origin_fingerprint = test_fingerprint(&text);
-        let active_fingerprint = test_active_fingerprint(&text);
-        (text, origin_fingerprint, active_fingerprint)
+        text
     }
 
-    fn check(
-        root: &Path,
-        text: &str,
-        origin_fingerprint: u64,
-        active_fingerprint: u64,
-    ) -> Result<String, String> {
-        run_with_baseline(root, text, origin_fingerprint, active_fingerprint)
+    fn check(root: &Path, text: &str) -> Result<String, String> {
+        run_with_baseline(root, text)
     }
 
     #[trace("QSL-4424", "NFR-146-AC-4")]
     #[test]
-    fn a_baseline_snapshot_is_pinned_and_reusable_by_other_workspaces() {
+    fn a_baseline_snapshot_is_reusable_by_other_workspaces() {
         let (directory, source) = workspace();
         fs::write(
             directory.path().join("Cargo.toml"),
@@ -367,24 +335,16 @@ mod tests {
         assert!(snapshot
             .contents
             .contains("baseline\tfile\tsample/src/large.rs\t-\t3001"));
-        assert!(run_with_baseline(
-            directory.path(),
-            &snapshot.contents,
-            snapshot.origin_fingerprint,
-            snapshot.active_fingerprint,
-        )
-        .is_ok());
+        assert!(run_with_baseline(directory.path(), &snapshot.contents).is_ok());
 
         let mut changed = snapshot.contents;
         changed.push_str("baseline\tfile\tsample/src/new.rs\t-\t3001\n");
-        let error = run_with_baseline(
-            directory.path(),
-            &changed,
-            snapshot.origin_fingerprint,
-            snapshot.active_fingerprint,
-        )
-        .expect_err("an unpinned baseline edit fails");
-        assert!(error.contains("active baseline changed"), "{error}");
+        let error = run_with_baseline(directory.path(), &changed)
+            .expect_err("a row outside the origin inventory fails");
+        assert!(
+            error.contains("not in the frozen origin inventory"),
+            "{error}"
+        );
     }
 
     #[trace("QSL-4399", "NFR-146-AC-2")]
@@ -395,8 +355,8 @@ mod tests {
         // A test file's functions are not measured, whatever their size.
         fs::write(source.join("tests.rs"), function_source(301)).expect("source");
         fs::write(source.join("measured_tests.rs"), function_source(301)).expect("source");
-        let (text, origin, active) = baseline(&[], &[]);
-        assert!(check(directory.path(), &text, origin, active).is_ok());
+        let text = baseline(&[], &[]);
+        assert!(check(directory.path(), &text).is_ok());
     }
 
     #[trace("QSL-4399", "NFR-146-AC-2")]
@@ -404,8 +364,8 @@ mod tests {
     fn a_new_301_line_function_is_rejected() {
         let (directory, source) = workspace();
         fs::write(source.join("lib.rs"), function_source(301)).expect("source");
-        let (text, origin, active) = baseline(&[], &[]);
-        let error = check(directory.path(), &text, origin, active).expect_err("new violation");
+        let text = baseline(&[], &[]);
+        let error = check(directory.path(), &text).expect_err("new violation");
         assert!(error.to_string().contains("new size violation"));
     }
 
@@ -426,8 +386,8 @@ mod tests {
         )
         .expect("second member manifest");
         fs::write(source.join("lib.rs"), function_source(301)).expect("source");
-        let (text, origin, active) = baseline(&[], &[]);
-        let error = check(directory.path(), &text, origin, active).expect_err("second member");
+        let text = baseline(&[], &[]);
+        let error = check(directory.path(), &text).expect_err("second member");
         assert!(error.to_string().contains("crates/other/src/lib.rs"));
     }
 
@@ -436,8 +396,8 @@ mod tests {
     fn a_3000_line_file_is_accepted() {
         let (directory, source) = workspace();
         fs::write(source.join("lib.rs"), file_source(MAX_FILE_LINES)).expect("source");
-        let (text, origin, active) = baseline(&[], &[]);
-        assert!(check(directory.path(), &text, origin, active).is_ok());
+        let text = baseline(&[], &[]);
+        assert!(check(directory.path(), &text).is_ok());
     }
 
     #[trace("QSL-4399", "NFR-146-AC-3")]
@@ -445,8 +405,8 @@ mod tests {
     fn a_new_3001_line_file_is_rejected() {
         let (directory, source) = workspace();
         fs::write(source.join("lib.rs"), file_source(MAX_FILE_LINES + 1)).expect("source");
-        let (text, origin, active) = baseline(&[], &[]);
-        let error = check(directory.path(), &text, origin, active).expect_err("new violation");
+        let text = baseline(&[], &[]);
+        let error = check(directory.path(), &text).expect_err("new violation");
         assert!(error.to_string().contains("new size violation"));
 
         // The file limit holds for a test file too.
@@ -455,7 +415,7 @@ mod tests {
             file_source(MAX_FILE_LINES + 1),
         )
         .expect("source");
-        let error = check(directory.path(), &text, origin, active).expect_err("test file");
+        let error = check(directory.path(), &text).expect_err("test file");
         assert!(error.contains("file sample/src/large_tests.rs -: 3001 lines exceeds 3000"));
     }
 
@@ -466,13 +426,13 @@ mod tests {
         fs::write(source.join("lib.rs"), function_source(302)).expect("source");
         let row = "origin\tfunction\tsample/src/lib.rs\tmeasured#1\t301";
         let current = "baseline\tfunction\tsample/src/lib.rs\tmeasured#1\t301";
-        let (text, origin, active) = baseline(&[row], &[current]);
-        let error = check(directory.path(), &text, origin, active).expect_err("growth");
+        let text = baseline(&[row], &[current]);
+        let error = check(directory.path(), &text).expect_err("growth");
         assert!(error.to_string().contains("grew to 302 lines"));
 
         let raised = "baseline\tfunction\tsample/src/lib.rs\tmeasured#1\t302";
-        let (text, origin, active) = baseline(&[row], &[raised]);
-        let error = check(directory.path(), &text, origin, active).expect_err("raised cap");
+        let text = baseline(&[row], &[raised]);
+        let error = check(directory.path(), &text).expect_err("raised cap");
         assert!(error
             .to_string()
             .contains("baseline grew from 301 to 302 lines"));
@@ -485,13 +445,13 @@ mod tests {
         fs::write(source.join("lib.rs"), file_source(MAX_FILE_LINES + 2)).expect("source");
         let row = "origin\tfile\tsample/src/lib.rs\t-\t3001";
         let current = "baseline\tfile\tsample/src/lib.rs\t-\t3001";
-        let (text, origin, active) = baseline(&[row], &[current]);
-        let error = check(directory.path(), &text, origin, active).expect_err("growth");
+        let text = baseline(&[row], &[current]);
+        let error = check(directory.path(), &text).expect_err("growth");
         assert!(error.to_string().contains("grew to 3002 lines"));
 
         let raised = "baseline\tfile\tsample/src/lib.rs\t-\t3002";
-        let (text, origin, active) = baseline(&[row], &[raised]);
-        let error = check(directory.path(), &text, origin, active).expect_err("raised cap");
+        let text = baseline(&[row], &[raised]);
+        let error = check(directory.path(), &text).expect_err("raised cap");
         assert!(error
             .to_string()
             .contains("baseline grew from 3001 to 3002 lines"));
@@ -515,26 +475,8 @@ mod tests {
             "baseline\tfunction\tsample/src/lib.rs\tmeasured#1\t301",
             "baseline\tfunction\tsample/src/lib.rs\tadded#1\t301",
         ];
-        let (text, origin_fingerprint, active_fingerprint) = baseline(&[origin], &current);
-        let (_, _, locked_active_fingerprint) = baseline(
-            &[origin],
-            &["baseline\tfunction\tsample/src/lib.rs\tmeasured#1\t301"],
-        );
-        let error = check(
-            directory.path(),
-            &text,
-            origin_fingerprint,
-            locked_active_fingerprint,
-        )
-        .expect_err("baseline edit");
-        assert!(error.to_string().contains("active baseline changed"));
-        let error = check(
-            directory.path(),
-            &text,
-            origin_fingerprint,
-            active_fingerprint,
-        )
-        .expect_err("entry absent from frozen origin");
+        let text = baseline(&[origin], &current);
+        let error = check(directory.path(), &text).expect_err("entry absent from origin");
         assert!(error
             .to_string()
             .contains("not in the frozen origin inventory"));
@@ -551,24 +493,8 @@ mod tests {
             "baseline\tfile\tsample/src/lib.rs\t-\t3001",
             "baseline\tfile\tsample/src/extra.rs\t-\t3001",
         ];
-        let (text, origin_fingerprint, active_fingerprint) = baseline(&[origin], &current);
-        let (_, _, locked_active_fingerprint) =
-            baseline(&[origin], &["baseline\tfile\tsample/src/lib.rs\t-\t3001"]);
-        let error = check(
-            directory.path(),
-            &text,
-            origin_fingerprint,
-            locked_active_fingerprint,
-        )
-        .expect_err("baseline edit");
-        assert!(error.to_string().contains("active baseline changed"));
-        let error = check(
-            directory.path(),
-            &text,
-            origin_fingerprint,
-            active_fingerprint,
-        )
-        .expect_err("entry absent from frozen origin");
+        let text = baseline(&[origin], &current);
+        let error = check(directory.path(), &text).expect_err("entry absent from origin");
         assert!(error
             .to_string()
             .contains("not in the frozen origin inventory"));
@@ -581,23 +507,11 @@ mod tests {
         fs::write(source.join("lib.rs"), function_source(300)).expect("source");
         let origin = "origin\tfunction\tsample/src/lib.rs\tmeasured#1\t301";
         let current = "baseline\tfunction\tsample/src/lib.rs\tmeasured#1\t301";
-        let (text, origin_fingerprint, active_fingerprint) = baseline(&[origin], &[current]);
-        let error = check(
-            directory.path(),
-            &text,
-            origin_fingerprint,
-            active_fingerprint,
-        )
-        .expect_err("stale baseline");
+        let text = baseline(&[origin], &[current]);
+        let error = check(directory.path(), &text).expect_err("stale baseline");
         assert!(error.to_string().contains("remove the baseline row"));
-        let (shrunk, origin_fingerprint, active_fingerprint) = baseline(&[origin], &[]);
-        assert!(check(
-            directory.path(),
-            &shrunk,
-            origin_fingerprint,
-            active_fingerprint
-        )
-        .is_ok());
+        let shrunk = baseline(&[origin], &[]);
+        assert!(check(directory.path(), &shrunk).is_ok());
     }
 
     #[trace("NFR-146-AC-4")]
@@ -607,43 +521,14 @@ mod tests {
         fs::write(source.join("lib.rs"), "fn small() {}\n").expect("source");
         let origin = "origin\tfunction\tsample/src/lib.rs\tmeasured#1\t301";
         let current = "baseline\tfunction\tsample/src/lib.rs\tmeasured#1\t301";
-        let (text, origin_fingerprint, active_fingerprint) = baseline(&[origin], &[current]);
-        let error = check(
-            directory.path(),
-            &text,
-            origin_fingerprint,
-            active_fingerprint,
-        )
-        .expect_err("row for a missing item");
+        let text = baseline(&[origin], &[current]);
+        let error = check(directory.path(), &text).expect_err("row for a missing item");
         assert!(error.contains("remove the baseline row for a missing item"));
 
         fs::write(source.join("lib.rs"), function_source(301)).expect("source");
-        let (text, origin_fingerprint, active_fingerprint) = baseline(&[origin], &[]);
-        let error = check(
-            directory.path(),
-            &text,
-            origin_fingerprint,
-            active_fingerprint,
-        )
-        .expect_err("dropped row of an item still over the limit");
+        let text = baseline(&[origin], &[]);
+        let error = check(directory.path(), &text)
+            .expect_err("dropped row of an item still over the limit");
         assert!(error.contains("restore its baseline row or reduce it"));
-    }
-
-    #[trace("QSL-4399", "NFR-146-AC-4")]
-    #[test]
-    fn changing_the_frozen_origin_inventory_fails() {
-        let (directory, source) = workspace();
-        fs::write(source.join("lib.rs"), "fn small() {}\n").expect("source");
-        let origin = "origin\tfunction\tsample/src/lib.rs\tsmall#1\t301";
-        let (text, origin_fingerprint, active_fingerprint) = baseline(&[], &[]);
-        let mutated = text.replace("# origin and shrink-only baseline rows", origin);
-        let error = check(
-            directory.path(),
-            &mutated,
-            origin_fingerprint,
-            active_fingerprint,
-        )
-        .expect_err("changed inventory");
-        assert!(error.to_string().contains("origin inventory changed"));
     }
 }

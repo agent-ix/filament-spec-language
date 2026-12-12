@@ -33,6 +33,7 @@ use fsl_eval::simulation::model::{
 use ix_trace_rs::implements;
 use num_traits::ToPrimitive;
 
+use crate::probability_certificate::document::activated_product_key_with_budget;
 use crate::probability_certificate::document::reset_long_run;
 #[cfg(test)]
 use crate::probability_certificate::document::timed;
@@ -622,15 +623,15 @@ impl Frame {
             )
             .map_err(|error| admission.refusal(error))?;
         if let Some((instance, phase)) = activation {
-            key = key
-                .with_activation_with_budget(
-                    instance,
-                    phase,
-                    identity,
-                    &mut admission,
-                    budget.cancel,
-                )
-                .map_err(|error| admission.refusal(error))?;
+            key = activated_product_key_with_budget(
+                &key,
+                instance,
+                phase,
+                identity,
+                &mut admission,
+                budget.cancel,
+            )
+            .map_err(|error| admission.refusal(error))?;
         }
         budget.retain(key.as_bytes().len().saturating_mul(4))?;
         Ok(key)

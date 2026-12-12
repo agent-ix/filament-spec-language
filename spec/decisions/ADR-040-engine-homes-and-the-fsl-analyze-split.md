@@ -264,7 +264,6 @@ extra rules below are tables in that plan file, not separate subcommands.
 | producer / checker | `arch-lint trusted-base` (FR-1051): it fails on a workspace crate in no class, so each new crate joins the producer row of `trusted_base/data.rs` in the PR that creates it. Engine-crate and kernel rows in `layering.toml` list neither `fsl-replay-certificate-check` nor `fsl-replay-settle`, nor the replay engine rank once the arena cut (D-2) lands | with each crate |
 | engine / settlement | a settlement-vocabulary table in the plan file: shipped code of an `fsl-engine-*` crate names no item of FR-1051 settling code and none of `TerminalValue`, `ResultLabel`, `SettlementBasis` or `Certification`; zero from the start. The count in `fsl-analyze` (181 lines in 21 files today) is a ratchet | with QSL-4411 |
 | mirrored names | an owner table in the plan file: each name of D-3 maps to its crate and role, and a module of that name in another crate fails | with the extraction |
-| facade surface | `spec/architecture/analyze-root-surface.txt`: the tool fails when `fsl-analyze`'s root surface differs from it, as `replay-root-surface.txt` does for the replay facade | with the extraction |
 | SCC kernels | QSL-4385's guard (no producer SCC routine outside the kernel), re-pointed to `fsl-engine-kernel`; QSL-4386 on the checker side | with those tickets |
 
 ### D-8 Order of pull requests
@@ -303,9 +302,8 @@ named exception with its ticket (QSL-4411).
 `fsl-analyze` keeps its whole root surface: the 21 `pub mod` paths and the
 root items (`read_package_refinement`, `CATALOG_PAIRS`) of `fsl-analyze/src/lib.rs`.
 They are `pub use` lines of the moved modules, the facade form ADR-039
-allows, extended to `fsl-analyze`. The surface is recorded in
-`spec/architecture/analyze-root-surface.txt` and guarded (D-7). No lower
-crate depends on `fsl-analyze` to recover a path. Consumers of
+allows, extended to `fsl-analyze`. No lower crate depends on `fsl-analyze` to
+recover a path. Consumers of
 `fsl_analyze` paths on main today:
 
 | Consumer | Modules named |

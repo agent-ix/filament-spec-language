@@ -240,10 +240,10 @@ fn enumerate_controlled(
                         "formula control identity",
                     )
                 })?;
-                ProbabilityProductKey::for_formula_state_with_budget(
+                formula_product_key_with_budget(
                     binding,
                     &bytes,
-                    &monitor,
+                    Some(&monitor),
                     identity,
                     &mut admission,
                     cancel,
@@ -257,10 +257,10 @@ fn enumerate_controlled(
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
-        ProbabilityProductKey::for_formula_state(
+        model_product_key(
             binding,
             &bytes,
-            &control.key(monitor)?,
+            Some(&control.key(monitor)?),
             ProbabilityDocumentIoLimits {
                 bytes: limits.bytes,
                 storage_bytes: limits.storage_bytes,

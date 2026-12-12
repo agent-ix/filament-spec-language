@@ -523,7 +523,7 @@ fn a_finite_lower_equal_to_the_claim_threshold_acquires_no_replay_token() {
                 filament_canonical::to_vec(&document, filament_canonical::Limits::new(1_000_000))
                     .unwrap();
             witness.subsystem = Some(Box::new(
-                fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+                fsl_replay::subsystem_from_bytes(
                     &bytes,
                     fsl_replay::ProbabilityDocumentLimits::for_exact(
                         &ExactProbLimits::default(),
@@ -590,7 +590,7 @@ fn a_delay_only_original_policy_is_rejected_without_a_replay_token() {
                 filament_canonical::to_vec(&document, filament_canonical::Limits::new(1_000_000))
                     .unwrap();
             witness.subsystem = Some(Box::new(
-                fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+                fsl_replay::subsystem_from_bytes(
                     &bytes,
                     fsl_replay::ProbabilityDocumentLimits::for_exact(
                         &ExactProbLimits::default(),

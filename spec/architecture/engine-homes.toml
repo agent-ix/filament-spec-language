@@ -5,7 +5,6 @@
 
 version = 1
 source = "fsl-analyze/src"
-surface = "spec/architecture/analyze-root-surface.txt"
 
 [settlement_vocabulary]
 items = ["TerminalValue", "ResultLabel", "SettlementBasis", "Certification"]

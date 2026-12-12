@@ -69,7 +69,7 @@ pub use instances::{
 };
 pub use instances::{OnEachInstances, OnEachOutcome};
 pub(super) mod general_long_run;
-mod key;
+pub(crate) mod key;
 pub use general_long_run::{
     read_general_long_run_probability_certificate,
     read_general_long_run_reset_probability_certificate,
@@ -3655,7 +3655,7 @@ mod tests {
         }
     }
     pub(super) fn fixture_key(index: usize) -> ProbabilityProductKey {
-        ProbabilityProductKey::for_model_state(None, model_bytes(index)).unwrap()
+        model_state_product_key(None, model_bytes(index)).unwrap()
     }
 
     #[trace("FR-196-AC-9", "FR-196-AC-18", "FR-259-AC-7")]
@@ -3806,7 +3806,7 @@ mod tests {
         model["semantic"]["entries"][0]["value"]["entries"][0]["key"]["identity"] =
             json!("m".repeat(size));
         let bytes = canonical(&model, limits().bytes).unwrap();
-        ProbabilityProductKey::for_model_state(None, &bytes).unwrap()
+        model_state_product_key(None, &bytes).unwrap()
     }
     fn bytes() -> Vec<u8> {
         write_probability_certificate(&document(), limits(), &Cancel::new()).unwrap()
