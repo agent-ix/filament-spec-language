@@ -5,10 +5,32 @@
 // helper feeds the analyzer item adapter's limit diagnostic.
 pub(crate) use fsl_engine_plan::plan_search::accounting_limit;
 pub use fsl_engine_plan::plan_search::{
-    certificate, replay, search, Certificate, CertificateOutcome, CertificateReport,
-    CertificateRule, CheckedPackagePlanCertificateChecker, Direction, MonitorStep,
-    ObjectiveEvaluation, ObjectiveKind, PlanBound, PlanCertificateChecker, PlanExplored, PlanFault,
-    PlanLengths, PlanLimit, PlanOutcome, PlanResult, PlanRules, PlanScenario, PlanSearchError,
-    PlanSearchLimits, PlanSearchRequest, PlanStatus, PlanStep, PlanStopCause, PlanView,
-    ReportedPlan, RetainedPlanSemanticIncomplete, RuleStop, StepTotal,
+    certificate, replay, Certificate, CertificateOutcome, CertificateReport, CertificateRule,
+    CheckedPackagePlanCertificateChecker, Direction, MonitorStep, ObjectiveEvaluation,
+    ObjectiveKind, PlanBound, PlanCertificateChecker, PlanExplored, PlanFault, PlanLengths,
+    PlanLimit, PlanOutcome, PlanResult, PlanScenario, PlanSearchError, PlanSearchLimits,
+    PlanSearchRequest, PlanStatus, PlanStopCause, ReportedPlan, StepTotal,
 };
+
+use fsl_eval::simulation::model::ModelSystem;
+use fsl_replay::plan_certificate::{
+    CheckedPlanReader, PlanStep, RetainedPlanSemanticIncomplete, RuleStop,
+};
+
+/// Search with the original native reader and caller-selected checker.
+/// The checked reader and request remain borrowed for this call only.
+pub fn search<C: PlanCertificateChecker<RuleStop, RetainedPlanSemanticIncomplete>>(
+    system: &ModelSystem<'_>,
+    rules: &mut CheckedPlanReader<'_>,
+    checker: &mut C,
+    request: PlanSearchRequest<'_>,
+) -> Result<PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>, PlanSearchError<RuleStop>>
+{
+    fsl_engine_plan::plan_search::search(
+        system,
+        rules,
+        &crate::plan_source::NativePlanOperations,
+        checker,
+        request,
+    )
+}

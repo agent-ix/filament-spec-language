@@ -3,6 +3,7 @@
 
 use filament_exact::{Integer, Rational};
 use fsl_model_intake::hybrid::{self as form, ExpressionForm, HybridForm};
+use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, RuleStop};
 use fsl_semantics::check::{
     CheckedHybridModel, CheckedHybridSynthesis, CheckedSynthesis, HybridPlanGoal, ModeIndex,
 };
@@ -582,7 +583,7 @@ pub enum HybridPlanExecution {
     /// A plan result and optional rendering for the command outcome writer.
     Plan {
         /// The typed plan search result.
-        result: Box<PlanResult>,
+        result: Box<PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>>,
         /// The plan's modes and steps; absent when no plan was proved.
         rendered: Option<HybridPlanRender>,
     },
@@ -800,8 +801,8 @@ pub fn execute_hybrid_plan(
 
 fn empty_plan_result(
     status: PlanStatus,
-    cause: Option<crate::plan_search::PlanStopCause>,
-) -> PlanResult {
+    cause: Option<crate::plan_search::PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete>>,
+) -> PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete> {
     PlanResult {
         status,
         plan: None,

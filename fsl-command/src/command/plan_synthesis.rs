@@ -5,24 +5,25 @@
 //!
 //! The member is read by [`PlanRequest`], the model and the initial snapshot
 //! are admitted into a [`ModelSystem`], the declaration's checked goal and
-//! objective judge the plan through [`SourcePlan`], and
+//! objective judge the plan through [`CheckedPlanReader`], and
 //! [`fsl_analyze::plan_search::search`] settles the result, which
 //! [`plan_request::plan_outcome`] writes as the `filament.plan-outcome/v1`
 //! document.
 
+use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, RuleStop};
 use std::time::Duration;
 
 use filament_exact::Cancel;
 use fsl_analyze::analyze::document::{DocumentSelection, SubjectSelection};
 use fsl_analyze::plan_adapter::PlanObjective;
 use fsl_analyze::plan_search::{PlanLengths, PlanResult, PlanSearchError};
-use fsl_analyze::plan_source::{PlanSourceError, SourcePlan};
 use fsl_eval::simulation::model::{
     declaration_identity_text, typed_value_json, ExpansionLimits, ModelCheckInput, ModelSimState,
     ModelSimulationRequest, ModelSystem,
 };
 use fsl_foundation::Code;
 use fsl_package::CheckedPackage;
+use fsl_replay::plan_certificate::{CheckedPlanReader, PlanReaderError};
 use fsl_semantics::check::CheckedSynthesis;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
@@ -559,13 +560,13 @@ fn scalar_limits(
 /// location; every other source-plan error retains its request refusal.
 #[implements("FR-262-AC-14", "FSpec-FR-806-AC-9")]
 fn source_failure(
-    error: PlanSourceError,
+    error: PlanReaderError,
     initial: &str,
     package: &CheckedPackage,
     intake: &Intake<'_>,
 ) -> RunCause {
     let location = match &error {
-        PlanSourceError::Native(stop) => {
+        PlanReaderError::Native(stop) => {
             return match stop.allocation_requested {
                 Some(requested) => RunCause::NativeConstruction {
                     requested,
@@ -574,12 +575,12 @@ fn source_failure(
                 None => method_failure("ordinary native reservation unexpectedly denied"),
             };
         }
-        PlanSourceError::UnsupportedForm { location, .. } => location,
-        PlanSourceError::UnsupportedResultDomain { location, .. } => location,
-        PlanSourceError::NotAPlan(_) | PlanSourceError::UnknownOperation(_) => {
+        PlanReaderError::UnsupportedForm { location, .. } => location,
+        PlanReaderError::UnsupportedResultDomain { location, .. } => location,
+        PlanReaderError::NotAPlan(_) | PlanReaderError::UnknownOperation(_) => {
             return method_failure(&error.to_string());
         }
-        PlanSourceError::ConflictingIdentity(conflict) => {
+        PlanReaderError::ConflictingIdentity(conflict) => {
             return match conflict.admission_failure() {
                 fsl_semantics::model::observation::AdmissionFailure::Refused(record) => {
                     RunCause::SynthesisSnapshot {
@@ -612,7 +613,7 @@ fn source_failure(
         return broken();
     };
     let (feature, declaration, profile) = match &error {
-        PlanSourceError::UnsupportedResultDomain {
+        PlanReaderError::UnsupportedResultDomain {
             declaration,
             profile,
             ..
@@ -644,7 +645,7 @@ fn source_failure(
 /// Keep native allocation requests and locations; replay failures are method
 /// failures (FSpec FR-650), and other search failures remain invariant faults.
 #[implements("FR-262-AC-14", "FR-286-AC-43")]
-fn plan_failure(error: PlanSearchError) -> RunCause {
+fn plan_failure(error: PlanSearchError<RuleStop>) -> RunCause {
     let error = match error {
         PlanSearchError::NativeEvaluation(outcome) => match *outcome {
             fsl_eval::simulation::model::ClauseOutcome::Allocation {
@@ -669,7 +670,7 @@ fn plan_failure(error: PlanSearchError) -> RunCause {
         other => other,
     };
     if let PlanSearchError::RuleStopped(stop) = &error {
-        if let fsl_analyze::plan_search::RuleStop::NativeConstruction(stop) = stop.as_ref() {
+        if let RuleStop::NativeConstruction(stop) = stop.as_ref() {
             if let Some(requested) = stop.allocation_requested {
                 return RunCause::NativeConstruction {
                     requested,
@@ -706,10 +707,11 @@ fn plan_failure(error: PlanSearchError) -> RunCause {
 fn render(
     package: &CheckedPackage,
     system: &ModelSystem<'_>,
-    rules: &SourcePlan<'_>,
-    result: &PlanResult,
+    rules: &CheckedPlanReader<'_>,
+    result: &PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
 ) -> Result<Option<RenderedPlan>, RunCause> {
-    let reported_plan: Option<&fsl_analyze::plan_search::ReportedPlan> = result.plan.as_ref();
+    let reported_plan: Option<&fsl_analyze::plan_search::ReportedPlan<PlanStep>> =
+        result.plan.as_ref();
     let Some(reported) = reported_plan else {
         return Ok(None);
     };
@@ -842,7 +844,7 @@ mod tests {
     #[trace("FR-262-AC-14")]
     fn native_plan_failure_retains_request_and_original_point() {
         use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
-        use fsl_analyze::plan_search::RuleStop;
+
         let point = ExpressionLocation::at(ExpressionOwner::Expression, &[1, 2]);
         let original = fsl_eval::simulation::model::ClauseOutcome::Allocation {
             requested: usize::MAX,
