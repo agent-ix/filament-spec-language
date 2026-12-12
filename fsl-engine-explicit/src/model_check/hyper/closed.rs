@@ -304,9 +304,9 @@ impl Run<'_, '_> {
             let ended = (totals.boundary > cut).then(|| Self::constraint_reached(&totals));
             Ok(Some(instance_verdict(ended)))
         };
-        let selected = combine_instances(count, &mut next)?
+        let combination = combine_instances(count, &mut next)?
             .ok_or_else(|| fault("every-instance-was-decided"))?;
-        if let Some(outcome) = combined(selected, &totals) {
+        if let Some(outcome) = combined(combination, &totals) {
             return Ok(outcome);
         }
         if fsl_semantics::source::has_universal_match(source_clause) && !matched {
