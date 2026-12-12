@@ -51,6 +51,10 @@ use crate::reader_protocol_projection::{
 #[path = "bare_term_aggregate.rs"]
 mod aggregate;
 
+#[path = "bare_term/interval_conversion.rs"]
+mod interval_conversion;
+pub(crate) use interval_conversion::checked_interval;
+
 /// Which binder of its temporal clause a clause term reads (FR-337 "Captures
 /// at S3": `over` first, then the trigger binder, then the captures).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2871,54 +2875,6 @@ impl<'p> BarePackage<'p> {
             fairness_order,
             populations: Vec::new(),
         })
-    }
-}
-
-/// The step interval a package operator carries; a timed interval has none.
-#[implements("FR-940-AC-39", "FR-940-AC-58")]
-pub(crate) fn checked_interval(
-    interval: &crate::CheckedOperationInterval,
-) -> Option<filament_checked::model::temporal::CheckedInterval> {
-    use filament_semantic_value::bound::{TemporalInterval, TemporalUpper};
-
-    match interval {
-        crate::CheckedOperationInterval::Integer { lower, upper } => {
-            let upper = match upper {
-                None => TemporalUpper::Open,
-                Some(upper) => TemporalUpper::Finite(upper.to_u64()?),
-            };
-            Some(filament_checked::model::temporal::CheckedInterval::Steps(
-                TemporalInterval::new(lower.to_u64()?, upper).ok()?,
-            ))
-        }
-        crate::CheckedOperationInterval::Timed {
-            lower,
-            upper,
-            lower_end,
-            upper_end,
-        } => {
-            let rational = |value: &crate::CheckedOperationRational| {
-                filament_exact::Rational::new(value.numerator.clone(), value.denominator.clone())
-                    .ok()
-            };
-            let lower = rational(lower)?;
-            let lower_closed = *lower_end == crate::CheckedIntervalEnd::Closed;
-            let interval = match upper {
-                Some(upper) => filament_semantic_value::bound::TimedInterval::new(
-                    lower,
-                    lower_closed,
-                    rational(upper)?,
-                    *upper_end == crate::CheckedIntervalEnd::Closed,
-                ),
-                None => {
-                    filament_semantic_value::bound::TimedInterval::unbounded(lower, lower_closed)
-                }
-            }
-            .ok()?;
-            Some(filament_checked::model::temporal::CheckedInterval::Timed(
-                interval,
-            ))
-        }
     }
 }
 

@@ -3655,58 +3655,7 @@ fn checked_equality_term_data(
         let right = operands
             .next()
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-        let operator = if row.producer_data().schedule()
-            == filament_semantic_value::declaration::EqualitySchedule::Float
-        {
-            filament_contract_model::CheckedEqualityOperator::Equal
-        } else {
-            match row.producer_data().operator() {
-                filament_semantic_value::declaration::EqualityOperator::Equal => {
-                    filament_contract_model::CheckedEqualityOperator::Equal
-                }
-                filament_semantic_value::declaration::EqualityOperator::NotEqual => {
-                    filament_contract_model::CheckedEqualityOperator::NotEqual
-                }
-            }
-        };
-        if matches!(
-            row.producer_data().schedule(),
-            filament_semantic_value::declaration::EqualitySchedule::Text
-                | filament_semantic_value::declaration::EqualitySchedule::Plan
-        ) {
-            let identity_types = row.producer_identity().text_plan_type_nodes();
-            if identity_types.len() != 2
-                || identity_types
-                    .iter()
-                    .enumerate()
-                    .any(|(position, (ordinal, key))| {
-                        *ordinal != position || compared_type_keys.get(position) != Some(key)
-                    })
-            {
-                return Err(
-                    fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
-                        application: row.application().clone(),
-                    },
-                );
-            }
-        }
-        let schedule = match row.producer_data().schedule() {
-            filament_semantic_value::declaration::EqualitySchedule::Float => {
-                filament_contract_model::CheckedEqualitySchedule::Float
-            }
-            filament_semantic_value::declaration::EqualitySchedule::Text => {
-                filament_contract_model::CheckedEqualitySchedule::Text
-            }
-            filament_semantic_value::declaration::EqualitySchedule::Enum => {
-                filament_contract_model::CheckedEqualitySchedule::Enum
-            }
-            filament_semantic_value::declaration::EqualitySchedule::Quantity => {
-                filament_contract_model::CheckedEqualitySchedule::Quantity
-            }
-            filament_semantic_value::declaration::EqualitySchedule::Plan => {
-                filament_contract_model::CheckedEqualitySchedule::Plan
-            }
-        };
+        let (operator, schedule) = checked_equality_wire_metadata(row, &compared_type_keys)?;
         let enum_members = if row.producer_data().schedule()
             == filament_semantic_value::declaration::EqualitySchedule::Enum
         {
@@ -3757,6 +3706,71 @@ fn checked_equality_term_data(
         body_locations: Vec::new(),
         use_locations: None,
     }))
+}
+
+fn checked_equality_wire_metadata(
+    row: &EqualityProducerEmissionRow,
+    compared_type_keys: &[NodeKey],
+) -> Result<
+    (
+        filament_contract_model::CheckedEqualityOperator,
+        filament_contract_model::CheckedEqualitySchedule,
+    ),
+    EmitRefusal,
+> {
+    let operator = if row.producer_data().schedule()
+        == filament_semantic_value::declaration::EqualitySchedule::Float
+    {
+        filament_contract_model::CheckedEqualityOperator::Equal
+    } else {
+        match row.producer_data().operator() {
+            filament_semantic_value::declaration::EqualityOperator::Equal => {
+                filament_contract_model::CheckedEqualityOperator::Equal
+            }
+            filament_semantic_value::declaration::EqualityOperator::NotEqual => {
+                filament_contract_model::CheckedEqualityOperator::NotEqual
+            }
+        }
+    };
+    if matches!(
+        row.producer_data().schedule(),
+        filament_semantic_value::declaration::EqualitySchedule::Text
+            | filament_semantic_value::declaration::EqualitySchedule::Plan
+    ) {
+        let identity_types = row.producer_identity().text_plan_type_nodes();
+        if identity_types.len() != 2
+            || identity_types
+                .iter()
+                .enumerate()
+                .any(|(position, (ordinal, key))| {
+                    *ordinal != position || compared_type_keys.get(position) != Some(key)
+                })
+        {
+            return Err(
+                fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
+                    application: row.application().clone(),
+                },
+            );
+        }
+    }
+    let schedule = match row.producer_data().schedule() {
+        filament_semantic_value::declaration::EqualitySchedule::Float => {
+            filament_contract_model::CheckedEqualitySchedule::Float
+        }
+        filament_semantic_value::declaration::EqualitySchedule::Text => {
+            filament_contract_model::CheckedEqualitySchedule::Text
+        }
+        filament_semantic_value::declaration::EqualitySchedule::Enum => {
+            filament_contract_model::CheckedEqualitySchedule::Enum
+        }
+        filament_semantic_value::declaration::EqualitySchedule::Quantity => {
+            filament_contract_model::CheckedEqualitySchedule::Quantity
+        }
+        filament_semantic_value::declaration::EqualitySchedule::Plan => {
+            filament_contract_model::CheckedEqualitySchedule::Plan
+        }
+    };
+    Ok((operator, schedule))
 }
 
 /// Convert the retained FR-150 identity without looking up a display name or

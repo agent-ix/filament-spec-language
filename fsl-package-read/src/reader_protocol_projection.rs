@@ -3871,61 +3871,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         }
         let node = self.node(id)?;
         let (kind, children, term) = match &node.body {
-            CheckedTerm::Literal { .. } => {
-                let decoded = self
-                    .literal_read(&node.body)?
-                    .ok_or_else(|| fault("reader-literal-is-typed"))?;
-                let kind = match decoded.value {
-                    filament_contract_model::CheckedLiteralValue::Reference(identity) => {
-                        let value_type = self.value_type(id)?;
-                        let ValueType::Reference(object_type) = &value_type else {
-                            return Err(fault("reader-reference-literal-has-object-type").into());
-                        };
-                        self.work(identity.len())?;
-                        let bytes = identity.as_bytes();
-                        if bytes.is_empty()
-                            || bytes.len() % 2 != 0
-                            || !bytes
-                                .iter()
-                                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
-                        {
-                            return Err(BuildError::Unsupported {
-                                reason: UnsupportedReason::MissingLiteralProjection,
-                                node: self.copy_id(id)?,
-                            });
-                        }
-                        let mut identity = Vec::new();
-                        for pair in bytes.as_chunks::<2>().0 {
-                            self.room(&mut identity)?;
-                            // Canonical lowercase hexadecimal was checked
-                            // above; arithmetic reads the same admitted bytes.
-                            let digit = |byte: u8| {
-                                if byte <= b'9' {
-                                    byte - b'0'
-                                } else {
-                                    byte - b'a' + 10
-                                }
-                            };
-                            identity.push(16 * digit(pair[0]) + digit(pair[1]));
-                        }
-                        self.admit_type_copy(&value_type)?;
-                        NodeKind::ReferenceLiteral {
-                            object_type: object_type.clone(),
-                            identity,
-                        }
-                    }
-                    value => {
-                        let Some(literal) = self.read_literal_value(value, decoded.type_id)? else {
-                            return Err(BuildError::Unsupported {
-                                reason: UnsupportedReason::MissingLiteralProjection,
-                                node: self.copy_id(id)?,
-                            });
-                        };
-                        NodeKind::Literal(CheckedLiteral(literal))
-                    }
-                };
-                (kind, Vec::new(), None)
-            }
+            CheckedTerm::Literal { .. } => (self.project_literal(id, &node.body)?, Vec::new(), None),
             CheckedTerm::Aggregate { members, .. }
                 if has_kind(
                     self.admitted(),
@@ -4147,6 +4093,66 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             key: Some(key),
             owner: self.owner,
         })
+    }
+
+    #[implements("FR-940-AC-30", "FR-940-AC-29", "FR-226-AC-13")]
+    fn project_literal(
+        &mut self,
+        id: &CheckedNodeId,
+        body: &CheckedTerm,
+    ) -> Result<NodeKind<usize, CheckedLiteral>, BuildError> {
+        let decoded = self
+            .literal_read(body)?
+            .ok_or_else(|| fault("reader-literal-is-typed"))?;
+        match decoded.value {
+            filament_contract_model::CheckedLiteralValue::Reference(identity) => {
+                let value_type = self.value_type(id)?;
+                let ValueType::Reference(object_type) = &value_type else {
+                    return Err(fault("reader-reference-literal-has-object-type").into());
+                };
+                self.work(identity.len())?;
+                let bytes = identity.as_bytes();
+                if bytes.is_empty()
+                    || bytes.len() % 2 != 0
+                    || !bytes
+                        .iter()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
+                {
+                    return Err(BuildError::Unsupported {
+                        reason: UnsupportedReason::MissingLiteralProjection,
+                        node: self.copy_id(id)?,
+                    });
+                }
+                let mut identity = Vec::new();
+                for pair in bytes.as_chunks::<2>().0 {
+                    self.room(&mut identity)?;
+                    // Canonical lowercase hexadecimal was checked above;
+                    // arithmetic reads the same admitted bytes.
+                    let digit = |byte: u8| {
+                        if byte <= b'9' {
+                            byte - b'0'
+                        } else {
+                            byte - b'a' + 10
+                        }
+                    };
+                    identity.push(16 * digit(pair[0]) + digit(pair[1]));
+                }
+                self.admit_type_copy(&value_type)?;
+                Ok(NodeKind::ReferenceLiteral {
+                    object_type: object_type.clone(),
+                    identity,
+                })
+            }
+            value => {
+                let Some(literal) = self.read_literal_value(value, decoded.type_id)? else {
+                    return Err(BuildError::Unsupported {
+                        reason: UnsupportedReason::MissingLiteralProjection,
+                        node: self.copy_id(id)?,
+                    });
+                };
+                Ok(NodeKind::Literal(CheckedLiteral(literal)))
+            }
+        }
     }
 
     #[implements("FR-226-AC-13")]
