@@ -338,17 +338,10 @@ pub(crate) fn checker_stop_cause(
     }
 }
 
-/// Retain the producer's original semantic-incomplete outcome unchanged.
-#[implements("FR-090-AC-27")]
-pub(crate) fn retained_family_incomplete_stop(
-    outcome: SharedClauseOutcome,
-) -> Result<PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete>, SharedClauseOutcome> {
-    RetainedPlanSemanticIncomplete::new(outcome)
-        .map(PlanStopCause::RetainedFamilySemanticIncomplete)
-}
-
 #[cfg(test)]
 mod tests {
+    use super::{NativePlanOperations, PlanOperations};
+    use fsl_replay::plan_certificate::CheckedPlanReader;
     use ix_trace_rs::trace;
     #[test]
     #[trace("FR-090-AC-27")]
@@ -371,12 +364,22 @@ mod tests {
         let rule_source = search_source.clone();
         drop(original);
 
-        let stopped = super::retained_family_incomplete_stop(search_source)
-            .expect("the producer's original family source is classified");
-        let replayed = super::stop_cause(super::RuleStop::RetainedFamilyIncomplete(
-            super::RetainedPlanSemanticIncomplete::new(rule_source)
+        let operations = NativePlanOperations;
+        let stopped = <NativePlanOperations as PlanOperations<CheckedPlanReader<'_>>>::retain_semantic_incomplete(
+            &operations, search_source,
+        )
+        .map(super::PlanStopCause::RetainedFamilySemanticIncomplete)
+        .expect("the producer's original family source is classified");
+        let replayed = <NativePlanOperations as PlanOperations<CheckedPlanReader<'_>>>::stop_cause(
+            &operations,
+            <NativePlanOperations as PlanOperations<CheckedPlanReader<'_>>>::retained_rule_stop(
+                &operations,
+                <NativePlanOperations as PlanOperations<CheckedPlanReader<'_>>>::retain_semantic_incomplete(
+                    &operations, rule_source,
+                )
                 .expect("the original rule source is semantic incomplete"),
-        ));
+            ),
+        );
         for stop in [&stopped, &replayed] {
             let super::PlanStopCause::RetainedFamilySemanticIncomplete(source) = stop else {
                 panic!("the retained source survives both stop routes: {stop:?}");
@@ -389,7 +392,7 @@ mod tests {
         let other = Arc::new(ClauseOutcome::NotBoolean);
         let expected_other = Arc::as_ptr(&other);
         let other = SharedClauseOutcome::from_shared("other".to_owned(), other);
-        let returned = super::retained_family_incomplete_stop(other)
+        let returned = <NativePlanOperations as PlanOperations<CheckedPlanReader<'_>>>::retain_semantic_incomplete(&operations, other)
             .expect_err("a different native variant returns its original source");
         assert!(std::ptr::eq(&*returned, expected_other));
     }
