@@ -76,7 +76,15 @@ mod fixed_input_tests {
         use crate::temporal_fixture::{fixture, fixed_unit, population, type_of, unit_and_packages};
         let document = serde_json::to_vec(&fixture::document(&["noop"], &[])).unwrap();
         assert_eq!(document, include_bytes!("undefined_counter.json").as_slice());
-        assert_eq!(fixed_unit(), unit_and_packages(&["noop"]).0);
+        let (source, admitted) = unit_and_packages(&["noop"]);
+        assert_eq!(fixed_unit(), source);
+        let fixed = crate::temporal_fixture::fixed_packages().expect("fixed counter package");
+        assert_eq!(fixed.parse_count(), admitted.parse_count());
+        assert_eq!(fixed.keys().collect::<Vec<_>>(), admitted.keys().collect::<Vec<_>>());
+        for (identity, expected) in admitted.iter() {
+            assert_eq!(fixed.get(identity).unwrap().tree(), expected.tree());
+            assert_eq!(fixed.source_bytes(identity), admitted.source_bytes(identity));
+        }
         assert_eq!(type_of("Counter"), fixture::id("Counter"));
         assert_eq!(population(), fixture::id("counters"));
     }

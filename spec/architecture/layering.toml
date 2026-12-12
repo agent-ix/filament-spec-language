@@ -444,7 +444,7 @@ normal = [
     "filament-canonical", "filament-checked", "filament-contract-model",
     "filament-eval", "filament-exact", "filament-observation",
     "filament-semantic-value", "filament-walk", "fsl-cst", "fsl-eval",
-    "fsl-forms", "fsl-foundation", "fsl-model-intake", "fsl-package",
+    "fsl-forms", "fsl-foundation", "fsl-package",
     "fsl-package-base", "fsl-replay-base", "fsl-replay-certificate-check",
     "fsl-replay-engine", "fsl-replay-spine", "fsl-semantics", "fsl-source",
 ]
@@ -452,12 +452,12 @@ exact_normal = [
     "filament-canonical", "filament-checked", "filament-contract-model",
     "filament-eval", "filament-exact", "filament-observation",
     "filament-semantic-value", "filament-walk", "fsl-cst", "fsl-eval",
-    "fsl-forms", "fsl-foundation", "fsl-model-intake", "fsl-package",
+    "fsl-forms", "fsl-foundation", "fsl-package",
     "fsl-package-base", "fsl-replay-base", "fsl-replay-certificate-check",
     "fsl-replay-engine", "fsl-replay-spine", "fsl-semantics", "fsl-source",
     "ix-trace-rs", "serde", "serde_json", "thiserror",
 ]
-dev = ["filament-specification-qualification", "quire-rs"]
+dev = ["filament-specification-qualification", "fsl-model-intake", "quire-rs"]
 build = []
 
 [[packages]]
