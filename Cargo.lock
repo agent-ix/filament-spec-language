@@ -2273,6 +2273,7 @@ dependencies = [
  "fsl-replay-certificate-check",
  "fsl-replay-engine",
  "fsl-replay-spine",
+ "fsl-route",
  "fsl-semantics",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "serde",
