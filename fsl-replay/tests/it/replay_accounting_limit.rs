@@ -509,7 +509,7 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
         wire.stage_limits.insert(setting.to_owned(), bound);
         assert_eq!(wire.effective_accounting_limits(), expected, "{setting}");
 
-        let decoded = ReplayRequest::decode(wire, ReplayLimits::default())
+        let decoded = fsl_replay::decode_replay_request(wire, ReplayLimits::default())
             .expect("the accounting setting decodes");
         assert_eq!(decoded.accounting_limits(), expected, "{setting}");
         assert_eq!(decoded.stage_limits().iter().count(), 0, "{setting}");
@@ -537,7 +537,7 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
     let mut omitted = request(SOURCE, "p", 3);
     omitted.accounting_limits = published_defaults;
     assert_eq!(omitted.effective_accounting_limits(), published_defaults);
-    let decoded = ReplayRequest::decode(omitted, ReplayLimits::default())
+    let decoded = fsl_replay::decode_replay_request(omitted, ReplayLimits::default())
         .expect("omitted accounting entries decode");
     assert_eq!(decoded.accounting_limits(), published_defaults);
     assert_eq!(decoded.stage_limits().accounting_entries().count(), 0);
@@ -548,7 +548,7 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
         .stage_limits
         .insert("s3.work_units".to_owned(), 17);
     assert_eq!(stage_only.effective_accounting_limits(), base);
-    let decoded = ReplayRequest::decode(stage_only, ReplayLimits::default())
+    let decoded = fsl_replay::decode_replay_request(stage_only, ReplayLimits::default())
         .expect("a stage setting decodes");
     assert_eq!(decoded.accounting_limits(), base);
     assert_eq!(

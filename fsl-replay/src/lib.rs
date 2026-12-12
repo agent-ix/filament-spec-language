@@ -240,7 +240,7 @@ pub(crate) fn replay_with_fixture_packages(
             output_bytes: u64::MAX,
         },
     );
-    let request = ReplayRequest::decode(wire, limits);
+    let request = crate::request::decoder::decode(wire, limits);
     replay(crate::ReplayJob::new(
         request,
         &packages,
@@ -889,6 +889,32 @@ pub use request::{
     ReplayRequestRefusal, StateEnvironment,
 };
 pub use request::decoder::ReplayRequestWire;
+/// Decode a replay request from its validated wire representation.
+#[implements("FR-071-AC-33")]
+pub fn decode_replay_request(
+    wire: ReplayRequestWire,
+    limits: ReplayLimits,
+) -> Result<ReplayRequest, ReplayRequestRefusal> {
+    request::decoder::decode(wire, limits)
+}
+
+/// Decode a replay request whose package inputs come from its documents.
+#[implements("FR-850-AC-1", "FR-940-AC-1")]
+pub fn decode_replay_request_package_route(
+    wire: ReplayRequestWire,
+    limits: ReplayLimits,
+) -> Result<ReplayRequest, ReplayRequestRefusal> {
+    request::decoder::decode_package_route(wire, limits)
+}
+
+/// Convert a decoded request back to its wire representation.
+#[implements("FR-071-AC-1", "FR-071-AC-34")]
+pub fn replay_request_to_wire(
+    request: &ReplayRequest,
+) -> Result<ReplayRequestWire, ReplayTargetConversionRefusal> {
+    request::decoder::to_wire(request)
+}
+
 pub use result::{
     incomplete_fields_json, projected_fields_json, read_bounded, runtime_value_path_json,
     CauseCodecError, DecidingElement, DisagreementCause, EvaluatedValue, HybridReplayRecord,
@@ -929,7 +955,7 @@ pub fn replay_frame(
     envelope: &WitnessEnvelope<FrameCounterexample>,
     replay_limits: ReplayLimits,
 ) -> Result<FrameReplayResult, ReplayRefusal> {
-    let request = ReplayRequest::decode(wire, replay_limits)?;
+    let request = crate::request::decoder::decode(wire, replay_limits)?;
     spine::clause::frame_replay::replay_frame(request, packages, envelope, replay_limits)
 }
 
@@ -941,7 +967,7 @@ pub fn replay_state_clause(
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
 ) -> Result<StateClauseReplayResult, ReplayRefusal> {
-    let request = ReplayRequest::decode(wire, replay_limits)?;
+    let request = crate::request::decoder::decode(wire, replay_limits)?;
     spine::clause::state_clause_replay::replay_state_clause(
         request,
         packages,
@@ -958,7 +984,7 @@ pub fn derive_state_clause_witness(
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
 ) -> Result<Option<SeparatingWitnessRecord>, DerivationRefusal> {
-    let request = ReplayRequest::decode(wire, replay_limits).map_err(ReplayRefusal::Request)?;
+    let request = crate::request::decoder::decode(wire, replay_limits).map_err(ReplayRefusal::Request)?;
     spine::clause::derive_state_clause_witness_from_request(
         request,
         packages,
@@ -1042,7 +1068,7 @@ mod redaction_tests {
         let valid_wire = ReplayRequestWire {
             certificate: None,
             profile_selections: vec![],
-            package: crate::request::raw_package_descriptor(
+            package: crate::request::decoder::tests::raw_package_descriptor(
                 "fixture",
                 &[("registry".to_owned(), "pkg-a".to_owned())],
             ),
@@ -1073,7 +1099,7 @@ mod redaction_tests {
             documents: vec![],
         };
         let valid_request =
-            ReplayRequest::decode(valid_wire, crate::ReplayLimits::default()).unwrap();
+            crate::request::decoder::decode(valid_wire, crate::ReplayLimits::default()).unwrap();
         let looked_up = valid_request
             .byte_provision()
             .get(&crate::DefinitionSourceRef::new(

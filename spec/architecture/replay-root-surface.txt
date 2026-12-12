@@ -1177,6 +1177,8 @@ use combine_instance_records
 use compile_admitted
 use compile_package
 use conditional_measure_probability_certificate
+use decode_replay_request
+use decode_replay_request_package_route
 use derive_state_clause_witness
 use digital_closed_constraint
 use digital_probability_product_key
@@ -1302,6 +1304,7 @@ use replay_protocol_trace_with_temporal_selections
 use replay_protocol_wire
 use replay_refinement_trace
 use replay_refinement_trace_accounted
+use replay_request_to_wire
 use replay_state_clause
 use replay_task_product_counterexample
 use replay_task_product_trace

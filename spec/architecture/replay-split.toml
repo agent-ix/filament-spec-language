@@ -45,6 +45,7 @@ name = "envelopes"
 package = "fsl-replay-base"
 rank = 0
 # FrameOperation is target-owned; witness re-exports its existing public path.
+# ObjectEnvironmentRef is plain request data; its JSON reader and document writer stay at spine rank.
 paths = [
     "bounds", "fault", "heavy_test", "id_text", "identity", "request",
     "limits", "proof_result", "reference_budget", "result", "result::identity_admission",

@@ -69,7 +69,7 @@ fn prepare(
     replay_limits: ReplayLimits,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Prepared, ReplayRefusal> {
-    let request = ReplayRequest::decode(wire, replay_limits)?;
+    let request = crate::request::decoder::decode(wire, replay_limits)?;
     let function = function_target(&request, ReplayEntry::ReplayCompositeParity)?;
     let limits = request_limits(
         request.stage_limits(),

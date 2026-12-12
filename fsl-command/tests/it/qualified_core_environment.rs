@@ -220,7 +220,7 @@ fn replay_outcome() -> JsonValue {
         },
     );
     let replayed = fsl_replay::replay(fsl_replay::ReplayJob::new(
-        fsl_replay::ReplayRequest::decode(wire, ReplayLimits::default()),
+        fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
         &ModelPackageInput::new(),
         ReplayLimits::default(),
         &mut output_owner,

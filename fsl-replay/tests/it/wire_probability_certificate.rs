@@ -189,7 +189,7 @@ fn limits() -> fsl_replay::ProbabilitySourceLimits {
 }
 
 fn admitted_request(wire: ReplayRequestWire) -> ReplayRequest {
-    ReplayRequest::decode(wire, ReplayLimits::default()).expect("the replay request admits")
+    fsl_replay::decode_replay_request(wire, ReplayLimits::default()).expect("the replay request admits")
 }
 
 fn conflicting_identity_wire(

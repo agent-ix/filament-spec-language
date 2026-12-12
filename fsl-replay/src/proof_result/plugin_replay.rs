@@ -248,7 +248,7 @@ impl PluginReplayContext {
     /// `plugin`'s `BackendId` and the `assignments` that
     /// [`read_plugin_assignments`](crate::read_plugin_assignments) returned.
     /// It does not decode or verify the request: `replay` reads it through
-    /// `ReplayRequest::decode` (FR-071).
+    /// `decode_replay_request` (FR-071).
     ///
     /// # Errors
     ///

@@ -41953,11 +41953,11 @@ baseline	fsl-replay	method	object_environment::ObjectEnvironmentDocument::member
 origin	fsl-replay	method	object_environment::ObjectEnvironmentDocument::provision_document
 baseline	fsl-replay	method	object_environment::ObjectEnvironmentDocument::provision_document
 origin	fsl-replay	method	object_environment::ObjectEnvironmentRef::identity
-baseline	fsl-replay	method	object_environment::ObjectEnvironmentRef::identity
+baseline	fsl-replay	method	request::ObjectEnvironmentRef::identity	replaces	fsl-replay	method	object_environment::ObjectEnvironmentRef::identity
 origin	fsl-replay	method	object_environment::ObjectEnvironmentRef::new
-baseline	fsl-replay	method	object_environment::ObjectEnvironmentRef::new
+baseline	fsl-replay	method	request::ObjectEnvironmentRef::new	replaces	fsl-replay	method	object_environment::ObjectEnvironmentRef::new
 origin	fsl-replay	method	object_environment::ObjectEnvironmentRef::to_value
-baseline	fsl-replay	method	object_environment::ObjectEnvironmentRef::to_value
+baseline	fsl-replay	method	request::ObjectEnvironmentRef::to_value	replaces	fsl-replay	method	object_environment::ObjectEnvironmentRef::to_value
 origin	fsl-replay	method	object_environment::ObjectEnvironmentRefusal::cause
 baseline	fsl-replay	method	object_environment::ObjectEnvironmentRefusal::cause
 origin	fsl-replay	method	object_environment::ObjectEnvironmentRefusal::code
@@ -43376,9 +43376,9 @@ baseline	fsl-replay	method	request::ReplayRequest::byte_provision
 origin	fsl-replay	method	request::ReplayRequest::declared_domains
 baseline	fsl-replay	method	request::ReplayRequest::declared_domains
 origin	fsl-replay	method	request::ReplayRequest::decode
-baseline	fsl-replay	method	request::ReplayRequest::decode
+baseline	fsl-replay	function	decode_replay_request	replaces	fsl-replay	method	request::ReplayRequest::decode
 origin	fsl-replay	method	request::ReplayRequest::decode_package_route
-baseline	fsl-replay	method	request::ReplayRequest::decode_package_route
+baseline	fsl-replay	function	decode_replay_request_package_route	replaces	fsl-replay	method	request::ReplayRequest::decode_package_route
 origin	fsl-replay	method	request::ReplayRequest::dependencies
 baseline	fsl-replay	method	request::ReplayRequest::dependencies
 origin	fsl-replay	method	request::ReplayRequest::hybrid_certificate
@@ -43418,7 +43418,7 @@ baseline	fsl-replay	method	request::ReplayRequest::state_environment
 origin	fsl-replay	method	request::ReplayRequest::supplied_limits
 baseline	fsl-replay	method	request::ReplayRequest::supplied_limits
 origin	fsl-replay	method	request::ReplayRequest::to_wire
-baseline	fsl-replay	method	request::ReplayRequest::to_wire
+baseline	fsl-replay	function	replay_request_to_wire	replaces	fsl-replay	method	request::ReplayRequest::to_wire
 origin	fsl-replay	method	request::ReplayRequestRefusal::cause
 baseline	fsl-replay	method	request::ReplayRequestRefusal::cause
 origin	fsl-replay	method	request::ReplayRequestRefusal::code
@@ -48420,9 +48420,7 @@ baseline	fsl-replay	reexport	ReplayRequest::byte_provision
 origin	fsl-replay	reexport	ReplayRequest::declared_domains
 baseline	fsl-replay	reexport	ReplayRequest::declared_domains
 origin	fsl-replay	reexport	ReplayRequest::decode
-baseline	fsl-replay	reexport	ReplayRequest::decode
 origin	fsl-replay	reexport	ReplayRequest::decode_package_route
-baseline	fsl-replay	reexport	ReplayRequest::decode_package_route
 origin	fsl-replay	reexport	ReplayRequest::dependencies
 baseline	fsl-replay	reexport	ReplayRequest::dependencies
 origin	fsl-replay	reexport	ReplayRequest::hybrid_certificate
@@ -48462,7 +48460,7 @@ baseline	fsl-replay	reexport	ReplayRequest::state_environment
 origin	fsl-replay	reexport	ReplayRequest::supplied_limits
 baseline	fsl-replay	reexport	ReplayRequest::supplied_limits
 origin	fsl-replay	reexport	ReplayRequest::to_wire
-baseline	fsl-replay	reexport	ReplayRequest::to_wire
+baseline	fsl-replay	reexport	replay_request_to_wire	replaces	fsl-replay	reexport	ReplayRequest::to_wire
 origin	fsl-replay	reexport	ReplayRequestRefusal::ConflictingReplayTarget
 baseline	fsl-replay	reexport	ReplayRequestRefusal::ConflictingReplayTarget
 origin	fsl-replay	reexport	ReplayRequestRefusal::EmptyBackendIdentity
@@ -53038,7 +53036,7 @@ baseline	fsl-replay	struct	not_digitisable::SpanStartAfterEnd
 origin	fsl-replay	struct	object_environment::ObjectEnvironmentDocument
 baseline	fsl-replay	struct	object_environment::ObjectEnvironmentDocument
 origin	fsl-replay	struct	object_environment::ObjectEnvironmentRef
-baseline	fsl-replay	struct	object_environment::ObjectEnvironmentRef
+baseline	fsl-replay	struct	request::ObjectEnvironmentRef	replaces	fsl-replay	struct	object_environment::ObjectEnvironmentRef
 origin	fsl-replay	struct	object_environment::ObjectEnvironmentWriteError
 baseline	fsl-replay	struct	object_environment::ObjectEnvironmentWriteError
 origin	fsl-replay	struct	outcome::DocumentObjectLocus

@@ -10016,7 +10016,7 @@ mod tests {
                                 None,
                                 0,
                             ),
-                            package: crate::request::raw_package_descriptor("fixture", &[]),
+                            package: crate::request::decoder::tests::raw_package_descriptor("fixture", &[]),
                             function: Some(
                                 QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
                             ),

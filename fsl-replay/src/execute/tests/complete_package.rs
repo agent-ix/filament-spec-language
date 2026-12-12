@@ -23,10 +23,9 @@ fn complete_package_round_trips_and_native_admission_keeps_graph_and_lock() {
     let emission = emitted();
     let wire = small(7);
     assert_eq!(wire.package.bytes(), emission.package().bytes());
-    let request = ReplayRequest::decode(wire.clone(), ReplayLimits::default()).unwrap();
+    let request = crate::request::decoder::decode(wire.clone(), ReplayLimits::default()).unwrap();
     assert_eq!(
-        request
-            .to_wire()
+        crate::request::decoder::to_wire(&request)
             .expect("the request has an external replay target")
             .package
             .bytes(),
@@ -50,7 +49,7 @@ fn complete_package_round_trips_and_native_admission_keeps_graph_and_lock() {
 fn native_package_fault_is_not_laundered_by_its_valid_name_and_sources() {
     let emission = emitted();
     let mut wire = small(7);
-    wire.package = crate::request::mutate_raw_package(&wire.package, |package| {
+    wire.package = crate::request::decoder::tests::mutate_raw_package(&wire.package, |package| {
         package["semantic_graph"]["nodes"][0]["node_tag"] = serde_json::json!("unknown_native_tag");
     });
     let native = match filament_contract_model::read_checked_package(
@@ -150,11 +149,11 @@ fn admitted_offered_package_does_not_restore_the_retired_source_staleness_check(
 #[trace("TC-1325", "FR-350-AC-16")]
 fn supplied_root_internal_lists_reach_the_semantic_owner_before_native_admission() {
     let mut wire = small(7);
-    wire.package = crate::request::mutate_raw_package(&wire.package, |package| {
+    wire.package = crate::request::decoder::tests::mutate_raw_package(&wire.package, |package| {
         package["lock"]["refinement_internals"] =
             serde_json::json!([{"refinement":"NoSuchRefinement", "internal":["tau"]}]);
     });
-    let request = ReplayRequest::decode(wire.clone(), ReplayLimits::default()).unwrap();
+    let request = crate::request::decoder::decode(wire.clone(), ReplayLimits::default()).unwrap();
     let error = replay(wire, ReplayLimits::default()).unwrap_err();
     let expected_pointer = "/package/lock/refinement_internals/0/refinement";
     assert_eq!(
@@ -171,8 +170,7 @@ fn supplied_root_internal_lists_reach_the_semantic_owner_before_native_admission
     // Obtain another genuine compiler failure; request-location composition
     // must retain its entire native value and its relative list locus.
     let error = replay(
-        request
-            .to_wire()
+        crate::request::decoder::to_wire(&request)
             .expect("the request has an external replay target"),
         ReplayLimits::default(),
     )
@@ -224,7 +222,7 @@ fn supplied_root_internal_lists_reach_the_semantic_owner_before_native_admission
 #[trace("TC-444", "FR-098-AC-20")]
 fn malformed_raw_internal_list_refuses_at_its_full_carrier_location() {
     let mut wire = small(7);
-    wire.package = crate::request::mutate_raw_package(&wire.package, |package| {
+    wire.package = crate::request::decoder::tests::mutate_raw_package(&wire.package, |package| {
         package["lock"]["refinement_internals"] = serde_json::json!({});
     });
     let before = super::super::spine_run_count();
@@ -253,7 +251,7 @@ fn malformed_raw_internal_list_refuses_at_its_full_carrier_location() {
 fn a_missing_import_package_refusal_writes_the_package_reference_selection() {
     let emission = emitted();
     let mut wire = small(7);
-    wire.package = crate::request::mutate_raw_package(&wire.package, |package| {
+    wire.package = crate::request::decoder::tests::mutate_raw_package(&wire.package, |package| {
         package["semantic_graph"]["nodes"][0]["node_tag"] = serde_json::json!("unknown_native_tag");
     });
     let CheckedPackageDispatchResult::Refused(mut native) =

@@ -298,7 +298,7 @@ function f using v(x: Integer): Integer pure { x }\n";
             .expect("claim ordinal fits the identity");
 
         let replay_limits = fsl_replay::ReplayLimits::default();
-        let request = fsl_replay::ReplayRequest::decode(
+        let request = fsl_replay::decode_replay_request(
             fsl_replay::ReplayRequestWire {
                 certificate: None,
                 package: fsl_replay::ReplayPackage::read(&site.package, replay_limits.input_bytes)
