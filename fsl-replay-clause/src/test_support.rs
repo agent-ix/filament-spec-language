@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The fixed source-run scenario used by the existing outcome oracles.
 
+use ix_trace_rs::implements;
+
 /// Run the canonical finite Undefined scenario over values 0, 1 and 2.
 ///
 /// This operation takes no inputs. It retains the original source bytes,
 /// package, clocks, accounting and limits and invokes the same private runner.
 /// It grants no configurable checking mode or checker-evidence constructor.
+#[implements("FR-059-AC-25")]
 pub fn undefined_finite_kernel_report() -> crate::spine::clause::ClauseRunReport {
     use fsl_replay_spine::spine::clause_request::ClauseRunSourceExt as _;
     let request = crate::temporal_fixture::undefined_finite_request();
