@@ -4347,6 +4347,7 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
 
 /// An ordinary link can retain the right graph while dropping the original
 /// source captures. Check the retained operation before exposing the unit.
+#[implements("FSpec-FR-322-AC-666")]
 fn retains_source_owner(
     package: &pkg::CheckedPackage,
     limits: pkg::EmitLimits,
