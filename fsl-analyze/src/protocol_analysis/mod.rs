@@ -11,10 +11,10 @@ pub(crate) use fsl_engine_protocol::protocol_analysis::{
     finite_replay, obligation_order, recording_input, recording_request,
 };
 
-pub(crate) use item::settle;
-pub(crate) use item::finite_replay_limits;
 pub(crate) use item::finite_replay_item;
+pub(crate) use item::finite_replay_limits;
 pub(crate) use item::package_finite_replay_item;
+pub(crate) use item::settle;
 pub use item::ProtocolAnalysisArtifact;
 pub use item::{projection_item, realizability_item};
 pub(crate) use item::{projection_item_owned, realizability_item_owned};
@@ -27,10 +27,15 @@ pub use fsl_engine_protocol::protocol_analysis::profile::{unsupported_construct,
 pub use fsl_engine_protocol::protocol_analysis::project::{
     ProjectionOutcome, ProjectionRefusal, ProjectionRequest,
 };
-pub use project::project;
 pub use fsl_engine_protocol::protocol_analysis::realize::{
-    RealizabilityOutcome, RealizabilityRefusal, RealizabilityRequest, ANALYZER,
+    RealizabilityOutcome, RealizabilityRequest, ANALYZER,
 };
+pub use project::project;
+/// Analyzer refusal with replay-owned comparison details bound at this layer.
+pub type RealizabilityRefusal =
+    fsl_engine_protocol::protocol_analysis::realize::RealizabilityRefusal<
+        fsl_replay::ReplayRefusal,
+    >;
 pub use fsl_engine_protocol::protocol_analysis::subject::{
     protocol_subject, protocol_subject_from_input, SubjectBindings, SubjectPackage, SubjectRefusal,
 };

@@ -96,6 +96,7 @@ fn refusal_from_arena(error: ArenaError) -> RealizabilityRefusal {
 }
 
 impl RealizabilityOperations for ProtocolRealizabilityOperations {
+    type ComparisonError = fsl_replay::ReplayRefusal;
     type Arena<'system, 'model>
         = Arena<'system, 'model>
     where
