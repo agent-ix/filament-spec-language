@@ -79,7 +79,7 @@ paths = []
 name = "fsl-engine-statistical"
 rank = 2
 # The implementation has its own Cargo source root; `fsl-analyze` retains the
-# public facade module at this path.
+# public facade module and its provider integration at this path.
 paths = []
 
 [[crates]]
@@ -160,6 +160,7 @@ owners = [
 name = "statistical"
 owners = [
     { crate = "fsl-engine-statistical", role = "engine" },
+    { crate = "fsl-analyze", role = "adapter" },
     { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
 ]
 
