@@ -68,7 +68,7 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay_base::limits::CallerLimits::from_operands",
     "fsl_replay_base::model_check::limits::DEFAULT_MAX_AUTOMATON_STATES",
     "fsl_replay_base::model_check::limits::meter_bound",
-    "fsl_replay_base::shared_wire::WireLocus::of",
+    "fsl_replay_base::shared_wire::locus::WireLocus::of",
     "fsl_replay_base::model_check::limits::ExactProbLimits::default",
     "fsl_replay_base::request::ByteProvision::admit",
     "fsl_replay_base::request::package::ReplayPackage::read",
