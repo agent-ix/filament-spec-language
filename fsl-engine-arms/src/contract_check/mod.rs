@@ -39,8 +39,9 @@ use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::contract_check::{
-    CaseVerdict, ContractCase, ContractCheckUnsupported, ContractClaim, ContractForm,
-    ContractSimulationData, ContractSubject, ReproducedContractViolation,
+    CaseVerdict, ContractCase, ContractCheckUnsupported, ContractClaim, ContractCounterexample,
+    ContractCounterexampleDocument, ContractForm, ContractReplayRequest, ContractSimulationData,
+    ContractSubject,
 };
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay::{Cancel, ModelCheckLimit, SubjectRefusal};
@@ -51,8 +52,8 @@ use ix_trace_rs::implements;
 pub type ContractWire = Result<serde_json::Value, fsl_replay::CounterexampleWireError>;
 
 /// The operation-contract producer's specialization of replay's base frame.
-pub type ContractOutcome = fsl_replay::outcome::engine::ContractOutcome<
-    Box<ReproducedContractViolation>,
+pub type ContractOutcome<E> = fsl_replay::outcome::engine::ContractOutcome<
+    Box<E>,
     Box<ContractWire>,
     ContractForm,
     ContractCheckUnsupported,
@@ -135,14 +136,22 @@ pub fn case_accounting(
 
 /// Decide `request` (FSpec FR-483, FR-485).
 ///
+/// The higher selection owner supplies replay using the scoped wire projection.
+/// Binding the opaque evidence to this request is that operation's contract.
+///
 /// # Errors
 ///
 /// [`ContractRefusal`] when the item settles without a check.
 #[implements("FSpec-FR-485-AC-2", "FSpec-FR-485-AC-3")]
-pub fn check_contract(
+pub fn check_contract<E>(
     request: ContractRequest<'_>,
     cancel: &Cancel,
-) -> Result<ContractOutcome, ContractRefusal> {
+    replay_violation: impl FnOnce(
+        &ContractReplayRequest<'_>,
+        &ContractCounterexample,
+        &dyn Fn(&ContractCounterexample) -> ContractWire,
+    ) -> Result<Option<(E, ContractWire)>, ContractRefusal>,
+) -> Result<ContractOutcome<E>, ContractRefusal> {
     let form = request.claim.form();
     let meter = request.subject.meter;
     let max_candidates = request.subject.expansion.max_candidates;
@@ -244,12 +253,10 @@ pub fn check_contract(
             CaseVerdict::Stopped(stop) => return stopped(stop),
             CaseVerdict::Violated(counterexample) => {
                 return Ok(
-                    match fsl_replay::contract_check::replay_contract_counterexample(
-                        &replay,
-                        &counterexample,
-                    )? {
-                        Some(reproduced) => {
-                            let wire = target.wire(reproduced.counterexample());
+                    match replay_violation(&replay, &counterexample, &|counterexample| {
+                        target.wire(counterexample)
+                    })? {
+                        Some((reproduced, wire)) => {
                             if let Err(fsl_replay::CounterexampleWireError::CrossModelState {
                                 models,
                             }) = &wire
@@ -276,9 +283,9 @@ pub fn check_contract(
 /// What reading a received `contract-counterexample` gave (FSpec FR-485
 /// "Replay").
 #[doc(hidden)]
-pub enum ReceivedContract {
+pub enum ReceivedContract<E> {
     /// The replay reproduced the violation, with its wire spelling.
-    Reproduced(Box<ReproducedContractViolation>, Box<ContractWire>),
+    Reproduced(Box<E>, Box<ContractWire>),
     /// The replay did not reproduce it.
     NotReproduced,
     /// It is bound, and this reader holds no implementation engine.
@@ -289,14 +296,22 @@ pub enum ReceivedContract {
 /// returned for `request`'s claim, by replaying it from its state records
 /// over the item's own subject (FSpec FR-485 "Replay"; FR-968 "Verdicts").
 ///
+/// The higher selection owner supplies the native reader and its evidence match;
+/// the wire projection remains scoped to this item's target.
+///
 /// # Errors
 ///
 /// [`ContractRefusal`] when the item settles without a replay.
 #[doc(hidden)]
-pub fn read_received(
+pub fn read_received<E>(
     request: ContractRequest<'_>,
-    received: &fsl_replay::contract_check::ContractCounterexampleDocument,
-) -> Result<ReceivedContract, ContractRefusal> {
+    received: &ContractCounterexampleDocument,
+    read_document: impl FnOnce(
+        &ContractReplayRequest<'_>,
+        &ContractCounterexampleDocument,
+        &dyn Fn(&ContractCounterexample) -> ContractWire,
+    ) -> Result<ReceivedContract<E>, ContractRefusal>,
+) -> Result<ReceivedContract<E>, ContractRefusal> {
     let form = request.claim.form();
     if let Some(reason) = refusal(&request.claim) {
         return Err(ContractRefusal::Unsupported(form, reason));
@@ -336,17 +351,8 @@ pub fn read_received(
         Ok(target) => target,
         Err(reason) => return Err(ContractRefusal::Unsupported(form, reason)),
     };
-    let read =
-        fsl_replay::contract_check::read_contract_counterexample_document(&replay, received)?;
-    Ok(match read {
-        fsl_replay::contract_check::ReadDocument::Reproduced(reproduced) => {
-            let wire = target.wire(reproduced.counterexample());
-            ReceivedContract::Reproduced(reproduced, Box::new(wire))
-        }
-        fsl_replay::contract_check::ReadDocument::NotReproduced(_) => {
-            ReceivedContract::NotReproduced
-        }
-        fsl_replay::contract_check::ReadDocument::ReplayRefused => ReceivedContract::ReplayRefused,
+    read_document(&replay, received, &|counterexample| {
+        target.wire(counterexample)
     })
 }
 
@@ -465,9 +471,9 @@ fn open<'a>(
 
 /// What the arm reports for one item.
 #[doc(hidden)]
-pub enum ContractReport {
+pub enum ContractReport<E> {
     /// The arm's finding.
-    Found(ContractOutcome),
+    Found(ContractOutcome<E>),
     /// An arm `unsupported` outcome.
     Unsupported(ContractForm, ContractCheckUnsupported),
     /// An arm `unsupported` outcome: the item reads other models; the

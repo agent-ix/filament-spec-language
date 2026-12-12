@@ -3370,7 +3370,11 @@ pub(crate) enum EngineReport {
     /// The value-validity arm's finding.
     Value(Box<value_check::ValueReport>),
     /// The operation-contract arm's finding.
-    Contract(Box<contract_check::ContractReport>),
+    Contract(
+        Box<
+            contract_check::ContractReport<fsl_replay::contract_check::ReproducedContractViolation>,
+        >,
+    ),
     /// An external provider's verdict, its counterexample replayed.
     Provider(Box<ProviderReport>),
     /// EN-1's state-graph record (FR-169) for the item's decisive instance.

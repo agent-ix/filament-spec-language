@@ -1198,7 +1198,20 @@ mod simulation {
             }),
             max_cases: None,
         };
-        let outcome = fsl_analyze::contract_check::check_contract(request, &Cancel::new());
+        let outcome = fsl_analyze::contract_check::check_contract(
+            request,
+            &Cancel::new(),
+            |request, candidate, wire| {
+                fsl_replay::contract_check::replay_contract_counterexample(request, candidate).map(
+                    |reproduced| {
+                        reproduced.map(|reproduced| {
+                            let wire = wire(reproduced.counterexample());
+                            (reproduced, wire)
+                        })
+                    },
+                )
+            },
+        );
         assert!(
             matches!(
                 outcome,

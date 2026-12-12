@@ -182,7 +182,16 @@ pub(crate) fn package_simulation_item<'a>(
 #[implements("FR-621-AC-37")]
 fn check_item(index: RequestIndex, request: ContractRequest<'_>, cancel: &Cancel) -> EngineReport {
     let accounting = case_accounting(index, case_budget(&request));
-    let outcome = check_contract(request, cancel);
+    let outcome = check_contract(request, cancel, |request, candidate, wire| {
+        fsl_replay::contract_check::replay_contract_counterexample(request, candidate).map(
+            |reproduced| {
+                reproduced.map(|reproduced| {
+                    let wire = wire(reproduced.counterexample());
+                    (reproduced, wire)
+                })
+            },
+        )
+    });
     let accounting = accounting.and_then(|mut record| {
         let reached = match &outcome {
             Ok(ContractOutcome::MaxCases(value)) => {

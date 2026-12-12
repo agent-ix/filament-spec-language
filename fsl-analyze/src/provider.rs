@@ -2027,7 +2027,11 @@ pub(crate) enum ProviderReport {
     /// The provider's counterexample, confirmed by replay or not.
     Replayed(ValueReport),
     /// The provider's contract counterexample, read by FSpec FR-485 "Replay".
-    Contract(crate::contract_check::ContractReport),
+    Contract(
+        crate::contract_check::ContractReport<
+            fsl_replay::contract_check::ReproducedContractViolation,
+        >,
+    ),
     /// A composition's interface mismatch the checked declaration gives.
     Mismatch(InterfaceMismatch),
 }
@@ -3443,7 +3447,24 @@ fn read_contract(
     use crate::contract_check::ContractRefusal;
     use crate::contract_check::{read_received, ContractReport, ReceivedContract};
     let found = |outcome| EngineReport::Provider(Box::new(ProviderReport::Contract(outcome)));
-    match read_received(request, received) {
+    match read_received(request, received, |request, received, wire| {
+        Ok(
+            match fsl_replay::contract_check::read_contract_counterexample_document(
+                request, received,
+            )? {
+                fsl_replay::contract_check::ReadDocument::Reproduced(reproduced) => {
+                    let wire = wire(reproduced.counterexample());
+                    ReceivedContract::Reproduced(reproduced, Box::new(wire))
+                }
+                fsl_replay::contract_check::ReadDocument::NotReproduced(_) => {
+                    ReceivedContract::NotReproduced
+                }
+                fsl_replay::contract_check::ReadDocument::ReplayRefused => {
+                    ReceivedContract::ReplayRefused
+                }
+            },
+        )
+    }) {
         Ok(ReceivedContract::Reproduced(reproduced, wire)) => found(ContractReport::Found(
             ContractOutcome::Refuted(reproduced, wire),
         )),
