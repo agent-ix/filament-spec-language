@@ -349,9 +349,9 @@ claim, the subject, the cases, the counterexample, its wire document and
 `ContractRefusal`; it stays FR-1051 checker code (`contract_check/**`).
 `protocol_analysis::strategy`, the realizability artifacts, is remapped whole.
 `ReadDocument` and `ReproducedContractViolation` do not move: only the checker
-builds the token (criterion 3). `ContractClaim::refusal` stays written in
-`contract_check`; at extraction it is an extension trait or free function of
-the certificate crate.
+builds the token (criterion 3). The certificate-rank
+`contract_check::contract_claim_refusal(&ContractClaim)` free function keeps
+the refusal decision beside the checker while the claim data stays at base rank.
 
 **Package-refinement and plan data (QSL-4419).**
 `refinement::package::vocabulary` holds the rows read from an admitted package

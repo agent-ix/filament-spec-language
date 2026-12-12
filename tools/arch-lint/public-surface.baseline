@@ -41340,7 +41340,6 @@ baseline	fsl-replay	method	contract_check::ContractClaim::bound
 origin	fsl-replay	method	contract_check::ContractClaim::claim
 baseline	fsl-replay	method	contract_check::ContractClaim::claim
 origin	fsl-replay	method	contract_check::ContractClaim::refusal
-baseline	fsl-replay	method	contract_check::ContractClaim::refusal
 origin	fsl-replay	method	contract_check::ContractClaim::subject
 baseline	fsl-replay	method	contract_check::ContractClaim::subject
 origin	fsl-replay	method	contract_check::ContractForm::as_str
@@ -73144,4 +73143,4 @@ baseline	fsl-package-base	reexport	NativeJoinLimits::budget	replaces	fsl-package
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_probabilistic_facts	replaces	fsl-eval	method	simulation::model::input::ModelCheckInput::probabilistic_facts
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x305831ebc9343ede
+# active fingerprint: 0x5729d6a75202f645
