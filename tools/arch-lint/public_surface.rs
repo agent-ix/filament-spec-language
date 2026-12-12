@@ -1918,7 +1918,7 @@ fn is_public(visibility: &Visibility) -> bool {
 }
 
 fn has_test_support(attributes: &[Attribute]) -> bool {
-    fn contains_positive_test_support(meta: &syn::Meta) -> bool {
+    fn requires_test_support(meta: &syn::Meta) -> bool {
         match meta {
             syn::Meta::NameValue(value) => {
                 value.path.is_ident("feature")
@@ -1930,11 +1930,16 @@ fn has_test_support(attributes: &[Attribute]) -> bool {
                         }) if feature.value() == "test-support"
                     )
             }
-            syn::Meta::List(list) if list.path.is_ident("all") || list.path.is_ident("any") => list
+            syn::Meta::List(list) if list.path.is_ident("all") => list
                 .parse_args_with(
                     syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
                 )
-                .is_ok_and(|nested| nested.iter().any(contains_positive_test_support)),
+                .is_ok_and(|nested| nested.iter().any(requires_test_support)),
+            syn::Meta::List(list) if list.path.is_ident("any") => list
+                .parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                )
+                .is_ok_and(|nested| !nested.is_empty() && nested.iter().all(requires_test_support)),
             _ => false,
         }
     }
@@ -1945,7 +1950,9 @@ fn has_test_support(attributes: &[Attribute]) -> bool {
                 .parse_args_with(
                     syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
                 )
-                .is_ok_and(|nested| nested.iter().any(contains_positive_test_support))
+                .is_ok_and(|predicates| {
+                    predicates.len() == 1 && predicates.first().is_some_and(requires_test_support)
+                })
     })
 }
 
@@ -2963,7 +2970,7 @@ mod tests {
         .unwrap();
         fs::create_dir_all(root.path().join("provider/src")).unwrap();
         fs::write(root.path().join("provider/Cargo.toml"), "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[features]\ntest-support = []\n").unwrap();
-        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Used;\npub struct Unused;\npub struct TestOnly;\n#[cfg(feature = \"test-support\")] pub struct SupportOnly;\n#[cfg(not(feature = \"test-support\"))] pub struct NegativeSupport;\n#[cfg(feature = \"test-support-extra\")] pub struct NearMatchSupport;\npub struct Service;\nimpl Service { pub fn called(&self) {} pub fn dormant(&self) {} }\npub struct Metrics { pub used: usize, pub dormant: usize, pub value: usize }\npub trait Hooks { fn called(&self); fn dormant(&self) {} }\npub mod internal { pub struct ReExported; impl ReExported { pub fn works(&self) {} } }\npub use internal::ReExported as PublicAlias;\npub mod globbed { pub struct ViaGlob; }\npub use globbed::*;\n").unwrap();
+        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Used;\npub struct Unused;\npub struct TestOnly;\n#[cfg(feature = \"test-support\")] pub struct SupportOnly;\n#[cfg(not(feature = \"test-support\"))] pub struct NegativeSupport;\n#[cfg(feature = \"test-support-extra\")] pub struct NearMatchSupport;\n#[cfg(any(feature = \"test-support\", feature = \"production\"))] pub struct MixedSupport;\n#[cfg(all(feature = \"test-support\", feature = \"production\"))] pub struct AllSupport;\npub struct Service;\nimpl Service { pub fn called(&self) {} pub fn dormant(&self) {} }\npub struct Metrics { pub used: usize, pub dormant: usize, pub value: usize }\npub trait Hooks { fn called(&self); fn dormant(&self) {} }\npub mod internal { pub struct ReExported; impl ReExported { pub fn works(&self) {} } }\npub use internal::ReExported as PublicAlias;\npub mod globbed { pub struct ViaGlob; }\npub use globbed::*;\n").unwrap();
         fs::OpenOptions::new()
             .append(true)
             .open(root.path().join("provider/src/lib.rs"))
@@ -3035,6 +3042,8 @@ mod tests {
         assert!(paths.contains(&"MacroUnused::Variant"));
         assert!(paths.contains(&"NegativeSupport"));
         assert!(paths.contains(&"NearMatchSupport"));
+        assert!(paths.contains(&"MixedSupport"));
+        assert!(!paths.contains(&"AllSupport"));
         assert!(!paths.contains(&"Used"));
         assert!(!paths.contains(&"Service::called"));
         assert!(!paths.contains(&"Metrics::used"));
