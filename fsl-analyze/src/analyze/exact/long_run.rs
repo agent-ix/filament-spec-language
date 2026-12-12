@@ -399,7 +399,7 @@ pub(super) fn run_in_scope(
                 Some(&work),
             )
             .and_then(|document| {
-                fsl_replay::ProbabilitySubsystemCertificate::from_weighted_long_run(
+                fsl_replay::subsystem_from_weighted_long_run(
                     &document,
                     document_limits,
                     cancel,
@@ -417,7 +417,7 @@ pub(super) fn run_in_scope(
                 Some(&work),
             )
             .and_then(|document| {
-                fsl_replay::ProbabilitySubsystemCertificate::from_long_run(
+                fsl_replay::subsystem_from_long_run(
                     &document,
                     document_limits,
                     cancel,
@@ -937,7 +937,7 @@ fn every_scheduler(
             Some(candidate.work_scope()),
         )
         .and_then(|document| {
-            fsl_replay::ProbabilitySubsystemCertificate::from_weighted_long_run(
+            fsl_replay::subsystem_from_weighted_long_run(
                 &document,
                 document_limits,
                 cancel,
@@ -955,7 +955,7 @@ fn every_scheduler(
             Some(candidate.work_scope()),
         )
         .and_then(|document| {
-            fsl_replay::ProbabilitySubsystemCertificate::from_long_run(
+            fsl_replay::subsystem_from_long_run(
                 &document,
                 document_limits,
                 cancel,
@@ -1114,7 +1114,7 @@ fn fair_randomized_refutation(
     };
     let subsystem = match read_long_run_probability_certificate(&bytes, document_limits, cancel)
         .and_then(|document| {
-            fsl_replay::ProbabilitySubsystemCertificate::from_long_run(
+            fsl_replay::subsystem_from_long_run(
                 &document,
                 document_limits,
                 cancel,

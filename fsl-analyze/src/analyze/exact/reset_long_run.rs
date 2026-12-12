@@ -279,7 +279,7 @@ pub(super) fn run(
         None => return broken(),
     };
     if let Some((part, initial, state)) = failing {
-        let subsystem = match fsl_replay::ProbabilitySubsystemCertificate::from_reset_long_run(
+        let subsystem = match fsl_replay::subsystem_from_reset_long_run(
             &document,
             document_limits,
             cancel,

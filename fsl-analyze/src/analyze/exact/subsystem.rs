@@ -12,7 +12,7 @@ use crate::exact_probabilistic::{
     avoiding_policy, bottom_components, decide_reachability, decide_until, induced_chain,
     policy_action, ExactProbLimits, ProbStateId, ProductAction,
 };
-use fsl_replay::{ProbabilitySubsystemCertificate, SubsystemBoundKind};
+use fsl_replay::{subsystem_from_value_bound, SubsystemBoundKind};
 use ix_trace_rs::implements;
 
 enum Role {
@@ -347,7 +347,7 @@ pub(super) fn refute(
         Err(error) => return document_failure(error, subject),
     };
     let work = budget.work_scope().clone();
-    let subsystem = match ProbabilitySubsystemCertificate::from_value_bound(
+    let subsystem = match subsystem_from_value_bound(
         &base,
         if matches!(role, Role::RewardUpper) {
             SubsystemBoundKind::Upper
