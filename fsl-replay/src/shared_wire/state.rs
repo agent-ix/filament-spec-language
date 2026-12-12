@@ -91,7 +91,7 @@ impl StateLocus {
     /// Read the existing locus spelling with original pre-admission for its
     /// decode buffer and both StateKey-owned shared allocations.
     #[implements("FR-895-AC-56", "FR-895-AC-57")]
-    pub fn read_with_budget<E: From<fsl_eval::simulation::model::ModelKeyError>>(
+    pub(crate) fn read_with_budget<E: From<fsl_eval::simulation::model::ModelKeyError>>(
         value: &Value,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,

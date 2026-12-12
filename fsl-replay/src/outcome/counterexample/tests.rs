@@ -126,13 +126,15 @@ fn raw_protocol_step_refuses_wrapper_and_state_shape_at_the_original_pointer() {
 fn owned_protocol_step_polls_after_invalid_post_state() {
     let mut budget = crate::reference_codec::tests::Budget::new(4096, 4096);
     let cancel = filament_exact::Cancel::new();
+    let saw_key_path = std::cell::Cell::new(false);
+    let polled = std::cell::Cell::new(false);
     let mut work = |_: usize| Ok::<(), TemporalCounterexampleReadRefusal>(());
     let mut join = |parts: &[&str], token: Option<&str>| {
-        Ok::<_, TemporalCounterexampleReadRefusal>(format!(
-            "{}{}",
-            parts.join(""),
-            token.unwrap_or_default()
-        ))
+        let path = format!("{}{}", parts.join(""), token.unwrap_or_default());
+        if path == "/prefix/0/post_state/key" {
+            saw_key_path.set(true);
+        }
+        Ok::<_, TemporalCounterexampleReadRefusal>(path)
     };
     let result = read_protocol_step_owned_with_budget(
         json!({"transition":{"type":"protocol-transition"}, "post_state":{}}),
@@ -143,20 +145,20 @@ fn owned_protocol_step_polls_after_invalid_post_state() {
         &mut work,
         &mut join,
         &mut || {
-            Err(TemporalCounterexampleReadRefusal::MalformedWire {
-                cause: "poll-cancelled",
-                pointer: "/prefix/0".to_owned(),
-            })
+            assert!(saw_key_path.get());
+            polled.set(true);
+            Ok(())
         },
     );
 
     assert_eq!(
         result,
         Err(TemporalCounterexampleReadRefusal::MalformedWire {
-            cause: "poll-cancelled",
-            pointer: "/prefix/0".to_owned(),
+            cause: "missing-member",
+            pointer: "/prefix/0/post_state/key".to_owned(),
         })
     );
+    assert!(polled.get());
 }
 
 #[trace("FR-217-AC-11")]

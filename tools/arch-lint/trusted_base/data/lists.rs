@@ -568,7 +568,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
         "C-1",
     ),
     (
-        "fsl_replay::clone_recording_json_with_budget",
+        "fsl_replay::reference_codec::clone_recording_json_with_budget",
         "C-2",
     ),
     (
@@ -581,7 +581,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
         "C-1",
     ),
     (
-        "fsl_replay::read_protocol_step_owned_with_budget",
+        "fsl_replay::outcome::counterexample::read_protocol_step_owned_with_budget",
         "C-1",
     ),
     (
@@ -614,7 +614,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
         "C-1",
     ),
     (
-        "fsl_replay::shared_wire::StateLocus::read_with_budget",
+        "fsl_replay::shared_wire::state::StateLocus::read_with_budget",
         "C-1",
     ),
     ("fsl_replay::target::ModelSubjectTarget::model_root", "C-3"),
