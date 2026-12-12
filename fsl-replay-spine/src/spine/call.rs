@@ -2663,6 +2663,7 @@ mod argument_owner_tests;
 
 /// Check already evaluated clause arguments without a supplied wire form.
 #[doc(hidden)]
+#[implements("FR-650-AC-24")]
 pub fn admit_evaluated_unit_bounds(
     bounds: &CompositeBounds,
     types: &filament_semantic_value::declaration::TypeEnvironment,
