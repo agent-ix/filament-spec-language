@@ -10,6 +10,7 @@ use fsl_replay::value_check::{
     ValueTarget, Violation,
 };
 use fsl_replay::{Cancel, Value};
+use ix_trace_rs::implements;
 
 pub use fsl_engine_arms::value_check::{
     check_value, manifest, replayed, ValueCounterexample, ValueOutcome, ValueRefusal, ValueReport,
@@ -48,10 +49,13 @@ impl ValueTargetService for NativeValueTarget<'_> {
         self.native.parameters().iter().map(|p| p.domain())
     }
 
+    #[implements("FSpec-FR-483-AC-3")]
     fn admits(&self, assignment: &[Value]) -> bool {
         self.native.admits(assignment)
     }
 
+    #[implements("FR-255-AC-47")]
+    #[implements("FSpec-FR-483-AC-4")]
     fn evaluate_with_case_budget(
         &self,
         assignment: &[Value],
@@ -62,6 +66,7 @@ impl ValueTargetService for NativeValueTarget<'_> {
             .evaluate_with_case_budget(assignment, cancel, function_case_limit)
     }
 
+    #[implements("FSpec-FR-483-AC-3")]
     fn replay_with_case_budget(
         &self,
         assignment: &[Value],
@@ -86,10 +91,13 @@ impl ValueTargetService for NativeValueTargetRef<'_, '_> {
         self.0.parameters().iter().map(|p| p.domain())
     }
 
+    #[implements("FSpec-FR-483-AC-3")]
     fn admits(&self, assignment: &[Value]) -> bool {
         self.0.admits(assignment)
     }
 
+    #[implements("FR-255-AC-47")]
+    #[implements("FSpec-FR-483-AC-4")]
     fn evaluate_with_case_budget(
         &self,
         assignment: &[Value],
@@ -100,6 +108,7 @@ impl ValueTargetService for NativeValueTargetRef<'_, '_> {
             .evaluate_with_case_budget(assignment, cancel, function_case_limit)
     }
 
+    #[implements("FSpec-FR-483-AC-3")]
     fn replay_with_case_budget(
         &self,
         assignment: &[Value],
@@ -117,6 +126,7 @@ impl ValueTargetService for NativeValueTargetRef<'_, '_> {
 /// # Errors
 /// Preserves the native producer's unsupported and invariant-fault refusals.
 #[doc(hidden)]
+#[implements("FSpec-FR-483-AC-3")]
 pub fn confirm_reported(
     target: &ValueTarget<'_>,
     reported: &[Value],
@@ -136,6 +146,7 @@ pub fn confirm_reported(
 /// # Errors
 /// Preserves the native domain, evaluation and budget refusal.
 #[cfg(feature = "test-support")]
+#[implements("FSpec-FR-483-AC-3")]
 pub fn check_value_target(
     target: &ValueTarget<'_>,
     budget: std::num::NonZeroU64,

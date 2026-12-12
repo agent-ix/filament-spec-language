@@ -156,6 +156,7 @@ pub fn replayed(reproduced: Option<ReproducedViolation>) -> ValueOutcome {
 }
 
 /// Replay `violation` at `assignment` natively and settle by the result.
+#[implements("FSpec-FR-483-AC-3")]
 fn reproduce<T: ValueTargetService>(
     target: &T,
     assignment: &[Value],
@@ -183,6 +184,7 @@ fn reproduce<T: ValueTargetService>(
 /// Confirm a candidate violation an external source reports: `refuted` only
 /// when the evaluator violates the goal at it, `replay-parity` otherwise.
 #[doc(hidden)]
+#[implements("FSpec-FR-483-AC-3")]
 pub fn confirm_reported<T: ValueTargetService>(
     target: &T,
     reported: &[Value],
