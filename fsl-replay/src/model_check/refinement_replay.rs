@@ -372,6 +372,7 @@ fn protocol_assumption_witness_on(
     }
 }
 
+#[implements("FR-145-AC-7")]
 fn assumption_sources_match(
     refinement: &dyn RefinementRead,
     protocol: &crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem<'_>,
@@ -2374,6 +2375,7 @@ fn timed_loop_segments(
 
 /// Replay FR-148's fairness-independent observable divergence check over the
 /// same protocol candidate sets and the concrete lasso.
+#[implements("FR-148-AC-5")]
 fn replay_protocol_divergence(
     _refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,

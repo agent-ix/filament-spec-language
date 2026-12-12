@@ -378,6 +378,7 @@ fn check_step_inner(
 /// # Errors
 ///
 /// The original refusal when an abstract protocol initial state fails to settle.
+#[implements("FR-148-AC-1", "FR-255-AC-47")]
 pub fn check_protocol_initial(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
@@ -507,6 +508,7 @@ pub fn check_protocol_initial_with_transition_limit(
 /// FR-148: decide a concrete model edge against abstract protocol states.
 /// Model operation matching reuses FR-141's argument evaluation and contract
 /// decisions; the protocol expansion then retains matching protocol steps.
+#[implements("FR-148-AC-1", "FR-255-AC-47")]
 pub fn check_protocol_step(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
@@ -957,6 +959,7 @@ fn check_protocol_any_step(
     clippy::too_many_arguments,
     reason = "the node row needs both admitted systems and the concrete step context"
 )]
+#[implements("FR-141-AC-15", "FR-141-AC-16")]
 fn check_protocol_node_step(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
@@ -1224,6 +1227,7 @@ fn protocol_node_arguments_match(
     expected.is_empty()
 }
 
+#[implements("FR-148-AC-1")]
 fn protocol_closure(
     refinement: &dyn RefinementRead,
     system: &AbstractProtocolSystem<'_>,
@@ -2022,6 +2026,7 @@ pub(crate) fn step_row<'r>(
 
 /// FR-379: build the exact visible observation label of an admitted protocol
 /// transition, including its complete typed binder record.
+#[implements("FR-148-AC-11")]
 pub fn protocol_observation_label(
     protocol: &AbstractProtocolSystem<'_>,
     transition: &fsl_eval::simulation::protocol::ProtocolTransition,
@@ -2078,6 +2083,7 @@ pub fn protocol_observation_label(
 /// `position`. `edges` are the already-checked outgoing concrete edges of
 /// that product state; a `None` transition is the synthetic terminal stutter
 /// and is not a concrete enabled action.
+#[implements("FR-148-AC-11")]
 pub fn check_protocol_state_relations(
     refinement: &dyn RefinementRead,
     concrete: &ModelSystem<'_>,

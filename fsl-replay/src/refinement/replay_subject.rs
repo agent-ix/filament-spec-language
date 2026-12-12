@@ -189,6 +189,7 @@ fn with_world_accounted<R: ReplayCompletion>(
 }
 
 #[implements("FR-630-AC-12", "FR-630-AC-13")]
+#[implements("FR-255-AC-30", "FR-255-AC-47")]
 fn read_opened<R: ReplayCompletion>(
     request: &RefinementReplayRequest<'_, '_>,
     refinement: &dyn RefinementRead,

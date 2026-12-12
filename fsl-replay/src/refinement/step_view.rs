@@ -42,6 +42,7 @@ use crate::protocol_analysis::arena::vocabulary::ArenaNames;
 /// [`StepViewRefusal`] when the subject does not admit, an expansion stops,
 /// a state is undetermined or cut, a step's node has no unique name, or the
 /// protocol reaches more than `max_states` states.
+#[implements("FR-578-AC-3")]
 pub fn step_view_over(
     mut unstepped: Vec<UnsteppedConstruct>,
     names: &ArenaNames,
@@ -73,6 +74,7 @@ pub fn step_view_over(
     explore(&system, names, max_states).map(ProtocolStepView::Steps)
 }
 
+#[implements("FR-578-AC-1", "FR-578-AC-2", "FR-578-AC-4", "FR-578-AC-7")]
 fn explore(
     system: &AbstractProtocolSystem<'_>,
     names: &ArenaNames,
