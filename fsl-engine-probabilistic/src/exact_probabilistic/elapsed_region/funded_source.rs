@@ -216,7 +216,10 @@ impl SourceGraph {
     }
 
     #[implements("FR-877-AC-12", "FR-877-AC-17")]
-    pub(super) fn is_locked(&self, key: &ProbKey) -> Result<Option<bool>, ProductRefusal> {
+    pub(in crate::exact_probabilistic::digital) fn is_locked(
+        &self,
+        key: &ProbKey,
+    ) -> Result<Option<bool>, ProductRefusal> {
         let projected = project(key)?;
         if !self
             .keys
@@ -629,7 +632,7 @@ impl SourceGraph {
     }
 
     #[implements("FR-877-AC-16", "FR-877-AC-17")]
-    fn can_stay(
+    pub(super) fn can_stay(
         &self,
         domain_keys: &BTreeSet<SourceKey>,
         poll: &mut dyn FnMut() -> Result<(), ProductRefusal>,

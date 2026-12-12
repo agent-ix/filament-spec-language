@@ -591,9 +591,11 @@ mod tests {
             Some(0)
         );
         legacy
-            .remove_by(&7, None, &mut |left, right| {
-                numeric_compare(None, left, right)
-            })
+            .remove_by(
+                &7,
+                None::<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+                &mut |left, right| numeric_compare(None, left, right),
+            )
             .unwrap_or_else(unexpected);
         assert_eq!(paid, legacy);
         let mut comparisons = 0;
