@@ -760,13 +760,13 @@ impl FrameChangeWire {
 #[serde(deny_unknown_fields)]
 #[doc(hidden)]
 pub struct FrameWitnessRecord {
-    pub code: String,
-    pub cause: String,
-    pub invocation: DocumentRefWire,
-    pub pre: DocumentRefWire,
-    pub post: DocumentRefWire,
-    pub population: String,
-    pub change: FrameChangeWire,
+    pub(super) code: String,
+    pub(super) cause: String,
+    invocation: DocumentRefWire,
+    pre: DocumentRefWire,
+    post: DocumentRefWire,
+    population: String,
+    change: FrameChangeWire,
 }
 
 impl From<&FrameWitness> for FrameWitnessRecord {
