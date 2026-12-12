@@ -96,6 +96,7 @@ pub fn recording_assessment_package(
 }
 
 /// Run the original temporal requirement monitor at the recording's call point.
+#[implements("FR-895-AC-8")]
 pub(super) fn monitor_requirement(
     package: &fsl_package::CheckedPackage,
     clause_name: &str,
