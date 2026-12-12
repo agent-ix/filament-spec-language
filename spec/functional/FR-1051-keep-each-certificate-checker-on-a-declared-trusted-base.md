@@ -555,6 +555,13 @@ read or write their supplied canonical representation under the caller's
 budget. The protocol step reader checks the wrapper's required and optional
 members and discriminator, then returns the supplied post-state; it derives
 no transition, state or claim.
+The C-1 function
+`fsl_replay::probability_certificate::document::scheduler_choice::write_scheduler_choice`
+only writes the scheduler choice its caller supplies, with the same codec body
+the public `ProbabilisticSchedulerChoice::to_bytes` method had. It copies the
+supplied actions and weights into canonical JCS and reads the bytes back for
+syntax, canonical form, positive distinct weights, scalar bits and total mass 1;
+it derives no action, weight or model decision.
 The exact C-2 builder `fsl_replay::reference_codec::clone_recording_json_with_budget`
 recursively copies the caller-supplied JSON members to an owned tree under the
 same caller budget; it reads no claim, schema or producer decision. The C-2

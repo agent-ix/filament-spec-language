@@ -42682,7 +42682,7 @@ baseline	fsl-replay	method	probability_certificate::ProbabilityValueFreeAcceptan
 origin	fsl-replay	method	probability_certificate::ProbabilityValueFreeAcceptance::side
 baseline	fsl-replay	method	probability_certificate::ProbabilityValueFreeAcceptance::side
 origin	fsl-replay	method	probability_certificate::document::ProbabilityDocumentError::retain_reference_output
-baseline	fsl-replay	method	probability_certificate::document::ProbabilityDocumentError::retain_reference_output
+baseline	fsl-replay	method	probability_certificate::document::vocabulary::ProbabilityDocumentError::retain_reference_output	replaces	fsl-replay	method	probability_certificate::document::ProbabilityDocumentError::retain_reference_output
 origin	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimit::model_limit
 baseline	fsl-replay	method	probability_certificate::document::vocabulary::ProbabilityDocumentLimit::model_limit	replaces	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimit::model_limit
 origin	fsl-replay	method	probability_certificate::document::ProbabilityDocumentLimit::setting
@@ -42734,9 +42734,8 @@ baseline	fsl-replay	method	probability_certificate::document::measure::MeasurePa
 origin	fsl-replay	method	probability_certificate::document::reset_long_run::ResetLongRunControl::to_json
 baseline	fsl-replay	method	probability_certificate::document::reset_long_run::ResetLongRunControl::to_json
 origin	fsl-replay	method	probability_certificate::document::scheduler_choice::super::super::ProbabilisticSchedulerChoice::from_bytes
-baseline	fsl-replay	method	probability_certificate::document::scheduler_choice::super::super::ProbabilisticSchedulerChoice::from_bytes
 origin	fsl-replay	method	probability_certificate::document::scheduler_choice::super::super::ProbabilisticSchedulerChoice::to_bytes
-baseline	fsl-replay	method	probability_certificate::document::scheduler_choice::super::super::ProbabilisticSchedulerChoice::to_bytes
+baseline	fsl-replay	function	probability_certificate::document::scheduler_choice::write_scheduler_choice	replaces	fsl-replay	method	probability_certificate::document::scheduler_choice::super::super::ProbabilisticSchedulerChoice::to_bytes
 origin	fsl-replay	method	probability_certificate::key_admission::ProbabilityKeyAdmission::cancel
 baseline	fsl-replay	method	probability_certificate::key_admission::ProbabilityKeyAdmission::cancel
 origin	fsl-replay	method	probability_certificate::key_admission::ProbabilityKeyAdmission::check_storage
@@ -73150,4 +73149,4 @@ baseline	fsl-package-base	reexport	NativeJoinLimits::budget	replaces	fsl-package
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_probabilistic_facts	replaces	fsl-eval	method	simulation::model::input::ModelCheckInput::probabilistic_facts
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0xa547eccb76e789d8
+# active fingerprint: 0xfcc0fd23655a2ed0

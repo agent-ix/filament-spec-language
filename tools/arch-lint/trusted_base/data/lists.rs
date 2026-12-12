@@ -592,6 +592,10 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ),
     ("fsl_replay::shared_wire::join_pointer_with", "C-1"),
     (
+        "fsl_replay::probability_certificate::document::scheduler_choice::write_scheduler_choice",
+        "C-1",
+    ),
+    (
         "fsl_replay::shared_wire::transition::protocol_transition_wire_with_budget",
         "C-1",
     ),
