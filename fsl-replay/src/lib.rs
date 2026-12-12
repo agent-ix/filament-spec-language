@@ -615,11 +615,11 @@ pub use proof_result::refinement_values::{
     MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure,
     RefinementTraceSettlement, StepArgument, StepRejection, TerminalSuccessDirection,
 };
+pub use refinement::protocol_system::vocabulary::AbstractProtocolSystem;
 pub use refinement::read::vocabulary::{
     FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
     RefinementRead, RefinementWorld, RefinementWorldView, StepMapping,
 };
-pub use refinement::protocol_system::vocabulary::AbstractProtocolSystem;
 pub use refinement::{
     AbstractClass, AbstractInitial, AbstractProtocolBinding,
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
