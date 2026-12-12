@@ -25,11 +25,10 @@ use fsl_package::{AnalysisView, CheckedPackage};
 use fsl_replay::outcome::ProtocolWire;
 use fsl_replay::shared_wire::{StateLocus, WireDefectKind};
 use fsl_replay::{
-    evaluate_protocol_trace, settle_protocol_check, undefined_finding, CounterexampleKind,
-    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelStep,
-    ModelTraceSubject, ProtocolTraceEnd, ProtocolTraceSubject, QualifiedName, ReplayTargetMembers,
-    RequestTargetWire, SubjectBinding, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus,
-    UndefinedSite,
+    undefined_finding, CounterexampleKind, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
+    ModelCheckRecord, ModelStep, ModelTraceSubject, ProtocolTraceSubject, QualifiedName,
+    ReplayTargetMembers, RequestTargetWire, SubjectBinding, TemporalCounterexample,
+    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -318,7 +317,7 @@ pub(crate) struct Claimed {
 
 /// Why a replay reached no verdict.
 #[derive(Debug)]
-pub enum ReplayFault {
+pub enum ReplayFault<S> {
     /// The protocol system could not be built.
     Protocol,
     /// The model admission refused the subject.
@@ -341,10 +340,10 @@ pub enum ReplayFault {
     /// Preserve the expression reader's original consuming-use refusal.
     PackageUse(Box<fsl_package::occurrence_source::UseSourceRefusal>),
     /// Settlement rejected the engine's typed counterexample.
-    Settlement(Box<fsl_replay::ModelCheckSettlementError>),
+    Settlement(Box<S>),
 }
 
-impl ReplayFault {
+impl<S> ReplayFault<S> {
     fn letters(error: fsl_eval::simulation::model::LettersRefusal) -> Self {
         match error {
             fsl_eval::simulation::model::LettersRefusal::NativeJoinBudgetUnavailable => {
@@ -435,12 +434,12 @@ struct Reading {
 /// FR-941 "Formula claims": `clause` read over the finite behaviour
 /// `payload` replays, by the one temporal evaluator.
 #[implements("FR-941-AC-4")]
-fn read_clause<M: MemoryModel>(
+fn read_clause<A: FiniteReplayMaterializer, M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     node: &RequiredClause<'_>,
     payload: &TemporalCounterexample<ProtocolTransition>,
     accounting: ScalarLimits,
-) -> Result<Reading, ReplayFault> {
+) -> Result<Reading, ReplayFault<A::SettlementError>> {
     let letters = match node {
         RequiredClause::Source(node) => system.model().clause_letters(node),
         RequiredClause::Package { clause, occurrence } => {
@@ -453,26 +452,25 @@ fn read_clause<M: MemoryModel>(
     }
     .map_err(ReplayFault::letters)?;
     let evaluator_clause = node.clause();
-    let evaluated =
-        evaluate_protocol_trace(system, payload, evaluator_clause, &letters, accounting);
+    let evaluated = A::evaluate(system, payload, evaluator_clause, &letters, accounting);
     if let Some(failure) = letters.take_use_failure() {
         return Err(ReplayFault::PackageUse(Box::new(failure)));
     }
-    match evaluated.map_err(|_| ReplayFault::Broken)? {
-        ProtocolTraceEnd::Evaluated(run) => Ok(Reading {
-            evaluation: run.outcome,
-            undefined: run.undefined,
+    match A::finish_evaluation(evaluated).map_err(|_| ReplayFault::Broken)? {
+        Ok((evaluation, undefined)) => Ok(Reading {
+            evaluation,
+            undefined,
         }),
-        ProtocolTraceEnd::Stopped(stop) => Err(ReplayFault::Stopped(stop)),
+        Err(stop) => Err(ReplayFault::Stopped(stop)),
     }
 }
 
 /// The fairness set the clause carries over the protocol system, which a
 /// replayed counterexample of the clause must record (FR-212).
-fn fairness_of<M: MemoryModel>(
+fn fairness_of<M: MemoryModel, S>(
     system: &ProtocolSystem<'_, M>,
     node: &RequiredClause<'_>,
-) -> Result<Vec<ProtocolFairness>, ReplayFault> {
+) -> Result<Vec<ProtocolFairness>, ReplayFault<S>> {
     let evaluator_clause = node.clause();
     let protocol_fairness = evaluator_clause.protocol_fairness();
     system
@@ -492,17 +490,17 @@ fn refutes(reading: &Reading) -> bool {
 /// replayed behaviour; the first violated or undefined clause decides, else
 /// the first that is not `holds`, else the claim holds.
 #[implements("FR-941-AC-4")]
-fn read_claim<M: MemoryModel>(
+fn read_claim<A: FiniteReplayMaterializer, M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     trace: &SuppliedTrace,
     steps: &[ModelStep<ProtocolTransition>],
     keys: &[StateKey],
     formula: &Formula<'_, '_>,
-) -> Result<Claimed, ReplayFault> {
+) -> Result<Claimed, ReplayFault<A::SettlementError>> {
     let over = formula.instance.clone();
     let mut decided: Option<(usize, Reading, Vec<ProtocolFairness>)> = None;
     for (index, node) in formula.required.iter().enumerate() {
-        let fairness = fairness_of(system, node)?;
+        let fairness = fairness_of::<M, A::SettlementError>(system, node)?;
         let payload = behaviour(
             trace.initial_state,
             steps,
@@ -510,7 +508,7 @@ fn read_claim<M: MemoryModel>(
             fairness.clone(),
             CounterexampleKind::Formula,
         );
-        let reading = read_clause(system, node, &payload, formula.accounting)?;
+        let reading = read_clause::<A, M>(system, node, &payload, formula.accounting)?;
         let holds = matches!(reading.evaluation, Ok(TemporalOutcome::Holds));
         let replace = match &decided {
             None => !holds,
@@ -546,7 +544,7 @@ fn read_claim<M: MemoryModel>(
                 fairness.clone(),
                 CounterexampleKind::Formula,
             );
-            let shortest = read_clause(system, node, &shortened, formula.accounting)?;
+            let shortest = read_clause::<A, M>(system, node, &shortened, formula.accounting)?;
             Some(
                 if matches!(
                     &shortest.evaluation,
@@ -610,11 +608,11 @@ fn read_claim<M: MemoryModel>(
 /// there, before a later stale step is reached.
 #[implements("FR-286-AC-41")]
 #[implements("FR-941-AC-4", "FR-941-AC-5")]
-fn replay_steps<M: MemoryModel>(
+fn replay_steps<A: FiniteReplayMaterializer, M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     trace: &SuppliedTrace,
     formula: &Formula<'_, '_>,
-) -> Result<ReplayVerdict, ReplayFault> {
+) -> Result<ReplayVerdict, ReplayFault<A::SettlementError>> {
     use fsl_eval::simulation::SubjectSystem;
     let initial = system.try_initial().map_err(|_| ReplayFault::Protocol)?;
     let Some(mut state) = initial.into_iter().nth(trace.initial_state) else {
@@ -683,7 +681,7 @@ fn replay_steps<M: MemoryModel>(
     if formula.required.is_empty() {
         return Ok(ReplayVerdict::Replayed(steps.len()));
     }
-    read_claim(system, trace, &steps, &keys, formula)
+    read_claim::<A, M>(system, trace, &steps, &keys, formula)
         .map(|claimed| ReplayVerdict::Claimed(Box::new(claimed)))
 }
 
@@ -752,7 +750,7 @@ impl<'a> ReplaySubject<'a, '_> {
     }
 
     /// The subject with `over` bound to `instance`.
-    pub fn subject(&self, over: ModelInstance) -> Result<ProtocolSubject<'a>, ReplayFault> {
+    pub fn subject<S>(&self, over: ModelInstance) -> Result<ProtocolSubject<'a>, ReplayFault<S>> {
         // FSpec FR-785: an analyze request's subject carries no capacity
         // binding, so a symbolic capacity is an unbounded root of every
         // subject built here.
@@ -777,7 +775,7 @@ impl<'a> ReplaySubject<'a, '_> {
     }
 
     /// The instances the protocol's `over` input can be bound to.
-    pub fn instances(&self) -> Result<Vec<ModelInstance>, ReplayFault> {
+    pub fn instances<S>(&self) -> Result<Vec<ModelInstance>, ReplayFault<S>> {
         let input = self
             .protocol
             .slots()
@@ -798,7 +796,7 @@ impl<'a> ReplaySubject<'a, '_> {
 
     /// FR-941: the required temporal clauses in the admitted set's structural-key order.
     #[implements("FR-941-AC-7", "FR-850-AC-17")]
-    pub fn required(&self) -> Result<Vec<&'a CheckedTemporalClauseNode>, ReplayFault> {
+    pub fn required<S>(&self) -> Result<Vec<&'a CheckedTemporalClauseNode>, ReplayFault<S>> {
         let mut required = self
             .protocol
             .requirements()
@@ -811,26 +809,25 @@ impl<'a> ReplaySubject<'a, '_> {
                     .ok_or(ReplayFault::Broken)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        required.sort_by_cached_key(|node| {
-            fsl_package_base::wire_id::structural_id(&node.identity())
-        });
+        required
+            .sort_by_cached_key(|node| fsl_package_base::wire_id::structural_id(&node.identity()));
         Ok(required)
     }
 
     /// Replay `trace` with `over` bound to `instance`.
     #[implements("FR-941-AC-4", "FR-941-AC-5")]
-    fn replay_over(
+    fn replay_over<A: FiniteReplayMaterializer>(
         &self,
         instance: ModelInstance,
         trace: &SuppliedTrace,
-    ) -> Result<ReplayVerdict, ReplayFault> {
-        let subject = self.subject(instance.clone())?;
+    ) -> Result<ReplayVerdict, ReplayFault<A::SettlementError>> {
+        let subject = self.subject::<A::SettlementError>(instance.clone())?;
         let model = ModelSystem::new(self.simulation())
             .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
         let built = |_refusal: ProtocolRefusal| ReplayFault::Protocol;
         let live = live_instance_bound(None);
         let required = self
-            .required()?
+            .required::<A::SettlementError>()?
             .into_iter()
             .map(RequiredClause::Source)
             .collect::<Vec<_>>();
@@ -840,21 +837,21 @@ impl<'a> ReplaySubject<'a, '_> {
             accounting: self.limits.accounting,
         };
         match SubjectMemory::of(&subject.memory, None, None) {
-            SubjectMemory::Sc => replay_steps(
+            SubjectMemory::Sc => replay_steps::<A, _>(
                 &ProtocolSystem::new(model, &subject, fsl_eval::simulation::protocol::Sc)
                     .map_err(built)?
                     .with_max_live_instances(live),
                 trace,
                 &formula,
             ),
-            SubjectMemory::Tso(memory) => replay_steps(
+            SubjectMemory::Tso(memory) => replay_steps::<A, _>(
                 &ProtocolSystem::new(model, &subject, memory)
                     .map_err(built)?
                     .with_max_live_instances(live),
                 trace,
                 &formula,
             ),
-            SubjectMemory::Ra(memory) => replay_steps(
+            SubjectMemory::Ra(memory) => replay_steps::<A, _>(
                 &ProtocolSystem::new(model, &subject, memory)
                     .map_err(built)?
                     .with_max_live_instances(live),
@@ -867,11 +864,14 @@ impl<'a> ReplaySubject<'a, '_> {
     /// Replay `trace` over each instance the protocol's `over` input can be
     /// bound to. The trace replays when any binding replays it; otherwise
     /// the verdict is the stale step that came furthest.
-    pub(crate) fn replay(&self, trace: &SuppliedTrace) -> Result<ReplayVerdict, ReplayFault> {
+    pub(crate) fn replay<A: FiniteReplayMaterializer>(
+        &self,
+        trace: &SuppliedTrace,
+    ) -> Result<ReplayVerdict, ReplayFault<A::SettlementError>> {
         let mut furthest: Option<usize> = None;
         let mut no_initial = false;
-        for instance in self.instances()? {
-            match self.replay_over(instance, trace)? {
+        for instance in self.instances::<A::SettlementError>()? {
+            match self.replay_over::<A>(instance, trace)? {
                 ReplayVerdict::StaleStep(position) => {
                     furthest = Some(furthest.map_or(position, |held| held.max(position)));
                 }
@@ -985,20 +985,63 @@ pub struct FiniteReplayMaterialization {
 
 /// A replay materialization and any allocation denial captured while the
 /// adapter constructed its wire and witness envelope.
-pub struct FiniteReplayMaterializationResult {
-    pub replay: Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>,
+pub struct FiniteReplayMaterializationResult<R> {
+    pub replay: R,
     pub allocation_failure: Option<fsl_semantics::model::observation::AdmissionRecord>,
 }
 
 /// Analyzer-owned document work injected at the finite-replay boundary.
 /// Requests and results contain only protocol/replay domain types.
 pub trait FiniteReplayMaterializer {
+    /// The higher owner's unprojected native temporal evaluation.
+    type Evaluation;
+    /// The complete native replay value passed unchanged to settlement.
+    type Replay;
+    /// The higher native settlement's original error.
+    type SettlementError;
+
+    /// Evaluate through the selected owner's native engine, retaining its result.
+    fn evaluate<M: MemoryModel>(
+        system: &ProtocolSystem<'_, M>,
+        payload: &TemporalCounterexample<ProtocolTransition>,
+        clause: &filament_checked::model::temporal::CheckedTemporalClause,
+        letters: &dyn ModelLetters,
+        accounting: ScalarLimits,
+    ) -> Self::Evaluation;
+
+    /// Project native evaluation only after the consuming letters' use check.
+    fn finish_evaluation(
+        evaluated: Self::Evaluation,
+    ) -> Result<
+        Result<
+            (
+                Result<TemporalOutcome, TemporalRefusal>,
+                Option<(u64, UndefinedLocus)>,
+            ),
+            fsl_eval::simulation::ExpansionStop,
+        >,
+        (),
+    >;
+
+    /// Settle using the same certificate, owner, cancellation and replay operation.
+    fn settle(
+        outcome: ModelCheckOutcome<ProtocolTransition>,
+        limits: &ModelCheckLimits,
+        certificate: &fsl_replay::ProtocolCertificateRequest<'_>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+        cancel: &filament_exact::Cancel,
+        replay: impl FnOnce(
+            &TemporalCounterexample<ProtocolTransition>,
+            &mut fsl_foundation::budget::OutputAdmission,
+        ) -> Self::Replay,
+    ) -> Result<ModelCheckRecord<ProtocolTransition>, Self::SettlementError>;
+
     fn materialize(
         &mut self,
         request: FiniteReplayMaterialization,
         payload: &TemporalCounterexample<ProtocolTransition>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> FiniteReplayMaterializationResult;
+    ) -> FiniteReplayMaterializationResult<Self::Replay>;
 }
 
 /// FR-941 "Undefined steps": the `where` of the undefined expression the
@@ -1038,17 +1081,17 @@ impl Run<'_, '_> {
     /// undefined at a replayed state), as an EN-1 record over the protocol
     /// subject whose replay is FR-217's.
     #[implements("FR-941-AC-4", "FR-941-AC-5")]
-    fn refute(
+    fn refute<A: FiniteReplayMaterializer>(
         &self,
         over: ModelInstance,
         counterexample: TemporalCounterexample<ProtocolTransition>,
         clause: Option<&CheckedTemporalClauseNode>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
         cancel: &filament_exact::Cancel,
-        materializer: &mut dyn FiniteReplayMaterializer,
+        materializer: &mut A,
         subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<fsl_replay::CheckedSubject<'s>>,
-    ) -> Result<RefutedClaim, ReplayFault> {
-        let subject = self.subject.subject(over.clone())?;
+    ) -> Result<RefutedClaim, ReplayFault<A::SettlementError>> {
+        let subject = self.subject.subject::<A::SettlementError>(over.clone())?;
         let roles: Vec<(String, String)> = subject
             .roles
             .iter()
@@ -1091,7 +1134,7 @@ impl Run<'_, '_> {
         let certificate =
             fsl_engine_kernel::model_check::protocol_certificate::protocol_certificate_request(
                 subject_builder,
-                self.subject.subject(over.clone())?,
+                self.subject.subject::<A::SettlementError>(over.clone())?,
                 &[],
                 item,
                 None,
@@ -1146,7 +1189,7 @@ impl Run<'_, '_> {
             stats: Default::default(),
         };
         let mut allocation_failure = None;
-        let record = settle_protocol_check(
+        let record = A::settle(
             outcome,
             &ModelCheckLimits::default(),
             &certificate,
@@ -1211,16 +1254,16 @@ fn replay_declined(
 
 /// Execute an admitted finite trace and return only engine-owned outcomes.
 #[implements("FSpec-FR-520-AC-11", "FR-620-AC-22")]
-pub fn replay_trace(
+pub fn replay_trace<A: FiniteReplayMaterializer>(
     run: &Run<'_, '_>,
     trace: &SuppliedTrace,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &filament_exact::Cancel,
-    materializer: &mut dyn FiniteReplayMaterializer,
+    materializer: &mut A,
     subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<fsl_replay::CheckedSubject<'s>>,
-) -> Result<FiniteReplayReport, ReplayFault> {
+) -> Result<FiniteReplayReport, ReplayFault<A::SettlementError>> {
     let subject = run.subject;
-    Ok(match subject.replay(trace)? {
+    Ok(match subject.replay::<A>(trace)? {
         ReplayVerdict::Replayed(steps) => {
             FiniteReplayReport::Replayed(u64::try_from(steps).unwrap_or(u64::MAX))
         }
@@ -1262,7 +1305,7 @@ pub fn replay_trace(
             } = *claimed;
             let refuted = match counterexample {
                 Some(counterexample) => {
-                    let required = subject.required()?;
+                    let required = subject.required::<A::SettlementError>()?;
                     let node = deciding.and_then(|index| required.get(index)).copied();
                     Some(run.refute(
                         over,
@@ -1320,10 +1363,10 @@ impl<'a> PackageFiniteReplay<'a> {
     }
 
     #[implements("FR-941-AC-4", "FR-941-AC-7", "FR-850-AC-2", "FR-850-AC-17")]
-    fn required(
+    fn required<S>(
         &self,
         form: &fsl_package::protocol_view::ProtocolExecutionView<'a>,
-    ) -> Result<Vec<RequiredClause<'a>>, ReplayFault> {
+    ) -> Result<Vec<RequiredClause<'a>>, ReplayFault<S>> {
         form.protocol
             .requirements()
             .iter()
@@ -1368,17 +1411,17 @@ impl<'a> PackageFiniteReplay<'a> {
     }
 
     #[implements("FR-941-AC-4", "FR-941-AC-5", "FR-941-AC-8", "FR-850-AC-2")]
-    fn refute(
+    fn refute<A: FiniteReplayMaterializer>(
         &self,
         subject: ProtocolSubject<'a>,
         required: Option<&RequiredClause<'_>>,
         payload: TemporalCounterexample<ProtocolTransition>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
         cancel: &filament_exact::Cancel,
-        materializer: &mut dyn FiniteReplayMaterializer,
+        materializer: &mut A,
         no_letters: &dyn ModelLetters,
         subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<fsl_replay::CheckedSubject<'s>>,
-    ) -> Result<RefutedClaim, ReplayFault> {
+    ) -> Result<RefutedClaim, ReplayFault<A::SettlementError>> {
         let model = ModelSystem::new(self.simulation())
             .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
         let clause = match required {
@@ -1504,7 +1547,7 @@ impl<'a> PackageFiniteReplay<'a> {
             stats: Default::default(),
         };
         let mut allocation_failure = None;
-        let record = settle_protocol_check(
+        let record = A::settle(
             outcome,
             &ModelCheckLimits::default(),
             &certificate,
@@ -1562,24 +1605,24 @@ impl<'a> PackageFiniteReplay<'a> {
 /// Replay a supplied trace over admitted package facts, keeping analyzer
 /// document construction behind `materializer`.
 #[implements("FR-205-AC-1", "FR-941-AC-4", "FR-941-AC-5", "FR-850-AC-2")]
-pub fn package_replay_trace<'a>(
+pub fn package_replay_trace<'a, A: FiniteReplayMaterializer>(
     run: &PackageFiniteReplay<'a>,
     protocol: &str,
     trace: &SuppliedTrace,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &filament_exact::Cancel,
-    materializer: &mut dyn FiniteReplayMaterializer,
+    materializer: &mut A,
     no_letters: &dyn ModelLetters,
     subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<fsl_replay::CheckedSubject<'s>>,
-) -> Result<FiniteReplayReport, ReplayFault> {
+) -> Result<FiniteReplayReport, ReplayFault<A::SettlementError>> {
     let input = run.package.input();
     let binding = &run.binding;
     let limits = &run.limits;
     let Some(form) = input.evaluator.package_protocol(protocol) else {
         return Err(ReplayFault::Broken);
     };
-    let capacities = Capacities::admit_input(&input, protocol, &[])
-        .map_err(|_| ReplayFault::Protocol)?;
+    let capacities =
+        Capacities::admit_input(&input, protocol, &[]).map_err(|_| ReplayFault::Protocol)?;
     if !capacities.unbound().is_empty() {
         return Err(ReplayFault::UnboundCapacity(capacities.unbound().to_vec()));
     }
@@ -1615,7 +1658,7 @@ pub fn package_replay_trace<'a>(
             Some("/initial_state".to_owned()),
         ));
     }
-    let required = run.required(&program.form)?;
+    let required = run.required::<A::SettlementError>(&program.form)?;
     let selected = binding
         .universes
         .iter()
@@ -1654,23 +1697,21 @@ pub fn package_replay_trace<'a>(
             accounting: limits.accounting,
         };
         let verdict = match SubjectMemory::of(&subject.memory, None, None) {
-            SubjectMemory::Sc => ProtocolSystem::new_package(
-                model,
-                &subject,
-                fsl_eval::simulation::protocol::Sc,
-            )
-            .map_err(|_| ReplayFault::Protocol)
-            .and_then(|system| {
-                replay_steps(
-                    &system.with_max_live_instances(live_instance_bound(None)),
-                    trace,
-                    &formula,
-                )
-            }),
+            SubjectMemory::Sc => {
+                ProtocolSystem::new_package(model, &subject, fsl_eval::simulation::protocol::Sc)
+                    .map_err(|_| ReplayFault::Protocol)
+                    .and_then(|system| {
+                        replay_steps::<A, _>(
+                            &system.with_max_live_instances(live_instance_bound(None)),
+                            trace,
+                            &formula,
+                        )
+                    })
+            }
             SubjectMemory::Tso(memory) => ProtocolSystem::new_package(model, &subject, memory)
                 .map_err(|_| ReplayFault::Protocol)
                 .and_then(|system| {
-                    replay_steps(
+                    replay_steps::<A, _>(
                         &system.with_max_live_instances(live_instance_bound(None)),
                         trace,
                         &formula,
@@ -1679,7 +1720,7 @@ pub fn package_replay_trace<'a>(
             SubjectMemory::Ra(memory) => ProtocolSystem::new_package(model, &subject, memory)
                 .map_err(|_| ReplayFault::Protocol)
                 .and_then(|system| {
-                    replay_steps(
+                    replay_steps::<A, _>(
                         &system.with_max_live_instances(live_instance_bound(None)),
                         trace,
                         &formula,

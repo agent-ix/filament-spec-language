@@ -2401,7 +2401,8 @@ pub(crate) fn global_behavior_item<'a>(
                             }
                         }
                     } else {
-                        match subject_builder.subject(over) {
+                        match subject_builder.subject::<fsl_replay::ModelCheckSettlementError>(over)
+                        {
                             Ok(subject) => subject,
                             Err(super::finite_replay::ReplayFault::UnboundCapacity(_)) => {
                                 return Ok(crate::analyze::EngineReport::Refused(
