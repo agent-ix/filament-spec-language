@@ -66,6 +66,7 @@ impl Derived {
 /// decision: every such node is on the claim's own level and was evaluated,
 /// so S6a recorded it.
 #[doc(hidden)]
+#[implements("FR-265-AC-3")]
 pub fn derive_separating_witness(
     graph: &SourceCheckedGraph,
     clause: &CheckedStateClause,
@@ -410,6 +411,7 @@ fn occurrence_at(
 ///
 /// An `InternalFault` when a node the walk reaches has no recorded decision.
 #[doc(hidden)]
+#[implements("FR-265-AC-3")]
 pub fn decisive_stop<'e>(
     root: CheckedNode<'_>,
     evaluation: &'e ClauseEvaluation,

@@ -1426,6 +1426,7 @@ fn collect_spine_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<()>
 ///
 /// `fsl_replay_src` is the `fsl-replay` crate's `src/` directory. Returns
 /// one finding per offending public item, `"<file>: <description>"`.
+#[implements("FR-100-AC-8")]
 pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<Vec<String>> {
     // FR-100-AC-8: a `fsl_eval` path is named either literally
     // (`fsl_eval::value::QualifiedName`) or through a local name a `use` import
