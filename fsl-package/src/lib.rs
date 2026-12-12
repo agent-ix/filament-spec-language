@@ -278,6 +278,9 @@ pub use fsl_package_read::internal::test_support::package_admission::{
     admit_checked_package, admit_checked_package_with_budget,
     admit_checked_package_with_dependencies, PackageDocumentSource,
 };
+/// Package evidence carriers used by integration-test fixtures.
+#[cfg(all(feature = "std", feature = "test-support"))]
+pub use fsl_package_base::{ClosureProvision, PackageProvision};
 #[cfg(feature = "std")]
 pub use fsl_package_read::source_operation::select_source_operation_clause;
 #[cfg(feature = "std")]
