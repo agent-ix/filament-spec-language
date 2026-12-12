@@ -18,8 +18,8 @@
 
 use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
 use fsl_replay_base::model_check::outcome::UndecidedCauseExt as _;
-pub use crate::proof_result::verdict_label::Truth;
-pub(crate) use crate::proof_result::verdict_label::{CertificateChecker, Execution, ResultLabel};
+pub use fsl_replay_base::proof_result::verdict_label::Truth;
+pub(crate) use fsl_replay_base::proof_result::verdict_label::{CertificateChecker, Execution, ResultLabel};
 pub(crate) use fsl_replay_base::model_check::settle::record;
 use fsl_replay_base::model_check::settle::vocabulary;
 use fsl_foundation::{
@@ -35,29 +35,29 @@ pub(super) use vocabulary::Row;
 
 use filament_exact::{Cancel, Value, ValueType};
 
-use crate::certificate::closure::{
+use fsl_replay_certificate_check::certificate::closure::{
     check_closure, check_components, check_components_over_stutter_closure, check_protocol_closure,
     check_protocol_components, CertificateRejection, CertificateRequest, ClosureRefusal,
     ProtocolCertificateRequest, TemporalCertificateCheck,
 };
-use crate::certificate::settlement::ModelCheckSettlementError;
-use crate::certificate::smt::{
+use fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError;
+use fsl_replay_certificate_check::certificate::smt::{
     check_smt_proof, validate_smt_proof_basis, SmtProofCheck, SmtProofOutcome,
 };
-use crate::execute::ReplayRefusal;
-use crate::limits::model_check_limits::ModelCheckLimits;
-use crate::model_check::counterexample::TemporalCounterexample;
-use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
-use crate::model_check::outcome::{MemoryCause, ModelCheckOutcome, ReductionCause, RunStats};
-use crate::model_check::replay::{
+use fsl_replay_engine::execute::ReplayRefusal;
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
+use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::outcome::{MemoryCause, ModelCheckOutcome, ReductionCause, RunStats};
+use fsl_replay_certificate_check::model_check::replay::{
     ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement,
 };
-use crate::proof_result::proof_certificate::ProofCertificate;
-use crate::proof_result::settling::{
+use fsl_replay_base::proof_result::proof_certificate::ProofCertificate;
+use fsl_replay_base::proof_result::settling::{
     attach_warnings, record_provenance, refuted_record, settled_record, RetainedProvenance,
     SettledEvidence,
 };
-use crate::proof_result::{
+use fsl_replay_base::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
     MemoryBoundMember, ProofBasis, RecordWarning, SettlementBasis, SharedCertificateLocus,
     StaleIdentity, StatedInstanceBound, StatedMemoryBound, TerminalRecord, TerminalRecordRefusal,
@@ -112,7 +112,7 @@ pub enum ModelCheckOutcomeView<'a, T: SubjectTransition = ModelTransition> {
 #[derive(Debug)]
 pub struct SettledModelCheck<
     T: SubjectTransition = ModelTransition,
-    D = crate::RecordedDiagnosticStream,
+    D = fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream,
 > {
     inner: SettlementProduct<T, D>,
 }
@@ -177,7 +177,7 @@ impl<T: SubjectTransition, D> SettledModelCheck<T, D> {
 }
 
 #[derive(Debug)]
-struct SettlementProduct<T: SubjectTransition, D = crate::RecordedDiagnosticStream> {
+struct SettlementProduct<T: SubjectTransition, D = fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream> {
     record: ModelCheckRecord<T, D>,
     source: RetainedModelCheckSource<T>,
 }
@@ -248,12 +248,12 @@ fn record_of_value(
 #[must_use]
 pub fn move_model_diagnostics_to_terminal<T: SubjectTransition, D, E>(
     record: ModelCheckRecord<T, D>,
-    terminal: crate::TerminalRecord<E>,
-) -> (ModelCheckRecord<T>, crate::TerminalRecord<D>, Option<E>) {
+    terminal: fsl_replay_base::proof_result::TerminalRecord<E>,
+) -> (ModelCheckRecord<T>, fsl_replay_base::proof_result::TerminalRecord<D>, Option<E>) {
     let mut diagnostic = None;
     let model = match try_map_model_diagnostics(record, |original| {
         diagnostic = original;
-        Ok::<_, (Option<D>, core::convert::Infallible)>(None::<crate::RecordedDiagnosticStream>)
+        Ok::<_, (Option<D>, core::convert::Infallible)>(None::<fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream>)
     }) {
         Ok(model) => model,
         Err((_, never)) => match never {},
@@ -420,7 +420,7 @@ pub fn retain_model_terminal<T: SubjectTransition, DLink>(
     request_index: RequestIndex,
     backend: BackendId,
     output_owner: &mut OutputAdmission,
-    diagnostic_link: impl FnOnce(Option<&crate::RecordedDiagnosticStream>) -> Option<DLink>,
+    diagnostic_link: impl FnOnce(Option<&fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream>) -> Option<DLink>,
 ) -> Result<(TerminalRecord, ModelCheckRecord<T, DLink>), ModelCheckTerminalRetentionError<T>> {
     if matches!(record.value.native_value(), TerminalValue::Refuted)
         && record.counterexample.is_none()
@@ -605,7 +605,7 @@ pub fn model_terminal_with_owner<T: SubjectTransition, D>(
 /// `Inconclusive(ReplayRefused)`, except an internal fault, which is
 /// `Failed`.
 ///
-/// [`replay_model_trace`]: crate::model_check::replay::replay_model_trace
+/// [`replay_model_trace`]: fsl_replay_certificate_check::model_check::replay::replay_model_trace
 /// # Errors
 ///
 /// Returns the original physical native construction failure or the original
@@ -710,7 +710,7 @@ fn settle_model_check_product(
 pub fn settle_smt_proof(
     request: &CertificateRequest<'_>,
     outcome: &SmtProofOutcome,
-    limits: &crate::CertificateCheckLimits,
+    limits: &fsl_replay_base::limits::CertificateCheckLimits,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<TerminalValue, ModelCheckSettlementError> {
@@ -732,7 +732,7 @@ pub struct SmtProofSettlement {
     query_digests: Option<Vec<[u8; 32]>>,
     /// The SMT backend's cross-check run CG handed beside the outcome
     /// (FR-290-AC-16); `None` when CG handed none.
-    cross_check: Option<crate::CrossCheckRun>,
+    cross_check: Option<fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckRun>,
 }
 
 impl SmtProofSettlement {
@@ -745,7 +745,7 @@ impl SmtProofSettlement {
         TerminalValue,
         Option<CertificateChecker>,
         Option<Vec<[u8; 32]>>,
-        Option<crate::CrossCheckRun>,
+        Option<fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckRun>,
     ) {
         (
             self.value,
@@ -757,7 +757,7 @@ impl SmtProofSettlement {
 
     /// The cross-check run CG handed beside the outcome, for FR-290's table.
     #[must_use]
-    pub fn cross_check(&self) -> Option<&crate::CrossCheckRun> {
+    pub fn cross_check(&self) -> Option<&fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckRun> {
         self.cross_check.as_ref()
     }
 
@@ -807,8 +807,8 @@ pub fn smt_query_digest(query: &[u8]) -> [u8; 32] {
 pub fn settle_smt_proof_with_evidence(
     request: &CertificateRequest<'_>,
     outcome: &SmtProofOutcome,
-    cross_check: Option<crate::CrossCheckRun>,
-    limits: &crate::CertificateCheckLimits,
+    cross_check: Option<fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckRun>,
+    limits: &fsl_replay_base::limits::CertificateCheckLimits,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<SmtProofSettlement, ModelCheckSettlementError> {
@@ -836,12 +836,12 @@ pub fn settle_smt_proof_with_evidence(
     let checker =
         matches!(&check, Ok(SmtProofCheck::Verified)).then_some(CertificateChecker::SmtProof);
     let query_digests = checker.map(|_| match certificate {
-        crate::SmtProofCertificate::BoundedComplete { unrolling, .. } => {
-            vec![crate::smt_query_digest(&unrolling.query)]
+        fsl_replay_certificate_check::certificate::smt::SmtProofCertificate::BoundedComplete { unrolling, .. } => {
+            vec![crate::model_check::settle::smt_query_digest(&unrolling.query)]
         }
-        crate::SmtProofCertificate::Inductive { base, step, .. } => vec![
-            crate::smt_query_digest(&base.query),
-            crate::smt_query_digest(&step.query),
+        fsl_replay_certificate_check::certificate::smt::SmtProofCertificate::Inductive { base, step, .. } => vec![
+            crate::model_check::settle::smt_query_digest(&base.query),
+            crate::model_check::settle::smt_query_digest(&step.query),
         ],
     });
     Ok(SmtProofSettlement {
@@ -911,7 +911,7 @@ pub fn settle_model_check_over_stutter_closure(
 /// a `Violated` outcome's counterexample is handed to `replay` (in
 /// production [`replay_protocol_trace_with_temporal_selections`]).
 ///
-/// [`replay_protocol_trace_with_temporal_selections`]: crate::model_check::replay::replay_protocol_trace_with_temporal_selections
+/// [`replay_protocol_trace_with_temporal_selections`]: fsl_replay_certificate_check::model_check::replay::replay_protocol_trace_with_temporal_selections
 /// # Errors
 ///
 /// Returns the original physical native construction failure or the original
@@ -1234,7 +1234,7 @@ fn settle_with_source<T: SubjectTransition>(
         &mut OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<
-    SettlementProduct<T, crate::RecordedDiagnosticStream>,
+    SettlementProduct<T, fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream>,
     Box<(ModelCheckOutcome<T>, ModelCheckSettlementError)>,
 > {
     let stats = outcome.stats();
@@ -1753,7 +1753,7 @@ pub(super) fn row_of_check(
         }
         Err(ClosureRefusal::Canonical(error))
         | Err(ClosureRefusal::Key(fsl_eval::automaton::KeyRefusal::Canonical(error)))
-        | Err(ClosureRefusal::Item(crate::ItemRefusal::Translation(
+        | Err(ClosureRefusal::Item(fsl_replay_base::model_check::item::ItemRefusal::Translation(
             fsl_eval::automaton::TranslationRefusal::Key(
                 fsl_eval::automaton::KeyRefusal::Canonical(error),
             ),
@@ -1887,9 +1887,9 @@ mod family_incomplete_settlement_tests {
     use super::{
         row_of_check, ClosureRefusal, Execution, ModelCheckSettlementError, SharedCertificateLocus,
     };
-    use crate::proof_result::{IncompleteCause, SettlementBasis, TerminalValue};
-    use crate::CertificateRejection;
-    use crate::TemporalCertificateCheck;
+    use fsl_replay_base::proof_result::{IncompleteCause, SettlementBasis, TerminalValue};
+    use fsl_replay_base::certificate::closure::vocabulary::CertificateRejection;
+    use fsl_replay_certificate_check::certificate::closure::TemporalCertificateCheck;
     use fsl_foundation::semantic_incomplete::SemanticIncomplete;
     use ix_trace_rs::trace;
     use std::collections::BTreeMap;
@@ -1906,8 +1906,9 @@ mod family_incomplete_settlement_tests {
     #[test]
     #[trace("FR-090-AC-27", "FR-259-AC-7")]
     fn rejected_locus_denial_keeps_rule_locus_and_typed_owner_failure() {
-        use crate::certificate::settlement::ModelCheckSettlementError;
-        use crate::{CertificateLocus, CertificateRule};
+        use fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError;
+        use fsl_replay_base::proof_result::certificate_locus::CertificateLocus;
+        use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
         use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 
         let locus = "/proof/rejected".to_owned();
@@ -1997,7 +1998,7 @@ mod family_incomplete_settlement_tests {
             for refusal in [
                 ClosureRefusal::Canonical(error.clone()),
                 ClosureRefusal::Key(KeyRefusal::Canonical(error.clone())),
-                ClosureRefusal::Item(crate::ItemRefusal::Translation(TranslationRefusal::Key(
+                ClosureRefusal::Item(fsl_replay_base::model_check::item::ItemRefusal::Translation(TranslationRefusal::Key(
                     KeyRefusal::Canonical(error.clone()),
                 ))),
             ] {
@@ -2069,7 +2070,7 @@ mod diagnostic_handoff_tests {
             std::mem::size_of::<RecordWarning>() + load.retained_bytes() + store.retained_bytes(),
         )
         .expect("finite fixture payload");
-        let retained_bytes = crate::DiagnosticStreamReservation::retained_bytes() + pair_bytes;
+        let retained_bytes = fsl_replay_base::shared_wire::diagnostic::DiagnosticStreamReservation::retained_bytes() + pair_bytes;
         let grant = DiagnosticGrant {
             retained_bytes,
             scalar_limits: ScalarLimits {
@@ -2088,7 +2089,7 @@ mod diagnostic_handoff_tests {
             max_candidates: 0,
         };
         let owner = grant.budget(&caller);
-        let reservation = crate::DiagnosticStreamReservation::new(&owner)
+        let reservation = fsl_replay_base::shared_wire::diagnostic::DiagnosticStreamReservation::new(&owner)
             .expect("admit the shared envelope before diagnostic work");
         owner
             .retain(pair_bytes)
@@ -2135,7 +2136,7 @@ mod diagnostic_handoff_tests {
         );
         assert!(matches!(
             terminal.warnings().next(),
-            Some(crate::RecordedWarningView::LoadBufferingShape { .. })
+            Some(fsl_replay_base::proof_result::recorded_warning::RecordedWarningView::LoadBufferingShape { .. })
         ));
         let stream = terminal
             .load_buffering_diagnostics()
@@ -2221,7 +2222,7 @@ mod diagnostic_handoff_tests {
                 .expect("move the original fixed native cause");
         let usage = owner.usage();
         record.load_buffering_diagnostics = Some(
-            crate::RecordedDiagnosticStream::from_inline(DiagnosticWarningStream::Incomplete {
+            fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream::from_inline(DiagnosticWarningStream::Incomplete {
                 warnings: vec![],
                 cause,
                 usage,
@@ -2366,8 +2367,8 @@ mod shared_stop_outcome_tests {
 #[cfg(test)]
 mod retained_terminal_tests {
     use super::*;
-    use crate::proof_result::settling::storage_value;
-    use crate::ExactRational;
+    use fsl_replay_base::proof_result::settling::storage_value;
+    use fsl_replay_base::proof_result::ExactRational;
     use filament_exact::{CancelCause, Integer, Rational};
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
     use ix_trace_rs::trace;
@@ -2416,11 +2417,11 @@ mod retained_terminal_tests {
             |_| None::<()>,
         )
         .expect("the owner admits one shared source");
-        let crate::TerminalValue::IncompleteShared(terminal_cause) = storage_value(&terminal)
+        let fsl_replay_base::proof_result::TerminalValue::IncompleteShared(terminal_cause) = storage_value(&terminal)
         else {
             panic!("the terminal keeps its funded shared native cause")
         };
-        let crate::TerminalValue::IncompleteShared(native_cause) = native.value.native_value()
+        let fsl_replay_base::proof_result::TerminalValue::IncompleteShared(native_cause) = native.value.native_value()
         else {
             panic!("the model view keeps the sibling handle")
         };
@@ -2586,7 +2587,7 @@ mod diagnostic_ownership_tests;
 
 /// A failed counterexample replay produced no terminal value.
 fn row_without_replay_value() -> Row {
-    use crate::result::{DisagreementCause, ReplayResultVerdict};
+    use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
     use filament_semantic_value::catalog::Category;
     row_inconclusive(InconclusiveCause::ReplayParity(DisagreementCause::NoValue {
         proved: ReplayResultVerdict::from_category(Category::Violation),

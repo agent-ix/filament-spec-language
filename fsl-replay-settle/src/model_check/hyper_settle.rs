@@ -4,7 +4,7 @@
 //!
 //! A `Violated` outcome settles `refuted` only on its replay (FR-183): the
 //! caller's `replay` supplies the result, in production
-//! [`replay_hyper_trace_tuple`](crate::replay_hyper_trace_tuple). A refused
+//! [`replay_hyper_trace_tuple`](fsl_replay_certificate_check::model_check::hyper_replay::replay_hyper_trace_tuple). A refused
 //! replay settles `inconclusive` by `ReplayRefused`, or `failed` for a
 //! fault, and carries no counterexample. Every other row is built by FR-127's
 //! own row builders, so the two maps settle each shared row alike.
@@ -17,26 +17,26 @@
 //! checked request, independently of the engine's search.
 
 use fsl_replay_base::model_check::outcome::UndecidedCauseExt as _;
-use crate::bounds::{BoundExceeded, ReplayLimits};
-use crate::certificate::settlement::ModelCheckSettlementError;
-use crate::execute::ReplayRefusal;
-use crate::model_check::hyper_counterexample::{HyperCounterexample, MatchWitness};
-use crate::model_check::hyper_outcome::{BoundCovers, HyperOutcome, HyperReductionCause};
-use crate::model_check::hyper_replay::{
+use fsl_replay_base::bounds::{BoundExceeded, ReplayLimits};
+use fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError;
+use fsl_replay_engine::execute::ReplayRefusal;
+use fsl_replay_base::model_check::hyper_counterexample::{HyperCounterexample, MatchWitness};
+use fsl_replay_base::model_check::hyper_outcome::{BoundCovers, HyperOutcome, HyperReductionCause};
+use fsl_replay_certificate_check::model_check::hyper_replay::{
     check_match_witness, replay_hyper_trace_tuple, HyperReplayRequest, MatchWitnessCheck,
 };
-use crate::model_check::hyper_smt_outcome::{
+use fsl_replay_base::model_check::hyper_smt_outcome::{
     HyperProductIdentity, HyperQueryRequest, HyperSmtOutcome, HyperSmtResult,
 };
-use crate::limits::model_check_limits::ModelCheckLimits;
-use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
-use crate::model_check::replay::ModelTraceSettlement;
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_certificate_check::model_check::replay::ModelTraceSettlement;
 use crate::model_check::settle::{
     row_failed, row_incomplete, row_inconclusive, row_proof, row_proved, row_refused, row_refuted,
     row_stopped_run, row_unsupported, Execution, ResultLabel, Row, Truth, EXPLICIT_STATE,
     K_INDUCTION,
 };
-use crate::witness::FamilyPayload;
+use fsl_replay_base::witness::FamilyPayload;
 use filament_checked::model::hyper::HyperForm;
 use filament_exact::Cancel;
 use fsl_eval::simulation::TransitionSystem;
@@ -44,7 +44,7 @@ use fsl_eval::smt::{Measure, Refusal as SmtRefusal, SmtEncodingRefusal};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 
-use crate::proof_result::{
+use fsl_replay_base::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis,
     SharedCertificateLocus, TerminalValue, UnavailabilityCause,
 };
@@ -74,9 +74,9 @@ pub struct UsedLimit {
 #[derive(Debug)]
 pub struct HyperRecord {
     /// The product certificates accepted for a certified proof.
-    pub certificates: Vec<crate::ProductClosureCertificate>,
+    pub certificates: Vec<fsl_replay_base::model_check::outcome::ProductClosureCertificate>,
     /// Explicit-state exploration counts, absent for a solver settlement.
-    pub exploration: Option<crate::RunStats>,
+    pub exploration: Option<fsl_replay_base::model_check::outcome::RunStats>,
     /// The terminal value.
     pub value: TerminalValue,
     /// Its FSpec FR-360 result label.
@@ -191,12 +191,12 @@ pub enum HyperSettleRefusal {
     CertificateRequestMissing,
     /// The core could not reconstruct the original proof request.
     #[error(transparent)]
-    Certificate(Box<crate::ProductClosureRefusal>),
+    Certificate(Box<fsl_replay_certificate_check::certificate::product::ProductClosureRefusal>),
     /// Sharing the original rejection locus exceeded the request's admission.
     #[error("certificate rejection retention stopped: {failure:?}")]
     CertificateRetention {
         /// The complete original rejection, returned without copying its locus.
-        rejection: Box<crate::CertificateRejection>,
+        rejection: Box<fsl_replay_base::certificate::closure::vocabulary::CertificateRejection>,
         /// The original cumulative request-owner denial.
         failure: OutputAdmissionFailure,
     },
@@ -242,8 +242,8 @@ impl From<ModelCheckSettlementError> for HyperSettleRefusal {
     }
 }
 
-impl From<crate::ProductClosureRefusal> for HyperSettleRefusal {
-    fn from(refusal: crate::ProductClosureRefusal) -> Self {
+impl From<fsl_replay_certificate_check::certificate::product::ProductClosureRefusal> for HyperSettleRefusal {
+    fn from(refusal: fsl_replay_certificate_check::certificate::product::ProductClosureRefusal) -> Self {
         Self::Certificate(Box::new(refusal))
     }
 }
@@ -334,7 +334,7 @@ pub fn settle_hyper_check(
     outcome: HyperOutcome,
     limits: &ModelCheckLimits,
     requested: &[ModelCheckLimit],
-    certificate: Option<&crate::ProductClosureRequest<'_>>,
+    certificate: Option<&fsl_replay_certificate_check::certificate::product::ProductClosureRequest<'_>>,
     output: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(
@@ -367,7 +367,7 @@ pub fn settle_hyper_check_with_source(
     outcome: HyperOutcome,
     limits: &ModelCheckLimits,
     requested: &[ModelCheckLimit],
-    certificate: Option<&crate::ProductClosureRequest<'_>>,
+    certificate: Option<&fsl_replay_certificate_check::certificate::product::ProductClosureRequest<'_>>,
     output: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(
@@ -397,7 +397,7 @@ pub fn settle_model_relation_check(
     outcome: HyperOutcome,
     limits: &ModelCheckLimits,
     requested: &[ModelCheckLimit],
-    certificate: &crate::ModelRelationClosureRequest<'_>,
+    certificate: &fsl_replay_certificate_check::certificate::product::ModelRelationClosureRequest<'_>,
     output: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(
@@ -428,7 +428,7 @@ pub fn settle_package_hyper_check(
     outcome: HyperOutcome,
     limits: &ModelCheckLimits,
     requested: &[ModelCheckLimit],
-    certificate: &crate::PackageHyperClosureRequest<'_>,
+    certificate: &fsl_replay_certificate_check::certificate::product::PackageHyperClosureRequest<'_>,
     output: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(
@@ -451,21 +451,21 @@ pub fn settle_package_hyper_check(
 
 #[derive(Clone, Copy)]
 enum CertificateInputs<'a, 'p> {
-    Product(&'a crate::ProductClosureRequest<'p>),
-    PackageHyper(&'a crate::PackageHyperClosureRequest<'p>),
-    Relation(&'a crate::ModelRelationClosureRequest<'p>),
+    Product(&'a fsl_replay_certificate_check::certificate::product::ProductClosureRequest<'p>),
+    PackageHyper(&'a fsl_replay_certificate_check::certificate::product::PackageHyperClosureRequest<'p>),
+    Relation(&'a fsl_replay_certificate_check::certificate::product::ModelRelationClosureRequest<'p>),
 }
 
 #[implements("FSpec-FR-331-AC-87")]
 fn certificate_rejection_cause(
-    rejection: crate::CertificateRejection,
+    rejection: fsl_replay_base::certificate::closure::vocabulary::CertificateRejection,
     output: &mut OutputAdmission,
 ) -> Result<InconclusiveCause, HyperSettleRefusal> {
-    let crate::CertificateRejection { rule, at } = rejection;
+    let fsl_replay_base::certificate::closure::vocabulary::CertificateRejection { rule, at } = rejection;
     match SharedCertificateLocus::try_new(at, output) {
         Ok(at) => Ok(InconclusiveCause::CertificateRejected { rule, at }),
         Err((at, failure)) => Err(HyperSettleRefusal::CertificateRetention {
-            rejection: Box::new(crate::CertificateRejection { rule, at }),
+            rejection: Box::new(fsl_replay_base::certificate::closure::vocabulary::CertificateRejection { rule, at }),
             failure,
         }),
     }
@@ -498,7 +498,7 @@ fn settle_hyper_check_with(
         Ok(match original {
             HyperOutcome::HoldsReduced { reductions, .. }
                 if reductions.iter().any(|reduction| {
-                    matches!(reduction, crate::AppliedReduction::Symmetry { .. })
+                    matches!(reduction, fsl_replay_base::proof_result::AppliedReduction::Symmetry { .. })
                 }) =>
             {
                 row_proof(
@@ -508,7 +508,7 @@ fn settle_hyper_check_with(
                 )
             }
             HyperOutcome::HoldsReduced {
-                scope: super::hyper_outcome::HyperReducedScope::ClosedExecutions,
+                scope: fsl_replay_base::model_check::hyper_outcome::HyperReducedScope::ClosedExecutions,
                 ..
             } => row_proof(
                 ProofBasis::Exhaustive,
@@ -520,45 +520,45 @@ fn settle_hyper_check_with(
                 let request = certificate.ok_or(HyperSettleRefusal::CertificateRequestMissing)?;
                 match request {
                     CertificateInputs::PackageHyper(originals) => {
-                        crate::certificate::product::complete_package_hyper_scope(
+                        fsl_replay_certificate_check::certificate::product::complete_package_hyper_scope(
                             originals,
                             certificates,
                         )?
                     }
                     CertificateInputs::Product(originals) => {
-                        crate::certificate::product::complete_scope(originals, certificates)?
+                        fsl_replay_certificate_check::certificate::product::complete_scope(originals, certificates)?
                     }
                     CertificateInputs::Relation(_)
                         if certificates.len() == 1 && certificates[0].instance.is_empty() => {}
                     CertificateInputs::Relation(_) => {
-                        return Err(crate::ProductClosureRefusal::Input("certificate-scope").into())
+                        return Err(fsl_replay_certificate_check::certificate::product::ProductClosureRefusal::Input("certificate-scope").into())
                     }
                 }
                 if certificates.is_empty() {
-                    return Err(crate::ProductClosureRefusal::Input("empty-certificates").into());
+                    return Err(fsl_replay_certificate_check::certificate::product::ProductClosureRefusal::Input("empty-certificates").into());
                 }
                 let mut stopped = None;
                 for proof in certificates {
                     let checked = match request {
                         CertificateInputs::PackageHyper(originals) => {
-                            crate::check_package_hyper_closure(originals, proof, limits, cancel)?
+                            fsl_replay_certificate_check::certificate::product::check_package_hyper_closure(originals, proof, limits, cancel)?
                         }
                         CertificateInputs::Product(originals) => {
-                            crate::check_product_closure(originals, proof, limits, cancel)?
+                            fsl_replay_certificate_check::certificate::product::check_product_closure(originals, proof, limits, cancel)?
                         }
                         CertificateInputs::Relation(originals) => {
-                            crate::check_model_relation_closure(originals, proof, limits, cancel)?
+                            fsl_replay_certificate_check::certificate::product::check_model_relation_closure(originals, proof, limits, cancel)?
                         }
                     };
                     match checked {
-                        crate::ProductClosureCheck::Accepted => {}
-                        crate::ProductClosureCheck::Rejected(rejection) => {
+                        fsl_replay_certificate_check::certificate::product::ProductClosureCheck::Accepted => {}
+                        fsl_replay_certificate_check::certificate::product::ProductClosureCheck::Rejected(rejection) => {
                             stopped = Some(row_inconclusive(certificate_rejection_cause(
                                 rejection, output,
                             )?));
                             break;
                         }
-                        crate::ProductClosureCheck::Stopped { cause, tuple } => {
+                        fsl_replay_certificate_check::certificate::product::ProductClosureCheck::Stopped { cause, tuple } => {
                             count = tuple.map(|detail| detail.count);
                             let reached = match &cause {
                                 IncompleteCause::LimitReached { limit, value, .. } => {
@@ -572,7 +572,7 @@ fn settle_hyper_check_with(
                             stopped = Some(row_stopped_run(cause, reached));
                             break;
                         }
-                        crate::ProductClosureCheck::FamilyIncomplete(cause) => {
+                        fsl_replay_certificate_check::certificate::product::ProductClosureCheck::FamilyIncomplete(cause) => {
                             stopped = Some(row_stopped_run(
                                 IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                                 None,
@@ -1016,7 +1016,7 @@ fn replay_smt_counterexample(
     cancel: &Cancel,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
     BoundExceeded::check(FamilyPayload::measured_bytes(counterexample), replay_limits).map_err(
-        |bound| ReplayRefusal::Request(crate::request::ReplayRequestRefusal::BoundExceeded(bound)),
+        |bound| ReplayRefusal::Request(fsl_replay_base::request::ReplayRequestRefusal::BoundExceeded(bound)),
     )?;
     with_hyper_replay(item, limits, cancel, |replay| {
         replay_hyper_trace_tuple(replay, counterexample)
@@ -1040,7 +1040,7 @@ fn with_hyper_replay<T>(
         .subjects
         .iter()
         .map(|subject| {
-            crate::certificate::subject::checked_subject(
+            fsl_replay_certificate_check::certificate::subject::checked_subject(
                 &subject.simulation,
                 subject.proof_bounds.clone(),
             )
@@ -1048,13 +1048,13 @@ fn with_hyper_replay<T>(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let first = subjects.first().ok_or_else(fault)?;
-    if !matches!(first.package, crate::SubjectPackage::Source { .. }) {
+    if !matches!(first.package, fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Source { .. }) {
         return Err(fault());
     }
     let claim = item.clause.occurrence().cloned().ok_or_else(fault)?;
     let replay = HyperReplayRequest {
         meter: first.limits.meter,
-        subject: crate::CheckedProductSubject {
+        subject: fsl_replay_base::certificate::subject::vocabulary::CheckedProductSubject {
             subjects,
             claim,
             // Source clauses already carry their checked positions.
@@ -1072,7 +1072,7 @@ fn with_hyper_replay<T>(
 #[cfg(test)]
 mod replay_refusal_tests {
     use super::*;
-    use crate::model_check::hyper_counterexample::{HyperCounterexampleKind, HyperTrace};
+    use fsl_replay_base::model_check::hyper_counterexample::{HyperCounterexampleKind, HyperTrace};
     use fsl_foundation::budget::OutputAdmissionLimits;
     use ix_trace_rs::trace;
 
@@ -1222,7 +1222,9 @@ mod shared_family_tests {
 #[cfg(test)]
 mod holding_source_tests {
     use super::*;
-    use crate::{AppliedReduction, HyperReducedScope, RunStats};
+    use fsl_replay_base::proof_result::AppliedReduction;
+    use fsl_replay_base::model_check::hyper_outcome::HyperReducedScope;
+    use fsl_replay_base::model_check::outcome::RunStats;
     use fsl_foundation::budget::OutputAdmissionLimits;
     use ix_trace_rs::trace;
 
@@ -1327,11 +1329,11 @@ mod holding_source_tests {
     #[test]
     #[trace("FR-182-AC-1", "FSpec-FR-331-AC-87")]
     fn refused_holding_settlement_returns_the_original_source_untouched() {
-        let certificates = vec![crate::ProductClosureCertificate {
+        let certificates = vec![fsl_replay_base::model_check::outcome::ProductClosureCertificate {
             form: HyperForm::Universal,
             instance: vec![("v".to_owned(), "original".to_owned())],
             reduction: None,
-            closure: crate::ProductClosure::Product(Vec::new()),
+            closure: fsl_replay_base::model_check::outcome::ProductClosure::Product(Vec::new()),
             components: None,
         }];
         let original_certificates = certificates.as_ptr();
@@ -1410,7 +1412,7 @@ mod certified_proof_tests {
         });
         let original = TerminalValue::Proved {
             basis: ProofBasis::Reduced {
-                reductions: vec![crate::AppliedReduction::CopySwap {
+                reductions: vec![fsl_replay_base::proof_result::AppliedReduction::CopySwap {
                     classes: vec![vec!["original".to_owned()]],
                 }],
             },
@@ -1486,9 +1488,9 @@ mod rejection_retention_tests {
         let point = "/proof/first".to_owned();
         let original = point.as_ptr();
         let cause = certificate_rejection_cause(
-            crate::CertificateRejection {
-                rule: crate::CertificateRule::ShapeMismatch,
-                at: crate::CertificateLocus::CertificatePointer(point),
+            fsl_replay_base::certificate::closure::vocabulary::CertificateRejection {
+                rule: fsl_replay_base::proof_result::certificate_rule::CertificateRule::ShapeMismatch,
+                at: fsl_replay_base::proof_result::certificate_locus::CertificateLocus::CertificatePointer(point),
             },
             &mut output,
         )
@@ -1496,8 +1498,8 @@ mod rejection_retention_tests {
         let InconclusiveCause::CertificateRejected { rule, at } = cause else {
             panic!("the original certificate rejection must be retained")
         };
-        assert_eq!(rule, crate::CertificateRule::ShapeMismatch);
-        let crate::CertificateLocus::CertificatePointer(point) = at.as_locus() else {
+        assert_eq!(rule, fsl_replay_base::proof_result::certificate_rule::CertificateRule::ShapeMismatch);
+        let fsl_replay_base::proof_result::certificate_locus::CertificateLocus::CertificatePointer(point) = at.as_locus() else {
             panic!("retention must preserve the native locus kind")
         };
         assert_eq!(point.as_ptr(), original);
@@ -1506,9 +1508,9 @@ mod rejection_retention_tests {
         let point = "/proof/second".to_owned();
         let original = point.as_ptr();
         let refusal = certificate_rejection_cause(
-            crate::CertificateRejection {
-                rule: crate::CertificateRule::ShapeMismatch,
-                at: crate::CertificateLocus::CertificatePointer(point),
+            fsl_replay_base::certificate::closure::vocabulary::CertificateRejection {
+                rule: fsl_replay_base::proof_result::certificate_rule::CertificateRule::ShapeMismatch,
+                at: fsl_replay_base::proof_result::certificate_locus::CertificateLocus::CertificatePointer(point),
             },
             &mut output,
         )
@@ -1516,9 +1518,9 @@ mod rejection_retention_tests {
         let HyperSettleRefusal::CertificateRetention { rejection, failure } = refusal else {
             panic!("the owner denial must retain the original rejection")
         };
-        let crate::CertificateRejection { rule, at } = *rejection;
-        assert_eq!(rule, crate::CertificateRule::ShapeMismatch);
-        let crate::CertificateLocus::CertificatePointer(point) = at else {
+        let fsl_replay_base::certificate::closure::vocabulary::CertificateRejection { rule, at } = *rejection;
+        assert_eq!(rule, fsl_replay_base::proof_result::certificate_rule::CertificateRule::ShapeMismatch);
+        let fsl_replay_base::proof_result::certificate_locus::CertificateLocus::CertificatePointer(point) = at else {
             panic!("denial must preserve the original native locus")
         };
         assert_eq!(point, "/proof/second");

@@ -66,3 +66,5 @@ pub fn settle_contract_outcome(
 ) {
     contract_check::settle_contract_outcome(index, backend, outcome)
 }
+
+pub mod zone_check;

@@ -11,5 +11,5 @@ pub use fsl_replay_settle::statistical::settle::{
     settle_statistical, settle_statistical_refusal, statistical_terminal_record,
 };
 pub use fsl_replay_base::statistical::settle::vocabulary::UnsettledRefusal;
-pub mod zone_check;
+pub use fsl_replay_settle::settle::zone_check;
 

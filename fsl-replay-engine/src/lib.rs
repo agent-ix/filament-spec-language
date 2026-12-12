@@ -44,3 +44,5 @@ mod rss_fixture;
 #[cfg(test)]
 #[path = "../../fsl-replay-spine/src/spine/call/fixtures.rs"]
 mod call_fixtures;
+
+pub mod protocol_witness;

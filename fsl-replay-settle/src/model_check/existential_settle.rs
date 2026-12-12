@@ -8,21 +8,20 @@ use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_certificate_check::certificate::product::ProductInputs as _;
 use ix_trace_rs::implements;
 
-use super::existential_outcome::{ExistentialInstanceOutcome, ExistentialOutcome};
+use fsl_replay_base::model_check::existential_outcome::{ExistentialInstanceOutcome, ExistentialOutcome};
 use super::graph_settle::{StateGraphMethod, StateGraphRecord};
 use super::settle::{
     row_failed, row_inconclusive, row_proof, row_proved, row_refused, row_refuted, row_stopped_run,
     row_stopped_shared_run, Row,
 };
-use super::state_graph::{
+use fsl_replay_base::model_check::state_graph::{
     GraphEvidence, GraphUndefined, RunEnd, TrapClosure, WitnessPath, WitnessSource,
 };
-use crate::proof_result::graph_replay_values::GraphReplaySettlement;
-use crate::proof_result::SharedCertificateLocus;
-use crate::{
-    Certification, IncompleteCause, InconclusiveCause, ProductClosureCheck, ProductClosureRefusal,
-    ProductClosureRequest, ProofBasis, SettlementBasis, TerminalValue, UndefinedLocus,
-};
+use fsl_replay_base::proof_result::graph_replay_values::GraphReplaySettlement;
+use fsl_replay_base::proof_result::SharedCertificateLocus;
+use fsl_replay_base::proof_result::{Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue};
+use fsl_replay_base::model_check::counterexample::UndefinedLocus;
+use fsl_replay_certificate_check::certificate::product::{ProductClosureCheck, ProductClosureRefusal, ProductClosureRequest};
 
 /// A settlement refusal, keeping producer-owned instance retention outside
 /// the checker refusal type.
@@ -89,7 +88,7 @@ pub fn settle_existential(
 #[implements("FR-940-AC-17")]
 #[implements("FR-259-AC-7")]
 pub fn settle_package_existential(
-    request: &crate::PackageHyperClosureRequest<'_>,
+    request: &fsl_replay_certificate_check::certificate::product::PackageHyperClosureRequest<'_>,
     instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     output_owner: &mut OutputAdmission,
@@ -111,8 +110,8 @@ impl ExistentialRequest<'_, '_> {
 
     fn checked_package(&self) -> Option<&fsl_package::CheckedPackage> {
         match self.original.subject.subjects.first()?.package {
-            crate::SubjectPackage::Source { package, .. } => Some(package),
-            crate::SubjectPackage::Package(_) => None,
+            fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Source { package, .. } => Some(package),
+            fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Package(_) => None,
         }
     }
 
@@ -122,11 +121,11 @@ impl ExistentialRequest<'_, '_> {
 
     fn check_certificate(
         &self,
-        certificate: &crate::ProductClosureCertificate,
-        limits: &crate::ModelCheckLimits,
+        certificate: &fsl_replay_base::model_check::outcome::ProductClosureCertificate,
+        limits: &fsl_replay_base::limits::model_check_limits::ModelCheckLimits,
         cancel: &Cancel,
-    ) -> Result<crate::ProductClosureCheck, ProductClosureRefusal> {
-        crate::check_product_closure(self.original, certificate, limits, cancel)
+    ) -> Result<fsl_replay_certificate_check::certificate::product::ProductClosureCheck, ProductClosureRefusal> {
+        fsl_replay_certificate_check::certificate::product::check_product_closure(self.original, certificate, limits, cancel)
     }
 
     fn contract_location(
@@ -182,7 +181,7 @@ fn settle_existential_from(
             )?);
         }
     }
-    let checked = super::graph_hyper::ExistentialCheckSubject::from_request(original)?;
+    let checked = fsl_replay_certificate_check::model_check::graph_hyper::ExistentialCheckSubject::from_request(original)?;
     let request = ExistentialRequest {
         original,
         clause: checked.clause(),
@@ -273,7 +272,7 @@ fn bind_instance(
 #[implements("FR-181-AC-5", "FR-181-AC-12", "FR-940-AC-17", "FR-090-AC-27")]
 fn settle_existential_read(
     request: ExistentialRequest<'_, '_>,
-    checked: &super::graph_hyper::ExistentialCheckSubject<'_>,
+    checked: &fsl_replay_certificate_check::model_check::graph_hyper::ExistentialCheckSubject<'_>,
     instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     output_owner: &mut OutputAdmission,
@@ -349,12 +348,12 @@ fn settle_existential_read(
                     None,
                 )?,
                 ProductClosureCheck::Rejected(rejection) => {
-                    let crate::CertificateRejection { rule, at } = rejection;
+                    let fsl_replay_base::certificate::closure::vocabulary::CertificateRejection { rule, at } = rejection;
                     let at = match SharedCertificateLocus::try_new(at, output_owner) {
                         Ok(at) => at,
                         Err((at, failure)) => {
                             return Err(ProductClosureRefusal::OutputAdmission {
-                                rejection: crate::CertificateRejection { rule, at },
+                                rejection: fsl_replay_base::certificate::closure::vocabulary::CertificateRejection { rule, at },
                                 failure,
                             }
                             .into());
@@ -474,7 +473,7 @@ fn settle_existential_read(
             end: RunEnd::Completed,
             open,
         } => {
-            if open.contains(&super::state_graph::OpenCause::UndecidedSuccessor) {
+            if open.contains(&fsl_replay_base::model_check::state_graph::OpenCause::UndecidedSuccessor) {
                 row_inconclusive(InconclusiveCause::UndecidedSuccessor)
             } else if let Some(depth) = method.max_depth {
                 row_inconclusive(InconclusiveCause::BoundReached { depth })
@@ -576,8 +575,8 @@ fn settle_closed(
         }
         Err(ClosedStop::Executions { limit }) => row_stopped_run(
             IncompleteCause::ResourceExhausted,
-            Some(super::limits::ReachedLimit {
-                limit: super::limits::ModelCheckLimit::MaxStates,
+            Some(fsl_replay_base::model_check::limits::ReachedLimit {
+                limit: fsl_replay_base::model_check::limits::ModelCheckLimit::MaxStates,
                 value: u64::try_from(limit).unwrap_or(u64::MAX),
             }),
         ),
@@ -597,7 +596,7 @@ fn settle_closed(
                 meter: request.meter(),
                 cancel,
             };
-            let judged = |initial: usize, steps: Option<&[super::counterexample::ModelStep]>| {
+            let judged = |initial: usize, steps: Option<&[fsl_replay_base::model_check::counterexample::ModelStep]>| {
                 let mut found = false;
                 for execution in executions
                     .iter()
@@ -733,7 +732,7 @@ fn settle_closed(
 
 #[cfg(test)]
 mod source_refusal_tests {
-    use super::super::state_graph::{LassoWitness, ModelLasso, ModelPath};
+    use fsl_replay_base::model_check::state_graph::{LassoWitness, ModelLasso, ModelPath};
     use super::*;
     use ix_trace_rs::trace;
 
@@ -741,11 +740,11 @@ mod source_refusal_tests {
     #[trace("FR-181-AC-8")]
     fn invalid_binding_returns_original_witness_storage() {
         let instance = ExistentialInstanceOutcome {
-            certificate: Some(crate::ProductClosureCertificate {
+            certificate: Some(fsl_replay_base::model_check::outcome::ProductClosureCertificate {
                 form: filament_checked::model::hyper::HyperForm::Universal,
                 instance: vec![("v".to_owned(), "original".to_owned())],
                 reduction: None,
-                closure: crate::ProductClosure::Product(Vec::new()),
+                closure: fsl_replay_base::model_check::outcome::ProductClosure::Product(Vec::new()),
                 components: None,
             }),
             instance: vec![("v".to_owned(), "original".to_owned())],
@@ -763,9 +762,9 @@ mod source_refusal_tests {
             },
             sampled: vec![None],
             walks_stopped: 9,
-            stats: crate::RunStats {
+            stats: fsl_replay_base::model_check::outcome::RunStats {
                 product_states: 7,
-                ..crate::RunStats::default()
+                ..fsl_replay_base::model_check::outcome::RunStats::default()
             },
         };
         let binding = instance.instance.as_ptr();

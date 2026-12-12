@@ -9,23 +9,24 @@
 //! and `replay` the replay.
 
 use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
-use crate::certificate::zone_certificate::{read_stored_certificate, StoredZoneCertificate};
+use fsl_replay_certificate_check::certificate::zone_certificate::{read_stored_certificate, StoredZoneCertificate};
 use crate::model_check::refinement_settle::undetermined_cause;
-use crate::{
-    CertificateRejection, CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit,
-    ModelTraceReplayResult, ModelTraceSettlement, NonZeno, ProofBasis, ReachedLimit,
-    RefinementTraceSettlement, ReplayRefusal, ResultLabel, SettlementBasis, TemporalCounterexample,
-    TerminalValue, Truth, UnavailabilityCause, ZoneCertificate, ZoneCertificateRefusal,
-    ZoneCertificateVerdict,
-};
-use crate::{Certification, Execution};
+use fsl_replay_base::proof_result::{Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue, UnavailabilityCause};
+use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
+use fsl_replay_base::model_check::counterexample::{CounterexampleKind, TemporalCounterexample};
+use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
+use fsl_replay_certificate_check::certificate::closure::CertificateRejection;
+use fsl_replay_certificate_check::certificate::zone_certificate::{NonZeno, ZoneCertificate, ZoneCertificateRefusal, ZoneCertificateVerdict};
+use fsl_replay_certificate_check::model_check::replay::{ModelTraceReplayResult, ModelTraceSettlement};
+use fsl_replay_engine::execute::ReplayRefusal;
 use filament_exact::Cancel;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_route::deadlock::ItemObligation;
 use fsl_semantics::family::UnsupportedItem;
 use ix_trace_rs::implements;
 
-use crate::outcome::engine::zone::{
+use fsl_replay_base::outcome::engine::zone::{
     TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementOutcome, TimedRefinementStop,
     TimedRefinementUndecided, TimedSafetyOutcome, ZoneCheckLimit, ZoneCheckOutcome,
     ZoneCheckRefusal, ZoneReduction, ZoneStop, ZoneUndecided,
@@ -398,7 +399,7 @@ fn certified<O>(
             Truth::Satisfied,
         ),
         Ok(ZoneCertificateVerdict::Rejected(CertificateRejection { rule, at })) => {
-            let at = match crate::SharedCertificateLocus::try_new(at, output_owner) {
+            let at = match fsl_replay_base::proof_result::SharedCertificateLocus::try_new(at, output_owner) {
                 Ok(at) => at,
                 Err((at, failure)) => {
                     return Err(ZoneSettleRefusal::CertificateRetention {

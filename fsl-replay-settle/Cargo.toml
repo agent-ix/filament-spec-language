@@ -23,6 +23,7 @@ fsl-foundation = { path = "../fsl-foundation" }
 fsl-package = { path = "../fsl-package" }
 fsl-semantics = { path = "../fsl-semantics" }
 fsl-eval = { path = "../fsl-eval" }
+fsl-route = { path = "../fsl-route" }
 fsl-package-base = { workspace = true, features = ["std"] }
 filament-contract-model = { workspace = true }
 filament-eval = { workspace = true }

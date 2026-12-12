@@ -675,7 +675,7 @@ pub mod refinement {
     pub use checker::*;
 }
 
-mod protocol_witness;
+use fsl_replay_engine::protocol_witness;
 pub use protocol_witness::{RefinementWitness, RefinementWitnessError};
 pub use refinement::data as refinement_data;
 pub use refinement::ClaimRef;
