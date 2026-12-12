@@ -43,13 +43,19 @@ use fsl_eval::simulation::model::{
     check_model_bounds, ModelSystem, NoClaimInstances, PredicateReading,
 };
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, Permutation, StateKey, SymmetryGroup};
-use fsl_replay::outcome::accounting::{AccountingError, AccountingMethod, ItemAccounting};
-use fsl_replay::{
-    AppliedReduction, GraphReplayResult, GraphUndefined, IncompleteCause, ModelCheckLimit,
-    ModelCheckLimits, ModelCheckOutcome, OpenCause, Proviso, ReachedLimit, RunEnd,
-    StateGraphInstanceOutcome, StateGraphMethod, StateGraphOutcome, StateGraphRecord,
-    StateGraphSettlementContext, DEFAULT_WITNESS_SEED,
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+use fsl_replay_base::model_check::graph_settle::vocabulary::{
+    StateGraphMethod, StateGraphSettlementContext,
 };
+use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit, DEFAULT_WITNESS_SEED};
+use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
+use fsl_replay_base::model_check::state_graph::{
+    OpenCause, StateGraphInstanceOutcome, StateGraphOutcome,
+};
+use fsl_replay_base::outcome::accounting::{AccountingError, AccountingMethod, ItemAccounting};
+use fsl_replay_base::proof_result::graph_replay_values::GraphReplayResult;
+use fsl_replay_base::proof_result::state_graph_record::{GraphUndefined, RunEnd, StateGraphRecord};
+use fsl_replay_base::proof_result::{AppliedReduction, IncompleteCause, Proviso};
 use fsl_route::reductions::Reductions;
 use fsl_semantics::model::footprint::SymbolicLocation;
 
@@ -618,7 +624,7 @@ pub(super) fn expansion_stop(
     match stop.limit {
         Some(ExpansionLimit::EvaluationMeter(counter)) => Ok(stopped(
             ModelCheckLimit::EvaluationMeter { counter },
-            fsl_replay::meter_bound(&budgets.meter, counter),
+            fsl_replay_base::model_check::limits::meter_bound(&budgets.meter, counter),
         )),
         Some(ExpansionLimit::MaxCandidates) => Ok(stopped(
             ModelCheckLimit::MaxCandidates,
@@ -730,8 +736,8 @@ fn check_state_graph_with_accounting(
             deadlock: request
                 .deadlock_freedom
                 .then_some(ModelCheckOutcome::Undecided {
-                    cause: fsl_replay::UndecidedCause::NoInitialState,
-                    stats: fsl_replay::RunStats::default(),
+                    cause: fsl_replay_base::model_check::outcome::UndecidedCause::NoInitialState,
+                    stats: fsl_replay_base::model_check::outcome::RunStats::default(),
                 }),
             seed,
             phase_zero_started: false,
@@ -1421,10 +1427,10 @@ fn stopped_before_exploring(
             Some(ModelCheckOutcome::StoppedShared {
                 cause,
                 limit,
-                stats: fsl_replay::RunStats {
+                stats: fsl_replay_base::model_check::outcome::RunStats {
                     #[cfg(feature = "test-support")]
                     generated_model_initial_states: graph_generated,
-                    ..fsl_replay::RunStats::default()
+                    ..fsl_replay_base::model_check::outcome::RunStats::default()
                 },
             })
         } else {
@@ -1497,7 +1503,7 @@ fn no_instance() -> StateGraphInstanceOutcome {
 
 #[cfg(test)]
 mod fingerprint_tests {
-    use fsl_replay::StateGraphCertificate;
+    use fsl_replay_base::proof_result::state_graph_certificate::StateGraphCertificate;
     use ix_trace_rs::trace;
 
     use super::{fingerprint_clean_outcome, StateGraphOutcome};

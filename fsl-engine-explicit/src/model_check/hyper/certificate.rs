@@ -12,10 +12,11 @@ use fsl_eval::simulation::model::ModelSystem;
 
 use ix_trace_rs::implements;
 
-use fsl_replay::{
-    Component, ComponentWitness, HyperProductMember, ProductClosure, ProductClosureCertificate,
-    ProductEvidence, ProductStateKey,
+use fsl_replay_base::certificate::product::vocabulary::{HyperProductMember, ProductEvidence};
+use fsl_replay_base::model_check::outcome::{
+    ProductClosure, ProductClosureCertificate, ProductStateKey,
 };
+use fsl_replay_base::proof_result::proof_certificate::{Component, ComponentWitness};
 
 use super::{fault, Explored, ModelCheckRefusal, ProductStateId, Run};
 
@@ -23,7 +24,10 @@ impl<'a> Run<'_, 'a> {
     pub(super) fn certificates(
         &self,
         explored: &[Explored<'_, '_>],
-    ) -> Result<Vec<fsl_replay::ProductClosureCertificate>, ModelCheckRefusal> {
+    ) -> Result<
+        Vec<fsl_replay_base::model_check::outcome::ProductClosureCertificate>,
+        ModelCheckRefusal,
+    > {
         // FR-174's key-symmetry proof is uncertified: FR-163's certificate
         // reconstructs copy-swap products, not key orbits or their stabilisers.
         if self.symmetric {
@@ -66,16 +70,18 @@ impl<'a> Run<'_, 'a> {
                         ))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                product_certificate(fsl_replay::ProductEvidence {
-                    clause: self.request.clause,
-                    systems: &systems,
-                    instance: run.instance,
-                    members: &members,
-                    edges: &edges,
-                    automaton: &run.product.automaton(),
-                    reduction: run.reduced.then(|| self.copy.clone()),
-                    cancel: self.cancel,
-                })
+                product_certificate(
+                    fsl_replay_base::certificate::product::vocabulary::ProductEvidence {
+                        clause: self.request.clause,
+                        systems: &systems,
+                        instance: run.instance,
+                        members: &members,
+                        edges: &edges,
+                        automaton: &run.product.automaton(),
+                        reduction: run.reduced.then(|| self.copy.clone()),
+                        cancel: self.cancel,
+                    },
+                )
                 .map_err(|_| fault("hyper-product-certificate"))
             })
             .collect()

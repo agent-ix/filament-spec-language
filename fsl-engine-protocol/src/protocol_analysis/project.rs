@@ -9,17 +9,28 @@ use filament_exact::{Cancel, CancelCause};
 use fsl_package::protocol_view::{
     clause_activation_trigger, protocol_view, role_replication_maximum, PortRef, ViewRefusal,
 };
-use fsl_replay::protocol_analysis::{
-    Action, AnalysisOutcome, AssessedRootDraft, BranchMerge, ChoiceBasis, Correspondence,
-    DecisionKind, DecisionOwner, GlobalEventKind, InconclusiveCause, LocalEvent, LocalEventId,
-    LocalEventKind, LocalGraph, MergeEvidence, MissingMember, PremiseRefusal,
-    ProjectionBoundsDraft, ProjectionCounterexample, ProjectionDecision, ProjectionKeyDraft,
-    ProjectionWitness, ProtocolAnalysisKey, ProtocolAnalysisResult, ProtocolPremises, RunBudget,
-    RunLimit, WalkDisagreement,
+use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::proof_result::protocol_causes::InconclusiveCause;
+use fsl_replay_base::proof_result::protocol_evidence::{
+    Action, DecisionKind, DecisionOwner, ProjectionCounterexample, ProjectionDecision,
+    WalkDisagreement,
 };
-use fsl_replay::shared_wire::node_id_text::node_text;
-use fsl_replay::spine::StructureError;
-use fsl_replay::{ModelCheckLimit, SeparatingWitnessRecord};
+use fsl_replay_base::proof_result::protocol_key::{
+    MissingMember, ProjectionBoundsDraft, ProjectionKeyDraft, ProtocolAnalysisKey, ProtocolPremises,
+};
+use fsl_replay_base::protocol_analysis::artifact::vocabulary::{
+    AssessedRootDraft, Correspondence, LocalEvent, LocalEventId, LocalEventKind, LocalGraph,
+    MergeEvidence, ProjectionWitness,
+};
+use fsl_replay_base::protocol_analysis::structure::vocabulary::{
+    BranchMerge, ChoiceBasis, GlobalEventKind, RunBudget,
+};
+use fsl_replay_base::protocol_analysis::vocabulary::{
+    AnalysisOutcome, PremiseRefusal, ProtocolAnalysisResult, RunLimit,
+};
+use fsl_replay_base::result::SeparatingWitnessRecord;
+use fsl_replay_base::shared_wire::node_id_text::node_text;
+use fsl_replay_base::spine::protocol_structure::vocabulary::StructureError;
 
 use super::profile::{unsupported_construct_for_profile, Profile};
 
@@ -295,7 +306,7 @@ pub fn project_accounted<O: ProjectionOperations>(
             })
             .collect();
         if let Some((at, _)) = role_actions.iter().find(|(candidate, action)| {
-            action.direction == fsl_replay::protocol_analysis::Direction::Send
+            action.direction == fsl_replay_base::proof_result::protocol_evidence::Direction::Send
                 && operations
                     .depth(&structure, candidate)
                     .is_some_and(|depth| depth <= max_depth)
@@ -603,7 +614,7 @@ fn witness<O: ProjectionOperations>(
                     match action {
                         Some(action)
                             if action.direction
-                                == fsl_replay::protocol_analysis::Direction::Send =>
+                                == fsl_replay_base::proof_result::protocol_evidence::Direction::Send =>
                         {
                             LocalEventKind::Send {
                                 peer: action.peer,

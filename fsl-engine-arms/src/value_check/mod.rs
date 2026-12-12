@@ -24,17 +24,18 @@ pub mod manifest;
 use ix_trace_rs::implements;
 use std::num::NonZeroU64;
 
+use filament_exact::{Cancel, Value};
 use filament_exact::{Integer, IntegerInterval};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::budget::BudgetStop;
-use fsl_replay::outcome::Stop;
-use fsl_replay::value_check::{
-    ClaimForm, ParameterDomain, ReproducedViolation, ValueCheckVerdict, Violation,
-};
-use fsl_replay::{Cancel, Value, ValueCheckUnsupported};
+use fsl_replay::value_check::ReproducedViolation;
+use fsl_replay_base::outcome::label::Stop;
+use fsl_replay_base::proof_result::claim_forms::ClaimForm;
+use fsl_replay_base::proof_result::ValueCheckUnsupported;
+use fsl_replay_base::value_check::vocabulary::{ParameterDomain, ValueCheckVerdict, Violation};
 
 /// The value-validity producer's specialization of replay's base outcome frame.
-pub type ValueOutcome = fsl_replay::outcome::engine::ValueOutcome<
+pub type ValueOutcome = fsl_replay_base::outcome::engine::ValueOutcome<
     Box<ReproducedViolation>,
     Stop,
     ClaimForm,
@@ -103,7 +104,7 @@ pub struct ValueRequest<T> {
     /// reproduce is `inconclusive` `replay-parity` (FSpec FR-483
     /// "Counterexample and evidence kind"). Absent, the arm searches the
     /// domain itself.
-    pub reported: Option<fsl_replay::value_check::Assignment>,
+    pub reported: Option<fsl_replay_base::value_check::vocabulary::Assignment>,
 }
 
 /// What one evaluated assignment means for the search.
@@ -112,7 +113,7 @@ pub(crate) enum Step {
     /// The goal holds there, or the evaluation showed nothing against it.
     Continue,
     /// The goal is violated there.
-    Violated(fsl_replay::value_check::Violation),
+    Violated(fsl_replay_base::value_check::vocabulary::Violation),
     /// A scalar-operation occurrence was not reached in this assignment.
     NotReached,
     /// The evaluation was stopped.
@@ -160,7 +161,7 @@ pub fn replayed(reproduced: Option<ReproducedViolation>) -> ValueOutcome {
 fn reproduce<T: ValueTargetService>(
     target: &T,
     assignment: &[Value],
-    violation: &fsl_replay::value_check::Violation,
+    violation: &fsl_replay_base::value_check::vocabulary::Violation,
     cancel: &Cancel,
     budget: u64,
     used: u64,
@@ -487,7 +488,7 @@ fn check_target<T: ValueTargetService>(
 #[derive(Debug)]
 pub struct ValueCounterexample {
     /// The claim's `{node, occurrence}`.
-    pub claim: fsl_replay::OccurrenceKey,
+    pub claim: filament_semantic_value::provenance::OccurrenceKey,
     /// The parameters' node identities, in the order of the assignment.
     pub parameters: Vec<filament_exact::NodeKey>,
     /// The reproduced violation.
@@ -501,7 +502,7 @@ pub enum ValueReport {
     Found(
         ValueOutcome,
         Vec<filament_exact::NodeKey>,
-        fsl_replay::OccurrenceKey,
+        filament_semantic_value::provenance::OccurrenceKey,
     ),
     /// An arm `unsupported` outcome.
     Unsupported(ClaimForm, ValueCheckUnsupported),
@@ -511,7 +512,7 @@ pub enum ValueReport {
 mod tests {
     use super::*;
     use filament_exact::CancelCause;
-    use fsl_replay::value_check::Violation;
+    use fsl_replay_base::value_check::vocabulary::Violation;
 
     /// A verdict is a step: a refused evaluation is never a held goal, a
     /// stop is never a pass, and a violation keeps the violation it found.

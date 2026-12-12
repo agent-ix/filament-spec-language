@@ -28,31 +28,34 @@ mod derive;
 pub mod manifest;
 pub use derive::ContractTarget;
 pub(crate) use fsl_engine_kernel::contract_check::selection;
-pub use fsl_replay::contract_check::ContractRefusal;
+pub use fsl_replay_base::contract_check::vocabulary::ContractRefusal;
 pub use selection::select_contract;
 
 use std::num::NonZeroU64;
 
+use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
-use fsl_replay::contract_check::{
-    CaseVerdict, ContractCase, ContractCheckUnsupported, ContractClaim, ContractCounterexample,
-    ContractCounterexampleDocument, ContractForm, ContractReplayRequest, ContractSimulationData,
-    ContractSubject,
+use fsl_replay_base::contract_check::vocabulary::{
+    CaseVerdict, ContractCase, ContractClaim, ContractCounterexample,
+    ContractCounterexampleDocument, ContractReplayRequest, ContractSimulationData, ContractSubject,
 };
-use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
-use fsl_replay::{Cancel, ModelCheckLimit, SubjectRefusal};
+use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::outcome::accounting::{AccountingSettlement, ItemAccounting};
+use fsl_replay_base::proof_result::claim_forms::{ContractCheckUnsupported, ContractForm};
+use fsl_replay_base::refinement::vocabulary::SubjectRefusal;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
 /// The FR-286 wire payload carried only when replay reproduced a contract violation.
-pub type ContractWire = Result<serde_json::Value, fsl_replay::CounterexampleWireError>;
+pub type ContractWire =
+    Result<serde_json::Value, fsl_replay_base::outcome::counterexample::CounterexampleWireError>;
 
 /// The operation-contract producer's specialization of replay's base frame.
-pub type ContractOutcome<E> = fsl_replay::outcome::engine::ContractOutcome<
+pub type ContractOutcome<E> = fsl_replay_base::outcome::engine::ContractOutcome<
     Box<E>,
     Box<ContractWire>,
     ContractForm,
@@ -105,7 +108,9 @@ pub struct ContractRequest<'a> {
     pub subject_builder: for<'model> fn(
         &ModelSimulationRequest<'model>,
         Vec<fsl_foundation::bound::ProofBound>,
-    ) -> Option<fsl_replay::CheckedSubject<'model>>,
+    ) -> Option<
+        fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'model>,
+    >,
     /// The abstract subject of a simulation item; `None` otherwise.
     pub abstract_subject: Option<AbstractSubject<'a>>,
     /// The item's `check.limits.max_cases`; absent takes the descriptor
@@ -128,7 +133,7 @@ pub fn case_budget(request: &ContractRequest<'_>) -> u64 {
 pub fn case_accounting(
     index: RequestIndex,
     budget: u64,
-) -> Result<ItemAccounting, fsl_replay::outcome::accounting::AccountingError> {
+) -> Result<ItemAccounting, fsl_replay_base::outcome::accounting::AccountingError> {
     let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result)?;
     accounting.set_limit(ModelCheckLimit::ContractCheckMaxCases.as_str(), budget)?;
     Ok(accounting)
@@ -258,7 +263,7 @@ pub fn check_contract<E>(
                         target.wire(counterexample)
                     })? {
                         Some((reproduced, wire)) => {
-                            if let Err(fsl_replay::CounterexampleWireError::CrossModelState {
+                            if let Err(fsl_replay_base::outcome::counterexample::CounterexampleWireError::CrossModelState {
                                 models,
                             }) = &wire
                             {
@@ -364,8 +369,8 @@ type Systems<'a> = (ModelSystem<'a>, Option<ModelSystem<'a>>);
 
 struct SourceSimulationInput<'a> {
     world: &'a CheckedPackage,
-    refinement: fsl_replay::SourceRefinement<'a>,
-    operations: Vec<Option<fsl_replay::contract_check::ContractOperationIdentity>>,
+    refinement: fsl_semantics::source::SourceRefinement<'a>,
+    operations: Vec<Option<fsl_replay_base::contract_check::vocabulary::ContractOperationIdentity>>,
     abstract_initial: &'a [DocumentRef],
 }
 
@@ -402,7 +407,7 @@ fn source_simulation<'a>(
     let (refinement, facts) = package
         .checker_record()
         .refinement_emitting(request.claim.claim().node())?;
-    let refinement = fsl_replay::SourceRefinement::new(refinement, facts);
+    let refinement = fsl_semantics::source::SourceRefinement::new(refinement, facts);
     let operations = (0..refinement.refinement().steps().len())
         .map(|row| {
             let (declaring, name) = refinement.facts().step(row)?.concrete_operation()?;
@@ -410,11 +415,13 @@ fn source_simulation<'a>(
                 .checker_record()
                 .operation_anchor_of(declaring.clone(), name)?
                 .clone();
-            Some(fsl_replay::contract_check::ContractOperationIdentity {
-                declaring,
-                name: name.to_owned(),
-                anchor,
-            })
+            Some(
+                fsl_replay_base::contract_check::vocabulary::ContractOperationIdentity {
+                    declaring,
+                    name: name.to_owned(),
+                    anchor,
+                },
+            )
         })
         .collect();
     Some(SourceSimulationInput {
@@ -511,7 +518,7 @@ fn simulation_target<'s, 'a>(
         ));
     }
     Ok(Ok(ContractTarget(
-        fsl_replay::contract_check::ContractTargetData {
+        fsl_replay_base::contract_check::vocabulary::ContractTargetData {
             claim,
             package: None,
             simulation: Some(simulation),
@@ -540,7 +547,8 @@ pub fn refusal(claim: &ContractClaim) -> Option<ContractCheckUnsupported> {
 #[implements("FR-1051-AC-4")]
 fn replay_request<'a>(
     request: &ContractRequest<'a>,
-) -> Result<fsl_replay::contract_check::ContractReplayRequest<'a>, ContractRefusal> {
+) -> Result<fsl_replay_base::contract_check::vocabulary::ContractReplayRequest<'a>, ContractRefusal>
+{
     let mut subject = (request.subject_builder)(&request.subject, Vec::new()).ok_or_else(|| {
         ContractRefusal::Fault(InternalFault::new(
             "contract-check",
@@ -548,10 +556,11 @@ fn replay_request<'a>(
         ))
     })?;
     if let Some(package) = request_package(request) {
-        subject.package = fsl_replay::SubjectPackage::Source {
-            package,
-            read: None,
-        };
+        subject.package =
+            fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Source {
+                package,
+                read: None,
+            };
     }
     let abstract_initial = match request.input.as_ref() {
         Some(ContractInput::Simulation(simulation)) => simulation.abstract_initial.to_vec(),
@@ -561,9 +570,11 @@ fn replay_request<'a>(
             .map(|subject| subject.initial.clone())
             .unwrap_or_default(),
     };
-    Ok(fsl_replay::contract_check::ContractReplayRequest {
-        subject,
-        claim: request.claim.claim.clone(),
-        abstract_initial,
-    })
+    Ok(
+        fsl_replay_base::contract_check::vocabulary::ContractReplayRequest {
+            subject,
+            claim: request.claim.claim.clone(),
+            abstract_initial,
+        },
+    )
 }

@@ -52,16 +52,21 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::{ReductionKind, Setting, SettingLimits};
-use fsl_replay::{
-    AppliedReduction, Combined, CounterexampleKind, InstanceRecordStep, InstanceVerdict, Lasso,
-    NonZeno, ReductionCause, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
+use fsl_replay_base::certificate::zone_certificate::vocabulary::NonZeno;
+use fsl_replay_base::instance_records::vocabulary::{
+    Combined, InstanceRecordStep, InstanceVerdict,
+};
+use fsl_replay_base::model_check::counterexample::{
+    CounterexampleKind, Lasso, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
     UndefinedLocus, UndefinedSite,
 };
+use fsl_replay_base::model_check::outcome::ReductionCause;
+use fsl_replay_base::proof_result::AppliedReduction;
 
 use num_bigint::BigInt;
 
-pub use fsl_replay::outcome::engine::zone::{ZoneCheckOutcome, ZoneCheckRefusal};
-pub use fsl_replay::outcome::engine::zone_data::{
+pub use fsl_replay_base::outcome::engine::zone::{ZoneCheckOutcome, ZoneCheckRefusal};
+pub use fsl_replay_base::outcome::engine::zone_data::{
     ZoneCheckLimit, ZoneReduction, ZoneStats, ZoneStop, ZoneUndecided,
 };
 
@@ -84,10 +89,10 @@ use super::concretise::{concretise, Concrete, Target};
 use super::divergence::Escape;
 use super::liveness::Liveness;
 use super::{scale_constants, Bound, Dbm, DbmError};
-use fsl_engine_kernel::{instance_records::InstanceFold, model_check::instance_end::End};
 use fsl_engine_kernel::model_check::reduce::{
     admit, closure_under_limit, instance_groups, ClosureRefusal,
 };
+use fsl_engine_kernel::{instance_records::InstanceFold, model_check::instance_end::End};
 use fsl_eval::automaton::{
     position_automaton, AutomatonError, PositionAutomaton, Read, Stamp, WindowAtomStop,
     WindowClaim, WindowFault, WindowRefusal,
@@ -476,7 +481,7 @@ pub fn concretise_timed_state_graph_path(
     subject: &TimedSystem<'_, '_>,
     graph: &TimedStateGraph,
     edges: &[usize],
-) -> Result<Vec<fsl_replay::ModelStep>, ZoneCheckRefusal> {
+) -> Result<Vec<fsl_replay_base::model_check::counterexample::ModelStep>, ZoneCheckRefusal> {
     if edges.is_empty() {
         return Ok(Vec::new());
     }
@@ -2051,8 +2056,10 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     ) -> Result<Option<(UndefinedLocus, fsl_eval::temporal::UndefinedCause)>, Halt> {
         let expanded = self.expanded_steps(state)?;
         Ok(expanded.undefined.and_then(|finding| {
-            fsl_replay::undefined_finding(std::slice::from_ref(&finding))
-                .map(|(locus, _, cause)| (locus, cause))
+            fsl_replay_base::model_check::counterexample::undefined_finding(std::slice::from_ref(
+                &finding,
+            ))
+            .map(|(locus, _, cause)| (locus, cause))
         }))
     }
 

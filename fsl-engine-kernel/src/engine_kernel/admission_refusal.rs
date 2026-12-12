@@ -4,7 +4,7 @@
 
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::exit_category_of;
-use fsl_replay::OutcomeDiagnostic;
+use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
 use fsl_semantics::model::observation::AdmissionFailure;
 
 /// The category of an operation refused by an admission `failure`, and its one

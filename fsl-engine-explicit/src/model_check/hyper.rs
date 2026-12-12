@@ -143,13 +143,17 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
-use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
-use fsl_replay::{
-    AppliedReduction, BoundCovers, Combined, HyperCounterexample, HyperCounterexampleKind,
-    HyperLocus, HyperOutcome, HyperReductionCause, HyperStep, HyperTrace, HyperUndefined,
-    IncompleteCause, InstanceVerdict, ModelCheckLimit, ModelCheckLimits, ModelStep, ReachedLimit,
-    ReductionCause, RunStats, UndecidedCause,
+use fsl_replay_base::instance_records::vocabulary::{Combined, InstanceVerdict};
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+use fsl_replay_base::model_check::counterexample::ModelStep;
+use fsl_replay_base::model_check::hyper_counterexample::{
+    HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace, HyperUndefined,
 };
+use fsl_replay_base::model_check::hyper_outcome::{BoundCovers, HyperOutcome, HyperReductionCause};
+use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::outcome::{ReductionCause, RunStats, UndecidedCause};
+use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
+use fsl_replay_base::proof_result::{AppliedReduction, IncompleteCause};
 
 use ix_trace_rs::implements;
 
@@ -163,9 +167,9 @@ use super::graph::{
     StateRebuildError,
 };
 use super::reduce;
-use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
 use crate::model_check::refusal::HyperRefusal;
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
+use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
 
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_route::reductions::Reductions;
@@ -175,10 +179,10 @@ mod alias;
 mod projected;
 mod single;
 
-use fsl_engine_kernel::engine_kernel::instance_tuples::{claim_instance_tuples, ParameterRequest};
 pub use alias::{alias_provisions, alias_system};
 #[cfg(feature = "test-support")]
 pub use closed_read::{read_closed_undefined, ClosedRead};
+use fsl_engine_kernel::engine_kernel::instance_tuples::{claim_instance_tuples, ParameterRequest};
 
 #[doc(hidden)]
 pub use single::check_single_existential_capturing;
@@ -264,7 +268,10 @@ pub fn check_hyper(
     encode_product_key: fn(
         &fsl_eval::hyper::HyperKey,
         IdentityLimits,
-    ) -> Result<fsl_replay::ProductStateKey, ModelCheckRefusal>,
+    ) -> Result<
+        fsl_replay_base::model_check::outcome::ProductStateKey,
+        ModelCheckRefusal,
+    >,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
     check_hyper_inner(
         request,
@@ -292,7 +299,10 @@ pub fn check_hyper_capturing_reductions(
     encode_product_key: fn(
         &fsl_eval::hyper::HyperKey,
         IdentityLimits,
-    ) -> Result<fsl_replay::ProductStateKey, ModelCheckRefusal>,
+    ) -> Result<
+        fsl_replay_base::model_check::outcome::ProductStateKey,
+        ModelCheckRefusal,
+    >,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
     check_hyper_inner(
         request,
@@ -1050,10 +1060,11 @@ type CombineInstances = fn(
     &mut dyn FnMut() -> Result<Option<InstanceVerdict<Option<HyperOutcome>>>, ModelCheckRefusal>,
 ) -> Result<Option<Combined<Option<HyperOutcome>>>, ModelCheckRefusal>;
 
-type EncodeProductKey = fn(
-    &fsl_eval::hyper::HyperKey,
-    IdentityLimits,
-) -> Result<fsl_replay::ProductStateKey, ModelCheckRefusal>;
+type EncodeProductKey =
+    fn(
+        &fsl_eval::hyper::HyperKey,
+        IdentityLimits,
+    ) -> Result<fsl_replay_base::model_check::outcome::ProductStateKey, ModelCheckRefusal>;
 
 struct Run<'r, 'a> {
     combine_instances: CombineInstances,
@@ -1572,7 +1583,7 @@ impl<'a> Run<'_, 'a> {
             } else {
                 HyperOutcome::HoldsReduced {
                     certificates: self.certificates(explored)?,
-                    scope: fsl_replay::HyperReducedScope::Product,
+                    scope: fsl_replay_base::model_check::hyper_outcome::HyperReducedScope::Product,
                     reductions,
                     stats: totals.stats(),
                 }
@@ -1679,7 +1690,7 @@ impl<'a> Run<'_, 'a> {
         Ok(match stop.limit {
             Some(ExpansionLimit::EvaluationMeter(counter)) => reached(
                 ModelCheckLimit::EvaluationMeter { counter },
-                fsl_replay::meter_bound(&self.request.meter, counter),
+                fsl_replay_base::model_check::limits::meter_bound(&self.request.meter, counter),
             ),
             Some(ExpansionLimit::MaxCandidates) => {
                 let subject = component
@@ -1708,7 +1719,10 @@ impl<'a> Run<'_, 'a> {
                 IncompleteCause::ResourceExhausted,
                 Some(ReachedLimit {
                     limit: ModelCheckLimit::EvaluationMeter { counter },
-                    value: fsl_replay::meter_bound(&self.request.meter, counter),
+                    value: fsl_replay_base::model_check::limits::meter_bound(
+                        &self.request.meter,
+                        counter,
+                    ),
                 }),
                 None,
             ),

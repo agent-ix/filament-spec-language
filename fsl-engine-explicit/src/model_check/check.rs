@@ -75,7 +75,7 @@
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNode;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
-use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
+use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use ix_trace_rs::implements;
 
 #[cfg(test)]
@@ -131,14 +131,25 @@ use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_package_base::TemporalClockSelection;
-use fsl_replay::{
-    AppliedReduction, ClauseRootRefusal, ClosureCertificate, Combined, CounterexampleKind,
-    IncompleteCause, Instance, InstanceBound, InstanceRecordStep as FoldStep, InstanceVerdict,
-    ItemRefusal, Lasso, MemoryBound, MemoryBoundMember, MemoryCause, ModelCheckItem,
-    ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep, ProductStateRef,
-    ProofCertificate, Proviso, Race, ReachedLimit, ReductionCause, RunStats,
-    TemporalCounterexample, Translation, UndecidedCause, UndefinedEvaluation, UndefinedLocus,
-    UndefinedSite,
+use fsl_replay_base::instance_records::vocabulary::{
+    Combined, InstanceRecordStep as FoldStep, InstanceVerdict,
+};
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+use fsl_replay_base::model_check::counterexample::{
+    CounterexampleKind, Lasso, ModelStep, Race, TemporalCounterexample, UndefinedEvaluation,
+    UndefinedLocus, UndefinedSite,
+};
+use fsl_replay_base::model_check::identity::ClauseRootRefusal;
+use fsl_replay_base::model_check::item::{Instance, ItemRefusal, ModelCheckItem, Translation};
+use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::outcome::{
+    MemoryCause, ModelCheckOutcome, ReductionCause, RunStats, UndecidedCause,
+};
+use fsl_replay_base::proof_result::proof_certificate::{
+    ClosureCertificate, ProductStateRef, ProofCertificate,
+};
+use fsl_replay_base::proof_result::{
+    AppliedReduction, IncompleteCause, InstanceBound, MemoryBound, MemoryBoundMember, Proviso,
 };
 
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -184,9 +195,9 @@ pub struct ModelCheckRequest<'a> {
     /// The reductions the request selects (FR-159).
     pub reductions: Reductions,
     /// FR-315's limits for encoding this item's SMT queries.
-    pub smt_encoding: fsl_replay::SmtEncodingLimits,
+    pub smt_encoding: fsl_eval::smt::SmtEncodingLimits,
     /// FR-315's limits for running this item's SMT queries.
-    pub smt_run: fsl_replay::SmtRunLimits,
+    pub smt_run: fsl_replay_base::limits::SmtRunLimits,
 }
 
 /// The identity contribution of one EN-1 request's SMT limits.
@@ -197,7 +208,7 @@ pub struct ModelCheckRequest<'a> {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct ModelCheckRequestIdentity {
     /// The caller's query-encoding bounds.
-    pub smt_encoding: fsl_replay::SmtEncodingLimits,
+    pub smt_encoding: fsl_eval::smt::SmtEncodingLimits,
     /// The deterministic solver-step bound.
     pub max_solver_steps: u64,
     /// The inexact state identity, when requested.
@@ -229,8 +240,12 @@ impl<'a> ModelCheckRequest<'a> {
     pub fn certificate_request(
         &self,
         claim: Option<&'a OccurrenceKey>,
-        subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<fsl_replay::CheckedSubject<'s>>,
-    ) -> Option<fsl_replay::CertificateRequest<'a>> {
+        subject_builder: for<'s> fn(
+            &ModelSubject<'s>,
+        ) -> Option<
+            fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'s>,
+        >,
+    ) -> Option<fsl_replay_base::certificate::closure::vocabulary::CertificateRequest<'a>> {
         Self::certificate_request_over(
             subject_builder,
             &self.subject,
@@ -245,17 +260,21 @@ impl<'a> ModelCheckRequest<'a> {
     /// [`Self::certificate_request`] makes it.
     #[implements("FR-1051-AC-4")]
     pub fn certificate_request_over<'i>(
-        subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<fsl_replay::CheckedSubject<'s>>,
+        subject_builder: for<'s> fn(
+            &ModelSubject<'s>,
+        ) -> Option<
+            fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'s>,
+        >,
         subject: &ModelSubject<'a>,
         temporal_clock_selections: &'a [TemporalClockSelection],
         item: &ModelCheckItem<'i>,
         claim: Option<&'i OccurrenceKey>,
-        smt_encoding: fsl_replay::SmtEncodingLimits,
-    ) -> Option<fsl_replay::CertificateRequest<'i>>
+        smt_encoding: fsl_eval::smt::SmtEncodingLimits,
+    ) -> Option<fsl_replay_base::certificate::closure::vocabulary::CertificateRequest<'i>>
     where
         'a: 'i,
     {
-        Some(fsl_replay::CertificateRequest {
+        Some(fsl_replay_base::certificate::closure::vocabulary::CertificateRequest {
             subject: subject_builder(subject)?,
             package_provision:
                 fsl_engine_kernel::model_check::protocol_certificate::package_provision_for_subject(
@@ -285,7 +304,7 @@ impl<'a> ModelCheckRequest<'a> {
     pub fn check_item<'i>(
         item: &ModelCheckItem<'i>,
         claim: Option<&'i OccurrenceKey>,
-    ) -> Option<fsl_replay::CheckItem<'i>> {
+    ) -> Option<fsl_replay_base::model_check::item::CheckItem<'i>> {
         fsl_engine_kernel::model_check::protocol_certificate::check_item(item, claim)
     }
 }
@@ -2614,7 +2633,7 @@ pub(super) fn expansion_stopped(
     let limit = match stop.limit {
         Some(ExpansionLimit::EvaluationMeter(counter)) => ReachedLimit {
             limit: ModelCheckLimit::EvaluationMeter { counter },
-            value: fsl_replay::meter_bound(meter, counter),
+            value: fsl_replay_base::model_check::limits::meter_bound(meter, counter),
         },
         Some(ExpansionLimit::MaxCandidates) => ReachedLimit {
             limit: ModelCheckLimit::MaxCandidates,
@@ -5046,10 +5065,10 @@ where
                 if let Some(violation) = self.system.loop_proof_violation(&state) {
                     let target = match self.item {
                         Item::LoopInvariant { repeat } => {
-                            (repeat, fsl_replay::LoopProofObligation::Invariant)
+                            (repeat, fsl_replay_base::model_check::counterexample::LoopProofObligation::Invariant)
                         }
                         Item::LoopTermination { repeat } => {
-                            (repeat, fsl_replay::LoopProofObligation::Termination)
+                            (repeat, fsl_replay_base::model_check::counterexample::LoopProofObligation::Termination)
                         }
                         _ => return Err(fault("loop-proof-failure-has-loop-proof-item").into()),
                     };
@@ -5058,13 +5077,13 @@ where
                     }
                     use fsl_eval::simulation::protocol::ProtocolLoopProofFailure as Failure;
                     let failure = match &violation.failure {
-                        Failure::InvariantFalse => fsl_replay::LoopProofFailure::InvariantFalse,
-                        Failure::Undefined => fsl_replay::LoopProofFailure::Undefined,
+                        Failure::InvariantFalse => fsl_replay_base::model_check::counterexample::LoopProofFailure::InvariantFalse,
+                        Failure::Undefined => fsl_replay_base::model_check::counterexample::LoopProofFailure::Undefined,
                         Failure::VariantDidNotDecrease => {
-                            fsl_replay::LoopProofFailure::VariantDidNotDecrease
+                            fsl_replay_base::model_check::counterexample::LoopProofFailure::VariantDidNotDecrease
                         }
                         Failure::VariantBelowFloor => {
-                            fsl_replay::LoopProofFailure::VariantBelowFloor
+                            fsl_replay_base::model_check::counterexample::LoopProofFailure::VariantBelowFloor
                         }
                         Failure::EvaluationIncomplete => {
                             return Err(
@@ -5085,11 +5104,13 @@ where
                         }
                     };
                     return Err(Finish::violated(
-                        CounterexampleKind::LoopProof(fsl_replay::LoopProofCounterexample {
-                            repeat: violation.repeat.index(),
-                            obligation: target.1,
-                            failure,
-                        }),
+                        CounterexampleKind::LoopProof(
+                            fsl_replay_base::model_check::counterexample::LoopProofCounterexample {
+                                repeat: violation.repeat.index(),
+                                obligation: target.1,
+                                failure,
+                            },
+                        ),
                         at,
                         None,
                     )
@@ -6765,7 +6786,9 @@ impl Run<'_, '_, ModelSystem<'_>> {
 pub fn every_protocol_step_is_visible_for_test(
     item: ModelCheckItem<'_>,
 ) -> Result<bool, ModelCheckRefusal> {
-    let meter = Meter::new(fsl_replay::spine::default_accounting(u64::MAX));
+    let meter = Meter::new(fsl_replay_base::limits::spine_limits::default_accounting(
+        u64::MAX,
+    ));
     let (prepared, _, _) = prepare(item, u64::MAX, Counting::ByKind, false, meter)?;
     Ok(matches!(
         prepared,

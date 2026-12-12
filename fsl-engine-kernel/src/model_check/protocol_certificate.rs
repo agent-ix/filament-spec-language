@@ -6,7 +6,7 @@ use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{ModelSubject, ProtocolSubject};
 use fsl_package_base::{PackageProvision, TemporalClockSelection};
-use fsl_replay::ModelCheckItem;
+use fsl_replay_base::model_check::item::ModelCheckItem;
 use ix_trace_rs::implements;
 
 /// Build a protocol certificate request from plain subject data. A source
@@ -14,7 +14,11 @@ use ix_trace_rs::implements;
 /// their already resolved occurrence in `claim`.
 #[implements("FR-1051-AC-4")]
 pub fn protocol_certificate_request<'a>(
-    subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<fsl_replay::CheckedSubject<'s>>,
+    subject_builder: for<'s> fn(
+        &ModelSubject<'s>,
+    ) -> Option<
+        fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'s>,
+    >,
     subject: ProtocolSubject<'a>,
     temporal_clock_selections: &'a [TemporalClockSelection],
     item: ModelCheckItem<'_>,
@@ -22,7 +26,7 @@ pub fn protocol_certificate_request<'a>(
     max_messages: Option<u64>,
     max_live_instances: Option<u64>,
     claim: Option<&OccurrenceKey>,
-) -> Option<fsl_replay::ProtocolCertificateRequest<'a>> {
+) -> Option<fsl_replay_base::certificate::closure::vocabulary::ProtocolCertificateRequest<'a>> {
     let source_claim = match item {
         ModelCheckItem::Clause { clause, .. } => clause_claim(&subject.model, clause),
         _ => None,
@@ -30,22 +34,24 @@ pub fn protocol_certificate_request<'a>(
     let item = check_item(&item, claim.or(source_claim.as_ref()))?.into_owned();
     let package_provision =
         package_provision_for_subject(&subject.model, temporal_clock_selections);
-    Some(fsl_replay::ProtocolCertificateRequest {
-        subject: fsl_replay::ProtocolCheckSubject {
-            model: subject_builder(&subject.model)?,
-            protocol: subject.protocol,
-            over: subject.over,
-            roles: subject.roles,
-            capacities: subject.capacities,
-            memory: subject.memory,
+    Some(
+        fsl_replay_base::certificate::closure::vocabulary::ProtocolCertificateRequest {
+            subject: fsl_replay_base::certificate::subject::vocabulary::ProtocolCheckSubject {
+                model: subject_builder(&subject.model)?,
+                protocol: subject.protocol,
+                over: subject.over,
+                roles: subject.roles,
+                capacities: subject.capacities,
+                memory: subject.memory,
+            },
+            temporal_clock_selections,
+            package_provision,
+            item,
+            max_store_buffer,
+            max_messages,
+            max_live_instances,
         },
-        temporal_clock_selections,
-        package_provision,
-        item,
-        max_store_buffer,
-        max_messages,
-        max_live_instances,
-    })
+    )
 }
 
 /// Build the source-route package bytes and dependency closure for a checker
@@ -79,7 +85,7 @@ pub fn clause_claim(
         .temporal_clauses()
         .iter()
         .find(|node| node.clause() == clause)
-        .map(fsl_replay::node_occurrence)
+        .map(fsl_replay_base::model_check::identity::node_occurrence)
 }
 
 /// Convert a producer item to the plain item named by a certificate request.
@@ -87,18 +93,26 @@ pub fn clause_claim(
 pub fn check_item<'i>(
     item: &ModelCheckItem<'i>,
     claim: Option<&'i OccurrenceKey>,
-) -> Option<fsl_replay::CheckItem<'i>> {
+) -> Option<fsl_replay_base::model_check::item::CheckItem<'i>> {
     Some(match *item {
-        ModelCheckItem::Clause { .. } => fsl_replay::CheckItem::Clause { claim: claim? },
-        ModelCheckItem::DeadlockFreedom => fsl_replay::CheckItem::DeadlockFreedom,
-        ModelCheckItem::RaceFreedom => fsl_replay::CheckItem::RaceFreedom,
-        ModelCheckItem::Invariant { clause } => fsl_replay::CheckItem::Invariant {
-            node: clause.node,
-            claim: clause.claim,
-        },
-        ModelCheckItem::LoopInvariant { repeat } => fsl_replay::CheckItem::LoopInvariant { repeat },
+        ModelCheckItem::Clause { .. } => {
+            fsl_replay_base::model_check::item::CheckItem::Clause { claim: claim? }
+        }
+        ModelCheckItem::DeadlockFreedom => {
+            fsl_replay_base::model_check::item::CheckItem::DeadlockFreedom
+        }
+        ModelCheckItem::RaceFreedom => fsl_replay_base::model_check::item::CheckItem::RaceFreedom,
+        ModelCheckItem::Invariant { clause } => {
+            fsl_replay_base::model_check::item::CheckItem::Invariant {
+                node: clause.node,
+                claim: clause.claim,
+            }
+        }
+        ModelCheckItem::LoopInvariant { repeat } => {
+            fsl_replay_base::model_check::item::CheckItem::LoopInvariant { repeat }
+        }
         ModelCheckItem::LoopTermination { repeat } => {
-            fsl_replay::CheckItem::LoopTermination { repeat }
+            fsl_replay_base::model_check::item::CheckItem::LoopTermination { repeat }
         }
     })
 }

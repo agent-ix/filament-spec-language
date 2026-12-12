@@ -62,14 +62,27 @@ use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTarget};
 use fsl_eval::simulation::{
     ExpansionLimit, ExpansionStop, InitialStateRefusal, SubjectSystem, TransitionSystem,
 };
-use fsl_replay::{
-    CandidateFairState, CandidateFairStep, CandidateLivenessError, CertifiedEdge,
-    CertifiedPosition, ConcreteStep, CounterexampleKind, IncompleteCause, Lasso, LivenessHalf,
-    ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep, ProtocolRelationError,
-    ProtocolStateRelation, ProtocolSystemsRefusal, ReachedLimit, RefinementFailure,
-    RefinementOutcome, RefinementPosition, RunStats, SafetyOutcome, SafetyUndecided,
-    SimulationCertificate, StepResult, StepVerdict, SubjectRefusal, Taken, TemporalCounterexample,
-    UndecidedCause, UndefinedEvaluation, Undetermined,
+use fsl_replay_base::certificate::simulation::vocabulary::{
+    CertifiedEdge, CertifiedPosition, SimulationCertificate,
+};
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+use fsl_replay_base::model_check::counterexample::{
+    CounterexampleKind, Lasso, ModelStep, TemporalCounterexample, UndefinedEvaluation,
+};
+use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, RunStats, UndecidedCause};
+use fsl_replay_base::proof_result::refinement_values::{RefinementFailure, Undetermined};
+use fsl_replay_base::proof_result::IncompleteCause;
+use fsl_replay_base::refinement::failure::vocabulary::{StepResult, StepVerdict, Taken};
+use fsl_replay_base::refinement::outcome::vocabulary::{
+    LivenessHalf, RefinementOutcome, SafetyOutcome, SafetyUndecided,
+};
+use fsl_replay_base::refinement::step::vocabulary::{
+    ConcreteStep, ProtocolRelationError, ProtocolStateRelation, RefinementPosition,
+};
+use fsl_replay_base::refinement::vocabulary::{
+    CandidateFairState, CandidateFairStep, CandidateLivenessError, ProtocolSystemsRefusal,
+    SubjectRefusal,
 };
 use ix_trace_rs::implements;
 
@@ -88,20 +101,20 @@ use super::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
 use super::{refusal::fault, FingerprintOptions, ModelCheckRefusal};
 use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
 use fsl_foundation::budget::Budget;
-use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
+use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 
 /// One refinement safety run (FR-142 Inputs).
 pub struct RefinementCheckRequest<'a> {
     /// The checked refinement (FR-135).
-    pub refinement: &'a dyn fsl_replay::RefinementRead,
+    pub refinement: &'a dyn fsl_replay_base::refinement::read::vocabulary::RefinementRead,
     /// The concrete subject (FR-125), a model subject.
     pub concrete: ModelSubject<'a>,
     /// The package that holds the abstract model: the declaring package, or
     /// a dependency (ADR-020 RM-1).
-    pub abstract_package: &'a dyn fsl_replay::RefinementWorld,
+    pub abstract_package: &'a dyn fsl_replay_base::refinement::read::vocabulary::RefinementWorld,
     /// The abstract subject's initial states: its FR-106 snapshots, or the
     /// mapping's image of the concrete initial states.
-    pub abstract_initial: fsl_replay::AbstractInitial,
+    pub abstract_initial: fsl_replay_base::refinement::vocabulary::AbstractInitial,
     /// Bindings for an abstract protocol subject. The clause and static
     /// roles remain owned by `abstract_package`; the request supplies the
     /// model instance bound to its `over` parameter and the capacity binding
@@ -120,7 +133,7 @@ pub struct RefinementCheckRequest<'a> {
     pub retained: Option<&'a Budget>,
 }
 
-pub use fsl_replay::AbstractProtocolBinding;
+pub use fsl_replay_base::refinement::vocabulary::AbstractProtocolBinding;
 
 /// The protocol operation whose checked contract could not be evaluated,
 /// and the contract clause that was undefined.
@@ -161,7 +174,7 @@ type PairedIdentityKey = (Option<Vec<u8>>, Option<Vec<u8>>);
 /// product node and exactly one abstract protocol candidate.
 struct CandidateNode {
     product: usize,
-    candidate: fsl_replay::ProtocolCandidate,
+    candidate: fsl_replay_base::refinement::vocabulary::ProtocolCandidate,
     edges: Vec<CandidateEdge>,
 }
 
@@ -171,7 +184,7 @@ struct CandidateEnabled {
     ordinal: usize,
     /// Candidate identity: a model state key, or a protocol configuration key.
     key: Vec<u8>,
-    protocol: Option<fsl_replay::ProtocolCandidate>,
+    protocol: Option<fsl_replay_base::refinement::vocabulary::ProtocolCandidate>,
     transitions: Vec<ModelTransition>,
 }
 
@@ -289,7 +302,7 @@ fn check_with(
 #[implements("FR-630-AC-12", "FR-630-AC-13")]
 fn check_with_world(
     request: &RefinementCheckRequest<'_>,
-    abstract_world: &dyn fsl_replay::RefinementWorld,
+    abstract_world: &dyn fsl_replay_base::refinement::read::vocabulary::RefinementWorld,
     cancel: &Cancel,
     classes_of: ClassesOf,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
@@ -574,7 +587,7 @@ fn expansion_end(
     match stop.limit {
         Some(ExpansionLimit::EvaluationMeter(counter)) => Run::stopped(
             ModelCheckLimit::EvaluationMeter { counter },
-            fsl_replay::meter_bound(meter, counter),
+            fsl_replay_base::model_check::limits::meter_bound(meter, counter),
         ),
         Some(ExpansionLimit::MaxCandidates) => {
             Run::stopped(ModelCheckLimit::MaxCandidates, max_candidates)
@@ -627,7 +640,7 @@ fn open_refusal(refusal: ProtocolSystemsRefusal) -> ModelCheckRefusal {
 
 struct Run<'r, 'a> {
     accounting: Option<&'r mut Result<ItemAccounting, AccountingError>>,
-    refinement: &'r dyn fsl_replay::RefinementRead,
+    refinement: &'r dyn fsl_replay_base::refinement::read::vocabulary::RefinementRead,
     concrete: &'r ModelSystem<'a>,
     abstract_system: &'r ModelSystem<'a>,
     abstract_protocol: Option<&'r AbstractProtocolSystem<'a>>,
@@ -680,7 +693,12 @@ impl Run<'_, '_> {
                 "candidate-graph-requires-protocol",
             )));
         };
-        let mut candidates = Vec::<(usize, fsl_replay::ProtocolCandidate, Vec<u8>, bool)>::new();
+        let mut candidates = Vec::<(
+            usize,
+            fsl_replay_base::refinement::vocabulary::ProtocolCandidate,
+            Vec<u8>,
+            bool,
+        )>::new();
         let mut by_product_key = BTreeMap::<(usize, Vec<u8>), usize>::new();
         for (product, node) in self.nodes.iter().enumerate() {
             for candidate in &node.position.abstract_protocol_states {
@@ -711,7 +729,7 @@ impl Run<'_, '_> {
                     ))
                 })?;
                 let mut seen_path_nodes = BTreeSet::<usize>::new();
-                let mut retain_trace = |trace: &fsl_replay::ProtocolTrace| -> Result<(), End> {
+                let mut retain_trace = |trace: &fsl_replay_base::refinement::failure::vocabulary::ProtocolTrace| -> Result<(), End> {
                     let start_pair = (product, trace.start_key.clone());
                     if !by_product_key.contains_key(&start_pair) {
                         return Err(End::Fault(InternalFault::new(
@@ -1572,31 +1590,31 @@ impl Run<'_, '_> {
             specification_constraints.push(resolved);
             let origin = match member.origin() {
                 fsl_eval::simulation::protocol::FairnessOrigin::Authored => {
-                    fsl_replay::AssumptionOrigin::Authored
+                    fsl_replay_base::proof_result::assumption_witness::AssumptionOrigin::Authored
                 }
                 fsl_eval::simulation::protocol::FairnessOrigin::Scheduler => {
-                    fsl_replay::AssumptionOrigin::Scheduler
+                    fsl_replay_base::proof_result::assumption_witness::AssumptionOrigin::Scheduler
                 }
                 fsl_eval::simulation::protocol::FairnessOrigin::Memory => {
-                    fsl_replay::AssumptionOrigin::Memory
+                    fsl_replay_base::proof_result::assumption_witness::AssumptionOrigin::Memory
                 }
             };
             let target = source.required_temporal.as_ref().map_or_else(
-                || fsl_replay::AssumptionTarget::Protocol(member.clone()),
-                |required| fsl_replay::AssumptionTarget::RequiredTemporal {
+                || fsl_replay_base::proof_result::assumption_witness::AssumptionTarget::Protocol(member.clone()),
+                |required| fsl_replay_base::proof_result::assumption_witness::AssumptionTarget::RequiredTemporal {
                     clause: required.clause.clone(),
                     constraint: required.constraint.clone(),
                     fairness: member.clone(),
                 },
             );
-            specification_identities.push(fsl_replay::AssumptionIdentity {
-                side: fsl_replay::AssumptionSide::Specification,
+            specification_identities.push(fsl_replay_base::proof_result::assumption_witness::AssumptionIdentity {
+                side: fsl_replay_base::proof_result::assumption_witness::AssumptionSide::Specification,
                 origin,
                 kind: member.kind(),
                 granularity: member.granularity(),
                 target,
                 selected: selected_class
-                    .map(|class| fsl_replay::AssumptionSelectedMember::Protocol(class_key(class))),
+                    .map(|class| fsl_replay_base::proof_result::assumption_witness::AssumptionSelectedMember::Protocol(class_key(class))),
             });
         }
 
@@ -1727,17 +1745,17 @@ impl Run<'_, '_> {
                 };
                 let loop_edges =
                     fair_model.greedy_loop(&component, passing.removed(), witness_at)?;
-                let identity = fsl_replay::AssumptionIdentity {
-                    side: fsl_replay::AssumptionSide::Implementation,
-                    origin: fsl_replay::AssumptionOrigin::Authored,
+                let identity = fsl_replay_base::proof_result::assumption_witness::AssumptionIdentity {
+                    side: fsl_replay_base::proof_result::assumption_witness::AssumptionSide::Implementation,
+                    origin: fsl_replay_base::proof_result::assumption_witness::AssumptionOrigin::Authored,
                     kind: assumption.kind(),
                     granularity: assumption.granularity(),
-                    target: fsl_replay::AssumptionTarget::Model(assumption.clone()),
+                    target: fsl_replay_base::proof_result::assumption_witness::AssumptionTarget::Model(assumption.clone()),
                     selected: (assumption.granularity()
                         == filament_semantic_value::fairness::FairnessGranularity::Each)
                         .then(|| {
                             group.first().map(|(_, transition)| {
-                                fsl_replay::AssumptionSelectedMember::Model(transition.clone())
+                                fsl_replay_base::proof_result::assumption_witness::AssumptionSelectedMember::Model(transition.clone())
                             })
                         })
                         .flatten(),
@@ -1798,8 +1816,8 @@ impl Run<'_, '_> {
                 )?;
                 return Err(End::Undecided(
                     SafetyUndecided::ProtocolAssumptionNotEstablished(Box::new(
-                        fsl_replay::ProtocolAssumptionWitness {
-                            reason: fsl_replay::ProtocolAssumptionReason::Strengthened,
+                        fsl_replay_base::proof_result::assumption_witness::ProtocolAssumptionWitness {
+                            reason: fsl_replay_base::proof_result::assumption_witness::ProtocolAssumptionReason::Strengthened,
                             identities: std::iter::once(identity)
                                 .chain(specification_identities.iter().cloned())
                                 .collect(),
@@ -1820,7 +1838,7 @@ impl Run<'_, '_> {
         edges: Vec<(usize, CandidateEdge)>,
         loop_entry: Option<usize>,
         protocol: &AbstractProtocolSystem<'_>,
-    ) -> Result<fsl_replay::PairedAssumptionPath, End> {
+    ) -> Result<fsl_replay_base::proof_result::assumption_witness::PairedAssumptionPath, End> {
         let Some(root_node) = candidates.get(root) else {
             return Err(fault("assumption-witness-root-is-a-candidate").into());
         };
@@ -1855,27 +1873,31 @@ impl Run<'_, '_> {
                 .map(|transition| protocol.transition_key(transition))
                 .transpose()
                 .map_err(|_| fault("assumption-witness-protocol-transition-has-a-key"))?;
-            steps.push(fsl_replay::PairedAssumptionStep {
-                concrete: edge.concrete,
-                concrete_post,
-                protocol: protocol_transition,
-                protocol_post,
-            });
+            steps.push(
+                fsl_replay_base::proof_result::assumption_witness::PairedAssumptionStep {
+                    concrete: edge.concrete,
+                    concrete_post,
+                    protocol: protocol_transition,
+                    protocol_post,
+                },
+            );
         }
-        Ok(fsl_replay::PairedAssumptionPath {
-            concrete_initial,
-            protocol_initial,
-            steps,
-            loop_entry,
-        })
+        Ok(
+            fsl_replay_base::proof_result::assumption_witness::PairedAssumptionPath {
+                concrete_initial,
+                protocol_initial,
+                steps,
+                loop_entry,
+            },
+        )
     }
 
     fn paired_assumption_prefix_to(
         &mut self,
         target_product: usize,
-        target_candidate: Option<&fsl_replay::ProtocolCandidate>,
+        target_candidate: Option<&fsl_replay_base::refinement::vocabulary::ProtocolCandidate>,
         protocol: &AbstractProtocolSystem<'_>,
-    ) -> Result<fsl_replay::PairedAssumptionPath, End> {
+    ) -> Result<fsl_replay_base::proof_result::assumption_witness::PairedAssumptionPath, End> {
         let (candidates, initial) = self.candidate_graph()?;
         let target_key = target_candidate
             .map(|candidate| {
@@ -1938,12 +1960,15 @@ impl Run<'_, '_> {
     fn protocol_contract_undetermined_witness(
         &mut self,
         product: usize,
-        candidate: &fsl_replay::ProtocolCandidate,
+        candidate: &fsl_replay_base::refinement::vocabulary::ProtocolCandidate,
         protocol: &AbstractProtocolSystem<'_>,
         contract: UndeterminedContract<'_>,
-        trace: Option<&fsl_replay::ProtocolTrace>,
+        trace: Option<&fsl_replay_base::refinement::failure::vocabulary::ProtocolTrace>,
         concrete_edge: Option<(Option<&ModelTransition>, Vec<u8>)>,
-    ) -> Result<Option<fsl_replay::ProtocolAssumptionWitness>, End> {
+    ) -> Result<
+        Option<fsl_replay_base::proof_result::assumption_witness::ProtocolAssumptionWitness>,
+        End,
+    > {
         let UndeterminedContract { transition, clause } = contract;
         let sources = protocol
             .assumption_fairness()
@@ -1974,7 +1999,7 @@ impl Run<'_, '_> {
                 classes
                     .into_iter()
                     .map(|class| {
-                        Some(fsl_replay::AssumptionSelectedMember::Protocol(class_key(
+                        Some(fsl_replay_base::proof_result::assumption_witness::AssumptionSelectedMember::Protocol(class_key(
                             class,
                         )))
                     })
@@ -1982,26 +2007,26 @@ impl Run<'_, '_> {
             };
             let origin = match fairness.origin() {
                 fsl_eval::simulation::protocol::FairnessOrigin::Authored => {
-                    fsl_replay::AssumptionOrigin::Authored
+                    fsl_replay_base::proof_result::assumption_witness::AssumptionOrigin::Authored
                 }
                 fsl_eval::simulation::protocol::FairnessOrigin::Scheduler => {
-                    fsl_replay::AssumptionOrigin::Scheduler
+                    fsl_replay_base::proof_result::assumption_witness::AssumptionOrigin::Scheduler
                 }
                 fsl_eval::simulation::protocol::FairnessOrigin::Memory => {
-                    fsl_replay::AssumptionOrigin::Memory
+                    fsl_replay_base::proof_result::assumption_witness::AssumptionOrigin::Memory
                 }
             };
             let target = source.required_temporal.as_ref().map_or_else(
-                || fsl_replay::AssumptionTarget::Protocol(fairness.clone()),
-                |required| fsl_replay::AssumptionTarget::RequiredTemporal {
+                || fsl_replay_base::proof_result::assumption_witness::AssumptionTarget::Protocol(fairness.clone()),
+                |required| fsl_replay_base::proof_result::assumption_witness::AssumptionTarget::RequiredTemporal {
                     clause: required.clause.clone(),
                     constraint: required.constraint.clone(),
                     fairness: fairness.clone(),
                 },
             );
             identities.extend(selected.into_iter().map(|selected| {
-                fsl_replay::AssumptionIdentity {
-                    side: fsl_replay::AssumptionSide::Specification,
+                fsl_replay_base::proof_result::assumption_witness::AssumptionIdentity {
+                    side: fsl_replay_base::proof_result::assumption_witness::AssumptionSide::Specification,
                     origin,
                     kind: fairness.kind(),
                     granularity: fairness.granularity(),
@@ -2055,12 +2080,14 @@ impl Run<'_, '_> {
                 let protocol_key = protocol
                     .transition_key(protocol_transition)
                     .map_err(|_| fault("protocol-undetermined-trace-transition-encodes"))?;
-                path.steps.push(fsl_replay::PairedAssumptionStep {
-                    concrete,
-                    concrete_post: concrete_post.clone(),
-                    protocol: Some(protocol_key),
-                    protocol_post,
-                });
+                path.steps.push(
+                    fsl_replay_base::proof_result::assumption_witness::PairedAssumptionStep {
+                        concrete,
+                        concrete_post: concrete_post.clone(),
+                        protocol: Some(protocol_key),
+                        protocol_post,
+                    },
+                );
                 concrete_key = concrete_post;
             }
             if !concrete_attached {
@@ -2069,22 +2096,24 @@ impl Run<'_, '_> {
                         .state_key(&trace.start)
                         .map_err(|_| fault("protocol-undetermined-trace-start-encodes"))?
                         .0;
-                    path.steps.push(fsl_replay::PairedAssumptionStep {
-                        concrete: Some((*transition).clone()),
-                        concrete_post: fsl_eval::simulation::StateKey::from_canonical_bytes(
-                            key.clone(),
-                        ),
-                        protocol: None,
-                        protocol_post,
-                    });
+                    path.steps.push(
+                        fsl_replay_base::proof_result::assumption_witness::PairedAssumptionStep {
+                            concrete: Some((*transition).clone()),
+                            concrete_post: fsl_eval::simulation::StateKey::from_canonical_bytes(
+                                key.clone(),
+                            ),
+                            protocol: None,
+                            protocol_post,
+                        },
+                    );
                 }
             }
             path
         } else {
             self.paired_assumption_prefix_to(product, Some(candidate), protocol)?
         };
-        Ok(Some(fsl_replay::ProtocolAssumptionWitness {
-            reason: fsl_replay::ProtocolAssumptionReason::RelationUndetermined,
+        Ok(Some(fsl_replay_base::proof_result::assumption_witness::ProtocolAssumptionWitness {
+            reason: fsl_replay_base::proof_result::assumption_witness::ProtocolAssumptionReason::RelationUndetermined,
             identities,
             path,
             undecided_locus: Some(format!(
@@ -2367,11 +2396,12 @@ impl Run<'_, '_> {
             ))?;
             let position = u64::try_from(self.nodes[at].depth).unwrap_or(u64::MAX);
             let clause = contract.clause.clone();
-            let evaluation = fsl_replay::UndefinedEvaluation::of_contract(
-                position,
-                fsl_eval::simulation::StateKey::from_canonical_bytes(bytes),
-                contract,
-            );
+            let evaluation =
+                fsl_replay_base::model_check::counterexample::UndefinedEvaluation::of_contract(
+                    position,
+                    fsl_eval::simulation::StateKey::from_canonical_bytes(bytes),
+                    contract,
+                );
             return Err(End::Violated(Box::new(Failure {
                 from: Some(at),
                 edge: None,
@@ -2411,15 +2441,15 @@ impl Run<'_, '_> {
                         "undetermined-assumption-has-a-checked-class",
                     )));
                 };
-                let implementation = fsl_replay::AssumptionIdentity {
-                    side: fsl_replay::AssumptionSide::Implementation,
-                    origin: fsl_replay::AssumptionOrigin::Authored,
+                let implementation = fsl_replay_base::proof_result::assumption_witness::AssumptionIdentity {
+                    side: fsl_replay_base::proof_result::assumption_witness::AssumptionSide::Implementation,
+                    origin: fsl_replay_base::proof_result::assumption_witness::AssumptionOrigin::Authored,
                     kind: assumption.kind(),
                     granularity: assumption.granularity(),
-                    target: fsl_replay::AssumptionTarget::Model(assumption.clone()),
+                    target: fsl_replay_base::proof_result::assumption_witness::AssumptionTarget::Model(assumption.clone()),
                     selected: (assumption.granularity()
                         == filament_semantic_value::fairness::FairnessGranularity::Each)
-                        .then(|| fsl_replay::AssumptionSelectedMember::Model(transition.clone())),
+                        .then(|| fsl_replay_base::proof_result::assumption_witness::AssumptionSelectedMember::Model(transition.clone())),
                 };
                 let mut specification = Vec::new();
                 for source in protocol
@@ -2429,50 +2459,52 @@ impl Run<'_, '_> {
                     let assumption = source.fairness;
                     let origin = match assumption.origin() {
                         fsl_eval::simulation::protocol::FairnessOrigin::Authored => {
-                            fsl_replay::AssumptionOrigin::Authored
+                            fsl_replay_base::proof_result::assumption_witness::AssumptionOrigin::Authored
                         }
                         fsl_eval::simulation::protocol::FairnessOrigin::Scheduler => {
-                            fsl_replay::AssumptionOrigin::Scheduler
+                            fsl_replay_base::proof_result::assumption_witness::AssumptionOrigin::Scheduler
                         }
                         fsl_eval::simulation::protocol::FairnessOrigin::Memory => {
-                            fsl_replay::AssumptionOrigin::Memory
+                            fsl_replay_base::proof_result::assumption_witness::AssumptionOrigin::Memory
                         }
                     };
-                    let selected_classes =
-                        if assumption.granularity()
-                            == filament_semantic_value::fairness::FairnessGranularity::Whole
-                        {
-                            vec![None]
-                        } else {
-                            let mut classes = BTreeSet::new();
-                            for candidate in &self.nodes[at].position.abstract_protocol_states {
-                                let successors = protocol.successors(candidate).map_err(|_| {
-                                    fault("undetermined-protocol-assumption-candidates-expand")
-                                })?;
-                                classes.extend(successors.successors.into_iter().filter_map(
-                                    |(transition, _)| assumption.class_of(&transition),
-                                ));
-                            }
-                            classes
+                    let selected_classes = if assumption.granularity()
+                        == filament_semantic_value::fairness::FairnessGranularity::Whole
+                    {
+                        vec![None]
+                    } else {
+                        let mut classes = BTreeSet::new();
+                        for candidate in &self.nodes[at].position.abstract_protocol_states {
+                            let successors = protocol.successors(candidate).map_err(|_| {
+                                fault("undetermined-protocol-assumption-candidates-expand")
+                            })?;
+                            classes.extend(
+                                successors
+                                    .successors
+                                    .into_iter()
+                                    .filter_map(|(transition, _)| assumption.class_of(&transition)),
+                            );
+                        }
+                        classes
                                 .into_iter()
                                 .map(|class| {
-                                    Some(fsl_replay::AssumptionSelectedMember::Protocol(class_key(
+                                    Some(fsl_replay_base::proof_result::assumption_witness::AssumptionSelectedMember::Protocol(class_key(
                                         class,
                                     )))
                                 })
                                 .collect()
-                        };
+                    };
                     for selected in selected_classes {
                         let target = source.required_temporal.as_ref().map_or_else(
-                            || fsl_replay::AssumptionTarget::Protocol(assumption.clone()),
-                            |required| fsl_replay::AssumptionTarget::RequiredTemporal {
+                            || fsl_replay_base::proof_result::assumption_witness::AssumptionTarget::Protocol(assumption.clone()),
+                            |required| fsl_replay_base::proof_result::assumption_witness::AssumptionTarget::RequiredTemporal {
                                 clause: required.clause.clone(),
                                 constraint: required.constraint.clone(),
                                 fairness: assumption.clone(),
                             },
                         );
-                        specification.push(fsl_replay::AssumptionIdentity {
-                            side: fsl_replay::AssumptionSide::Specification,
+                        specification.push(fsl_replay_base::proof_result::assumption_witness::AssumptionIdentity {
+                            side: fsl_replay_base::proof_result::assumption_witness::AssumptionSide::Specification,
                             origin,
                             kind: assumption.kind(),
                             granularity: assumption.granularity(),
@@ -2484,8 +2516,8 @@ impl Run<'_, '_> {
                 let path = self.paired_assumption_prefix_to(at, None, protocol)?;
                 return Err(End::Undecided(
                     SafetyUndecided::ProtocolAssumptionNotEstablished(Box::new(
-                        fsl_replay::ProtocolAssumptionWitness {
-                            reason: fsl_replay::ProtocolAssumptionReason::RelationUndetermined,
+                        fsl_replay_base::proof_result::assumption_witness::ProtocolAssumptionWitness {
+                            reason: fsl_replay_base::proof_result::assumption_witness::ProtocolAssumptionReason::RelationUndetermined,
                             identities: std::iter::once(implementation)
                                 .chain(specification)
                                 .collect(),
@@ -2704,16 +2736,18 @@ impl Run<'_, '_> {
             StepVerdict::Fails(failure) => Err(failed(*failure, CounterexampleKind::Formula)),
             StepVerdict::Undefined(evaluation) => {
                 let failure = match &evaluation.site.locus {
-                    fsl_replay::UndefinedLocus::Mapping(site) => RefinementFailure::Undefined {
-                        position: evaluation.site.position,
-                        row: site.row.clone(),
-                    },
-                    fsl_replay::UndefinedLocus::Contract(clause) => {
-                        RefinementFailure::UndefinedContract {
+                    fsl_replay_base::model_check::counterexample::UndefinedLocus::Mapping(site) => {
+                        RefinementFailure::Undefined {
                             position: evaluation.site.position,
-                            clause: clause.clone(),
+                            row: site.row.clone(),
                         }
                     }
+                    fsl_replay_base::model_check::counterexample::UndefinedLocus::Contract(
+                        clause,
+                    ) => RefinementFailure::UndefinedContract {
+                        position: evaluation.site.position,
+                        clause: clause.clone(),
+                    },
                     _ => {
                         return Err(End::Fault(InternalFault::new(
                             "refinement-check",
@@ -2950,7 +2984,7 @@ impl Run<'_, '_> {
     fn protocol_enabled(
         &self,
         protocol: &AbstractProtocolSystem<'_>,
-        candidate: &fsl_replay::ProtocolCandidate,
+        candidate: &fsl_replay_base::refinement::vocabulary::ProtocolCandidate,
         transitions: &mut usize,
     ) -> Result<Vec<ModelTransition>, End> {
         if *transitions >= self.limits.limits.max_transitions {
@@ -3544,7 +3578,7 @@ impl Run<'_, '_> {
     fn protocol_path_label(
         &mut self,
         start_enabled: &[ModelTransition],
-        interior: &[fsl_replay::ProtocolCandidate],
+        interior: &[fsl_replay_base::refinement::vocabulary::ProtocolCandidate],
         path: &[fsl_eval::simulation::protocol::ProtocolTransition],
         classes: &[AbstractClass],
     ) -> Result<FairLabel, End> {
@@ -3570,7 +3604,7 @@ impl Run<'_, '_> {
     fn protocol_path_ref_label(
         &mut self,
         start_enabled: &[ModelTransition],
-        path: &fsl_replay::ProtocolPathRef,
+        path: &fsl_replay_base::refinement::failure::vocabulary::ProtocolPathRef,
         classes: &[AbstractClass],
     ) -> Result<FairLabel, End> {
         let protocol = self
@@ -4029,14 +4063,22 @@ fn candidate_identity_relation<'a>(
 }
 
 /// The checker's class key of the producer's class `class`.
-fn class_key(class: fsl_eval::simulation::protocol::ProtocolClass) -> fsl_replay::ProtocolClassKey {
+fn class_key(
+    class: fsl_eval::simulation::protocol::ProtocolClass,
+) -> fsl_replay_base::proof_result::assumption_witness::ProtocolClassKey {
     use fsl_eval::simulation::protocol::ProtocolClass;
     match class {
-        ProtocolClass::Whole => fsl_replay::ProtocolClassKey::Whole,
-        ProtocolClass::Application(transition) => {
-            fsl_replay::ProtocolClassKey::Application(transition)
+        ProtocolClass::Whole => {
+            fsl_replay_base::proof_result::assumption_witness::ProtocolClassKey::Whole
         }
-        ProtocolClass::Thread(thread) => fsl_replay::ProtocolClassKey::Thread(thread),
+        ProtocolClass::Application(transition) => {
+            fsl_replay_base::proof_result::assumption_witness::ProtocolClassKey::Application(
+                transition,
+            )
+        }
+        ProtocolClass::Thread(thread) => {
+            fsl_replay_base::proof_result::assumption_witness::ProtocolClassKey::Thread(thread)
+        }
     }
 }
 

@@ -6,10 +6,11 @@ use std::num::NonZeroUsize;
 use filament_exact::Rational;
 use ix_trace_rs::implements;
 
-use fsl_replay::{
-    Certification, Combined, InstanceRecordStep, InstanceVerdict, ProofBasis, StateGraphRecord,
-    TerminalRecord, TerminalValue,
+use fsl_replay_base::instance_records::vocabulary::{
+    Combined, InstanceRecordStep, InstanceVerdict,
 };
+use fsl_replay_base::proof_result::state_graph_record::StateGraphRecord;
+use fsl_replay_base::proof_result::{Certification, ProofBasis, TerminalRecord, TerminalValue};
 
 /// A record whose terminal value participates in FR-621 instance selection.
 pub trait InstanceRecord {
@@ -266,9 +267,10 @@ fn weakest(proofs: &[(&ProofBasis, Certification, bool)]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_replay::{
-        InconclusiveCause, SolverHorizon, SolverMethod, StateGraphRecord, WitnessSource,
-    };
+    use fsl_replay_base::model_check::state_graph::WitnessSource;
+    use fsl_replay_base::proof_result::solver_basis::{SolverHorizon, SolverMethod};
+    use fsl_replay_base::proof_result::state_graph_record::StateGraphRecord;
+    use fsl_replay_base::proof_result::InconclusiveCause;
     use ix_trace_rs::trace;
     use std::collections::BTreeSet;
 
@@ -276,16 +278,25 @@ mod tests {
         StateGraphRecord {
             value,
             state_constraint: false,
-            label: fsl_replay::ResultLabel::Inconclusive,
-            basis: fsl_replay::SettlementBasis::Unsettled,
-            execution: fsl_replay::Execution::Completed,
-            truth: fsl_replay::Truth::Pending,
+            label: fsl_replay_base::proof_result::verdict_label::ResultLabel::Inconclusive,
+            basis: fsl_replay_base::proof_result::SettlementBasis::Unsettled,
+            execution: fsl_replay_base::proof_result::verdict_label::Execution::Completed,
+            truth: fsl_replay_base::proof_result::verdict_label::Truth::Pending,
             method: fsl_replay::EXPLICIT_STATE,
             max_depth: None,
             limits: [
-                (fsl_replay::ModelCheckLimit::MaxStates, 0),
-                (fsl_replay::ModelCheckLimit::MaxTransitions, 0),
-                (fsl_replay::ModelCheckLimit::MaxAutomatonStates, 0),
+                (
+                    fsl_replay_base::model_check::limits::ModelCheckLimit::MaxStates,
+                    0,
+                ),
+                (
+                    fsl_replay_base::model_check::limits::ModelCheckLimit::MaxTransitions,
+                    0,
+                ),
+                (
+                    fsl_replay_base::model_check::limits::ModelCheckLimit::MaxAutomatonStates,
+                    0,
+                ),
             ],
             limit_reached: None,
             seed: 0,

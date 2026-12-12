@@ -95,7 +95,7 @@
 
 use filament_checked::model::temporal::CheckedTemporalClause;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
-use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
+use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::hash::{Hash, Hasher};
@@ -140,13 +140,22 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
-use fsl_replay::{
-    undefined_finding, AppliedReduction, ClauseIdentity, ClauseRootRefusal, ClosureStutter,
-    Combined, CounterexampleKind, IncompleteCause, Instance, InstanceBound, InstanceRecordStep,
-    InstanceVerdict, ItemRefusal, Lasso, MemoryBound, MemoryBoundMember, MemoryCause,
-    ModelCheckItem, ModelCheckLimit, ModelCheckOutcome, ModelStep, ProofCertificate, Proviso,
-    ReachedLimit, ReductionCause, RunStats, StepSite, TemporalCounterexample, UndecidedCause,
-    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+use fsl_replay_base::instance_records::vocabulary::{
+    Combined, InstanceRecordStep, InstanceVerdict,
+};
+use fsl_replay_base::model_check::counterexample::{
+    undefined_finding, ClosureStutter, CounterexampleKind, Lasso, ModelStep, StepSite,
+    TemporalCounterexample, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+};
+use fsl_replay_base::model_check::identity::{ClauseIdentity, ClauseRootRefusal};
+use fsl_replay_base::model_check::item::{Instance, ItemRefusal, ModelCheckItem};
+use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::outcome::{
+    MemoryCause, ModelCheckOutcome, ReductionCause, RunStats, UndecidedCause,
+};
+use fsl_replay_base::proof_result::proof_certificate::ProofCertificate;
+use fsl_replay_base::proof_result::{
+    AppliedReduction, IncompleteCause, InstanceBound, MemoryBound, MemoryBoundMember, Proviso,
 };
 
 use ix_trace_rs::implements;
@@ -343,7 +352,7 @@ pub(super) fn check<'a>(
 #[derive(Clone, Copy)]
 pub(super) struct ProtocolLivenessOptions<'c> {
     pub(super) workers: usize,
-    pub(super) limits: fsl_replay::ModelCheckLimits,
+    pub(super) limits: fsl_replay_base::limits::model_check_limits::ModelCheckLimits,
     pub(super) fingerprint: Option<super::FingerprintOptions>,
     pub(super) spill_memory_ceiling_bytes: Option<u64>,
     pub(super) ignore_memory_constraints: bool,
@@ -1434,7 +1443,7 @@ struct RunRequest<'p> {
     partial_order: bool,
     /// Add an unfair self-loop at every model state (FR-380).
     stutter_closure: bool,
-    limits: fsl_replay::ModelCheckLimits,
+    limits: fsl_replay_base::limits::model_check_limits::ModelCheckLimits,
     meter: ScalarLimits,
     max_candidates: u64,
     #[cfg(feature = "engine-probe")]
@@ -4158,7 +4167,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         Ok(match halt {
             Halt::Meter(counter) => reached(
                 ModelCheckLimit::EvaluationMeter { counter },
-                fsl_replay::meter_bound(&self.request.meter, counter),
+                fsl_replay_base::model_check::limits::meter_bound(&self.request.meter, counter),
             ),
             Halt::Cancelled(source) => Ending::Stopped(IncompleteCause::Cancelled { source }, None),
             Halt::FamilyIncomplete(cause) => Ending::Stopped(
@@ -4181,7 +4190,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             Halt::Expansion(stop) => match stop.limit {
                 Some(ExpansionLimit::EvaluationMeter(counter)) => reached(
                     ModelCheckLimit::EvaluationMeter { counter },
-                    fsl_replay::meter_bound(&self.request.meter, counter),
+                    fsl_replay_base::model_check::limits::meter_bound(&self.request.meter, counter),
                 ),
                 Some(ExpansionLimit::MaxCandidates) => {
                     reached(ModelCheckLimit::MaxCandidates, self.request.max_candidates)
@@ -4870,7 +4879,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 IncompleteCause::ResourceExhausted,
                 Some(ReachedLimit {
                     limit: ModelCheckLimit::EvaluationMeter { counter },
-                    value: fsl_replay::meter_bound(&self.request.meter, counter),
+                    value: fsl_replay_base::model_check::limits::meter_bound(
+                        &self.request.meter,
+                        counter,
+                    ),
                 }),
             )),
             QuotientStop::Cancelled => self.cancelled(),

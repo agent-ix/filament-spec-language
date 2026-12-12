@@ -64,11 +64,20 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{check_model_bounds, ModelSimState, ModelSystem, WalkMemo};
 use fsl_eval::simulation::{Limit, Outcome, SampleProvenance, StopReason, TransitionSystem};
 use fsl_eval::temporal::{evaluate_tuple, ComponentTrace, TemporalOutcome};
-use fsl_replay::{
-    ExistentialInstanceOutcome, ExistentialOutcome, IncompleteCause, LassoWitness, ModelCheckLimit,
-    ModelCheckLimits, ModelLasso, ModelPath, ModelStep, OpenCause, ReachedLimit, RunEnd, RunStats,
-    UndefinedEvaluation, UndefinedLocus, UndefinedSite, WitnessSource, DEFAULT_WITNESS_SEED,
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+use fsl_replay_base::model_check::counterexample::{
+    ModelStep, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
+use fsl_replay_base::model_check::existential_outcome::{
+    ExistentialInstanceOutcome, ExistentialOutcome,
+};
+use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit, DEFAULT_WITNESS_SEED};
+use fsl_replay_base::model_check::outcome::RunStats;
+use fsl_replay_base::model_check::state_graph::{
+    LassoWitness, ModelLasso, ModelPath, OpenCause, WitnessSource,
+};
+use fsl_replay_base::proof_result::state_graph_record::RunEnd;
+use fsl_replay_base::proof_result::IncompleteCause;
 
 use ix_trace_rs::implements;
 
@@ -401,7 +410,7 @@ impl<'a> Run<'_, 'a, '_> {
                                 .encoded_state_key(&state, IdentityLimits::default())
                                 .map_err(ModelCheckRefusal::Encoding)?,
                         };
-                        let key = fsl_replay::ProductStateKey(key);
+                        let key = fsl_replay_base::model_check::outcome::ProductStateKey(key);
                         Ok((key, state.property, member.findings.clone()))
                     })
                     .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
@@ -422,16 +431,18 @@ impl<'a> Run<'_, 'a, '_> {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 Some(
-                    super::certificate::product_certificate(fsl_replay::ProductEvidence {
-                        clause: self.request.clause,
-                        systems: &[&self.system],
-                        instance: binding,
-                        members: &members,
-                        edges: &edges,
-                        automaton: &product.product.automaton(),
-                        reduction: None,
-                        cancel: self.cancel,
-                    })
+                    super::certificate::product_certificate(
+                        fsl_replay_base::certificate::product::vocabulary::ProductEvidence {
+                            clause: self.request.clause,
+                            systems: &[&self.system],
+                            instance: binding,
+                            members: &members,
+                            edges: &edges,
+                            automaton: &product.product.automaton(),
+                            reduction: None,
+                            cancel: self.cancel,
+                        },
+                    )
                     .map_err(|_| fault("HP-5-certificate"))?,
                 )
             } else {
@@ -916,7 +927,7 @@ impl<'a> Run<'_, 'a, '_> {
             ProductHalt::Expansion { stop, .. } => expansion_stop(&stop, self.budgets)?,
             ProductHalt::Meter(counter) => stopped(
                 ModelCheckLimit::EvaluationMeter { counter },
-                fsl_replay::meter_bound(&self.request.meter, counter),
+                fsl_replay_base::model_check::limits::meter_bound(&self.request.meter, counter),
             ),
             ProductHalt::Cancelled(source) => Halt {
                 cause: IncompleteCause::Cancelled { source },
@@ -1794,7 +1805,10 @@ fn decide_closed(
                                 cause: IncompleteCause::ResourceExhausted,
                                 limit: Some(ReachedLimit {
                                     limit: ModelCheckLimit::EvaluationMeter { counter },
-                                    value: fsl_replay::meter_bound(&request.meter, counter),
+                                    value: fsl_replay_base::model_check::limits::meter_bound(
+                                        &request.meter,
+                                        counter,
+                                    ),
                                 }),
                             },
                         });

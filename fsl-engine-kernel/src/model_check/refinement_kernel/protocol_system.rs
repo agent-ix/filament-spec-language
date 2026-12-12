@@ -17,10 +17,10 @@ use fsl_foundation::budget::Budget;
 use fsl_foundation::{Setting, SettingLimits};
 use ix_trace_rs::implements;
 
-use fsl_replay::refinement_data::{
-    AbstractProtocolSystemData, ProtocolSystemKind, ReplayTransitions,
+use fsl_replay_base::refinement::protocol_system::vocabulary::{
+    AbstractProtocolSystem as AbstractProtocolSystemData, ProtocolSystemKind, ReplayTransitions,
 };
-pub(super) use fsl_replay::{
+pub(super) use fsl_replay_base::refinement::vocabulary::{
     ProtocolAssumptionFairness, ProtocolCandidate, RequiredTemporalFairness,
 };
 

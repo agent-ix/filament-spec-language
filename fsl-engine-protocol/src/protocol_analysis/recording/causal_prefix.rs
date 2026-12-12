@@ -171,9 +171,11 @@ fn causal_original_indices(
 }
 
 fn causal_size_overflow() -> RecordingRefusal {
-    RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Key(
-        fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
-    ))
+    RecordingRefusal::native_prefix_failure(
+        fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Key(
+            fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+        ),
+    )
 }
 
 #[implements("FR-895-AC-58")]
@@ -193,11 +195,13 @@ pub(super) fn causal_storage<T>(
     )?;
     let mut result = Vec::new();
     result.try_reserve_exact(count).map_err(|_| {
-        RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Key(
-            fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+        RecordingRefusal::native_prefix_failure(
+            fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Key(
+                fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                ),
             ),
-        ))
+        )
     })?;
     Ok(result)
 }
@@ -383,11 +387,13 @@ pub(crate) fn recording_prefix_bytes_funded<M: fsl_eval::simulation::protocol::M
     charge(K::Storage, bytes as u128)?;
     let mut output = Vec::new();
     output.try_reserve_exact(bytes).map_err(|_| {
-        RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Key(
-            fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+        RecordingRefusal::native_prefix_failure(
+            fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Key(
+                fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                ),
             ),
-        ))
+        )
     })?;
     let mut sink = RecordingPrefixBytes {
         output: &mut output,
@@ -859,7 +865,7 @@ mod funded_causal_prefix_tests {
                 Ok(())
             },
             &mut |kind, amount| {
-                fsl_replay::protocol_analysis::admit_recording_read_charge(
+                fsl_replay_base::proof_result::native_prefix_refusal::admit_recording_read_charge(
                     &original, &cancel, kind, amount, locus,
                 )
                 .map_err(RecordingRefusal::native_prefix_failure)
@@ -890,7 +896,7 @@ mod funded_causal_prefix_tests {
             source: NativeJoinLocusSource::AdapterRow(3),
             form: "recording_causal_prefix",
         };
-        fsl_replay::protocol_analysis::admit_recording_read_charge(
+        fsl_replay_base::proof_result::native_prefix_refusal::admit_recording_read_charge(
             &original,
             &cancel,
             NativeJoinChargeKind::Work,
@@ -898,17 +904,18 @@ mod funded_causal_prefix_tests {
             locus,
         )
         .unwrap();
-        let denied = fsl_replay::protocol_analysis::admit_recording_read_charge(
-            &original,
-            &cancel,
-            NativeJoinChargeKind::Work,
-            1,
-            locus,
-        )
-        .unwrap_err();
+        let denied =
+            fsl_replay_base::proof_result::native_prefix_refusal::admit_recording_read_charge(
+                &original,
+                &cancel,
+                NativeJoinChargeKind::Work,
+                1,
+                locus,
+            )
+            .unwrap_err();
         cancel.cancel(filament_exact::CancelCause::Deadline);
         let stopped = causal_prefix_order_core(6, |_| Ok(()), &mut |kind, amount| {
-            fsl_replay::protocol_analysis::admit_recording_read_charge(
+            fsl_replay_base::proof_result::native_prefix_refusal::admit_recording_read_charge(
                 &original, &cancel, kind, amount, locus,
             )
             .map_err(RecordingRefusal::native_prefix_failure)
@@ -1052,7 +1059,7 @@ mod retained_prefix_encoding_tests {
             form: "sparse_causal_scope",
         };
         let mut charge = |kind, amount| {
-            fsl_replay::protocol_analysis::admit_recording_read_charge(
+            fsl_replay_base::proof_result::native_prefix_refusal::admit_recording_read_charge(
                 &original, &cancel, kind, amount, locus,
             )
             .map_err(RecordingRefusal::native_prefix_failure)
@@ -1213,11 +1220,13 @@ fn prefix_owned_string(
 }
 #[implements("FR-895-AC-58")]
 fn prefix_allocation(requested: usize) -> RecordingRefusal {
-    RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Key(
-        fsl_eval::simulation::model::ModelKeyError::Encoding(
-            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+    RecordingRefusal::native_prefix_failure(
+        fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Key(
+            fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+            ),
         ),
-    ))
+    )
 }
 #[implements("FR-895-AC-58")]
 fn prefix_owned_member(
