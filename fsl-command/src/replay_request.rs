@@ -315,84 +315,7 @@ fn decode<E: From<RequestDefect>>(
     let package = &value["package"];
     let graph = fsl_replay::WireGraph::of_package_value(package)
         .map_err(|message| RequestDefect::new("/package", message.to_string()))?;
-    let target = &value["replay_target"];
-    let members = &target["members"];
-    let mut target_wire = RequestTargetWire {
-        members: fsl_replay::ReplayTargetMembers {
-            function: members
-                .get("function")
-                .map(|value| name(value, "/replay_target/members/function"))
-                .transpose()?,
-            function_owner: members
-                .get("function_owner")
-                .map(|value| {
-                    fsl_replay::LibraryName::new(text(
-                        value,
-                        "/replay_target/members/function_owner",
-                    )?)
-                    .map_err(|_| {
-                        RequestDefect::new(
-                            "/replay_target/members/function_owner",
-                            "invalid library identity",
-                        )
-                    })
-                })
-                .transpose()?,
-            frame_operation: members
-                .get("frame_operation")
-                .map(|value| {
-                    Ok(fsl_replay::FrameOperation {
-                        object: name(
-                            &value["object"],
-                            "/replay_target/members/frame_operation/object",
-                        )?,
-                        operation: fsl_replay::Identifier::new(text(
-                            &value["operation"],
-                            "/replay_target/members/frame_operation/operation",
-                        )?)
-                        .map_err(|_| {
-                            RequestDefect::new(
-                                "/replay_target/members/frame_operation/operation",
-                                "invalid identifier",
-                            )
-                        })?,
-                    })
-                })
-                .transpose()?,
-            state_clause: members
-                .get("state_clause")
-                .map(|value| name(value, "/replay_target/members/state_clause"))
-                .transpose()?,
-        },
-        arguments: target["arguments"]
-            .as_bool()
-            .ok_or_else(|| RequestDefect::new("/replay_target/arguments", "expected a Boolean"))?,
-        occurrence_key: optional(&target["occurrence_key"], |value| {
-            Ok(fsl_replay::OccurrenceKey::new(
-                node(
-                    &value["node_id"],
-                    "/replay_target/occurrence_key/node_id",
-                    &graph,
-                )?,
-                fsl_replay::Origin::new(
-                    fsl_replay::Role::new(text(
-                        &value["role"],
-                        "/replay_target/occurrence_key/role",
-                    )?),
-                    unsigned(&value["ordinal"], "/replay_target/occurrence_key/ordinal")?,
-                ),
-            ))
-        })?,
-        over: optional(&target["over"], |value| {
-            Ok(fsl_replay::ReplayOverBinding {
-                population: fsl_semantics::model::key::PopulationKey::decode(
-                    text(&value["population"], "/replay_target/over/population")?.to_owned(),
-                ),
-                key: text(&value["key"], "/replay_target/over/key")?.to_owned(),
-            })
-        })?,
-    };
-    let function_target = target_wire.members.function.is_some();
+    let (mut target_wire, function_target) = decode_target_wire(value, &graph)?;
     // The public request reader, rather than this adapter, decides missing or
     // conflicting target members and whether an occurrence is applicable.
     let source_value = &value["source"];
@@ -609,7 +532,8 @@ fn decode<E: From<RequestDefect>>(
                 &graph,
             )?,
             optional(&obligation["model"], |value| {
-                text(value, "/obligation_identity/model").map(fsl_package_base::obligation_identity::ModelIdentity::new)
+                text(value, "/obligation_identity/model")
+                    .map(fsl_package_base::obligation_identity::ModelIdentity::new)
             })?,
             ordinal,
         ),
@@ -632,6 +556,93 @@ fn decode<E: From<RequestDefect>>(
         byte_provision,
         documents,
     })
+}
+
+#[ix_trace_rs::string_edge]
+#[implements("FR-071-AC-33", "FSpec-FR-336-AC-7", "FR-862-AC-9")]
+fn decode_target_wire(
+    value: &Value,
+    graph: &fsl_replay::WireGraph,
+) -> Result<(RequestTargetWire, bool), RequestDefect> {
+    let target = &value["replay_target"];
+    let members = &target["members"];
+    let target_wire = RequestTargetWire {
+        members: fsl_replay::ReplayTargetMembers {
+            function: members
+                .get("function")
+                .map(|value| name(value, "/replay_target/members/function"))
+                .transpose()?,
+            function_owner: members
+                .get("function_owner")
+                .map(|value| {
+                    fsl_replay::LibraryName::new(text(
+                        value,
+                        "/replay_target/members/function_owner",
+                    )?)
+                    .map_err(|_| {
+                        RequestDefect::new(
+                            "/replay_target/members/function_owner",
+                            "invalid library identity",
+                        )
+                    })
+                })
+                .transpose()?,
+            frame_operation: members
+                .get("frame_operation")
+                .map(|value| {
+                    Ok(fsl_replay::FrameOperation {
+                        object: name(
+                            &value["object"],
+                            "/replay_target/members/frame_operation/object",
+                        )?,
+                        operation: fsl_replay::Identifier::new(text(
+                            &value["operation"],
+                            "/replay_target/members/frame_operation/operation",
+                        )?)
+                        .map_err(|_| {
+                            RequestDefect::new(
+                                "/replay_target/members/frame_operation/operation",
+                                "invalid identifier",
+                            )
+                        })?,
+                    })
+                })
+                .transpose()?,
+            state_clause: members
+                .get("state_clause")
+                .map(|value| name(value, "/replay_target/members/state_clause"))
+                .transpose()?,
+        },
+        arguments: target["arguments"]
+            .as_bool()
+            .ok_or_else(|| RequestDefect::new("/replay_target/arguments", "expected a Boolean"))?,
+        occurrence_key: optional(&target["occurrence_key"], |value| {
+            Ok(fsl_replay::OccurrenceKey::new(
+                node(
+                    &value["node_id"],
+                    "/replay_target/occurrence_key/node_id",
+                    graph,
+                )?,
+                fsl_replay::Origin::new(
+                    fsl_replay::Role::new(text(
+                        &value["role"],
+                        "/replay_target/occurrence_key/role",
+                    )?),
+                    unsigned(&value["ordinal"], "/replay_target/occurrence_key/ordinal")?,
+                ),
+            ))
+        })?,
+        over: optional(&target["over"], |value| {
+            Ok(fsl_replay::ReplayOverBinding {
+                population: fsl_semantics::model::key::PopulationKey::decode(
+                    text(&value["population"], "/replay_target/over/population")?.to_owned(),
+                ),
+                key: text(&value["key"], "/replay_target/over/key")?.to_owned(),
+            })
+        })?,
+    };
+    let function_target = target_wire.members.function.is_some();
+    Ok((target_wire, function_target))
 }
 
 /// Decode corpus domain/bound tags directly into native DomainKey, DomainKind

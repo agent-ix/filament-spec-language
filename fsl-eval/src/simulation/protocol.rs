@@ -5103,11 +5103,6 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 scope.object(Some($tag), [$(($name, $value)),*])?
             };
         }
-        let node = |node, reason| {
-            self.program
-                .text(node)
-                .map_or(Part::Unsupported(reason), Part::Text)
-        };
         let ordinal = |value| Part::Identity(Id::Ordinal(value));
         let mut control = Vec::new();
         let mut observations = Vec::new();
@@ -5132,10 +5127,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             )?;
             for (path, thread) in &instance.threads {
                 scope.work(1)?;
-                let rest = match self.borrowed_rest(thread.rest) {
-                    Ok((kind, node)) => Part::Identity(Id::Rest(kind, node)),
-                    Err(_) => Part::Unsupported("a rest point"),
-                };
+                let rest = self.borrowed_rest_key_part(thread.rest);
                 let mut members = Vec::new();
                 scope.push(&mut members, ("rest", rest))?;
                 scope.push(
@@ -5223,7 +5215,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     (
                         tag!("send-pending", "instance" => ordinal(*instance_ordinal),
                         "thread" => Part::Identity(Id::Thread(path)),
-                        "node" => node(*at,"a pending send node")),
+                        "node" => self.borrowed_node_key_part(*at,"a pending send node")),
                         tag!("pending-send-state", "remaining" => ordinal(pending.remaining),
                         "payload" => Part::Tree(&pending.enc),
                         "message" => Part::Identity(Id::Message(&pending.message)),
@@ -5245,7 +5237,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 }
                 scope.push(&mut control,(
                     tag!("parallel-instance", "parent" => Part::Identity(Id::Thread(&key.parent)),
-                        "node" => node(key.node,"a parallel node"), "ordinal" => ordinal(key.ordinal)),
+                        "node" => self.borrowed_node_key_part(key.node,"a parallel node"), "ordinal" => ordinal(key.ordinal)),
                     tag!("parallel-state", "settled" => Part::Bool(parallel.settled),
                         "dispositions" => Part::Map(dispositions)),
                 ))?;
@@ -5255,7 +5247,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 for (at, bound) in environment {
                     scope.work(1)?;
                     scope.push(&mut observations,(
-                        tag!("binder", "node" => node(*at,"a binder node"), "thread" => Part::Identity(Id::Thread(thread))),
+                        tag!("binder", "node" => self.borrowed_node_key_part(*at,"a binder node"), "thread" => Part::Identity(Id::Thread(thread))),
                         Part::Tree(&bound.enc),
                     ))?;
                 }
@@ -5263,20 +5255,20 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             for ((at, thread), counter) in &instance.counters {
                 scope.work(1)?;
                 scope.push(&mut bounds,(
-                    tag!("repeat-counter", "node" => node(*at,"a repeat node"), "thread" => Part::Identity(Id::Thread(thread))),
+                    tag!("repeat-counter", "node" => self.borrowed_node_key_part(*at,"a repeat node"), "thread" => Part::Identity(Id::Thread(thread))),
                     tag!("integer", "value" => ordinal(*counter)),
                 ))?;
             }
             for ((at, thread), value) in &instance.loop_variants {
                 scope.work(1)?;
                 scope.push(&mut bounds,(
-                    tag!("loop-proof-variant", "node" => node(*at,"a repeat node"), "thread" => Part::Identity(Id::Thread(thread))),
+                    tag!("loop-proof-variant", "node" => self.borrowed_node_key_part(*at,"a repeat node"), "thread" => Part::Identity(Id::Thread(thread))),
                     Part::Value(value),
                 ))?;
             }
             if let Some(violation) = &instance.loop_proof_violation {
                 scope.push(&mut bounds,(
-                    tag!("loop-proof-violation", "node" => node(violation.repeat,"a repeat node")),
+                    tag!("loop-proof-violation", "node" => self.borrowed_node_key_part(violation.repeat,"a repeat node")),
                     tag!("failure",
                         "kind" => Part::Text(match violation.kind { ProtocolLoopProofKind::Invariant => "invariant", ProtocolLoopProofKind::Termination => "termination" }),
                         "failure" => Part::Text(match &violation.failure {
@@ -5294,7 +5286,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             for ((at, thread), counter) in &instance.message_ordinals {
                 scope.work(1)?;
                 scope.push(&mut bounds,(
-                    tag!("message-ordinal", "node" => node(*at,"a send node"), "thread" => Part::Identity(Id::Thread(thread))),
+                    tag!("message-ordinal", "node" => self.borrowed_node_key_part(*at,"a send node"), "thread" => Part::Identity(Id::Thread(thread))),
                     tag!("integer", "value" => ordinal(*counter)),
                 ))?;
             }
@@ -5304,7 +5296,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     continue;
                 }
                 scope.push(&mut bounds,(
-                    tag!("business-effect-ordinal", "node" => node(*at,"an effect node"), "thread" => Part::Identity(Id::Thread(thread))),
+                    tag!("business-effect-ordinal", "node" => self.borrowed_node_key_part(*at,"an effect node"), "thread" => Part::Identity(Id::Thread(thread))),
                     tag!("integer", "value" => ordinal(*counter)),
                 ))?;
             }
@@ -5405,7 +5397,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             for at in &instance.lifecycle.committed {
                 scope.work(1)?;
                 scope.push(&mut control,(
-                    tag!("commit", "instance" => ordinal(*instance_ordinal), "node" => node(*at,"a commit node")),
+                    tag!("commit", "instance" => ordinal(*instance_ordinal), "node" => self.borrowed_node_key_part(*at,"a commit node")),
                     tag!("commit-state", "occurred" => Part::Bool(true)),
                 ))?;
             }
@@ -5518,6 +5510,28 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 bounds,
             },
         )
+    }
+
+    #[implements("FR-205-AC-9")]
+    fn borrowed_rest_key_part<'p>(&'p self, rest: Rest) -> BorrowedKeyPart<'p> {
+        use identity::IdentityValue as Id;
+        use BorrowedKeyPart as Part;
+        match self.borrowed_rest(rest) {
+            Ok((kind, node)) => Part::Identity(Id::Rest(kind, node)),
+            Err(_) => Part::Unsupported("a rest point"),
+        }
+    }
+
+    #[implements("FR-205-AC-9")]
+    fn borrowed_node_key_part<'p>(
+        &'p self,
+        node: filament_checked::model::protocol::ProtocolNodeId,
+        reason: &'static str,
+    ) -> BorrowedKeyPart<'p> {
+        use BorrowedKeyPart as Part;
+        self.program
+            .text(node)
+            .map_or(Part::Unsupported(reason), Part::Text)
     }
 
     #[implements("FR-205-AC-9")]

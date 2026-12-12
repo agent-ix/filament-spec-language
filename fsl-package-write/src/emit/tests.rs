@@ -227,12 +227,8 @@ pub(super) fn whole_unit(_: &Location) -> Option<SourceRegion> {
 }
 
 /// The identity the domain package `document` declares.
-fn package_identity(document: &[u8]) -> String {
-    serde_json::from_slice::<serde_json::Value>(document)
-        .ok()
-        .and_then(|value| value["package"]["identity"].as_str().map(str::to_owned))
-        .expect("the document declares its package identity")
-}
+mod helpers;
+use helpers::package_identity;
 
 fn boolean() -> TypeForm {
     TypeForm::builtin(BuiltinType::Boolean, SPAN)

@@ -5608,116 +5608,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     fn apply_construction_and_call(&mut self, node: N) -> Result<Applied, Halt> {
         let result_origins = ReferenceOrigins::default();
         let value = match node.kind() {
-            NodeKind::Call {
-                function,
-                arguments,
-            } => {
-                let callable = node
-                    .callee(self.world.graph(), *function)
-                    .ok_or_else(|| invariant("evaluation-callable-unresolved"))?;
-                let arguments_len = arguments.len();
-                let PoppedArguments {
-                    values: arguments,
-                    provenance,
-                    owners: argument_owners,
-                    reference_origins,
-                } = self.pop_many_forwarded(arguments_len)?;
-                let next_charge = frame_occurrences(&arguments);
-                charge_call(self.meter)?;
-                self.enter_function_case()?;
-                let mut frame: Vec<Option<Value>> = arguments.into_iter().map(Some).collect();
-                frame.resize(callable.slots.max(frame.len()), None);
-                let mut frame_provenance = provenance;
-                frame_provenance.resize(frame.len(), false);
-                self.push_frame_owned(
-                    frame,
-                    frame_provenance,
-                    argument_owners,
-                    reference_origins,
-                    next_charge,
-                    true,
-                )?;
-                // shared-grammar.md: "self, result and pre(...) are ...
-                // unavailable ... inside a reusable predicate" -- a callee's
-                // own body is never anchored by its caller's `pre(..)`, so
-                // `pre(F(p))` never lets the anchor leak into `F`'s body.
-                // Reset to `Post` for the callee, then restore the caller's
-                // anchor once its own `Task::Eval`/`Task::Return` complete
-                // (mirrors `NodeKind::Pre`'s own save/restore pair).
-                self.push_task(Task::ObserveApplication(node))?;
-                self.push_task(Task::RestoreAnchor(self.anchor))?;
-                self.anchor = Anchor::Post;
-                self.push_task(Task::Return)?;
-                let site = self.observation_site(node);
-                self.observe_body(site, callable.body, None);
-                self.push_task(Task::Eval(callable.body))?;
-                return Ok(Applied::Queued);
-            }
+            NodeKind::Call { .. } => return self.apply_call(node),
             // ADR-015 D-5: the callee is a function of an imported library,
             // at the index check time resolved from its node id; its body
             // evaluates against the library's own package.
-            NodeKind::ImportedCall {
-                callee,
-                function,
-                arguments,
-            } => {
-                let Some(library) = self.world.imported(callee) else {
-                    if let Some(unavailable) = self.unavailable_imported_call.as_deref_mut() {
-                        *unavailable = true;
-                    }
-                    return Err(invariant("evaluation-imported-graph-unresolved"));
-                };
-                let Some(callable) = node.callee(Some(library), *function) else {
-                    if let Some(unavailable) = self.unavailable_imported_call.as_deref_mut() {
-                        *unavailable = true;
-                    }
-                    return Err(invariant("evaluation-callable-unresolved"));
-                };
-                let arguments_len = arguments.len();
-                let PoppedArguments {
-                    values: arguments,
-                    provenance,
-                    owners: argument_owners,
-                    reference_origins,
-                } = self.pop_many_forwarded(arguments_len)?;
-                let next_charge = frame_occurrences(&arguments);
-                charge_call(self.meter)?;
-                self.enter_function_case()?;
-                let mut frame: Vec<Option<Value>> = arguments.into_iter().map(Some).collect();
-                frame.resize(callable.slots.max(frame.len()), None);
-                let mut frame_provenance = provenance;
-                frame_provenance.resize(frame.len(), false);
-                self.push_frame_owned(
-                    frame,
-                    frame_provenance,
-                    argument_owners,
-                    reference_origins,
-                    next_charge,
-                    true,
-                )?;
-                let observed_site = self.observation_site(node);
-                let previous = self.enter(PackageContext {
-                    world: World::Checked {
-                        scope: library.scope(),
-                        graph: library,
-                    },
-                    dispatch_tables: library.dispatch_tables(),
-                    units: UnitScope::new(library.scope().types().units()),
-                    enum_members: library.scope().enum_member_index(),
-                });
-                if self.diagnostic_points.is_some() && self.imported.is_empty() {
-                    self.diagnostic_imported_world = Some(previous.world);
-                }
-                self.imported.push(node);
-                self.push_task(Task::ObserveApplication(node))?;
-                self.push_task(Task::RestorePackage(Box::new(previous)))?;
-                self.push_task(Task::RestoreAnchor(self.anchor))?;
-                self.anchor = Anchor::Post;
-                self.push_task(Task::Return)?;
-                self.observe_body(observed_site, callable.body, None);
-                self.push_task(Task::Eval(callable.body))?;
-                return Ok(Applied::Queued);
-            }
+            NodeKind::ImportedCall { .. } => return self.apply_imported_call(node),
             NodeKind::Tuple {
                 declaration,
                 arguments,
@@ -5779,144 +5674,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 value
             }
             NodeKind::ConvertScalar(operand, source_node) => {
-                let value = self.pop()?;
-                let source_type = node.at(*source_node).value_type();
-                let target_type = node.value_type();
-                let carried_conversion = matches!(source_type, ValueType::CarriedQuantity(_))
-                    || matches!(target_type, ValueType::CarriedQuantity(_));
-                if let ValueType::Float(float) = target_type {
-                    self.convert_to_float(node, &value, *float)?
-                } else if carried_conversion {
-                    let Value::Quantity(quantity) = &value else {
-                        return Err(invariant("carried-quantity-conversion-source-expected"));
-                    };
-                    let Some(source) = self.units.resolve(quantity) else {
-                        return Err(unresolved_unit());
-                    };
-                    let (unit_id, target) = if let ValueType::Quantity(unit) = target_type {
-                        (unit.clone(), QuantityTarget::Exact)
-                    } else if let ValueType::CarriedQuantity(target) = target_type {
-                        (
-                            target.unit().clone(),
-                            QuantityTarget::Carried(target.carrier().clone()),
-                        )
-                    } else {
-                        return Err(invariant("carried-quantity-conversion-target-expected"));
-                    };
-                    if !matches!(
-                        source_type,
-                        ValueType::Quantity(_) | ValueType::CarriedQuantity(_)
-                    ) {
-                        return Err(invariant(
-                            "carried-quantity-conversion-source-type-expected",
-                        ));
-                    }
-                    let Some(unit) = self.units.get(unit_id.clone()) else {
-                        return Err(unresolved_unit());
-                    };
-                    let conversion = convert_quantity(source, unit, &target, self.meter)
-                        .map_err(|_| invariant("carried-quantity-conversion-rejected"))?;
-                    let conversion = outcome_into_stop(conversion)?;
-                    let magnitude = match conversion.value() {
-                        ConvertedValue::Exact(exact) => exact.clone(),
-                        ConvertedValue::Decimal(result) => {
-                            if let Some(loss) = result.loss() {
-                                self.record(node, || ValueLoss::Decimal(loss.clone()))?;
-                            }
-                            result.value().normalized().to_rational()
-                        }
-                        ConvertedValue::Integer { value, loss } => {
-                            if let Some(loss) = loss {
-                                self.record(node, || ValueLoss::Decimal(loss.clone()))?;
-                            }
-                            Rational::from_integer(value.value().clone())
-                        }
-                    };
-                    Value::Quantity(Quantity::new(magnitude, unit_id))
-                } else {
-                    if matches!(target_type, ValueType::Integer)
-                        && source_type.admits(&value)
-                        && matches!(&value, Value::Rational(value) if !value.is_integer())
-                    {
-                        // Integer has no finite domain to put in an
-                        // IntegerOutOfDomain payload. Preserve the unmet
-                        // conversion obligation in the native refusal.
-                        return Err(Halt::Family(FamilyResult::Refused(Box::new(
-                            super::causes::NonintegralNarrowing,
-                        ))));
-                    }
-                    let converted = operand_value(
-                        self.world.types(),
-                        operand,
-                        &value,
-                        &self.units,
-                        self.meter,
-                    )
-                    .map_err(|stop| {
-                        // Standalone narrowing can meet an unproved obligation
-                        // in Kernel mode. Equality's target-admission invariant
-                        // is instead the ordinary domain refusal here.
-                        use filament_exact::CheckedInvariantCause;
-                        let numeric_source = matches!(
-                            source_type,
-                            ValueType::Integer
-                                | ValueType::Int(_)
-                                | ValueType::Rational(_)
-                                | ValueType::Decimal(_)
-                        );
-                        let narrowing = numeric_source
-                            && !filament_semantic_value::declaration::admits_equality_conversion(
-                                source_type,
-                                target_type,
-                                &self.units,
-                            );
-                        match (&stop, target_type) {
-                            (
-                                Stop::Refused(Refusal::CheckedInvariant {
-                                    cause:
-                                        CheckedInvariantCause::EqualityOperandTargetNotAdmitted
-                                        | CheckedInvariantCause::EqualityConversionShapeMismatch,
-                                }),
-                                ValueType::Int(target),
-                            ) if narrowing => Stop::Refused(Refusal::IntegerOutOfDomain {
-                                target: Box::new(target.clone()),
-                            }),
-                            (
-                                Stop::Refused(Refusal::CheckedInvariant {
-                                    cause: CheckedInvariantCause::EqualityOperandTargetNotAdmitted,
-                                }),
-                                ValueType::Rational(target),
-                            ) if narrowing => Stop::Refused(Refusal::RationalOutOfDomain {
-                                target: Box::new(target.clone()),
-                            }),
-                            (
-                                Stop::Refused(Refusal::CheckedInvariant {
-                                    cause: CheckedInvariantCause::EqualityOperandTargetNotAdmitted,
-                                }),
-                                ValueType::Decimal(target),
-                            ) if narrowing => Stop::Refused(Refusal::DecimalOutOfDomain {
-                                target: Box::new(target.clone()),
-                            }),
-                            _ => stop,
-                        }
-                    })?;
-                    // FSpec FR-322-AC-384: a bounded result checks the exact
-                    // converted magnitude against both inclusive endpoints.
-                    match (target_type, converted) {
-                        (ValueType::BoundedQuantity(bounded), Value::Quantity(quantity)) => {
-                            let interval = bounded_result_interval(bounded)?;
-                            let admitted = admit_quantity_result(quantity, &interval, self.meter)
-                                .map_err(|_| {
-                                invariant("bounded-quantity-result-unit-mismatch")
-                            })?;
-                            Value::Quantity(outcome_into_stop(admitted)?)
-                        }
-                        (ValueType::BoundedQuantity(_), _) => {
-                            return Err(invariant("bounded-quantity-conversion-quantity-expected"));
-                        }
-                        (_, converted) => converted,
-                    }
-                }
+                self.convert_scalar(node, (*operand).clone(), *source_node)?
             }
             NodeKind::IeeeToRational(_, domain) => {
                 let Value::Float(value) = self.pop()? else {
@@ -6071,6 +5829,263 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             }
         };
         Ok(Applied::Value(value, result_origins))
+    }
+
+    #[implements("FR-063-AC-7", "FSpec-FR-144-AC-35", "FSpec-FR-322-AC-659")]
+    fn apply_call(&mut self, node: N) -> Result<Applied, Halt> {
+        let NodeKind::Call {
+            function,
+            arguments,
+        } = node.kind()
+        else {
+            return Err(invariant("evaluation-call-node-expected"));
+        };
+        let callable = node
+            .callee(self.world.graph(), *function)
+            .ok_or_else(|| invariant("evaluation-callable-unresolved"))?;
+        let arguments_len = arguments.len();
+        let PoppedArguments {
+            values: arguments,
+            provenance,
+            owners: argument_owners,
+            reference_origins,
+        } = self.pop_many_forwarded(arguments_len)?;
+        let next_charge = frame_occurrences(&arguments);
+        charge_call(self.meter)?;
+        self.enter_function_case()?;
+        let mut frame: Vec<Option<Value>> = arguments.into_iter().map(Some).collect();
+        frame.resize(callable.slots.max(frame.len()), None);
+        let mut frame_provenance = provenance;
+        frame_provenance.resize(frame.len(), false);
+        self.push_frame_owned(
+            frame,
+            frame_provenance,
+            argument_owners,
+            reference_origins,
+            next_charge,
+            true,
+        )?;
+        // shared-grammar.md: "self, result and pre(...) are ... unavailable
+        // ... inside a reusable predicate" -- the callee's own body is never
+        // anchored by its caller's `pre(..)`, so `pre(F(p))` cannot leak the
+        // anchor into `F`'s body.
+        self.push_task(Task::ObserveApplication(node))?;
+        self.push_task(Task::RestoreAnchor(self.anchor))?;
+        self.anchor = Anchor::Post;
+        self.push_task(Task::Return)?;
+        let site = self.observation_site(node);
+        self.observe_body(site, callable.body, None);
+        self.push_task(Task::Eval(callable.body))?;
+        Ok(Applied::Queued)
+    }
+
+    #[implements("FR-063-AC-7", "FSpec-FR-144-AC-35", "FSpec-FR-322-AC-659")]
+    fn apply_imported_call(&mut self, node: N) -> Result<Applied, Halt> {
+        let NodeKind::ImportedCall {
+            callee,
+            function,
+            arguments,
+        } = node.kind()
+        else {
+            return Err(invariant("evaluation-imported-call-node-expected"));
+        };
+        let Some(library) = self.world.imported(callee) else {
+            if let Some(unavailable) = self.unavailable_imported_call.as_deref_mut() {
+                *unavailable = true;
+            }
+            return Err(invariant("evaluation-imported-graph-unresolved"));
+        };
+        let Some(callable) = node.callee(Some(library), *function) else {
+            if let Some(unavailable) = self.unavailable_imported_call.as_deref_mut() {
+                *unavailable = true;
+            }
+            return Err(invariant("evaluation-callable-unresolved"));
+        };
+        let arguments_len = arguments.len();
+        let PoppedArguments {
+            values: arguments,
+            provenance,
+            owners: argument_owners,
+            reference_origins,
+        } = self.pop_many_forwarded(arguments_len)?;
+        let next_charge = frame_occurrences(&arguments);
+        charge_call(self.meter)?;
+        self.enter_function_case()?;
+        let mut frame: Vec<Option<Value>> = arguments.into_iter().map(Some).collect();
+        frame.resize(callable.slots.max(frame.len()), None);
+        let mut frame_provenance = provenance;
+        frame_provenance.resize(frame.len(), false);
+        self.push_frame_owned(
+            frame,
+            frame_provenance,
+            argument_owners,
+            reference_origins,
+            next_charge,
+            true,
+        )?;
+        let observed_site = self.observation_site(node);
+        let previous = self.enter(PackageContext {
+            world: World::Checked {
+                scope: library.scope(),
+                graph: library,
+            },
+            dispatch_tables: library.dispatch_tables(),
+            units: UnitScope::new(library.scope().types().units()),
+            enum_members: library.scope().enum_member_index(),
+        });
+        if self.diagnostic_points.is_some() && self.imported.is_empty() {
+            self.diagnostic_imported_world = Some(previous.world);
+        }
+        self.imported.push(node);
+        self.push_task(Task::ObserveApplication(node))?;
+        self.push_task(Task::RestorePackage(Box::new(previous)))?;
+        self.push_task(Task::RestoreAnchor(self.anchor))?;
+        self.anchor = Anchor::Post;
+        self.push_task(Task::Return)?;
+        self.observe_body(observed_site, callable.body, None);
+        self.push_task(Task::Eval(callable.body))?;
+        Ok(Applied::Queued)
+    }
+
+    #[implements("FR-063-AC-7", "FSpec-FR-144-AC-35", "FSpec-FR-322-AC-659")]
+    fn convert_scalar(
+        &mut self,
+        node: N,
+        operand: filament_semantic_value::declaration::EqualityOperand,
+        source_node: N::Child,
+    ) -> Result<Value, Halt> {
+        let value = self.pop()?;
+        let source_type = node.at(source_node).value_type();
+        let target_type = node.value_type();
+        let carried_conversion = matches!(source_type, ValueType::CarriedQuantity(_))
+            || matches!(target_type, ValueType::CarriedQuantity(_));
+        if let ValueType::Float(float) = target_type {
+            return self.convert_to_float(node, &value, *float);
+        }
+        if carried_conversion {
+            let Value::Quantity(quantity) = &value else {
+                return Err(invariant("carried-quantity-conversion-source-expected"));
+            };
+            let Some(source) = self.units.resolve(quantity) else {
+                return Err(unresolved_unit());
+            };
+            let (unit_id, target) = if let ValueType::Quantity(unit) = target_type {
+                (unit.clone(), QuantityTarget::Exact)
+            } else if let ValueType::CarriedQuantity(target) = target_type {
+                (
+                    target.unit().clone(),
+                    QuantityTarget::Carried(target.carrier().clone()),
+                )
+            } else {
+                return Err(invariant("carried-quantity-conversion-target-expected"));
+            };
+            if !matches!(
+                source_type,
+                ValueType::Quantity(_) | ValueType::CarriedQuantity(_)
+            ) {
+                return Err(invariant(
+                    "carried-quantity-conversion-source-type-expected",
+                ));
+            }
+            let Some(unit) = self.units.get(unit_id.clone()) else {
+                return Err(unresolved_unit());
+            };
+            let conversion = convert_quantity(source, unit, &target, self.meter)
+                .map_err(|_| invariant("carried-quantity-conversion-rejected"))?;
+            let conversion = outcome_into_stop(conversion)?;
+            let magnitude = match conversion.value() {
+                ConvertedValue::Exact(exact) => exact.clone(),
+                ConvertedValue::Decimal(result) => {
+                    if let Some(loss) = result.loss() {
+                        self.record(node, || ValueLoss::Decimal(loss.clone()))?;
+                    }
+                    result.value().normalized().to_rational()
+                }
+                ConvertedValue::Integer { value, loss } => {
+                    if let Some(loss) = loss {
+                        self.record(node, || ValueLoss::Decimal(loss.clone()))?;
+                    }
+                    Rational::from_integer(value.value().clone())
+                }
+            };
+            return Ok(Value::Quantity(Quantity::new(magnitude, unit_id)));
+        }
+        if matches!(target_type, ValueType::Integer)
+            && source_type.admits(&value)
+            && matches!(&value, Value::Rational(value) if !value.is_integer())
+        {
+            // Integer has no finite domain to put in an IntegerOutOfDomain
+            // payload. Preserve the unmet conversion obligation in the refusal.
+            return Err(Halt::Family(FamilyResult::Refused(Box::new(
+                super::causes::NonintegralNarrowing,
+            ))));
+        }
+        let converted = operand_value(
+            self.world.types(),
+            &operand,
+            &value,
+            &self.units,
+            self.meter,
+        )
+        .map_err(|stop| {
+            // Standalone narrowing can meet an unproved obligation in
+            // Kernel mode. Equality's target admission is the usual refusal.
+            use filament_exact::CheckedInvariantCause;
+            let numeric_source = matches!(
+                source_type,
+                ValueType::Integer
+                    | ValueType::Int(_)
+                    | ValueType::Rational(_)
+                    | ValueType::Decimal(_)
+            );
+            let narrowing = numeric_source
+                && !filament_semantic_value::declaration::admits_equality_conversion(
+                    source_type,
+                    target_type,
+                    &self.units,
+                );
+            match (&stop, target_type) {
+                (
+                    Stop::Refused(Refusal::CheckedInvariant {
+                        cause:
+                            CheckedInvariantCause::EqualityOperandTargetNotAdmitted
+                            | CheckedInvariantCause::EqualityConversionShapeMismatch,
+                    }),
+                    ValueType::Int(target),
+                ) if narrowing => Stop::Refused(Refusal::IntegerOutOfDomain {
+                    target: Box::new(target.clone()),
+                }),
+                (
+                    Stop::Refused(Refusal::CheckedInvariant {
+                        cause: CheckedInvariantCause::EqualityOperandTargetNotAdmitted,
+                    }),
+                    ValueType::Rational(target),
+                ) if narrowing => Stop::Refused(Refusal::RationalOutOfDomain {
+                    target: Box::new(target.clone()),
+                }),
+                (
+                    Stop::Refused(Refusal::CheckedInvariant {
+                        cause: CheckedInvariantCause::EqualityOperandTargetNotAdmitted,
+                    }),
+                    ValueType::Decimal(target),
+                ) if narrowing => Stop::Refused(Refusal::DecimalOutOfDomain {
+                    target: Box::new(target.clone()),
+                }),
+                _ => stop,
+            }
+        })?;
+        match (target_type, converted) {
+            (ValueType::BoundedQuantity(bounded), Value::Quantity(quantity)) => {
+                let interval = bounded_result_interval(bounded)?;
+                let admitted = admit_quantity_result(quantity, &interval, self.meter)
+                    .map_err(|_| invariant("bounded-quantity-result-unit-mismatch"))?;
+                Ok(Value::Quantity(outcome_into_stop(admitted)?))
+            }
+            (ValueType::BoundedQuantity(_), _) => {
+                Err(invariant("bounded-quantity-conversion-quantity-expected"))
+            }
+            (_, converted) => Ok(converted),
+        }
     }
 
     /// Population navigation and queries, and dispatch.

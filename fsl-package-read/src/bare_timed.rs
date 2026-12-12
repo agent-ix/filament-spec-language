@@ -65,6 +65,21 @@ pub enum BareTimedModelFailure {
 }
 
 impl BarePackage<'_> {
+    fn timed_model_nodes(&self) -> Vec<CheckedNodeId> {
+        self.package()
+            .resolved_graph()
+            .nodes
+            .iter()
+            .filter(|node| {
+                matches!(
+                    self.package().node_kind(&node.node_id),
+                    Some(CheckedNodeKind::TimedModel(_))
+                )
+            })
+            .map(|node| node.node_id.clone())
+            .collect()
+    }
+
     /// Project an admitted timed predicate and its ordered parameter nodes
     /// into the reader evaluator's shared expression representation.
     #[implements("FR-940-AC-39")]
@@ -191,22 +206,11 @@ impl BarePackage<'_> {
         ),
         BareTimedModelFailure,
     > {
-        let timed = self
-            .package()
-            .resolved_graph()
-            .nodes
-            .iter()
-            .filter(|node| {
-                matches!(
-                    self.package().node_kind(&node.node_id),
-                    Some(CheckedNodeKind::TimedModel(_))
-                )
-            })
-            .collect::<Vec<_>>();
+        let timed = self.timed_model_nodes();
         let Some(first) = timed.first() else {
             return Ok((Vec::new(), Vec::new()));
         };
-        let failure = || BareTimedModelFailure::Unread(first.node_id.clone());
+        let failure = || BareTimedModelFailure::Unread(first.clone());
         let roots = TimedModelNodes::from_admitted(self.package()).map_err(|_| failure())?;
         let declarations = self.clock_declarations().map_err(|_| failure())?;
         let state_clauses = self.state_clause_declarations().map_err(|_| failure())?;
@@ -736,8 +740,8 @@ impl BarePackage<'_> {
             );
             sources.push(source);
         }
-        if let Some(node) = timed.iter().find(|node| !consumed.contains(&node.node_id)) {
-            return Err(BareTimedModelFailure::Unread(node.node_id.clone()));
+        if let Some(node) = timed.iter().find(|node| !consumed.contains(*node)) {
+            return Err(BareTimedModelFailure::Unread(node.clone()));
         }
         Ok((models, sources))
     }

@@ -2951,6 +2951,76 @@ fn enum_member_node_ids(
     ))
 }
 
+fn push_equality_fact_witness(
+    row: &EqualityProducerEmissionRow,
+    key: &NodeKey,
+    fact: EqualityFactWitness,
+    value_type: Option<filament_exact::ValueType>,
+    emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
+    wire_nodes: &[CheckedSemanticNodeV2],
+    witnesses: &mut Vec<EqualityFactWitnessRow>,
+) -> Result<(), EmitRefusal> {
+    let Some(structural_node) = emitted_node_ids.get(key).cloned() else {
+        if key.package() != row.application().package() {
+            return Ok(());
+        }
+        return Err(
+            fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
+                application: row.application().clone(),
+            },
+        );
+    };
+    let Some(wire_node) = wire_nodes
+        .iter()
+        .find(|node| node.node_id == structural_node)
+    else {
+        if key.package() != row.application().package() {
+            return Ok(());
+        }
+        return Err(
+            fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
+                application: row.application().clone(),
+            },
+        );
+    };
+    witnesses.push(fsl_package_base::internal::equality_fact_witness_row(
+        row.application().clone(),
+        row.checked_node().clone(),
+        row.occurrence().clone(),
+        row.source_map_entry().clone(),
+        key.clone(),
+        structural_node,
+        wire_node.owner.clone(),
+        value_type,
+        fact,
+        true,
+    ));
+    Ok(())
+}
+
+fn validated_equality_operand_types(
+    row: &EqualityProducerEmissionRow,
+) -> Result<&[fsl_semantics::check::EqualityOperandTypeIdentity], EmitRefusal> {
+    let identity_type_nodes = row.producer_identity().operand_type_nodes();
+    let producer_facts = row.producer_data().operand_type_facts();
+    let missing = || fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
+        application: row.application().clone(),
+    };
+    if identity_type_nodes.len() != producer_facts.len()
+        || identity_type_nodes
+            .iter()
+            .zip(producer_facts)
+            .any(|(identity_fact, producer_fact)| {
+                identity_fact.operand_position != producer_fact.operand_position
+                    || identity_fact.role != producer_fact.role
+                    || identity_fact.operand_position >= 2
+            })
+    {
+        return Err(missing());
+    }
+    Ok(identity_type_nodes)
+}
+
 fn equality_fact_witness_rows(
     graph: &SourceCheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -2964,74 +3034,13 @@ fn equality_fact_witness_rows(
         .collect::<HashMap<_, _>>();
     let mut witnesses = Vec::new();
     for row in rows {
-        let mut add = |key: &NodeKey,
-                       fact: EqualityFactWitness,
-                       value_type: Option<filament_exact::ValueType>| {
-            // Original model keys name the selected document, while their
-            // emitted structural nodes belong to this package. Locality is
-            // established by that final node, not the opaque original key.
-            let Some(structural_node) = emitted_node_ids.get(key).cloned() else {
-                if key.package() != row.application().package() {
-                    return Ok(());
-                }
-                return Err(
-                    fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
-                        application: row.application().clone(),
-                    },
-                );
-            };
-            let Some(wire_node) = wire_nodes
-                .iter()
-                .find(|node| node.node_id == structural_node)
-            else {
-                if key.package() != row.application().package() {
-                    return Ok(());
-                }
-                return Err(
-                    fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
-                        application: row.application().clone(),
-                    },
-                );
-            };
-            let owner = wire_node.owner.clone();
-            witnesses.push(fsl_package_base::internal::equality_fact_witness_row(
-                row.application().clone(),
-                row.checked_node().clone(),
-                row.occurrence().clone(),
-                row.source_map_entry().clone(),
-                key.clone(),
-                structural_node,
-                owner,
-                value_type,
-                fact,
-                true,
-            ));
-            Ok(())
-        };
-
-        let identity_type_nodes = row.producer_identity().operand_type_nodes();
-        if identity_type_nodes.len() != row.producer_data().operand_type_facts().len() {
-            return Err(
-                fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
-                    application: row.application().clone(),
-                },
-            );
-        }
+        let identity_type_nodes = validated_equality_operand_types(row)?;
         for (identity_fact, producer_fact) in identity_type_nodes
             .iter()
             .zip(row.producer_data().operand_type_facts())
         {
-            if identity_fact.operand_position != producer_fact.operand_position
-                || identity_fact.role != producer_fact.role
-                || identity_fact.operand_position >= 2
-            {
-                return Err(
-                    fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
-                        application: row.application().clone(),
-                    },
-                );
-            }
-            add(
+            push_equality_fact_witness(
+                row,
                 &identity_fact.node,
                 EqualityFactWitness::OperandType {
                     position: identity_fact.operand_position,
@@ -3045,6 +3054,9 @@ fn equality_fact_witness_rows(
                     },
                 },
                 Some(producer_fact.value_type.clone()),
+                emitted_node_ids,
+                wire_nodes,
+                &mut witnesses,
             )?;
         }
         if matches!(
@@ -3108,7 +3120,8 @@ fn equality_fact_witness_rows(
                         },
                     );
                 }
-                add(
+                push_equality_fact_witness(
+                    row,
                     key,
                     EqualityFactWitness::TextPlanType {
                         position,
@@ -3122,6 +3135,9 @@ fn equality_fact_witness_rows(
                         },
                     },
                     Some(typed_fact.value_type.clone()),
+                    emitted_node_ids,
+                    wire_nodes,
+                    &mut witnesses,
                 )?;
             }
         }
@@ -3161,7 +3177,8 @@ fn equality_fact_witness_rows(
                         member,
                         row.application(),
                     )?;
-                add(
+                push_equality_fact_witness(
+                    row,
                     member,
                     EqualityFactWitness::EnumMember {
                         source_declaration: source_declaration.clone(),
@@ -3175,6 +3192,9 @@ fn equality_fact_witness_rows(
                         ordered: *ordered,
                     },
                     Some((*enum_type).clone()),
+                    emitted_node_ids,
+                    wire_nodes,
+                    &mut witnesses,
                 )?;
             }
         }
@@ -3224,7 +3244,8 @@ fn equality_fact_witness_rows(
                             application: row.application().clone(),
                         }
                     })?;
-                    add(
+                    push_equality_fact_witness(
+                        row,
                         quantity_key,
                         EqualityFactWitness::Unit {
                             unit_id: unit_fact.unit_id.clone(),
@@ -3233,6 +3254,9 @@ fn equality_fact_witness_rows(
                             role,
                         },
                         None,
+                        emitted_node_ids,
+                        wire_nodes,
+                        &mut witnesses,
                     )?;
                     for dimension in &unit_fact.dimensions {
                         let exact_role = match &unit {
@@ -3286,7 +3310,8 @@ fn equality_fact_witness_rows(
                                 },
                             );
                         }
-                        add(
+                        push_equality_fact_witness(
+                            row,
                             &dimension.node,
                             EqualityFactWitness::DimensionDeclaration {
                                 unit_id: unit_fact.unit_id.clone(),
@@ -3295,6 +3320,9 @@ fn equality_fact_witness_rows(
                                 ordinal: dimension.ordinal,
                             },
                             None,
+                            emitted_node_ids,
+                            wire_nodes,
+                            &mut witnesses,
                         )?;
                         // A unit of a base dimension carries that dimension
                         // as its canonical base-dimension term. The IR
@@ -3317,7 +3345,8 @@ fn equality_fact_witness_rows(
                                 })
                                 == Some(true)
                         {
-                            add(
+                            push_equality_fact_witness(
+                                row,
                                 &dimension.node,
                                 EqualityFactWitness::DimensionDeclaration {
                                     unit_id: unit_fact.unit_id.clone(),
@@ -3327,6 +3356,9 @@ fn equality_fact_witness_rows(
                                     ordinal: 0,
                                 },
                                 None,
+                                emitted_node_ids,
+                                wire_nodes,
+                                &mut witnesses,
                             )?;
                         }
                     }
@@ -3356,7 +3388,8 @@ fn equality_fact_witness_rows(
                                     application: row.application().clone(),
                                 }
                             })?;
-                        add(
+                        push_equality_fact_witness(
+                            row,
                             &term.declaration,
                             EqualityFactWitness::DimensionTerm {
                                 unit_id: unit_fact.unit_id.clone(),
@@ -3367,6 +3400,9 @@ fn equality_fact_witness_rows(
                                 exponent: term.exponent.to_string().into_boxed_str(),
                             },
                             None,
+                            emitted_node_ids,
+                            wire_nodes,
+                            &mut witnesses,
                         )?;
                     }
                     for edge in &unit_fact.conversion_edges {
@@ -3401,7 +3437,8 @@ fn equality_fact_witness_rows(
                                     application: row.application().clone(),
                                 }
                             })?;
-                        add(
+                        push_equality_fact_witness(
+                            row,
                             &edge.source,
                             EqualityFactWitness::ConversionEdge {
                                 unit_id: unit_fact.unit_id.clone(),
@@ -3413,6 +3450,9 @@ fn equality_fact_witness_rows(
                                 offset: checked_rational(payload.offset()),
                             },
                             None,
+                            emitted_node_ids,
+                            wire_nodes,
+                            &mut witnesses,
                         )?;
                     }
                 }
@@ -3655,58 +3695,7 @@ fn checked_equality_term_data(
         let right = operands
             .next()
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-        let operator = if row.producer_data().schedule()
-            == filament_semantic_value::declaration::EqualitySchedule::Float
-        {
-            filament_contract_model::CheckedEqualityOperator::Equal
-        } else {
-            match row.producer_data().operator() {
-                filament_semantic_value::declaration::EqualityOperator::Equal => {
-                    filament_contract_model::CheckedEqualityOperator::Equal
-                }
-                filament_semantic_value::declaration::EqualityOperator::NotEqual => {
-                    filament_contract_model::CheckedEqualityOperator::NotEqual
-                }
-            }
-        };
-        if matches!(
-            row.producer_data().schedule(),
-            filament_semantic_value::declaration::EqualitySchedule::Text
-                | filament_semantic_value::declaration::EqualitySchedule::Plan
-        ) {
-            let identity_types = row.producer_identity().text_plan_type_nodes();
-            if identity_types.len() != 2
-                || identity_types
-                    .iter()
-                    .enumerate()
-                    .any(|(position, (ordinal, key))| {
-                        *ordinal != position || compared_type_keys.get(position) != Some(key)
-                    })
-            {
-                return Err(
-                    fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
-                        application: row.application().clone(),
-                    },
-                );
-            }
-        }
-        let schedule = match row.producer_data().schedule() {
-            filament_semantic_value::declaration::EqualitySchedule::Float => {
-                filament_contract_model::CheckedEqualitySchedule::Float
-            }
-            filament_semantic_value::declaration::EqualitySchedule::Text => {
-                filament_contract_model::CheckedEqualitySchedule::Text
-            }
-            filament_semantic_value::declaration::EqualitySchedule::Enum => {
-                filament_contract_model::CheckedEqualitySchedule::Enum
-            }
-            filament_semantic_value::declaration::EqualitySchedule::Quantity => {
-                filament_contract_model::CheckedEqualitySchedule::Quantity
-            }
-            filament_semantic_value::declaration::EqualitySchedule::Plan => {
-                filament_contract_model::CheckedEqualitySchedule::Plan
-            }
-        };
+        let (operator, schedule) = checked_equality_wire_metadata(row, &compared_type_keys)?;
         let enum_members = if row.producer_data().schedule()
             == filament_semantic_value::declaration::EqualitySchedule::Enum
         {
@@ -3757,6 +3746,71 @@ fn checked_equality_term_data(
         body_locations: Vec::new(),
         use_locations: None,
     }))
+}
+
+fn checked_equality_wire_metadata(
+    row: &EqualityProducerEmissionRow,
+    compared_type_keys: &[NodeKey],
+) -> Result<
+    (
+        filament_contract_model::CheckedEqualityOperator,
+        filament_contract_model::CheckedEqualitySchedule,
+    ),
+    EmitRefusal,
+> {
+    let operator = if row.producer_data().schedule()
+        == filament_semantic_value::declaration::EqualitySchedule::Float
+    {
+        filament_contract_model::CheckedEqualityOperator::Equal
+    } else {
+        match row.producer_data().operator() {
+            filament_semantic_value::declaration::EqualityOperator::Equal => {
+                filament_contract_model::CheckedEqualityOperator::Equal
+            }
+            filament_semantic_value::declaration::EqualityOperator::NotEqual => {
+                filament_contract_model::CheckedEqualityOperator::NotEqual
+            }
+        }
+    };
+    if matches!(
+        row.producer_data().schedule(),
+        filament_semantic_value::declaration::EqualitySchedule::Text
+            | filament_semantic_value::declaration::EqualitySchedule::Plan
+    ) {
+        let identity_types = row.producer_identity().text_plan_type_nodes();
+        if identity_types.len() != 2
+            || identity_types
+                .iter()
+                .enumerate()
+                .any(|(position, (ordinal, key))| {
+                    *ordinal != position || compared_type_keys.get(position) != Some(key)
+                })
+        {
+            return Err(
+                fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
+                    application: row.application().clone(),
+                },
+            );
+        }
+    }
+    let schedule = match row.producer_data().schedule() {
+        filament_semantic_value::declaration::EqualitySchedule::Float => {
+            filament_contract_model::CheckedEqualitySchedule::Float
+        }
+        filament_semantic_value::declaration::EqualitySchedule::Text => {
+            filament_contract_model::CheckedEqualitySchedule::Text
+        }
+        filament_semantic_value::declaration::EqualitySchedule::Enum => {
+            filament_contract_model::CheckedEqualitySchedule::Enum
+        }
+        filament_semantic_value::declaration::EqualitySchedule::Quantity => {
+            filament_contract_model::CheckedEqualitySchedule::Quantity
+        }
+        filament_semantic_value::declaration::EqualitySchedule::Plan => {
+            filament_contract_model::CheckedEqualitySchedule::Plan
+        }
+    };
+    Ok((operator, schedule))
 }
 
 /// Convert the retained FR-150 identity without looking up a display name or
@@ -11531,24 +11585,23 @@ fn recorded_location<'g>(
 }
 
 #[implements("FR-640-AC-15", "FR-621-AC-31")]
-fn temporal_binding_rows(
-    graph: &SourceCheckedGraph,
-    emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
-    producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
-    nodes: &[CheckedSemanticNodeV2],
-    source_map: &[CheckedSourceMapEntry],
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum MissingClockKind {
+    CompensationTemplate,
+    Await,
+    Other,
+}
+
+type TemporalSelectionKey = (
+    fsl_foundation::source::provenance::RawSourceRef,
+    usize,
+    usize,
+    Option<Box<str>>,
+);
+
+fn selected_clock_selections(
     selections: &[TemporalClockSelection],
-    capture: Option<&mut AnalysisGraphCapture>,
-) -> Result<WrittenTemporalRows, EmitRefusal> {
-    use filament_checked::model::temporal::TemporalProfile;
-
-    #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
-    enum MissingClockKind {
-        CompensationTemplate,
-        Await,
-        Other,
-    }
-
+) -> Result<BTreeMap<TemporalSelectionKey, &TemporalClockSelection>, EmitRefusal> {
     let mut selected = BTreeMap::new();
     for selection in selections {
         let (_, _, source, declaration_span, trace) =
@@ -11568,6 +11621,45 @@ fn temporal_binding_rows(
             );
         }
     }
+    Ok(selected)
+}
+
+fn temporal_aux_indexes<'a>(
+    nodes: &'a [CheckedSemanticNodeV2],
+    emitted_node_ids: &'a HashMap<NodeKey, CheckedNodeId>,
+) -> (
+    HashMap<Vec<&'a str>, &'a CheckedNodeId>,
+    BTreeMap<&'a CheckedNodeId, &'a NodeKey>,
+) {
+    let compensation_nodes = nodes
+        .iter()
+        .filter(|node| is_compensation_node(node))
+        .filter_map(|node| {
+            let declaration = node.declaration.as_ref()?;
+            let path = declaration
+                .qualified_name
+                .iter()
+                .map(AsRef::as_ref)
+                .collect();
+            Some((path, &node.node_id))
+        })
+        .collect();
+    let key_of_id = emitted_node_ids.iter().map(|(key, id)| (id, key)).collect();
+    (compensation_nodes, key_of_id)
+}
+
+fn temporal_binding_rows(
+    graph: &SourceCheckedGraph,
+    emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
+    producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
+    nodes: &[CheckedSemanticNodeV2],
+    source_map: &[CheckedSourceMapEntry],
+    selections: &[TemporalClockSelection],
+    capture: Option<&mut AnalysisGraphCapture>,
+) -> Result<WrittenTemporalRows, EmitRefusal> {
+    use filament_checked::model::temporal::TemporalProfile;
+
+    let mut selected = selected_clock_selections(selections)?;
 
     let mut rows = Vec::new();
     let mut keyed = TemporalBindingRows::default();
@@ -11901,21 +11993,7 @@ fn temporal_binding_rows(
     // and shares the one array with the clause rows. Its profile is the one
     // its `using` alias selects; a `timed` template's selection is checked and
     // takes no row, and an infinite-trace template reads no clock.
-    let compensation_nodes: HashMap<Vec<&str>, &CheckedNodeId> = nodes
-        .iter()
-        .filter(|node| is_compensation_node(node))
-        .filter_map(|node| {
-            let declaration = node.declaration.as_ref()?;
-            let path = declaration
-                .qualified_name
-                .iter()
-                .map(AsRef::as_ref)
-                .collect();
-            Some((path, &node.node_id))
-        })
-        .collect();
-    let key_of_id: BTreeMap<&CheckedNodeId, &NodeKey> =
-        emitted_node_ids.iter().map(|(key, id)| (id, key)).collect();
+    let (compensation_nodes, key_of_id) = temporal_aux_indexes(nodes, emitted_node_ids);
     for (protocol, protocol_facts) in checked.protocols().iter().zip(graph.protocol_facts()) {
         let source = graph.source().clone();
         for (template_index, template) in protocol.obligations().compensations().iter().enumerate()

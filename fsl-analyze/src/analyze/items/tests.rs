@@ -1,0 +1,623 @@
+use std::collections::BTreeMap;
+
+use fsl_foundation::Code;
+use fsl_replay::statistical::StatisticalRefusal;
+use fsl_replay::{IncompleteCause, TerminalValue};
+use fsl_semantics::model::observation::AdmissionRecord;
+use ix_trace_rs::trace;
+use serde_json::json;
+
+use super::*;
+
+#[test]
+#[trace("FR-630-AC-13")]
+fn refinement_dependency_native_denial_keeps_original_stage_budget() {
+    use filament_contract_model::{
+        NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+    };
+    let mut budget = NativeJoinBudget::new(3, 7);
+    let denied = budget.accounted_charge(
+        NativeJoinChargeKind::Work,
+        4,
+        NativeJoinLocus {
+            source: NativeJoinLocusSource::Package,
+            form: "refinement_abstract_owner",
+        },
+    );
+    assert!(
+        denied.is_err(),
+        "the actual original owner's allowance is exhausted"
+    );
+    let failure = fsl_package_base::NativeJoinFailure::UnitDefinitions {
+        setting: fsl_foundation::Setting::I2WorkUnits,
+    }
+    .with_budget(&budget);
+    let refusal = model_refusal(ModelCheckRefusal::RefinementSubject(Box::new(
+        fsl_replay::ProtocolSystemsRefusal::Package(Box::new(
+            fsl_eval::simulation::model::PendingPackageForm::World(
+                fsl_package::BareSelectionFailure::NativeJoin(failure),
+            ),
+        )),
+    )));
+    let Refusal::FailedWithDetail(code, detail) = refusal else {
+        panic!("the native stage limit must retain its own diagnostic");
+    };
+    assert_eq!(
+        code,
+        CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded")
+    );
+    assert_eq!(detail["setting"], "i2.work_units");
+    assert_eq!(detail["bound"], "3");
+    assert_eq!(detail["actual"], "4");
+    assert!(
+        matches!(model_refusal(ModelCheckRefusal::RefinementSubject(Box::new(
+            fsl_replay::ProtocolSystemsRefusal::BudgetUnavailable,
+        ))), Refusal::Failed(code) if code == BROKEN),
+        "missing or poisoned authority invents no replacement budget limit"
+    );
+}
+
+#[test]
+#[trace("FR-621-AC-40")]
+fn temporal_conversion_refusal_retains_the_actual_unspelled_member() {
+    let mut found: fsl_replay::TemporalCounterexample = fsl_replay::TemporalCounterexample {
+        initial_state: 0,
+        prefix: Vec::new(),
+        over_binding: None,
+        fairness: Vec::new(),
+        kind: fsl_replay::CounterexampleKind::Formula,
+        lasso: Some(fsl_replay::Lasso {
+            entry: 0,
+            terminal_stutter: true,
+            terminal_stutter_delay: None,
+        }),
+        blocked: Vec::new(),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    };
+    let error = fsl_replay::temporal_wire(&found, None, None)
+        .expect_err("an initial terminal stutter has no retained terminal state");
+    let Refusal::FailedWithDetail(code, detail) = counterexample_wire_refusal(error) else {
+        panic!("the original conversion fault retains its detail");
+    };
+    assert_eq!(code, BROKEN);
+    assert_eq!(
+        detail.as_ref(),
+        &serde_json::Map::from_iter([(
+            "member".to_owned(),
+            serde_json::json!("initial terminal stutter")
+        )])
+    );
+    found.lasso = None;
+    let wire = fsl_replay::temporal_wire(&found, None, None)
+        .expect("the finite empty prefix has its ordinary spelling");
+    assert_eq!(wire["kind"], "formula");
+    assert_eq!(wire["prefix"], serde_json::json!([]));
+    assert_eq!(wire["loop"], serde_json::json!([]));
+}
+
+fn record(code: Code, cause: &'static str) -> AdmissionRecord {
+    AdmissionRecord {
+        catalog: CatalogCode::new(code.as_str(), cause),
+        fields: BTreeMap::new(),
+        path: Vec::new(),
+        kernel: None,
+    }
+}
+
+/// FR-255-AC-24: a clause-root read that reached a caller `i2.*` limit
+/// keeps that limit (`stage_limit_exceeded`, setting, bound, count), and
+/// does not become the broken-invariant failure.
+#[trace("TC-3242", "FR-255-AC-1")]
+#[test]
+fn a_clause_root_limit_refusal_keeps_its_setting_bound_and_actual() {
+    let limit = fsl_foundation::diagnostic::LimitExceeded::new(
+        fsl_foundation::Setting::I2InputBytes,
+        1_000,
+        1_001,
+    );
+    let refusal = model_refusal(ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(
+        ClauseRootRefusal::Limit(limit),
+    )));
+    let Refusal::FailedWithDetail(code, detail) = refusal else {
+        panic!("a failed refusal carrying the limit");
+    };
+    assert_eq!(code.code(), "stage_limit_exceeded");
+    assert_ne!(code, BROKEN);
+    assert_eq!(detail["setting"], "i2.input_bytes");
+    assert_eq!(detail["bound"], "1000");
+    assert_eq!(detail["actual"], "1001");
+}
+
+fn code(refusal: &Refusal) -> Option<String> {
+    match refusal {
+        Refusal::ReplayMaterialization(original) => original
+            .cause()
+            .map(|cause| format!("{}/{cause}", original.code().as_str())),
+        Refusal::ReferenceOutput(cause) => Some(cause.catalog_code().to_string()),
+        Refusal::Recording(cause) => Some(
+            cause
+                .native_join()
+                .and_then(|native| native.limit())
+                .map_or_else(
+                    || cause.code(),
+                    filament_semantic_value::catalog::CatalogCoded::catalog_code,
+                )
+                .to_string(),
+        ),
+        Refusal::Declined(_, _, code)
+        | Refusal::DeclinedWithDetail(_, _, code, _)
+        | Refusal::DeclinedWithAdmissionDiagnostic(_, _, code, _, _)
+        | Refusal::DeclinedWithOutcomeDiagnostic(_, _, code, _)
+        | Refusal::Unsupported(code)
+        | Refusal::InvalidRequest(code)
+        | Refusal::UnsupportedWithDetail(code, _)
+        | Refusal::FailedWithDetail(code, _)
+        | Refusal::Failed(code) => Some(code.to_string()),
+        Refusal::RequiresBound
+        | Refusal::OperationContractRequiresBound { .. }
+        | Refusal::RequiresFiniteHyperBound { .. }
+        | Refusal::NotStatistical
+        | Refusal::InvalidOptionValue { .. }
+        | Refusal::NotEmitted
+        | Refusal::UnsupportedConstruct(_)
+        | Refusal::Incomplete(_)
+        | Refusal::SpillStorage(_)
+        | Refusal::Allocation { .. }
+        | Refusal::NativeStatistical(_)
+        | Refusal::NativeExactBuild(_)
+        | Refusal::NativeProduct(_)
+        | Refusal::GraphStopRetention { .. }
+        | Refusal::NativeGraphConstruction { .. }
+        | Refusal::NativeGraphAllocation { .. }
+        | Refusal::UnboundProtocolCapacities(_)
+        | Refusal::Identity(_) => None,
+    }
+}
+
+/// FR-281-AC-11: a refused admission is `declined` `invalid-input` and an
+/// incomplete one `incomplete-input`, each carrying the record's full
+/// code and cause, and an admission fault is `failed`.
+#[trace("TC-763", "FR-281-AC-11")]
+#[test]
+fn admission_declines_with_the_records_full_diagnostic() {
+    let refused = AdmissionFailure::Refused(Box::new(record(
+        Code::InvalidRuntimeInput,
+        "wrong-role-mapping",
+    )));
+    let Refusal::Declined(cause, decline, diagnostic) = admission(&refused) else {
+        panic!("expected declined");
+    };
+    assert_eq!(cause, ProofRefusalCause::InvalidInput);
+    assert_eq!(decline, DeclineCode::Fsl(Code::InvalidRuntimeInput));
+    assert_eq!(
+        diagnostic.to_string(),
+        "invalid_runtime_input/wrong-role-mapping"
+    );
+
+    let incomplete = AdmissionFailure::Incomplete(Box::new(record(
+        Code::UnavailableObservation,
+        "missing-required-artifact",
+    )));
+    let Refusal::Declined(cause, _, diagnostic) = admission(&incomplete) else {
+        panic!("expected declined");
+    };
+    assert_eq!(cause, ProofRefusalCause::IncompleteInput);
+    assert_eq!(
+        diagnostic.to_string(),
+        "unavailable_observation/missing-required-artifact"
+    );
+}
+
+/// The existing item diagnostic retains the selected snapshot identity,
+/// the admission's population-relative pointer and its original message.
+#[trace("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3", "FR-663-AC-5")]
+#[test]
+fn selected_snapshot_admission_keeps_its_document_locus() {
+    let document = fsl_semantics::model::observation::DocumentRef {
+        authority: "test-authority".into(),
+        identity: "snapshot-1".into(),
+    };
+    let mut admission = record(Code::InvalidRuntimeInput, "invalid-value");
+    admission.fields = BTreeMap::from([
+        ("document", document.identity.clone()),
+        ("population", "workers".into()),
+        ("object", "worker-1".into()),
+        ("member", "enabled".into()),
+        ("path", "/populations/0/objects/0/fields/enabled".into()),
+    ]);
+    let failure = AdmissionFailure::Refused(Box::new(admission));
+
+    let Refusal::DeclinedWithAdmissionDiagnostic(_, _, _, detail, diagnostic) =
+        selected_snapshot_admission(&failure, &document, None)
+    else {
+        panic!("selected document refusal retains its item diagnostic");
+    };
+    let wire = serde_json::to_value(diagnostic).expect("diagnostic serializes");
+    assert_eq!(wire["code"], "invalid_runtime_input");
+    assert_eq!(wire["cause"], "invalid-value");
+    assert_eq!(wire["message"], failure.to_string());
+    assert_eq!(wire["locus"]["kind"], "document");
+    assert_eq!(wire["locus"]["document"]["authority"], "test-authority");
+    assert_eq!(wire["locus"]["document"]["identity"], "snapshot-1");
+    assert_eq!(wire["locus"]["path"], serde_json::Value::Null);
+    assert_eq!(
+        wire["locus"]["pointer"],
+        "/populations/0/objects/0/fields/enabled"
+    );
+    assert_eq!(
+        wire["locus"]["object"],
+        json!({"population": "workers", "key": "worker-1"})
+    );
+    assert_eq!(wire["locus"]["member"], "enabled");
+    assert_eq!(
+        detail["path"],
+        json!("/populations/0/objects/0/fields/enabled")
+    );
+
+    let Refusal::DeclinedWithAdmissionDiagnostic(_, _, _, _, diagnostic) =
+        selected_snapshot_admission(&failure, &document, Some("/caller/snapshot.json"))
+    else {
+        panic!("selected document refusal retains its item diagnostic");
+    };
+    let wire = serde_json::to_value(diagnostic).expect("diagnostic serializes");
+    assert_eq!(wire["locus"]["path"], "/caller/snapshot.json");
+}
+
+/// FR-1000-AC-4/10: subject-binding admission fields reach the outcome's
+/// structured diagnostic details.
+#[trace("TC-2957", "FR-1000-AC-4", "FR-1000-AC-10")]
+#[test]
+fn admission_preserves_reference_literal_type_and_key_details() {
+    let mut admission_record = record(Code::IllTyped, "operator-ineligible");
+    admission_record.fields.insert("type", "Counter".to_owned());
+    admission_record.fields.insert("key", "62".to_owned());
+    let failure = AdmissionFailure::Refused(Box::new(admission_record));
+    let Refusal::DeclinedWithDetail(_, _, diagnostic, details) = admission(&failure) else {
+        panic!("expected the admission fields to be retained");
+    };
+    assert_eq!(diagnostic.to_string(), "ill_typed/operator-ineligible");
+    assert_eq!(details["type"], "Counter");
+    assert_eq!(details["key"], "62");
+}
+
+/// FR-281-AC-11: a malformed symmetry declaration is `declined`,
+/// `invalid-input`, `invalid_runtime_input`/`invalid-value`.
+#[trace("TC-763", "FR-281-AC-11")]
+#[test]
+fn symmetry_declines_invalid_value() {
+    let Refusal::Declined(cause, decline, diagnostic) = symmetry() else {
+        panic!("expected declined");
+    };
+    assert_eq!(cause, ProofRefusalCause::InvalidInput);
+    assert_eq!(decline, DeclineCode::Fsl(Code::InvalidRuntimeInput));
+    assert_eq!(diagnostic, INVALID_VALUE);
+}
+
+/// QSL-1039: a refused `holds` atom settles `failed` with the refusal's
+/// own code and cause as FR-203 and FR-192 settle the same outcome, a
+/// refusal naming none and a non-refusal settle the broken invariant,
+/// and an unobservable state settles by its stop's own cause.
+#[trace("TC-763")]
+#[test]
+fn a_refused_holds_atom_and_an_unobservable_state_settle_failed_with_their_own_code() {
+    use filament_exact::{BoundViolation, CardinalityBound, CollectionKind, Refusal as Kernel};
+
+    let failed = |refusal: ModelCheckRefusal| match model_refusal(refusal) {
+        Refusal::Failed(code) => code,
+        _ => panic!("expected failed"),
+    };
+    let above = Kernel::CardinalityOutOfBound {
+        violation: BoundViolation::AboveMaximum,
+        kind: CollectionKind::Set,
+        bound: CardinalityBound::new(0, 1).expect("a bound"),
+        count: 2,
+    };
+    assert_eq!(
+        failed(ModelCheckRefusal::AtomRefused(
+            ClauseOutcome::KernelRefused(above)
+        )),
+        CatalogCode::new("cardinality_out_of_bound", "above-maximum")
+    );
+    let family = CatalogCode::new("integer_out_of_domain", "outside-domain");
+    assert_eq!(
+        failed(ModelCheckRefusal::AtomRefused(
+            ClauseOutcome::FamilyRefused(family)
+        )),
+        family
+    );
+    assert_eq!(
+        failed(ModelCheckRefusal::AtomRefused(ClauseOutcome::NotBoolean)),
+        BROKEN
+    );
+    let exhausted = CatalogCode::new("resource_exhausted", "insufficient-next-charge");
+    assert_eq!(
+        failed(ModelCheckRefusal::StateUnobservable(
+            fsl_eval::simulation::ExpansionStop {
+                allocation_requested: None,
+                cause: exhausted,
+                limit: None
+            }
+        )),
+        exhausted
+    );
+    assert_eq!(
+        failed(ModelCheckRefusal::StateUnobservable(
+            fsl_eval::simulation::ExpansionStop {
+                allocation_requested: None,
+                cause: BROKEN,
+                limit: None
+            }
+        )),
+        BROKEN
+    );
+}
+
+/// FR-281's table: only a refusal whose own code is `unsupported_*` is
+/// `unsupported`; liveness and hyper request or engine defects are
+/// `failed`.
+#[trace("TC-763", "FR-281-AC-11")]
+#[test]
+fn model_refusals_are_unsupported_only_for_unsupported_codes() {
+    let unsupported = |refusal: ModelCheckRefusal| match model_refusal(refusal) {
+        Refusal::Unsupported(code) => Some(code.to_string()),
+        _ => None,
+    };
+    let failed = |refusal: ModelCheckRefusal| match model_refusal(refusal) {
+        Refusal::Failed(code) => Some(code.to_string()),
+        _ => None,
+    };
+    let not_yet = Some("unsupported_construct/not-yet-implemented".to_owned());
+    let broken = Some("runtime_invariant/established-invariant-broken".to_owned());
+    // QSL-2850: a routing fault is the engine's own (`failed`), never a form
+    // the spec defines and no engine builds.
+    for fault in [
+        ModelCheckRefusal::Hyper(HyperRefusal::FormNotDecided {
+            form: Some(filament_checked::model::hyper::HyperForm::StepRelation),
+        }),
+        ModelCheckRefusal::Hyper(HyperRefusal::NotSingleExistential { form: None }),
+    ] {
+        let shown = format!("{fault:?}");
+        assert_eq!(failed(fault), broken, "{shown}");
+    }
+    // The forms the spec defines and EN-1 does not build stay unbuilt.
+    for unbuilt in [
+        ModelCheckRefusal::ProtocolRefinement,
+        ModelCheckRefusal::ProtocolAbstractSide,
+        ModelCheckRefusal::FormNotDecided {
+            form: Some(filament_semantic_value::fairness::PropertyForm::Liveness),
+        },
+        ModelCheckRefusal::Hyper(HyperRefusal::FormNotDecided {
+            form: Some(filament_checked::model::hyper::HyperForm::Other {
+                reason:
+                    filament_checked::model::hyper::HyperUnsupported::ExistentialBeforeUniversal,
+            }),
+        }),
+    ] {
+        let shown = format!("{unbuilt:?}");
+        assert_eq!(unsupported(unbuilt), not_yet, "{shown}");
+    }
+    // Open question (FR-337 standing decision QSL-1092; FR-174 states no
+    // verdict): the current outcome is pinned, not decided.
+    assert_eq!(
+        unsupported(ModelCheckRefusal::CaptureRead {
+            clause: "c".to_owned(),
+            capture: "x".to_owned()
+        }),
+        not_yet
+    );
+    assert_eq!(
+        unsupported(ModelCheckRefusal::Hyper(
+            HyperRefusal::ConstraintUndefined {
+                cause: fsl_eval::temporal::UndefinedCause::Kernel(
+                    filament_exact::Undefined::DivisionByZero
+                )
+            }
+        )),
+        not_yet
+    );
+    assert_eq!(
+        unsupported(ModelCheckRefusal::FormNotDecided { form: None }),
+        not_yet
+    );
+    assert_eq!(
+        unsupported(ModelCheckRefusal::Hyper(HyperRefusal::FormNotDecided {
+            form: None
+        })),
+        not_yet
+    );
+    assert_eq!(
+        failed(ModelCheckRefusal::Liveness(
+            LivenessRefusal::UnknownOperation {
+                name: "op".to_owned()
+            }
+        )),
+        Some("invalid_runtime_input/invalid-value".to_owned())
+    );
+    assert_eq!(
+        failed(ModelCheckRefusal::Hyper(HyperRefusal::SubjectCount {
+            expected: 2,
+            found: 1
+        })),
+        Some("invalid_runtime_input/invalid-value".to_owned())
+    );
+    assert_eq!(
+        failed(ModelCheckRefusal::Hyper(HyperRefusal::UnknownOperation {
+            name: "op".to_owned()
+        })),
+        Some("invalid_runtime_input/invalid-value".to_owned())
+    );
+    assert_eq!(
+        failed(ModelCheckRefusal::Hyper(HyperRefusal::NoPartnerPath)),
+        Some("runtime_invariant/established-invariant-broken".to_owned())
+    );
+    assert_eq!(
+        failed(ModelCheckRefusal::UnknownConstraint {
+            name: "c".to_owned()
+        }),
+        Some("invalid_runtime_input/invalid-value".to_owned())
+    );
+    assert!(matches!(
+        model_refusal(ModelCheckRefusal::Admission(Box::new(
+            AdmissionFailure::Refused(Box::new(record(
+                Code::InvalidRuntimeInput,
+                "wrong-role-mapping",
+            )))
+        ))),
+        Refusal::Declined(..)
+    ));
+}
+
+/// FR-281's table for EN-4: a refused predicate is not intercepted, so
+/// `analyze` settles it as FR-192-AC-7's rows do (a family refusal by its
+/// own code, an exhausted meter `incomplete`/`limit-reached`, anything else
+/// broken), equal to the provider entry's record (FR-280); `NotStatistical`
+/// is a disposition; the rest settle through FR-192's map.
+#[trace("TC-763", "FR-281-AC-11")]
+#[test]
+fn statistical_refusals_follow_the_table() {
+    use filament_exact::{ChargePoint, Incomplete, Integer, LimitKind};
+
+    let settled = |source: &dyn Fn() -> StatisticalRefusal| match statistical_refusal(source()) {
+        EngineReport::Statistical(record, _) => {
+            let expected = settle_statistical_refusal(source()).expect("a terminal record");
+            assert_eq!(record.diagnostic, expected.diagnostic);
+            match (&record.value, &expected.value) {
+                (TerminalValue::Failed, TerminalValue::Failed) => {}
+                (
+                    TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                        limit: fsl_replay::ModelCheckLimit::EvaluationMeter { counter },
+                        value,
+                        required,
+                    }),
+                    TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                        limit:
+                            fsl_replay::ModelCheckLimit::EvaluationMeter {
+                                counter: expected_counter,
+                            },
+                        value: expected_value,
+                        required: expected_required,
+                    }),
+                ) => {
+                    assert_eq!(counter, expected_counter);
+                    assert_eq!(value, expected_value);
+                    assert_eq!(required, expected_required);
+                }
+                other => panic!("the original refusal table differs: {other:?}"),
+            }
+            *record
+        }
+        _ => panic!("expected the map's record"),
+    };
+    let outside = CatalogCode::new("integer_out_of_domain", "outside-domain");
+    let family =
+        settled(&|| StatisticalRefusal::PredicateRefused(ClauseOutcome::FamilyRefused(outside)));
+    assert!(matches!(family.value.native_value(), TerminalValue::Failed));
+    assert_eq!(family.diagnostic, Some(outside));
+
+    let exhausted = settled(&|| {
+        StatisticalRefusal::PredicateRefused(ClauseOutcome::Incomplete(Incomplete {
+            limit_kind: LimitKind::WorkUnits,
+            limit: 9,
+            consumed: 9,
+            next_charge: Integer::from(1_i64),
+            charge_point: ChargePoint::TextInputBytes,
+        }))
+    });
+    assert!(matches!(
+        exhausted.value,
+        TerminalValue::Incomplete(IncompleteCause::LimitReached { value: 9, .. })
+    ));
+
+    let broken = settled(&|| StatisticalRefusal::PredicateRefused(ClauseOutcome::NotBoolean));
+    assert!(matches!(broken.value.native_value(), TerminalValue::Failed));
+    assert_eq!(broken.diagnostic, Some(BROKEN));
+
+    let class = |refusal: StatisticalRefusal| match statistical_refusal(refusal) {
+        EngineReport::Refused(refusal) => code(&refusal),
+        _ => None,
+    };
+    assert_eq!(
+        class(StatisticalRefusal::Admission(Box::new(
+            AdmissionFailure::Refused(Box::new(record(
+                Code::InvalidRuntimeInput,
+                "wrong-role-mapping",
+            )))
+        ))),
+        Some("invalid_runtime_input/wrong-role-mapping".to_owned())
+    );
+}
+#[trace("FR-192-AC-7", "FSpec-FR-331-AC-74")]
+#[test]
+fn allocation_predicate_refusals_keep_the_original_owned_and_shared_source() {
+    use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+    use std::sync::Arc;
+
+    let owned_location = ExpressionLocation::at(ExpressionOwner::Expression, &[4, 1]);
+    let owned_chain = owned_location.chain_address();
+    let owned = statistical_refusal(StatisticalRefusal::PredicateRefused(
+        ClauseOutcome::Allocation {
+            requested: 41,
+            location: Some(owned_location),
+        },
+    ));
+    let EngineReport::Refused(Refusal::NativeStatistical(original)) = owned else {
+        panic!("an owned allocation predicate must retain its original refusal");
+    };
+    let (requested, location) = original.allocation().expect("allocation metadata");
+    assert_eq!(requested, 41);
+    let location = location.expect("original expression location");
+    assert_eq!(location.chain_address(), owned_chain);
+    assert_eq!(location.origin, ExpressionOwner::Expression);
+    assert_eq!(location.depth(), 2);
+    assert_eq!(location.last_index(), Some(1));
+    assert!(matches!(
+        original,
+        fsl_replay::settle::UnsettledRefusal::PredicateRefused(ClauseOutcome::Allocation { .. })
+    ));
+
+    let source = Arc::new(ClauseOutcome::Allocation {
+        requested: 43,
+        location: Some(ExpressionLocation::at(ExpressionOwner::Expression, &[7, 2])),
+    });
+    let shared = statistical_refusal(StatisticalRefusal::PredicateShared(Arc::clone(&source)));
+    let EngineReport::Refused(Refusal::NativeStatistical(original)) = shared else {
+        panic!("a shared allocation predicate must retain its original refusal");
+    };
+    let (requested, location) = original.allocation().expect("allocation metadata");
+    assert_eq!(requested, 43);
+    assert_eq!(location.unwrap().last_index(), Some(2));
+    let fsl_replay::settle::UnsettledRefusal::PredicateShared(actual) = original else {
+        panic!("the shared source variant must remain intact");
+    };
+    assert!(Arc::ptr_eq(&actual, &source));
+}
+
+#[trace("FR-259-AC-7", "FR-259-AC-8")]
+#[test]
+fn identity_resource_refusals_survive_every_translation_wrapper() {
+    use fsl_eval::automaton::{KeyRefusal, TranslationRefusal};
+    use fsl_eval::simulation::EncodingRefusal;
+    for error in [
+        EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
+            fsl_foundation::Setting::IdentityInputBytes,
+            1000,
+            1001,
+        )),
+        EncodingRefusal::Allocation { requested: 4096 },
+    ] {
+        for refusal in [
+            ModelCheckRefusal::Encoding(error.clone()),
+            ModelCheckRefusal::Key(KeyRefusal::Canonical(error.clone())),
+            ModelCheckRefusal::Item(ItemRefusal::Translation(TranslationRefusal::Key(
+                KeyRefusal::Canonical(error.clone()),
+            ))),
+        ] {
+            let Refusal::Identity(actual) = model_refusal(refusal) else {
+                panic!("typed identity resource refusal")
+            };
+            assert_eq!(actual, error);
+        }
+    }
+}
