@@ -14,8 +14,7 @@ use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreementExt as _;
 use fsl_replay_base::witness::ReplaySourceExt as _;
 use filament_exact::NodeKey;
 use filament_exact::{
-    evaluate_integer_arithmetic, Incomplete, Integer, IntegerArithmetic, IntegerInterval, Meter,
-    Origin, Outcome, Refusal, ScalarLimits, Value,
+    Incomplete, Integer, IntegerInterval, Origin, Outcome, Refusal, ScalarLimits, Value,
 };
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::diagnostic::Code;
@@ -23,9 +22,7 @@ use fsl_foundation::diagnostic::Code;
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 
-use crate::execute::ReplayRefusal;
 use crate::proof_result::scalar_agreement::{AgreedScalar, ScalarAgreement};
-use crate::proof_result::{IncompleteCause, InconclusiveCause, TerminalValue};
 use crate::request::decoder::ReplayRequestWire;
 use crate::result::{same_element, value_bytes};
 use crate::witness::ReplaySource;
@@ -161,11 +158,11 @@ impl ScalarOperand {
         }
     }
 
-    fn exact(&self) -> Integer {
+    pub(crate) fn exact(&self) -> Integer {
         Integer::from(self.value)
     }
 
-    fn admitted(&self) -> bool {
+    pub(crate) fn admitted(&self) -> bool {
         self.range.contains(&self.exact())
     }
 
@@ -515,99 +512,6 @@ pub enum GeneratedFault {
     ExecutionFault,
 }
 
-/// What an operator-level replay found. None of these is a `Refuted`
-/// result.
-#[derive(Debug)]
-pub enum OperatorParityResult {
-    /// The exact outcome and the generated one differ on the proof
-    /// projection: a lowering defect, a generator fault
-    /// (`TerminalValue::Failed`).
-    Diverged {
-        /// The exact outcome.
-        exact: ScalarOutcome,
-        /// The generated outcome, on the proof projection.
-        generated: ScalarOutcome,
-        /// The accounting charges the evaluation incurred.
-        charges: ScalarLimits,
-    },
-    /// The exact outcome equals the generated one: the counterexample does
-    /// not reproduce, which is `inconclusive` with
-    /// `InconclusiveCause::ScalarAgrees`, a harness defect.
-    Agrees {
-        /// The claim and the outcome both sides reached.
-        agreement: ScalarAgreement,
-        /// The accounting charges the evaluation incurred.
-        charges: ScalarLimits,
-    },
-    /// The native run was incomplete or failed: a generated-artifact fault
-    /// (`TerminalValue::Failed`), settled without any comparison.
-    GeneratedFault(GeneratedFault),
-    /// An operand is outside its range, so no outcome is compared.
-    RefusedInput(OperandRefusal),
-    /// The exact evaluation reached a limit before it produced an outcome.
-    Incomplete(Box<Incomplete>),
-    /// The proving context did not recompile to the claim's package, or the
-    /// claim's node or operator is not that package's: refused before any
-    /// evaluation, as FR-098's identity checks refuse.
-    Refused(Box<ReplayRefusal>),
-}
-
-/// What an operator-level replay settled, with the full claim identity
-/// carried through unchanged on every outcome, a refusal included.
-#[derive(Debug)]
-pub struct OperatorParityReport {
-    claim: OperatorIdentity,
-    result: OperatorParityResult,
-}
-
-impl OperatorParityReport {
-    pub(crate) fn new(claim: OperatorIdentity, result: OperatorParityResult) -> Self {
-        Self { claim, result }
-    }
-
-    /// The claim identity the request and claim carried: the obligation,
-    /// scalar node, operator, operands with their ranges, result range,
-    /// limits and generated outcome. A consumer checks `claim()` equals the
-    /// claim it sent.
-    pub fn claim(&self) -> &OperatorIdentity {
-        &self.claim
-    }
-
-    /// The obligation identity the request carried.
-    pub fn obligation(&self) -> ObligationIdentity {
-        self.claim.obligation.clone()
-    }
-
-    /// What the replay found.
-    pub fn result(&self) -> &OperatorParityResult {
-        &self.result
-    }
-
-    /// The terminal value this report settles ([`OperatorParityResult::terminal_value`]).
-    pub fn terminal_value(&self) -> TerminalValue {
-        self.result.terminal_value()
-    }
-}
-
-impl OperatorParityResult {
-    /// The terminal value this result settles: `Failed` for a divergence or
-    /// a generated-artifact fault, `Inconclusive(ScalarAgrees)` for an
-    /// agreement, `Inconclusive(ReplayRefused)` with `invalid_runtime_input`
-    /// for a refused operand and `Incomplete` for a reached limit.
-    pub fn terminal_value(&self) -> TerminalValue {
-        match self {
-            Self::Diverged { .. } | Self::GeneratedFault(_) => TerminalValue::Failed,
-            Self::Agrees { agreement, .. } => {
-                TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(agreement.clone()))
-            }
-            Self::RefusedInput(refusal) => {
-                TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(refusal.code()))
-            }
-            Self::Incomplete(_) => TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
-            Self::Refused(refusal) => TerminalValue::from(&**refusal),
-        }
-    }
-}
 
 /// An exact scalar evaluation: its outcome, or the limit it reached.
 pub(crate) enum Evaluated {
@@ -651,97 +555,6 @@ pub(crate) fn evaluated(outcome: Outcome<Value>) -> Result<Evaluated, InternalFa
     })
 }
 
-/// The comparison of an operator-level claim, once its proving context is
-/// admitted. Each operand is admitted against its range first (a miss is
-/// [`OperatorParityResult::RefusedInput`], with nothing evaluated); the
-/// filament-exact operator then runs on the operands under the claim's limits,
-/// with `result_range` as its result bound, and its outcome is compared with
-/// the generated one on the proof projection.
-///
-/// The caller projects the original evaluation meter into its accounting
-/// record after the operator runs and before its outcome is classified.
-///
-/// The only `Err` is a broken filament-exact invariant.
-#[implements("FR-357-AC-7", "FR-357-AC-8", "FR-357-AC-9", "FR-357-AC-10")]
-pub(crate) fn compare(
-    claim: &OperatorIdentity,
-    consumed: fn(&Meter) -> ScalarLimits,
-) -> Result<OperatorParityResult, InternalFault> {
-    let generated = match &claim.generated {
-        NativeOutcome::Completed(value) => ScalarOutcome::Value(Value::Integer(value.clone())),
-        NativeOutcome::RefusedOutOfRange => ScalarOutcome::OutOfRange,
-        NativeOutcome::Undefined => ScalarOutcome::Undefined,
-        NativeOutcome::Incomplete => {
-            return Ok(OperatorParityResult::GeneratedFault(
-                GeneratedFault::Incomplete,
-            ))
-        }
-        NativeOutcome::ExecutionFault => {
-            return Ok(OperatorParityResult::GeneratedFault(
-                GeneratedFault::ExecutionFault,
-            ))
-        }
-    };
-    let (first, second) = claim.operation.operands();
-    for (index, operand) in std::iter::once(first).chain(second).enumerate() {
-        if !operand.admitted() {
-            return Ok(OperatorParityResult::RefusedInput(OperandRefusal { index }));
-        }
-    }
-    let mut meter = Meter::new(claim.limits);
-    let range = &claim.result_range;
-    let outcome = match &claim.operation {
-        ScalarOperation::Add { left, right } => evaluate_integer_arithmetic(
-            IntegerArithmetic::Add(&left.exact(), &right.exact()),
-            Some(range),
-            &mut meter,
-        ),
-        ScalarOperation::Subtract { left, right } => evaluate_integer_arithmetic(
-            IntegerArithmetic::Subtract(&left.exact(), &right.exact()),
-            Some(range),
-            &mut meter,
-        ),
-        ScalarOperation::Multiply { left, right } => evaluate_integer_arithmetic(
-            IntegerArithmetic::Multiply(&left.exact(), &right.exact()),
-            Some(range),
-            &mut meter,
-        ),
-        ScalarOperation::Negate { operand } => evaluate_integer_arithmetic(
-            IntegerArithmetic::Negate(&operand.exact()),
-            Some(range),
-            &mut meter,
-        ),
-    };
-    let charges = consumed(&meter);
-    let exact = match evaluated(as_value(outcome))? {
-        Evaluated::Outcome(exact) => exact,
-        Evaluated::Incomplete(incomplete) => {
-            return Ok(OperatorParityResult::Incomplete(incomplete))
-        }
-    };
-    Ok(if !exact.same_as(&generated) {
-        OperatorParityResult::Diverged {
-            exact,
-            generated,
-            charges,
-        }
-    } else {
-        OperatorParityResult::Agrees {
-            agreement: scalar_agreement(ScalarClaim::Operator(Box::new(claim.clone())), exact),
-            charges,
-        }
-    })
-}
-
-/// A kernel integer outcome as a kernel value outcome.
-fn as_value(outcome: Outcome<Integer>) -> Outcome<Value> {
-    match outcome {
-        Outcome::Completed(integer) => Outcome::Completed(Value::Integer(integer)),
-        Outcome::Undefined(undefined) => Outcome::Undefined(undefined),
-        Outcome::Refused(refusal) => Outcome::Refused(refusal),
-        Outcome::Incomplete(incomplete) => Outcome::Incomplete(incomplete),
-    }
-}
 
 #[cfg(test)]
 mod terminal_record_tests;

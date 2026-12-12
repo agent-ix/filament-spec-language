@@ -1578,10 +1578,11 @@ pub use target::{
 // through this crate (ADR-011 FB-05).
 pub use fsl_foundation::node_wire::NodeWireError;
 pub use fsl_foundation::witness::SeparationStep;
+pub use execute::operator_parity::{OperatorParityReport, OperatorParityResult};
 pub use scalar::{
     CompositeEvidence, CompositeIdentity, CompositeParityClaim, EqualityOutcome, FalsifiedParity,
     GeneratedFault, NativeCause, NativeOutcome, NativeParityObservation, OperandIdentity,
-    OperandRefusal, OperatorClaim, OperatorIdentity, OperatorParityReport, OperatorParityResult,
+    OperandRefusal, OperatorClaim, OperatorIdentity,
     Refinement, ScalarAgreementView, ScalarClaim, ScalarOperand, ScalarOperation, ScalarOperator,
     ScalarOutcome, ValueClaim, ValueIdentity, VerifiedShadow,
 };

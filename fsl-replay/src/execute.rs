@@ -79,7 +79,7 @@ mod object_environment;
 
 pub(crate) mod composite_domain;
 pub(crate) mod composite_site;
-mod operator_parity;
+pub(crate) mod operator_parity;
 pub(crate) mod parity_identity;
 pub(crate) mod recompile;
 #[cfg(test)]
