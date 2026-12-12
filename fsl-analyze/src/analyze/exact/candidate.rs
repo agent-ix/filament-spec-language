@@ -275,6 +275,7 @@ impl<'a> CandidateBudget<'a> {
     pub(super) fn work_scope(&self) -> &WorkScope {
         self.work
     }
+    #[implements("FR-203-AC-29", "FR-204-AC-45")]
     pub(super) fn admission(&mut self) -> NativeProbabilityAdmission<'_> {
         NativeProbabilityAdmission::new(ProbabilityKeyAdmission::new(
             &mut self.meter,
@@ -689,12 +690,14 @@ pub(super) fn ranks_where(
     Ok(rank)
 }
 
+#[implements("FR-203-AC-29", "FR-204-AC-45")]
 fn tick(candidate: &mut CandidateBudget<'_>) -> Result<(), ProbabilityDocumentError> {
     let mut admission = candidate.admission();
     filament_exact::IntegerDecimalBudget::work(&mut admission, 1)
         .map_err(|_| admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied))
 }
 
+#[implements("FR-203-AC-29", "FR-204-AC-45")]
 pub(super) fn build_product(
     cx: &ProductCx<'_>,
     mut request: ProductRequest<'_>,

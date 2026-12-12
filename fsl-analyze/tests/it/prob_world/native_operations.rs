@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original native accounting views for caller-owned probability fixtures.
+use ix_trace_rs::implements;
 
 /// Native fixture operations borrowing the producer's original accounting scope.
 #[derive(Clone, Copy)]
@@ -10,6 +11,7 @@ impl fsl_analyze::exact_probabilistic::route::ProbabilityOperations
 {
     type Admission<'a> = NativeProbabilityAdmission<'a>;
 
+    #[implements("FR-204-AC-45")]
     fn admission<'a>(
         &self,
         meter: &'a mut filament_exact::Meter,
@@ -31,30 +33,35 @@ impl fsl_analyze::exact_probabilistic::route::ProbabilityOperations
 pub(crate) struct NativeProbabilityAdmission<'a>(fsl_replay::ProbabilityKeyAdmission<'a>);
 
 impl<'a> NativeProbabilityAdmission<'a> {
+    #[implements("FR-204-AC-45")]
     pub(crate) fn new(admission: fsl_replay::ProbabilityKeyAdmission<'a>) -> Self {
         Self(admission)
     }
 }
 
 impl filament_exact::Reservation for NativeProbabilityAdmission<'_> {
+    #[implements("FR-204-AC-45")]
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
         filament_exact::Reservation::reserve(&mut self.0, bytes)
     }
 }
 
 impl filament_canonical::Reservation for NativeProbabilityAdmission<'_> {
+    #[implements("FR-204-AC-45")]
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         filament_canonical::Reservation::reserve(&mut self.0, bytes)
     }
 }
 
 impl filament_exact::IntegerDecimalBudget for NativeProbabilityAdmission<'_> {
+    #[implements("FR-204-AC-45")]
     fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
         filament_exact::IntegerDecimalBudget::work(&mut self.0, units)
     }
 }
 
 impl fsl_eval::simulation::model::ModelKeyBudget for NativeProbabilityAdmission<'_> {
+    #[implements("FR-204-AC-45")]
     fn permit_key_allocation(
         &mut self,
         requested: usize,
@@ -62,6 +69,7 @@ impl fsl_eval::simulation::model::ModelKeyBudget for NativeProbabilityAdmission<
         fsl_eval::simulation::model::ModelKeyBudget::permit_key_allocation(&mut self.0, requested)
     }
 
+    #[implements("FR-204-AC-45")]
     fn initialize_key_storage(
         &mut self,
         initialized_bytes: usize,
@@ -72,6 +80,7 @@ impl fsl_eval::simulation::model::ModelKeyBudget for NativeProbabilityAdmission<
         )
     }
 
+    #[implements("FR-204-AC-45")]
     fn preserve_key_failure(
         &mut self,
         original: fsl_eval::simulation::model::ModelKeyError,
@@ -79,6 +88,7 @@ impl fsl_eval::simulation::model::ModelKeyBudget for NativeProbabilityAdmission<
         fsl_eval::simulation::model::ModelKeyBudget::preserve_key_failure(&mut self.0, original)
     }
 
+    #[implements("FR-204-AC-45")]
     fn integer(
         &mut self,
         value: &filament_exact::Integer,
@@ -86,6 +96,7 @@ impl fsl_eval::simulation::model::ModelKeyBudget for NativeProbabilityAdmission<
         fsl_eval::simulation::model::ModelKeyBudget::integer(&mut self.0, value)
     }
 
+    #[implements("FR-204-AC-45")]
     fn owned_storage(
         &mut self,
         units: u128,
@@ -95,6 +106,7 @@ impl fsl_eval::simulation::model::ModelKeyBudget for NativeProbabilityAdmission<
 }
 
 impl fsl_eval::simulation::model::ModelRestoreBudget for NativeProbabilityAdmission<'_> {
+    #[implements("FR-204-AC-45")]
     fn meter(&mut self) -> &mut filament_exact::Meter {
         fsl_eval::simulation::model::ModelRestoreBudget::meter(&mut self.0)
     }
@@ -103,18 +115,22 @@ impl fsl_eval::simulation::model::ModelRestoreBudget for NativeProbabilityAdmiss
 impl<'a> fsl_analyze::exact_probabilistic::route::ProbabilityFunding<'a>
     for NativeProbabilityAdmission<'a>
 {
+    #[implements("FR-204-AC-45")]
     fn cancel(&self) -> &'a filament_exact::Cancel {
         self.0.cancel()
     }
 
+    #[implements("FR-204-AC-45")]
     fn check_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied> {
         self.0.check_storage(bytes)
     }
 
+    #[implements("FR-204-AC-45")]
     fn reserve_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied> {
         self.0.reserve_storage(bytes)
     }
 
+    #[implements("FR-204-AC-45")]
     fn read_identity(
         &mut self,
         bytes: &[u8],
@@ -123,6 +139,7 @@ impl<'a> fsl_analyze::exact_probabilistic::route::ProbabilityFunding<'a>
         self.0.read_identity(bytes, identity)
     }
 
+    #[implements("FR-204-AC-45")]
     fn refusal(
         &mut self,
         error: fsl_eval::simulation::model::ModelKeyError,
@@ -130,6 +147,7 @@ impl<'a> fsl_analyze::exact_probabilistic::route::ProbabilityFunding<'a>
         self.0.refusal(error)
     }
 
+    #[implements("FR-204-AC-45")]
     fn expansion_refusal(
         &mut self,
         error: fsl_eval::simulation::model::ModelKeyExpansionError,
@@ -141,6 +159,7 @@ impl<'a> fsl_analyze::exact_probabilistic::route::ProbabilityFunding<'a>
 impl<'a> fsl_analyze::exact_probabilistic::route::FundedProbability<'a>
     for NativeProbabilityAdmission<'a>
 {
+    #[implements("FR-204-AC-45")]
     fn encode_identity(
         &mut self,
         value: &impl filament_canonical::Encode,
@@ -149,6 +168,7 @@ impl<'a> fsl_analyze::exact_probabilistic::route::FundedProbability<'a>
         self.0.encode_identity(value, identity)
     }
 
+    #[implements("FR-204-AC-45")]
     fn digital_key_with_delay(
         &mut self,
         input: fsl_replay::DigitalProductKeyInput,
@@ -169,6 +189,7 @@ impl<'a> fsl_analyze::exact_probabilistic::route::FundedProbability<'a>
         )
     }
 
+    #[implements("FR-204-AC-45")]
     fn general_region_key(
         &mut self,
         key: &fsl_replay::RegionKey,
@@ -194,6 +215,7 @@ impl<'a> fsl_analyze::exact_probabilistic::route::FundedProbability<'a>
         )
     }
 
+    #[implements("FR-204-AC-45")]
     fn clone_general_control(
         &mut self,
         control: &fsl_replay::GeneralLongRunControl,
