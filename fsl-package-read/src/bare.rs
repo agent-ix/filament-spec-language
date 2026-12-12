@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedPackageV2, ExactTypeProjection,
     ExactTypeProjectionError, FunctionForm, NativeJoinBudget, RequirementItemRow,
-    SelectedExactDeclarationForm, SelectedExactDeclarationRow,
+    ScalarTypeForm, SelectedExactDeclarationForm, SelectedExactDeclarationRow,
     SelectedExactFieldRow, SelectedExactIdentities, SelectedExactIdentity, SelectedSourceObjectRow,
     SelectedSourceObjects, SelectedSourceOperationRow, SelectedSourceOperations,
     SelectedSourceRecordRow, SelectedSourceUnionRow,
