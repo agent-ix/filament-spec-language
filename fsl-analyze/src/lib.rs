@@ -152,7 +152,7 @@ pub mod tie_rule;
 pub mod tl_adapter;
 pub mod tl_lowering_result;
 pub mod transfer_adapter;
-pub use fsl_engine_arms::value_check;
+pub mod value_check;
 pub mod zone_check;
 
 #[cfg(test)]

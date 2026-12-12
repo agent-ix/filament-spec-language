@@ -17,7 +17,7 @@ use ix_trace_rs::implements;
 use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::claim_family::claim_family;
 use crate::value_check::{
-    self, check_value, ValueOutcome, ValueRefusal, ValueReport, ValueRequest,
+    self, check_value, NativeValueTarget, ValueOutcome, ValueRefusal, ValueReport, ValueRequest,
 };
 
 pub(crate) fn invalid_input() -> Refusal {
@@ -45,7 +45,7 @@ pub fn value_item<'a>(
     index: RequestIndex,
     package: &CheckedPackage,
     claim: &OccurrenceKey,
-    selection: Result<ValueRequest<'a>, ValueCheckSelection>,
+    selection: Result<ValueRequest<NativeValueTarget<'a>>, ValueCheckSelection>,
 ) -> AnalyzeItem<'a> {
     value_item_in(
         index,
@@ -62,7 +62,7 @@ pub fn value_item<'a>(
 pub(crate) fn value_item_in<'a>(
     index: RequestIndex,
     family: Option<filament_checked::model::capability::DeclarationFamily>,
-    selection: Result<ValueRequest<'a>, ValueCheckSelection>,
+    selection: Result<ValueRequest<NativeValueTarget<'a>>, ValueCheckSelection>,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_engine(
         index,

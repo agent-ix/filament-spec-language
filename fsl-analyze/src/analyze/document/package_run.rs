@@ -4827,7 +4827,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                         item.request_index,
                         family,
                         Ok(crate::value_check::ValueRequest {
-                            target,
+                            target: crate::value_check::NativeValueTarget::new(target),
                             max_cases: item.options.max_cases,
                             reported: None,
                         }),
