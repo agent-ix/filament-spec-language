@@ -36,7 +36,7 @@ impl BarePackage<'_> {
             .saturating_add(equality.applications().len() as u128)
             .saturating_add(
                 (equality.facts().len() as u128)
-                    .saturating_mul(equality.applications().len() as u128 + 1),
+                    .saturating_mul((equality.applications().len() as u128).saturating_add(1)),
             );
         if native_row::work(budget, locus, work).is_err() {
             return false;
@@ -193,7 +193,7 @@ impl BarePackage<'_> {
             }
         }
         for (i, (held, fact)) in object.operations.iter().zip(facts).enumerate() {
-            if native_row::work(budget, locus, i as u128 + 1).is_err()
+            if native_row::work(budget, locus, (i as u128).saturating_add(1)).is_err()
                 || held.identity != fact.identity
                 || held.query != fact.query
                 || facts
@@ -231,37 +231,47 @@ impl BarePackage<'_> {
     // each supplied row. Also account for rows that are absent altogether.
     #[implements("FR-245-AC-16")]
     fn complete_declarations(&self, rows: &ReadIdentityRows, equality: &ReadEqualityRows) -> bool {
-        let mut declarations = 0;
+        let mut declarations = 0usize;
         let mut fields = 0usize;
-        let mut tuples = 0;
-        let mut unions = 0;
-        let mut source_records = 0;
-        let mut source_tuples = 0;
-        let mut source_unions = 0;
-        let mut units = 0;
+        let mut tuples = 0usize;
+        let mut unions = 0usize;
+        let mut source_records = 0usize;
+        let mut source_tuples = 0usize;
+        let mut source_unions = 0usize;
+        let mut units = 0usize;
         for node in &self.package.resolved_graph().nodes {
             let id = &node.node_id;
             let source = matches!(node.owner, Some(CheckedNodeOwner::Source { .. }));
             match self.package.node_kind(id) {
                 Some(CheckedNodeKind::Model(ModelForm::RecordValueType)) => {
                     if let Ok(record) = self.package.model_record_fields(id) {
-                        declarations += 1;
+                        declarations = declarations.saturating_add(1);
                         fields = fields.saturating_add(record.fields().len());
                     }
                 }
                 Some(CheckedNodeKind::Model(ModelForm::ObjectType)) => {
-                    declarations += usize::from(self.package.model_object_fields(id).is_ok());
+                    if self.package.model_object_fields(id).is_ok() {
+                        declarations = declarations.saturating_add(1);
+                    }
                 }
-                Some(CheckedNodeKind::Model(ModelForm::TupleValueType)) => tuples += 1,
-                Some(CheckedNodeKind::Model(ModelForm::VariantType)) => unions += 1,
-                Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Unit)) if source => units += 1,
+                Some(CheckedNodeKind::Model(ModelForm::TupleValueType)) => {
+                    tuples = tuples.saturating_add(1)
+                }
+                Some(CheckedNodeKind::Model(ModelForm::VariantType)) => {
+                    unions = unions.saturating_add(1)
+                }
+                Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Unit)) if source => {
+                    units = units.saturating_add(1)
+                }
                 Some(CheckedNodeKind::CompositeType(form))
                     if source && node.declaration.is_some() =>
                 {
                     match form {
-                        CompositeTypeForm::Record => source_records += 1,
-                        CompositeTypeForm::Tuple => source_tuples += 1,
-                        CompositeTypeForm::Union => source_unions += 1,
+                        CompositeTypeForm::Record => {
+                            source_records = source_records.saturating_add(1)
+                        }
+                        CompositeTypeForm::Tuple => source_tuples = source_tuples.saturating_add(1),
+                        CompositeTypeForm::Union => source_unions = source_unions.saturating_add(1),
                         _ => {}
                     }
                 }
@@ -283,7 +293,8 @@ impl BarePackage<'_> {
         let expected = self
             .package
             .checked_term_data()
-            .map_or(&[][..], |data| data.equality_decisions.as_slice());
+            .map(|data| data.equality_decisions.as_slice())
+            .unwrap_or_default();
         expected.len() == rows.applications().len()
             && expected.len() == self.equality.len()
             && expected
