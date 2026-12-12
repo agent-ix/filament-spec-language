@@ -69,6 +69,14 @@ item and exception item) are the arch-lint check's Rust data, and each entry
 there names the row, route or codec class of this requirement it belongs to.
 This requirement does not repeat them.
 
+For R-38 and R-39 the checker returns a verdict on the complete product
+or relation scope. R-40 requires the corresponding verdict on the admitted
+package scope. Both precede the empty-set decision and per-certificate
+checks. For R-42 the checker judges the proof basis even when the certificate
+is absent. These are check entries under the existing routes. For R-54 the
+checker constructs the existential alias from the admitted request and
+keeps the model system private to the checker subject.
+
 ## Behavior
 
 ### Classes of code
