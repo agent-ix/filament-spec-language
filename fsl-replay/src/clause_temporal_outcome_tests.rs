@@ -145,7 +145,8 @@ fn the_undefined_label_is_written_only_for_the_undefined_category() {
     assert_eq!(json[0]["result"], "undefined");
     assert_eq!(json[0]["cause"]["kind"], "insufficient-data");
 
-    let violated = fsl_replay_clause::test_support::undefined_finite_kernel_report();
+    let violated = fsl_replay_clause::test_support::undefined_finite_kernel_report()
+        .expect("the canonical finite Undefined source run succeeds");
     let (_, json) = monitor_json(&[("Undefined", &violated)]);
     assert_eq!(json[0]["result"], "refuted");
     assert_eq!(json[0]["cause"]["kind"], "undefined-evaluation");
@@ -216,7 +217,8 @@ fn violated_undefined_and_insufficient_data_items_carry_their_record_members() {
 
     let undefined = item_json(
         "Undefined",
-        &fsl_replay_clause::test_support::undefined_finite_kernel_report(),
+        &fsl_replay_clause::test_support::undefined_finite_kernel_report()
+            .expect("the canonical finite Undefined source run succeeds"),
     );
     assert_eq!(undefined["result"], "refuted");
     assert_eq!(undefined["category"], "violation");
@@ -441,7 +443,8 @@ fn valid_temporal_reports_have_no_witness_item_member() {
         TemporalVerdict::PendingWindow { .. }
     ));
 
-    let undefined = fsl_replay_clause::test_support::undefined_finite_kernel_report();
+    let undefined = fsl_replay_clause::test_support::undefined_finite_kernel_report()
+        .expect("the canonical finite Undefined source run succeeds");
     assert!(matches!(
         outcome(&undefined),
         TemporalVerdict::Undefined { .. }
@@ -672,7 +675,8 @@ fn only_a_temporal_violation_carries_decisive_information() {
     assert!(matches!(outcome(&pending), TemporalVerdict::Pending));
     assert!(pending.decisive.is_none());
 
-    let undefined = fsl_replay_clause::test_support::undefined_finite_kernel_report();
+    let undefined = fsl_replay_clause::test_support::undefined_finite_kernel_report()
+        .expect("the canonical finite Undefined source run succeeds");
     assert!(matches!(
         outcome(&undefined),
         TemporalVerdict::Undefined { at: 2, .. }

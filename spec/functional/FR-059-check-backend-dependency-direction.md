@@ -230,8 +230,10 @@ can also be enabled without `test`.
 AC-25 also admits one explicitly typed `test_support` item, distinct from a
 normal widening: `fsl_replay_clause::test_support::undefined_finite_kernel_report`.
 It is an ordinary public, default-off `test-support` operation with exactly no
-parameters, generics or receiver, returning the existing public
-`spine::clause::ClauseRunReport`. Its fixed canonical Undefined finite fixture
+parameters, generics or receiver. It returns
+`Result<spine::clause::ClauseRunReport, String>` with the original fixture
+failure text on error. Only the four test callers assert success.
+Its fixed canonical Undefined finite fixture
 uses the unchanged private source runner; no source, flag, callback, evidence,
 constructor or other configurable input is admitted. The record names its four
 actual registered facade test functions, which must call it directly. Missing,

@@ -62,19 +62,21 @@ pub(crate) fn document_ref_and_bytes(
     let bytes = build(&label);
     (label, bytes)
 }
+#[cfg(test)]
 #[path = "../../fsl-semantics/tests/support/receiver_frames.rs"]
 pub(crate) mod fixture;
 
 pub(crate) fn type_of(name: &str) -> String {
-    fixture::id(name)
+    format!("ix://{PACKAGE}/{name}")
 }
 
 pub(crate) fn population() -> String {
-    fixture::id("counters")
+    type_of("counters")
 }
 
 /// The unit selecting the fixture's package for `operations`, and its
 /// package input.
+#[cfg(test)]
 pub(crate) fn unit_and_packages(
     operations: &[&str],
 ) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
@@ -111,7 +113,7 @@ pub(crate) fn snapshot(
         "format": "filament.state.snapshot/v1",
         "identity": document_identity_json(label),
         "observation": observation,
-        "model": {"identity": fixture::PACKAGE},
+        "model": {"identity": PACKAGE},
         "populations": [{"population": population(), "complete": true, "objects": objects}],
     })
     .to_string()
@@ -121,6 +123,7 @@ pub(crate) const TEMPORAL_MOD_UNDEFINED: &str =
     "\nfunction temporal_mod_undefined using v(n: Integer): Boolean pure { 3 mod (2 - n) >= 0 }\n";
 /// The `Counter` unit and a request for `selection` over snapshots with
 /// `c1.value` at each of `values`, in the order the trace names them.
+#[cfg(test)]
 pub(crate) fn request_from_source(
     profile: &str,
     clauses: &str,
@@ -128,10 +131,39 @@ pub(crate) fn request_from_source(
     selection: impl FnOnce(&[DocumentRef]) -> ClauseRunSelection,
     values: &[i64],
 ) -> ClauseRunRequest {
-    let (text, packages) = unit_and_packages(&["noop"]);
+    try_request(profile, clauses, differential, selection, values).expect("valid temporal inputs")
+}
+
+// This one package and source are checked against the original TC-1043
+// builders in fixed_input_tests. No external test module is linked into the
+// feature build. The package still passes through the real intake operation.
+const PACKAGE: &str = "test/orders";
+
+pub(crate) fn fixed_unit() -> String {
+    format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         model Counters = {PACKAGE:?};\n\
+         post DoneNoop using v on Counters::Counter::noop {{ true }}\n"
+    )
+}
+
+fn try_request(
+    profile: &str,
+    clauses: &str,
+    differential: bool,
+    selection: impl FnOnce(&[DocumentRef]) -> ClauseRunSelection,
+    values: &[i64],
+) -> Result<ClauseRunRequest, String> {
+    let text = fixed_unit();
+    let document = include_bytes!("undefined_counter.json");
+    let packages = fsl_model_intake::package_input([document.as_slice()])
+        .map_err(|error| format!("counter package intake failed: {error:?}"))?;
     // The profile declaration belongs to the header, before any clause.
     let header = "profile v = \"filament.value.complete/v1\";\n";
-    assert!(text.contains(header), "{text}");
+    if !text.contains(header) {
+        return Err("counter source is missing the value profile".into());
+    }
     let mut text = text.replacen(header, &format!("{header}{profile}"), 1);
     text.push_str(clauses);
     let documents: Vec<(DocumentRef, Vec<u8>)> = values
@@ -147,7 +179,7 @@ pub(crate) fn request_from_source(
     let selection = selection(&labels);
     if differential {
         let ClauseRunSelection::Temporal { name, .. } = &selection else {
-            panic!("a differential case selects one temporal clause");
+            return Err("a differential case must select one temporal clause".into());
         };
         text = text
             .lines()
@@ -176,20 +208,29 @@ pub(crate) fn request_from_source(
     for (label, bytes) in documents {
         request.snapshots.insert(label.clone(), bytes);
     }
-    request
+    Ok(request)
 }
 pub(crate) fn over(key: &str) -> OverObject {
     OverObject {
-        population: fsl_semantics::model::key::PopulationKey::decode(fixture::id("counters")),
+        population: fsl_semantics::model::key::PopulationKey::decode(type_of("counters")),
         key: key.to_owned(),
     }
 }
 
+#[cfg(test)]
 pub(crate) fn temporal_clock_selections(
     identity: &fsl_foundation::SourceIdentity,
     path: &str,
     bytes: &[u8],
 ) -> Vec<fsl_package_base::TemporalClockSelection> {
+    try_clock_selections(identity, path, bytes).expect("valid temporal clock selections")
+}
+
+pub(crate) fn try_clock_selections(
+    identity: &fsl_foundation::SourceIdentity,
+    path: &str,
+    bytes: &[u8],
+) -> Result<Vec<fsl_package_base::TemporalClockSelection>, String> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use fsl_forms::DeclarationForm;
     use fsl_package::{ClockConfiguration, TemporalClockSelection};
@@ -201,50 +242,50 @@ pub(crate) fn temporal_clock_selections(
         bytes,
         fsl_cst::SyntaxLimits::default(),
     )
-    .expect("the test source parses");
-    let unit = fsl_forms::build_unit(&parsed).expect("the test source forms");
+    .map_err(|error| format!("counter source parse failed: {error:?}"))?;
+    let unit = fsl_forms::build_unit(&parsed)
+        .map_err(|error| format!("counter source forms failed: {error:?}"))?;
     let profiles = &unit.selections().profiles;
-    unit.forms()
-        .iter()
-        .filter_map(|form| {
-            let DeclarationForm::Temporal(clause) = form.form() else {
-                return None;
-            };
-            let selected = profiles
-                .iter()
-                .find(|profile| profile.selection.alias == clause.profile.alias)
-                .expect("the temporal profile is selected");
-            let clock = match selected.selection.identity.as_str() {
-                "filament.temporal.event-position.false-extension/v1" => {
-                    ClockConfiguration::EventPosition {
-                        sequence_authority: "counter-event-sequence".into(),
-                    }
+    let mut selections = Vec::new();
+    for form in unit.forms().iter() {
+        let DeclarationForm::Temporal(clause) = form.form() else {
+            continue;
+        };
+        let selected = profiles
+            .iter()
+            .find(|profile| profile.selection.alias == clause.profile.alias)
+            .ok_or_else(|| "the temporal profile is not selected".to_owned())?;
+        let clock = match selected.selection.identity.as_str() {
+            "filament.temporal.event-position.false-extension/v1" => {
+                ClockConfiguration::EventPosition {
+                    sequence_authority: "counter-event-sequence".into(),
                 }
-                "filament.temporal.timestamped-event.finite-window/v1" => {
-                    ClockConfiguration::TimestampedEvent {
-                        timestamp_unit: "ms".into(),
-                    }
+            }
+            "filament.temporal.timestamped-event.finite-window/v1" => {
+                ClockConfiguration::TimestampedEvent {
+                    timestamp_unit: "ms".into(),
                 }
-                "filament.temporal.fixed-sample.false-extension/v1" => {
-                    ClockConfiguration::FixedSample {
-                        epoch: fsl_package::ClockExactNumber::Integer {
-                            decimal: "0".into(),
-                        },
-                        period: fsl_package::ClockExactNumber::Integer {
-                            decimal: "1".into(),
-                        },
-                        unit: "sample".into(),
-                    }
+            }
+            "filament.temporal.fixed-sample.false-extension/v1" => {
+                ClockConfiguration::FixedSample {
+                    epoch: fsl_package::ClockExactNumber::Integer {
+                        decimal: "0".into(),
+                    },
+                    period: fsl_package::ClockExactNumber::Integer {
+                        decimal: "1".into(),
+                    },
+                    unit: "sample".into(),
                 }
-                _ => return None,
-            };
-            Some(fsl_package::temporal_clock_selection(
-                parsed.source().reference().clone(),
-                form.span(),
-                clock,
-            ))
-        })
-        .collect()
+            }
+            _ => continue,
+        };
+        selections.push(fsl_package::temporal_clock_selection(
+            parsed.source().reference().clone(),
+            form.span(),
+            clock,
+        ));
+    }
+    Ok(selections)
 }
 
 pub(crate) const UNDEFINED_PROFILE: &str =
@@ -254,8 +295,8 @@ pub(crate) const UNDEFINED_CLAUSE: &str =
      on origin { always[0,2] holds(temporal_mod_undefined(c.value)) }\n";
 
 /// The one canonical request shared by the four existing upper oracles.
-pub(crate) fn undefined_finite_request() -> ClauseRunRequest {
-    request_from_source(
+pub(crate) fn undefined_finite_request() -> Result<ClauseRunRequest, String> {
+    try_request(
         UNDEFINED_PROFILE,
         UNDEFINED_CLAUSE,
         false,

@@ -63,3 +63,19 @@ mod observed_temporal_fixture;
 #[cfg(test)]
 #[path = "../../fsl-replay-spine/src/spine/fixture_ids.rs"]
 mod fixture_ids;
+
+#[cfg(test)]
+mod fixed_input_tests {
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-059-AC-25")]
+    fn fixed_undefined_package_matches_the_original_builder() {
+        use crate::temporal_fixture::{fixture, fixed_unit, population, type_of, unit_and_packages};
+        let document = serde_json::to_vec(&fixture::document(&["noop"], &[])).unwrap();
+        assert_eq!(document, include_bytes!("undefined_counter.json").as_slice());
+        assert_eq!(fixed_unit(), unit_and_packages(&["noop"]).0);
+        assert_eq!(type_of("Counter"), fixture::id("Counter"));
+        assert_eq!(population(), fixture::id("counters"));
+    }
+}

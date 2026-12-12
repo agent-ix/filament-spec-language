@@ -266,7 +266,7 @@ fn valid_definition(definitions: &Tree) -> bool {
             let returns_report = matches!(&signature.output, syn::ReturnType::Type(_, ty)
                 if matches!(ty.as_ref(), syn::Type::Path(path)
                     if path.qself.is_none() && path.path.to_token_stream().to_string().replace(' ', "")
-                        == "crate::spine::clause::ClauseRunReport"));
+                        == "Result<crate::spine::clause::ClauseRunReport,String>"));
             definition.public && definition.gated && !definition.test
                 && !definition.item.attrs.iter().any(|attr| attr.meta.to_token_stream()
                     .to_string().replace(' ', "") == "doc(hidden)")
@@ -361,7 +361,7 @@ pub fn check(
     let mut definitions = Tree::default();
     definitions.read(&definer.join("src/lib.rs"))?;
     if !valid_definition(&definitions) {
-        problems.push(format!("{item}: requires a public test-support-gated no-input function returning the existing public ClauseRunReport"));
+        problems.push(format!("{item}: requires a public test-support-gated no-input function returning Result with the existing public ClauseRunReport and String error"));
     }
     if !default_off(definer)? {
         problems.push(format!(
@@ -450,7 +450,7 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
-    const DEFINITION: &str = "pub fn undefined_finite_kernel_report() -> crate::spine::clause::ClauseRunReport { todo!() }";
+    const DEFINITION: &str = "pub fn undefined_finite_kernel_report() -> Result<crate::spine::clause::ClauseRunReport, String> { todo!() }";
     const LIB: &str = "#[cfg(feature = \"test-support\")] pub mod test_support; pub mod spine { pub mod clause { pub struct ClauseRunReport; } }";
 
     fn write(root: &Path, path: &str, text: &str) {
@@ -537,6 +537,8 @@ mod tests {
             DEFINITION.replace("report()", "report(source: &str)"),
             DEFINITION.replace("report()", "report<T>()"),
             DEFINITION.replace("crate::spine::clause::ClauseRunReport", "()"),
+            DEFINITION.replace("String>", "()>"),
+            DEFINITION.replace("Result<", "").replace(", String>", ""),
             DEFINITION.replace("pub fn", "pub(crate) fn"),
             format!("#[doc(hidden)] {DEFINITION}"),
             String::new(),
