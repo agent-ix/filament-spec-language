@@ -356,7 +356,7 @@ mod strategy;
 mod structure;
 pub use crate::spine::protocol_premises::protocol_premises_from_view;
 pub use artifact::*;
-pub use self::counterexample::{
+pub use counterexample::{
     projection_counterexample_wire, realizability_counterexample_wire,
     ProtocolAnalysisCounterexample,
 };
