@@ -285,14 +285,20 @@ facade. Every site in the Context table is cut before the writer is extracted:
    their node references and application inventory, rejects duplicate,
    contradictory, incomplete or inconsistent rows, and uses them only as
    joins; it does not trust a producer-computed verdict or derived model.
-   A structurally valid alternate declaration row can still join: changing
-   its `original_identity` while retaining the held structural node and exact
-   identity changes the name the bare model gives that record. Since the
-   bytes do not authenticate the row's source-operation provenance, a
-   producer can therefore change a name used by model intake and potentially
-   change which model a claim reaches. This is the residual acceptance risk.
-   Deriving these rows from a future wire format that carries the required
-   identities is the follow-up, not a writer call from the checker.
+   The package-native join rejects a model declaration row whose
+   `original_identity` differs from the admitted declaration at its held
+   structural node. It does accept a swap of the `record_key` values on two
+   held source-record rows when both keys are valid package nodes. That
+   producer-supplied association changes which record key the bare model
+   assigns to each source record and can change which model a claim reaches.
+   The checker validates the rows' package references and completeness, but
+   the package does not authenticate that this key-to-record association came
+   from the source operation that emitted the package. The two-row swap is
+   pinned by a test that shows the changed model-world mapping. This semantic
+   residual is separate from the accepted `RawSourceRef` diagnostic-
+   attribution choice above. Deriving these associations from a future wire
+   format that carries the required identities is the follow-up, not a writer
+   call from the checker.
 
 To agree on QSL-4425 before the rank-2 extraction:
 

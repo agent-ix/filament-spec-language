@@ -641,26 +641,18 @@ impl<'p> BarePackage<'p> {
             &supplied_exact_declarations,
             supply.identities.declarations().len(),
         ) {
-            eprintln!(
-                "gate exact declarations failed required={} supplied={}",
-                required_exact_declarations.len(),
-                supplied_exact_declarations.len()
-            );
             return false;
         }
         let mut required_model_fields = BTreeSet::new();
         for node in &required_model_records {
             let Some(record_key) = graph.as_ref().and_then(|graph| graph.key(node).ok()) else {
-                eprintln!("gate model graph key failed {node:?}");
                 return false;
             };
             let Ok(record) = self.package.model_record_fields(node) else {
-                eprintln!("gate model_record_fields failed {node:?}");
                 return false;
             };
             for field in record.fields() {
-                let Ok(member) =
-                    MemberId::new(MemberOwner::Node(record_key.clone()), field.identity())
+                let Ok(member) = MemberId::new(MemberOwner::Node(record_key.clone()), field.name())
                 else {
                     return false;
                 };
@@ -676,11 +668,6 @@ impl<'p> BarePackage<'p> {
         if supplied_model_fields.len() != supply.identities.fields().len()
             || supplied_model_fields != required_model_fields
         {
-            eprintln!(
-                "gate model fields failed required={} supplied={}",
-                required_model_fields.len(),
-                supplied_model_fields.len()
-            );
             return false;
         }
         let supplied_source_records: BTreeSet<_> = supply
@@ -694,11 +681,6 @@ impl<'p> BarePackage<'p> {
             &supplied_source_records,
             supply.identities.source_records().len(),
         ) {
-            eprintln!(
-                "gate source records failed required={} supplied={}",
-                required_source_records.len(),
-                supplied_source_records.len()
-            );
             return false;
         }
         let supplied_source_tuples: BTreeSet<_> = supply
@@ -712,11 +694,6 @@ impl<'p> BarePackage<'p> {
             &supplied_source_tuples,
             supply.identities.source_tuples().len(),
         ) {
-            eprintln!(
-                "gate source tuples failed required={} supplied={}",
-                required_source_tuples.len(),
-                supplied_source_tuples.len()
-            );
             return false;
         }
         let supplied_source_unions: BTreeSet<_> = supply
@@ -730,11 +707,6 @@ impl<'p> BarePackage<'p> {
             &supplied_source_unions,
             supply.identities.source_unions().len(),
         ) {
-            eprintln!(
-                "gate source unions failed required={} supplied={}",
-                required_source_unions.len(),
-                supplied_source_unions.len()
-            );
             return false;
         }
         let supplied_model_tuples: BTreeSet<_> = supply
@@ -793,11 +765,6 @@ impl<'p> BarePackage<'p> {
             &supplied_units,
             equality.source_units().len(),
         ) {
-            eprintln!(
-                "gate source units failed required={} supplied={}",
-                required_source_units.len(),
-                supplied_units.len()
-            );
             return false;
         }
         let complete = equality_application_inventory_matches(&expected_rows, &supplied_rows)
@@ -805,14 +772,6 @@ impl<'p> BarePackage<'p> {
             && expected
                 .iter()
                 .all(|row| matches!(self.equality.get(&row.application), Some(Ok(_))));
-        if !complete {
-            eprintln!(
-                "gate equality failed expected={} supplied={} joined={}",
-                expected_rows.len(),
-                supplied_rows.len(),
-                self.equality.len()
-            );
-        }
         complete
     }
 
