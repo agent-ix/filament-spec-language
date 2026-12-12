@@ -12,7 +12,7 @@ use fsl_replay_base::model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind, StepMark,
 };
 use fsl_replay_base::model_check::hyper_outcome::{BoundCovers, HyperOutcome};
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 use super::{
     exhausted, fault, tree_path, widen, InstanceRun, Positions, ProductStateId, RetainedEdge, Run,

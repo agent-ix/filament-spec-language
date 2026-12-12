@@ -84,9 +84,9 @@ use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, Lasso, ModelStep, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
     UndefinedLocus, UndefinedSite,
 };
-use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
 use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, RunStats};
-use fsl_replay_base::proof_result::IncompleteCause;
+use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 use ix_trace_rs::implements;
 

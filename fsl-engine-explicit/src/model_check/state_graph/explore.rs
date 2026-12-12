@@ -52,14 +52,14 @@ use fsl_replay_base::model_check::counterexample::{
     UndefinedSite,
 };
 use fsl_replay_base::model_check::item::ItemRefusal;
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
 use fsl_replay_base::model_check::outcome::{
     ModelCheckOutcome, ReductionCause, RunStats, UndecidedCause,
 };
 use fsl_replay_base::model_check::state_graph::OpenCause;
 use fsl_replay_base::proof_result::proof_certificate::{ClosureCertificate, ProductStateRef};
 use fsl_replay_base::proof_result::state_graph_record::{GraphUndefined, RunEnd};
-use fsl_replay_base::proof_result::IncompleteCause;
+use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 use super::super::ample::Por;
 use super::{

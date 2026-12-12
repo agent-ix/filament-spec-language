@@ -150,14 +150,15 @@ use fsl_replay_base::model_check::counterexample::{
 };
 use fsl_replay_base::model_check::identity::{ClauseIdentity, ClauseRootRefusal};
 use fsl_replay_base::model_check::item::{Instance, ItemRefusal, ModelCheckItem};
-use fsl_replay_base::model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::limits::meter_bound;
+use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
 use fsl_replay_base::model_check::outcome::{
     MemoryCause, ModelCheckOutcome, ReductionCause, RunStats, UndecidedCause,
 };
 use fsl_replay_base::proof_result::proof_certificate::ProofCertificate;
-use fsl_replay_base::proof_result::{
-    AppliedReduction, IncompleteCause, InstanceBound, MemoryBound, MemoryBoundMember, Proviso,
-};
+use fsl_replay_base::proof_result::{InstanceBound, MemoryBound, MemoryBoundMember};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 use ix_trace_rs::implements;
 

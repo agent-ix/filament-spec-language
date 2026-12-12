@@ -33,8 +33,8 @@ use fsl_eval::simulation::{
 };
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::counterexample::ModelStep;
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
 use fsl_replay_base::model_check::state_graph::{GraphWitness, ModelPath, WitnessSource};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 use super::{
     budget_is_ceiling, cancelled, expansion_stop, fault, sampler, step_ceiling, stopped,

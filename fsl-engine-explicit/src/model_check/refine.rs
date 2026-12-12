@@ -67,19 +67,19 @@ use fsl_replay_base::certificate::simulation::vocabulary::{
     CertifiedEdge, CertifiedPosition, SimulationCertificate,
 };
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+use fsl_replay_base::model_check::counterexample::RefinementFailure;
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, Lasso, ModelStep, TemporalCounterexample, UndefinedEvaluation,
     UndefinedLocus,
 };
-use fsl_replay_base::model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::limits::meter_bound;
 use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, RunStats, UndecidedCause};
 use fsl_replay_base::proof_result::assumption_witness::{
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
     AssumptionTarget, PairedAssumptionPath, PairedAssumptionStep, ProtocolAssumptionReason,
     ProtocolAssumptionWitness, ProtocolClassKey,
 };
-use fsl_replay_base::proof_result::refinement_values::{RefinementFailure, Undetermined};
-use fsl_replay_base::proof_result::IncompleteCause;
+use fsl_replay_base::proof_result::refinement_values::Undetermined;
 use fsl_replay_base::refinement::failure::vocabulary::{
     ProtocolPathRef, ProtocolTrace, StepResult, StepVerdict, Taken,
 };
@@ -94,6 +94,8 @@ use fsl_replay_base::refinement::vocabulary::{
     AbstractInitial, CandidateFairState, CandidateFairStep, CandidateLivenessError,
     ProtocolCandidate, ProtocolSystemsRefusal, SubjectRefusal,
 };
+use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use ix_trace_rs::implements;
 
 use super::check::{not_simulated, widen, BOUND_POSITIONS};

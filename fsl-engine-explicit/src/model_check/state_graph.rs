@@ -47,15 +47,17 @@ use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::graph_settle::vocabulary::{
     StateGraphMethod, StateGraphSettlementContext,
 };
-use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit, DEFAULT_WITNESS_SEED};
+use fsl_replay_base::model_check::limits::DEFAULT_WITNESS_SEED;
 use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
+use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
 use fsl_replay_base::model_check::state_graph::{
     OpenCause, StateGraphInstanceOutcome, StateGraphOutcome,
 };
 use fsl_replay_base::outcome::accounting::{AccountingError, AccountingMethod, ItemAccounting};
-use fsl_replay_base::proof_result::graph_replay_values::GraphReplayResult;
 use fsl_replay_base::proof_result::state_graph_record::{GraphUndefined, RunEnd, StateGraphRecord};
-use fsl_replay_base::proof_result::{AppliedReduction, IncompleteCause, Proviso};
+use fsl_replay_base::result::replay_values::GraphReplayResult;
+use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_route::reductions::Reductions;
 use fsl_semantics::model::footprint::SymbolicLocation;
 
@@ -1503,7 +1505,7 @@ fn no_instance() -> StateGraphInstanceOutcome {
 
 #[cfg(test)]
 mod fingerprint_tests {
-    use fsl_replay_base::proof_result::state_graph_certificate::StateGraphCertificate;
+    use fsl_replay_base::model_check::state_graph_certificate::StateGraphCertificate;
     use ix_trace_rs::trace;
 
     use super::{fingerprint_clean_outcome, StateGraphOutcome};
