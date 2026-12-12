@@ -4,7 +4,9 @@
 use super::*;
 use crate::exact_probabilistic::region::Region;
 use fsl_eval::simulation::model::ModelSimState;
-use fsl_replay::{ClockPlace, DigitalTail, RegionClock, RegionKey};
+use fsl_replay::RegionKey;
+use fsl_replay_base::probability_certificate::region_key::types::{ClockPlace, RegionClock};
+use fsl_replay_base::probability_certificate::vocabulary::DigitalTail;
 
 impl SourceGraph {
     /// Query the whole physical region of an actual Ready position. The
@@ -78,29 +80,29 @@ impl SourceGraph {
             .system()
             .state_key_bytes_with_budget(model, IdentityLimits::default(), admission, cancel)
             .map_err(|error| super::super::source_admission_refusal(admission.refusal(error)))?;
-        let key = RegionKey {
-            binding: None,
-            discrete: JsonValue::Null,
-            unit: JsonValue::Null,
-            scale: source_grid.scale,
-            clocks,
-            claim_clocks: Vec::new(),
-            tail: DigitalTail::Running,
-            monitor: None,
-            accumulator: None,
-            pending: None,
-            corner: None,
-        }
-        .encode_from_canonical_with_budget(
-            &model_bytes,
-            &self.clock_identities,
-            None,
-            &timed.source().unit_node(),
-            IdentityLimits::default(),
-            admission,
-            cancel,
-        )
-        .map_err(|error| super::super::source_admission_refusal(admission.refusal(error)))?;
+        let key = admission
+            .ordinary_region_key(
+                &RegionKey {
+                    binding: None,
+                    discrete: JsonValue::Null,
+                    unit: JsonValue::Null,
+                    scale: source_grid.scale,
+                    clocks,
+                    claim_clocks: Vec::new(),
+                    tail: DigitalTail::Running,
+                    monitor: None,
+                    accumulator: None,
+                    pending: None,
+                    corner: None,
+                },
+                &model_bytes,
+                &self.clock_identities,
+                None,
+                &timed.source().unit_node(),
+                IdentityLimits::default(),
+                cancel,
+            )
+            .map_err(|error| super::super::source_admission_refusal(admission.refusal(error)))?;
         admission
             .reserve_storage(u64::try_from(key.as_bytes().len()).unwrap_or(u64::MAX))
             .map_err(|_| {

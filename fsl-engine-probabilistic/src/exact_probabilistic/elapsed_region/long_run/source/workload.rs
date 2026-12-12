@@ -105,7 +105,9 @@ where
                 .region
                 .caps()
                 .len()
-                .saturating_mul(std::mem::size_of::<fsl_replay::ClockPlace>()),
+                .saturating_mul(std::mem::size_of::<
+                    fsl_replay_base::probability_certificate::region_key::types::ClockPlace,
+                >()),
         )?;
         let places = geometry.region.places();
         let timed = self.timed;
@@ -160,21 +162,21 @@ where
                 (None, None) if origin(left) == origin(right) => true,
                 (None, None) => match (coordinate(origin(left)), coordinate(origin(right))) {
                     (
-                        Some(fsl_replay::ClockPlace::Integer(l)),
-                        Some(fsl_replay::ClockPlace::Integer(r)),
+                        Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Integer(l)),
+                        Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Integer(r)),
                     ) => l == r,
                     (
-                        Some(fsl_replay::ClockPlace::Open {
+                        Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open {
                             integer: l,
                             class: lc,
                         }),
-                        Some(fsl_replay::ClockPlace::Open {
+                        Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open {
                             integer: r,
                             class: rc,
                         }),
                     ) => l == r && lc == rc,
-                    (Some(fsl_replay::ClockPlace::Saturated), _)
-                    | (_, Some(fsl_replay::ClockPlace::Saturated))
+                    (Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Saturated), _)
+                    | (_, Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Saturated))
                     | (None, _)
                     | (_, None) => return Ok(None),
                     _ => false,
@@ -186,14 +188,14 @@ where
                         origin(right)
                     };
                     match coordinate(from) {
-                        Some(fsl_replay::ClockPlace::Integer(ticks)) => {
+                        Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Integer(ticks)) => {
                             let factor = Rational::from_integer(Integer::from(self.scale));
                             let scaled =
                                 self.arithmetic(RationalArithmetic::Multiply(value, &factor))?;
                             scaled == Rational::from_integer(Integer::from(*ticks))
                         }
-                        Some(fsl_replay::ClockPlace::Open { .. }) => false,
-                        Some(fsl_replay::ClockPlace::Saturated) | None => return Ok(None),
+                        Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open { .. }) => false,
+                        Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Saturated) | None => return Ok(None),
                     }
                 }
             };

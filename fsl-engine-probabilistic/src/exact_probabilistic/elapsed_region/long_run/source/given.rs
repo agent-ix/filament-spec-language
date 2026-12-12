@@ -5,7 +5,9 @@ use filament_checked::model::probabilistic::DelayDistribution;
 use filament_exact::{Integer, Rational, RationalArithmetic};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::ModelRestoreBudget;
-use fsl_replay::{ClockPlace, DigitalTail, GeneralLongRunControl};
+use fsl_replay::GeneralLongRunControl;
+use fsl_replay_base::probability_certificate::region_key::types::ClockPlace;
+use fsl_replay_base::probability_certificate::vocabulary::DigitalTail;
 use ix_trace_rs::implements;
 
 use super::super::Geometry;
@@ -20,8 +22,10 @@ where
     K: FnMut(
         &Position,
         &mut A,
-    )
-        -> Result<fsl_replay::ProbabilityProductKey, fsl_replay::ProbabilityDocumentError>,
+    ) -> Result<
+        fsl_replay_base::product_action::ProbabilityProductKey,
+        fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError,
+    >,
 {
     #[implements("FR-196-AC-31", "FR-204-AC-45")]
     pub(super) fn arithmetic(
@@ -31,10 +35,10 @@ where
         self.work(1)?;
         let bits = filament_exact::rational_arithmetic_bits(operation)
             .to_u64()
-            .ok_or(fsl_replay::ProbabilityDocumentError::KeySizeOverflow)?;
+            .ok_or(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::KeySizeOverflow)?;
         self.reserve(
             usize::try_from(bits.div_ceil(8))
-                .map_err(|_| fsl_replay::ProbabilityDocumentError::KeySizeOverflow)?,
+                .map_err(|_| fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::KeySizeOverflow)?,
         )?;
         let value = match filament_exact::evaluate_rational_arithmetic(
             operation,
@@ -45,11 +49,11 @@ where
             filament_exact::Outcome::Incomplete(error) => {
                 self.work(0)?;
                 return Err(
-                    fsl_replay::ProbabilityDocumentError::Accounting(Box::new(error)).into(),
+                    fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::Accounting(Box::new(error)).into(),
                 );
             }
             filament_exact::Outcome::Refused(_) | filament_exact::Outcome::Undefined(_) => {
-                return Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch.into());
+                return Err(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::ObjectiveMismatch.into());
             }
         };
         super::super::check_scalar(value.max_part_bits(), self.limits.scalar_bits)?;
@@ -69,7 +73,7 @@ where
         let model = std::rc::Rc::clone(&self.source.positions[at].model);
         let physical = self.representative_of(&model, geometry)?;
         let duration = Rational::new(Integer::from(ticks), Integer::from(self.scale))
-            .map_err(|_| fsl_replay::ProbabilityDocumentError::ObjectiveMismatch)?;
+            .map_err(|_| fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::ObjectiveMismatch)?;
         if self.timed.delay(&physical, &duration)?.is_none() {
             return Ok(None);
         }
@@ -90,7 +94,7 @@ where
                     .map(|integer| ClockPlace::Open { integer, class }),
                 ClockPlace::Saturated => Some(ClockPlace::Saturated),
             }
-            .ok_or(fsl_replay::ProbabilityDocumentError::KeySizeOverflow)?;
+            .ok_or(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::KeySizeOverflow)?;
             let translated = match translated {
                 ClockPlace::Integer(value) if value >= *cap => ClockPlace::Saturated,
                 ClockPlace::Open { integer, .. } if integer >= cap - 1 => ClockPlace::Saturated,
@@ -110,14 +114,14 @@ where
             if let ClockPlace::Open { class, .. } = place {
                 *class = u32::try_from(
                     classes.iter().position(|value| value == class).ok_or(
-                        fsl_replay::ProbabilityDocumentError::MalformedMember("clocks"),
+                        fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::MalformedMember("clocks"),
                     )? + 1,
                 )
-                .map_err(|_| fsl_replay::ProbabilityDocumentError::KeySizeOverflow)?;
+                .map_err(|_| fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::KeySizeOverflow)?;
             }
         }
         let region = Region::of(geometry.region.caps(), &places).ok_or(
-            fsl_replay::ProbabilityDocumentError::MalformedMember("clocks"),
+            fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::MalformedMember("clocks"),
         )?;
         let mut corner = Vec::new();
         for (value, cap) in geometry.corner.iter().zip(geometry.region.caps()) {
@@ -125,12 +129,12 @@ where
             let value = value
                 .checked_add(ticks)
                 .map(|value| value.min(cap - 1))
-                .ok_or(fsl_replay::ProbabilityDocumentError::KeySizeOverflow)?;
+                .ok_or(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::KeySizeOverflow)?;
             Self::reserve_capacity(&mut self.admission, &mut corner, 1)?;
             corner.push(value);
         }
         if !region.corners().contains(&corner) {
-            return Err(fsl_replay::ProbabilityDocumentError::MalformedMember("corner").into());
+            return Err(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::MalformedMember("corner").into());
         }
         Ok(Some(Geometry {
             live: Self::copied_scalars(&mut self.admission, &geometry.live)?,
@@ -164,7 +168,7 @@ where
                 continue;
             };
             let DelayDistribution::Discrete(support) = declaration.distribution() else {
-                return Err(fsl_replay::ProbabilityDocumentError::Unsupported.into());
+                return Err(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::Unsupported.into());
             };
             let mut eligible = SourceMap::new(true);
             let mut mass = zero();
@@ -175,7 +179,7 @@ where
                     continue;
                 }
                 let ticks = crate::exact_probabilistic::digital::units(duration, self.scale)
-                    .ok_or(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch)?;
+                    .ok_or(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::ObjectiveMismatch)?;
                 let geometry = self.cloned_geometry(at)?;
                 let Some(after) = self.after_given(at, &geometry, ticks)? else {
                     continue;
@@ -302,17 +306,17 @@ where
         self.record_enabled(at)?;
         let original = &self.source.positions[at].control;
         if !matches!(original, GeneralLongRunControl::Given { .. }) {
-            return Err(fsl_replay::ProbabilityDocumentError::MalformedMember("state").into());
+            return Err(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::MalformedMember("state").into());
         }
         let GeneralLongRunControl::Given { held, ready, given } = self
             .admission
             .clone_general_control(original, IdentityLimits::default())
             .map_err(|error| Error::Document(self.admission.refusal(error)))?
         else {
-            return Err(fsl_replay::ProbabilityDocumentError::MalformedMember("state").into());
+            return Err(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::MalformedMember("state").into());
         };
         let bound = given.iter().map(|(_, delay)| *delay).min().ok_or(
-            fsl_replay::ProbabilityDocumentError::MalformedMember("state"),
+            fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::MalformedMember("state"),
         )?;
         let mut geometry = self.cloned_geometry(at)?;
         let count = geometry.live.len();
@@ -321,7 +325,7 @@ where
         let mut caps = Self::copied_scalars(&mut self.admission, geometry.region.caps())?;
         let cap = bound
             .checked_add(1)
-            .ok_or(fsl_replay::ProbabilityDocumentError::KeySizeOverflow)?;
+            .ok_or(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::KeySizeOverflow)?;
         Self::reserve_capacity(&mut self.admission, &mut caps, 1)?;
         caps.push(cap);
         let mut origins = Self::retained_buffer(&mut self.admission, count)?;
@@ -332,14 +336,14 @@ where
         let (region, corner) = geometry
             .region
             .post_at_corner(&geometry.corner, &caps, &origins, &[(count, 0)])
-            .ok_or(fsl_replay::ProbabilityDocumentError::MalformedMember(
+            .ok_or(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::MalformedMember(
                 "clocks",
             ))?;
         geometry.region = region;
         geometry.corner = corner;
         let model = std::rc::Rc::clone(&self.source.positions[at].model);
         let ready_at = Self::known_id(&self.known, &mut self.admission, ready.as_bytes())?.ok_or(
-            fsl_replay::ProbabilityDocumentError::MalformedMember("state"),
+            fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::MalformedMember("state"),
         )?;
         self.reserve_region(&geometry.region)?;
         self.reserve_corners(&geometry.region)?;
@@ -363,7 +367,7 @@ where
                     phase: self.source.positions[at].phase,
                     control: GeneralLongRunControl::Fire {
                         held,
-                        ready: fsl_replay::ProbabilityProductKey::from_canonical_bytes(
+                        ready: fsl_replay_base::product_action::ProbabilityProductKey::from_canonical_bytes(
                             Self::copy_key_bytes(&mut self.admission, ready.as_bytes())?,
                         ),
                         given: {
@@ -434,7 +438,7 @@ where
         if complete {
             Ok(())
         } else {
-            Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch.into())
+            Err(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::ObjectiveMismatch.into())
         }
     }
 
@@ -442,10 +446,10 @@ where
     pub(super) fn wait_given(&mut self, at: usize) -> Result<(), Error> {
         self.record_enabled(at)?;
         let GeneralLongRunControl::Wait { fire, .. } = &self.source.positions[at].control else {
-            return Err(fsl_replay::ProbabilityDocumentError::MalformedMember("state").into());
+            return Err(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::MalformedMember("state").into());
         };
         let fire_at = Self::known_id(&self.known, &mut self.admission, fire.as_bytes())?.ok_or(
-            fsl_replay::ProbabilityDocumentError::MalformedMember("state"),
+            fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::MalformedMember("state"),
         )?;
         let current = &self.source.positions[at].geometry;
         let target = &self.source.positions[fire_at].geometry;
@@ -473,26 +477,26 @@ where
             &self.source.positions[at].model,
             &mut self.admission,
         )? {
-            return Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch.into());
+            return Err(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::ObjectiveMismatch.into());
         }
         let mut geometry = self.cloned_geometry(at)?;
         let elapsed = if let Some(corner) = geometry.region.unit_corner(&geometry.corner) {
             geometry.corner = corner;
             Rational::new(Integer::from(1_u64), Integer::from(self.scale))
-                .map_err(|_| fsl_replay::ProbabilityDocumentError::ObjectiveMismatch)?
+                .map_err(|_| fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::ObjectiveMismatch)?
         } else if let Some(region) = geometry.region.successor_at_corner(&geometry.corner) {
             geometry.region = region;
             zero()
         } else {
-            return Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch.into());
+            return Err(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::ObjectiveMismatch.into());
         };
         if geometry.region.places().last() == Some(&ClockPlace::Saturated) {
-            return Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch.into());
+            return Err(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::ObjectiveMismatch.into());
         }
         let model = std::rc::Rc::clone(&self.source.positions[at].model);
         let physical = self.representative_of(&model, &geometry)?;
         if self.timed.broken_invariant(&physical)?.is_some() {
-            return Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch.into());
+            return Err(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::ObjectiveMismatch.into());
         }
         let target = Position {
             model,

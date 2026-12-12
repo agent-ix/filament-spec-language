@@ -117,7 +117,7 @@ pub enum WitnessError {
     #[error("witness production exhausted {limit:?} at its configured bound {value}")]
     Limit {
         /// The exact exhausted setting.
-        limit: fsl_replay::ModelCheckLimit,
+        limit: fsl_replay_base::model_check::limits::ModelCheckLimit,
         /// The configured bound of that setting.
         value: u64,
     },
@@ -1199,11 +1199,11 @@ fn search_induced(
     let reaching = reaching(&induced, accepting, control)?;
     let accepts = |state: ProbStateId| accepting.get(state.index()).copied().unwrap_or(false);
     let transition_limit = || WitnessError::Limit {
-        limit: fsl_replay::ModelCheckLimit::ExactProbMaxTransitions,
+        limit: fsl_replay_base::model_check::limits::ModelCheckLimit::ExactProbMaxTransitions,
         value: u64::try_from(limits.model.limits.max_transitions).unwrap_or(u64::MAX),
     };
     let rational_limit = || WitnessError::Limit {
-        limit: fsl_replay::ModelCheckLimit::ExactProbMaxRationalBits,
+        limit: fsl_replay_base::model_check::limits::ModelCheckLimit::ExactProbMaxRationalBits,
         value: limits.max_rational_bits,
     };
     if limits.model.limits.max_transitions == 0 {
@@ -1232,7 +1232,7 @@ fn search_induced(
         if accepts(partial.state) {
             if u64::try_from(paths.len()).map_or(true, |count| count >= limits.max_witness_paths) {
                 return Err(WitnessError::Limit {
-                    limit: fsl_replay::ModelCheckLimit::ExactProbMaxWitnessPaths,
+                    limit: fsl_replay_base::model_check::limits::ModelCheckLimit::ExactProbMaxWitnessPaths,
                     value: limits.max_witness_paths,
                 });
             }

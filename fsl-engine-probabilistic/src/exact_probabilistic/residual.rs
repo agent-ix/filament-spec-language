@@ -26,7 +26,7 @@ use filament_walk::drop_children;
 use fsl_foundation::walk::{
     debug_tree, fold as fold_tree, DebugField, DebugNode, Entered, Flow, Fold, Kids,
 };
-use fsl_replay::ClockPlace;
+use fsl_replay_base::probability_certificate::region_key::types::ClockPlace;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use serde_json::{json, Value};

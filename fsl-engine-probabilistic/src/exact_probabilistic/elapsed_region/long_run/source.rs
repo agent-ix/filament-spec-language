@@ -23,10 +23,12 @@ use fsl_eval::simulation::model::{
     ClockValuation, ModelKeyBudget, ModelKeyError, ModelSimState, ModelSystem, PredicateReading,
     TimedState, TimedStop, TimedSystem,
 };
-use fsl_replay::{
-    ActivationPhase, DigitalTail, GeneralLongRunControl, ProbabilityDocumentError,
-    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityProductKey, Schedule,
+use fsl_replay::GeneralLongRunControl;
+use fsl_replay_base::probability_certificate::document::vocabulary::{
+    ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
 };
+use fsl_replay_base::probability_certificate::vocabulary::{ActivationPhase, DigitalTail};
+use fsl_replay_base::product_action::{ProbabilityProductKey, Schedule};
 
 use super::super::super::super::{
     ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction, ProductKind, ProductRefusal,
@@ -162,7 +164,7 @@ pub fn collection_work<'fund>(
 /// Original timed subject and its already-derived source grid.
 pub struct Subject<'b, 's, 'm> {
     pub timed: &'b TimedSystem<'s, 'm>,
-    pub claim: fsl_replay::ClaimRef<'b>,
+    pub claim: fsl_semantics::source::ClaimRef<'b>,
     pub instance: Option<ModelInstance>,
     pub binding: Option<&'b ObjectReference>,
     pub activation: Option<&'b ObjectReference>,
@@ -488,7 +490,7 @@ struct Builder<'b, 's, 'm, A, K> {
     system: &'s ModelSystem<'m>,
     timed: &'b TimedSystem<'s, 'm>,
     predicate: &'b CheckedPredicate,
-    claim: fsl_replay::ClaimRef<'b>,
+    claim: fsl_semantics::source::ClaimRef<'b>,
     activation: Option<&'b ObjectReference>,
     binding: Option<&'b ObjectReference>,
     instance: Option<ModelInstance>,
@@ -2176,8 +2178,9 @@ where
             .and_then(|bytes| {
                 dimensions
                     .checked_mul(
-                        std::mem::size_of::<fsl_replay::ClockPlace>()
-                            + std::mem::size_of::<(u64, u64)>(),
+                        std::mem::size_of::<
+                            fsl_replay_base::probability_certificate::region_key::types::ClockPlace,
+                        >() + std::mem::size_of::<(u64, u64)>(),
                     )
                     .and_then(|extra| bytes.checked_add(extra))
             })
@@ -2300,7 +2303,11 @@ where
     #[implements("FR-196-AC-30", "FSpec-FR-725-AC-16")]
     fn idle_observe(&mut self, at: usize) -> Result<(), Error> {
         let old = &self.source.positions[at].geometry;
-        if old.region.places().last() != Some(&fsl_replay::ClockPlace::Saturated) {
+        if old.region.places().last()
+            != Some(
+                &fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Saturated,
+            )
+        {
             return Ok(());
         }
         let dimensions = old.live.len();
@@ -2514,7 +2521,10 @@ where
         builder.reserve(
             live.len()
                 .saturating_mul(
-                    2 * std::mem::size_of::<u64>() + std::mem::size_of::<fsl_replay::ClockPlace>(),
+                    2 * std::mem::size_of::<u64>()
+                        + std::mem::size_of::<
+                            fsl_replay_base::probability_certificate::region_key::types::ClockPlace,
+                        >(),
                 )
                 .saturating_add(
                     super::super::super::super::region::Region::construction_storage_bound(
@@ -2523,7 +2533,11 @@ where
                 ),
         )?;
         let live_caps = live.iter().map(|at| caps[*at]).collect::<Vec<_>>();
-        let places = vec![fsl_replay::ClockPlace::Integer(0); live.len()];
+        let places =
+            vec![
+                fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Integer(0);
+                live.len()
+            ];
         let region = super::super::super::super::region::Region::of(&live_caps, &places)
             .ok_or(ProbabilityDocumentError::MalformedMember("clocks"))?;
         let (phase, held) =

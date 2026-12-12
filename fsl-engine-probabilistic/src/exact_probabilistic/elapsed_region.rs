@@ -71,7 +71,7 @@ pub struct Analysis {
 pub fn build<'s, 'a, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     region: bool,
@@ -818,7 +818,7 @@ mod source_admission_tests {
         );
         assert!(
             matches!(result, Err(ProductRefusal::Stopped(ProductStop::Limit {
-            limit: fsl_replay::ModelCheckLimit::CertificateMaxWorkingBytes, value,
+            limit: fsl_replay_base::model_check::limits::ModelCheckLimit::CertificateMaxWorkingBytes, value,
         })) if value == limits.document.storage_bytes)
         );
         assert_eq!(storage, limits.document.storage_bytes);
@@ -933,7 +933,7 @@ mod source_admission_tests {
             assert!(matches!(
                 result,
                 Err(ProductRefusal::Stopped(ProductStop::Limit {
-                    limit: fsl_replay::ModelCheckLimit::CertificateMaxWorkingBytes,
+                    limit: fsl_replay_base::model_check::limits::ModelCheckLimit::CertificateMaxWorkingBytes,
                     value: 1,
                 }))
             ));
@@ -1116,9 +1116,11 @@ mod source_admission_tests {
         let mut wire: JsonValue =
             serde_json::from_slice(unknown.certificate_state.as_ref().unwrap().as_bytes()).unwrap();
         wire[4][1][3] = json!("999");
-        unknown.certificate_state = Some(fsl_replay::ProbabilityProductKey::from_canonical_bytes(
-            serde_json::to_vec(&wire).unwrap(),
-        ));
+        unknown.certificate_state = Some(
+            fsl_replay_base::product_action::ProbabilityProductKey::from_canonical_bytes(
+                serde_json::to_vec(&wire).unwrap(),
+            ),
+        );
         assert_eq!(
             admitted
                 .is_locked_admitted(&unknown, &mut admission)

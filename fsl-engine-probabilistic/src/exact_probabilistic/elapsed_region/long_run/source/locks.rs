@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::exact_probabilistic::region::Region;
-use fsl_replay::ClockPlace;
+use fsl_replay_base::probability_certificate::region_key::types::ClockPlace;
 use ix_trace_rs::implements;
 
 #[implements("FR-204-AC-45")]
@@ -55,7 +55,7 @@ where
                 let position = &self.source.positions[at];
                 let places = lock_places(&position.geometry.region, &mut self.admission)?;
                 bad[at] = places.len() != position.geometry.live.len().saturating_add(1)
-                    || places.last() != Some(&fsl_replay::ClockPlace::Integer(0));
+                    || places.last() != Some(&fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Integer(0));
             }
         }
         for index in 0..self.source.product.edges.len() {

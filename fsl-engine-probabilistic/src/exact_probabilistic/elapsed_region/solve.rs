@@ -7,7 +7,7 @@ use filament_exact::{
     Cancel, Charge, ChargePoint, Identifier, Integer, Meter, Rational, Value, WorkScope,
 };
 use fsl_eval::simulation::model::ClauseOutcome;
-use fsl_replay::ModelCheckLimit;
+use fsl_replay_base::model_check::limits::ModelCheckLimit;
 use ix_trace_rs::implements;
 
 use crate::exact_probabilistic::{action_steps, rows};

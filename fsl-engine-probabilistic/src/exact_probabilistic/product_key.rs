@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The producer's independent timed ProductKey encoders (FR-196, FR-920).
 
-use fsl_replay::{
-    ClaimClock, DigitalProductKeyInput, DigitalTail, ExactProbabilityGraphError, MonitorMember,
-    ProbabilityProductKey, RegionKey,
-};
+use fsl_replay::RegionKey;
+use fsl_replay_base::probability_certificate::monitor_member::MonitorMember;
+use fsl_replay_base::probability_certificate::region_key::types::ClaimClock;
+use fsl_replay_base::probability_certificate::vocabulary::{DigitalProductKeyInput, DigitalTail};
+use fsl_replay_base::product_action::ProbabilityProductKey;
+use fsl_replay_base::proof_result::certificate_refusals::ExactProbabilityGraphError;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
@@ -140,25 +142,48 @@ pub(super) fn digital(input: DigitalProductKeyInput) -> EncodeResult<Probability
     key
 }
 
-fn encoded_place(place: fsl_replay::ClockPlace, cap: u64) -> (u64, u32) {
+fn encoded_place(
+    place: fsl_replay_base::probability_certificate::region_key::types::ClockPlace,
+    cap: u64,
+) -> (u64, u32) {
     match place {
-        fsl_replay::ClockPlace::Integer(integer) => (integer, 0),
-        fsl_replay::ClockPlace::Open { integer, class } => (integer, class),
-        fsl_replay::ClockPlace::Saturated => (cap, 0),
-    }
-}
-
-fn valid_place(place: fsl_replay::ClockPlace, cap: u64) -> bool {
-    match place {
-        fsl_replay::ClockPlace::Integer(integer) => cap >= 1 && integer < cap,
-        fsl_replay::ClockPlace::Open { integer, class } => {
-            class >= 1 && cap >= 2 && integer <= cap - 2
+        fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Integer(
+            integer,
+        ) => (integer, 0),
+        fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open {
+            integer,
+            class,
+        } => (integer, class),
+        fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Saturated => {
+            (cap, 0)
         }
-        fsl_replay::ClockPlace::Saturated => cap >= 1,
     }
 }
 
-fn claim_cap_and_place(claim: ClaimClock) -> Option<(u64, Option<fsl_replay::ClockPlace>)> {
+fn valid_place(
+    place: fsl_replay_base::probability_certificate::region_key::types::ClockPlace,
+    cap: u64,
+) -> bool {
+    match place {
+        fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Integer(
+            integer,
+        ) => cap >= 1 && integer < cap,
+        fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open {
+            integer,
+            class,
+        } => class >= 1 && cap >= 2 && integer <= cap - 2,
+        fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Saturated => {
+            cap >= 1
+        }
+    }
+}
+
+fn claim_cap_and_place(
+    claim: ClaimClock,
+) -> Option<(
+    u64,
+    Option<fsl_replay_base::probability_certificate::region_key::types::ClockPlace>,
+)> {
     match claim {
         // The COMMIT clock belongs to the General projection; a timed
         // product key carries only a deadline or elapsed claim clock.
@@ -188,7 +213,11 @@ pub(super) fn region(key: RegionKey) -> EncodeResult<ProbabilityProductKey> {
             {
                 return Err(ExactProbabilityGraphError::InvalidDigitalKey);
             }
-            if let fsl_replay::ClockPlace::Open { class, .. } = clock.place {
+            if let fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open {
+                class,
+                ..
+            } = clock.place
+            {
                 classes.push(class);
             }
             Ok((canonical_json(&clock.identity)?, index))
@@ -205,7 +234,13 @@ pub(super) fn region(key: RegionKey) -> EncodeResult<ProbabilityProductKey> {
         if place.is_some_and(|place| !valid_place(place, cap)) {
             return Err(ExactProbabilityGraphError::InvalidDigitalKey);
         }
-        if let Some(fsl_replay::ClockPlace::Open { class, .. }) = place {
+        if let Some(
+            fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open {
+                class,
+                ..
+            },
+        ) = place
+        {
             classes.push(class);
         }
         claim_clocks.push((cap, place));
@@ -347,7 +382,7 @@ pub(super) fn region(key: RegionKey) -> EncodeResult<ProbabilityProductKey> {
 /// key. The checker performs the same derivation independently.
 pub fn digital_clock_valuation(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     key: &ProbabilityProductKey,
 ) -> Option<fsl_eval::simulation::model::ClockValuation> {
     use fsl_eval::simulation::model::TimedSystem;

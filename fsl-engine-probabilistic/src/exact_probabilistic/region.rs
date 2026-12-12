@@ -14,7 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fsl_replay::ClockPlace;
+use fsl_replay_base::probability_certificate::region_key::types::ClockPlace;
 use ix_trace_rs::implements;
 
 /// One clock region.

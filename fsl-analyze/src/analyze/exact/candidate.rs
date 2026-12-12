@@ -150,6 +150,55 @@ impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
         self.0.read_identity(bytes, identity)
     }
 
+    fn ordinary_region_key(
+        &mut self,
+        key: &fsl_replay::RegionKey,
+        model: &[u8],
+        clocks: &[Vec<u8>],
+        binding: Option<&ObjectReference>,
+        unit: &filament_exact::NodeKey,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        cancel: &Cancel,
+    ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
+        key.encode_from_canonical_with_budget(
+            model,
+            clocks,
+            binding,
+            unit,
+            identity,
+            &mut self.0,
+            cancel,
+        )
+    }
+
+    fn pending_product_key(
+        &mut self,
+        key: &ProbabilityProductKey,
+        pending: &[u8],
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        cancel: &Cancel,
+    ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
+        fsl_replay::pending_product_key_with_budget(key, pending, identity, &mut self.0, cancel)
+    }
+
+    fn activated_product_key(
+        &mut self,
+        key: &ProbabilityProductKey,
+        instance: &ObjectReference,
+        phase: fsl_replay::ActivationPhase,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        cancel: &Cancel,
+    ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
+        fsl_replay::activated_product_key_with_budget(
+            key,
+            instance,
+            phase,
+            identity,
+            &mut self.0,
+            cancel,
+        )
+    }
+
     #[implements("FR-196-AC-28", "FR-204-AC-45")]
     fn refusal(
         &mut self,

@@ -20,7 +20,7 @@ impl Source {
     pub fn mark_ready_source_locks<N: ProbabilityOperations>(
         &mut self,
         timed: &TimedSystem<'_, '_>,
-        claim: fsl_replay::ClaimRef<'_>,
+        claim: fsl_semantics::source::ClaimRef<'_>,
         grid: &super::super::Grid,
         needed: &[bool],
         limits: &crate::exact_probabilistic::ExactProbLimits,

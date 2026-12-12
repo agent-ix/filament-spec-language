@@ -55,7 +55,7 @@ impl<'c> Plan<'c> {
     ///
     /// The automaton's refusal when a bounded event does not translate.
     pub fn of(
-        claim: fsl_replay::ClaimRef<'c>,
+        claim: fsl_semantics::source::ClaimRef<'c>,
         max_automaton_states: u64,
         meter: Meter,
     ) -> Result<(Self, Reads<'c>), PlanFault> {
@@ -322,7 +322,7 @@ fn threshold(bound: &Bound) -> &Rational {
 }
 
 /// The span of the claim's `elapsed` measure, or the claim's span.
-fn elapsed_span(claim: fsl_replay::ClaimRef<'_>) -> Span {
+fn elapsed_span(claim: fsl_semantics::source::ClaimRef<'_>) -> Span {
     claim
         .facts()
         .elapsed_span(0)

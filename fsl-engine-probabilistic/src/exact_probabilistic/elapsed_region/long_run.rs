@@ -10,7 +10,9 @@ use filament_exact::{IntegerDecimalBudget, Reservation};
 use fsl_eval::simulation::model::{GuardedStep, ModelKeyError, TimedSystem};
 #[cfg(test)]
 use fsl_replay::ProbabilityKeyAdmission;
-use fsl_replay::{ProbabilityDocumentError, ProbabilityDocumentLimit};
+use fsl_replay_base::probability_certificate::document::vocabulary::{
+    ProbabilityDocumentError, ProbabilityDocumentLimit,
+};
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 
@@ -115,7 +117,7 @@ impl Geometry {
                         std::mem::size_of::<Region>()
                             + 6 * std::mem::size_of::<usize>()
                             + 4 * std::mem::size_of::<u64>()
-                            + 3 * std::mem::size_of::<fsl_replay::ClockPlace>()
+                            + 3 * std::mem::size_of::<fsl_replay_base::probability_certificate::region_key::types::ClockPlace>()
                             + std::mem::size_of::<Option<usize>>(),
                     )?
                     .checked_add(value)
@@ -206,7 +208,9 @@ pub(super) fn intersect_actual_region<'fund>(
     }
     let bytes = origins
         .len()
-        .checked_mul(std::mem::size_of::<fsl_replay::ClockPlace>())
+        .checked_mul(std::mem::size_of::<
+            fsl_replay_base::probability_certificate::region_key::types::ClockPlace,
+        >())
         .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
     admission
         .reserve(bytes)
@@ -214,7 +218,10 @@ pub(super) fn intersect_actual_region<'fund>(
     let places = region.places();
     for (at, (place, origin)) in places.iter().zip(origins).enumerate() {
         let Some(origin) = *origin else {
-            if !matches!(place, fsl_replay::ClockPlace::Saturated) {
+            if !matches!(
+                place,
+                fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Saturated
+            ) {
                 return Err(ProbabilityDocumentError::MalformedMember("clocks"));
             }
             continue;
@@ -223,17 +230,22 @@ pub(super) fn intersect_actual_region<'fund>(
             intersect_bound(cell, left, right, value, scalar_bits, admission)
         };
         match *place {
-            fsl_replay::ClockPlace::Integer(value) => {
+            fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Integer(
+                value,
+            ) => {
                 let value = BigInt::from(value);
                 bound(now, origin, Bound::le(value.clone()))?;
                 bound(origin, now, Bound::le(-value))?;
             }
-            fsl_replay::ClockPlace::Open { integer, .. } => {
+            fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open {
+                integer,
+                ..
+            } => {
                 let lower = BigInt::from(integer);
                 bound(origin, now, Bound::lt(-&lower))?;
                 bound(now, origin, Bound::lt(lower + 1))?;
             }
-            fsl_replay::ClockPlace::Saturated => {
+            fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Saturated => {
                 let maximum = region.caps()[at]
                     .checked_sub(1)
                     .ok_or(ProbabilityDocumentError::MalformedMember("clocks"))?;
@@ -242,7 +254,7 @@ pub(super) fn intersect_actual_region<'fund>(
         }
     }
     for (left, place) in places.iter().enumerate() {
-        let fsl_replay::ClockPlace::Open {
+        let fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open {
             integer: a,
             class: rank_a,
         } = *place
@@ -251,7 +263,7 @@ pub(super) fn intersect_actual_region<'fund>(
         };
         let a_origin = origins[left].ok_or(ProbabilityDocumentError::Malformed)?;
         for (right, place) in places.iter().enumerate().skip(left + 1) {
-            let fsl_replay::ClockPlace::Open {
+            let fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open {
                 integer: b,
                 class: rank_b,
             } = *place

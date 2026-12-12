@@ -36,8 +36,14 @@ mod not_markov;
 #[doc(hidden)]
 pub fn timed_measure_objective(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
-) -> Result<(fsl_replay::TimedProbabilityObjective, u64), ProductRefusal> {
+    claim: fsl_semantics::source::ClaimRef<'_>,
+) -> Result<
+    (
+        fsl_replay_base::probability_certificate::document::vocabulary::TimedProbabilityObjective,
+        u64,
+    ),
+    ProductRefusal,
+> {
     digital::timed_measure_objective(system, claim)
 }
 mod fair;
@@ -84,7 +90,7 @@ pub struct TimedRoots {
 pub fn build_digital_from_timed_roots<N: route::ProbabilityOperations>(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &filament_exact::Cancel,
     decided: Option<bool>,
@@ -113,7 +119,7 @@ pub fn build_digital_from_timed_roots<N: route::ProbabilityOperations>(
 pub fn build_activation_frontier<N: route::ProbabilityOperations>(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &filament_exact::Cancel,
     starts: Vec<fsl_eval::simulation::model::TimedState>,
@@ -217,7 +223,7 @@ pub(crate) fn observe_path_search() {
 pub fn route_conditions(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     cancel: &filament_exact::Cancel,
 ) -> Result<Option<fsl_eval::simulation::model::RouteConditions>, fsl_eval::simulation::ExpansionStop>
 {
@@ -296,7 +302,7 @@ pub fn decide_reset_process_for_test(
 ) -> Result<(Vec<Rational>, Vec<Option<usize>>), UnboundedError> {
     decide_reset_process(product, terminal, objective, limits, cancel)
 }
-pub use fsl_replay::{ClassDelta, FreeDelay, FreeDelayRow};
+pub use fsl_replay_base::product_action::{ClassDelta, FreeDelay, FreeDelayRow};
 pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcome};
 #[doc(hidden)]
 pub use route::{every_delay_free, every_delay_given};
@@ -335,7 +341,7 @@ pub use witness::{
 #[doc(hidden)]
 pub fn timed_region_route(
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
 ) -> bool {
     digital::region_route(timed, claim)
 }
@@ -357,7 +363,7 @@ pub fn exceeds_rational_budget(values: &[ExtRational], max_rational_bits: u64) -
 pub fn timed_certificate_scale(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     region: bool,
 ) -> Result<u64, ProductRefusal> {
     digital::certificate_scale(system, timed, claim, region)
@@ -366,7 +372,7 @@ pub fn timed_certificate_scale(
 /// Whether the claim is read by FR-196's window monitor, so that its timed
 /// document states the `bounded-window` form (FR-920).
 #[doc(hidden)]
-pub fn timed_window_form(claim: fsl_replay::ClaimRef<'_>) -> bool {
+pub fn timed_window_form(claim: fsl_semantics::source::ClaimRef<'_>) -> bool {
     digital::bounded_window_form(claim)
 }
 
@@ -380,7 +386,7 @@ pub use residual::ConcreteRun as WindowRun;
 pub fn window_run(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     member: &serde_json::Value,
     model_classes: &[u32],
 ) -> Option<WindowRun> {
@@ -403,8 +409,9 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{ExpansionStop, NotSimulated};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::Span;
-pub use fsl_replay::ExactProbLimits;
-use fsl_replay::{ModelCheckLimit, ProbabilityProductKey};
+pub use fsl_replay_base::limits::model_check_limits::ExactProbLimits;
+use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::product_action::ProbabilityProductKey;
 use fsl_semantics::model::observation::AdmissionFailure;
 use std::cmp::Ordering;
 
@@ -966,13 +973,13 @@ pub enum ProductRefusal {
     NotMarkov(Box<NotMarkov>),
     /// The original NotMarkov cause with its actual runtime's backend spelling.
     #[error("not a Markov chain: {0:?}")]
-    NotMarkovOutput(Box<NotMarkov>, Box<fsl_replay::ReferenceOutput>),
+    NotMarkovOutput(Box<NotMarkov>, Box<fsl_replay_base::reference_codec::ReferenceOutput>),
     /// The original typed refusal while preparing backend reference evidence.
     #[error(transparent)]
-    ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
+    ReferenceOutput(Box<fsl_replay_base::reference_codec::ReferenceOutputError>),
     /// A native key operation stopped under the original document allowance.
     #[error(transparent)]
-    Document(Box<fsl_replay::ProbabilityDocumentError>),
+    Document(Box<fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError>),
     /// A contract conjunction was undecided at a state (FR-187). Boxed to
     /// keep `ProductRefusal`, and every `Result` carrying it, small.
     #[error("a successor is undecided: {0:?}")]
@@ -985,7 +992,7 @@ pub enum ProductRefusal {
     PredicateShared(std::sync::Arc<ClauseOutcome>),
     /// The original build issue whose physical failure prevented settlement.
     #[error("the native product build failed: {0:?}")]
-    BuildIssue(Box<fsl_replay::ExactProbBuildIssue>),
+    BuildIssue(Box<fsl_replay_base::exact_probabilistic::ExactProbBuildIssue>),
     /// The claim's event does not translate to a monitor.
     #[error("the event has no monitor: {0}")]
     Translation(AutomatonError),
@@ -1027,7 +1034,7 @@ pub enum ProductRefusal {
     #[error("not stochastic at a digital timed state")]
     NotStochastic {
         /// The canonical digital product key of the state (FR-203-AC-17).
-        state: fsl_replay::ProbabilityProductKey,
+        state: fsl_replay_base::product_action::ProbabilityProductKey,
         /// The typed transition whose scheduler-chosen delay affects the value.
         identity: Box<filament_semantic_value::model_transition::ModelTransition>,
     },
@@ -1044,7 +1051,7 @@ pub enum ProductRefusal {
     /// A workload state where FR-204's `WorkloadResolve` reading and ADR-026
     /// SD-1 and SD-3 give different verdicts (FR-204 "remaining scope").
     #[error("workload free delay race: {0:?}")]
-    WorkloadFreeDelays(fsl_replay::WorkloadFreeDelayRefusal),
+    WorkloadFreeDelays(fsl_replay_base::probability_certificate::document::vocabulary::WorkloadFreeDelayRefusal),
     /// A budget or a cancellation ended the build.
     #[error("the build stopped: {0:?}")]
     Stopped(ProductStop),
@@ -1065,7 +1072,7 @@ pub struct ProductRequest<'a> {
     /// The model subject (FR-125).
     pub subject: ModelSubject<'a>,
     /// The checked claim (FR-186, FR-195).
-    pub claim: fsl_replay::ClaimRef<'a>,
+    pub claim: fsl_semantics::source::ClaimRef<'a>,
     /// EN-5's product and arithmetic limits (FR-203).
     pub limits: ExactProbLimits,
 }

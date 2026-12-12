@@ -6,7 +6,9 @@ use filament_exact::{IntegerDecimalBudget, Reservation};
 use fsl_eval::simulation::model::ModelKeyError;
 #[cfg(test)]
 use fsl_replay::ProbabilityKeyAdmission;
-use fsl_replay::{ClockPlace, ProbabilityDocumentError, Schedule};
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
+use fsl_replay_base::probability_certificate::region_key::types::ClockPlace;
+use fsl_replay_base::product_action::Schedule;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 

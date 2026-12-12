@@ -5,7 +5,7 @@ use super::*;
 use crate::exact_probabilistic::route::{ProbabilityFunding, ProbabilityOperations};
 use filament_exact::{IntegerDecimalBudget, RationalArithmetic, Reservation};
 use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreBudget};
-use fsl_replay::ProbabilityDocumentError;
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use ix_trace_rs::implements;
 
 #[implements("FR-203-AC-29")]

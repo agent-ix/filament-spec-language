@@ -48,11 +48,18 @@ use fsl_eval::simulation::StateKey;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
-use fsl_replay::{
-    ActivationPhase, ClaimClock, ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey,
-    DigitalProductKeyInput, DigitalTail, ModelCheckLimit, ProbabilityProductKey, RegionClock,
-    RegionKey, TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
+use fsl_replay::RegionKey;
+use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::probability_certificate::document::vocabulary::{
+    TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
 };
+use fsl_replay_base::probability_certificate::region_key::types::{
+    ClaimClock, ClockPlace, Corner, RegionClock,
+};
+use fsl_replay_base::probability_certificate::vocabulary::{
+    ActivationPhase, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail,
+};
+use fsl_replay_base::product_action::ProbabilityProductKey;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -76,9 +83,9 @@ use super::{
     ProductAction, ProductKind, ProductRefusal, ProductStop, UndefinedPath, UndefinedRead,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_replay::ProbabilityDocumentError;
 #[cfg(test)]
 use fsl_replay::ProbabilityKeyAdmission;
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 
 mod class_race;
 #[path = "elapsed_region.rs"]
@@ -102,7 +109,7 @@ pub const ELAPSED_REWARD: &str = "qsl_elapsed_time";
 pub(super) fn build<'s, 'a, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     decided: Option<bool>,
@@ -139,7 +146,7 @@ pub(super) fn build<'s, 'a, N: ProbabilityOperations>(
 /// stop it hits (cancellation or a limit) is the build's stop, not a miss.
 fn lattice_undefined<N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     decided: Option<bool>,
@@ -183,7 +190,7 @@ pub(super) struct StartSeed {
 pub(super) fn build_with_starts<'s, 'a, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     decided: Option<bool>,
@@ -237,7 +244,7 @@ pub struct WindowKeyProbe {
 pub(super) fn probe_window_keys<'s, 'a, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     depth: usize,
@@ -298,7 +305,7 @@ pub(super) fn probe_window_keys<'s, 'a, N: ProbabilityOperations>(
 fn configured<'s, 'a, 'c, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: fsl_replay::ClaimRef<'c>,
+    claim: fsl_semantics::source::ClaimRef<'c>,
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     decided: Option<bool>,
@@ -329,7 +336,7 @@ fn configured<'s, 'a, 'c, N: ProbabilityOperations>(
 fn configured_with_starts<'s, 'a, 'c, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: fsl_replay::ClaimRef<'c>,
+    claim: fsl_semantics::source::ClaimRef<'c>,
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     decided: Option<bool>,
@@ -1212,17 +1219,17 @@ fn window_form<'c>(
 }
 
 /// Whether `claim` is a time-window measure this route decides.
-pub fn is_window_claim(claim: fsl_replay::ClaimRef<'_>) -> bool {
+pub fn is_window_claim(claim: fsl_semantics::source::ClaimRef<'_>) -> bool {
     window_form(claim.claim()).is_some_and(|form| !form.quantile)
 }
 
 /// Whether `claim` is a `mean of (fraction ...)` time-window measure.
-pub fn is_window_mean(claim: fsl_replay::ClaimRef<'_>) -> bool {
+pub fn is_window_mean(claim: fsl_semantics::source::ClaimRef<'_>) -> bool {
     window_form(claim.claim()).is_some_and(|form| form.mean)
 }
 
 /// Whether `claim` is an activation-conditioned quantile over a timed window.
-pub fn is_window_quantile(claim: fsl_replay::ClaimRef<'_>) -> bool {
+pub fn is_window_quantile(claim: fsl_semantics::source::ClaimRef<'_>) -> bool {
     window_form(claim.claim()).is_some_and(|form| form.quantile)
 }
 
@@ -1345,7 +1352,7 @@ fn window_members(
 /// from the checked subject: `[model, name]` and its unit.
 fn window_reward(
     system: &ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     form: &Form<'_>,
 ) -> Result<Option<(JsonValue, JsonValue)>, ProductRefusal> {
     let Form::Window(window) = form else {
@@ -1401,7 +1408,7 @@ impl<'c> Form<'c> {
     #[implements("FR-204-AC-21")]
     #[implements("FR-498-AC-3")]
     #[implements("FR-204-AC-58")]
-    fn of(claim: fsl_replay::ClaimRef<'c>) -> Result<Self, ProductRefusal> {
+    fn of(claim: fsl_semantics::source::ClaimRef<'c>) -> Result<Self, ProductRefusal> {
         let shape = || ProductRefusal::TimedFormShape {
             span: claim.facts().span(),
             claim: claim.claim().occurrence().cloned(),
@@ -1568,7 +1575,9 @@ impl<'c> Form<'c> {
                 let (plan, reads) = super::plan::Plan::of(
                     claim_ref,
                     1,
-                    filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+                    filament_exact::Meter::new(
+                        fsl_replay_base::limits::spine_limits::default_accounting(u64::MAX),
+                    ),
                 )
                 .map_err(|_| shape())?;
                 drop(plan);
@@ -1768,7 +1777,10 @@ impl<'c, P, C: Fn(usize) -> Option<&'c P>> Fold for ShapeOf<'_, '_, 'c, P, C> {
 
 /// FR-204 "Admission": the delay distributions and the form shape.
 #[implements("FR-940-AC-39")]
-fn admit(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> Result<(), ProductRefusal> {
+fn admit(
+    system: &ModelSystem<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
+) -> Result<(), ProductRefusal> {
     let delays = system.input().probabilistic.delays();
     for delay in delays.iter().filter(|delay| {
         claim
@@ -2017,7 +2029,7 @@ fn scale_of_in(
 /// same closed subject and digital scale admission as the product builder.
 pub(super) fn timed_measure_objective(
     system: &ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
 ) -> Result<(TimedProbabilityObjective, u64), ProductRefusal> {
     let timed = TimedSystem::for_subject(system, claim.subject())
         .map_err(|_| fault("timed-subject-admitted"))?;
@@ -2052,7 +2064,10 @@ pub(super) fn timed_measure_objective(
 
 /// Whether a product built with no route already read takes the region
 /// successor: a strict reading, or a formula that is not a deadline event.
-pub(super) fn region_route(timed: &TimedSystem<'_, '_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
+pub(super) fn region_route(
+    timed: &TimedSystem<'_, '_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
+) -> bool {
     strict_reading(timed, claim)
         || matches!(
             &claim.form(),
@@ -2067,7 +2082,10 @@ pub(super) fn region_route(timed: &TimedSystem<'_, '_>, claim: fsl_replay::Claim
 /// included: the route admission table's `closed`, which no claim form changes.
 #[implements("FR-921-AC-5")]
 #[implements("FR-1042-AC-11")]
-pub(super) fn strict_reading(timed: &TimedSystem<'_, '_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
+pub(super) fn strict_reading(
+    timed: &TimedSystem<'_, '_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
+) -> bool {
     model_constraints(timed)
         .into_iter()
         .any(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))
@@ -2105,7 +2123,7 @@ pub(super) fn strict_reading(timed: &TimedSystem<'_, '_>, claim: fsl_replay::Cla
 pub(super) fn certificate_scale(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     region: bool,
 ) -> Result<u64, ProductRefusal> {
     let form = Form::of(claim)?;
@@ -2130,7 +2148,7 @@ pub(super) fn certificate_scale(
 pub(super) fn residual_formula(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
 ) -> Option<residual::Formula> {
     let form = Form::of(claim).ok()?;
     let Form::WindowFormula { shape, .. } = &form else {
@@ -2141,12 +2159,15 @@ pub(super) fn residual_formula(
 }
 
 /// Whether the claim is a window form, read by FR-196's window monitor.
-pub(super) fn bounded_window_form(claim: fsl_replay::ClaimRef<'_>) -> bool {
+pub(super) fn bounded_window_form(claim: fsl_semantics::source::ClaimRef<'_>) -> bool {
     matches!(Form::of(claim), Ok(Form::WindowFormula { .. }))
 }
 
 #[implements("FR-877-AC-7", "FR-877-AC-14", "FR-877-AC-15")]
-pub fn symbolic_elapsed_claim(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
+pub fn symbolic_elapsed_claim(
+    system: &ModelSystem<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
+) -> bool {
     matches!(
         claim.form(),
         ProbForm::Quantile {
@@ -2157,7 +2178,10 @@ pub fn symbolic_elapsed_claim(system: &ModelSystem<'_>, claim: fsl_replay::Claim
 }
 
 #[implements("FR-877-AC-8", "FR-877-AC-15")]
-fn free_elapsed_claim(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
+fn free_elapsed_claim(
+    system: &ModelSystem<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
+) -> bool {
     matches!(
         claim.form(),
         ProbForm::Quantile {
@@ -2701,7 +2725,7 @@ fn read_letter(kind: DeadlineKind, phase: DeadlinePhase, truths: &[bool]) -> Dea
 }
 
 struct Builder<'r, 'a, 'c, 'fund, N: ProbabilityOperations> {
-    claim: fsl_replay::ClaimRef<'c>,
+    claim: fsl_semantics::source::ClaimRef<'c>,
     system: &'r ModelSystem<'a>,
     timed: TimedSystem<'r, 'a>,
     workload: Option<&'r Workload>,
@@ -2797,7 +2821,9 @@ pub(super) fn source_admission_refusal(error: ProbabilityDocumentError) -> Produ
             })
         }
         ProbabilityDocumentError::Build(error) => match *error {
-            fsl_replay::ExactProbBuildIssue::Expansion(stop) => ProductRefusal::Expansion(stop),
+            fsl_replay_base::exact_probabilistic::ExactProbBuildIssue::Expansion(stop) => {
+                ProductRefusal::Expansion(stop)
+            }
             _ => fault("admitted-source-expansion-has-an-original-stop"),
         },
         _ => fault("admitted-source-identity-encodes"),
@@ -7985,8 +8011,12 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     free: chosen
                         .iter()
                         .map(|(identity, ticks)| {
-                            self.copy_schedule(identity)
-                                .map(|identity| (identity, fsl_replay::FreeDelay::Tick(*ticks)))
+                            self.copy_schedule(identity).map(|identity| {
+                                (
+                                    identity,
+                                    fsl_replay_base::product_action::FreeDelay::Tick(*ticks),
+                                )
+                            })
                         })
                         .collect::<Step<Vec<_>>>()?,
                 }]);
@@ -8106,7 +8136,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                             .ok_or_else(|| fault("free-assignment-is-in-original-window"))?;
                         chosen.push((
                             self.copy_schedule(identity)?,
-                            fsl_replay::FreeDelay::Tick(ticks),
+                            fsl_replay_base::product_action::FreeDelay::Tick(ticks),
                         ));
                     }
                     return Ok(FreeDelayRow {
@@ -9022,7 +9052,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             }
             let mut least = row.given.iter().map(|(_, ticks)| *ticks).min();
             for (_, delay) in &row.free {
-                let fsl_replay::FreeDelay::Tick(ticks) = delay else {
+                let fsl_replay_base::product_action::FreeDelay::Tick(ticks) = delay else {
                     return Err(fault("tick-policy-has-no-class-proposal").into());
                 };
                 least = Some(least.map_or(*ticks, |before| before.min(*ticks)));
@@ -9044,7 +9074,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 }
             }
             for (identity, delay) in &row.free {
-                if *delay == fsl_replay::FreeDelay::Tick(least) {
+                if *delay == fsl_replay_base::product_action::FreeDelay::Tick(least) {
                     tied.push(self.copy_schedule(identity)?);
                 }
             }
