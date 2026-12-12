@@ -10,12 +10,12 @@ use fsl_package::protocol_view::{
     clause_activation_trigger, protocol_view, role_replication_maximum, PortRef, ViewRefusal,
 };
 use fsl_replay::protocol_analysis::{
-    protocol_premises_from_view, replay_projection_counterexample, Action, AnalysisOutcome,
-    AssessedRoot, AssessedRootDraft, BranchMerge, ChoiceBasis, Correspondence, DecisionKind,
-    DecisionOwner, GlobalEventKind, GlobalStructure, InconclusiveCause, LocalEvent, LocalEventId,
-    LocalEventKind, LocalGraph, MergeEvidence, MissingMember, PremiseRefusal,
-    ProjectionBoundsDraft, ProjectionCounterexample, ProjectionDecision, ProjectionKeyDraft,
-    ProjectionWitness, ProtocolAnalysisKey, ProtocolAnalysisResult, RunBudget, RunLimit,
+    replay_projection_counterexample, Action, AnalysisOutcome, AssessedRoot, AssessedRootDraft,
+    BranchMerge, ChoiceBasis, Correspondence, DecisionKind, DecisionOwner, GlobalEventKind,
+    GlobalStructure, InconclusiveCause, LocalEvent, LocalEventId, LocalEventKind, LocalGraph,
+    MergeEvidence, MissingMember, PremiseRefusal, ProjectionBoundsDraft, ProjectionCounterexample,
+    ProjectionDecision, ProjectionKeyDraft, ProjectionWitness, ProtocolAnalysisKey,
+    ProtocolAnalysisResult, ProtocolPremises, RunBudget, RunLimit,
 };
 use fsl_replay::shared_wire::node_id_text::node_text;
 use fsl_replay::spine::StructureError;
@@ -85,21 +85,21 @@ fn result(
     ProtocolAnalysisResult { key, outcome }
 }
 
-/// Project the protocol onto a role (FR-570).
+/// Project the protocol using the supplied premise and structure builders,
+/// capturing its budget.
+///
+/// The structure builder runs after admission, budget capture and the first
+/// cancellation poll.
+/// Premises are read first, before validation, capture or cancellation polling.
+/// The caller supplies a trusted producer operation that faithfully derives
+/// canonical premise groups (a) and (b) from the exact package and protocol,
+/// preserving the native premise refusals. Arbitrary supplied premises are not
+/// authenticated by projection replay, the assessed root or settlement.
 ///
 /// # Errors
 ///
-/// [`ProjectionRefusal`] for a request the engine refuses at admission or if
-/// the caller cancels while the run is charging its work budget.
-#[implements("FR-276-AC-7")]
-pub fn project(
-    package: &CheckedPackageV2,
-    request: ProjectionRequest,
-    cancel: &Cancel,
-) -> Result<ProjectionOutcome, ProjectionRefusal> {
-    project_accounted(package, request, cancel, &mut |_| {})
-}
-
+/// [`ProjectionRefusal`] for a request the engine refuses at admission, a failed
+/// structure build, or cancellation while charging the run's work budget.
 #[implements("FR-621-AC-37")]
 #[implements("FR-276-AC-7")]
 pub fn project_accounted(
@@ -107,8 +107,18 @@ pub fn project_accounted(
     request: ProjectionRequest,
     cancel: &Cancel,
     capture: &mut dyn FnMut(RunBudget),
+    build_structure: &mut dyn FnMut(
+        &CheckedPackageV2,
+        &CheckedNodeId,
+        RunBudget,
+        &Cancel,
+    ) -> Result<GlobalStructure, StructureError>,
+    read_premises: fn(
+        &CheckedPackageV2,
+        &CheckedNodeId,
+    ) -> Result<ProtocolPremises, PremiseRefusal>,
 ) -> Result<ProjectionOutcome, ProjectionRefusal> {
-    let premises = protocol_premises_from_view(package, &request.protocol)?;
+    let premises = read_premises(package, &request.protocol)?;
     let role_text = node_text(&request.role).map_err(|_| MissingMember::new("role"))?;
     let key = ProtocolAnalysisKey::projection(ProjectionKeyDraft {
         definition_key: request.definition_key,
@@ -146,12 +156,7 @@ pub fn project_accounted(
         .flatten();
     capture(request.budget);
     poll_cancel(cancel)?;
-    let structure = match GlobalStructure::from_package_with_cancel(
-        package,
-        &request.protocol,
-        request.budget,
-        cancel,
-    ) {
+    let structure = match build_structure(package, &request.protocol, request.budget, cancel) {
         Ok(structure) => structure,
         Err(StructureError::Limit(limit)) => {
             poll_cancel(cancel)?;

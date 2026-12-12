@@ -24,6 +24,7 @@ use filament_canonical::{Encode, Reservation, ReservationDenied, Sink, Writer};
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Meter, ObjectReference, Rational, RationalArithmetic, WorkScope};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_engine_kernel::instance_records::InstanceFold;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem, PredicateReading, ScheduledIdentity, TransitionId, Unsteppable,
@@ -32,7 +33,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::TransitionSystem;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
-    Combined, ExactProbBuildIssue, ExactProbabilityGraphError, ExactProbabilityValue, InstanceFold,
+    Combined, ExactProbBuildIssue, ExactProbabilityGraphError, ExactProbabilityValue,
     InstanceRecordStep, InstanceVerdict, ModelCheckLimit, ProbabilisticCounterexample,
     ProbabilityDocumentError, ProbabilityDocumentIoLimits, ProbabilityDocumentLimit,
     ProbabilityDocumentLimits, ProbabilityProductKey, ProbabilityWitnessPath,

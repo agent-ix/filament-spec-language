@@ -14,8 +14,82 @@ use ix_trace_rs::implements;
 
 use fsl_replay::{
     Component, ComponentWitness, HyperProductMember, ProductClosure, ProductClosureCertificate,
-    ProductClosureRefusal, ProductEvidence, ProductStateKey,
+    ProductEvidence, ProductStateKey,
 };
+
+use super::{fault, Explored, ModelCheckRefusal, ProductStateId, Run};
+
+impl<'a> Run<'_, 'a> {
+    pub(super) fn certificates(
+        &self,
+        explored: &[Explored<'_, '_>],
+    ) -> Result<Vec<fsl_replay::ProductClosureCertificate>, ModelCheckRefusal> {
+        // FR-174's key-symmetry proof is uncertified: FR-163's certificate
+        // reconstructs copy-swap products, not key orbits or their stabilisers.
+        if self.symmetric {
+            return Ok(Vec::new());
+        }
+        let systems = self
+            .slots
+            .iter()
+            .map(|slot| &self.systems[*slot])
+            .collect::<Vec<_>>();
+        explored
+            .iter()
+            .map(|run| {
+                let members = run
+                    .graph
+                    .states()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, member)| {
+                        let state = run.state_at(ProductStateId(index))?;
+                        let key = (self.encode_product_key)(
+                            &run.product.key(&state),
+                            self.request.limits.identity,
+                        )?;
+                        Ok((key, state.property, member.findings.clone()))
+                    })
+                    .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
+                let edges = run
+                    .graph
+                    .edges()
+                    .iter()
+                    .map(|edge| {
+                        Ok::<_, ModelCheckRefusal>((
+                            edge.source.index(),
+                            edge.target.index(),
+                            run.graph
+                                .transition(edge)
+                                .cloned()
+                                .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?,
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                product_certificate(fsl_replay::ProductEvidence {
+                    clause: self.request.clause,
+                    systems: &systems,
+                    instance: run.instance,
+                    members: &members,
+                    edges: &edges,
+                    automaton: &run.product.automaton(),
+                    reduction: run.reduced.then(|| self.copy.clone()),
+                    cancel: self.cancel,
+                })
+                .map_err(|_| fault("hyper-product-certificate"))
+            })
+            .collect()
+    }
+}
+
+/// A failure to construct producer evidence from the retained product.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum ConstructionFailure {
+    #[error("invalid product evidence input: {0}")]
+    Input(&'static str),
+    #[error("product evidence reconstruction failed: {0}")]
+    Recompute(&'static str),
+}
 
 /// Produce a certificate from the engine's retained graph, without searching.
 /// The result is only evidence to submit to `check_product_closure`.
@@ -26,7 +100,7 @@ use fsl_replay::{
 #[implements("FR-163-AC-1")]
 pub(super) fn product_certificate(
     evidence: ProductEvidence<'_, '_>,
-) -> Result<ProductClosureCertificate, ProductClosureRefusal> {
+) -> Result<ProductClosureCertificate, ConstructionFailure> {
     let ProductEvidence {
         clause,
         systems,
@@ -40,7 +114,7 @@ pub(super) fn product_certificate(
     let mut closure: Vec<_> = members.iter().map(|(key, _, _)| key.clone()).collect();
     closure.sort();
     if closure.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(ProductClosureRefusal::Recompute("duplicate-member"));
+        return Err(ConstructionFailure::Recompute("duplicate-member"));
     }
     let components = if matches!(
         clause.form(),
@@ -49,7 +123,7 @@ pub(super) fn product_certificate(
         let (graph, constraints) = fairness_graph(clause, systems, members, edges, automaton)?;
         let all = graph.vertices().collect();
         let analyses = fsl_eval::fairness::analyze(&graph, &all, &constraints, cancel)
-            .map_err(|_| ProductClosureRefusal::Recompute("fairness"))?;
+            .map_err(|_| ConstructionFailure::Recompute("fairness"))?;
         let keys = members
             .iter()
             .map(|(key, _, _)| key.clone())
@@ -59,7 +133,7 @@ pub(super) fn product_certificate(
         None
     };
     Ok(ProductClosureCertificate {
-        form: clause.form().ok_or(ProductClosureRefusal::Input("form"))?,
+        form: clause.form().ok_or(ConstructionFailure::Input("form"))?,
         instance: instance
             .iter()
             .map(|binding| (binding.parameter.clone(), binding.instance.key.clone()))
@@ -148,7 +222,7 @@ impl<'a, A: Refined> Pass<'a, A> {
     }
 
     /// The next analysis none of the unlisted ones must precede.
-    fn ready(&self, graph: &Graph) -> Result<usize, ProductClosureRefusal> {
+    fn ready(&self, graph: &Graph) -> Result<usize, ConstructionFailure> {
         let analyses = self.analyses;
         analyses
             .iter()
@@ -166,7 +240,7 @@ impl<'a, A: Refined> Pass<'a, A> {
             })
             .min_by_key(|(_, analysis)| analysis.vertices().first().map(|vertex| vertex.index()))
             .map(|(index, _)| index)
-            .ok_or(ProductClosureRefusal::Recompute("component-order"))
+            .ok_or(ConstructionFailure::Recompute("component-order"))
     }
 
     /// List analysis `ready` with its `witness`.
@@ -175,14 +249,14 @@ impl<'a, A: Refined> Pass<'a, A> {
         ready: usize,
         witness: ComponentWitness<ProductStateKey>,
         keys: &[ProductStateKey],
-    ) -> Result<(), ProductClosureRefusal> {
+    ) -> Result<(), ConstructionFailure> {
         let mut states = self.analyses[ready]
             .vertices()
             .iter()
             .map(|vertex| {
                 keys.get(vertex.index())
                     .cloned()
-                    .ok_or(ProductClosureRefusal::Recompute("component-member"))
+                    .ok_or(ConstructionFailure::Recompute("component-member"))
             })
             .collect::<Result<Vec<_>, _>>()?;
         states.sort();
@@ -200,7 +274,7 @@ fn components_of<A: Refined>(
     graph: &Graph,
     analyses: &[A],
     keys: &[ProductStateKey],
-) -> Result<Vec<Component<ProductStateKey>>, ProductClosureRefusal> {
+) -> Result<Vec<Component<ProductStateKey>>, ConstructionFailure> {
     let mut stack = vec![Pass::new(analyses)];
     let mut returned: Option<Vec<Component<ProductStateKey>>> = None;
     loop {
@@ -209,7 +283,7 @@ fn components_of<A: Refined>(
         };
         if let Some(sub) = returned.take() {
             let Some((ready, nested, constraints)) = pass.waiting.take() else {
-                return Err(ProductClosureRefusal::Recompute("component-order"));
+                return Err(ConstructionFailure::Recompute("component-order"));
             };
             let witness = match nested {
                 Nested::Strong => ComponentWitness::UnfairStrong { constraints, sub },
@@ -227,7 +301,7 @@ fn components_of<A: Refined>(
         let ready = pass.ready(graph)?;
         let analysis = &pass.analyses[ready];
         let index = |value| {
-            u32::try_from(value).map_err(|_| ProductClosureRefusal::Recompute("component-index"))
+            u32::try_from(value).map_err(|_| ConstructionFailure::Recompute("component-index"))
         };
         let (nested, constraints, sub) = match analysis.outcome() {
             Shape::Strong(constraints, sub) => (Nested::Strong, constraints, sub),
@@ -252,7 +326,7 @@ fn components_of<A: Refined>(
                 continue;
             }
             Shape::Fair => {
-                return Err(ProductClosureRefusal::Recompute("fair-accepting-component"));
+                return Err(ConstructionFailure::Recompute("fair-accepting-component"));
             }
         };
         pass.list(ready, witness, keys)?;
@@ -266,7 +340,7 @@ fn fairness_graph(
     members: &[HyperProductMember],
     edges: &[(usize, usize, HyperTransition)],
     automaton: &PropertyAutomaton,
-) -> Result<(Graph, Vec<Constraint>), ProductClosureRefusal> {
+) -> Result<(Graph, Vec<Constraint>), ConstructionFailure> {
     use filament_semantic_value::fairness::FairnessGranularity;
     use filament_semantic_value::model_transition::ModelTransition;
     let joints: BTreeSet<&HyperTransition> = edges.iter().map(|(_, _, edge)| edge).collect();
@@ -278,11 +352,11 @@ fn fairness_graph(
                 *joint,
                 Identity::new(
                     u64::try_from(index)
-                        .map_err(|_| ProductClosureRefusal::Recompute("joint-count"))?,
+                        .map_err(|_| ConstructionFailure::Recompute("joint-count"))?,
                 ),
             ))
         })
-        .collect::<Result<_, ProductClosureRefusal>>()?;
+        .collect::<Result<_, ConstructionFailure>>()?;
     let mut enabled = BTreeSet::<(usize, &ModelTransition)>::new();
     for (_, _, findings) in members {
         for finding in findings {
@@ -309,13 +383,13 @@ fn fairness_graph(
                     u64::try_from(
                         index
                             .checked_add(joint_ids.len())
-                            .ok_or(ProductClosureRefusal::Recompute("identity-count"))?,
+                            .ok_or(ConstructionFailure::Recompute("identity-count"))?,
                     )
-                    .map_err(|_| ProductClosureRefusal::Recompute("identity-count"))?,
+                    .map_err(|_| ConstructionFailure::Recompute("identity-count"))?,
                 ),
             ))
         })
-        .collect::<Result<_, ProductClosureRefusal>>()?;
+        .collect::<Result<_, ConstructionFailure>>()?;
     let mut graph = Graph::new();
     let mut vertices = Vec::new();
     for (_, _, findings) in members {
@@ -330,7 +404,7 @@ fn fairness_graph(
                     enabled.push(
                         *enabled_ids
                             .get(&(*component, transition))
-                            .ok_or(ProductClosureRefusal::Recompute("enabled-identity"))?,
+                            .ok_or(ConstructionFailure::Recompute("enabled-identity"))?,
                     );
                 }
             }
@@ -349,31 +423,31 @@ fn fairness_graph(
             EdgeLabel::Transition(
                 *joint_ids
                     .get(transition)
-                    .ok_or(ProductClosureRefusal::Recompute("joint-identity"))?,
+                    .ok_or(ConstructionFailure::Recompute("joint-identity"))?,
             )
         };
         graph
             .add_edge(
                 *vertices
                     .get(*source)
-                    .ok_or(ProductClosureRefusal::Recompute("edge-source"))?,
+                    .ok_or(ConstructionFailure::Recompute("edge-source"))?,
                 *vertices
                     .get(*target)
-                    .ok_or(ProductClosureRefusal::Recompute("edge-target"))?,
+                    .ok_or(ConstructionFailure::Recompute("edge-target"))?,
                 label,
             )
-            .map_err(|_| ProductClosureRefusal::Recompute("edge"))?;
+            .map_err(|_| ConstructionFailure::Recompute("edge"))?;
     }
     let mut constraints = Vec::new();
     for (component, quantifier) in clause.quantifiers().iter().enumerate() {
         let system = systems
             .get(component)
-            .ok_or(ProductClosureRefusal::Input("component-system"))?;
+            .ok_or(ConstructionFailure::Input("component-system"))?;
         for constraint in quantifier.fairness() {
             let operation = constraint.operation();
             let text = system
                 .operation_text(operation.declaring_type(), operation.name())
-                .ok_or(ProductClosureRefusal::Input("fairness-operation"))?;
+                .ok_or(ConstructionFailure::Input("fairness-operation"))?;
             let strength = Strength::from(constraint.kind());
             let mut covered = Vec::new();
             for ((owner, transition), identity) in &enabled_ids {
@@ -408,7 +482,7 @@ fn fairness_graph(
                 })
                 .map(|(index, _)| vertices[index]),
         )
-            .map_err(|_| ProductClosureRefusal::Recompute("witness-acceptance"))?;
+            .map_err(|_| ConstructionFailure::Recompute("witness-acceptance"))?;
     } else if matches!(clause.form(), Some(HyperForm::Universal)) {
         // Without an acceptance set of the automaton, every live member is
         // accepting.
@@ -423,7 +497,7 @@ fn fairness_graph(
                     })
                     .map(|(index, _)| vertices[index]),
             )
-                .map_err(|_| ProductClosureRefusal::Recompute(
+                .map_err(|_| ConstructionFailure::Recompute(
                     if sets == 0 { "live-acceptance" } else { "automaton-acceptance" },
                 ))?;
         }

@@ -40,6 +40,7 @@ use filament_checked::model::temporal::CaptureSite;
 use filament_exact::{Integer, Meter, Rational};
 use filament_semantic_value::fairness::FairnessGranularity;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_engine_kernel::instance_records::InstanceFold;
 use fsl_eval::automaton::{Atom, AutomatonError, ClockedEdge, Letter, PositionAutomaton, StateId};
 use fsl_eval::fairness::{analyze, Analysis, EdgeLabel, FairnessError, Graph, Identity, Vertex};
 use fsl_eval::model_subject::ModelInstance;
@@ -47,9 +48,9 @@ use fsl_eval::simulation::model::{GuardedStep, ModelSimState, PlaceConstraint};
 use fsl_eval::simulation::Permutation;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_replay::{
-    Combined, CounterexampleKind, FairnessMember, InstanceFold, InstanceRecordStep,
-    InstanceVerdict, Lasso, ModelStep, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
-    UndefinedLocus, UndefinedSite,
+    Combined, CounterexampleKind, FairnessMember, InstanceRecordStep, InstanceVerdict, Lasso,
+    ModelStep, TemporalCounterexample, TimedPoint, UndefinedEvaluation, UndefinedLocus,
+    UndefinedSite,
 };
 use ix_trace_rs::implements;
 use num_bigint::BigInt;

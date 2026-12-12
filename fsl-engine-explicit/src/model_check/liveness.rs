@@ -24,7 +24,7 @@
 //! binding, the first phase and model-only pass settle its canonical
 //! breadth-first finding; if neither finds a violation, the second phase
 //! settles that binding's canonical lasso. Each binding settles on its own
-//! (`decide_binding`) and the one fold of `fsl-replay` (`InstanceFold`) picks
+//! (`decide_binding`) and the one fold of `fsl-engine-kernel` (`InstanceFold`) picks
 //! the item's outcome: the first refuted binding refutes the item and ends
 //! the loop; a binding that ends undecided, at a horizon, at a bound, at a
 //! state constraint or on a per-binding limit (`max_candidates`,
@@ -142,11 +142,11 @@ use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_replay::{
     undefined_finding, AppliedReduction, ClauseIdentity, ClauseRootRefusal, ClosureStutter,
-    Combined, CounterexampleKind, IncompleteCause, Instance, InstanceBound, InstanceFold,
-    InstanceRecordStep, InstanceVerdict, ItemRefusal, Lasso, MemoryBound, MemoryBoundMember,
-    MemoryCause, ModelCheckItem, ModelCheckLimit, ModelCheckOutcome, ModelStep, ProofCertificate,
-    Proviso, ReachedLimit, ReductionCause, RunStats, StepSite, TemporalCounterexample,
-    UndecidedCause, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    Combined, CounterexampleKind, IncompleteCause, Instance, InstanceBound, InstanceRecordStep,
+    InstanceVerdict, ItemRefusal, Lasso, MemoryBound, MemoryBoundMember, MemoryCause,
+    ModelCheckItem, ModelCheckLimit, ModelCheckOutcome, ModelStep, ProofCertificate, Proviso,
+    ReachedLimit, ReductionCause, RunStats, StepSite, TemporalCounterexample, UndecidedCause,
+    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 
 use ix_trace_rs::implements;
@@ -3557,7 +3557,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         }
         let count = NonZeroUsize::new(self.bindings.len())
             .ok_or_else(|| fault("a-liveness-run-has-a-binding"))?;
-        let mut fold = InstanceFold::new(count);
+        let mut fold = fsl_engine_kernel::instance_records::InstanceFold::new(count);
         let mut explored = Vec::with_capacity(self.bindings.len());
         let mut reduced_refutation: Option<Box<TemporalCounterexample<Tr<S>>>> = None;
         for binding in self.bindings {
