@@ -2,7 +2,9 @@
 //! The replay handoff supply admits one artifact per library identity
 //! (FR-850 "Admission").
 
-use super::{handoff_identities_refusal, handoff_join_refusal, HandoffSupply, ReplayRefusal};
+use super::{
+    admit_package, handoff_identities_refusal, handoff_join_refusal, HandoffSupply, ReplayRefusal,
+};
 use crate::execute::refusal::PackageReadRefusal;
 use filament_contract_model::{
     encode_checked_package_v2, CheckedDependencySelection, CheckedPackageRefusalCause,
@@ -163,13 +165,13 @@ fn admit(
     dependencies: &[DependencyArtifact],
 ) -> Result<usize, ReplayRefusal> {
     let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
-    HandoffSupply {
-        dependencies,
-        identities: &root.identity_bytes,
-        equality: Some(&root.equality_bytes),
-        definition_catalog: &definition_catalog,
-    }
-    .admit_package(
+    admit_package(
+        HandoffSupply {
+            dependencies,
+            identities: &root.identity_bytes,
+            equality: Some(&root.equality_bytes),
+            definition_catalog: &definition_catalog,
+        },
         &root.bytes,
         &Default::default(),
         read_limits(),
@@ -193,13 +195,13 @@ fn replay_handoff_applies_the_supplied_definition_catalog() {
          function q using v(a: Int[-7,7], b: Int[1,3]): Int[-7,7] pure { a div b }\n",
     );
     let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
-    HandoffSupply {
-        dependencies: &[],
-        identities: &root.identity_bytes,
-        equality: Some(&root.equality_bytes),
-        definition_catalog: &catalog,
-    }
-    .admit_package(
+    admit_package(
+        HandoffSupply {
+            dependencies: &[],
+            identities: &root.identity_bytes,
+            equality: Some(&root.equality_bytes),
+            definition_catalog: &catalog,
+        },
         &root.bytes,
         &Default::default(),
         read_limits(),
@@ -219,13 +221,13 @@ fn replay_handoff_applies_the_supplied_definition_catalog() {
         .expect("floor law row");
     for case in catalog_refusal_cases(&wire(&root), index) {
         let bytes = serde_json::to_vec(&case.package).expect("serialize catalog mutation");
-        let refusal = HandoffSupply {
-            dependencies: &[],
-            identities: &root.identity_bytes,
-            equality: Some(&root.equality_bytes),
-            definition_catalog: &catalog,
-        }
-        .admit_package(
+        let refusal = admit_package(
+            HandoffSupply {
+                dependencies: &[],
+                identities: &root.identity_bytes,
+                equality: Some(&root.equality_bytes),
+                definition_catalog: &catalog,
+            },
             &bytes,
             &Default::default(),
             read_limits(),

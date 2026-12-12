@@ -458,8 +458,8 @@ does the reader `DigitalProductKeyInput::read`, now the extension trait
 supply, the protocol trace run and end, the closure and protocol certificate
 requests and the state-record refusal are base data. `ReadDocument` and
 `ReproducedContractViolation` stay above, as stated for the operation-contract
-data. `HandoffSupply::admit_package` stays above as a separate `impl` block
-and becomes a free function at extraction. The new files stay under their
+data. `admit_package` stays above the extraction cut as a same-rank free
+function that takes `HandoffSupply` explicitly. The new files stay under their
 parents' FR-1051 classes: `certificate/closure/vocabulary.rs`,
 `contract_check/vocabulary.rs` and `model_check/replay/vocabulary.rs` are
 checker code (`certificate/**`, `contract_check/**`, `model_check/replay/**`).
