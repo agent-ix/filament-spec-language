@@ -28,7 +28,10 @@ pub struct CheckedPackagePlanCertificateChecker<'a> {
     policies: Vec<&'a TemporalClauseNode>,
     checker: for<'r> fn(
         fsl_replay::PlanCertificateCheckRequest<'r>,
-    ) -> Result<fsl_replay::PlanCertificateOutcome, fsl_replay::PlanCertificateCheckStop>,
+    ) -> Result<
+        fsl_replay::PlanCertificateOutcome,
+        fsl_replay::PlanCertificateCheckStop,
+    >,
 }
 
 impl<'a> CheckedPackagePlanCertificateChecker<'a> {
@@ -39,7 +42,10 @@ impl<'a> CheckedPackagePlanCertificateChecker<'a> {
         policies: Vec<&'a TemporalClauseNode>,
         checker: for<'r> fn(
             fsl_replay::PlanCertificateCheckRequest<'r>,
-        ) -> Result<fsl_replay::PlanCertificateOutcome, fsl_replay::PlanCertificateCheckStop>,
+        ) -> Result<
+            fsl_replay::PlanCertificateOutcome,
+            fsl_replay::PlanCertificateCheckStop,
+        >,
     ) -> Self {
         Self {
             package,

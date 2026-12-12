@@ -17,9 +17,7 @@ use fsl_engine_plan::plan_search::{
     PlanResult, PlanRules, PlanSearchError, PlanSearchLimits, PlanSearchRequest, PlanStatus,
     PlanStep, PlanStopCause, PlanView, RuleStop,
 };
-use fsl_eval::simulation::model::{
-    ModelSimState, ModelSystem,
-};
+use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::plan_certificate_transport::CertificateKind;
 use ix_trace_rs::trace;
