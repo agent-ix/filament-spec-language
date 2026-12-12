@@ -20,9 +20,10 @@ pub(crate) use self::wire::{
     task_product_to_wire_with_references,
 };
 pub use self::wire::{TaskProductShapeReason, TaskProductShapeRefusal, TaskTransitionTemplateWire};
-pub(crate) use fsl_replay_base::proof_result::certificate_refusals::{
-    TaskProductKeyRefusal, TaskProductWireError,
+pub(crate) use crate::proof_result::certificate_refusals::{
+    TaskProductKeyRefusal,
 };
+pub(crate) use fsl_replay_base::reference_codec::TaskProductWireError;
 pub(crate) use crate::reference_codec::TaskProductReferenceError;
 pub(crate) use crate::task_transition::{action_name, TaskTransitionTemplate, ACTIONS};
 pub use key::{

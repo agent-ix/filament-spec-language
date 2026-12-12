@@ -43,7 +43,7 @@ pub use vocabulary::{
 use fsl_replay_base::model_check::counterexample::{
     MappingSite, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::refinement::failure::{
     CandidateStep, ProtocolTrace, RefinementFailure, StepRejection, StepResult, StepVerdict, Taken,
     Undetermined,

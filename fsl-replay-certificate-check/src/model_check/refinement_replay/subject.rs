@@ -12,7 +12,7 @@ use ix_trace_rs::implements;
 use crate::certificate::simulation::{find_declared, Declared, SimulationCertificateRequest};
 use crate::execute::refusal::ReplayRefusal;
 use crate::limits::model_check_limits::ModelCheckLimits;
-use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 use fsl_replay_base::refinement::read::vocabulary::{RefinementRead, RefinementWorld};
 use crate::refinement::{

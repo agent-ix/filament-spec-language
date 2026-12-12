@@ -9,11 +9,12 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use ix_trace_rs::implements;
 
+use crate::model_check::counterexample::RefinementFailure;
 use crate::model_check::counterexample::UndefinedEvaluation;
-use crate::model_check::limits::ReachedLimit;
-use crate::proof_result::refinement_values::{RefinementFailure, Undetermined};
+use crate::proof_result::refinement_values::Undetermined;
 use crate::refinement::step::vocabulary::RefinementPosition;
 use crate::refinement::vocabulary::ProtocolCandidate;
+use crate::result::terminal_data::ReachedLimit;
 
 /// Which abstract steps a passing concrete step took (FR-141 `Taken`).
 #[derive(Clone, Debug, Eq, PartialEq)]

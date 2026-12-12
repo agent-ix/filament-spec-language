@@ -33,7 +33,7 @@ pub enum ReferenceOutputError {
     TaskShape(#[from] crate::task_transition::TaskProductShapeRefusal),
     /// The native task-product writer had no spelling for its value.
     #[error(transparent)]
-    TaskWire(#[from] crate::proof_result::certificate_refusals::TaskProductWireError),
+    TaskWire(#[from] crate::reference_codec::TaskProductWireError),
 }
 
 impl ReferenceOutputError {
@@ -264,7 +264,7 @@ pub enum TaskProductReferenceError {
     Shape(#[from] crate::task_transition::TaskProductShapeRefusal),
     /// The native certificate has no wire spelling.
     #[error(transparent)]
-    Wire(#[from] crate::proof_result::certificate_refusals::TaskProductWireError),
+    Wire(#[from] crate::reference_codec::TaskProductWireError),
     /// Canonical conversion stopped under the original caller's resources.
     #[error(transparent)]
     Reference(#[from] ReferenceCodecError),
@@ -281,7 +281,7 @@ pub enum ZoneCertificateWireError {
     Unspelled,
     /// A source/template arm requires the original reference context.
     #[error(transparent)]
-    Transition(#[from] crate::proof_result::certificate_refusals::TaskProductWireError),
+    Transition(#[from] crate::reference_codec::TaskProductWireError),
     /// The wire is not a task-product `ZoneCertificate`.
     #[error("{}: {:?}", .0.pointer, .0.reason)]
     Shape(crate::task_transition::TaskProductShapeRefusal),

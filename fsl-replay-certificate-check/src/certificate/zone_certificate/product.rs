@@ -54,7 +54,7 @@ use super::{
     SilentMove, Step, Successor, ZoneCertificateVerdict, UNDEFINED_POSITION_STATE,
 };
 use crate::certificate::zone::Zone;
-use fsl_replay_base::proof_result::IncompleteCause;
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 
 /// A clause decided on the liveness product, as the checker reads it.
 pub(super) struct LiveClaim<'c> {

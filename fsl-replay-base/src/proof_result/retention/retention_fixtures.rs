@@ -19,15 +19,19 @@ pub fn original() -> TerminalValue {
 pub fn uncertified_proof() -> TerminalValue {
     TerminalValue::Proved {
         basis: ProofBasis::Reduced {
-            reductions: vec![crate::proof_result::AppliedReduction::PartialOrder {
-                proviso: crate::proof_result::Proviso::BreadthFirstRevisit,
-            }],
+            reductions: vec![
+                crate::model_check::outcome::AppliedReduction::PartialOrder {
+                    proviso: crate::model_check::outcome::Proviso::BreadthFirstRevisit,
+                },
+            ],
         },
         certification: Certification::Uncertified,
     }
 }
 
-pub fn reduction_buffer(value: &TerminalValue) -> *const crate::proof_result::AppliedReduction {
+pub fn reduction_buffer(
+    value: &TerminalValue,
+) -> *const crate::model_check::outcome::AppliedReduction {
     let Some(ProofBasis::Reduced { reductions }) = value.proof_basis() else {
         panic!("the original proof keeps its reduced basis")
     };

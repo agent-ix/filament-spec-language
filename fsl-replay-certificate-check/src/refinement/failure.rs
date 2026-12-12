@@ -3,7 +3,7 @@
 //! names, and the verdict of one step check (FR-141).
 
 pub use fsl_replay_base::proof_result::refinement_values::Undetermined;
-pub(crate) use fsl_replay_base::proof_result::refinement_values::{
+pub(crate) use fsl_replay_base::model_check::counterexample::refinement::{
     ObservationField, ObservationLabel, RefinementFailure, StepRejection, TerminalSuccessDirection,
 };
 

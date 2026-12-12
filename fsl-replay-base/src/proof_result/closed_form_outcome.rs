@@ -4,7 +4,7 @@
 
 use filament_exact::{Identifier, Rational};
 
-use crate::proof_result::IncompleteCause;
+use crate::result::terminal_data::IncompleteCause;
 use ix_trace_rs::implements;
 
 /// The iterates of one job's recurrence: the start, then each step. A

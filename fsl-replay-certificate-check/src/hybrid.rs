@@ -26,12 +26,13 @@ use crate::hybrid_replay::{
     HybridCounterexample, HybridCounterexampleKind, HybridReplayMeter, HybridReplayRefusal,
     HybridTrace, ProofCoverage, ReplayRecord,
 };
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::proof_result::settling::{settled_record, trusted_proof, SettledEvidence};
 use crate::proof_result::{
-    Certification, IncompleteCause, InconclusiveCause, PluginResultRefusal, ProofBasis,
+    Certification, InconclusiveCause, PluginResultRefusal, ProofBasis,
     SettlementBasis, SharedCertificateLocus, TerminalRecord, TerminalValue, UnavailabilityCause,
 };
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use crate::result::{DisagreementCause, HybridTraceDisagreement};
 use filament_exact::LimitKind;
 use fsl_foundation::{BackendId, RequestIndex};
@@ -1045,7 +1046,6 @@ impl SolverBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model_check::limits::ModelCheckLimit;
     use crate::proof_result::TerminalRecord;
     use filament_exact::{CancelCause, Integer};
     use filament_semantic_value::checking::CheckMode;

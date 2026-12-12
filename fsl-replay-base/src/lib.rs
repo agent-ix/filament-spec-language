@@ -45,6 +45,7 @@ pub mod limits;
 pub mod outcome;
 pub mod plan_certificate_transport;
 pub mod product_action;
+pub mod probability_certificate_data;
 pub mod proof_result;
 pub mod reference_budget;
 pub mod reference_codec;
@@ -59,6 +60,7 @@ pub mod task_transition;
 mod test_clock_reference;
 pub mod timed;
 pub mod witness;
+pub mod witness_payload;
 pub mod witness_entry_name;
 pub mod written_operation;
 
@@ -146,8 +148,10 @@ pub mod instance_records {
 }
 
 pub mod model_check {
+    pub mod bound;
     pub mod counterexample;
     pub mod existential_outcome;
+    pub mod graph_evidence;
     pub mod finite_hyper_replay {
         pub mod data {
             pub mod vocabulary;
@@ -177,6 +181,7 @@ pub mod model_check {
         pub mod vocabulary;
     }
     pub mod state_graph;
+    pub mod state_graph_certificate;
     pub mod subject_identity;
 }
 
@@ -230,7 +235,6 @@ pub mod protocol_analysis {
 
 /// Refinement data and sealed stored projections.
 pub mod refinement {
-    pub use crate::proof_result::refinement_values::{MappingRowRef, ObjectKey, RefinementFailure};
     pub mod failure {
         pub mod vocabulary;
     }
@@ -271,15 +275,16 @@ pub mod statistical {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) use verdict::{SampledWitness, StatisticalBasis, StatisticalConfidence, StatisticalProvenance, TestProvenance, TraceRange, WitnessValue};
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) use crate::shared_wire::bound::verdict::BoundComparison;
+    pub(crate) use crate::model_check::bound::verdict::BoundComparison;
     pub use claim::{ClaimForm, StatisticalMethod};
-    pub use crate::shared_wire::bound::verdict::{Decision, SampledUndefined};
+    pub use crate::model_check::bound::verdict::{Decision, SampledUndefined};
     pub mod claim;
     pub mod settle {
         pub mod vocabulary;
     }
     pub mod verdict;
     pub mod vocabulary;
+    pub mod wire;
     pub mod witness {
         pub mod vocabulary;
     }
@@ -307,7 +312,7 @@ use identity::{TracePosition};
 #[cfg(any(test, feature = "test-support"))]
 use model_check::hyper_counterexample::{HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace, HyperUndefined};
 #[cfg(any(test, feature = "test-support"))]
-use model_check::limits::{ModelCheckLimit, ReachedLimit};
+use result::terminal_data::{ModelCheckLimit, ReachedLimit};
 #[cfg(any(test, feature = "test-support"))]
 use fsl_foundation::{BackendId, RequestIndex};
 #[cfg(any(test, feature = "test-support"))]

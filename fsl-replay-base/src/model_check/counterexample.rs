@@ -25,8 +25,10 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
-use crate::refinement::{MappingRowRef, ObjectKey, RefinementFailure};
-use crate::witness::FamilyPayload;
+use crate::witness_payload::FamilyPayload;
+
+pub mod refinement;
+pub use refinement::{MappingRowRef, ObjectKey, RefinementFailure, StepArgument, StepRejection};
 
 /// One step of a behaviour: the transition identity it took (FR-120's for a
 /// model subject, ADR-027 TS-2's for a protocol subject) and its

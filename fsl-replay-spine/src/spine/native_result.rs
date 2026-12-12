@@ -18,7 +18,7 @@ use serde_json::value::RawValue;
 use super::call::{CallOutcome, CallRefusal, CallValue};
 
 use crate::limits::AccountingLimits;
-use crate::model_check::limits::ModelCheckLimit;
+use crate::result::terminal_data::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
 use crate::shared_wire::LocatedReason;
 use fsl_semantics::model::observation::FrameWitness;

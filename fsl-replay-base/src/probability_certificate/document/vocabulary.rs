@@ -4,7 +4,7 @@
 //! checker are in the parent module.
 
 use crate::limits::model_check_limits::ExactProbLimits;
-use crate::model_check::limits::ModelCheckLimit;
+use crate::result::terminal_data::ModelCheckLimit;
 use filament_exact::{Cancel, CancelCause};
 use fsl_eval::simulation::model::ModelSystem;
 use ix_trace_rs::implements;
@@ -107,7 +107,6 @@ pub struct ProbabilityDocumentLimits {
 const INTERVAL_BITS_PER_PRECISION_BIT: u64 = 16;
 
 impl ProbabilityDocumentLimits {
-
     /// Project the existing exact-probability ceilings into the document checker
     /// while retaining the caller's actual scalar accounting scope.
     pub fn for_exact(limits: &ExactProbLimits, accounting: filament_exact::ScalarLimits) -> Self {

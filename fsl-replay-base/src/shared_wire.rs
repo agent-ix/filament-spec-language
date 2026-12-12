@@ -1,31 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! ADR-037's FSL wire module: the one declared type of each value more than
 //! one format writes and reads (FSpec FR-331's State locus, FR-181's source
-//! transition identity, FR-413's claim bound, FR-418's DBM entry and the
-//! checked-package v2 `Rational` object).
+//! transition identity, FR-418's DBM entry and the checked-package v2
+//! `Rational` object).
 //!
 //! Each type has one `Serialize` writer and one strict `read`, which names the
 //! member at fault and why. Each format maps that [`WireDefect`] to its own
 //! refusal codes, and runs its own ordered member checks over the type's
 //! `MEMBERS` first where its refusal order is specified.
 
-pub mod bound;
 mod dbm;
-pub mod fairness;
 pub mod diagnostic;
 mod diagnostic_measure;
-pub mod graph_evidence;
 mod located_reason;
+mod locus;
 pub mod model_step;
 pub mod node_id_text;
 mod rational;
 pub mod request_clocks;
 mod state;
-pub use dbm::DbmBoundExt;
-pub use rational::RationalObjectExt;
-pub use state::StateLocusExt;
 mod transition;
-pub mod witness_record;
+pub(crate) mod wire_values;
 
 /// The authority label of a position that carries a record sample.
 #[doc(hidden)]
@@ -35,8 +30,8 @@ use ix_trace_rs::implements;
 use serde::de::{Deserializer, Error as _, MapAccess, Visitor};
 use serde_json::{Map, Value};
 
-pub use bound::{BoundForm, ProbabilisticBound};
 pub use dbm::DbmBound;
+pub(crate) use dbm::INFINITY;
 pub use diagnostic::{
     kernel_diagnostic_fields, kernel_diagnostic_pair, validate_diagnostic_context,
 };
@@ -49,13 +44,12 @@ pub(crate) use diagnostic_measure::{
     measure_node as measure_diagnostic_node, Admission as DiagnosticNodeAdmission,
 };
 pub use located_reason::LocatedReason;
+pub(crate) use locus::WireOccurrence;
+pub use locus::{WireLocus, WireNode, WireNodeExt};
 pub use rational::RationalObject;
 pub use state::{state_key_from_text, state_key_text, StateLocus};
-pub use transition::{
-    identity_from_wire, identity_octets,
-};
-pub(crate) use transition::{identity_digits, write_reference_identities,
-};
+pub(crate) use transition::{identity_digits, write_reference_identities};
+pub use transition::{identity_from_wire, identity_octets};
 pub use transition::{
     protocol_send_record_wire, protocol_transition_wire, typed_value_wire, TransitionIdentity,
 };
@@ -63,6 +57,8 @@ pub use transition::{
     protocol_send_record_wire_with_budget, protocol_transition_wire_with_budget,
     protocol_wire_from_native,
 };
+pub use transition::{task_source_transition_wire, TaskSourceTransitionWireError};
+pub use wire_values::{StateGraphInstance, TaskTransitionWire};
 
 /// The largest integer that RFC 8785 preserves exactly.
 pub(crate) const MAX_SAFE_COUNT: u64 = (1 << 53) - 1;
@@ -130,7 +126,7 @@ pub struct WireDefect {
 }
 
 impl WireDefect {
-    fn new(pointer: impl Into<String>, kind: WireDefectKind) -> Self {
+    pub(crate) fn new(pointer: impl Into<String>, kind: WireDefectKind) -> Self {
         Self {
             pointer: pointer.into(),
             kind,
@@ -140,7 +136,7 @@ impl WireDefect {
 
 /// `value` as an object holding exactly the `required` members and any of the
 /// `optional` ones.
-fn closed_object<'v>(
+pub(crate) fn closed_object<'v>(
     value: &'v Value,
     required: &[&str],
     optional: &[&str],
@@ -259,14 +255,14 @@ pub(crate) fn closed_object_with<'v, E>(
     Ok(map)
 }
 
-fn member<'v>(map: &'v Map<String, Value>, name: &str) -> Result<&'v Value, WireDefect> {
+pub(crate) fn member<'v>(map: &'v Map<String, Value>, name: &str) -> Result<&'v Value, WireDefect> {
     map.get(name)
         .ok_or_else(|| WireDefect::new(format!("/{name}"), WireDefectKind::Missing))
 }
 
 /// The object a deserializer holds, refusing a member written twice, which a
 /// [`Value`] would silently keep once.
-fn unique_object<'de, D: Deserializer<'de>>(decoder: D) -> Result<Value, D::Error> {
+pub(crate) fn unique_object<'de, D: Deserializer<'de>>(decoder: D) -> Result<Value, D::Error> {
     struct Object;
     impl<'de> Visitor<'de> for Object {
         type Value = Value;

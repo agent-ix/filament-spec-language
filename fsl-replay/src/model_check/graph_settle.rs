@@ -13,9 +13,9 @@
 //! built by FR-127's own row builders, so the two maps settle each shared
 //! row alike.
 
-use fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcomeExt as _;
 use filament_exact::Cancel;
 use fsl_foundation::budget::OutputAdmission;
+use fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcomeExt as _;
 use ix_trace_rs::implements;
 
 use crate::certificate::closure::TemporalCertificateCheck;
@@ -23,9 +23,9 @@ use crate::certificate::settlement::ModelCheckSettlementError;
 use crate::certificate::state_graph::{check_state_graph, StateGraphCertificateRequest};
 use crate::StateGraphCertificate;
 use crate::execute::ReplayRefusal;
-use crate::model_check::identity::{ClauseRootRefusal, StateGraphIdentity};
 use crate::limits::model_check_limits::ModelCheckLimits;
-use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use crate::model_check::identity::{ClauseRootRefusal, StateGraphIdentity};
+use crate::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::settle::{
     row_failed, row_incomplete, row_inconclusive, row_of_check, row_proof, row_proved, row_refused,
     row_refuted, row_stopped_run, row_stopped_shared_run, Execution, ResultLabel, Row, Truth,
@@ -34,10 +34,10 @@ use crate::model_check::state_graph::{
     GraphUndefined, GraphWitness, OpenCause, RunEnd, StateGraphInstanceOutcome, StateGraphOutcome,
     WitnessSource,
 };
-use crate::proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
 };
+use crate::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
 
 use fsl_replay_base::model_check::graph_settle::vocabulary;
 pub use vocabulary::{StateGraphMethod, StateGraphSettlementContext};
@@ -108,7 +108,8 @@ fn settle_shared_state_graph(
         &mut OutputAdmission,
     ) -> Result<GraphReplayResult, ReplayRefusal>,
 ) -> Result<StateGraphRecord, ModelCheckSettlementError> {
-    let (method, subject, claim, temporal_clock_selections) = vocabulary::settlement_inputs(context);
+    let (method, subject, claim, temporal_clock_selections) =
+        vocabulary::settlement_inputs(context);
     let walks_stopped = instance.walks_stopped;
     let initial = subject.simulation.initial.len();
     // FR-410 "Behavior": a claim the request's recompiled package gives no

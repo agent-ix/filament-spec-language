@@ -19,7 +19,7 @@
 //! outranks the first undetermined one (FSpec FR-377 "Failure precedence").
 
 pub use fsl_replay_base::proof_result::refinement_values::{EvalFailure, MappingUndetermined};
-pub(crate) use fsl_replay_base::proof_result::refinement_values::{MappingRowRef, ObjectKey, StepArgument};
+pub(crate) use fsl_replay_base::model_check::counterexample::{MappingRowRef, ObjectKey, StepArgument};
 use std::collections::BTreeMap;
 
 use super::read::vocabulary::{

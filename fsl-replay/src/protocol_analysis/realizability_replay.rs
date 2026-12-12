@@ -111,7 +111,7 @@ pub fn replay_realizability_counterexample(
     // expected record's spelling into that view.
     owner.admit_output_materialization(expected_record.measured_bytes())?;
     let expected_wire =
-        crate::shared_wire::witness_record::ProtocolWitnessWire::of(&expected_record)?;
+        fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::of(&expected_record)?;
     if !expected_wire.equal_record_using(record, owner)? {
         return Ok(Err(RealizabilityDisagreement::RecordMismatch));
     }

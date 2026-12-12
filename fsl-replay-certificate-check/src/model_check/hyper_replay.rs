@@ -88,7 +88,7 @@ use crate::model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace,
     HyperUndefined, MatchWitness, StepMark,
 };
-use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::{
     disagreement, expand, fault, no_value_cause, refused, state_key_of, unfair_constraint,
     LoopState, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue, Position,

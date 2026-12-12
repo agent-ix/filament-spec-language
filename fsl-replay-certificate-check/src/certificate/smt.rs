@@ -53,8 +53,8 @@ use crate::certificate::subject::{
     own_item_clause, CheckedSubject, OwnClause, SubjectBinding, SubjectPackage, SubjectRunLimits,
 };
 use fsl_replay_base::model_check::item::CheckItem;
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
-use fsl_replay_base::proof_result::IncompleteCause;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 
 /// The bases an SMT backend may report for a temporal proof (FR-127).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

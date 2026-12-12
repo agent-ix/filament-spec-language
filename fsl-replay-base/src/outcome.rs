@@ -18,7 +18,6 @@ pub mod recording_header;
 pub mod recording_vocabulary;
 pub mod schema;
 pub mod spine_stage;
-pub mod statistical_wire;
 pub mod unspelled;
 pub mod wire_values;
 
@@ -31,7 +30,8 @@ pub use counterexample::{
 pub use diagnostic::{OutcomeDiagnostic, RecordingDiagnostic, RecordingDocumentDiagnostics, native_allocation_details};
 pub(crate) use counterexample::{task_source_transition_wire, binding_wire};
 pub use label::{undefined_reason, ItemLabel, ResultLimit, Stop, OUTCOME_SCHEMA_1};
-pub use locus::{OutcomeLocus, WireLocus};
+pub use locus::OutcomeLocus;
+pub use crate::shared_wire::{StateGraphInstance, TaskTransitionWire, WireLocus};
 pub use recording::read_recording_result_entry;
 pub use recording_vocabulary::{
     ConformanceClosureOutput, ConformanceGlobalOutput, ConformanceInstanceRecoveryOutput,
@@ -40,9 +40,7 @@ pub use recording_vocabulary::{
     OutcomeReadError, ProtocolConformanceFrame, PublishedGlobal, PublishedPrefix,
     PublishedRecording, RecordingConformanceOutput, RecordingResultCause,
 };
-pub use statistical_wire::statistical_verdict_wire;
 pub use unspelled::UnspelledMember;
-pub use wire_values::{StateGraphInstance, TaskTransitionWire};
 
 #[cfg(test)]
 mod selection_pair_tests {

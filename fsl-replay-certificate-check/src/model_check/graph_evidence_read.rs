@@ -26,7 +26,7 @@ use crate::model_check::state_graph::{
     WitnessSourceWire,
 };
 use crate::outcome::WireLocus;
-use crate::shared_wire::graph_evidence::{
+use fsl_replay_base::model_check::graph_evidence::{
     GraphArm, GraphEvidenceDocument, GraphInstanceDocument, GraphUndefinedDocument,
     GraphWitnessDocument, ModelPathDocument, PredicateLetter,
 };

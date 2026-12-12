@@ -2,8 +2,7 @@
 //! The outcome vocabulary lower layers share with the document: the
 //! operation, an item's result label, the limits and the format names.
 
-use filament_exact::Undefined;
-use fsl_eval::temporal::UndefinedCause;
+pub use crate::shared_wire::diagnostic::{kernel_undefined_reason, undefined_reason};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
@@ -24,7 +23,8 @@ pub enum Stop {
 /// The document's `format` member.
 pub const OUTCOME_FORMAT: &str = fsl_foundation::wire_format::WireFormat::Outcome.as_str();
 /// FR-286's published draft 2020-12 schema for `filament-outcome/1`.
-pub const OUTCOME_SCHEMA_1: &str = include_str!("../../../fsl-replay/schemas/filament-outcome-1.schema.json");
+pub const OUTCOME_SCHEMA_1: &str =
+    include_str!("../../../fsl-replay/schemas/filament-outcome-1.schema.json");
 
 /// The library operation that produced the document (ADR-029 LC-1).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -131,30 +131,6 @@ impl ItemLabel {
             | TerminalValue::ToolFailed(_) => Self::Failed,
             TerminalValue::Measured(_) => Self::Measured,
         }
-    }
-}
-
-/// The kernel's own kebab-case `Undefined` spelling (FR-100).
-#[doc(hidden)]
-pub fn kernel_undefined_reason(reason: Undefined) -> &'static str {
-    match reason {
-        Undefined::DivisionByZero => "division-by-zero",
-        Undefined::IeeeNotFinite => "ieee-not-finite",
-        Undefined::EmptyReduction => "empty-reduction",
-        Undefined::NoneValue => "none-value",
-        Undefined::NoElement => "no-element",
-        Undefined::SumOutOfDomain => "sum-out-of-domain",
-        Undefined::MalformedNumber => "malformed-number",
-    }
-}
-
-/// The catalogued reason of an undefined value: the kernel's own spelling,
-/// a family record's reason, or `insufficient-data` for a window.
-pub fn undefined_reason(cause: &UndefinedCause) -> &'static str {
-    match cause {
-        UndefinedCause::Kernel(reason) => kernel_undefined_reason(reason.clone()),
-        UndefinedCause::Family(record) => record.reason.as_str(),
-        UndefinedCause::InsufficientData(_) => "insufficient-data",
     }
 }
 

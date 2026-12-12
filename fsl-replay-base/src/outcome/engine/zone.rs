@@ -13,8 +13,9 @@ pub use super::zone_data::{
 };
 use crate::certificate::zone_certificate::vocabulary::{NonZeno, StoredZoneCertificate};
 use crate::model_check::counterexample::TemporalCounterexample;
+use crate::model_check::outcome::AppliedReduction;
 use crate::proof_result::refinement_values::Undetermined;
-use crate::proof_result::{AppliedReduction, SymmetryBrokenCause, SymmetryRefusal};
+use crate::proof_result::{SymmetryBrokenCause, SymmetryRefusal};
 use fsl_eval::automaton::AutomatonError;
 use fsl_route::deadlock::ItemObligation;
 

@@ -5,7 +5,7 @@ source = "fsl-replay-base/src"
 [ratchet]
 upward = 0
 sideways = 0
-scc_modules = 14
+scc_modules = 10
 items_upward = 0
 items_sideways = 0
 
@@ -25,5 +25,5 @@ paths = [
     "request", "result", "shared_wire", "solver_status", "spine", "statistical",
     "supplied_limits", "target", "task_transition", "test_clock_reference",
     "test_support", "timed", "value_check", "witness", "witness_entry_name",
-    "written_operation",
+    "probability_certificate_data", "witness_payload", "written_operation",
 ]

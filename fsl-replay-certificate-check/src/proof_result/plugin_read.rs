@@ -19,9 +19,10 @@ use serde_json::{Map, Value};
 
 use super::plugin_refusal::read_plugin_cause_kind;
 use super::vocabulary::{PluginResultRefusal, ValueFault};
+use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
 use super::{
-    child, first_undefined, AppliedReduction, InconclusiveCause, InstanceBound, MemoryBound,
-    MemoryBoundMember, ProofBasis, Proviso,
+    child, first_undefined, InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember,
+    ProofBasis,
 };
 use crate::outcome::ItemLabel;
 use crate::proof_result::solver_basis::{BoundDimension, SolverHorizon, SolverMethod};

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The package-bound boundary between native and backend reference identities.
 
-use crate::shared_wire::{identity_digits, identity_octets, TransitionIdentity};
+use crate::shared_wire::{identity_digits, identity_octets, write_reference_identities, TransitionIdentity};
 use crate::task_transition::TaskTransitionTemplate;
 use crate::written_operation::{OperationIdentities, WrittenOperation};
 use filament_exact::{
@@ -20,12 +20,31 @@ use serde_json::{Map, Value};
 use std::cell::RefCell;
 mod json;
 mod output;
+mod wire_ext;
 pub mod refusal;
 pub use output::{
     with_model_output_context, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind,
     TaskProductReferenceError, ZoneCertificateReferenceError, ZoneCertificateWireError,
 };
+pub use wire_ext::{DbmBoundExt, RationalObjectExt, StateLocusExt};
 mod values;
+
+/// Write the shared FR-181 typed canonical object-reference spelling.
+///
+/// A missing value means the native reference has no supported wire spelling.
+#[implements("FR-628-AC-4", "FR-741-AC-7")]
+pub(crate) fn typed_reference(reference: &ObjectReference) -> Option<Value> {
+    let mut written = fsl_eval::simulation::model::value_json(
+        &filament_exact::Value::Reference(reference.clone()),
+    )?;
+    write_reference_identities(&mut written, "").ok()?;
+    Some(written)
+}
+
+/// A task-product value has no wire spelling.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("the task-product value has no wire spelling")]
+pub struct TaskProductWireError;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod resource_tests;

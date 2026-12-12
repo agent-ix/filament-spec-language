@@ -10,8 +10,9 @@ use crate::certificate::closed_form::recompute::{recompute, ClosedFormCheck};
 use crate::certificate::closed_form::task_set::{analysis, ScheduleSubject};
 use fsl_replay_base::proof_result::closed_form_outcome::ClosedFormOutcome;
 use fsl_replay_base::proof_result::{
-    Certification, IncompleteCause, InconclusiveCause, ProofBasis, TerminalValue,
+    Certification, InconclusiveCause, ProofBasis, TerminalValue,
 };
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use crate::result::{DisagreementCause, ReplayResultVerdict};
 
 /// The terminal value `outcome` settles as once [`recompute`] has checked
