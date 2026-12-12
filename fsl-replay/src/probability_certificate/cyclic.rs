@@ -177,7 +177,7 @@ pub(super) fn enumerate_graph_expanding<P: StatePredicate>(
             let bytes =
                 system.state_key_bytes_with_budget(state, identity, &mut admission, cancel)?;
             if full_key {
-                ProbabilityProductKey::for_model_state_with_budget(
+                model_product_key_with_budget(
                     binding,
                     &bytes,
                     identity,

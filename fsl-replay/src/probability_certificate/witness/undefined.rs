@@ -172,10 +172,10 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                     None => monitor.unread_key(),
                 }
                 .map_err(bounded::monitor_error)?;
-                ProbabilityProductKey::for_formula_state(
+                model_product_key(
                     reference,
                     &raw,
-                    &key,
+                    Some(&key),
                     limits.document,
                     cancel,
                 )
@@ -308,10 +308,10 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                     .decision_key(accepted)
                     .map_err(bounded::monitor_error)?;
                 (
-                    ProbabilityProductKey::for_formula_state(
+                    model_product_key(
                         reference,
                         &raw,
-                        &decision,
+                        Some(&decision),
                         limits.document,
                         cancel,
                     )
@@ -329,10 +329,10 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                 control = Some(next);
                 let key = monitor.key(next).map_err(bounded::monitor_error)?;
                 (
-                    ProbabilityProductKey::for_formula_state(
+                    model_product_key(
                         reference,
                         &raw,
-                        &key,
+                        Some(&key),
                         limits.document,
                         cancel,
                     )
@@ -471,10 +471,10 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
                         )
                         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
-                    ProbabilityProductKey::for_formula_state(
+                    model_product_key(
                         reference,
                         &raw,
-                        &monitor_key,
+                        Some(&monitor_key),
                         limits.document,
                         cancel,
                     )

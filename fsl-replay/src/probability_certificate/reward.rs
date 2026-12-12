@@ -209,7 +209,7 @@ pub(super) fn enumerate(
         let encoded = (|| {
             let bytes =
                 system.state_key_bytes_with_budget(state, identity, &mut admission, cancel)?;
-            ProbabilityProductKey::for_model_state_with_budget(
+            model_product_key_with_budget(
                 binding,
                 &bytes,
                 identity,

@@ -744,6 +744,13 @@ pub use probability_certificate::{
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{LongRunProbabilityPhase, ProbabilityWitnessSemanticPhase};
+pub use crate::probability_certificate::{
+    activated_product_key, activated_product_key_with_budget, formula_product_key_with_budget,
+    model_product_key, model_product_key_with_budget, model_state_product_key,
+    pending_product_key_with_budget, reset_product_key_with_budget, subsystem_from_bytes,
+    subsystem_from_long_run, subsystem_from_measure_document, subsystem_from_reset_long_run,
+    subsystem_from_value_bound, subsystem_from_weighted_long_run,
+};
 pub use probability_certificate::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 pub use probability_certificate_wire::{
     check_probability_certificate, CertificateCheck, ProbabilityCertificateWireError,

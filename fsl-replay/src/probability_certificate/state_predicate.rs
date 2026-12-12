@@ -36,9 +36,10 @@ pub(super) fn enumerate(
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
-        ProbabilityProductKey::for_model_state_with_limits(
+        model_product_key(
             binding,
             &bytes,
+            None,
             ProbabilityDocumentIoLimits {
                 bytes: limits.bytes,
                 storage_bytes: limits.storage_bytes,

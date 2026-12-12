@@ -1142,16 +1142,16 @@ mod tests {
             ObjectId::new("receiver").unwrap(),
         );
         for phase in [ActivationPhase::Waiting, ActivationPhase::Active] {
-            let expected = key
-                .with_activation(
-                    &instance,
-                    phase,
-                    crate::ProbabilityDocumentIoLimits::default(),
-                    &cancel,
-                )
-                .unwrap();
+            let expected = activated_product_key(
+                &key,
+                &instance,
+                phase,
+                crate::ProbabilityDocumentIoLimits::default(),
+                &cancel,
+            )
+            .unwrap();
             let (activated, _) = funded(u64::MAX, accounting, &cancel, |budget| {
-                key.with_activation_with_budget(&instance, phase, identity, budget, &cancel)
+                activated_product_key_with_budget(&key, &instance, phase, identity, budget, &cancel)
             });
             assert_eq!(activated.unwrap(), expected);
         }

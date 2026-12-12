@@ -597,8 +597,13 @@ fn phase_key_with_root(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .map_err(|_| ProbabilityDocumentError::Malformed)?;
-    let key = ProbabilityProductKey::for_model_state_with_limits(over, &model, io, cancel)?
-        .with_activation(instance, phase, io, cancel)?;
+    let key = activated_product_key(
+        &model_product_key(over, &model, None, io, cancel)?,
+        instance,
+        phase,
+        io,
+        cancel,
+    )?;
     match root {
         Some(root) => key::with_root_index(&key, root, io, cancel, storage_used),
         None => Ok(key),
@@ -1576,7 +1581,7 @@ fn reset_optimum_outcome(
         cancel,
     )?;
     if let Some(root) = failing {
-        let subsystem = ProbabilitySubsystemCertificate::from_bytes(&document, limits, cancel)?;
+        let subsystem = subsystem_from_bytes(&document, limits, cancel)?;
         return Ok(OnEachOutcome::Fails {
             evidence: Box::new(ProbabilisticCounterexample {
                 item: item.clone(),
@@ -5867,11 +5872,9 @@ mod tests {
     #[test]
     fn root_indexed_walk_charges_cumulative_key_storage() {
         let first =
-            ProbabilityProductKey::for_model_state(None, super::super::tests::model_bytes(0))
-                .unwrap();
+            model_state_product_key(None, super::super::tests::model_bytes(0)).unwrap();
         let second =
-            ProbabilityProductKey::for_model_state(None, super::super::tests::model_bytes(1))
-                .unwrap();
+            model_state_product_key(None, super::super::tests::model_bytes(1)).unwrap();
         let states = BTreeMap::from([
             (first.clone(), active_state(Vec::new(), Some(true))),
             (second, active_state(Vec::new(), Some(false))),
@@ -6358,8 +6361,7 @@ mod window_root_tests {
                 serde_json::from_slice(super::super::tests::model_bytes(0)).unwrap();
             model["semantic"]["entries"][0]["value"]["entries"][0]["key"]["identity"] =
                 serde_json::Value::String(letter.to_string());
-            ProbabilityProductKey::for_model_state(None, &serde_json::to_vec(&model).unwrap())
-                .unwrap()
+            model_state_product_key(None, &serde_json::to_vec(&model).unwrap()).unwrap()
         };
         let encoded = |key: &ProbabilityProductKey| URL_SAFE_NO_PAD.encode(key.as_bytes());
         let (low, high) = ('a'..='z')

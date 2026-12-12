@@ -159,7 +159,7 @@ pub fn write_elapsed_quantile_subsystem(
 pub(crate) use crate::product_action::key_scope::ModelKeyScope;
 pub(super) use key::admit_general_node_with_scope;
 pub(crate) use key::is_model_state_key;
-pub(super) use key::{
+pub use self::key::{
     activated_product_key, activated_product_key_with_budget, formula_product_key_with_budget,
     model_product_key, model_product_key_with_budget, pending_product_key_with_budget,
     reset_product_key_with_budget,
@@ -3679,7 +3679,7 @@ mod tests {
         }
     }
     pub(super) fn fixture_key(index: usize) -> ProbabilityProductKey {
-        ProbabilityProductKey::for_model_state(None, model_bytes(index)).unwrap()
+        model_state_product_key(None, model_bytes(index)).unwrap()
     }
 
     #[trace("FR-196-AC-9", "FR-196-AC-18", "FR-259-AC-7")]
@@ -3830,7 +3830,7 @@ mod tests {
         model["semantic"]["entries"][0]["value"]["entries"][0]["key"]["identity"] =
             json!("m".repeat(size));
         let bytes = canonical(&model, limits().bytes).unwrap();
-        ProbabilityProductKey::for_model_state(None, &bytes).unwrap()
+        model_state_product_key(None, &bytes).unwrap()
     }
     fn bytes() -> Vec<u8> {
         write_probability_certificate(&document(), limits(), &Cancel::new()).unwrap()
