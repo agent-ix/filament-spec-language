@@ -1,0 +1,29 @@
+# Prepared table fragment. Insert into layering.toml only with workspace
+# registration and the actual source move. This is not a standalone policy.
+[[packages]]
+name = "fsl-replay-base"
+# ADR-011 layer 6; the rank-0 distinction is in the crate-split plan.
+layer = "6"
+core = true
+normal = [
+    "filament-canonical", "filament-checked", "filament-contract-model",
+    "filament-exact", "filament-semantic-value", "filament-walk",
+    "fsl-cst", "fsl-eval", "fsl-forms", "fsl-foundation", "fsl-package",
+    "fsl-package-base", "fsl-semantics",
+]
+exact_normal = [
+    "base64", "filament-canonical", "filament-checked",
+    "filament-contract-model", "filament-exact", "filament-semantic-value",
+    "filament-walk", "fsl-cst",
+    "fsl-eval", "fsl-forms", "fsl-foundation", "fsl-package",
+    "fsl-package-base", "fsl-semantics", "ix-trace-rs", "jsonschema",
+    "serde", "serde_json", "thiserror",
+]
+dev = ["filament-specification-qualification"]
+build = []
+
+[[module_rules]]
+name = "fsl-replay-base"
+plan = "spec/architecture/replay-base-split.toml"
+upward = 0
+sideways = 0

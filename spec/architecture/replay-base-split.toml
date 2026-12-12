@@ -1,0 +1,32 @@
+# ADR-039 rank-0 source ownership after the base crate is cut.
+# Activate this plan in layering.toml with the source move; it is not a
+# replacement for the facade's replay-split.toml plan.
+version = 1
+source = "fsl-replay-base/src"
+
+[ratchet]
+upward = 0
+sideways = 0
+# Preserve the current upper bound until the moved source is measured.
+scc_modules = 19
+items_upward = 0
+items_sideways = 0
+
+[[crates]]
+name = "envelopes"
+package = "fsl-replay-base"
+rank = 0
+# Mixed parents contain only their base-owned children in this source root.
+# Their higher children remain in the facade source and its ownership plan.
+paths = [
+    "bounds", "certificate", "contract_check", "exact_probabilistic",
+    "fault", "heavy_test", "hybrid_replay", "id_text", "identity",
+    "instance_records", "limits", "model_check", "not_digitisable",
+    "outcome", "outcome_selection_pair_test", "plan_certificate",
+    "plan_certificate_transport", "probability_certificate", "product_action",
+    "proof_result", "reference_budget", "reference_codec", "refinement",
+    "result", "shared_wire", "solver_status", "spine", "statistical",
+    "supplied_limits", "target", "task_transition", "test_clock_reference",
+    "test_support", "timed", "value_check", "witness", "witness_entry_name",
+    "written_operation",
+]
