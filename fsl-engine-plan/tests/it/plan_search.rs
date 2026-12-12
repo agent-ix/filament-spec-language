@@ -251,7 +251,7 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
 fn stop_cause(stop: RuleStop) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
     match stop {
         RuleStop::NativeConstruction(stop) => {
-            PlanStopCause::NativeFailure(Box::new(PlanSearchError::Expansion(stop)))
+            PlanStopCause::NativeFailure(Box::new(PlanSearchError::Expansion(Box::new(*stop))))
         }
         RuleStop::Accounting { counter, value } => PlanStopCause::LimitReached {
             limit: counter,
@@ -266,7 +266,9 @@ fn stop_cause(stop: RuleStop) -> PlanStopCause<RuleStop, RetainedPlanSemanticInc
                 .to_owned(),
         },
         RuleStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
-        RuleStop::FamilyIncomplete(cause) => PlanStopCause::FamilySemanticIncomplete(cause),
+        RuleStop::FamilyIncomplete(cause) => {
+            PlanStopCause::FamilySemanticIncomplete(Box::new(*cause))
+        }
         RuleStop::RetainedFamilyIncomplete(source) => {
             PlanStopCause::RetainedFamilySemanticIncomplete(source)
         }
@@ -282,7 +284,9 @@ fn checker_stop_cause(
     match stop {
         Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(Box::new(match *failure {
             Failure::Expansion(stop) => PlanSearchError::Expansion(Box::new(stop)),
-            Failure::NativeEvaluation(outcome) => PlanSearchError::NativeEvaluation(outcome),
+            Failure::NativeEvaluation(outcome) => {
+                PlanSearchError::NativeEvaluation(Box::new(*outcome))
+            }
             Failure::RetainedNativeEvaluation(outcome) => {
                 PlanSearchError::RetainedNativeEvaluation(outcome)
             }

@@ -641,6 +641,7 @@ mod tests {
     #[ix_trace_rs::trace("FR-262-AC-14")]
     fn native_plan_stop_returns_the_original_failure_before_json() {
         use fsl_analyze::plan_search::{PlanSearchError, PlanStopCause};
+        use fsl_replay::plan_certificate::RuleStop;
         let stop = fsl_eval::simulation::ExpansionStop::allocation(usize::MAX);
         let original = PlanSearchError::Expansion(Box::new(stop));
         assert!(matches!(

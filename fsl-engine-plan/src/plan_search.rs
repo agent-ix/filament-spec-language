@@ -839,17 +839,13 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             .map(|(step, post)| {
                 let step = self.ops.from_transition(step);
                 Ok(Candidate {
-                    key: (
-                        self.ops
-                            .step_key(self.rules, &step)
-                            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?,
-                        None,
-                    ),
+                    key: (self.ops.step_key(self.rules, &step)?, None),
                     step,
                     post: Some(post),
                 })
             })
-            .collect::<Result<_, Stop<O::Stop, O::Retained>>>()?;
+            .collect::<Result<_, O::Stop>>()
+            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
         let mut enabled: BTreeMap<_, Vec<O::Step>> = BTreeMap::new();
         for candidate in &candidates {
             enabled
