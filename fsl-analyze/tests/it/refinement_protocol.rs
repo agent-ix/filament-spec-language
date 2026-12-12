@@ -474,6 +474,68 @@ fn a_stronger_concrete_assumption_never_settles_proved() {
     );
     assert!(witness.path.loop_entry.is_some());
     assert_eq!(witness.identities.len(), 1);
+    // Pin only retained protocol keys, not an invented whole-witness wire.
+    {
+        use sha2::{Digest, Sha256};
+        let mut bytes = vec![witness.path.protocol_initial.as_slice()];
+        for step in &witness.path.steps {
+            if let Some(protocol) = &step.protocol {
+                bytes.push(protocol.as_slice());
+            }
+            bytes.push(step.protocol_post.as_slice());
+        }
+        let pins: Vec<_> = bytes
+            .iter()
+            .map(|bytes| (bytes.len(), format!("{:x}", Sha256::digest(bytes))))
+            .collect();
+        assert_eq!(
+            pins.iter()
+                .map(|(len, digest)| (*len, digest.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    1357,
+                    "c7c45c26eeacff279147acd6eb681022c9d2150c5368adcc4d0868a3d1606938"
+                ),
+                (
+                    1357,
+                    "c7c45c26eeacff279147acd6eb681022c9d2150c5368adcc4d0868a3d1606938"
+                ),
+                (
+                    546,
+                    "74b2b02730a9a92db2d500ed0e6648fe299e04108f8ef81319d471c542b1c66b"
+                ),
+                (
+                    1357,
+                    "430adc2c8ef84f6e837db2540a2034c9f8323b9b44fe0c292ba2b7ffc4463926"
+                ),
+                (
+                    1357,
+                    "430adc2c8ef84f6e837db2540a2034c9f8323b9b44fe0c292ba2b7ffc4463926"
+                ),
+                (
+                    546,
+                    "e854318b4878e4adcad9149586a59ac6422bff5a2c9bd7659c5ad4460a9b0040"
+                ),
+                (
+                    1354,
+                    "56969593facd33e7c8bec23335ec16e0e6c4f9d96f68cf3a32517f7128859c98"
+                ),
+                (
+                    193,
+                    "c356c788915c2dfcb1a3fda8a1d2fc659bf2ad0d7747c059751f4a73a9a13309"
+                ),
+                (
+                    939,
+                    "f9448c8cc1b537d69ed786428848a838cb10a38a28e8deb7cf9ee68623d4fdf7"
+                ),
+                (
+                    939,
+                    "f9448c8cc1b537d69ed786428848a838cb10a38a28e8deb7cf9ee68623d4fdf7"
+                ),
+            ]
+        );
+    }
     assert!(matches!(
         replay_protocol_assumption_witness(
             &replay_request(&world, &filament_exact::Cancel::new()),
