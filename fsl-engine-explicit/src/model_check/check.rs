@@ -1354,8 +1354,7 @@ fn check_safety<'a>(
         }
         let (mut instances, root_cancelled) = if certified {
             match request.item.instances_for_with_limits(
-                fsl_package::provide_package,
-                &request.subject,
+                fsl_package::provide_package, &request.subject,
                 &system,
                 request.temporal_clock_selections,
                 cancel,
@@ -1924,8 +1923,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
     });
     let (mut instances, root_cancelled) = if certified {
         let instances = request.item.instances_for_with_limits(
-            fsl_package::provide_package,
-            &subject.model,
+            fsl_package::provide_package, &subject.model,
             &model,
             request.temporal_clock_selections,
             cancel,

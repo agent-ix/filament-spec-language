@@ -535,7 +535,7 @@ mod tests {
         )
         .expect("selects")
         .into_value();
-        let checked = spine::check(
+        let checked = fsl_replay_engine::spine::check(
             &parsed,
             fsl_replay_spine::spine::UnitCheckOptions::new(
                 "fixture".to_owned(),

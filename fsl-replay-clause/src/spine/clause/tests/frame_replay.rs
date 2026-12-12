@@ -283,7 +283,7 @@ pub(super) fn request(
     documents: &[(DocumentRef, Vec<u8>)],
     target: ReplayTarget,
 ) -> ReplayRequestWire {
-    let package = fsl_replay_certificate_check::execute::compilation::compile_package(fsl_replay_spine::spine::compile::CompileRequest::new(
+    let package = fsl_replay_engine::compile_entry::compile_package(fsl_replay_spine::spine::compile::CompileRequest::new(
         fsl_replay_spine::spine::compile::CompileUnit {
             source: fsl_foundation::SourceIdentity::new(AUTHORITY, IDENTITY),
             package_name: "fixture".to_owned(),

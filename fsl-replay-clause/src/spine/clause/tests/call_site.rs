@@ -17,8 +17,9 @@ use super::frame::identifier;
 use super::*;
 use fsl_replay_spine::spine::OperationName;
 use fsl_replay_base::target::FrameOperation;
+use fsl_replay_engine::spine::call_site;
 use fsl_replay_spine::spine::call_site::{
-    call_site, CallSite, CallSiteRefusal, ClauseName, ClauseSite, OperationSite,
+    CallSite, CallSiteRefusal, ClauseName, ClauseSite, OperationSite,
 };
 use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;

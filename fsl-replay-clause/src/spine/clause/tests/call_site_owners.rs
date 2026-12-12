@@ -11,7 +11,8 @@
 use super::frame::identifier;
 use super::*;
 use fsl_replay_spine::spine::OperationName;
-use fsl_replay_spine::spine::call_site::{call_site, CallSite, CallSiteRefusal, OperationSite};
+use fsl_replay_engine::spine::call_site;
+use fsl_replay_spine::spine::call_site::{CallSite, CallSiteRefusal, OperationSite};
 use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause, TerminalValue};
 use fsl_replay_base::target::FrameOperation;
 use fsl_foundation::QualifiedName;

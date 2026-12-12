@@ -3786,7 +3786,8 @@ fn mixed_unit_clock_with_declarations(
     profiles: &str,
     declarations: &str,
 ) -> MixedUnitClock {
-    use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
+    use fsl_replay_engine::spine::check;
+    use fsl_replay_spine::spine::{parse, select, DependencyInput, ParseRequest, SpineLimits};
 
     let package = super::receiver_frames::fixture::PACKAGE;
     let mut document = super::receiver_frames::fixture::document(&[], &[]);
@@ -3886,7 +3887,8 @@ fn mixed_unit_clock_with_declarations(
 #[trace("TC-1267", "FR-337-AC-15")]
 #[test]
 fn the_spine_converts_a_duration_window_to_the_selected_clock_unit() {
-    use fsl_replay_spine::spine::{package_with_temporal_selections, PackageEmissionLimits};
+    use fsl_replay_engine::spine::package_with_temporal_selections;
+    use fsl_replay_spine::spine::PackageEmissionLimits;
 
     let MixedUnitClock {
         checked,

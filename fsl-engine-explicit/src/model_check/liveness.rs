@@ -218,8 +218,7 @@ pub(super) fn check<'a>(
     let simulation = &request.subject.simulation;
     let identity = match (simulation.source_package(), simulation.admitted_package()) {
         (Some(package), _) => ClauseIdentity::resolve_for_run(
-            fsl_package::provide_package,
-            simulation,
+            fsl_package::provide_package, simulation,
             package,
             clause,
             request.temporal_clock_selections,
@@ -305,8 +304,7 @@ pub(super) fn check<'a>(
                 certify: Certify {
                     instances: &|| {
                         request.item.instances_for_with_limits(
-                            fsl_package::provide_package,
-                            &request.subject,
+                            fsl_package::provide_package, &request.subject,
                             &system,
                             request.temporal_clock_selections,
                             cancel,
@@ -411,8 +409,7 @@ where
     // package-only protocol route has no source unit to consult.
     let identity = match (simulation.source_package(), simulation.admitted_package()) {
         (Some(package), _) => ClauseIdentity::resolve_for_run(
-            fsl_package::provide_package,
-            simulation,
+            fsl_package::provide_package, simulation,
             package,
             clause,
             temporal_clock_selections,
@@ -479,8 +476,7 @@ where
             certify: Certify {
                 instances: &|| {
                     item.instances_for_with_limits(
-                        fsl_package::provide_package,
-                        &subject.model,
+                        fsl_package::provide_package, &subject.model,
                         model,
                         temporal_clock_selections,
                         cancel,
