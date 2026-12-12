@@ -122,8 +122,8 @@ fn over_package<T>(
                 &input,
                 fsl_replay::OpenArgumentRows::Refuse,
             )
-                .ok()
-                .filter(|read| read.name() == name)
+            .ok()
+            .filter(|read| read.name() == name)
         })
         .expect("the admitted refinement reads");
     body(world, &input, &refinement)
