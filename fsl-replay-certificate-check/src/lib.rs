@@ -88,7 +88,7 @@ use certificate::task_product::replay_task_product_trace;
 use certificate::zone_certificate::TaskReplayResourceRefusal;
 use certificate::CertificateRule;
 use exact_probabilistic::{
-    ExactProbBuildIssue, ExactProbabilityValue, ProbabilisticCounterexample, ProbabilityWitnessStep,
+    ExactProbBuildIssue, ProbabilisticCounterexample, ProbabilityWitnessStep,
 };
 use filament_exact::Cancel;
 use fsl_foundation::QualifiedName;
@@ -102,13 +102,16 @@ use fsl_replay_base::model_check::replay::vocabulary::{HandoffSupply, ModelTrace
 use fsl_replay_base::model_check::state_graph::StateGraphPropertyForm;
 use fsl_replay_base::proof_result::certificate_locus::CertificateLocus;
 use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal;
-use fsl_replay_base::proof_result::refinement_values::{
+use fsl_replay_base::model_check::counterexample::refinement::{
     MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure,
-    RefinementTraceSettlement, StepArgument, StepRejection, TerminalSuccessDirection,
+    StepArgument, StepRejection, TerminalSuccessDirection,
 };
+use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
 use fsl_replay_base::proof_result::{
-    ExactEntry, ExactOrBounds, IncompleteCause, InconclusiveCause,
+    ExactEntry, ExactOrBounds, InconclusiveCause,
 };
+use fsl_replay_base::probability_certificate_data::ExactProbabilityValue;
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use hybrid_replay::CertificateRefusal as HybridCertificateRefusal;
 use identity::DefinitionSourceRef;
 use limits::model_check_limits::{ExactProbLimits, ModelCheckLimits};
@@ -226,7 +229,9 @@ use fsl_replay_base::model_check::state_graph::GraphEvidenceEnvelope;
 #[cfg(test)]
 use fsl_replay_base::model_check::subject_identity::SubjectIdentity;
 #[cfg(test)]
-use fsl_replay_base::proof_result::{ExactRational, Extremum, TerminalRecord};
+use fsl_replay_base::proof_result::{Extremum, TerminalRecord};
+#[cfg(test)]
+use fsl_replay_base::result::terminal_data::ExactRational;
 #[cfg(test)]
 use fsl_replay_spine::spine::call_site::{call_site, CallSiteUnit};
 #[cfg(test)]

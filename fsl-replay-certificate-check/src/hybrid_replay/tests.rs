@@ -826,9 +826,11 @@ mod settlement {
         read_plugin_inconclusive_cause_over,
     };
     use crate::proof_result::{
-        AppliedReduction, Certification, IncompleteCause, InconclusiveCause, PluginResultRefusal,
-        ProofBasis, Proviso, TerminalRecord, TerminalValue, ValueFault,
+        Certification, InconclusiveCause, PluginResultRefusal, ProofBasis, TerminalRecord,
+        TerminalValue, ValueFault,
     };
+    use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
+    use fsl_replay_base::result::terminal_data::IncompleteCause;
     use crate::result::{DisagreementCause, HybridTraceDisagreement};
     use filament_exact::LimitKind;
     use fsl_foundation::{BackendId, RequestIndex};
