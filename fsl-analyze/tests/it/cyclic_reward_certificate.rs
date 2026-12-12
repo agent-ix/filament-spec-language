@@ -11,11 +11,10 @@ use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_eval::simulation::{model::ModelSystem, TransitionSystem};
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    read_probability_certificate, write_probability_certificate, ExactProbabilityCertificate,
+    model_state_product_key, read_probability_certificate, write_probability_certificate, ExactProbabilityCertificate,
     ExactProbabilityCertificateCheck, ExactProbabilityValue, ModelCheckLimits,
     ProbabilityCertificateDocument, ProbabilityCertificateLocus, ProbabilityCertificateRejection,
     ProbabilityCertificateRule, ProbabilityDocumentError, ProbabilityDocumentLimits,
-    ProbabilityProductKey,
 };
 use ix_trace_rs::trace;
 
@@ -159,7 +158,7 @@ fn zero_reward_still_requires_properness_and_initial_target_is_zero() {
         )
         .unwrap()
         .0;
-    let key = ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap();
+    let key = model_state_product_key(Some(&binding.reference), &raw).unwrap();
     let item = claim_identity(closed.claim("Cost")).unwrap();
     let certificate = ExactProbabilityCertificate {
         values: vec![ExactProbabilityValue {

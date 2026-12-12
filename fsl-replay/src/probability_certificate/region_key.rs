@@ -945,7 +945,10 @@ fn place_events<S: Sink + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ActivationPhase, ProbabilityDocumentError, ProbabilityKeyAdmission};
+    use crate::{
+        activated_product_key, activated_product_key_with_budget, ActivationPhase,
+        ProbabilityDocumentError, ProbabilityKeyAdmission,
+    };
     use filament_exact::{CancelCause, Meter, ObjectId, ObjectReference};
     use ix_trace_rs::trace;
     use serde_json::json;

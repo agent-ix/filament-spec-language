@@ -1297,7 +1297,7 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .expect("initial model key");
-    let model_product = ProbabilityProductKey::for_model_state(None, &model_key)
+    let model_product = fsl_replay::model_state_product_key(None, &model_key)
         .expect("the initial model key forms a product key");
     let claim = world.claim("E");
     let Some(value_type) = claim.activation().value_type() else {
@@ -1317,14 +1317,14 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
             .expect("the instance has its checked reference")
     };
     let product_key = |instance: &str, phase| {
-        model_product
-            .with_activation(
-                &reference(instance),
-                phase,
-                fsl_replay::ProbabilityDocumentIoLimits::default(),
-                &cancel,
-            )
-            .expect("the product key is canonical")
+        fsl_replay::activated_product_key(
+            &model_product,
+            &reference(instance),
+            phase,
+            fsl_replay::ProbabilityDocumentIoLimits::default(),
+            &cancel,
+        )
+        .expect("the product key is canonical")
     };
     let active_m = product_key("m", ActivationPhase::Active);
     let waiting_n = product_key("n", ActivationPhase::Waiting);
@@ -3578,7 +3578,7 @@ fn on_each_optimum_refutation_rejects_changed_certificate_values_and_identity() 
         }
         let mut changed = (*evidence).clone();
         changed.subsystem = Some(Box::new(
-            fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+            fsl_replay::subsystem_from_bytes(
                 &serde_json::to_vec(&document).expect("changed evidence bytes"),
                 limits,
                 &Cancel::new(),
@@ -3602,7 +3602,7 @@ fn on_each_optimum_refutation_rejects_changed_certificate_values_and_identity() 
         };
         objective["optimization"] = json!("workload-minimum");
         assert!(
-            fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+            fsl_replay::subsystem_from_bytes(
                 &serde_json::to_vec(&document).expect("mismatched objective"),
                 limits,
                 &Cancel::new(),
@@ -3638,7 +3638,7 @@ fn on_each_optimum_refutation_rejects_changed_certificate_values_and_identity() 
     let mut equal_evidence = (*evidence).clone();
     equal_evidence.item = equal_item.clone();
     equal_evidence.subsystem = Some(Box::new(
-        fsl_replay::ProbabilitySubsystemCertificate::from_bytes(&document, limits, &Cancel::new())
+        fsl_replay::subsystem_from_bytes(&document, limits, &Cancel::new())
             .expect("admitted equality evidence"),
     ));
     assert!(
