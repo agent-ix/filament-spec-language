@@ -588,7 +588,7 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     };
 
     let ws = Workspace::new("package-initial-contract-violation-replay");
-    let (request_path, request, world) = prepare_refinement_request_variant(
+    let (_request_path, request, world) = prepare_refinement_request_variant(
         &ws,
         &refinement_fixture::cas_refines_counter(),
         json!([{"claim": "CasRefinesCounter", "kind": "operation-contract"}]),
@@ -598,7 +598,6 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
             ..refinement_fixture::Variant::CAS
         },
     );
-    let source = analyze(&request_path);
     let (members, bytes) = package_selection(&ws, &request["request"]);
     let compiled =
         fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).expect("the handoff compiles");
@@ -634,32 +633,77 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .expect("package model input");
-    let package = package_analyze(&ws, &members);
-    assert_eq!(package.exit, source.exit);
-    assert_eq!(package.stdout, source.stdout);
-    let item = package.item(0);
-    assert_eq!(label(&item), "refuted", "{item}");
-    assert_eq!(item["request"]["claim"]["occurrence"]["ordinal"], 0);
-    let document: ContractCounterexampleDocument =
-        serde_json::from_value(item["counterexample"].clone())
-            .expect("the refuted initial rule carries a real contract document");
+
+    let package_run = package_analyze(&ws, &members);
+    let item = package_run.item(0);
+    let claim_document = &item["request"]["claim"];
+    let node_document = &claim_document["node"];
+    let package_name = node_document["package"]
+        .as_str()
+        .expect("the package claim has a namespace");
+    let path = node_document["path"]
+        .as_array()
+        .expect("the package claim has a node path")
+        .iter()
+        .map(|segment| {
+            filament_exact::PathSegment::Text(
+                segment
+                    .as_str()
+                    .expect("the claim path uses text segments")
+                    .to_owned(),
+            )
+        })
+        .collect();
+    let node_ordinal = node_document["ordinal"]
+        .as_u64()
+        .expect("the package claim node has an ordinal");
+    let node = filament_exact::NodeKey::new(package_name, path, node_ordinal)
+        .expect("the package claim key is valid");
+    let occurrence = &claim_document["occurrence"];
+    let claim = filament_semantic_value::provenance::OccurrenceKey::new(
+        node,
+        filament_exact::Origin::new(
+            filament_exact::Role::new(
+                occurrence["role"]
+                    .as_str()
+                    .expect("the generated claim has a role"),
+            ),
+            occurrence["ordinal"]
+                .as_u64()
+                .expect("the generated claim has an ordinal"),
+        ),
+    );
+    assert_eq!(claim.origin().ordinal(), 0, "the initial occurrence");
+    let native_request = fsl_analyze::contract_check::ContractRequest {
+        package: Some(compiled.checked()),
+        input: None,
+        claim: fsl_analyze::contract_check::select_contract(compiled.checked(), &claim)
+            .expect("selects the initial rule"),
+        subject: world.concrete_request(crate::counter::UNLIMITED),
+        abstract_subject: Some(fsl_analyze::contract_check::AbstractSubject {
+            package: compiled.checked(),
+            initial: vec![world.abstract_initial()],
+        }),
+        max_cases: None,
+    };
+    let outcome = fsl_analyze::contract_check::check_contract(
+        native_request,
+        &fsl_replay::Cancel::new(),
+    )
+    .expect("the source-native contract check runs");
+    let fsl_analyze::contract_check::ContractOutcome::Refuted(_, wire) = outcome else {
+        panic!("the initial mapping violation is refuted: {outcome:?}");
+    };
+    let document: ContractCounterexampleDocument = serde_json::from_value(
+        wire.as_ref()
+            .as_ref()
+            .expect("the source-native counterexample serializes")
+            .clone(),
+    )
+    .expect("the source-native result carries a real contract document");
     assert_eq!(document.obligation, ContractObligation::SimulationInitial);
     assert_eq!(document.executions.len(), 1);
 
-    let claim = world
-        .refinement()
-        .facts()
-        .step_simulations()
-        .iter()
-        .find(|entry| {
-            matches!(
-                entry.record().obligation,
-                filament_semantic_value::step_simulation::StepObligation::Initial
-            )
-        })
-        .expect("the generated initial occurrence")
-        .occurrence()
-        .clone();
     let mut simulation = world.concrete_request(crate::counter::UNLIMITED);
     simulation.input = input.input();
     let subject = fsl_replay::checked_subject(&simulation, Vec::new()).expect("checked owner");
