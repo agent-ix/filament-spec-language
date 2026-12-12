@@ -24,6 +24,7 @@ use crate::scalar::{
 };
 use crate::target::ReplayEntry;
 use fsl_package_base::ObligationIdentity;
+use ix_trace_rs::implements;
 
 /// FR-357: replay an operator-level claim.
 ///
@@ -103,6 +104,7 @@ pub(super) fn preimage_of(claim: &OperatorIdentity) -> ParityPreimage {
     }
 }
 
+#[implements("FR-357-AC-11")]
 fn settle(
     request: &ReplayRequest,
     packages: &ModelPackageInput,

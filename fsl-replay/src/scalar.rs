@@ -662,6 +662,7 @@ pub(crate) fn evaluated(outcome: Outcome<Value>) -> Result<Evaluated, InternalFa
 /// record after the operator runs and before its outcome is classified.
 ///
 /// The only `Err` is a broken filament-exact invariant.
+#[implements("FR-357-AC-7", "FR-357-AC-8", "FR-357-AC-9", "FR-357-AC-10")]
 pub(crate) fn compare(
     claim: &OperatorIdentity,
     consumed: fn(&Meter) -> ScalarLimits,
