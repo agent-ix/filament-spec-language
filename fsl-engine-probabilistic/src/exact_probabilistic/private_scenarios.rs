@@ -2,6 +2,7 @@
 //! Private algorithm assertions driven by the upper owner's genuine fixtures.
 
 use super::route::ProbabilityOperations;
+use super::ExactProbLimits;
 use filament_exact::{ObjectReference, ScalarLimits};
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
@@ -16,6 +17,7 @@ pub(super) trait Scenario<'model> {
 
     fn operations(&self) -> Self::Operations;
     fn scalar_limits(&self) -> ScalarLimits;
+    fn exact_limits(&self) -> ExactProbLimits;
     fn fixture(
         &mut self,
         index: usize,
@@ -31,6 +33,7 @@ struct Context<N, F> {
     operations: N,
     fixture: F,
     scalar_limits: ScalarLimits,
+    exact_limits: ExactProbLimits,
     digital_encode: EncodeMonitor,
     region_encode: EncodeMonitor,
 }
@@ -54,6 +57,10 @@ where
 
     fn scalar_limits(&self) -> ScalarLimits {
         self.scalar_limits
+    }
+
+    fn exact_limits(&self) -> ExactProbLimits {
+        self.exact_limits
     }
 
     fn fixture(
@@ -82,6 +89,7 @@ pub fn assert_private_probability_scenario<'model, N, F>(
     name: &str,
     fixture: F,
     scalar_limits: ScalarLimits,
+    exact_limits: ExactProbLimits,
     operations: N,
     digital_encode: fn(
         serde_json::Value,
@@ -102,6 +110,7 @@ where
         operations,
         fixture,
         scalar_limits,
+        exact_limits,
         digital_encode,
         region_encode,
     };

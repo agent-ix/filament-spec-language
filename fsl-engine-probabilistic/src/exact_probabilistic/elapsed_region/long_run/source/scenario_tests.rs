@@ -38,7 +38,7 @@ fn exercise_known_intern<'model, S: Scenario<'model>>(
         .pop()
         .unwrap();
     let mut limits = ProbabilityDocumentLimits::for_exact(
-        &crate::exact_probabilistic::ExactProbLimits::default(),
+        &scenario.exact_limits(),
         system.meter_limits(),
     );
     limits.states = state_cap;
@@ -51,7 +51,7 @@ fn exercise_known_intern<'model, S: Scenario<'model>>(
     let grid = super::super::grid::derive(
         &timed,
         claim,
-        &crate::exact_probabilistic::ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         &mut admission,
     )
@@ -613,7 +613,7 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
         .pop()
         .unwrap();
     let limits = ProbabilityDocumentLimits::for_exact(
-        &crate::exact_probabilistic::ExactProbLimits::default(),
+        &scenario.exact_limits(),
         system.meter_limits(),
     );
     let mut meter = work.meter().with_cancel((*cancel).clone());
@@ -625,7 +625,7 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
     let grid = super::super::grid::derive(
         &timed,
         claim,
-        &crate::exact_probabilistic::ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         &mut admission,
     )
@@ -1332,7 +1332,7 @@ fn general_producer_source_observes_noop_clock_changes_and_qualified_idle<
     let grid = super::super::grid::derive(
         &timed,
         claim,
-        &crate::exact_probabilistic::ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         &mut admission,
     )
@@ -1436,7 +1436,7 @@ fn general_producer_source_observes_noop_clock_changes_and_qualified_idle<
         &predicate,
         &accepting,
         crate::exact_probabilistic::unbounded::UnboundedObjective::Max,
-        &crate::exact_probabilistic::ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         &mut meter,
     )
@@ -1482,7 +1482,7 @@ fn planner_source_result<'model, S: Scenario<'model>>(
     let grid = super::super::grid::derive(
         &timed,
         claim,
-        &crate::exact_probabilistic::ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         &mut admission,
     )

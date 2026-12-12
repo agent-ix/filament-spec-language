@@ -45,7 +45,7 @@ fn native_source_result<'model, S: Scenario<'model>>(
         .scoped_probability_worker(work.clone(), &cancel)
         .unwrap();
     let timed = TimedSystem::new(&system, "M").unwrap();
-    let limits = crate::exact_probabilistic::ExactProbLimits::default();
+    let limits = scenario.exact_limits();
     let document = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
     let mut meter = work.meter();
     let mut storage = 0;
@@ -335,7 +335,7 @@ fn check_original_shares<'model, S: Scenario<'model>>(
         .into_instances()
         .pop()
         .unwrap();
-    let limits = crate::exact_probabilistic::ExactProbLimits::default();
+    let limits = scenario.exact_limits();
     let document = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
     let mut meter = work.meter();
     let mut storage = 0;

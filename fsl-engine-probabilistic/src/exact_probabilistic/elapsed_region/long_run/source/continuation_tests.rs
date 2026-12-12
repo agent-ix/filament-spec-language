@@ -34,7 +34,7 @@ fn with_source<'model, S: Scenario<'model>>(
         .scoped_probability_worker(work.clone(), &cancel)
         .unwrap();
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
-    let mut limits = crate::exact_probabilistic::ExactProbLimits::default();
+    let mut limits = scenario.exact_limits();
     limits.document.storage_bytes = 1 << 28;
     let document = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
     let instance = system

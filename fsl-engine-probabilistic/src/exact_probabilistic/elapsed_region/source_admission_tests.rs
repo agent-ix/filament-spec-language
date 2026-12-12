@@ -45,8 +45,7 @@ pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &m
     true
 }
 
-fn limits() -> ExactProbLimits {
-    let mut limits = ExactProbLimits::default();
+fn limits(mut limits: ExactProbLimits) -> ExactProbLimits {
     limits.document.storage_bytes = 1 << 26;
     limits
 }
@@ -62,7 +61,7 @@ fn source_constructor_preserves_consumed_storage_before_graph_allocation<
     let system = ModelSystem::new(request).expect("the system admits");
     let work = WorkScope::new(system.meter_limits());
     let cancel = Cancel::new();
-    let limits = limits();
+    let limits = limits(scenario.exact_limits());
     let mut storage = limits.document.storage_bytes;
     reset_product_construction_counts();
     let result = SourceGraph::build_admitted(
@@ -101,7 +100,7 @@ fn source_constructor_cannot_reset_spent_original_work<'model, S: Scenario<'mode
         .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(5_u64)))
         .expect("the caller's earlier phase spent its original allowance");
     let cancel = Cancel::new();
-    let limits = limits();
+    let limits = limits(scenario.exact_limits());
     let mut storage = 17;
     reset_product_construction_counts();
     let result = SourceGraph::build_admitted(
@@ -140,7 +139,7 @@ fn source_constructor_retains_the_original_scalar_refusal_before_undecided_conve
     accounting.integer_bits = 3;
     let work = WorkScope::new(accounting);
     let cancel = Cancel::new();
-    let limits = limits();
+    let limits = limits(scenario.exact_limits());
     let mut storage = 0;
     let result = SourceGraph::build_admitted(
         &system,
@@ -178,7 +177,7 @@ fn source_constructor_keeps_both_stricter_storage_ceilings<'model, S: Scenario<'
     let work = WorkScope::new(system.meter_limits());
     let cancel = Cancel::new();
     for (caller_bound, operation_bound) in [(1, 1 << 26), (1 << 26, 1)] {
-        let mut limits = limits();
+        let mut limits = limits(scenario.exact_limits());
         limits.document.storage_bytes = operation_bound;
         let mut storage = 0;
         reset_product_construction_counts();
@@ -219,7 +218,7 @@ fn source_constructor_preserves_original_cancellation_before_allocation<
     let work = WorkScope::new(system.meter_limits());
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Deadline);
-    let limits = limits();
+    let limits = limits(scenario.exact_limits());
     let mut storage = 29;
     reset_product_construction_counts();
     let result = SourceGraph::build_admitted(
@@ -260,7 +259,7 @@ fn source_constructor_refuses_unqualified_given_carry_and_clock_identity_shapes<
         assert_eq!(timed.carries_clocks(), carries);
         let work = WorkScope::new(system.meter_limits());
         let cancel = Cancel::new();
-        let limits = limits();
+        let limits = limits(scenario.exact_limits());
         let mut storage = 0;
         reset_product_construction_counts();
         let result = SourceGraph::build_admitted(
@@ -292,7 +291,7 @@ fn admitted_source_constructor_preserves_actual_legacy_source_keys_and_divergenc
     let system = ModelSystem::new(request).expect("the system admits");
     let work = WorkScope::new(system.meter_limits());
     let cancel = Cancel::new();
-    let limits = limits();
+    let limits = limits(scenario.exact_limits());
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let mut builder = configured(
         &system,
@@ -405,7 +404,7 @@ fn a_real_mixed_tie_keeps_due_dispatch_without_an_idle_summary<'model, S: Scenar
     let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let cancel = Cancel::new();
-    let limits = limits();
+    let limits = limits(scenario.exact_limits());
     let mut builder = configured(
         &system,
         timed,
@@ -470,7 +469,7 @@ fn a_fresh_native_source_lock_still_offers_its_idle_summary_without_pending_due<
     let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let cancel = Cancel::new();
-    let limits = limits();
+    let limits = limits(scenario.exact_limits());
     let mut builder = configured(
         &system,
         timed,

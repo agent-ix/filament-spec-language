@@ -45,7 +45,7 @@ fn exercise<'model, S: Scenario<'model>>(case: u8, scenario: &mut S) {
         .pop()
         .unwrap();
     let limits = ProbabilityDocumentLimits::for_exact(
-        &crate::exact_probabilistic::ExactProbLimits::default(),
+        &scenario.exact_limits(),
         system.meter_limits(),
     );
     let mut meter = work.meter().with_cancel(cancel.clone());
@@ -57,7 +57,7 @@ fn exercise<'model, S: Scenario<'model>>(case: u8, scenario: &mut S) {
     let grid = super::super::super::grid::derive(
         &timed,
         claim,
-        &crate::exact_probabilistic::ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         &mut admission,
     )

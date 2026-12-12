@@ -18,7 +18,7 @@ fn source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes<
         let (request, claim, _) = scenario.fixture(case);
         let system = ModelSystem::new(request).expect("the system admits");
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
-        let limits = ExactProbLimits::default();
+        let limits = scenario.exact_limits();
         let cancel = Cancel::new();
         let mut builder = configured(
             &system,
@@ -105,7 +105,7 @@ fn admitted_source_valuation_and_grid_conversion_keep_legacy_exact_values<
     let (request, claim, _) = scenario.fixture(0);
     let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
-    let limits = ExactProbLimits::default();
+    let limits = scenario.exact_limits();
     let cancel = Cancel::new();
     let mut builder = configured(
         &system,
@@ -168,7 +168,7 @@ fn source_scheduled_identity_copy_denies_the_original_retained_prefix<
         .expect("decided actions");
     let identity = &actions[0].identity;
     assert!(!identity.operation.is_empty());
-    let limits = ExactProbLimits::default();
+    let limits = scenario.exact_limits();
     let cancel = Cancel::new();
     let mut builder = configured(
         &system,
@@ -220,7 +220,7 @@ fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling<
     assert!(!constraints.is_empty());
     let clocks = ClockValuation::new(vec![Rational::from_integer(Integer::from(7_u64))]);
     assert!(!constraints.iter().all(|bound| bound.holds(&clocks)));
-    let limits = ExactProbLimits::default();
+    let limits = scenario.exact_limits();
     let cancel = Cancel::new();
     let mut builder = configured(
         &system,
@@ -383,7 +383,7 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue<
         .scoped_probability_worker(work.clone(), &cancel)
         .unwrap();
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
-    let limits = ExactProbLimits::default();
+    let limits = scenario.exact_limits();
     let mut builder = configured(
         &system,
         timed,

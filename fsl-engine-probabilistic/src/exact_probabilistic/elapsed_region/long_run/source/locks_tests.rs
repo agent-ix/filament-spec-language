@@ -266,7 +266,7 @@ fn native_fire_lock_scan_keeps_complete_commit_shape_and_exact_zero_test<
             .pop()
             .unwrap();
         let limits = ProbabilityDocumentLimits::for_exact(
-            &crate::exact_probabilistic::ExactProbLimits::default(),
+            &scenario.exact_limits(),
             system.meter_limits(),
         );
         let mut meter = work.meter().with_cancel(cancel.clone());
@@ -280,7 +280,7 @@ fn native_fire_lock_scan_keeps_complete_commit_shape_and_exact_zero_test<
         let grid = super::super::super::grid::derive(
             &timed,
             claim,
-            &crate::exact_probabilistic::ExactProbLimits::default(),
+            &scenario.exact_limits(),
             &cancel,
             &mut admission,
         )

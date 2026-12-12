@@ -43,7 +43,7 @@ fn native_infeasible_plan_uses_borrowed_inputs_and_keeps_real_copy_work_stops<
         .into_instances()
         .pop()
         .unwrap();
-    let exact_limits = crate::exact_probabilistic::ExactProbLimits::default();
+    let exact_limits = scenario.exact_limits();
     let limits = ProbabilityDocumentLimits::for_exact(&exact_limits, system.meter_limits());
     let mut meter = work.meter();
     let mut storage = 23;

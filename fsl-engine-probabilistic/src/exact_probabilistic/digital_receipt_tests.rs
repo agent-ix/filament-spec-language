@@ -27,7 +27,7 @@ mod receipt_tests {
         let system = ModelSystem::new(request).expect("the system admits");
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = Cancel::new();
-        let limits = ExactProbLimits::default();
+        let limits = scenario.exact_limits();
         let mut builder = configured(
             &system,
             timed,
@@ -84,7 +84,7 @@ mod receipt_tests {
         let system = ModelSystem::new(request).expect("the system admits");
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = Cancel::new();
-        let limits = ExactProbLimits::default();
+        let limits = scenario.exact_limits();
         let mut builder = configured(
             &system,
             timed,
@@ -142,7 +142,7 @@ mod receipt_tests {
         let system = ModelSystem::new(request).expect("the system admits");
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = Cancel::new();
-        let limits = ExactProbLimits::default();
+        let limits = scenario.exact_limits();
         let mut builder = configured(
             &system,
             timed,

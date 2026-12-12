@@ -99,7 +99,7 @@ fn silent_delay_holds_truth_and_actual_idle_observation_reads_the_advanced_clock
         &system,
         timed,
         claim,
-        &ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         Some(false),
         scenario.operations(),
@@ -172,7 +172,7 @@ fn initial_each_first_undefined_preserves_guard_before_target_and_native_phase<
             &system,
             timed,
             claim,
-            &ExactProbLimits::default(),
+            &scenario.exact_limits(),
             &cancel,
             Some(false),
             scenario.operations(),
@@ -212,7 +212,7 @@ fn actual_each_post_keeps_activation_sticky_when_the_guard_later_becomes_undefin
         &system,
         timed,
         claim,
-        &ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         Some(false),
         scenario.operations(),
@@ -262,7 +262,7 @@ fn later_each_activation_precedes_the_first_undefined_target_at_the_actual_post<
         &system,
         timed,
         claim,
-        &ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         Some(false),
         scenario.operations(),
@@ -302,7 +302,7 @@ fn later_each_activation_precedes_the_first_undefined_target_at_the_actual_post<
         hit.read,
         UndefinedRead::Predicate(super::super::PredicateRole::Target)
     ));
-    assert_eq!(hit.state_key, StateKey::from_canonical_bytes(expected));
+    assert_eq!(hit.state_key.as_bytes(), expected.as_slice());
     let raw: JsonValue =
         serde_json::from_slice(key.certificate_state.as_ref().unwrap().as_bytes()).unwrap();
     assert_eq!(raw[3], "active");
@@ -325,7 +325,7 @@ fn certificate_key_attaches_the_actual_native_pending_draw_even_when_the_draw_is
         &system,
         timed,
         claim,
-        &ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         Some(false),
         scenario.operations(),
@@ -402,7 +402,7 @@ fn a_native_post_resolution_retains_its_actual_complete_drawn_invocation<
         &system,
         timed,
         claim,
-        &ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         Some(false),
         scenario.operations(),
@@ -493,7 +493,7 @@ fn a_legal_post_is_observed_before_its_later_undefined_kernel_is_expanded<
         &system,
         timed,
         claim,
-        &ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         Some(false),
         scenario.operations(),
@@ -552,7 +552,7 @@ fn native_tied_continuation_reads_the_updated_window_residual_and_restores_the_f
         &system,
         timed,
         claim,
-        &ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         Some(true),
         scenario.operations(),

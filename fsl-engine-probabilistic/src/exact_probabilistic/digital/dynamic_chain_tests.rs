@@ -40,7 +40,7 @@ fn episode<'model, S: Scenario<'model>>(index: usize, scenario: &mut S) -> Vec<P
         &system,
         timed,
         claim,
-        &ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         Some(false),
         scenario.operations(),

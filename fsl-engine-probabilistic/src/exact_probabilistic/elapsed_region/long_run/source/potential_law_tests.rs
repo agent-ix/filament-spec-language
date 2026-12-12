@@ -25,7 +25,7 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
     };
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let limits = ProbabilityDocumentLimits::for_exact(
-        &crate::exact_probabilistic::ExactProbLimits::default(),
+        &scenario.exact_limits(),
         system.meter_limits(),
     );
     let mut meter = work.meter().with_cancel(cancel.clone());
@@ -37,7 +37,7 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
     let grid = super::super::grid::derive(
         &timed,
         claim,
-        &crate::exact_probabilistic::ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         &mut admission,
     )
@@ -611,7 +611,7 @@ fn native_copy_history<'model, S: Scenario<'model>>(scenario: &mut S) -> Source 
         .pop()
         .unwrap();
     let limits = ProbabilityDocumentLimits::for_exact(
-        &crate::exact_probabilistic::ExactProbLimits::default(),
+        &scenario.exact_limits(),
         system.meter_limits(),
     );
     let mut meter = work.meter();
@@ -623,7 +623,7 @@ fn native_copy_history<'model, S: Scenario<'model>>(scenario: &mut S) -> Source 
     let grid = super::super::grid::derive(
         &timed,
         claim,
-        &crate::exact_probabilistic::ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         &mut admission,
     )

@@ -40,7 +40,7 @@ fn original_planner_payloads<'model, S: Scenario<'model>>(
         .into_instances()
         .pop()
         .unwrap();
-    let exact_limits = crate::exact_probabilistic::ExactProbLimits::default();
+    let exact_limits = scenario.exact_limits();
     let limits = ProbabilityDocumentLimits::for_exact(&exact_limits, system.meter_limits());
     let mut meter = work.meter();
     let mut storage = 23;

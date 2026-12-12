@@ -75,6 +75,7 @@ fn run_indexed(name: &str, fixtures: &[(usize, &World, &str, bool)]) {
             )
         },
         timed_world::METER,
+        fsl_engine_probabilistic::exact_probabilistic::ExactProbLimits::default(),
         NativeProbabilityOperations,
         native_digital_monitor,
         native_region_monitor,
