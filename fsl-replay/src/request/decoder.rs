@@ -29,7 +29,7 @@ impl ReplayRequestWire {
     }
 }
 
-/// The in-process shape [`decode`] reads: the FR-323
+/// The in-process shape [`crate::decode_replay_request`] reads: the FR-323
 /// members (`package`, `selection`, `state_environment`, `limits`,
 /// `replay`) plus the QC-1 byte provision. It is never read from bytes, so
 /// its complete raw package retains its own contract version. Decoding this
@@ -245,7 +245,7 @@ pub(crate) fn decode(
     decode_with(wire, limits, Provision::Sources)
 }
 
-/// FR-850, FR-940: [`decode`] for a replay over checked package
+/// FR-850, FR-940: [`crate::decode_replay_request`] for a replay over checked package
 /// bytes. The request's documents supply package inputs; source entries do
 /// not resolve or compile package sources, but remain available for the
 /// function-source observation admission selected by FR-197.
@@ -558,7 +558,7 @@ fn decode_with_target(
 }
 
 /// This request's members, in wire-packet shape, for round-tripping
-/// through [`decode`] (FR-071-AC-1's construct -> serialize ->
+/// through [`crate::replay_request_to_wire`] (FR-071-AC-1's construct -> serialize ->
 /// read round trip).
 ///
 /// # Errors

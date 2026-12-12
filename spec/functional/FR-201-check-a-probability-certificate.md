@@ -773,7 +773,7 @@ AST or additional body field is added.
 - The checker SHALL refuse a certificate whose identity differs from the
   item's.
 - It SHALL decode `wire` through FR-098's canonical `ByteProvision` and
-  recompile path, passing `replay_limits` to `ReplayRequest::decode` so the
+  recompile path, passing `replay_limits` to `decode_replay_request` so the
   encoded request is bounded by `replay.input_bytes` before provision access;
   it SHALL re-admit `subject` and re-enumerate the product through
   `ModelSystem` and the monitor, using

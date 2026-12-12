@@ -587,7 +587,7 @@ fn join_members(members: &[TargetMember]) -> String {
         .join(", ")
 }
 
-/// [`decode_replay_request`]'s structured refusal.
+/// [`crate::decode_replay_request`]'s structured refusal.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ReplayRequestRefusal {
     /// A field needed to construct the raw package input descriptor is absent

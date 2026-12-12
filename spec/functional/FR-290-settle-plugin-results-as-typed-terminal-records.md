@@ -496,7 +496,7 @@ names the plugin's `BackendId`:
   `PluginResultRefusal`.
 
 `request` does not decode or verify the request it builds. `replay` reads it
-through `ReplayRequest::decode` (FR-071). Every later FR-071 and FR-098
+through `decode_replay_request` (FR-071). Every later FR-071 and FR-098
 refusal settles through `settle::plugin_counterexample_record`
 (FR-289).
 

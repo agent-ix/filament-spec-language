@@ -194,7 +194,7 @@ tests (AC-8).
 | B-14 | Moved model StateKey | `fsl_eval_kernel` | the items the check's data records |
 | B-15 | Shared task-transition data (narrows B-1) | `fsl_foundation::task_transition` | type items |
 
-B-11's recorded `request::ReplayRequest::decode_model_subject` admits the
+B-11's recorded `request::decoder::decode_model_subject` admits the
 same request members as the source/package request readers and checks only
 the supplied model selector against the supplied obligation identity. It
 does not resolve that selector in a package, derive a subject or evaluate a

@@ -260,7 +260,7 @@ fn producer_native_join_refusal(
 /// #     },
 /// # );
 /// let replayed = replay(ReplayJob::new(
-///     crate::request::decoder::decode(wire, ReplayLimits::default()),
+///     fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
 ///     &fsl_semantics::model::intake::ModelPackageInput::new(),
 ///     ReplayLimits::default(),
 ///     &mut output_admission,
@@ -351,7 +351,7 @@ fn producer_native_join_refusal(
 /// #     },
 /// # );
 /// let replayed = replay(ReplayJob::new(
-///     crate::request::decoder::decode(wire, ReplayLimits::default()),
+///     fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
 ///     &fsl_semantics::model::intake::ModelPackageInput::new(),
 ///     ReplayLimits::default(),
 ///     &mut output_admission,

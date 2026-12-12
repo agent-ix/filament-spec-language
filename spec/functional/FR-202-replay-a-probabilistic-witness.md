@@ -606,7 +606,7 @@ timed enumerator.
 
 - `replay_probabilistic_witness` SHALL decode `wire` through FR-098's
   canonical `ByteProvision` and recompile path, passing `replay_limits` to
-  `ReplayRequest::decode` so the encoded request is bounded by
+  `decode_replay_request` so the encoded request is bounded by
   `replay.input_bytes` before provision access. It SHALL re-admit the initial
   states, universes and expansion limits in `subject`, as FR-128 does. It
   SHALL NOT accept or reuse an EN-5 solver product as trusted replay data.
