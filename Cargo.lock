@@ -1332,7 +1332,6 @@ dependencies = [
  "fsl-foundation",
  "fsl-inspect",
  "fsl-model-intake",
- "fsl-monitor",
  "fsl-package",
  "fsl-package-base",
  "fsl-replay",
