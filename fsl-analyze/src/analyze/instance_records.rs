@@ -10,7 +10,7 @@ use ix_trace_rs::implements;
 use super::items::BROKEN;
 use super::{EngineReport, GraphReport, Refusal};
 
-pub(crate) use fsl_replay::combine_instance_records as decisive;
+pub(crate) use fsl_engine_kernel::instance_records::combine_instance_records as decisive;
 
 /// The report of an item with no instance to decide, which settles
 /// inconclusive with `cause` and is never a fault (FR-621).

@@ -411,8 +411,10 @@ them, do not move: their constructors guard what they retain.
 values of the FR-621 instance fold, the value-check domains, assignments and
 verdicts (with the owned operations of `ParameterDomain`), the
 `not_digitisable` member with its strict reading, and the task-product key are
-base data. The fold, record selection, target selection, `ReproducedViolation`
-and the digitisation rules stay above. `NotDigitisable::of_state_graph` is an
+base data. The fold and record selector are shared Producer machinery in
+`fsl-engine-kernel::instance_records`; their native data stay in replay's
+vocabulary. Target selection, `ReproducedViolation` and the digitisation rules
+stay above. `NotDigitisable::of_state_graph` is an
 inherent method on a base type; it becomes the rank-2 free function
 `not_digitisable_from_state_graph`.
 

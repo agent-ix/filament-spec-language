@@ -133,10 +133,10 @@ use fsl_foundation::Setting;
 use fsl_package_base::TemporalClockSelection;
 use fsl_replay::{
     AppliedReduction, ClauseRootRefusal, ClosureCertificate, Combined, CounterexampleKind,
-    IncompleteCause, Instance, InstanceBound, InstanceFold, InstanceRecordStep as FoldStep,
-    InstanceVerdict, ItemRefusal, Lasso, MemoryBound, MemoryBoundMember, MemoryCause,
-    ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep,
-    ProductStateRef, ProofCertificate, Proviso, Race, ReachedLimit, ReductionCause, RunStats,
+    IncompleteCause, Instance, InstanceBound, InstanceRecordStep as FoldStep, InstanceVerdict,
+    ItemRefusal, Lasso, MemoryBound, MemoryBoundMember, MemoryCause, ModelCheckItem,
+    ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep, ProductStateRef,
+    ProofCertificate, Proviso, Race, ReachedLimit, ReductionCause, RunStats,
     TemporalCounterexample, Translation, UndecidedCause, UndefinedEvaluation, UndefinedLocus,
     UndefinedSite,
 };
@@ -155,7 +155,7 @@ use super::initial::{admit_initial, Refused};
 use super::reduce::{self, InstanceGroup, TableForm};
 use super::spill::{Frontier, Scratch, SeenSet, StateKeyStore};
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
-use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
+use fsl_engine_kernel::{engine_kernel::subject::published_item_budget, instance_records};
 use fsl_route::reductions::Reductions;
 use lanes::{keyable, LaneStore};
 
@@ -1132,7 +1132,7 @@ fn first_refuted_instance<'a>(
 }
 
 /// FR-621 over a refutation `kept` and the search of the instances before
-/// its own, `earlier`, combined by the shared [`InstanceFold`] in canonical
+/// its own, `earlier`, combined by [`instance_records::InstanceFold`] in canonical
 /// order: an earlier refutation replaces the kept one, a cancellation
 /// overrides it, and an earlier instance that ends undecided does not
 /// discard it. The outcome counts the work of both searches.
@@ -1194,7 +1194,7 @@ fn combine_runs_with_earlier<'a>(
         | ModelCheckOutcome::StoppedShared { .. } => InstanceVerdict::NotProved(earlier),
     };
     let both = NonZeroUsize::MIN.saturating_add(1);
-    let mut fold = InstanceFold::new(both);
+    let mut fold = instance_records::InstanceFold::new(both);
     if fold.push(verdict) == FoldStep::Next {
         fold.push(InstanceVerdict::Refuted(kept));
     }

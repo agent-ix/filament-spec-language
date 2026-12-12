@@ -67,7 +67,7 @@ use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::source::Span;
 use fsl_foundation::{Setting, SettingLimits};
-use fsl_replay::{Combined, InstanceFold, InstanceRecordStep, InstanceVerdict, NotDigitisable};
+use fsl_replay::{Combined, InstanceVerdict, NotDigitisable};
 use std::num::NonZeroUsize;
 
 use super::digitisable::{digitisation_decline, DigitalItem};
@@ -203,7 +203,13 @@ impl From<fsl_eval::simulation::ExpansionStop> for Halt {
     }
 }
 
-/// FR-243's digital-clock route over `request`.
+/// FR-243's digital-clock producer run over `request`.
+///
+/// The caller supplies faithful instance combination: pull verdicts in canonical
+/// order, combine them using the route's instance-selection rules, stop pulling
+/// when the item settles, and propagate a pull refusal before finishing. Return
+/// `None` only for an unfinished combination. This operation selects producer
+/// behavior; the callback type does not enforce faithful combination.
 ///
 /// # Errors
 ///
@@ -211,9 +217,13 @@ impl From<fsl_eval::simulation::ExpansionStop> for Halt {
 /// claim is not closed, [`DigitalRefusal::NotDigitisable`] when its verdict
 /// is not digitisable; the other [`DigitalRefusal`]s as they state.
 #[implements("FR-243-AC-5", "FR-243-AC-7")]
-pub fn check_digital<L: ModelLetters>(
+pub fn run_digital<L: ModelLetters>(
     request: &DigitalRequest<'_, '_, '_, L>,
     cancel: &Cancel,
+    combine_instances: fn(
+        NonZeroUsize,
+        &mut dyn FnMut() -> Result<Option<InstanceVerdict<ModelCheckOutcome>>, DigitalRefusal>,
+    ) -> Result<Option<Combined<ModelCheckOutcome>>, DigitalRefusal>,
 ) -> Result<DigitalCheckOutcome, DigitalRefusal> {
     // FR-337 "Capture observation" (QSL-4251): this route keeps no capture
     // lanes, so a clause whose `holds` condition reads a capture is refused
@@ -273,7 +283,7 @@ pub fn check_digital<L: ModelLetters>(
         }
         Err(_) => return Err(DigitalRefusal::UnsupportedForm),
     };
-    let mut run = Digital::new(request, &automaton, cancel, budget)?;
+    let mut run = Digital::new(request, &automaton, cancel, budget, combine_instances)?;
     let outcome = match run.decide(&mut automaton) {
         Ok(outcome) => outcome,
         Err(Halt::Outcome(outcome)) => *outcome,
@@ -443,10 +453,16 @@ struct UndefinedAt {
     instance: ModelInstance,
 }
 
+type CombineInstances = fn(
+    NonZeroUsize,
+    &mut dyn FnMut() -> Result<Option<InstanceVerdict<ModelCheckOutcome>>, DigitalRefusal>,
+) -> Result<Option<Combined<ModelCheckOutcome>>, DigitalRefusal>;
+
 struct Digital<'q, 'r, 's, 'a, L> {
     request: &'q DigitalRequest<'r, 's, 'a, L>,
     cancel: &'q Cancel,
     budget: Budget,
+    combine_instances: CombineInstances,
     /// One unit, `1 / scale`.
     unit: Rational,
     /// The model clocks' cap: one unit past the largest constant.
@@ -474,6 +490,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         automaton: &PositionAutomaton,
         cancel: &'q Cancel,
         budget: Budget,
+        combine_instances: CombineInstances,
     ) -> Result<Self, DigitalRefusal> {
         let timed = request.subject;
         let mut model_constants: Vec<Rational> =
@@ -504,6 +521,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             request,
             cancel,
             budget,
+            combine_instances,
             unit,
             cap,
             automaton_cap,
@@ -1340,20 +1358,21 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         }
         let count = NonZeroUsize::new(instances.as_slice().len())
             .ok_or(DigitalRefusal::Fault("a-digital-run-has-an-instance"))?;
-        let mut fold = InstanceFold::new(count);
-        for instance in instances.as_slice() {
+        let combine_instances = self.combine_instances;
+        let mut remaining = instances.as_slice().iter();
+        let mut next = || {
+            let Some(instance) = remaining.next() else {
+                return Ok(None);
+            };
             let verdict = match self.decide_instance(instance) {
                 Ok(verdict) => verdict,
-                Err(Halt::Refusal(refusal)) => return Err(refusal.into()),
+                Err(Halt::Refusal(refusal)) => return Err(refusal),
                 Err(Halt::Outcome(outcome)) => Self::halt_verdict(*outcome),
             };
-            if fold.push(verdict) == InstanceRecordStep::Stop {
-                break;
-            }
-        }
-        let combined = fold
-            .finish()
-            .map_err(|_| DigitalRefusal::Fault("every-instance-was-decided"))?;
+            Ok(Some(verdict))
+        };
+        let combined = combine_instances(count, &mut next)?
+            .ok_or(DigitalRefusal::Fault("every-instance-was-decided"))?;
         if let Combined::Refuted { outcome, .. }
         | Combined::Stopped { outcome, .. }
         | Combined::NotProved { outcome, .. } = combined
