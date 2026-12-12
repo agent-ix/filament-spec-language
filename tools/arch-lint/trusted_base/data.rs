@@ -62,6 +62,7 @@ const CLASSES: Classes = Classes {
     checker_crates: &["tools/fsl-probability-check"],
     settling_files: &[
         "model_check/settle.rs",
+        "model_check/settle/record.rs",
         "model_check/graph_settle.rs",
         "model_check/hyper_settle.rs",
         "model_check/existential_settle.rs",

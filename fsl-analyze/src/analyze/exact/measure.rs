@@ -1162,7 +1162,7 @@ fn refute_mean(
         Ok(document) => document,
         Err(error) => return document_failure_at_claim(error, subject, claim),
     };
-    let subsystem = match fsl_replay::ProbabilitySubsystemCertificate::from_document(
+    let subsystem = match fsl_replay::subsystem_from_measure_document(
         &document,
         accounting::document(accounting, document_limits),
         cancel,

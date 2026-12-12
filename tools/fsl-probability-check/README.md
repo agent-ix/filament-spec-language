@@ -15,9 +15,9 @@ Inside each decoded six-component key, `model` is the parsed
 the bare form returned by `ModelSystem::state_key`. There is no inner base64
 layer. A formula monitor is `["formula", parsed_complete_FR338_key]`; contextual
 monitor/state membership remains the graph checker's responsibility.
-`ProbabilityProductKey::for_model_state` uses finite 1 GiB byte and cumulative
-working-storage defaults. `for_model_state_with_limits` and `for_formula_state`
-take explicit `ProbabilityDocumentIoLimits` and cancellation; model/monitor
+`model_state_product_key` uses finite 1 GiB byte and cumulative
+working-storage defaults. `model_product_key` takes explicit
+`ProbabilityDocumentIoLimits` and cancellation, with an optional monitor; model/monitor
 parsing, canonical validation and output share the working-storage reservation.
 Exhaustion names `certificate_check.max_certificate_bytes` or
 `certificate_check.max_working_bytes` with its configured bound and refused

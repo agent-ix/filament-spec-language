@@ -31,98 +31,97 @@ fn same_draw(left: &Option<Vec<SemanticValue>>, right: &Option<Vec<SemanticValue
     }
 }
 
-impl ProbabilitySubsystemCertificate {
-    /// Admit canonical mean, long-run or counterexample-role value-bound
-    /// evidence without accepting its claim.
-    ///
-    /// # Errors
-    /// Closed document syntax, caller limits or cancellation.
-    pub fn from_bytes(
-        bytes: &[u8],
-        limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
-    ) -> Result<Self, ProbabilityDocumentError> {
-        super::document::refutation::admit_subsystem(bytes, limits, cancel)?;
-        Ok(Self::from_canonical_bytes(bytes.into()))
-    }
-    /// Encode an unweighted long-run certificate without accepting it.
-    ///
-    /// # Errors
-    /// Strict certificate admission, caller limits or cancellation.
-    pub fn from_long_run(
-        document: &LongRunProbabilityDocument,
-        limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
-    ) -> Result<Self, ProbabilityDocumentError> {
-        Ok(Self::from_canonical_bytes(
-            write_long_run_probability_certificate(document, limits, cancel)?.into_boxed_slice(),
-        ))
-    }
-    /// Encode reset-position long-run evidence without accepting its claim.
-    #[implements("FR-920-AC-7")]
-    pub fn from_reset_long_run(
-        document: &ResetLongRunDocument,
-        limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
-    ) -> Result<Self, ProbabilityDocumentError> {
-        Ok(Self::from_canonical_bytes(
-            write_reset_long_run_probability_certificate(document, limits, cancel)?
-                .into_boxed_slice(),
-        ))
-    }
-    /// Encode a weighted long-run certificate without accepting it.
-    ///
-    /// # Errors
-    /// Strict certificate admission, caller limits or cancellation.
-    pub fn from_weighted_long_run(
-        document: &WeightedLongRunProbabilityDocument,
-        limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
-    ) -> Result<Self, ProbabilityDocumentError> {
-        Ok(Self::from_canonical_bytes(
-            write_weighted_long_run_probability_certificate(document, limits, cancel)?
-                .into_boxed_slice(),
-        ))
-    }
-    /// Assemble a `lower` or `upper` certificate for an unwindowed
-    /// `eventually`, `until`, `always` or expected-reward claim from the base
-    /// objective `base` its caller derived (its identity, targets, event,
-    /// failures, reward and optimization) and unchecked values and ranks,
-    /// charging the item's shared work allowance when one is given. The base
-    /// is not derived here; the checker compares it with its own.
-    ///
-    /// # Errors
-    /// Strict certificate admission, caller limits, cancellation or the
-    /// shared allowance.
-    #[implements("FR-203-AC-29")]
-    #[allow(clippy::too_many_arguments)]
-    pub fn from_value_bound(
-        base: &ProbabilityCertificateDocument,
-        kind: SubsystemBoundKind,
-        values: &[ExactProbabilityValue],
-        ranking: Option<&[(ProbabilityProductKey, u64)]>,
-        limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
-        work: Option<&filament_exact::WorkScope>,
-    ) -> Result<Self, ProbabilityDocumentError> {
-        Ok(Self::from_canonical_bytes(
-            super::document::refutation::write(base, kind, values, ranking, limits, cancel, work)?
-                .into_boxed_slice(),
-        ))
-    }
-    /// Encode a typed finite-horizon measure certificate without accepting it.
-    ///
-    /// # Errors
-    /// Strict certificate admission, caller limits or cancellation.
-    pub fn from_document(
-        document: &MeasureProbabilityDocument,
-        limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
-    ) -> Result<Self, ProbabilityDocumentError> {
-        Ok(Self::from_canonical_bytes(
-            write_measure_probability_certificate(document, limits, cancel)?.into_boxed_slice(),
-        ))
-    }
+/// Admit canonical mean, long-run or counterexample-role value-bound
+/// evidence without accepting its claim.
+///
+/// # Errors
+/// Closed document syntax, caller limits or cancellation.
+pub fn subsystem_from_bytes(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<ProbabilitySubsystemCertificate, ProbabilityDocumentError> {
+    super::document::refutation::admit_subsystem(bytes, limits, cancel)?;
+    Ok(ProbabilitySubsystemCertificate::from_canonical_bytes(
+        bytes.into(),
+    ))
+}
+/// Encode an unweighted long-run certificate without accepting it.
+///
+/// # Errors
+/// Strict certificate admission, caller limits or cancellation.
+pub fn subsystem_from_long_run(
+    document: &LongRunProbabilityDocument,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<ProbabilitySubsystemCertificate, ProbabilityDocumentError> {
+    Ok(ProbabilitySubsystemCertificate::from_canonical_bytes(
+        write_long_run_probability_certificate(document, limits, cancel)?.into_boxed_slice(),
+    ))
+}
+/// Encode reset-position long-run evidence without accepting its claim.
+#[implements("FR-920-AC-7")]
+pub fn subsystem_from_reset_long_run(
+    document: &ResetLongRunDocument,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<ProbabilitySubsystemCertificate, ProbabilityDocumentError> {
+    Ok(ProbabilitySubsystemCertificate::from_canonical_bytes(
+        write_reset_long_run_probability_certificate(document, limits, cancel)?.into_boxed_slice(),
+    ))
+}
+/// Encode a weighted long-run certificate without accepting it.
+///
+/// # Errors
+/// Strict certificate admission, caller limits or cancellation.
+pub fn subsystem_from_weighted_long_run(
+    document: &WeightedLongRunProbabilityDocument,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<ProbabilitySubsystemCertificate, ProbabilityDocumentError> {
+    Ok(ProbabilitySubsystemCertificate::from_canonical_bytes(
+        write_weighted_long_run_probability_certificate(document, limits, cancel)?
+            .into_boxed_slice(),
+    ))
+}
+/// Assemble a `lower` or `upper` certificate for an unwindowed
+/// `eventually`, `until`, `always` or expected-reward claim from the base
+/// objective `base` its caller derived (its identity, targets, event,
+/// failures, reward and optimization) and unchecked values and ranks,
+/// charging the item's shared work allowance when one is given. The base
+/// is not derived here; the checker compares it with its own.
+///
+/// # Errors
+/// Strict certificate admission, caller limits, cancellation or the
+/// shared allowance.
+#[implements("FR-203-AC-29")]
+#[allow(clippy::too_many_arguments)]
+pub fn subsystem_from_value_bound(
+    base: &ProbabilityCertificateDocument,
+    kind: SubsystemBoundKind,
+    values: &[ExactProbabilityValue],
+    ranking: Option<&[(ProbabilityProductKey, u64)]>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<ProbabilitySubsystemCertificate, ProbabilityDocumentError> {
+    Ok(ProbabilitySubsystemCertificate::from_canonical_bytes(
+        super::document::refutation::write(base, kind, values, ranking, limits, cancel, work)?
+            .into_boxed_slice(),
+    ))
+}
+/// Encode a typed finite-horizon measure certificate without accepting it.
+///
+/// # Errors
+/// Strict certificate admission, caller limits or cancellation.
+pub fn subsystem_from_measure_document(
+    document: &MeasureProbabilityDocument,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<ProbabilitySubsystemCertificate, ProbabilityDocumentError> {
+    Ok(ProbabilitySubsystemCertificate::from_canonical_bytes(
+        write_measure_probability_certificate(document, limits, cancel)?.into_boxed_slice(),
+    ))
 }
 
 pub(crate) fn deterministic_scheduler_rows(
@@ -1429,7 +1428,7 @@ fn key_of(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
-    ProbabilityProductKey::for_model_state_with_limits(binding, &bytes, limits.document, cancel)
+    model_product_key(binding, &bytes, None, limits.document, cancel)
         .map_err(bounded::document_error)
 }
 #[implements("FR-202-AC-22")]

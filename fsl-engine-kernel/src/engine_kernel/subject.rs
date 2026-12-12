@@ -6,13 +6,6 @@ use filament_exact::{Cancel, ScalarLimits};
 use fsl_foundation::budget::Budget;
 use fsl_foundation::{Setting, SettingLimits};
 
-/// [`checked_subject`] of a producer's model `subject`, with its proof bounds.
-pub fn checked_model_subject<'a>(
-    subject: &fsl_eval::model_subject::ModelSubject<'a>,
-) -> Option<fsl_replay::CheckedSubject<'a>> {
-    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
-}
-
 /// No caller settings: every setting stands at its published default.
 struct Published;
 

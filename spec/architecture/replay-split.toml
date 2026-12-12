@@ -28,7 +28,6 @@
 
 version = 1
 source = "fsl-replay/src"
-surface = "spec/architecture/replay-root-surface.txt"
 consumers = "spec/architecture/replay-path-consumers.txt"
 consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
@@ -64,6 +63,7 @@ paths = [
     "model_check::finite_hyper_replay::data::vocabulary",
     "model_check::finite_hyper_replay::vocabulary",
     "model_check::settle::vocabulary",
+    "model_check::settle::record",
     "statistical::claim", "statistical::verdict",
     "statistical::settle::vocabulary",
     "outcome::call_record", "outcome::call_site_refusal", "outcome::counterexample",
@@ -139,7 +139,8 @@ paths = [
     "refinement::map::vocabulary", "refinement::read::vocabulary",
     "refinement::protocol_system::vocabulary",
     # The probability document's ceilings and refusals, the refuting chain and
-    # the statistical run's results; codecs and checkers stay above.
+    # the statistical run's results and witness reader interface; replay,
+    # claim evaluation, codecs and checkers stay above.
     "probability_certificate::timed_chain::vocabulary",
     "statistical::vocabulary", "statistical::witness::vocabulary",
     # A protocol analysis's results, why its structure was not built, and a

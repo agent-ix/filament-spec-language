@@ -7306,7 +7306,7 @@ mod time_window_exact {
             document["kind"] = json!("upper");
             let bytes = serde_json::to_vec(&document).expect("serializes");
             *witness.subsystem.as_mut().expect("a subsystem").as_mut() =
-                fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+                fsl_replay::subsystem_from_bytes(
                     &bytes,
                     crate::long_run_support::limits(),
                     &Cancel::new(),

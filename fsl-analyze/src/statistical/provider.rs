@@ -21,6 +21,7 @@ use fsl_replay::settle::{
 };
 use fsl_replay::statistical::{StatisticalRecord, SubjectLimits};
 use fsl_replay::TerminalRecord;
+use ix_trace_rs::implements;
 
 use super::manifest::BACKEND_ID;
 use super::{check_statistical, StatisticalRequest};
@@ -42,6 +43,7 @@ pub struct RoutedItem<'a> {
 /// [`UnsettledRefusal`] for a refusal FR-192 settles with no terminal record
 /// (`NotStatistical`, `RequiresBound`, `Admission`, `Symmetry`): the caller
 /// reports it.
+#[implements("FR-280-AC-5")]
 pub fn serve_request(
     request: StatisticalRequest<'_>,
     cancel: &Cancel,
@@ -64,6 +66,7 @@ pub fn serve_request(
 /// FR-280: the entry for the items of a provider request routed to EN-4. It
 /// returns, for each item in order, its FR-331 terminal record naming EN-4,
 /// or the unsettled refusal for an item FR-192 gives no record.
+#[implements("FR-280-AC-5")]
 pub fn serve_items(
     items: Vec<RoutedItem<'_>>,
     cancel: &Cancel,

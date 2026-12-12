@@ -346,6 +346,8 @@ pub use certificate::zone::{LuBounds, Zone, ZoneError};
 pub use certificate::zone_certificate::retention::ZoneCertificateScope;
 #[cfg(feature = "test-support")]
 pub use certificate::zone_certificate::AbstractPackageProvision;
+#[cfg(feature = "test-support")]
+pub use certificate::zone_certificate::AbstractModelJoinSupply;
 pub use certificate::zone_certificate::{
     check_free_delay_zone_certificate, check_state_graph_certificate, check_zone_certificate,
     check_zone_certificate_accounted, read_stored_certificate, AcceptanceSet, CertEdge, CertNode,
@@ -566,11 +568,14 @@ pub use model_check::replay::{
     ModelTraceValue, NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun,
     ProtocolTraceSubject, StrongFairnessHint,
 };
+pub use model_check::settle::record::ModelCheckRecord;
 pub use model_check::settle::{
-    settle_model_check, settle_model_check_over_stutter_closure, settle_protocol_check,
+    cancelled_model_terminal, model_terminal, model_terminal_with_owner,
+    move_model_diagnostics_to_terminal, retain_model_terminal, settle_model_check,
+    settle_model_check_over_stutter_closure, settle_protocol_check,
     settle_protocol_verdict_before_diagnostics, settle_smt_proof, settle_smt_proof_with_evidence,
-    smt_query_digest, ModelCheckRecord, ModelCheckTerminalRetentionError, SmtProofSettlement,
-    Truth, EXPLICIT_STATE, K_INDUCTION,
+    smt_query_digest, try_map_model_diagnostics, ModelCheckTerminalRetentionError,
+    SmtProofSettlement, Truth, EXPLICIT_STATE, K_INDUCTION,
 };
 #[cfg(feature = "test-support")]
 pub use model_check::settle::{
@@ -646,6 +651,16 @@ pub use filament_semantic_value::declaration::EqualityOperator;
 // The typed identity and catalog code a `TerminalRecord` and a
 // `TerminalValue` are built from, so the code generator, which depends on
 // this crate alone, names them without naming `fsl_foundation`.
+pub use crate::probability_certificate::document::key::{
+    activated_product_key, activated_product_key_with_budget, formula_product_key_with_budget,
+    model_product_key, model_product_key_with_budget, pending_product_key_with_budget,
+    reset_product_key_with_budget,
+};
+pub use crate::probability_certificate::model_state_product_key;
+pub use crate::probability_certificate::witness::{
+    subsystem_from_bytes, subsystem_from_long_run, subsystem_from_measure_document,
+    subsystem_from_reset_long_run, subsystem_from_value_bound, subsystem_from_weighted_long_run,
+};
 pub use crate::proof_result::claim_forms::ProbabilisticSchedulerChoice;
 pub use crate::proof_result::claim_forms::ProbabilityBoundSide;
 pub use crate::proof_result::claim_forms::SubsystemBoundKind;

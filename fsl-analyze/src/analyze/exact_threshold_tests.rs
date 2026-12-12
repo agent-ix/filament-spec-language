@@ -133,7 +133,7 @@ mod threshold_tests {
             },
         );
 
-        let key = ProbabilityProductKey::for_model_state(
+        let key = fsl_replay::model_state_product_key(
             None,
             include_bytes!(
                 "../../../tools/fsl-probability-check/tests/fixtures/link.model-key-0.json"
@@ -175,7 +175,7 @@ mod threshold_tests {
                 output_bytes: request_limits.emit.output_bytes,
             },
         );
-        let key = ProbabilityProductKey::for_model_state(
+        let key = fsl_replay::model_state_product_key(
             None,
             include_bytes!(
                 "../../../tools/fsl-probability-check/tests/fixtures/link.model-key-0.json"
@@ -384,7 +384,7 @@ mod threshold_tests {
             },
         );
 
-        let key = ProbabilityProductKey::for_model_state(
+        let key = fsl_replay::model_state_product_key(
             None,
             include_bytes!(
                 "../../../tools/fsl-probability-check/tests/fixtures/link.model-key-0.json"

@@ -833,7 +833,7 @@ fn run_spine_units<C: ParseCallCounter>(
         RecompileClocks::ByName(clocks) => admitted
             .units()
             .iter()
-            .flat_map(|unit| clocks.check_selections(unit))
+            .flat_map(|unit| crate::spine::request_check_selections(clocks, unit))
             .collect(),
     };
     let checked = spine::check_units_controlled(
@@ -877,12 +877,12 @@ fn run_spine_units<C: ParseCallCounter>(
         RecompileClocks::Explicit(selections) => selections.to_vec(),
         RecompileClocks::ByName(clocks) => {
             let units: Vec<_> = admitted.units().iter().collect();
-            clocks
-                .package_selections(&checked, &units)
-                .map_err(|refusal| ReplayRefusal::Recompile {
+            crate::spine::request_package_selections(clocks, &checked, &units).map_err(
+                |refusal| ReplayRefusal::Recompile {
                     refusal,
                     pointer: None,
-                })?
+                },
+            )?
         }
     };
     let emitted = spine::package_with_temporal_selections(

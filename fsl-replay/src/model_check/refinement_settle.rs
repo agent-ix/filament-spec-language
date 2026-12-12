@@ -38,14 +38,15 @@ use crate::certificate::simulation::{
     check_simulation_certificate, SimulationCertificateRequest, SimulationRefusal,
 };
 use crate::execute::ReplayRefusal;
-use crate::model_check::counterexample::TemporalCounterexample;
 use crate::limits::model_check_limits::ModelCheckLimits;
+use crate::model_check::counterexample::TemporalCounterexample;
 use crate::model_check::outcome::{ModelCheckOutcome, UndecidedCause};
 use crate::model_check::refinement_replay::ProtocolAssumptionReplaySettlement;
+use crate::model_check::settle::record::{model_record_from_parts, ModelCheckRecord};
 use crate::model_check::settle::{
     row_failed, row_inconclusive, row_of_check, row_proof, row_proved, row_refused, row_refuted,
-    row_stale_refinement, row_stopped_run, row_stopped_shared_run, row_unsupported,
-    ModelCheckRecord, Row, EXPLICIT_STATE,
+    row_stale_refinement, row_stopped_run, row_stopped_shared_run, row_unsupported, Row,
+    EXPLICIT_STATE,
 };
 use crate::proof_result::refinement_values::{
     RefinementTraceSettlement, RetainedRefinementReplayParity,
@@ -460,27 +461,27 @@ fn record_of(
     depth: Option<u64>,
     counterexample: Option<Box<TemporalCounterexample>>,
 ) -> ModelCheckRecord {
-    ModelCheckRecord {
-        canonical_refusal: row.canonical_refusal,
-        value: row.value,
-        label: row.label,
-        basis: row.basis,
-        execution: row.execution,
-        truth: row.truth,
-        method: EXPLICIT_STATE.to_owned(),
+    model_record_from_parts(
+        row.canonical_refusal,
+        row.value,
+        row.label,
+        row.basis,
+        row.execution,
+        row.truth,
+        EXPLICIT_STATE.to_owned(),
         depth,
-        limits: limits.used(),
-        limit_reached: row.limit_reached,
+        limits.used(),
+        row.limit_reached,
         counterexample,
-        hints: Vec::new(),
-        warnings: Vec::new().into(),
-        load_buffering_diagnostics: None,
-        verdict_cancellation: None,
-        memory_bound: None,
-        instance_bound: None,
-        exploration: None,
-        checker: None,
-    }
+        Vec::new(),
+        Vec::new().into(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
 }
 
 /// FR-144: settle `outcome`, a safety run under `limits`, as one terminal

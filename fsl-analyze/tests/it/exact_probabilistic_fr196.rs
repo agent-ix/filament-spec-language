@@ -7,8 +7,8 @@ use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::exact_probabilistic::{build_product, ProbBuild, ProductRefusal, ProductStop};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{
-    ActivationPhase, ModelCheckLimit, ModelCheckLimits, ProbabilityDocumentIoLimits,
-    ProbabilityDocumentLimits, ProbabilityProductKey,
+    activated_product_key, model_state_product_key, ActivationPhase, ModelCheckLimit,
+    ModelCheckLimits, ProbabilityDocumentIoLimits, ProbabilityDocumentLimits,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -373,10 +373,14 @@ fn conditional_workload_has_literal_three_fifths_value() {
         bytes: limits.bytes,
         storage_bytes: limits.storage_bytes,
     };
-    let expected_initial_waiting_key = ProbabilityProductKey::for_model_state(None, &initial_model)
-        .expect("literal initial model state key")
-        .with_activation(&instance, ActivationPhase::Waiting, io, &Cancel::new())
-        .expect("initial key in the on-each waiting phase");
+    let expected_initial_waiting_key = activated_product_key(
+        &model_state_product_key(None, &initial_model).expect("literal initial model state key"),
+        &instance,
+        ActivationPhase::Waiting,
+        io,
+        &Cancel::new(),
+    )
+    .expect("initial key in the on-each waiting phase");
     let expected_state = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(expected_initial_waiting_key.as_bytes());
     assert_eq!(
@@ -683,18 +687,17 @@ fn reset_action_covers_every_state_in_a_waiting_scc() {
             "x",
         )
         .expect("initial on-each binding");
-    let root_key = ProbabilityProductKey::for_model_state(None, &model_bytes)
-        .expect("root product key")
-        .with_activation(
-            &instance,
-            ActivationPhase::Waiting,
-            ProbabilityDocumentIoLimits {
-                bytes: limits.bytes,
-                storage_bytes: limits.storage_bytes,
-            },
-            &Cancel::new(),
-        )
-        .expect("root waiting key");
+    let root_key = activated_product_key(
+        &model_state_product_key(None, &model_bytes).expect("root product key"),
+        &instance,
+        ActivationPhase::Waiting,
+        ProbabilityDocumentIoLimits {
+            bytes: limits.bytes,
+            storage_bytes: limits.storage_bytes,
+        },
+        &Cancel::new(),
+    )
+    .expect("root waiting key");
     let root_state = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(root_key.as_bytes());
     let policy = document["conditional"]["reset"]["policy"]
         .as_array_mut()
@@ -1066,10 +1069,14 @@ fn active_multi_root_optimum_keeps_legacy_key_shape_without_reset() {
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                 )
                 .expect("initial model key");
-            let key = ProbabilityProductKey::for_model_state(None, &model)
-                .expect("legacy product key")
-                .with_activation(&instance, ActivationPhase::Active, io, &Cancel::new())
-                .expect("legacy active key");
+            let key = activated_product_key(
+                &model_state_product_key(None, &model).expect("legacy product key"),
+                &instance,
+                ActivationPhase::Active,
+                io,
+                &Cancel::new(),
+            )
+            .expect("legacy active key");
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.as_bytes())
         })
         .collect::<std::collections::BTreeSet<_>>();

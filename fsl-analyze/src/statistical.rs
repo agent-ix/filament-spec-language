@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! EN-4 statistical model-checking facade (ADR-040).
+//! EN-4 statistical model-checking facade and provider integration (ADR-040).
+
+pub mod provider;
 
 pub use fsl_engine_statistical::statistical::{
-    check_sampled, check_statistical, manifest, provider, reduce_quantile, require_statistical,
+    check_sampled, check_statistical, manifest, reduce_quantile, require_statistical,
     witness_reader, witness_reader_with_timed_sampling, BehaviourSampler, ClaimBound, ClaimRefusal,
     Comparison, Drawn, MeasureEvent, ModelWitnessReader, NegativeWeight, NotAFraction,
     QuantileComparison, RegenerationWalk, Sample, SampleHalt, SampledRequest, StatisticalClaim,

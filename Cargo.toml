@@ -37,8 +37,8 @@ filament-observation = { git = "https://github.com/agent-ix/filament-observation
 # filament-core-data, one rev for both crates. `fsl-semantics`' intake reads the
 # extraction frontend's lowering and the semantic IR; the integration tests lift
 # fixtures through the frontend (`tests/support/lift_document.rs`).
-agent-ix-extraction-frontend = { git = "https://github.com/agent-ix/filament-core-data", rev = "e3dc4f46146c9a465511f42d692354e55119f750" }
-agent-ix-semantic-ir = { git = "https://github.com/agent-ix/filament-core-data", rev = "e3dc4f46146c9a465511f42d692354e55119f750" }
+agent-ix-extraction-frontend = { git = "https://github.com/agent-ix/filament-core-data", rev = "1cb281395566d5e63867f0fb7ff4ee8d709e0831" }
+agent-ix-semantic-ir = { git = "https://github.com/agent-ix/filament-core-data", rev = "1cb281395566d5e63867f0fb7ff4ee8d709e0831" }
 fsl-export = { path = "fsl-export" }
 fsl-package-base = { path = "fsl-package-base", default-features = false }
 fsl-package-read = { path = "fsl-package-read", default-features = false }

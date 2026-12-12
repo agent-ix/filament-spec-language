@@ -74,8 +74,7 @@ impl Native {
             },
         )]))
         .expect("the event-position clock is well formed");
-        let selections = clocks
-            .package_selections(&checked, &[&parsed])
+        let selections = spine::request_package_selections(&clocks, &checked, &[&parsed])
             .expect("the real finite domain clock binds to its native profile");
         spine::package_with_temporal_selections(
             &checked,

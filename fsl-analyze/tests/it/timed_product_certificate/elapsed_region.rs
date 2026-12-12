@@ -9,8 +9,7 @@ use fsl_foundation::Code;
 use fsl_replay::{
     ExactProbabilityCertificateCheck, IncompleteCause, InconclusiveCause, ModelCheckLimit,
     ProbabilisticCounterexample, ProbabilisticSchedulerChoice, ProbabilityCertificateRule,
-    ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilitySubsystemCertificate,
-    ProductAction, TerminalValue,
+    ProbabilityDocumentError, ProbabilityDocumentLimits, ProductAction, TerminalValue,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -769,7 +768,7 @@ fn subsystem(witness: &ProbabilisticCounterexample) -> Value {
 
 fn replace_subsystem(witness: &mut ProbabilisticCounterexample, doc: &Value) {
     witness.subsystem = Some(Box::new(
-        ProbabilitySubsystemCertificate::from_bytes(
+        fsl_replay::subsystem_from_bytes(
             &serde_json::to_vec(doc).expect("document"),
             document_limits(),
             &Cancel::new(),

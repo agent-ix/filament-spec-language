@@ -37,7 +37,7 @@ use crate::timed_world::{
 #[path = "../support/timed_refinement_fixtures.rs"]
 mod timed_refinement_fixtures;
 pub(crate) use timed_refinement_fixtures::{
-    abstract_package_provision, certificate_request, free_delay_world, obligation, refinement,
+    certificate_request, free_delay_world, obligation, refinement, refinement_provisions,
     safety_request, the_refinement,
 };
 

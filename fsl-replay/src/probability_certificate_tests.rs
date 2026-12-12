@@ -580,7 +580,7 @@ mod tests {
         let model = include_bytes!(
             "../../tools/fsl-probability-check/tests/fixtures/link.model-key-0.json"
         );
-        let key = product_key(None, model).expect("the production model key encodes");
+        let key = model_state_product_key(None, model).expect("the production model key encodes");
         let actual: serde_json::Value =
             serde_json::from_slice(key.as_bytes()).expect("the key is JSON");
         assert_eq!(

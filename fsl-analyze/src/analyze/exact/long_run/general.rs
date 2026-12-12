@@ -12,7 +12,7 @@ use crate::exact_probabilistic::{
 use crate::exact_probabilistic::{ProbProduct, ProductAction};
 use filament_checked::model::temporal::TemporalProfile;
 use fsl_eval::simulation::model::RegionCause;
-use fsl_replay::{write_general_long_run_probability_certificate, ProbabilitySubsystemCertificate};
+use fsl_replay::{subsystem_from_bytes, write_general_long_run_probability_certificate};
 use ix_trace_rs::implements;
 
 #[path = "general/conditional.rs"]
@@ -381,7 +381,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
             Ok(bytes) => bytes,
             Err(error) => return document_failure(error, subject),
         };
-        let subsystem = match ProbabilitySubsystemCertificate::from_bytes(
+        let subsystem = match subsystem_from_bytes(
             &bytes,
             accounting::document(accounting, document_limits),
             cancel,

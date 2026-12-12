@@ -761,21 +761,16 @@ mod tests {
         for binding in [None, Some(&reference)] {
             assert_eq!(
                 model_state_key(binding, MODEL.as_bytes(), limits(), &cancel).unwrap(),
-                ProbabilityProductKey::for_model_state_with_limits(
-                    binding,
-                    MODEL.as_bytes(),
-                    limits(),
-                    &cancel,
-                )
-                .unwrap()
+                fsl_replay::model_product_key(binding, MODEL.as_bytes(), None, limits(), &cancel,)
+                    .unwrap()
             );
             assert_eq!(
                 formula_state_key(binding, MODEL.as_bytes(), &monitor(), limits(), &cancel)
                     .unwrap(),
-                ProbabilityProductKey::for_formula_state(
+                fsl_replay::model_product_key(
                     binding,
                     MODEL.as_bytes(),
-                    &monitor(),
+                    Some(&monitor()),
                     limits(),
                     &cancel,
                 )
@@ -790,7 +785,7 @@ mod tests {
                     &cancel,
                 )
                 .unwrap(),
-                ProbabilityProductKey::for_model_state_with_budget(
+                fsl_replay::model_product_key_with_budget(
                     binding,
                     MODEL.as_bytes(),
                     IdentityLimits::default(),
@@ -809,10 +804,10 @@ mod tests {
                     &cancel,
                 )
                 .unwrap(),
-                ProbabilityProductKey::for_formula_state_with_budget(
+                fsl_replay::formula_product_key_with_budget(
                     binding,
                     MODEL.as_bytes(),
-                    &monitor(),
+                    Some(&monitor()),
                     IdentityLimits::default(),
                     &mut Open,
                     &cancel,

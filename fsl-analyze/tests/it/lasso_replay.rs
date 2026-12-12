@@ -618,6 +618,7 @@ fn a_liveness_violation_settles_refuted_through_replay() {
         outcome,
         &ModelCheckLimits::default(),
         &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            fsl_analyze::analyze::checked_model_subject,
             &subject(
                 &fixture.package,
                 &fixture.documents,
@@ -699,6 +700,7 @@ fn a_liveness_violation_settles_refuted_through_replay() {
         outcome,
         &ModelCheckLimits::default(),
         &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            fsl_analyze::analyze::checked_model_subject,
             &subject(
                 &fixture.package,
                 &fixture.documents,
