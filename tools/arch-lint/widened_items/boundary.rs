@@ -161,10 +161,28 @@ fn dependency_tables(
     location: &str,
     edges: &mut Vec<DependencyEdge>,
 ) -> Result<(), String> {
-    for (section, kind) in [
-        ("dependencies", DependencyKind::Normal),
-        ("dev-dependencies", DependencyKind::Dev),
-        ("build-dependencies", DependencyKind::Build),
+    for (section, alternate, kind) in [
+        ("dependencies", None, DependencyKind::Normal),
+        (
+            "dev-dependencies",
+            Some("dev_dependencies"),
+            DependencyKind::Dev,
+        ),
+        (
+            "dev_dependencies",
+            Some("dev-dependencies"),
+            DependencyKind::Dev,
+        ),
+        (
+            "build-dependencies",
+            Some("build_dependencies"),
+            DependencyKind::Build,
+        ),
+        (
+            "build_dependencies",
+            Some("build-dependencies"),
+            DependencyKind::Build,
+        ),
     ] {
         let Some(dependencies) = table.get(section) else {
             continue;
@@ -173,6 +191,16 @@ fn dependency_tables(
             .as_table()
             .ok_or_else(|| format!("{location}: {section} must be a table"))?;
         for (alias, declared) in dependencies {
+            if let Some(alternate) = alternate.filter(|alternate| {
+                table
+                    .get(*alternate)
+                    .and_then(|table| table.get(alias))
+                    .is_some()
+            }) {
+                return Err(format!(
+                    "{location}: ambiguous mixed dependency table spellings for {alias} in {section} and {alternate}"
+                ));
+            }
             let location = format!("{location} [{section}].{alias}");
             let specification = match declared.get("workspace") {
                 Some(toml::Value::Boolean(true)) => shared
@@ -204,20 +232,12 @@ fn dependency_tables(
                     &format!("{location}.features"),
                 )?);
             }
-            let shared_default = boolean(
-                specification.get("default-features"),
-                &format!("{location}.default-features"),
-            )?
-            .unwrap_or(true);
+            let shared_default = default_features(specification, &location)?.unwrap_or(true);
             let default_features = if inherited {
                 // Cargo does not let a member disable defaults that the
                 // workspace binding enables. A local true can add them.
-                shared_default
-                    || boolean(
-                        declared.get("default-features"),
-                        &format!("{location}.default-features"),
-                    )?
-                    .unwrap_or(false)
+                let local_default = default_features(declared, &location)?.unwrap_or(false);
+                shared_default || local_default
             } else {
                 shared_default
             };
@@ -235,6 +255,24 @@ fn dependency_tables(
         }
     }
     Ok(())
+}
+
+#[implements("FR-059-AC-25")]
+fn default_features(value: &toml::Value, location: &str) -> Result<Option<bool>, String> {
+    let canonical = boolean(
+        value.get("default-features"),
+        &format!("{location}.default-features"),
+    )?;
+    let legacy = boolean(
+        value.get("default_features"),
+        &format!("{location}.default_features"),
+    )?;
+    if canonical.is_some() && legacy.is_some() && canonical != legacy {
+        return Err(format!(
+            "{location}: ambiguous mixed default-features and default_features values"
+        ));
+    }
+    Ok(canonical.or(legacy))
 }
 
 #[implements("FR-059-AC-25")]
@@ -414,7 +452,9 @@ mod tests {
         write(
             dir.path(),
             &format!("{engine}/Cargo.toml"),
-            &format!("[package]\nname = {engine:?}\n[{table}]\n{declaration}\n"),
+            &format!(
+                "[package]\nname = {engine:?}\nedition = \"2021\"\n[{table}]\n{declaration}\n"
+            ),
         );
     }
 
@@ -522,6 +562,58 @@ mod tests {
         let error = check_replay_boundary(dir.path(), &allowed).unwrap_err();
         assert!(
             error.contains("missing workspace dependency alias"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    #[trace("FR-059-AC-25")]
+    fn legacy_dependency_tables_preserve_upper_owners_and_policy_kinds() {
+        for (table, kind) in [
+            ("dev_dependencies", "dev"),
+            ("build_dependencies", "build"),
+            ("target.'cfg(unix)'.dev_dependencies", "dev"),
+            ("target.'cfg(unix)'.build_dependencies", "build"),
+        ] {
+            for inherited in [false, true] {
+                let dir = fixture();
+                let workspace = std::fs::read_to_string(dir.path().join("Cargo.toml")).unwrap();
+                write(dir.path(), "Cargo.toml", &format!("{workspace}\n[workspace.dependencies]\nupper = {{ package = {FACADE:?}, default_features = false }}\n"));
+                let declaration = if inherited {
+                    "upper = { workspace = true, default_features = false }".to_owned()
+                } else {
+                    format!("upper = {{ package = {FACADE:?}, default_features = false }}")
+                };
+                edge(&dir, "fsl-engine-statistical", table, &declaration);
+                let found = check_replay_boundary(dir.path(), &allowed).unwrap();
+                assert_eq!(found.len(), 1, "{found:?}");
+                assert!(found[0].contains(FACADE), "{found:?}");
+                assert!(found[0].contains(&format!("{kind} at")), "{found:?}");
+                assert!(found[0].contains(".upper"), "{found:?}");
+            }
+        }
+    }
+
+    #[test]
+    #[trace("FR-059-AC-25")]
+    fn mixed_dependency_spellings_merge_distinct_aliases_and_diagnose_conflicts() {
+        let dir = fixture();
+        edge(&dir, "fsl-engine-statistical", "dev-dependencies", &format!("base = {{ package = {BASE:?} }}\n[dev_dependencies]\nupper = {{ package = {FACADE:?} }}"));
+        let found = check_replay_boundary(dir.path(), &allowed).unwrap();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains(FACADE), "{found:?}");
+        for table in ["dev", "build"] {
+            edge(&dir, "fsl-engine-statistical", &format!("{table}-dependencies"), &format!("upper = {{ package = {BASE:?} }}\n[{table}_dependencies]\nupper = {{ package = {FACADE:?} }}"));
+            let error = check_replay_boundary(dir.path(), &allowed).unwrap_err();
+            assert!(
+                error.contains("ambiguous mixed dependency table spellings"),
+                "{error}"
+            );
+        }
+        edge(&dir, "fsl-engine-statistical", "dependencies", &format!("base = {{ package = {BASE:?}, default-features = false, default_features = true }}"));
+        let error = check_replay_boundary(dir.path(), &allowed).unwrap_err();
+        assert!(
+            error.contains("ambiguous mixed default-features and default_features"),
             "{error}"
         );
     }

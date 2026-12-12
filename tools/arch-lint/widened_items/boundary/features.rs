@@ -363,7 +363,7 @@ mod tests {
         write(
             root,
             &format!("{name}/Cargo.toml"),
-            &format!("[package]\nname = {name:?}\n{declarations}\n"),
+            &format!("[package]\nname = {name:?}\nedition = \"2021\"\n{declarations}\n"),
         );
     }
 
@@ -438,6 +438,66 @@ mod tests {
                     && problem.contains("test-support")),
             "{found:?}"
         );
+    }
+
+    #[test]
+    #[trace("FR-059-AC-25")]
+    fn legacy_build_tables_and_inherited_additive_features_activate_scenarios() {
+        for table in [
+            "build_dependencies",
+            "target.'cfg(unix)'.build_dependencies",
+        ] {
+            let dir = fixture();
+            package(dir.path(), "consumer", &format!("[{table}]\nrenamed = {{ package = {ENGINE:?}, default_features = false, features = [\"test-support\"] }}"));
+            let problem = consumer_problem(dir.path());
+            assert!(problem.contains("build renamed="), "{problem}");
+            assert!(problem.contains("test-support"), "{problem}");
+            for (shared, local) in [("[\"ordinary\"]", "[]"), ("[]", "[\"ordinary\"]")] {
+                let workspace = std::fs::read_to_string(dir.path().join("Cargo.toml")).unwrap();
+                // Replace the fixture workspace each time; inheritance must use the same parser.
+                let workspace = workspace
+                    .split("\n[workspace.dependencies]")
+                    .next()
+                    .unwrap();
+                write(dir.path(), "Cargo.toml", &format!("{workspace}\n[workspace.dependencies]\nrenamed = {{ package = \"bridge\", default_features = false, features = {shared} }}\n"));
+                package(dir.path(), "consumer", &format!("[{table}]\nrenamed = {{ workspace = true, features = {local}, default_features = false }}"));
+                package(dir.path(), "bridge", &format!("[dependencies]\nengine = {{ package = {ENGINE:?}, default_features = false }}\n[features]\nordinary = [\"engine/test-support\"]"));
+                let problem = consumer_problem(dir.path());
+                assert!(problem.contains("bridge/ordinary"), "{problem}");
+            }
+        }
+    }
+
+    #[test]
+    #[trace("FR-059-AC-25")]
+    fn legacy_default_fields_preserve_workspace_defaults_and_dev_only_controls() {
+        for table in ["dependencies", "target.'cfg(unix)'.build_dependencies"] {
+            for (shared_default, local_default, activated) in [
+                (false, false, false),
+                (false, true, true),
+                (true, false, true),
+            ] {
+                let dir = fixture();
+                let workspace = std::fs::read_to_string(dir.path().join("Cargo.toml")).unwrap();
+                write(dir.path(), "Cargo.toml", &format!("{workspace}\n[workspace.dependencies]\nrenamed = {{ package = \"bridge\", default_features = {shared_default} }}\n"));
+                package(dir.path(), "consumer", &format!("[{table}]\nrenamed = {{ workspace = true, default_features = {local_default} }}"));
+                package(dir.path(), "bridge", &format!("[dependencies]\nengine = {{ package = {ENGINE:?}, default_features = false }}\n[features]\ndefault = [\"engine/test-support\"]"));
+                let found = findings(dir.path()).unwrap();
+                assert_eq!(
+                    found.iter().any(|problem| problem.starts_with("consumer:")),
+                    activated,
+                    "{found:?}"
+                );
+            }
+        }
+        for table in ["dev_dependencies", "target.'cfg(unix)'.dev_dependencies"] {
+            let dir = fixture();
+            package(dir.path(), "consumer", &format!("[{table}]\nengine = {{ package = {ENGINE:?}, default_features = false, features = [\"test-support\"] }}"));
+            assert!(findings(dir.path()).unwrap().is_empty());
+        }
+        let dir = fixture();
+        package(dir.path(), "consumer", &format!("[dependencies]\nengine = {{ package = {ENGINE:?}, default_features = false }}\n[features]\ndefault = []\ntest-support = [\"engine/test-support\"]"));
+        assert!(findings(dir.path()).unwrap().is_empty());
     }
 
     #[test]
