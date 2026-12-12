@@ -382,309 +382,312 @@ const OPERATORS: [(&str, TaskDiagonalOperator); 4] = [
     (">=", TaskDiagonalOperator::GreaterOrEqual),
 ];
 
-impl TaskProductCertificate {
-    /// Encode references in every subtraction's source-transition template.
-    ///
-    /// # Errors
-    /// Retains typed conversion, resource and cancellation failures.
-    #[implements("FR-277-AC-14")]
-    pub fn to_wire_with_references(
-        &self,
-        references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
-    ) -> Result<Value, TaskProductReferenceError> {
-        references.carrier(|references| {
-            self.write_with(
-                &mut WireResources::new(references, Into::into, Into::into),
-                |resources, template, pointer| {
-                    Ok(resources
-                        .references
-                        .as_deref_mut()
-                        .expect("reference context")
-                        .resource_suffix(pointer, |r| r.encode_task_template(template))?)
-                },
-            )
-        })
-    }
-
-    /// Restore subtraction templates using the original package context.
-    ///
-    /// # Errors
-    /// Retains shape, reference, resource and cancellation failures.
-    pub fn from_wire_with_references(
-        value: &Value,
-        references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
-    ) -> Result<Self, TaskProductReferenceError> {
-        Self::read_with(
-            value,
+/// Encode references in every subtraction's source-transition template.
+///
+/// # Errors
+/// Retains typed conversion, resource and cancellation failures.
+#[implements("FR-277-AC-14")]
+pub fn task_product_to_wire_with_references(
+    certificate: &TaskProductCertificate,
+    references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
+) -> Result<Value, TaskProductReferenceError> {
+    references.carrier(|references| {
+        write_with(
+            certificate,
             &mut WireResources::new(references, Into::into, Into::into),
-            |resources, value, pointer| {
+            |resources, template, pointer| {
                 Ok(resources
                     .references
                     .as_deref_mut()
                     .expect("reference context")
-                    .resource_suffix(pointer, |references| {
-                        references.restore_task_template(value)
-                    })?)
+                    .resource_suffix(pointer, |r| r.encode_task_template(template))?)
             },
         )
-    }
-
-    /// Reads a `task_product` member (FR-418-AC-11, AC-14): the
-    /// `bounded-subtraction-diagonal/v1` abstraction, the structured
-    /// `time_progress`, and the four arrays, each row closed. It refuses an
-    /// unknown method, a closure label that is not the method's, a zero cap
-    /// under `closed-finite-product/v1`, a nonzero cap, clock ceilings,
-    /// diagonals or subtractions under `closed-no-release-product/v1`, an
-    /// empty `queue_bounds`, and a template or subtraction that carries an
-    /// exact task identity.
-    ///
-    /// # Errors
-    ///
-    /// [`TaskProductShapeRefusal`] naming the first offence.
-    pub fn from_wire(value: &Value) -> Result<Self, TaskProductShapeRefusal> {
-        Self::read_with(
-            value,
-            &mut WireResources::legacy(Into::into),
-            |_, value, pointer| read_task_transition_template(value, pointer),
-        )
-    }
-
-    fn read_with<E: From<TaskProductShapeRefusal>>(
-        value: &Value,
-        resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
-        mut transition: impl FnMut(
-            &mut WireResources<'_, '_, '_, '_, '_, E>,
-            &Value,
-            &str,
-        ) -> Result<TaskTransitionTemplate, E>,
-    ) -> Result<Self, E> {
-        let map = resources.object(
-            value,
-            "",
-            &[
-                "abstraction",
-                "queue_bounds",
-                "clock_ceilings",
-                "diagonal_constraints",
-                "subtractions",
-                "time_progress",
-            ],
-            &[],
-        )?;
-        resources.work("/abstraction", Self::ABSTRACTION.len())?;
-        if member(map, "abstraction").as_str() != Some(Self::ABSTRACTION) {
-            return refuse("/abstraction", TaskProductShapeReason::UnknownVariant)
-                .map_err(Into::into);
-        }
-        let progress = resources.object(
-            member(map, "time_progress"),
-            "/time_progress",
-            &["method", "live_job_cap", "closure"],
-            &[],
-        )?;
-        let method = resources.enumerated(
-            member(progress, "method"),
-            "/time_progress/method",
-            &METHODS,
-        )?;
-        let live_job_cap = resources.count(
-            member(progress, "live_job_cap"),
-            "/time_progress/live_job_cap",
-        )?;
-        let closure = resources.enumerated(
-            member(progress, "closure"),
-            "/time_progress/closure",
-            &CLOSURES,
-        )?;
-        let (cap_ok, closure_ok) = match method {
-            TaskClosureMethod::ClosedFiniteProduct => (
-                live_job_cap > 0,
-                closure == TaskClosureEvidence::RecomputeAllReachableSuccessors,
-            ),
-            TaskClosureMethod::ClosedNoReleaseProduct => (
-                live_job_cap == 0,
-                closure == TaskClosureEvidence::RecomputeAllSourceSuccessorsNoTaskRelease,
-            ),
-        };
-        if !cap_ok {
-            return refuse(
-                "/time_progress/live_job_cap",
-                TaskProductShapeReason::Inconsistent,
-            )
-            .map_err(Into::into);
-        }
-        if !closure_ok {
-            return refuse(
-                "/time_progress/closure",
-                TaskProductShapeReason::Inconsistent,
-            )
-            .map_err(Into::into);
-        }
-
-        let rows = resources.array(member(map, "queue_bounds"), "/queue_bounds")?;
-        if rows.is_empty() {
-            return refuse("/queue_bounds", TaskProductShapeReason::Inconsistent)
-                .map_err(Into::into);
-        }
-        let mut queue_bounds = resources.vec(rows.len(), "/queue_bounds")?;
-        for (index, row) in rows.iter().enumerate() {
-            let at = resources.child("/queue_bounds", index)?;
-            queue_bounds.push(read_queue_bound(row, &at, resources)?);
-        }
-        let rows = resources.array(member(map, "clock_ceilings"), "/clock_ceilings")?;
-        let mut clock_ceilings = resources.vec(rows.len(), "/clock_ceilings")?;
-        for (index, row) in rows.iter().enumerate() {
-            let at = resources.child("/clock_ceilings", index)?;
-            clock_ceilings.push(read_ceiling(row, &at, resources)?);
-        }
-        let rows = resources.array(member(map, "diagonal_constraints"), "/diagonal_constraints")?;
-        let mut diagonal_constraints = resources.vec(rows.len(), "/diagonal_constraints")?;
-        for (index, row) in rows.iter().enumerate() {
-            let at = resources.child("/diagonal_constraints", index)?;
-            diagonal_constraints.push(read_diagonal(row, &at, resources)?);
-        }
-        let rows = resources.array(member(map, "subtractions"), "/subtractions")?;
-        let mut subtractions = resources.vec(rows.len(), "/subtractions")?;
-        for (index, row) in rows.iter().enumerate() {
-            let at = resources.child("/subtractions", index)?;
-            subtractions.push(read_subtraction(row, &at, resources, &mut transition)?);
-        }
-        if method == TaskClosureMethod::ClosedNoReleaseProduct {
-            for (name, empty) in [
-                ("clock_ceilings", clock_ceilings.is_empty()),
-                ("diagonal_constraints", diagonal_constraints.is_empty()),
-                ("subtractions", subtractions.is_empty()),
-            ] {
-                if !empty {
-                    return refuse(&format!("/{name}"), TaskProductShapeReason::Inconsistent)
-                        .map_err(Into::into);
-                }
-            }
-        }
-        Ok(Self {
-            abstraction: Self::ABSTRACTION,
-            clock_ceilings,
-            diagonal_constraints,
-            queue_bounds,
-            subtractions,
-            time_progress: TaskTimeProgress {
-                method,
-                live_job_cap,
-                closure,
-            },
-        })
-    }
-
-    /// The member's wire value, members in ascending order. It writes what
-    /// the value holds; whether the value is a correct product is the
-    /// checker's question, not the writer's.
-    ///
-    /// # Errors
-    ///
-    /// [`TaskProductWireError`] when a source transition has no spelling.
-    pub fn to_wire(&self) -> Result<Value, TaskProductWireError> {
-        self.write_with(
-            &mut WireResources::legacy(|_| TaskProductWireError),
-            |_, template, _| template.to_wire(),
-        )
-    }
-
-    fn write_with<E>(
-        &self,
-        resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
-        mut transition: impl FnMut(
-            &mut WireResources<'_, '_, '_, '_, '_, E>,
-            &TaskTransitionTemplate,
-            &str,
-        ) -> Result<Value, E>,
-    ) -> Result<Value, E> {
-        let mut queue_bounds = resources.vec(self.queue_bounds.len(), "/queue_bounds")?;
-        for (index, row) in self.queue_bounds.iter().enumerate() {
-            let at = resources.child("/queue_bounds", index)?;
-            resources.work(&at, 1)?;
-            let mut map = Map::new();
-            resources.put_text(&mut map, "arrival", row.arrival.as_str(), &at)?;
-            for (name, value) in [
-                ("interarrival", &row.interarrival),
-                ("max_jitter", &row.max_jitter),
-                ("relative_deadline", &row.relative_deadline),
-                ("work_lower", &row.work_lower),
-                ("work_upper", &row.work_upper),
-            ] {
-                resources.put_rational(&mut map, name, value, &at)?;
-            }
-            resources.put_count(&mut map, "max_jobs", row.max_jobs, &at)?;
-            resources.put_text(&mut map, "task", &row.task, &at)?;
-            resources.put_text(&mut map, "taskset", &row.task_set, &at)?;
-            queue_bounds.push(Value::Object(map));
-        }
-        let mut clock_ceilings = resources.vec(self.clock_ceilings.len(), "/clock_ceilings")?;
-        for (index, row) in self.clock_ceilings.iter().enumerate() {
-            let at = resources.child("/clock_ceilings", index)?;
-            resources.work(&at, 1)?;
-            let mut map = Map::new();
-            resources.put_text(&mut map, "clock", &row.clock, &at)?;
-            resources.put_integer(&mut map, "maximum", &row.maximum, &at)?;
-            clock_ceilings.push(Value::Object(map));
-        }
-        let mut diagonal_constraints =
-            resources.vec(self.diagonal_constraints.len(), "/diagonal_constraints")?;
-        for (index, row) in self.diagonal_constraints.iter().enumerate() {
-            let at = resources.child("/diagonal_constraints", index)?;
-            resources.work(&at, 1)?;
-            let mut map = Map::new();
-            resources.put_integer(&mut map, "constant", &row.constant, &at)?;
-            resources.put_text(&mut map, "left", &row.left, &at)?;
-            resources.put_text(&mut map, "operator", row.operator.as_str(), &at)?;
-            resources.put_text(&mut map, "right", &row.right, &at)?;
-            diagonal_constraints.push(Value::Object(map));
-        }
-        let mut subtractions = resources.vec(self.subtractions.len(), "/subtractions")?;
-        for (index, row) in self.subtractions.iter().enumerate() {
-            let at = resources.child("/subtractions", index)?;
-            resources.work(&at, 1)?;
-            let mut map = Map::new();
-            resources.put_text(&mut map, "clock", &row.clock, &at)?;
-            resources.put_integer(&mut map, "constant", &row.constant, &at)?;
-            let pointer = resources.child(&at, "transition")?;
-            let value = transition(resources, &row.transition, &pointer)?;
-            resources.put(&mut map, "transition", value, &at)?;
-            subtractions.push(Value::Object(map));
-        }
-        let mut progress = Map::new();
-        resources.put_text(
-            &mut progress,
-            "closure",
-            self.time_progress.closure.as_str(),
-            "/time_progress",
-        )?;
-        resources.put_count(
-            &mut progress,
-            "live_job_cap",
-            self.time_progress.live_job_cap,
-            "/time_progress",
-        )?;
-        resources.put_text(
-            &mut progress,
-            "method",
-            self.time_progress.method.as_str(),
-            "/time_progress",
-        )?;
-        let mut map = Map::new();
-        resources.put_text(&mut map, "abstraction", self.abstraction, "")?;
-        for (name, value) in [
-            ("clock_ceilings", Value::Array(clock_ceilings)),
-            ("diagonal_constraints", Value::Array(diagonal_constraints)),
-            ("queue_bounds", Value::Array(queue_bounds)),
-            ("subtractions", Value::Array(subtractions)),
-            ("time_progress", Value::Object(progress)),
-        ] {
-            resources.put(&mut map, name, value, "")?;
-        }
-        Ok(Value::Object(map))
-    }
+    })
 }
 
+/// Restore subtraction templates using the original package context.
+///
+/// # Errors
+/// Retains shape, reference, resource and cancellation failures.
+pub fn task_product_from_wire_with_references(
+    value: &Value,
+    references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
+) -> Result<TaskProductCertificate, TaskProductReferenceError> {
+    read_with(
+        value,
+        &mut WireResources::new(references, Into::into, Into::into),
+        |resources, value, pointer| {
+            Ok(resources
+                .references
+                .as_deref_mut()
+                .expect("reference context")
+                .resource_suffix(pointer, |references| {
+                    references.restore_task_template(value)
+                })?)
+        },
+    )
+}
+
+/// Reads a `task_product` member (FR-418-AC-11, AC-14): the
+/// `bounded-subtraction-diagonal/v1` abstraction, the structured
+/// `time_progress`, and the four arrays, each row closed. It refuses an
+/// unknown method, a closure label that is not the method's, a zero cap
+/// under `closed-finite-product/v1`, a nonzero cap, clock ceilings,
+/// diagonals or subtractions under `closed-no-release-product/v1`, an
+/// empty `queue_bounds`, and a template or subtraction that carries an
+/// exact task identity.
+///
+/// # Errors
+///
+/// [`TaskProductShapeRefusal`] naming the first offence.
+pub fn task_product_from_wire(
+    value: &Value,
+) -> Result<TaskProductCertificate, TaskProductShapeRefusal> {
+    read_with(
+        value,
+        &mut WireResources::legacy(Into::into),
+        |_, value, pointer| read_task_transition_template(value, pointer),
+    )
+}
+
+fn read_with<E: From<TaskProductShapeRefusal>>(
+    value: &Value,
+    resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
+    mut transition: impl FnMut(
+        &mut WireResources<'_, '_, '_, '_, '_, E>,
+        &Value,
+        &str,
+    ) -> Result<TaskTransitionTemplate, E>,
+) -> Result<TaskProductCertificate, E> {
+    let map = resources.object(
+        value,
+        "",
+        &[
+            "abstraction",
+            "queue_bounds",
+            "clock_ceilings",
+            "diagonal_constraints",
+            "subtractions",
+            "time_progress",
+        ],
+        &[],
+    )?;
+    resources.work("/abstraction", TaskProductCertificate::ABSTRACTION.len())?;
+    if member(map, "abstraction").as_str() != Some(TaskProductCertificate::ABSTRACTION) {
+        return refuse("/abstraction", TaskProductShapeReason::UnknownVariant).map_err(Into::into);
+    }
+    let progress = resources.object(
+        member(map, "time_progress"),
+        "/time_progress",
+        &["method", "live_job_cap", "closure"],
+        &[],
+    )?;
+    let method = resources.enumerated(
+        member(progress, "method"),
+        "/time_progress/method",
+        &METHODS,
+    )?;
+    let live_job_cap = resources.count(
+        member(progress, "live_job_cap"),
+        "/time_progress/live_job_cap",
+    )?;
+    let closure = resources.enumerated(
+        member(progress, "closure"),
+        "/time_progress/closure",
+        &CLOSURES,
+    )?;
+    let (cap_ok, closure_ok) = match method {
+        TaskClosureMethod::ClosedFiniteProduct => (
+            live_job_cap > 0,
+            closure == TaskClosureEvidence::RecomputeAllReachableSuccessors,
+        ),
+        TaskClosureMethod::ClosedNoReleaseProduct => (
+            live_job_cap == 0,
+            closure == TaskClosureEvidence::RecomputeAllSourceSuccessorsNoTaskRelease,
+        ),
+    };
+    if !cap_ok {
+        return refuse(
+            "/time_progress/live_job_cap",
+            TaskProductShapeReason::Inconsistent,
+        )
+        .map_err(Into::into);
+    }
+    if !closure_ok {
+        return refuse(
+            "/time_progress/closure",
+            TaskProductShapeReason::Inconsistent,
+        )
+        .map_err(Into::into);
+    }
+
+    let rows = resources.array(member(map, "queue_bounds"), "/queue_bounds")?;
+    if rows.is_empty() {
+        return refuse("/queue_bounds", TaskProductShapeReason::Inconsistent).map_err(Into::into);
+    }
+    let mut queue_bounds = resources.vec(rows.len(), "/queue_bounds")?;
+    for (index, row) in rows.iter().enumerate() {
+        let at = resources.child("/queue_bounds", index)?;
+        queue_bounds.push(read_queue_bound(row, &at, resources)?);
+    }
+    let rows = resources.array(member(map, "clock_ceilings"), "/clock_ceilings")?;
+    let mut clock_ceilings = resources.vec(rows.len(), "/clock_ceilings")?;
+    for (index, row) in rows.iter().enumerate() {
+        let at = resources.child("/clock_ceilings", index)?;
+        clock_ceilings.push(read_ceiling(row, &at, resources)?);
+    }
+    let rows = resources.array(member(map, "diagonal_constraints"), "/diagonal_constraints")?;
+    let mut diagonal_constraints = resources.vec(rows.len(), "/diagonal_constraints")?;
+    for (index, row) in rows.iter().enumerate() {
+        let at = resources.child("/diagonal_constraints", index)?;
+        diagonal_constraints.push(read_diagonal(row, &at, resources)?);
+    }
+    let rows = resources.array(member(map, "subtractions"), "/subtractions")?;
+    let mut subtractions = resources.vec(rows.len(), "/subtractions")?;
+    for (index, row) in rows.iter().enumerate() {
+        let at = resources.child("/subtractions", index)?;
+        subtractions.push(read_subtraction(row, &at, resources, &mut transition)?);
+    }
+    if method == TaskClosureMethod::ClosedNoReleaseProduct {
+        for (name, empty) in [
+            ("clock_ceilings", clock_ceilings.is_empty()),
+            ("diagonal_constraints", diagonal_constraints.is_empty()),
+            ("subtractions", subtractions.is_empty()),
+        ] {
+            if !empty {
+                return refuse(&format!("/{name}"), TaskProductShapeReason::Inconsistent)
+                    .map_err(Into::into);
+            }
+        }
+    }
+    Ok(TaskProductCertificate {
+        abstraction: TaskProductCertificate::ABSTRACTION,
+        clock_ceilings,
+        diagonal_constraints,
+        queue_bounds,
+        subtractions,
+        time_progress: TaskTimeProgress {
+            method,
+            live_job_cap,
+            closure,
+        },
+    })
+}
+
+/// The member's wire value, members in ascending order. It writes what
+/// the value holds; whether the value is a correct product is the
+/// checker's question, not the writer's.
+///
+/// # Errors
+///
+/// [`TaskProductWireError`] when a source transition has no spelling.
+pub fn task_product_to_wire(
+    certificate: &TaskProductCertificate,
+) -> Result<Value, TaskProductWireError> {
+    write_with(
+        certificate,
+        &mut WireResources::legacy(|_| TaskProductWireError),
+        |_, template, _| template.to_wire(),
+    )
+}
+
+fn write_with<E>(
+    certificate: &TaskProductCertificate,
+    resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
+    mut transition: impl FnMut(
+        &mut WireResources<'_, '_, '_, '_, '_, E>,
+        &TaskTransitionTemplate,
+        &str,
+    ) -> Result<Value, E>,
+) -> Result<Value, E> {
+    let mut queue_bounds = resources.vec(certificate.queue_bounds.len(), "/queue_bounds")?;
+    for (index, row) in certificate.queue_bounds.iter().enumerate() {
+        let at = resources.child("/queue_bounds", index)?;
+        resources.work(&at, 1)?;
+        let mut map = Map::new();
+        resources.put_text(&mut map, "arrival", row.arrival.as_str(), &at)?;
+        for (name, value) in [
+            ("interarrival", &row.interarrival),
+            ("max_jitter", &row.max_jitter),
+            ("relative_deadline", &row.relative_deadline),
+            ("work_lower", &row.work_lower),
+            ("work_upper", &row.work_upper),
+        ] {
+            resources.put_rational(&mut map, name, value, &at)?;
+        }
+        resources.put_count(&mut map, "max_jobs", row.max_jobs, &at)?;
+        resources.put_text(&mut map, "task", &row.task, &at)?;
+        resources.put_text(&mut map, "taskset", &row.task_set, &at)?;
+        queue_bounds.push(Value::Object(map));
+    }
+    let mut clock_ceilings = resources.vec(certificate.clock_ceilings.len(), "/clock_ceilings")?;
+    for (index, row) in certificate.clock_ceilings.iter().enumerate() {
+        let at = resources.child("/clock_ceilings", index)?;
+        resources.work(&at, 1)?;
+        let mut map = Map::new();
+        resources.put_text(&mut map, "clock", &row.clock, &at)?;
+        resources.put_integer(&mut map, "maximum", &row.maximum, &at)?;
+        clock_ceilings.push(Value::Object(map));
+    }
+    let mut diagonal_constraints = resources.vec(
+        certificate.diagonal_constraints.len(),
+        "/diagonal_constraints",
+    )?;
+    for (index, row) in certificate.diagonal_constraints.iter().enumerate() {
+        let at = resources.child("/diagonal_constraints", index)?;
+        resources.work(&at, 1)?;
+        let mut map = Map::new();
+        resources.put_integer(&mut map, "constant", &row.constant, &at)?;
+        resources.put_text(&mut map, "left", &row.left, &at)?;
+        resources.put_text(&mut map, "operator", row.operator.as_str(), &at)?;
+        resources.put_text(&mut map, "right", &row.right, &at)?;
+        diagonal_constraints.push(Value::Object(map));
+    }
+    let mut subtractions = resources.vec(certificate.subtractions.len(), "/subtractions")?;
+    for (index, row) in certificate.subtractions.iter().enumerate() {
+        let at = resources.child("/subtractions", index)?;
+        resources.work(&at, 1)?;
+        let mut map = Map::new();
+        resources.put_text(&mut map, "clock", &row.clock, &at)?;
+        resources.put_integer(&mut map, "constant", &row.constant, &at)?;
+        let pointer = resources.child(&at, "transition")?;
+        let value = transition(resources, &row.transition, &pointer)?;
+        resources.put(&mut map, "transition", value, &at)?;
+        subtractions.push(Value::Object(map));
+    }
+    let mut progress = Map::new();
+    resources.put_text(
+        &mut progress,
+        "closure",
+        certificate.time_progress.closure.as_str(),
+        "/time_progress",
+    )?;
+    resources.put_count(
+        &mut progress,
+        "live_job_cap",
+        certificate.time_progress.live_job_cap,
+        "/time_progress",
+    )?;
+    resources.put_text(
+        &mut progress,
+        "method",
+        certificate.time_progress.method.as_str(),
+        "/time_progress",
+    )?;
+    let mut map = Map::new();
+    resources.put_text(&mut map, "abstraction", certificate.abstraction, "")?;
+    for (name, value) in [
+        ("clock_ceilings", Value::Array(clock_ceilings)),
+        ("diagonal_constraints", Value::Array(diagonal_constraints)),
+        ("queue_bounds", Value::Array(queue_bounds)),
+        ("subtractions", Value::Array(subtractions)),
+        ("time_progress", Value::Object(progress)),
+    ] {
+        resources.put(&mut map, name, value, "")?;
+    }
+    Ok(Value::Object(map))
+}
 #[implements("FR-277-AC-13")]
 fn read_queue_bound<E: From<TaskProductShapeRefusal>>(
     value: &Value,
@@ -878,7 +881,7 @@ mod tests {
     }
 
     fn refusal(value: &Value) -> TaskProductShapeRefusal {
-        TaskProductCertificate::from_wire(value).expect_err("the shape is refused")
+        task_product_from_wire(value).expect_err("the shape is refused")
     }
 
     /// The published members read and write back to the published bytes.
@@ -888,9 +891,9 @@ mod tests {
         for id in ["ZC-19", "ZC-23", "ZC-26", "ZC-30"] {
             let document = vector(id)["document"].clone();
             let canonical = vector(id)["canonical_text"].as_str().map(str::to_owned);
-            let read = TaskProductCertificate::from_wire(&document["task_product"])
+            let read = task_product_from_wire(&document["task_product"])
                 .unwrap_or_else(|error| panic!("{id}: {error}"));
-            let written = read.to_wire().expect("writes");
+            let written = task_product_to_wire(&read).expect("writes");
             assert_eq!(written, document["task_product"], "{id}");
             if let Some(canonical) = canonical {
                 let text = serde_json::to_string(&written).expect("text");
@@ -1041,7 +1044,7 @@ mod tests {
             value["time_progress"]["closure"] = json!("recompute-all-reachable-successors/v1");
         });
         assert_eq!(refusal(&label).pointer, "/time_progress/closure");
-        assert!(TaskProductCertificate::from_wire(&base).is_ok());
+        assert!(task_product_from_wire(&base).is_ok());
     }
 
     /// Counts and integer strings: the 2^53 bound, floats, `-0`, `+1`,
@@ -1051,7 +1054,7 @@ mod tests {
     fn counts_and_integer_strings_follow_the_number_encoding() {
         let base = member_of("ZC-19");
         let jobs = |value: Value| mutated(&base, |doc| doc["queue_bounds"][0]["max_jobs"] = value);
-        assert!(TaskProductCertificate::from_wire(&jobs(json!(9_007_199_254_740_991_u64))).is_ok());
+        assert!(task_product_from_wire(&jobs(json!(9_007_199_254_740_991_u64))).is_ok());
         assert_eq!(
             refusal(&jobs(json!(9_007_199_254_740_992_u64))).reason,
             TaskProductShapeReason::NotCanonical
@@ -1079,7 +1082,7 @@ mod tests {
                     json!([{"constant": constant, "left": "a", "operator": "<", "right": "b"}]);
             })
         };
-        assert!(TaskProductCertificate::from_wire(&diagonal("-5")).is_ok());
+        assert!(task_product_from_wire(&diagonal("-5")).is_ok());
         assert_eq!(
             refusal(&diagonal("-0")).reason,
             TaskProductShapeReason::NotCanonical
@@ -1126,10 +1129,10 @@ mod tests {
                 {"constant": huge, "left": "a", "operator": ">=", "right": "b"},
             ]);
         });
-        let read = TaskProductCertificate::from_wire(&value).expect("reads");
+        let read = task_product_from_wire(&value).expect("reads");
         assert_eq!(read.clock_ceilings[0].maximum.to_string(), huge);
         assert_eq!(read.subtractions[0].constant.to_string(), huge);
-        assert_eq!(read.to_wire().expect("writes"), value);
+        assert_eq!(task_product_to_wire(&read).expect("writes"), value);
         let zero = mutated(&value, |doc| {
             doc["clock_ceilings"][0]["maximum"] = json!("0")
         });

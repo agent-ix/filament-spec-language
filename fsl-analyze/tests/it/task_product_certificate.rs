@@ -1191,7 +1191,7 @@ fn an_edf_tie_dispatches_the_canonically_first_task() {
     wire.as_object_mut()
         .unwrap()
         .insert("policy".to_owned(), serde_json::json!("fixed-priority"));
-    assert!(fsl_replay::TaskProductCertificate::from_wire(&wire).is_err());
+    assert!(fsl_replay::task_product_from_wire(&wire).is_err());
 }
 
 /// ADR-026 TD-6 on the quotient: a `locked` node that reaches time
