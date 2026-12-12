@@ -10,18 +10,138 @@ use fsl_package::protocol_view::{
     clause_activation_trigger, protocol_view, role_replication_maximum, PortRef, ViewRefusal,
 };
 use fsl_replay::protocol_analysis::{
-    replay_projection_counterexample, Action, AnalysisOutcome, AssessedRoot, AssessedRootDraft,
-    BranchMerge, ChoiceBasis, Correspondence, DecisionKind, DecisionOwner, GlobalEventKind,
-    GlobalStructure, InconclusiveCause, LocalEvent, LocalEventId, LocalEventKind, LocalGraph,
-    MergeEvidence, MissingMember, PremiseRefusal, ProjectionBoundsDraft, ProjectionCounterexample,
-    ProjectionDecision, ProjectionKeyDraft, ProjectionWitness, ProtocolAnalysisKey,
-    ProtocolAnalysisResult, ProtocolPremises, RunBudget, RunLimit,
+    Action, AnalysisOutcome, AssessedRootDraft, BranchMerge, ChoiceBasis, Correspondence,
+    DecisionKind, DecisionOwner, GlobalEventKind, InconclusiveCause, LocalEvent, LocalEventId,
+    LocalEventKind, LocalGraph, MergeEvidence, MissingMember, PremiseRefusal,
+    ProjectionBoundsDraft, ProjectionCounterexample, ProjectionDecision, ProjectionKeyDraft,
+    ProjectionWitness, ProtocolAnalysisKey, ProtocolAnalysisResult, ProtocolPremises, RunBudget,
+    RunLimit, WalkDisagreement,
 };
 use fsl_replay::shared_wire::node_id_text::node_text;
 use fsl_replay::spine::StructureError;
-use fsl_replay::ModelCheckLimit;
+use fsl_replay::{ModelCheckLimit, SeparatingWitnessRecord};
 
 use super::profile::{unsupported_construct_for_profile, Profile};
+
+/// Borrowed facts of the original role-events vector, sorted by the producer.
+pub trait ProjectionRoleEvents {
+    /// The number of selected events.
+    fn len(&self) -> usize;
+    /// Whether no event was selected.
+    fn is_empty(&self) -> bool;
+    /// Borrow an event's port and kind at its current sorted position.
+    /// Returns `None` when the index is outside the selected native vector.
+    fn event(&self, index: usize) -> Option<(&PortRef, &GlobalEventKind)>;
+    /// Stably sort the original vector with the producer's port comparator.
+    fn sort_by(&mut self, compare: &mut dyn FnMut(&PortRef, &PortRef) -> std::cmp::Ordering);
+}
+
+/// Trusted producer operations over the original projection root and structure.
+///
+/// Implementations must faithfully retain the original owners' validation,
+/// canonical views, allocation, refusal, work and cancellation behavior. The
+/// interface does not authenticate arbitrary implementations or their records.
+pub trait ProjectionOperations {
+    /// The original validated root, opaque to the projection algorithm.
+    type Root;
+    /// The original native structure, opaque to the projection algorithm.
+    type Structure;
+
+    /// Validate the supplied root at the producer's admission point.
+    fn assessed_root(&self, draft: Option<AssessedRootDraft>) -> Result<Self::Root, MissingMember>;
+    /// Record the deciding node and position against the original root.
+    fn record(
+        &self,
+        root: &Self::Root,
+        deciding: &CheckedNodeId,
+        position: usize,
+    ) -> Result<SeparatingWitnessRecord, MissingMember>;
+    /// Build the native structure after the original capture and cancellation poll.
+    fn build_structure(
+        &self,
+        package: &CheckedPackageV2,
+        protocol: &CheckedNodeId,
+        budget: RunBudget,
+        cancel: &Cancel,
+    ) -> Result<Self::Structure, StructureError>;
+    /// Lazily borrow every native event in unchanged slice order and cardinality.
+    /// Enumerated positions are the indices accepted by [`Self::merge_with_cancel`].
+    fn events<'s>(
+        &self,
+        structure: &'s Self::Structure,
+    ) -> impl ExactSizeIterator<Item = (&'s PortRef, &'s GlobalEventKind)> + 's;
+    /// The native causal depth of a port.
+    fn depth(&self, structure: &Self::Structure, at: &PortRef) -> Option<u64>;
+    /// Whether the native structure extends beyond the horizon.
+    fn is_cut(&self, structure: &Self::Structure, max_depth: u64) -> bool;
+    /// The native covering-edge count.
+    fn transition_count(&self, structure: &Self::Structure) -> u64;
+    /// The original role-relative communication action.
+    fn action_of(
+        &self,
+        structure: &Self::Structure,
+        at: &PortRef,
+        role: &CheckedNodeId,
+    ) -> Option<Action>;
+    /// Whether one native event causally precedes another.
+    fn precedes(&self, structure: &Self::Structure, first: &PortRef, second: &PortRef) -> bool;
+    /// Read the native decision, moving its existing cases vector without cloning.
+    fn decision_point<'s>(
+        &self,
+        structure: &'s Self::Structure,
+        at: &PortRef,
+    ) -> Option<(DecisionKind, Option<&'s CheckedNodeId>, Vec<CheckedNodeId>)>;
+    /// Apply the original role-relative choice classification.
+    fn classify(
+        &self,
+        structure: &Self::Structure,
+        role: &CheckedNodeId,
+        choice: &PortRef,
+    ) -> Option<ChoiceBasis>;
+    /// Merge the original native event's cases with the original remaining budget.
+    ///
+    /// `event_index` must come from enumerating this same structure's unchanged
+    /// [`Self::events`] iterator, not a filtered, sorted or role-events position.
+    /// Returns `Ok(None)` when that required native index is absent.
+    fn merge_with_cancel(
+        &self,
+        structure: &Self::Structure,
+        role: &CheckedNodeId,
+        event_index: usize,
+        cases: [&CheckedNodeId; 2],
+        max_depth: u64,
+        calls: &mut u64,
+        cancel: &Cancel,
+    ) -> Result<Option<BranchMerge>, CancelCause>;
+    /// Find the original canonical shortest causal path.
+    fn shortest_path(
+        &self,
+        structure: &Self::Structure,
+        from: &PortRef,
+        to: &PortRef,
+    ) -> Option<Vec<PortRef>>;
+    /// Lend the original selected vector while the producer constructs an owned result.
+    fn with_role_events<R>(
+        &self,
+        structure: &Self::Structure,
+        role: &CheckedNodeId,
+        use_events: impl FnOnce(&mut dyn ProjectionRoleEvents) -> R,
+    ) -> R;
+    /// Compute the original induced covering relation under the native limit.
+    fn induced_cover(
+        &self,
+        structure: &Self::Structure,
+        kept: &[&PortRef],
+        max_transitions: u64,
+    ) -> Result<Vec<(usize, usize)>, RunLimit>;
+    /// Rewalk the counterexample through the original projection replay arm.
+    fn replay_projection_counterexample(
+        &self,
+        structure: &Self::Structure,
+        counterexample: &ProjectionCounterexample,
+        max_depth: u64,
+    ) -> Result<(), WalkDisagreement>;
+}
 
 /// A projection request (PA-5). Key members are optional so that the key
 /// builder names the first absent one (PA-13); premises (a) and (b) are
@@ -102,17 +222,12 @@ fn result(
 /// structure build, or cancellation while charging the run's work budget.
 #[implements("FR-621-AC-37")]
 #[implements("FR-276-AC-7")]
-pub fn project_accounted(
+pub fn project_accounted<O: ProjectionOperations>(
     package: &CheckedPackageV2,
     request: ProjectionRequest,
     cancel: &Cancel,
     capture: &mut dyn FnMut(RunBudget),
-    build_structure: &mut dyn FnMut(
-        &CheckedPackageV2,
-        &CheckedNodeId,
-        RunBudget,
-        &Cancel,
-    ) -> Result<GlobalStructure, StructureError>,
+    operations: &O,
     read_premises: fn(
         &CheckedPackageV2,
         &CheckedNodeId,
@@ -138,7 +253,7 @@ pub fn project_accounted(
             request.profile.unwrap_or_default(),
         ));
     };
-    let root = AssessedRoot::new(request.assessed_root)?;
+    let root = operations.assessed_root(request.assessed_root)?;
     let view = protocol_view(package, &request.protocol)?;
     if !view.roles().iter().any(|role| **role == request.role) {
         return Err(ProjectionRefusal::UnknownRole(request.role));
@@ -156,44 +271,44 @@ pub fn project_accounted(
         .flatten();
     capture(request.budget);
     poll_cancel(cancel)?;
-    let structure = match build_structure(package, &request.protocol, request.budget, cancel) {
-        Ok(structure) => structure,
-        Err(StructureError::Limit(limit)) => {
-            poll_cancel(cancel)?;
-            return Ok(result(key, AnalysisOutcome::Failed(limit)));
-        }
-        Err(StructureError::Cancelled(cause)) => {
-            return Err(ProjectionRefusal::Cancelled(cause));
-        }
-        Err(other) => return Err(ProjectionRefusal::Structure(other)),
-    };
+    let structure =
+        match operations.build_structure(package, &request.protocol, request.budget, cancel) {
+            Ok(structure) => structure,
+            Err(StructureError::Limit(limit)) => {
+                poll_cancel(cancel)?;
+                return Ok(result(key, AnalysisOutcome::Failed(limit)));
+            }
+            Err(StructureError::Cancelled(cause)) => {
+                return Err(ProjectionRefusal::Cancelled(cause));
+            }
+            Err(other) => return Err(ProjectionRefusal::Structure(other)),
+        };
     let role = &request.role;
 
     if replication_maximum.is_some_and(|maximum| maximum >= 2) {
-        let role_actions: Vec<_> = structure
-            .events()
-            .iter()
-            .filter_map(|event| {
-                structure
-                    .action_of(&event.at, role)
-                    .map(|action| (event, action))
+        let role_actions: Vec<_> = operations
+            .events(&structure)
+            .filter_map(|(at, _)| {
+                operations
+                    .action_of(&structure, at, role)
+                    .map(|action| (at, action))
             })
             .collect();
-        if let Some((event, _)) = role_actions.iter().find(|(candidate, action)| {
+        if let Some((at, _)) = role_actions.iter().find(|(candidate, action)| {
             action.direction == fsl_replay::protocol_analysis::Direction::Send
-                && structure
-                    .depth(&candidate.at)
+                && operations
+                    .depth(&structure, candidate)
                     .is_some_and(|depth| depth <= max_depth)
                 && !role_actions.iter().any(|(prior, _)| {
-                    prior.at != candidate.at && structure.precedes(&prior.at, &candidate.at)
+                    prior != candidate && operations.precedes(&structure, prior, candidate)
                 })
         }) {
             poll_cancel(cancel)?;
-            let position = structure
-                .depth(&event.at)
+            let position = operations
+                .depth(&structure, at)
                 .map(|depth| usize::try_from(depth.saturating_sub(1)).unwrap_or(usize::MAX))
                 .unwrap_or_default();
-            let separating_witness = root.record(&event.at.node, position)?;
+            let separating_witness = operations.record(&root, &at.node, position)?;
             poll_cancel(cancel)?;
             return Ok(result(
                 key.clone(),
@@ -201,7 +316,7 @@ pub fn project_accounted(
                     key,
                     role: role.clone(),
                     decision: ProjectionDecision::ActingInstance {
-                        event: event.at.clone(),
+                        event: (*at).clone(),
                         owner: DecisionOwner::Environment,
                         instances: [0, 1],
                         maximum: replication_maximum.unwrap_or(0),
@@ -212,44 +327,47 @@ pub fn project_accounted(
         }
     }
 
-    let mut cut = structure.is_cut(max_depth);
+    let mut cut = operations.is_cut(&structure, max_depth);
     // Each comparison of two runs is a transition against the run limit,
     // beyond the covering edges the structure already holds.
     let mut merge_calls = request
         .budget
         .max_transitions
-        .saturating_sub(structure.transition_count());
+        .saturating_sub(operations.transition_count(&structure));
     let mut evidence = Vec::new();
     let mut best: Option<Candidate> = None;
-    for event in structure.events() {
+    for (event_index, (at, _)) in operations.events(&structure).enumerate() {
         poll_cancel(cancel)?;
-        let Some(point) = structure.decision_point(&event.at) else {
+        let Some((_, _, cases)) = operations.decision_point(&structure, at) else {
             continue;
         };
-        let cases = &point.cases;
-        if structure
-            .depth(&event.at)
+        if operations
+            .depth(&structure, at)
             .is_some_and(|depth| depth > max_depth)
         {
             continue;
         }
-        let Some(basis) = structure.classify(role, &event.at) else {
+        let Some(basis) = operations.classify(&structure, role, at) else {
             continue;
         };
         let mut merged = Vec::new();
         if basis == ChoiceBasis::MustMerge {
             for (first, case_first) in cases.iter().enumerate() {
                 for case_second in &cases[first + 1..] {
-                    let merge = structure
+                    let merge = operations
                         .merge_with_cancel(
+                            &structure,
                             role,
-                            event,
+                            event_index,
                             [case_first, case_second],
                             max_depth,
                             &mut merge_calls,
                             cancel,
                         )
-                        .map_err(ProjectionRefusal::Cancelled)?;
+                        .map_err(ProjectionRefusal::Cancelled)?
+                        .ok_or(ProjectionRefusal::Inconsistent(
+                            "merge event index is outside the native events",
+                        ))?;
                     match merge {
                         BranchMerge::Merged(pairs) => merged.extend(pairs),
                         BranchMerge::Cut => cut = true,
@@ -267,8 +385,8 @@ pub fn project_accounted(
                             for divergence in divergences {
                                 let side = |action: Option<Action>, case: &CheckedNodeId| {
                                     let path = match &action {
-                                        Some(action) => structure
-                                            .shortest_path(&event.at, &action.at)
+                                        Some(action) => operations
+                                            .shortest_path(&structure, at, &action.at)
                                             .ok_or_else(|| {
                                                 ProjectionRefusal::Inconsistent(
                                                     "a divergent action does not follow its choice",
@@ -283,7 +401,7 @@ pub fn project_accounted(
                                     })
                                 };
                                 let candidate = Candidate::new(
-                                    event.at.clone(),
+                                    at.clone(),
                                     side(divergence.first, case_first)?,
                                     side(divergence.second, case_second)?,
                                 );
@@ -303,7 +421,7 @@ pub fn project_accounted(
         merged.sort();
         merged.dedup();
         evidence.push(MergeEvidence {
-            choice: event.at.clone(),
+            choice: at.clone(),
             basis,
             merged,
         });
@@ -311,9 +429,12 @@ pub fn project_accounted(
 
     poll_cancel(cancel)?;
     if let Some(candidate) = best {
-        let counterexample = candidate.finish(&structure, key.clone(), role, &root)?;
-        let outcome = match replay_projection_counterexample(&structure, &counterexample, max_depth)
-        {
+        let counterexample = candidate.finish(operations, &structure, key.clone(), role, &root)?;
+        let outcome = match operations.replay_projection_counterexample(
+            &structure,
+            &counterexample,
+            max_depth,
+        ) {
             Ok(()) => AnalysisOutcome::Refuted(counterexample),
             Err(_) => AnalysisOutcome::Inconclusive(InconclusiveCause::ReplayDisagreed),
         };
@@ -329,6 +450,7 @@ pub fn project_accounted(
     let activation = clause_activation_trigger(package, &request.protocol)?;
     poll_cancel(cancel)?;
     match witness(
+        operations,
         &structure,
         key.clone(),
         role,
@@ -340,10 +462,11 @@ pub fn project_accounted(
             poll_cancel(cancel)?;
             Ok(result(key, AnalysisOutcome::Proved(witness)))
         }
-        Err(limit) => {
+        Err(WitnessFailure::Limit(limit)) => {
             poll_cancel(cancel)?;
             Ok(result(key, AnalysisOutcome::Failed(limit)))
         }
+        Err(WitnessFailure::Inconsistent(reason)) => Err(ProjectionRefusal::Inconsistent(reason)),
     }
 }
 
@@ -405,27 +528,30 @@ impl Candidate {
         )
     }
 
-    fn finish(
+    #[implements("FR-574-AC-4")]
+    fn finish<O: ProjectionOperations>(
         self,
-        structure: &GlobalStructure,
+        operations: &O,
+        structure: &O::Structure,
         key: ProtocolAnalysisKey,
         role: &CheckedNodeId,
-        root: &AssessedRoot,
+        root: &O::Root,
     ) -> Result<ProjectionCounterexample, ProjectionRefusal> {
-        let point = structure.decision_point(&self.choice);
+        let point = operations.decision_point(structure, &self.choice);
         let owner = point
             .as_ref()
-            .and_then(|point| point.owner)
+            .and_then(|(_, owner, _)| *owner)
             .map_or(DecisionOwner::Environment, |owner| {
                 DecisionOwner::Role(owner.clone())
             });
-        let kind = point.map_or(DecisionKind::Choice, |point| point.kind);
+        let kind = point.map_or(DecisionKind::Choice, |(kind, _, _)| kind);
         let deciding = self
             .a
             .action
             .as_ref()
             .map_or_else(|| self.choice.node.clone(), |action| action.at.node.clone());
-        let separating_witness = root.record(&deciding, self.a.path.len().saturating_sub(1))?;
+        let separating_witness =
+            operations.record(root, &deciding, self.a.path.len().saturating_sub(1))?;
         Ok(ProjectionCounterexample {
             key,
             role: role.clone(),
@@ -442,156 +568,177 @@ impl Candidate {
     }
 }
 
-fn witness(
-    structure: &GlobalStructure,
+enum WitnessFailure {
+    Limit(RunLimit),
+    Inconsistent(&'static str),
+}
+
+#[implements("FR-570-AC-1")]
+fn witness<O: ProjectionOperations>(
+    operations: &O,
+    structure: &O::Structure,
     key: ProtocolAnalysisKey,
     role: &CheckedNodeId,
     budget: RunBudget,
     merge_evidence: Vec<MergeEvidence>,
     activation: Option<CheckedNodeId>,
-) -> Result<ProjectionWitness, RunLimit> {
-    let mut kept = structure.role_events(role);
-    kept.sort_by(|left, right| {
-        structure
-            .depth(&left.at)
-            .cmp(&structure.depth(&right.at))
-            .then_with(|| left.at.cmp(&right.at))
-    });
-    let mut correspondence = BTreeMap::new();
-    let mut events = Vec::new();
-    for (position, event) in kept.iter().enumerate() {
-        let id = LocalEventId(u32::try_from(position).unwrap_or(u32::MAX));
-        let kind = match &event.kind {
-            GlobalEventKind::Send(_) | GlobalEventKind::Receive(_) => {
-                let action = structure.action_of(&event.at, role);
-                match action {
-                    Some(action)
-                        if action.direction == fsl_replay::protocol_analysis::Direction::Send =>
-                    {
-                        LocalEventKind::Send {
+) -> Result<ProjectionWitness, WitnessFailure> {
+    operations.with_role_events(structure, role, |kept| {
+        kept.sort_by(&mut |left, right| {
+            operations
+                .depth(structure, left)
+                .cmp(&operations.depth(structure, right))
+                .then_with(|| left.cmp(right))
+        });
+        let mut correspondence = BTreeMap::new();
+        let mut events = Vec::new();
+        for position in 0..kept.len() {
+            let (at, kind) = kept.event(position).ok_or(WitnessFailure::Inconsistent(
+                "role event index is outside the selected events",
+            ))?;
+            let id = LocalEventId(u32::try_from(position).unwrap_or(u32::MAX));
+            let kind = match kind {
+                GlobalEventKind::Send(_) | GlobalEventKind::Receive(_) => {
+                    let action = operations.action_of(structure, at, role);
+                    match action {
+                        Some(action)
+                            if action.direction
+                                == fsl_replay::protocol_analysis::Direction::Send =>
+                        {
+                            LocalEventKind::Send {
+                                peer: action.peer,
+                                message_type: action.message_type,
+                            }
+                        }
+                        Some(action) => LocalEventKind::Receive {
                             peer: action.peer,
                             message_type: action.message_type,
-                        }
+                        },
+                        None => continue,
                     }
-                    Some(action) => LocalEventKind::Receive {
-                        peer: action.peer,
-                        message_type: action.message_type,
-                    },
-                    None => continue,
                 }
-            }
-            GlobalEventKind::Choice { owner, .. } if owner == role => {
-                LocalEventKind::InternalChoice
-            }
-            GlobalEventKind::Choice { .. } => LocalEventKind::ExternalChoice,
-            GlobalEventKind::Region { .. } => LocalEventKind::ParallelRegion,
-            GlobalEventKind::Join {
-                policy,
-                joined,
-                outstanding,
-                ..
-            } => LocalEventKind::ParallelJoin {
-                policy: policy.clone(),
-                joined: joined.clone(),
-                outstanding: *outstanding,
-            },
-            GlobalEventKind::Control {
-                operation,
-                maximum,
-                window,
-                record_type,
-                ..
-            } => LocalEventKind::ControlAction {
-                operation: *operation,
-                maximum: *maximum,
-                window: window.clone(),
-                record_type: record_type.clone(),
-            },
-        };
-        correspondence.insert(event.at.clone(), id);
-        events.push(LocalEvent { id, kind });
-    }
-    let ids: Vec<Option<LocalEventId>> = kept
-        .iter()
-        .map(|event| correspondence.get(&event.at).copied())
-        .collect();
-    let ats: Vec<&PortRef> = kept.iter().map(|event| &event.at).collect();
-    let mut edges: Vec<(LocalEventId, LocalEventId)> = structure
-        .induced_cover(&ats, budget.max_transitions)?
-        .into_iter()
-        .filter_map(|(from, to)| Some((ids[from]?, ids[to]?)))
-        .collect();
-    edges.sort();
-    let mut alternatives: Vec<(LocalEventId, LocalEventId)> = merge_evidence
-        .iter()
-        .flat_map(|held| &held.merged)
-        .filter_map(|(first, second)| {
-            let (a, b) = (correspondence.get(first)?, correspondence.get(second)?);
-            Some((*a.min(b), *a.max(b)))
-        })
-        .collect();
-    alternatives.sort();
-    alternatives.dedup();
-    if let Some(trigger) = activation {
-        let shift = |id: &mut LocalEventId| id.0 = id.0.saturating_add(1);
-        for event in &mut events {
-            shift(&mut event.id);
+                GlobalEventKind::Choice { owner, .. } if owner == role => {
+                    LocalEventKind::InternalChoice
+                }
+                GlobalEventKind::Choice { .. } => LocalEventKind::ExternalChoice,
+                GlobalEventKind::Region { .. } => LocalEventKind::ParallelRegion,
+                GlobalEventKind::Join {
+                    policy,
+                    joined,
+                    outstanding,
+                    ..
+                } => LocalEventKind::ParallelJoin {
+                    policy: policy.clone(),
+                    joined: joined.clone(),
+                    outstanding: *outstanding,
+                },
+                GlobalEventKind::Control {
+                    operation,
+                    maximum,
+                    window,
+                    record_type,
+                    ..
+                } => LocalEventKind::ControlAction {
+                    operation: *operation,
+                    maximum: *maximum,
+                    window: window.clone(),
+                    record_type: record_type.clone(),
+                },
+            };
+            correspondence.insert(at.clone(), id);
+            events.push(LocalEvent { id, kind });
         }
-        for id in correspondence.values_mut() {
-            shift(id);
+        let mut ids: Vec<Option<LocalEventId>> = Vec::with_capacity(kept.len());
+        for position in 0..kept.len() {
+            let (at, _) = kept.event(position).ok_or(WitnessFailure::Inconsistent(
+                "role event index is outside the selected events",
+            ))?;
+            ids.push(correspondence.get(at).copied());
         }
-        for (from, to) in &mut edges {
-            shift(from);
-            shift(to);
+        let mut ats: Vec<&PortRef> = Vec::with_capacity(kept.len());
+        for position in 0..kept.len() {
+            let (at, _) = kept.event(position).ok_or(WitnessFailure::Inconsistent(
+                "role event index is outside the selected events",
+            ))?;
+            ats.push(at);
         }
-        for (first, second) in &mut alternatives {
-            shift(first);
-            shift(second);
-        }
-        let mut incoming = vec![false; events.len()];
-        for (_, to) in &edges {
-            if let Some(marked) = incoming.get_mut(to.0.saturating_sub(1) as usize) {
-                *marked = true;
-            }
-        }
-        let mut activation_edges: Vec<_> = incoming
+        let mut edges: Vec<(LocalEventId, LocalEventId)> = operations
+            .induced_cover(structure, &ats, budget.max_transitions)
+            .map_err(WitnessFailure::Limit)?
+            .into_iter()
+            .filter_map(|(from, to)| Some((ids[from]?, ids[to]?)))
+            .collect();
+        edges.sort();
+        let mut alternatives: Vec<(LocalEventId, LocalEventId)> = merge_evidence
             .iter()
-            .enumerate()
-            .filter_map(|(at, has_incoming)| {
-                (!has_incoming).then_some((LocalEventId(0), LocalEventId(at as u32 + 1)))
+            .flat_map(|held| &held.merged)
+            .filter_map(|(first, second)| {
+                let (a, b) = (correspondence.get(first)?, correspondence.get(second)?);
+                Some((*a.min(b), *a.max(b)))
             })
             .collect();
-        edges.append(&mut activation_edges);
-        edges.sort();
-        events.insert(
-            0,
-            LocalEvent {
-                id: LocalEventId(0),
-                kind: LocalEventKind::Activate { trigger },
+        alternatives.sort();
+        alternatives.dedup();
+        if let Some(trigger) = activation {
+            let shift = |id: &mut LocalEventId| id.0 = id.0.saturating_add(1);
+            for event in &mut events {
+                shift(&mut event.id);
+            }
+            for id in correspondence.values_mut() {
+                shift(id);
+            }
+            for (from, to) in &mut edges {
+                shift(from);
+                shift(to);
+            }
+            for (first, second) in &mut alternatives {
+                shift(first);
+                shift(second);
+            }
+            let mut incoming = vec![false; events.len()];
+            for (_, to) in &edges {
+                if let Some(marked) = incoming.get_mut(to.0.saturating_sub(1) as usize) {
+                    *marked = true;
+                }
+            }
+            let mut activation_edges: Vec<_> = incoming
+                .iter()
+                .enumerate()
+                .filter_map(|(at, has_incoming)| {
+                    (!has_incoming).then_some((LocalEventId(0), LocalEventId(at as u32 + 1)))
+                })
+                .collect();
+            edges.append(&mut activation_edges);
+            edges.sort();
+            events.insert(
+                0,
+                LocalEvent {
+                    id: LocalEventId(0),
+                    kind: LocalEventKind::Activate { trigger },
+                },
+            );
+        }
+        let global_only = operations
+            .events(structure)
+            .filter_map(|(at, kind)| match kind {
+                GlobalEventKind::Control {
+                    operation:
+                        fsl_package::protocol_view::ControlOperation::Check
+                        | fsl_package::protocol_view::ControlOperation::Fence,
+                    ..
+                } => Some(at.clone()),
+                _ => None,
+            })
+            .collect();
+        Ok(ProjectionWitness {
+            key,
+            local_graph: LocalGraph {
+                events,
+                edges,
+                alternatives,
             },
-        );
-    }
-    let global_only = structure
-        .events()
-        .iter()
-        .filter_map(|event| match &event.kind {
-            GlobalEventKind::Control {
-                operation:
-                    fsl_package::protocol_view::ControlOperation::Check
-                    | fsl_package::protocol_view::ControlOperation::Fence,
-                ..
-            } => Some(event.at.clone()),
-            _ => None,
+            correspondence: Correspondence(correspondence, global_only),
+            merge_evidence,
         })
-        .collect();
-    Ok(ProjectionWitness {
-        key,
-        local_graph: LocalGraph {
-            events,
-            edges,
-            alternatives,
-        },
-        correspondence: Correspondence(correspondence, global_only),
-        merge_evidence,
     })
 }
