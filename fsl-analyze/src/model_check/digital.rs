@@ -6,6 +6,7 @@ use std::num::NonZeroUsize;
 use filament_exact::Cancel;
 use fsl_eval::model_subject::ModelLetters;
 use fsl_replay::{Combined, InstanceFold, InstanceRecordStep, InstanceVerdict, ModelCheckOutcome};
+use ix_trace_rs::implements;
 
 pub use fsl_engine_explicit::model_check::digital::{
     DigitalCheckOutcome, DigitalLimits, DigitalRefusal, DigitalRequest, Strict,
@@ -23,6 +24,7 @@ pub fn check_digital<L: ModelLetters>(
     fsl_engine_explicit::model_check::digital::run_digital(request, cancel, combine_instances)
 }
 
+#[implements("FR-126-AC-30", "FR-126-AC-31", "FSpec-FR-361-AC-10")]
 fn combine_instances(
     count: NonZeroUsize,
     next: &mut dyn FnMut() -> Result<Option<InstanceVerdict<ModelCheckOutcome>>, DigitalRefusal>,
