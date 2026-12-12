@@ -39,7 +39,6 @@ pub use fsl_replay_base::model_check::counterexample::refinement::{
     MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure, StepArgument,
     StepRejection, TerminalSuccessDirection,
 };
-pub use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
 pub use failure::{
     CandidateStep, ProtocolPathNode, ProtocolPathRef, ProtocolTrace, StepResult, StepVerdict,
     Taken, Undetermined,
