@@ -78,6 +78,7 @@ enum ConstraintReading {
 impl Run<'_, '_> {
     /// Decide the event-position HP-2 or HP-3 clause over `instances`, one
     /// instance at a time in order.
+    #[implements("FR-173-AC-6")]
     pub(super) fn decide_closed(
         &self,
         instances: &[Vec<ParameterBinding>],
@@ -231,6 +232,7 @@ impl Run<'_, '_> {
 
     /// Traverse admitted joint prefixes. Excluded successors never reach a
     /// descendant expansion or the completed-tuple quotient.
+    #[implements("FR-173-AC-6", "FR-174-AC-7")]
     fn decide_closed_universal(
         &self,
         instances: &[Vec<ParameterBinding>],
