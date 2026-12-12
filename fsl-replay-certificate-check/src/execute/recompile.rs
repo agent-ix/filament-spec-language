@@ -3,6 +3,7 @@
 //! request's limits, the recompile of its source unit against its
 //! dependency input, and the recorded check modes it must reproduce.
 
+use fsl_replay_spine::spine::SourceWriter;
 use super::refusal::{DependencySelectionsCause, ReplayRefusal};
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::identity::DefinitionSourceRef;
@@ -178,33 +179,8 @@ mod unit {
         pub bytes: &'a [u8],
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "spine inputs plus selected temporal clocks"
-    )]
-    /// Recompile a single source with its authored clock and execution selections.
-    pub fn run_spine_with_temporal_selections_and_execution_points(
-        unit: SpineUnit<'_>,
-        packages: &fsl_semantics::model::intake::ModelPackageInput,
-        dependencies: &DependencyInput,
-        execution_points: &spine::StateClauseExecutionPoints,
-        temporal_selections: &[fsl_package_base::TemporalClockSelection],
-        integer_division: Option<filament_checked::integer_division::AdmittedIntegerDivision>,
-        function_modes: Option<
-            &std::collections::BTreeMap<String, filament_semantic_value::checking::CheckMode>,
-        >,
-        limits: SpineLimits,
-    ) -> Result<Recompiled, ReplayRefusal> {
-        let SpineUnit {
-            identity: unit,
-            package,
-            path,
-            bytes,
-        } = unit;
-        #[cfg(any(test, feature = "test-support"))]
-        SPINE_RUNS.with(|runs| runs.set(runs.get() + 1));
-        let cancel = Cancel::new();
-        let refusal = |failure: spine::FrontEndFailure| match failure {
+    pub(in crate::execute) fn refusal(failure: spine::FrontEndFailure) -> ReplayRefusal {
+        match failure {
             fsl_foundation::diagnostic::StageFailure::RefusedWithPayload(
                 refusal,
                 protocol_results,
@@ -231,7 +207,17 @@ mod unit {
                 },
                 Err(fault) => ReplayRefusal::Fault(fault),
             },
-        };
+        }
+    }
+
+    pub(in crate::execute) fn prepare_unit(
+        unit: &SourceIdentity,
+        path: &str,
+        bytes: &[u8],
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
+        limits: SpineLimits,
+        cancel: &Cancel,
+    ) -> Result<(spine::ParsedUnitSource, spine::AdmittedModels), ReplayRefusal> {
         let parsed = spine::parse_for_continuation(
             &ParseRequest {
                 source: unit,
@@ -239,14 +225,44 @@ mod unit {
                 bytes,
             },
             limits.source,
-            &cancel,
+            cancel,
         )
         .map_err(refusal)?
         .into_value();
-        let models = spine::select(&parsed, packages, limits.model, &cancel)
+        let models = spine::select(&parsed, packages, limits.model, cancel)
             .map_err(refusal)?
             .into_value();
-        let checked = spine::check_for_continuation(
+        Ok((parsed, models))
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "spine inputs plus selected temporal clocks"
+    )]
+    /// Recompile a single source with its authored clock and execution selections.
+    pub fn run_spine_with_temporal_selections_and_execution_points<W: SourceWriter>(
+        unit: SpineUnit<'_>,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
+        dependencies: &DependencyInput,
+        execution_points: &spine::StateClauseExecutionPoints,
+        temporal_selections: &[fsl_package_base::TemporalClockSelection],
+        integer_division: Option<filament_checked::integer_division::AdmittedIntegerDivision>,
+        function_modes: Option<
+            &std::collections::BTreeMap<String, filament_semantic_value::checking::CheckMode>,
+        >,
+        limits: SpineLimits,
+    ) -> Result<Recompiled, ReplayRefusal> {
+        let SpineUnit {
+            identity: unit,
+            package,
+            path,
+            bytes,
+        } = unit;
+        #[cfg(any(test, feature = "test-support"))]
+        SPINE_RUNS.with(|runs| runs.set(runs.get() + 1));
+        let cancel = Cancel::new();
+        let (parsed, models) = prepare_unit(unit, path, bytes, packages, limits, &cancel)?;
+        let checked = spine::check_for_continuation::<W>(
             spine::CheckSubject {
                 parsed: &parsed,
                 execution_points: Some(execution_points),
@@ -266,7 +282,7 @@ mod unit {
         )
         .map_err(refusal)?
         .into_value();
-        let emitted = spine::package_with_temporal_selections(
+        let emitted = spine::package_with_temporal_selections::<W>(
             &checked,
             temporal_selections,
             limits.package,
@@ -283,6 +299,8 @@ mod unit {
         })
     }
 }
+#[cfg(test)]
+pub(super) use unit::{prepare_unit, refusal as unit_refusal};
 #[cfg(feature = "test-support")]
 pub use unit::{run_spine_with_temporal_selections_and_execution_points, SpineUnit};
 #[cfg(not(feature = "test-support"))]
@@ -299,27 +317,73 @@ pub fn spine_run_count() -> u64 {
     SPINE_RUNS.with(std::cell::Cell::get)
 }
 
+/// A checker-decoded request awaiting the producer's real source compilation.
+/// The checker retains the exact subject, limits and selections in this value.
+pub struct SourceRequest<'a, T> {
+    request: Result<ReplayRequest, ReplayRefusal>,
+    packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+    selections: &'a [fsl_package_base::TemporalClockSelection],
+    limits: ReplayLimits,
+    subject: T,
+}
+
+/// The result of that compilation, still paired with its original request.
+/// No caller can substitute a different package, subject or allowance.
+pub struct SourceResult<T> {
+    pub(crate) compiled: Result<(ReplayRequest, CallerLimits, Recompiled), ReplayRefusal>,
+    pub(crate) subject: T,
+}
+
+impl<'a, T> SourceRequest<'a, T> {
+    pub(crate) fn new(
+        request: Result<ReplayRequest, ReplayRefusal>,
+        packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+        selections: &'a [fsl_package_base::TemporalClockSelection],
+        limits: ReplayLimits,
+        subject: T,
+    ) -> Self {
+        Self { request, packages, selections, limits, subject }
+    }
+
+    /// Compile in the producer. Keep refusals in the same envelope so the
+    /// checker applies its original cancellation and refusal precedence.
+    pub fn compile<W: SourceWriter>(self) -> SourceResult<T> {
+        let compiled = self.request.and_then(|request| {
+            let limits = request_limits(
+                request.stage_limits(),
+                request.accounting_limits(),
+                self.limits,
+            )?;
+            let compiled = recompile_with_temporal_selections::<W>(
+                &request, self.packages, &limits, self.selections,
+            )?;
+            Ok((request, limits, compiled))
+        });
+        SourceResult { compiled, subject: self.subject }
+    }
+}
+
 /// Recompile the request's one source unit from the byte provision against
 /// the dependency input its `dependencies` entries build, with every domain
 /// package the provision carries under its package identity as I1's
 /// package input, applying ADR-015 D-4's seven rules in order: each rule
 /// over every entry, in entry order, before the next.
 #[doc(hidden)]
-pub fn recompile(
+pub fn recompile<W: SourceWriter>(
     request: &ReplayRequest,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: &CallerLimits,
 ) -> Result<Recompiled, ReplayRefusal> {
-    recompile_with_temporal_selections(request, packages, limits, &[])
+    recompile_with_temporal_selections::<W>(request, packages, limits, &[])
 }
 
-pub(crate) fn recompile_with_temporal_selections(
+pub(crate) fn recompile_with_temporal_selections<W: SourceWriter>(
     request: &ReplayRequest,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: &CallerLimits,
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
 ) -> Result<Recompiled, ReplayRefusal> {
-    recompile_with_temporal_selections_and_counter(
+    recompile_with_temporal_selections_and_counter::<W, _>(
         request,
         packages,
         limits,
@@ -331,7 +395,7 @@ pub(crate) fn recompile_with_temporal_selections(
 #[implements("NFR-141-AC-5")]
 #[implements("NFR-141-AC-30")]
 #[doc(hidden)]
-pub fn recompile_with_temporal_selections_and_counter<C: ParseCallCounter>(
+pub fn recompile_with_temporal_selections_and_counter<W: SourceWriter, C: ParseCallCounter>(
     request: &ReplayRequest,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: &CallerLimits,
@@ -449,7 +513,7 @@ pub fn recompile_with_temporal_selections_and_counter<C: ParseCallCounter>(
     } else {
         RecompileClocks::Explicit(temporal_selections)
     };
-    let (compiled, evidence) = run_spine_units(
+    let (compiled, evidence) = run_spine_units::<W, _>(
         SpineUnitRun {
             units: &units,
             package: &package_name,
@@ -790,7 +854,7 @@ fn replay_input_limit(
     }
 }
 
-fn run_spine_units<C: ParseCallCounter>(
+fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
     input: SpineUnitRun<'_>,
     parse_calls: &mut C,
 ) -> Result<(Recompiled, filament_contract_model::CheckedPackageEvidence), ReplayRefusal> {
@@ -873,10 +937,10 @@ fn run_spine_units<C: ParseCallCounter>(
         RecompileClocks::ByName(clocks) => admitted
             .units()
             .iter()
-            .flat_map(|unit| crate::spine::request_check_selections(clocks, unit))
+            .flat_map(|unit| crate::spine::request_check_selections::<W>(clocks, unit))
             .collect(),
     };
-    let checked = spine::check_units_controlled(
+    let checked = spine::check_units_controlled::<W>(
         &admitted,
         spine::UnitCheckOptions {
             temporal_selections: &check_selections,
@@ -917,7 +981,7 @@ fn run_spine_units<C: ParseCallCounter>(
         RecompileClocks::Explicit(selections) => selections.to_vec(),
         RecompileClocks::ByName(clocks) => {
             let units: Vec<_> = admitted.units().iter().collect();
-            crate::spine::request_package_selections(clocks, &checked, &units).map_err(
+            crate::spine::request_package_selections::<W>(clocks, &checked, &units).map_err(
                 |refusal| ReplayRefusal::Recompile {
                     refusal,
                     pointer: None,
@@ -925,7 +989,7 @@ fn run_spine_units<C: ParseCallCounter>(
             )?
         }
     };
-    let emitted = spine::package_with_temporal_selections(
+    let emitted = spine::package_with_temporal_selections::<W>(
         &checked,
         &package_selections,
         limits.package,
@@ -933,7 +997,7 @@ fn run_spine_units<C: ParseCallCounter>(
     )
     .map_err(&refusal)?
     .into_value();
-    let evidence = spine::admission_evidence(
+    let evidence = spine::admission_evidence::<W>(
         &models,
         &checked,
         &emitted,

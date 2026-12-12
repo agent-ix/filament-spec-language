@@ -773,8 +773,8 @@ mod plan_schedule_tests {
         let selected = crate::spine::select(&parsed, &packages, limits.model, &cancel)
             .expect("the plan needs no external model")
             .into_value();
-        crate::spine::check(
-            &parsed,
+        fsl_replay_spine::spine::source_fixture::fixture_check(
+            (&parsed).into(),
             crate::spine::UnitCheckOptions::new(
                 "plan-checker".to_owned(),
                 &selected,
@@ -782,6 +782,7 @@ mod plan_schedule_tests {
                 limits,
                 &cancel,
             ),
+            Default::default(),
         )
         .expect("the actual hybrid and synthesis declarations check")
         .into_value()

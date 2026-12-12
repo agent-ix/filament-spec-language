@@ -2,8 +2,8 @@
 //! FR-201's layer-6 certificate checker over an FR-098 replay request.
 
 use crate::{
-    check_probability_certificate_package, CertificateRole, ExactProbabilityCertificateCheck,
-    ModelTraceSubject, ProbabilityPackageRequest, ProbabilitySourceError, ProbabilitySourceLimits,
+    CertificateRole, ExactProbabilityCertificateCheck,
+    ModelTraceSubject, ProbabilitySourceError, ProbabilitySourceLimits,
     ReplayRequest,
 };
 use filament_exact::Cancel;
@@ -24,38 +24,26 @@ pub enum ProbabilityCertificateWireError {
     Check(#[from] ProbabilitySourceError),
 }
 
-/// Recompile the checked package and independently check a probability
-/// certificate over `subject` (ADR-028 CE-2, FR-201).
-///
-/// The request's canonical obligation identity selects the claim. Its byte
-/// provision supplies the source and model documents; the subject supplies
-/// the initial states, universes and expansion bound. The checker builds its
-/// own model system and does not use analyzer output.
-///
-/// # Errors
-///
-/// The caller supplies a decoded replay request. The `Check` error preserves
-/// source, subject and checker refusals, including `RequiresBound` and
-/// conflicting identity.
+/// Bind the replay request to its claim, source bytes and original limits.
 #[implements("FR-201-AC-85", "FR-201-AC-86")]
-pub fn check_probability_certificate(
-    request: ReplayRequest,
-    packages: &ModelPackageInput,
+pub fn prepare_probability_certificate<'a>(
+    request: &'a ReplayRequest,
+    packages: &'a ModelPackageInput,
     subject: &ModelTraceSubject,
-    certificate: &[u8],
+    certificate: &'a [u8],
     mut limits: ProbabilitySourceLimits,
-    cancel: &Cancel,
-) -> Result<CertificateCheck, ProbabilityCertificateWireError> {
+    cancel: &'a Cancel,
+) -> Result<crate::probability_certificate::ProbabilityPreparation<'a>, ProbabilityCertificateWireError> {
     limits.expansion = subject.expansion;
     let item = request.obligation_identity();
-    let checked = check_probability_certificate_package(
+    let prepared = crate::probability_certificate::prepare_package(
         &fsl_cst::ParserContext::new(),
-        ProbabilityPackageRequest {
-            package: request.package().bytes(),
-            package_name: Some(request.package_name()),
+        request.package().bytes(),
+        Some(request.package_name()),
+        crate::probability_certificate::ProbabilityInputs {
             provision: request.byte_provision(),
             packages,
-            item: &item,
+            item,
             initial: subject.initial.clone(),
             universes: subject.universes.clone(),
             certificate,
@@ -64,5 +52,5 @@ pub fn check_probability_certificate(
         limits,
         cancel,
     )?;
-    Ok(checked)
+    Ok(prepared)
 }

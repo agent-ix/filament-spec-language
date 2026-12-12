@@ -55,17 +55,22 @@ pub enum CertificateRefusal {
     },
 }
 
-/// Recompile the request, read the task set and claim at `claim`, and
-/// independently check the evidence in exact rationals (FR-248).
-#[implements("FR-248-AC-1", "FR-201-AC-87")]
-pub fn check_closed_form(
+/// The exact claim and certificate associated with a source request.
+pub struct ClosedFormInput<'a> {
+    claim: &'a ClaimTriple,
+    result: &'a ClosedFormResult,
+    cancel: &'a Cancel,
+}
+
+/// Validate the obligation before paying for source compilation.
+pub fn prepare_closed_form<'a>(
     request: ReplayRequest,
-    packages: &ModelPackageInput,
+    packages: &'a ModelPackageInput,
     item: &fsl_package_base::ObligationIdentity,
-    claim: &ClaimTriple,
-    result: &ClosedFormResult,
-    cancel: &Cancel,
-) -> Result<ClosedFormCheck, CertificateRefusal> {
+    claim: &'a ClaimTriple,
+    result: &'a ClosedFormResult,
+    cancel: &'a Cancel,
+) -> Result<recompile::SourceRequest<'a, ClosedFormInput<'a>>, CertificateRefusal> {
     let claim_identity = fsl_package_base::ObligationIdentity::from_claim_occurrence(claim)
         .map_err(CertificateRefusal::ObligationIdentity)?;
     if item != &result.originating_obligation || result.originating_obligation != claim_identity {
@@ -75,14 +80,19 @@ pub fn check_closed_form(
             claim: claim_identity,
         });
     }
-    let caller = recompile::request_limits(
-        request.stage_limits(),
-        request.accounting_limits(),
-        request.limits(),
-    )
-    .map_err(CertificateRefusal::Recompile)?;
-    let recompiled =
-        recompile::recompile(&request, packages, &caller).map_err(CertificateRefusal::Recompile)?;
+    let limits = request.limits();
+    Ok(recompile::SourceRequest::new(
+        Ok(request), packages, &[], limits, ClosedFormInput { claim, result, cancel },
+    ))
+}
+
+/// Read the recompiled task set and independently check the evidence in exact rationals.
+#[implements("FR-248-AC-1", "FR-201-AC-87")]
+pub fn check_closed_form(
+    source: recompile::SourceResult<ClosedFormInput<'_>>,
+) -> Result<ClosedFormCheck, CertificateRefusal> {
+    let ClosedFormInput { claim, result, cancel } = source.subject;
+    let (_, _, recompiled) = source.compiled.map_err(CertificateRefusal::Recompile)?;
     let checked = recompiled.checked.package();
     let model = checked.checked().task_sets();
     let checked_claim = model

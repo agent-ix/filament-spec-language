@@ -49,8 +49,8 @@ fn fixture(profile: &str, activation: &str, body: &str) -> crate::spine::Compose
     let models = crate::spine::select(&parsed, &packages, limits.model, &cancel)
         .expect("the source's model inputs are admitted")
         .into_value();
-    let checked = crate::spine::check(
-        &parsed,
+    let checked = fsl_replay_spine::spine::source_fixture::fixture_check(
+        (&parsed).into(),
         crate::spine::UnitCheckOptions::new(
             "fixture".to_owned(),
             &models,
@@ -58,6 +58,7 @@ fn fixture(profile: &str, activation: &str, body: &str) -> crate::spine::Compose
             limits,
             &cancel,
         ),
+        Default::default(),
     )
     .expect("the actual source declaration checks")
     .into_value();
@@ -74,14 +75,14 @@ fn fixture(profile: &str, activation: &str, body: &str) -> crate::spine::Compose
             )]),
         )
         .expect("the event clock configuration admits");
-        let selections = crate::spine::request_package_selections(&clocks, &checked, &[&parsed])
+        let selections = fsl_replay_spine::spine::source_fixture::fixture_selections(&clocks, &checked, &[&parsed])
             .expect("the clock belongs to the authored declaration");
         assert_eq!(selections.len(), 1);
         selections
     } else {
         Vec::new()
     };
-    let emitted_unit = crate::spine::package_with_temporal_selections(
+    let emitted_unit = fsl_replay_spine::spine::source_fixture::fixture_package(
         &checked,
         &selections,
         limits.package,

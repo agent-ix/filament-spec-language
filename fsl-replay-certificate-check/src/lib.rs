@@ -123,7 +123,7 @@ use outcome::counterexample::{
     ProtocolWireStep, TemporalCounterexampleReadRefusal,
 };
 use probability_certificate::{
-    check_probability_certificate_package, digital_probability_product_key, ActivationPhase,
+    digital_probability_product_key, ActivationPhase,
     CertificateRole, ClaimClock, ClockPlace, Corner, DigitalProductKeyInput, DigitalTail,
     ExactProbabilityCertificateCheck, GeneralLongRunControl, GeneralLongRunDocument,
     LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
@@ -209,7 +209,7 @@ use certificate::zone_certificate::retention::ZoneCertificateScope;
 #[cfg(test)]
 use certificate::zone_certificate::{CertEdge, CertNode, ZoneCertificate};
 #[cfg(test)]
-use execute::compilation::{acquire_checked_closure, compile_package};
+use execute::compilation::fixtures::{acquire_checked_closure, compile_package};
 #[cfg(test)]
 use execute::ReplayRefusal;
 #[cfg(test)]
@@ -226,8 +226,6 @@ use fsl_replay_base::model_check::state_graph::GraphEvidenceEnvelope;
 use fsl_replay_base::model_check::subject_identity::SubjectIdentity;
 #[cfg(test)]
 use fsl_replay_base::proof_result::{ExactRational, Extremum, TerminalRecord};
-#[cfg(test)]
-use fsl_replay_spine::spine::call_site::{call_site, CallSiteUnit};
 #[cfg(test)]
 use hybrid::hybrid_plugin_proof_record;
 #[cfg(test)]

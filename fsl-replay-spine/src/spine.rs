@@ -1369,6 +1369,8 @@ use fsl_package_read::reference_catalog::ReferenceCatalog;
 mod carrier_fixture;
 
 #[cfg(feature = "test-support")]
+pub mod source_fixture;
+#[cfg(feature = "test-support")]
 pub mod timed_fixture;
 
 /// Compile a checked test declaration with the spine's fixture emission limits.

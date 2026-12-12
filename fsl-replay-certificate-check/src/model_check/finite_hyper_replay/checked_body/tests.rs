@@ -36,8 +36,8 @@ fn checked(functions: &str, body: &str) -> spine::CheckedUnit {
     let models = spine::select(&parsed, &packages, limits.model, &cancel)
         .expect("the record domain needs no model system")
         .into_value();
-    spine::check(
-        &parsed,
+    fsl_replay_spine::spine::source_fixture::fixture_check(
+        (&parsed).into(),
         crate::spine::UnitCheckOptions::new(
             "finite-body".to_owned(),
             &models,
@@ -45,6 +45,7 @@ fn checked(functions: &str, body: &str) -> spine::CheckedUnit {
             limits,
             &cancel,
         ),
+        Default::default(),
     )
     .expect("native function and finite clause check")
     .into_value()

@@ -31,7 +31,7 @@ use crate::certificate::zone_certificate::{
     check_state_graph_certificate, read_stored_certificate, CertifiedItem,
     StateGraphCertificateDecision, ZoneCertificateRequest, ZoneCertificateVerdict,
 };
-use crate::execute::recompile::{recompile_with_temporal_selections, request_limits};
+use crate::execute::recompile::{request_limits, SourceRequest, SourceResult};
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::ModelStep;
 use crate::model_check::graph_evidence_read::{
@@ -56,61 +56,23 @@ use filament_exact::Cancel;
 use fsl_package_base::PackageProvision;
 use fsl_semantics::model::intake::ModelPackageInput;
 
-/// Replay a model-graph evidence request through FR-120's `ModelSystem`.
-/// Claim identity comes from the model-graph envelope, not a generic
-/// `ReplayTarget` member.
-pub fn replay_model_graph(
-    wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    subject: &ModelTraceSubject,
-    provision: &PackageProvision,
-    replay_limits: ReplayLimits,
-) -> Result<crate::result::ReplayResult, ReplayRefusal> {
-    replay_model_graph_with_temporal_selections(
-        wire,
-        packages,
-        subject,
-        &[],
-        provision,
-        replay_limits,
-    )
+/// Checker-owned inputs for a source graph replay.
+pub struct GraphInput<'a> {
+    subject: &'a ModelTraceSubject,
+    provision: &'a PackageProvision,
+    cancel: &'a Cancel,
 }
 
-/// Replay a model-graph witness while recompiling with explicit temporal clock
-/// selections for every configured clause in the checked package.
-pub fn replay_model_graph_with_temporal_selections(
+/// Validate the graph envelope before the producer recompiles the request.
+pub fn prepare_model_graph<'a>(
     wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    subject: &ModelTraceSubject,
-    temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
-    provision: &PackageProvision,
+    packages: &'a ModelPackageInput,
+    subject: &'a ModelTraceSubject,
+    temporal_clock_selections: &'a [fsl_package_base::TemporalClockSelection],
+    provision: &'a PackageProvision,
     replay_limits: ReplayLimits,
-) -> Result<crate::result::ReplayResult, ReplayRefusal> {
-    replay_model_graph_with_cancel_and_temporal_selections(
-        wire,
-        packages,
-        subject,
-        temporal_clock_selections,
-        provision,
-        replay_limits,
-        &Cancel::new(),
-    )
-}
-
-/// [`replay_model_graph_with_temporal_selections`] with the caller's
-/// cancellation handle.
-#[implements("FR-170-AC-5", "FR-170-AC-7")]
-#[implements("FR-1051-AC-20", "FR-1051-AC-21")]
-#[implements("FR-1051-AC-4")]
-pub fn replay_model_graph_with_cancel_and_temporal_selections(
-    wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    subject: &ModelTraceSubject,
-    temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
-    provision: &PackageProvision,
-    replay_limits: ReplayLimits,
-    cancel: &Cancel,
-) -> Result<crate::result::ReplayResult, ReplayRefusal> {
+    cancel: &'a Cancel,
+) -> Result<SourceRequest<'a, GraphInput<'a>>, ReplayRefusal> {
     let request = crate::request::decoder::decode(wire, replay_limits)?;
     let ReplaySource::ModelGraph(envelope) = request.source() else {
         return Err(ReplayRefusal::WrongModelGraphSource);
@@ -132,13 +94,25 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         });
     }
 
-    let caller = request_limits(
-        request.stage_limits(),
-        request.accounting_limits(),
-        replay_limits,
-    )?;
-    let compiled =
-        recompile_with_temporal_selections(&request, packages, &caller, temporal_clock_selections)?;
+    Ok(SourceRequest::new(
+        Ok(request), packages, temporal_clock_selections, replay_limits,
+        GraphInput { subject, provision, cancel },
+    ))
+}
+
+/// Replay the graph evidence against the package of this same request.
+#[implements("FR-170-AC-5", "FR-170-AC-7")]
+#[implements("FR-1051-AC-20", "FR-1051-AC-21")]
+#[implements("FR-1051-AC-4")]
+pub fn replay_model_graph(
+    source: SourceResult<GraphInput<'_>>,
+) -> Result<crate::result::ReplayResult, ReplayRefusal> {
+    let GraphInput { subject, provision, cancel } = source.subject;
+    let (request, caller, compiled) = source.compiled?;
+    let ReplaySource::ModelGraph(envelope) = request.source() else {
+        return Err(ReplayRefusal::WrongModelGraphSource);
+    };
+    let envelope = envelope.as_ref();
     let package = compiled.checked.package();
     if envelope.claim_node() != envelope.occurrence_key().node() {
         return Err(ReplayRefusal::ModelGraphMismatch {

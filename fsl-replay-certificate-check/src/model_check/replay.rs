@@ -104,7 +104,7 @@ pub use crate::shared_wire::fairness::StrongFairnessHint;
 
 use crate::bounds::ReplayLimits;
 use crate::certificate::subject::{CheckedSubject, ModelTraceSubject, SubjectPackage, TimedReplay};
-use crate::execute::recompile::{recompile_with_temporal_selections, request_limits};
+use crate::execute::recompile::{request_limits, SourceRequest, SourceResult};
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::{
     ClosureStutter, CounterexampleKind, Lasso, StepSite, TemporalCounterexample,
@@ -236,24 +236,9 @@ fn no_value() -> ModelTraceSettlement {
 )]
 #[implements("FR-128-AC-20")]
 pub fn replay_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
-    wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    subject: &ModelTraceSubject,
-    envelope: &WitnessEnvelope<P>,
-    reference_budget: Option<ReferenceBudget>,
-    replay_limits: ReplayLimits,
-    cancel: &Cancel,
+    source: SourceResult<TraceInput<'_, P>>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    poll_cancel(cancel)?;
-    replay_model_trace_with_temporal_selections(
-        wire,
-        packages,
-        ModelTraceEvidence { subject, envelope },
-        reference_budget,
-        &[],
-        replay_limits,
-        cancel,
-    )
+    replay_model_trace_with_target(source)
 }
 
 #[implements("FR-110-AC-16", "FR-531-AC-59", "FR-531-AC-60")]
@@ -980,61 +965,37 @@ fn replay_model_trace_from_package_with_target<
     }
 }
 
-/// Replay a model trace while recompiling with explicit temporal clock selections.
-#[implements(
-    "FR-1051-AC-4",
-    "FR-128-AC-1",
-    "FR-128-AC-4",
-    "FR-128-AC-5",
-    "FR-128-AC-13"
-)]
-#[implements("FR-128-AC-20")]
-#[implements("FR-1051-AC-20")]
-pub fn replay_model_trace_with_temporal_selections<
-    P: FamilyPayload + Borrow<TemporalCounterexample>,
->(
-    wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    evidence: ModelTraceEvidence<'_, P>,
+/// Inputs retained from the same decoded trace request.
+pub struct TraceInput<'a, P: FamilyPayload> {
+    subject: &'a ModelTraceSubject,
+    envelope: &'a WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
-    temporal_selections: &[fsl_package_base::TemporalClockSelection],
-    replay_limits: ReplayLimits,
-    cancel: &Cancel,
-) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    replay_model_trace_with_target(
-        wire,
-        packages,
-        None,
-        evidence.subject,
-        evidence.envelope,
-        reference_budget,
-        temporal_selections,
-        replay_limits,
-        cancel,
-    )
+    typed_target: bool,
+    cancel: &'a Cancel,
 }
 
-/// Replay a source model-derived item through its original typed selector.
-#[implements("FR-071-AC-34", "FR-128-AC-19")]
-pub fn replay_model_subject<P: FamilyPayload + Borrow<TemporalCounterexample>>(
+/// Validate the target before recompiling the source request.
+#[implements("FR-071-AC-34", "FR-128-AC-19", "FR-128-AC-20")]
+pub fn prepare_model_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexample>>(
     wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    evidence: ModelSubjectReplayEvidence<'_, P>,
+    packages: &'a ModelPackageInput,
+    model_target: Option<ModelSubjectTarget>,
+    evidence: ModelTraceEvidence<'a, P>,
     reference_budget: Option<ReferenceBudget>,
+    temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
-    cancel: &Cancel,
-) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    replay_model_trace_with_target(
-        wire,
-        packages,
-        Some(evidence.target),
-        evidence.subject,
-        evidence.envelope,
-        reference_budget,
-        &[],
-        replay_limits,
-        cancel,
-    )
+    cancel: &'a Cancel,
+) -> Result<SourceRequest<'a, TraceInput<'a, P>>, ReplayRefusal> {
+    poll_cancel(cancel)?;
+    if let Some(target) = &model_target {
+        validate_model_subject_target(target, evidence.envelope)?;
+    }
+    let typed_target = model_target.is_some();
+    let request = decode_trace_request(wire, model_target, replay_limits);
+    Ok(SourceRequest::new(
+        request, packages, temporal_selections, replay_limits,
+        TraceInput { subject: evidence.subject, envelope: evidence.envelope, reference_budget, typed_target, cancel },
+    ))
 }
 
 #[implements(
@@ -1045,29 +1006,15 @@ pub fn replay_model_subject<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     "FR-128-AC-20"
 )]
 fn replay_model_trace_with_target<P: FamilyPayload + Borrow<TemporalCounterexample>>(
-    wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    model_target: Option<ModelSubjectTarget>,
-    subject: &ModelTraceSubject,
-    envelope: &WitnessEnvelope<P>,
-    reference_budget: Option<ReferenceBudget>,
-    temporal_selections: &[fsl_package_base::TemporalClockSelection],
-    replay_limits: ReplayLimits,
-    cancel: &Cancel,
+    source: SourceResult<TraceInput<'_, P>>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    poll_cancel(cancel)?;
-    if let Some(target) = &model_target {
-        validate_model_subject_target(target, envelope)?;
-    }
+    let TraceInput { subject, envelope, reference_budget, typed_target, cancel } = source.subject;
     let payload: &TemporalCounterexample = envelope.family_payload().borrow();
     let result = (|| {
         replay_on(
-            wire,
-            packages,
+            source.compiled,
             reference_budget,
-            model_target.zip(Some(subject)),
-            temporal_selections,
-            replay_limits,
+            typed_target.then_some(subject),
             |package, simulation, meter| {
                 refuse_model_alphabet_for_a_task_item(names_task_product_item(
                     package.0,
@@ -1463,6 +1410,42 @@ pub fn replay_timed_counterexample<P: FamilyPayload + Borrow<TemporalCounterexam
     }
 }
 
+/// A protocol trace retains the same typed selector and occurrence through compilation.
+pub struct ProtocolInput<'a, P: FamilyPayload> {
+    subject: &'a ProtocolTraceSubject,
+    envelope: &'a WitnessEnvelope<P>,
+    reference_budget: Option<ReferenceBudget>,
+    typed_target: bool,
+    protocol_occurrence: Option<&'a OccurrenceKey>,
+}
+
+/// Select a protocol trace from the original envelope or a typed model subject.
+#[implements("FR-071-AC-34", "FR-941-AC-8", "FR-217-AC-1", "FR-730-AC-1", "FR-850-AC-2")]
+pub fn prepare_protocol_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>>(
+    wire: ReplayRequestWire,
+    packages: &'a ModelPackageInput,
+    selection: Option<(ModelSubjectTarget, Option<&'a OccurrenceKey>)>,
+    subject: &'a ProtocolTraceSubject,
+    envelope: &'a WitnessEnvelope<P>,
+    reference_budget: Option<ReferenceBudget>,
+    temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
+    replay_limits: ReplayLimits,
+) -> Result<SourceRequest<'a, ProtocolInput<'a, P>>, ReplayRefusal> {
+    let (target, protocol_occurrence) = match selection {
+        Some((target, occurrence)) => {
+            validate_model_subject_target(&target, envelope)?;
+            (Some(target), occurrence)
+        }
+        None => (None, None),
+    };
+    let typed_target = target.is_some();
+    let request = decode_trace_request(wire, target, replay_limits);
+    Ok(SourceRequest::new(
+        request, packages, temporal_selections, replay_limits,
+        ProtocolInput { subject, envelope, reference_budget, typed_target, protocol_occurrence },
+    ))
+}
+
 /// FR-217 (ADR-027 PX-2): replay `envelope`'s protocol counterexample over
 /// `subject` by [`replay_model_trace`]'s rules, re-executing each step
 /// through the subject's protocol system under its resolved memory models
@@ -1496,111 +1479,16 @@ pub fn replay_timed_counterexample<P: FamilyPayload + Borrow<TemporalCounterexam
     "FR-217-AC-10"
 )]
 #[implements("FR-1051-AC-20")]
-pub fn replay_protocol_trace_with_temporal_selections<
-    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
->(
-    wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    subject: &ProtocolTraceSubject,
-    envelope: &WitnessEnvelope<P>,
-    reference_budget: Option<ReferenceBudget>,
-    temporal_selections: &[fsl_package_base::TemporalClockSelection],
-    replay_limits: ReplayLimits,
+pub fn replay_protocol_trace<P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>>(
+    source: SourceResult<ProtocolInput<'_, P>>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    replay_protocol_trace_with_target(
-        wire,
-        packages,
-        None,
-        None,
-        subject,
-        envelope,
-        reference_budget,
-        temporal_selections,
-        replay_limits,
-    )
-}
-
-/// Replay an internally constructed protocol counterexample through its
-/// typed model-subject selector on the source route.
-#[implements("FR-071-AC-34", "FR-941-AC-8")]
-pub fn replay_protocol_trace_from_model_subject<
-    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
->(
-    wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    target: ModelSubjectTarget,
-    subject: &ProtocolTraceSubject,
-    envelope: &WitnessEnvelope<P>,
-    reference_budget: Option<ReferenceBudget>,
-    replay_limits: ReplayLimits,
-) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    validate_model_subject_target(&target, envelope)?;
-    replay_protocol_trace_with_target(
-        wire,
-        packages,
-        Some(target),
-        None,
-        subject,
-        envelope,
-        reference_budget,
-        &[],
-        replay_limits,
-    )
-}
-
-/// Replay a protocol loop proof using its generated model root and separate
-/// protocol repeat occurrence.
-#[implements("FR-071-AC-34", "FR-217-AC-1", "FR-730-AC-1")]
-pub fn replay_protocol_model_subject_with_temporal_selections<
-    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
->(
-    wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    target: ModelSubjectTarget,
-    protocol_occurrence: &OccurrenceKey,
-    subject: &ProtocolTraceSubject,
-    envelope: &WitnessEnvelope<P>,
-    reference_budget: Option<ReferenceBudget>,
-    temporal_selections: &[fsl_package_base::TemporalClockSelection],
-    replay_limits: ReplayLimits,
-) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    validate_model_subject_target(&target, envelope)?;
-    replay_protocol_trace_with_target(
-        wire,
-        packages,
-        Some(target),
-        Some(protocol_occurrence),
-        subject,
-        envelope,
-        reference_budget,
-        temporal_selections,
-        replay_limits,
-    )
-}
-
-#[implements("FR-941-AC-8", "FR-850-AC-2")]
-fn replay_protocol_trace_with_target<
-    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
->(
-    wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    model_subject_target: Option<ModelSubjectTarget>,
-    protocol_occurrence: Option<&OccurrenceKey>,
-    subject: &ProtocolTraceSubject,
-    envelope: &WitnessEnvelope<P>,
-    reference_budget: Option<ReferenceBudget>,
-    temporal_selections: &[fsl_package_base::TemporalClockSelection],
-    replay_limits: ReplayLimits,
-) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    let typed_target = model_subject_target.is_some();
+    let ProtocolInput { typed_target, protocol_occurrence, subject, envelope, reference_budget } =
+        source.subject;
     let selected_occurrence = protocol_occurrence.unwrap_or_else(|| envelope.occurrence_key());
     replay_on(
-        wire,
-        packages,
+        source.compiled,
         reference_budget,
-        model_subject_target.zip(typed_target.then_some(&subject.model)),
-        temporal_selections,
-        replay_limits,
+        typed_target.then_some(&subject.model),
         |package, simulation, meter| {
             // The fairness set depends on the protocol system, so it is
             // compared in `ProtocolReplay::settle`.
@@ -2297,38 +2185,32 @@ fn loop_proof_failure(
 /// The recompiled package and its library name.
 type PackageWithLibrary<'p> = (&'p CheckedPackage, LibraryName);
 
+fn decode_trace_request(
+    wire: ReplayRequestWire,
+    target: Option<ModelSubjectTarget>,
+    replay_limits: ReplayLimits,
+) -> Result<ReplayRequest, ReplayRefusal> {
+    match target {
+        Some(target) => crate::request::decoder::decode_model_subject(wire, target, replay_limits, false).map_err(Into::into),
+        None => crate::request::decoder::decode(wire, replay_limits).map_err(Into::into),
+    }
+}
+
 /// FR-128's recompile and subject re-admission, then
 /// `replay` over the recompiled package, the subject's simulation request
 /// and the request's evaluation meter.
 #[implements("FR-531-AC-69")]
 fn replay_on(
-    wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
+    compiled: Result<(ReplayRequest, crate::limits::CallerLimits, crate::execute::recompile::Recompiled), ReplayRefusal>,
     reference_budget: Option<ReferenceBudget>,
-    typed_subject: Option<(ModelSubjectTarget, &ModelTraceSubject)>,
-    temporal_selections: &[fsl_package_base::TemporalClockSelection],
-    replay_limits: ReplayLimits,
+    model_subject: Option<&ModelTraceSubject>,
     replay: impl for<'p> FnOnce(
         PackageWithLibrary<'p>,
         &dyn Fn(&ModelTraceSubject) -> ModelSimulationRequest<'p>,
         ScalarLimits,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    let (model_subject_target, model_subject) = match typed_subject {
-        Some((target, subject)) => (Some(target), Some(subject)),
-        None => (None, None),
-    };
-    let request = match model_subject_target {
-        Some(target) => crate::request::decoder::decode_model_subject(wire, target, replay_limits, false)?,
-        None => crate::request::decoder::decode(wire, replay_limits)?,
-    };
-    let limits = request_limits(
-        request.stage_limits(),
-        request.accounting_limits(),
-        replay_limits,
-    )?;
-    let compiled =
-        recompile_with_temporal_selections(&request, packages, &limits, temporal_selections)?;
+    let (request, limits, compiled) = compiled?;
     if let Some(target) = request.model_subject_target() {
         let selections = compiled.checked.package().checked().model_selections();
         let selected = selections
