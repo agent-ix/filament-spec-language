@@ -34,6 +34,8 @@ num-integer = "0.1.47"
 num-traits = "0.2.19"
 
 [dev-dependencies]
+fsl-package = { path = "../fsl-package", features = ["test-support"] }
+fsl-package-base = { workspace = true, features = ["test-support"] }
 fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-cst = { path = "../fsl-cst" }
 fsl-forms = { path = "../fsl-forms" }
