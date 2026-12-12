@@ -369,9 +369,9 @@ remain free functions in `refinement::read`; subject fallback selection remains
 in `refinement::map`. Producer code keeps its independent reader/evaluator and
 constructs its input in its own rank. No upper crate implements the sealed base
 traits for foreign records. These files remain FR-1051 checker code under
-`refinement/**`, despite base ownership. `PackageRefinement::read`
-stays written in `refinement::package`; at extraction it is a free function of
-the certificate crate. `plan_certificate::types::vocabulary` holds the plan
+`refinement/**`, despite base ownership. `read_package_refinement` stays written
+in `refinement::package` as a free function; at extraction it moves to the
+certificate crate unchanged. `plan_certificate::types::vocabulary` holds the plan
 data that holds no rule and stays FR-1051 producer code. `PlanStep`,
 `RetainedPlanSemanticIncomplete`, and `PlanView` and `RuleStop` which hold
 them, do not move: their constructors guard what they retain.

@@ -63,7 +63,7 @@ pub use crate::proof_result::failed_step::{
 };
 use crate::refinement::failure::{StepVerdict, Taken, Undetermined};
 use crate::refinement::map::EvalFailure;
-use crate::refinement::package::PackageRefinement;
+use crate::refinement::package::{read_package_refinement, PackageRefinement};
 use crate::refinement::vocabulary::SubjectRefusal;
 use crate::refinement::{
     check_initial, check_step_for_model, open_systems, ConcreteStep, RefinementPosition,
@@ -277,7 +277,7 @@ pub(crate) fn find_declared<'a>(package: &SubjectPackage<'a>, name: &str) -> Opt
         AnalysisView::refinement(bare, &node.node_id)
             .ok()
             .and_then(|view| {
-                PackageRefinement::read(
+                read_package_refinement(
                     view,
                     bare,
                     owner,

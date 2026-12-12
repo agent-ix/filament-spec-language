@@ -14,7 +14,9 @@ use super::{
     ContractSelection, ContractSimulationData, ContractSubject, ContractTarget, ReadDocument,
     ReproducedContractViolation,
 };
-use crate::{PackageRefinement, RefinementRead, RefinementWorld, SubjectPackage};
+use crate::{
+    read_package_refinement, PackageRefinement, RefinementRead, RefinementWorld, SubjectPackage,
+};
 
 fn fault(invariant: &'static str) -> ContractRefusal {
     ContractRefusal::Fault(InternalFault::new("contract-check", invariant))
@@ -164,7 +166,7 @@ fn with_package<R>(
     let view = package
         .operation_contract_refinement_view(&declaration.node_id)
         .map_err(|_| fault("package-simulation-refinement-is-readable"))?;
-    let refinement = PackageRefinement::read(view, package, owner, crate::OpenArgumentRows::Admit)
+    let refinement = read_package_refinement(view, package, owner, crate::OpenArgumentRows::Admit)
         .map_err(|_| fault("package-simulation-refinement-is-readable"))?;
     let ordinal = usize::try_from(request.claim.origin().ordinal())
         .map_err(|_| fault("package-simulation-ordinal-is-in-range"))?;

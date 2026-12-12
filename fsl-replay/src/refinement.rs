@@ -54,7 +54,9 @@ pub use map::{
     map_state, EvalFailure, HiddenSlot, MappedState, MappingFailure, MappingUndetermined,
 };
 pub use outcome::{LivenessHalf, RefinementOutcome, SafetyOutcome, SafetyUndecided};
-pub use package::{OpenArgumentRows, PackageRefinement, PackageRefinementRefusal};
+pub use package::{
+    read_package_refinement, OpenArgumentRows, PackageRefinement, PackageRefinementRefusal,
+};
 pub use protocol_system::AbstractProtocolSystem;
 pub(crate) use protocol_system::ReplayStop;
 pub(crate) use step::closure_path_node_bytes;

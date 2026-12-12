@@ -43294,7 +43294,6 @@ origin	fsl-replay	method	refinement::liveness::AbstractClass::is_taken_by
 baseline	fsl-replay	method	refinement::liveness::AbstractClass::is_taken_by
 origin	fsl-replay	method	refinement::outcome::SafetyUndecided::cause
 origin	fsl-replay	method	refinement::package::PackageRefinement::read
-baseline	fsl-replay	method	refinement::package::PackageRefinement::read
 origin	fsl-replay	method	refinement::package::PackageRefinementRefusal::pending_fact
 baseline	fsl-replay	method	refinement::package::PackageRefinementRefusal::pending_fact
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::assumption_fairness

@@ -627,7 +627,7 @@ pub use refinement::{
     CandidateLivenessError, CandidateStep, ConcreteStep, EvalFailure, HiddenSlot,
     HistoryValues, LivenessHalf, MappedState, MappingFailure,
     MappingUndetermined, OpenArgumentRows, PackageRefinement,
-    PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep,
+    read_package_refinement, PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep,
     ProtocolAssumptionFairness, ProtocolAssumptionReason, ProtocolAssumptionWitness,
     ProtocolCandidate, ProtocolClassKey, ProtocolPathNode, ProtocolPathRef, ProtocolRelationError,
     ProtocolStateRelation, ProtocolStep, ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal,
