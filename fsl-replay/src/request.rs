@@ -18,7 +18,7 @@ use filament_exact::ScalarLimits;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::identity::{DeclaredDomain, DefinitionSourceRef, ProfileSelection, SourceRefWire};
-pub(crate) use crate::limits::spine_limits::StageLimits;
+pub(crate) use crate::limits::spine_limits::{ExternalPackageBytes, StageLimits};
 use crate::object_environment::ObjectEnvironmentRef;
 use crate::target::{
     ModelSubjectTarget, ReplayOverBinding, ReplayTarget, ReplayTargetConversionRefusal,
@@ -35,8 +35,6 @@ use fsl_package_base::ObligationIdentity;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
-pub(crate) mod call_requirements;
-pub(crate) mod call_site;
 mod package;
 use filament_contract_model::CheckedRefinementInternal;
 pub(crate) use package::FunctionRecord;
@@ -352,8 +350,8 @@ impl ReplayRequest {
     /// The `replay.input_bytes` allowance a recompile charges each library
     /// package against as the package is emitted, so the bound refuses before
     /// the closure's later libraries and the root unit are compiled.
-    pub(crate) fn external_package_allowance(&self) -> crate::spine::ExternalPackageBytes {
-        crate::spine::ExternalPackageBytes {
+    pub(crate) fn external_package_allowance(&self) -> ExternalPackageBytes {
+        ExternalPackageBytes {
             spent: self.encoded_input_bytes as u128,
             bound: self.replay_limits.input_bytes,
         }
