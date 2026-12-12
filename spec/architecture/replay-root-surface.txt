@@ -1125,6 +1125,8 @@ use ZoneError
 use ZoneObligation
 use acquire_checked_closure
 use acquire_checked_closure_with_integer_division
+use activated_product_key
+use activated_product_key_with_budget
 use admit_hybrid_trace
 use admit_integer_division
 use admit_native_value_bytes
@@ -1191,6 +1193,7 @@ use evaluate_model_trace
 use evaluate_protocol_trace
 use exact_replay
 use explore_digital_state_graph
+use formula_product_key_with_budget
 use graph_evidence_wire
 use graph_evidence_wire_for_parameters
 use graph_undefined_occurrence
@@ -1204,6 +1207,9 @@ use locate_in_checked
 use materialize_recording_read_json
 use materialize_recording_read_json_with_ordinary_items
 use meter_bound
+use model_product_key
+use model_product_key_with_budget
+use model_state_product_key
 use move_load_buffering_diagnostics_to_outcome
 use node_occurrence
 use object_reference_witness
@@ -1211,6 +1217,7 @@ use omitted_witnesses
 use output_admission_catalog
 use package_graph_undefined_occurrence
 use parity_obligation
+use pending_product_key_with_budget
 use plan_obligations
 use polynomial_class_gap
 use probabilistic_undefined_wire
@@ -1307,6 +1314,7 @@ use replay_timed_counterexample
 use replay_timed_refinement_trace
 use replay_value_parity
 use reproduce_finite_hyper_refutation
+use reset_product_key_with_budget
 use run_with_replay_context
 use run_with_requirements
 use runtime_value_path_json
@@ -1348,6 +1356,12 @@ use std001_code
 use structural_key
 use subject_binding
 use subject_run_limits
+use subsystem_from_bytes
+use subsystem_from_long_run
+use subsystem_from_measure_document
+use subsystem_from_reset_long_run
+use subsystem_from_value_bound
+use subsystem_from_weighted_long_run
 use task_product_transition_wire
 use task_set_refusal_cause
 use task_set_refusal_code
