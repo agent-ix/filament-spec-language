@@ -90,13 +90,16 @@ fsl-engine-kernel = { path = "../fsl-engine-kernel", features = ["test-support"]
 fsl-forms = { path = "../fsl-forms" }
 # Isolate scratch-lifecycle observations from concurrent test processes.
 tempfile = "3.27.0"
-fsl-definitional-reference = { path = "../fsl-definitional-reference" }
+fsl-definitional-reference = {
+    path = "../fsl-definitional-reference",
+    features = ["test-support"],
+}
 # FR-1051: the external test oracles' pins file and the SHA-256 of a pinned
 # binary.
 semver = "1.0.28"
 sha2 = "0.10.9"
 toml = "0.8.23"
-fsl-certificate-mutation = { path = "../fsl-certificate-mutation" }
+fsl-certificate-mutation = { path = "../fsl-certificate-mutation", features = ["test-support"] }
 # FR-940-AC-24 compares complete tuple-evaluation charge logs on both routes.
 filament-exact = { workspace = true, features = ["test-support"] }
 filament-specification = { workspace = true }

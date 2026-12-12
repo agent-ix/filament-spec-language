@@ -204,20 +204,34 @@ fn check_with_baseline_indexed(
 /// The plan's source path is a crate directory; the package name is its last
 /// component. This scopes cross-crate replacement rows to declared cuts.
 fn extracted_source_package(workspace_root: &Path, package: &str) -> Option<String> {
-    let plan = fs::read_to_string(workspace_root.join("spec/architecture/package-split.toml"))
-        .ok()?
-        .parse::<toml::Value>()
-        .ok()?;
-    let source = plan.get("source")?.as_str()?;
-    let declared = plan
-        .get("crates")?
-        .as_array()?
-        .iter()
-        .any(|entry| entry.get("name").and_then(toml::Value::as_str) == Some(package));
-    if !declared {
-        return None;
+    for plan_path in [
+        "spec/architecture/package-split.toml",
+        "spec/architecture/replay-split.toml",
+    ] {
+        let Ok(contents) = fs::read_to_string(workspace_root.join(plan_path)) else {
+            continue;
+        };
+        let Ok(plan) = contents.parse::<toml::Value>() else {
+            continue;
+        };
+        let Some(source) = plan.get("source").and_then(toml::Value::as_str) else {
+            continue;
+        };
+        let Some(crates) = plan.get("crates").and_then(toml::Value::as_array) else {
+            continue;
+        };
+        let declared = crates.iter().any(|entry| {
+            entry
+                .get("package")
+                .or_else(|| entry.get("name"))
+                .and_then(toml::Value::as_str)
+                == Some(package)
+        });
+        if declared {
+            return source.strip_suffix("/src").map(str::to_owned);
+        }
     }
-    source.strip_suffix("/src").map(str::to_owned)
+    None
 }
 
 fn same_replacement_item(key: &ApiKey, origin: &ApiKey) -> bool {
@@ -729,6 +743,10 @@ fn collect_api_items(
         .collect::<Result<Vec<_>, String>>()?;
     let test_only_modules = test_only_module_prefixes(&sources);
     let wire_enum_names = wire_enum_names(&sources, &test_only_modules);
+    let crate_test_support = sources
+        .iter()
+        .find(|(module_path, _)| module_path.is_empty())
+        .is_some_and(|(_, syntax)| has_test_support(&syntax.attrs));
     let mut reexports = Vec::new();
     let mut support_modules = Vec::new();
     let mut wire_variants = BTreeSet::new();
@@ -748,7 +766,7 @@ fn collect_api_items(
         let mut collector = ExportCollector {
             package: &package.name,
             module_path,
-            test_support: false,
+            test_support: crate_test_support,
             items,
             pending_reachability,
             pending_return_types,
@@ -2612,6 +2630,50 @@ mod tests {
 
     #[test]
     #[trace("FR-060-AC-11")]
+    fn crate_level_test_support_does_not_report_test_consumers_as_public_users() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let write = |relative: &str, contents: &str| {
+            let path = root.path().join(relative);
+            fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+            fs::write(path, contents).expect("file");
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"provider\", \"consumer\"]\nresolver = \"2\"\n",
+        );
+        write(
+            "provider/Cargo.toml",
+            "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[features]\ntest-support = []\n",
+        );
+        write(
+            "provider/src/lib.rs",
+            "#![cfg(feature = \"test-support\")]\npub struct TestHelper;\n",
+        );
+        write(
+            "consumer/Cargo.toml",
+            "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dev-dependencies]\nprovider = { path = \"../provider\", features = [\"test-support\"] }\n",
+        );
+        write("consumer/src/lib.rs", "");
+        write(
+            "consumer/tests/support.rs",
+            "use provider::TestHelper;\nfn use_helper(_: TestHelper) {}\n",
+        );
+
+        let current = scan_public_surface(root.path()).expect("source scan");
+        let target = ApiKey {
+            package: "provider".to_owned(),
+            kind: "struct".to_owned(),
+            path: "TestHelper".to_owned(),
+        };
+        assert!(current.items.contains(&target), "helper is inventoried");
+        assert!(
+            !current.unused.contains_key(&target),
+            "crate-level test-support APIs used by tests do not create public findings"
+        );
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
     fn constructing_a_facade_struct_uses_its_public_fields() {
         let root = tempfile::tempdir().expect("fixture root");
         let write = |relative: &str, contents: &str| {
@@ -2760,6 +2822,39 @@ mod tests {
 
         let wrong_type = api("fsl-package", "checked_v2::DifferentLimits::budget");
         assert!(!same_replacement_item(&target, &wrong_type));
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn replay_split_replacement_uses_the_declared_source_package() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let write = |relative: &str, contents: &str| {
+            let path = root.path().join(relative);
+            fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+            fs::write(path, contents).expect("file");
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"fsl-replay\", \"fsl-replay-base\"]\nresolver = \"2\"\n",
+        );
+        write(
+            "fsl-replay/Cargo.toml",
+            "[package]\nname = \"fsl-replay\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write("fsl-replay/src/lib.rs", "");
+        write(
+            "fsl-replay-base/Cargo.toml",
+            "[package]\nname = \"fsl-replay-base\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write("fsl-replay-base/src/lib.rs", "pub struct Moved;\n");
+        write(
+            "spec/architecture/replay-split.toml",
+            "version = 1\nsource = \"fsl-replay/src\"\n[[crates]]\nname = \"envelopes\"\npackage = \"fsl-replay-base\"\nrank = 0\npaths = [\"moved\"]\n",
+        );
+
+        let baseline = "origin\tfsl-replay\tstruct\tMoved\nbaseline\tfsl-replay-base\tstruct\tMoved\treplaces\tfsl-replay\tstruct\tMoved\n";
+        let (report, passed) = check_with_baseline(root.path(), baseline).expect("check runs");
+        assert!(passed, "{report}");
     }
 
     fn fixture() -> tempfile::TempDir {
