@@ -50,7 +50,7 @@ first:
 | --- | --- | --- |
 | 0 | `fsl-replay-base` | The envelopes: result, witness, proof-result (including `proof_result::axes`), typed `ReplayRequest` data and plain request member types, request-independent limits and identity types, wire shapes, and shared canonical model-key admission (`product_action::key_scope`); `target::FrameOperation` is owned here and re-exported by `witness`; the hybrid counterexample, its codec and the exact real numbers it holds (`hybrid_replay::{counterexample, locus, poly, real, trace}`) |
 | 1 | `fsl-replay-spine` | Compile and consume decoded request data, the spine stages, call sites, object environments, object-reference witness construction and generic emitted-unit lifecycle |
-| 2 | `fsl-replay-certificate-check` | The independent certificate checkers and request wire decoding: `certificate`, `hybrid`, `hybrid_replay` except its base modules, `probability_certificate*`, and `request::decoder` |
+| 2 | `fsl-replay-certificate-check` | Independent certificate checkers, request decoding, B-11 recompilation and refusals, replay subject construction and plugin evidence reading. Execution, diagnostics and settlement remain above this crate. The [physical plan](../architecture/replay-certificate-check-split.toml) measures its module cycles. |
 | 3 | `fsl-replay-engine` | The producers: `execute`, `model_check`, `refinement`, `composite`, `statistical`, `protocol_analysis`, `scalar` and the other analyses; the compile entries (`compile_entry`), which return the recompile's `ReplayRefusal` |
 | 4 | `fsl-replay-clause`, `fsl-replay-settle` | The clause runner, including frame and state-clause replay callers, state-clause outcome derivation and the canonical atom printer (`canonical_atom`); settlement of results, including the same-run plugin replay context (`call_replay_context`). Equal rank, no reference between them (see the extraction plan) |
 | 5 | `fsl-replay-outcome` | The outcome document reader and writer, which assembles documents from spine, engine, clause and settlement values |
@@ -165,19 +165,11 @@ Accepted with these three cuts, taken from ADR-040 and ADR-043:
    certificate rank holds checker code and these services only.
    `protocol_analysis` stays in the engine rank (QSL-4425): FR-1051 classes it
    as producer and out-of-scope code, and `protocol_analysis/settle.rs`
-   settles results without a checker. `refinement::protocol_witness` and
-   `refinement::step_view`, which name its types and which only producers use,
-   stay in the engine rank with it. FR-1051 still classes them as checker code
-   (`refinement/**`) until the rank-2 extraction reclasses them, together with
-   the two re-export pairs below: `step_view` names
-   `refinement::protocol_system`, so reclassing them is a change of its own.
-   Until `fsl-replay-engine`
-   is extracted, the two `pub use` lines of `refinement.rs` that re-export them
-   are the only upward references from the certificate rank. Measured on the
-   plan at acceptance: remapping the paths alone lowers `items_upward` from 428
-   to 411 but raises `upward` from 116 to 127, so the path rows in
-   `replay-split.toml` change in the same pull request as the code that moves
-   those types down, not before it.
+   settles results without a checker. The engine-rank producer `protocol_witness`
+   builds the protocol refinement record. The facade exports its witness
+   and error at the root. The protocol engine uses the step view in
+   `fsl-engine-kernel`. Removing the unused second implementation from
+   replay leaves no checker-to-engine re-export in `refinement.rs`.
 2. The protocol engine's edge to the replay engine rank stays open. Cut 1
    places `ReplayRefusal` and `CauseCodecError` at the certificate rank, below
    the engine; `protocol_analysis` stays at the engine rank. A base item that
@@ -191,8 +183,7 @@ Accepted with these three cuts, taken from ADR-040 and ADR-043:
 
 The facade owns the 95 clause exports and the three protocol structure
 exports in its inline `spine` module. The rank-1 crate depends on neither
-higher module. The two remaining upward references in `refinement.rs`
-name three items and stay classified in the facade plan.
+higher module. The independent certificate root has no upward or sideways edges.
 
 ### Criteria for placing a boundary
 
@@ -204,7 +195,8 @@ name three items and stay classified in the facade plan.
    below. A type that would carry more than 20 field types along, or whose
    fields reach a higher crate, is inverted instead.
 3. A move changes no behaviour: bodies are identical apart from paths, and
-   the old path keeps working through `pub use`. An item may widen from
+   the old path keeps working through `pub use` unless the path table below
+   explicitly retires it. An item may widen from
    `pub(crate)` or `pub(super)` to `pub` only when a higher split crate names
    it. A widened item is `#[doc(hidden)]`, is listed in
    `replay-split-items.toml` with `widened = "<calling crate>"`, and is never
@@ -213,10 +205,31 @@ name three items and stay classified in the facade plan.
    construct (`ReproducedTimedChain`) is never widened: the base crate carries
    a payload instead.
 4. The path-consumer list (`replay-path-consumers.txt`) does not change; the
-   facade re-exports every public path.
+   facade re-exports every public path except an explicit retirement below.
 5. Each group's move and its extraction into its package land together. An old
    public module path to a type that moved inside one package counts the
    type's members twice in the public-surface inventory.
+
+### Public path decisions for rank 2 (QSL-4425, QSL-4428)
+
+The 2026-12-12 decision supersedes C14 for the two witness names. The
+protocol kernel owns the only step walker. Re-exporting it from the facade
+would introduce a dependency cycle with `fsl-engine-kernel`.
+
+| Previous path | Decision | Current path |
+| --- | --- | --- |
+| `fsl_replay::refinement::RefinementWitness` | Retain both paths | Same nested path and `fsl_replay::RefinementWitness` |
+| `fsl_replay::refinement::RefinementWitnessError` | Retain both paths | Same nested path and `fsl_replay::RefinementWitnessError` |
+| `fsl_replay::refinement::step_view_over` | Retire | `fsl_engine_kernel::model_check::refinement_kernel::step_view_over` |
+
+The consumer audit for QSL-4428 found no remaining callers of the retired
+path in these three repositories.
+
+| Repository and revision | Consumer and destination |
+| --- | --- |
+| filament-spec-language `4f864735` | `fsl-engine-protocol/src/protocol_analysis/step_view.rs` already calls `fsl_engine_kernel::model_check::refinement_kernel::step_view_over`. The old facade held the redundant definition and export only. |
+| filament-contract-codegen `882ab982` | No reference to `step_view_over`. No caller to migrate. |
+| filament-driver `a9ab56f9` | No reference to `step_view_over`. No caller to migrate. |
 
 ### Targets
 

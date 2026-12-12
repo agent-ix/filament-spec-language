@@ -1,0 +1,624 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Hand-derived FR-338 vectors against the checker's private translations.
+
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::SourceIdentity;
+use ix_trace_rs::trace;
+use serde_json::Value as Json;
+
+use super::algebra::{
+    Configuration, Obligation, Occurrence, PastMemory, PastOperator, Polarity, Window,
+};
+use super::bounded::{Bounded, BoundedState, CheckerOnEachStep};
+use super::buchi::{BuchiKeys, BuchiPhase, BuchiState};
+use super::context::{
+    self, AutomatonStateKey, ContextBinding, KeyRefusal, StateContext, SubjectKind,
+};
+use super::safety::{Safety, SafetyKeys, SafetyState};
+
+const INFINITE: &str = "filament.temporal.infinite-trace/v1";
+const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
+
+/// Retain the genuine fixture package and its original compilation resources.
+/// The existing spine fixture owns cancellation and admission throughout S1-S4.
+fn fixture(profile: &str, activation: &str, body: &str) -> crate::spine::ComposedUnit {
+    let source = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         profile t = \"{profile}\";\n\
+         record Counter {{ level: Int[0, 9]; }}\n\
+         temporal C using t over (c: Counter) clock \"events\" {activation} {{ {body} }}\n"
+    );
+    let identity = SourceIdentity::new("checker-context", "vectors");
+    let cancel = filament_exact::Cancel::new();
+    let limits = crate::spine::SpineLimits::default();
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    let dependencies = crate::spine::DependencyInput::default();
+    let parsed = crate::spine::parse(
+        &crate::spine::ParseRequest {
+            source: &identity,
+            path: "context-vectors.native",
+            bytes: source.as_bytes(),
+        },
+        limits.source,
+        &cancel,
+    )
+    .expect("the real source parses")
+    .into_value();
+    let models = crate::spine::select(&parsed, &packages, limits.model, &cancel)
+        .expect("the source's model inputs are admitted")
+        .into_value();
+    let checked = crate::spine::check(
+        &parsed,
+        crate::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &dependencies,
+            limits,
+            &cancel,
+        ),
+    )
+    .expect("the actual source declaration checks")
+    .into_value();
+    let selections = if profile == EVENT {
+        let [_] = checked.package().checked().temporal_clauses() else {
+            panic!("the fixture contains exactly one temporal declaration");
+        };
+        let clocks = fsl_replay_base::shared_wire::request_clocks::RequestClocks::new(
+            std::collections::BTreeMap::from([(
+                "events".to_owned(),
+                filament_contract_model::ClockConfiguration::EventPosition {
+                    sequence_authority: "checker-context-events".into(),
+                },
+            )]),
+        )
+        .expect("the event clock configuration admits");
+        let selections = crate::spine::request_package_selections(&clocks, &checked, &[&parsed])
+            .expect("the clock belongs to the authored declaration");
+        assert_eq!(selections.len(), 1);
+        selections
+    } else {
+        Vec::new()
+    };
+    let emitted_unit = crate::spine::package_with_temporal_selections(
+        &checked,
+        &selections,
+        limits.package,
+        &cancel,
+    )
+    .expect("the source emits with its genuine event-clock binding")
+    .into_value();
+    crate::spine::ComposedUnit {
+        package: std::sync::Arc::clone(checked.shared_package()),
+        emitted: emitted_unit.package().clone(),
+        emitted_unit,
+        source: checked.source().clone(),
+        checked,
+        models,
+    }
+}
+
+fn declaration(unit: &crate::spine::ComposedUnit) -> &CheckedTemporalClauseNode {
+    let [node] = unit.package.checked().temporal_clauses() else {
+        panic!("the fixture contains exactly one checked temporal declaration");
+    };
+    node
+}
+
+fn context(node: &CheckedTemporalClauseNode) -> StateContext {
+    context::clause_from_source(
+        node,
+        OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
+        Vec::new(),
+    )
+}
+
+fn empty() -> Configuration {
+    Configuration {
+        obligations: Vec::new(),
+        past: Vec::new(),
+        windows: Vec::new(),
+        acceptance: Vec::new(),
+    }
+}
+
+fn negative_root() -> Occurrence {
+    Occurrence {
+        path: Vec::new(),
+        polarity: Polarity::Negative,
+    }
+}
+
+fn wire(key: &AutomatonStateKey) -> Json {
+    serde_json::from_slice(key.as_bytes()).expect("the checker emitted JSON")
+}
+
+/// Alter an explicit adverse wire vector while retaining its genuine context.
+fn altered(key: &AutomatonStateKey, edit: impl FnOnce(&mut Json)) -> Vec<u8> {
+    let mut value = wire(key);
+    edit(&mut value);
+    serde_json::to_vec(&value).expect("the finite ASCII-member vector encodes")
+}
+
+fn with_body(key: &AutomatonStateKey, body: &str) -> Vec<u8> {
+    altered(key, |wire| {
+        wire[2] = serde_json::from_str(body).expect("the explicit adverse body")
+    })
+}
+
+#[test]
+#[trace("FR-338-AC-4", "FR-338-AC-5")]
+fn checked_safety_context_roundtrips_and_refuses_foreign_context_before_state() {
+    let unit = fixture(INFINITE, "on origin", "always holds(c.level <= 3)");
+    let node = declaration(&unit);
+    let clause = node.clause();
+    let translation = Safety::reachable_invariant(clause, &context(node)).expect("checker TP-1");
+    for (state, expected) in [
+        (
+            SafetyState::Carried,
+            r#"["safety",[[[[[],"positive"]],[],[],[]]]]"#,
+        ),
+        (SafetyState::Rejected, r#"["safety",[]]"#),
+    ] {
+        let key = translation.key(state).expect("the honest key encodes");
+        assert_eq!(
+            wire(&key)[2],
+            serde_json::from_str::<Json>(expected).unwrap()
+        );
+        assert_eq!(translation.admit(key.as_bytes()), Ok((key.clone(), state)));
+        for foreign in [
+            altered(&key, |wire| wire[1][1] = Json::String(EVENT.to_owned())),
+            altered(&key, |wire| wire[1][2] = Json::String("origin".to_owned())),
+        ] {
+            assert_eq!(translation.admit(&foreign), Err(KeyRefusal::ForeignContext));
+        }
+        let foreign_item = Safety::deadlock_freedom()
+            .expect("checker derived item")
+            .key(state)
+            .expect("the other item encodes");
+        assert_eq!(
+            translation.admit(foreign_item.as_bytes()),
+            Err(KeyRefusal::ForeignContext)
+        );
+        let both_wrong = altered(&key, |wire| {
+            wire[1][2] = Json::String("each".to_owned());
+            wire[2] = serde_json::from_str(r#"["bounded"]"#).unwrap();
+        });
+        assert_eq!(
+            translation.admit(&both_wrong),
+            Err(KeyRefusal::ForeignContext)
+        );
+    }
+}
+
+#[test]
+#[trace("FR-338-AC-4", "FR-338-AC-5", "FR-338-AC-9")]
+fn foreign_unicode_binding_dtos_keep_their_exact_instance_octets() {
+    let unit = fixture(INFINITE, "on origin", "always holds(c.level <= 3)");
+    let node = declaration(&unit);
+    let clause = node.clause();
+    let own = Safety::reachable_invariant(clause, &context(node)).expect("checker TP-1");
+    let mut previous = Vec::new();
+    // These are adverse alternative binding DTOs on the real checked binder;
+    // no model subject or admitted model instance is manufactured by the test.
+    for instance in ["雪", "𝄞", "é", "e\u{301}"] {
+        let mut foreign_context = context(node);
+        foreign_context.binding = vec![ContextBinding {
+            parameter: node.over().clone(),
+            value: fsl_eval::automaton::ContextBindingValue::Instance(instance.to_owned()),
+        }];
+        let foreign =
+            Safety::reachable_invariant(clause, &foreign_context).expect("explicit context DTO");
+        let key = foreign
+            .key(SafetyState::Carried)
+            .expect("the Unicode context encodes");
+        assert_eq!(
+            wire(&key)[1][3][0][1],
+            serde_json::json!(["instance", instance])
+        );
+        assert_eq!(
+            foreign.admit(key.as_bytes()),
+            Ok((key.clone(), SafetyState::Carried))
+        );
+        assert_eq!(own.admit(key.as_bytes()), Err(KeyRefusal::ForeignContext));
+        for earlier in &previous {
+            assert_ne!(&key, earlier, "distinct authored octets remain distinct");
+        }
+        previous.push(key);
+    }
+}
+
+#[test]
+#[trace("FR-338-AC-4", "FR-338-AC-5", "FR-338-AC-16")]
+fn checker_buchi_admission_distinguishes_form_phase_and_waiting_facts() {
+    for (activation, tag) in [
+        ("on each (q: Counter)", "each-buchi"),
+        ("on each (q: Counter) when (c.level = 1)", "guarded-buchi"),
+    ] {
+        let unit = fixture(INFINITE, activation, "eventually holds(c.level = 1)");
+        let node = declaration(&unit);
+        let clause = node.clause();
+        let keys =
+            BuchiKeys::clause(clause, &context(node), SubjectKind::Ordinary).expect("checker TP-4");
+        let mut carry = empty();
+        carry.obligations.push(Obligation::Current(negative_root()));
+        let states = if tag == "each-buchi" {
+            [
+                BuchiState::Each(BuchiPhase::Waiting, empty()),
+                BuchiState::Each(BuchiPhase::Active, carry),
+            ]
+        } else {
+            [
+                BuchiState::Guarded(BuchiPhase::Waiting, empty()),
+                BuchiState::Guarded(BuchiPhase::Active, carry),
+            ]
+        };
+        let waiting = keys.key(&states[0]).expect("honest waiting key");
+        let active = keys.key(&states[1]).expect("honest active key");
+        assert_eq!(
+            wire(&waiting)[2],
+            serde_json::json!([tag, "waiting", [[], [], [], []]])
+        );
+        assert_eq!(
+            wire(&active)[2],
+            serde_json::json!([tag, "active", [[[[], "negative"]], [], [], []]])
+        );
+        for (key, state) in [(&waiting, &states[0]), (&active, &states[1])] {
+            assert_eq!(keys.admit(key.as_bytes()), Ok((key.clone(), state.clone())));
+        }
+        for (body, refusal) in [
+            (
+                r#"["buchi",[[[[],"negative"]],[],[],[]]]"#.to_owned(),
+                KeyRefusal::WrongForm("buchi".to_owned()),
+            ),
+            (
+                format!(r#"["{tag}","selected",[[],[],[],[]]]"#),
+                KeyRefusal::Members,
+            ),
+            (
+                format!(r#"["{tag}","waiting",[[[[],"negative"]],[],[],[]]]"#),
+                KeyRefusal::Members,
+            ),
+            (
+                format!(r#"["{tag}","active",[[[[],"negative"]],[],[],[["activation"]]]]"#),
+                KeyRefusal::Members,
+            ),
+        ] {
+            assert_eq!(
+                keys.admit(&with_body(&waiting, &body)).map(|_| ()),
+                Err(refusal),
+                "{body}"
+            );
+        }
+    }
+    let unit = fixture(
+        INFINITE,
+        "on each (q: Counter)",
+        "eventually[1,*] holds(c.level = 1)",
+    );
+    let node = declaration(&unit);
+    let keys = BuchiKeys::clause(node.clause(), &context(node), SubjectKind::Ordinary)
+        .expect("shifted checker TP-4");
+    let mut shifted = empty();
+    shifted.windows.push(Window::Shift(negative_root(), 1));
+    let active = keys
+        .key(&BuchiState::Each(BuchiPhase::Active, shifted))
+        .expect("the active shift is valid");
+    let waiting_shift = altered(&active, |wire| {
+        wire[2][1] = Json::String("waiting".to_owned())
+    });
+    assert_eq!(keys.admit(&waiting_shift), Err(KeyRefusal::Members));
+}
+
+#[test]
+#[trace("FR-338-AC-6", "FR-338-AC-28")]
+fn counted_steps_close_old_each_debts_before_letters_and_new_activations() {
+    let open = |remaining| BoundedState::Open { remaining };
+    for (operator, holds, expected) in [("eventually", false, open(1)), ("always", true, open(2))] {
+        let unit = fixture(
+            EVENT,
+            "on each (q: Counter)",
+            &format!("{operator}[0,2] holds(c.level = 1)"),
+        );
+        let node = declaration(&unit);
+        let monitor = Bounded::clause(node.clause(), &context(node)).expect("checker each monitor");
+        assert!(monitor.each());
+        assert_eq!(monitor.start_each(holds, false), BoundedState::Idle);
+        assert_eq!(monitor.start_each(holds, true), open(2));
+        assert_eq!(
+            monitor.step_each(
+                open(1),
+                CheckerOnEachStep {
+                    counted: false,
+                    holds,
+                    activates: false
+                }
+            ),
+            open(1)
+        );
+        assert_eq!(
+            monitor.step_each(
+                open(1),
+                CheckerOnEachStep {
+                    counted: false,
+                    holds,
+                    activates: true
+                }
+            ),
+            expected
+        );
+        assert_eq!(
+            monitor.step_each(
+                open(2),
+                CheckerOnEachStep {
+                    counted: true,
+                    holds,
+                    activates: false
+                }
+            ),
+            open(1)
+        );
+        if operator == "eventually" {
+            assert_eq!(
+                monitor.step_each(
+                    open(2),
+                    CheckerOnEachStep {
+                        counted: true,
+                        holds: false,
+                        activates: true
+                    }
+                ),
+                open(1),
+                "new activation cannot replace an older deadline"
+            );
+            assert_eq!(
+                monitor.step_each(
+                    open(1),
+                    CheckerOnEachStep {
+                        counted: false,
+                        holds: true,
+                        activates: true
+                    }
+                ),
+                BoundedState::Idle
+            );
+            assert_eq!(
+                monitor.step_each(
+                    open(0),
+                    CheckerOnEachStep {
+                        counted: true,
+                        holds: true,
+                        activates: true
+                    }
+                ),
+                BoundedState::Reject,
+                "old miss wins before the new true letter"
+            );
+        } else {
+            assert_eq!(
+                monitor.step_each(
+                    open(1),
+                    CheckerOnEachStep {
+                        counted: true,
+                        holds: true,
+                        activates: true
+                    }
+                ),
+                open(2),
+                "new activation extends the live extent"
+            );
+            assert_eq!(
+                monitor.step_each(
+                    open(0),
+                    CheckerOnEachStep {
+                        counted: false,
+                        holds: false,
+                        activates: false
+                    }
+                ),
+                BoundedState::Reject
+            );
+            assert_eq!(
+                monitor.step_each(
+                    open(0),
+                    CheckerOnEachStep {
+                        counted: true,
+                        holds: false,
+                        activates: false
+                    }
+                ),
+                BoundedState::Idle,
+                "closed extent reads no failing letter"
+            );
+            assert_eq!(
+                monitor.step_each(
+                    open(0),
+                    CheckerOnEachStep {
+                        counted: true,
+                        holds: false,
+                        activates: true
+                    }
+                ),
+                BoundedState::Reject,
+                "the new activation does read its letter"
+            );
+        }
+        for state in [
+            BoundedState::Idle,
+            open(0),
+            open(1),
+            open(2),
+            BoundedState::Reject,
+        ] {
+            let key = monitor.key(state).expect("the state key encodes");
+            assert_eq!(monitor.admit(key.as_bytes()), Ok((key, state)));
+        }
+    }
+}
+
+#[test]
+#[trace("FR-338-AC-6", "FR-338-AC-7")]
+fn checker_u64_max_horizon_does_not_wrap_or_accept_one_past_it() {
+    for activation in ["on origin", "on each (q: Counter)"] {
+        let unit = fixture(
+            EVENT,
+            activation,
+            "eventually[0,18446744073709551615] holds(c.level = 1)",
+        );
+        let node = declaration(&unit);
+        let monitor =
+            Bounded::clause(node.clause(), &context(node)).expect("the u64 horizon checks");
+        let first = if monitor.each() {
+            monitor.start_each(false, true)
+        } else {
+            monitor.start(false)
+        };
+        assert_eq!(
+            first,
+            BoundedState::Open {
+                remaining: u64::MAX
+            }
+        );
+        let after = if monitor.each() {
+            monitor.step_each(
+                first,
+                CheckerOnEachStep {
+                    counted: true,
+                    holds: false,
+                    activates: true,
+                },
+            )
+        } else {
+            monitor.step(first, true, false)
+        };
+        assert_eq!(
+            after,
+            BoundedState::Open {
+                remaining: u64::MAX - 1
+            }
+        );
+        let unchanged = if monitor.each() {
+            monitor.step_each(
+                after,
+                CheckerOnEachStep {
+                    counted: false,
+                    holds: false,
+                    activates: true,
+                },
+            )
+        } else {
+            monitor.step(after, false, false)
+        };
+        assert_eq!(unchanged, after);
+        let key = monitor.key(first).expect("exact maximum key");
+        assert_eq!(monitor.admit(key.as_bytes()), Ok((key.clone(), first)));
+        let invalid = altered(&key, |wire| {
+            if !monitor.each() {
+                wire[2][1][1] = Json::String("18446744073709551616".to_owned());
+            }
+            wire[2][2][0][2][0][3] = Json::String("18446744073709551616".to_owned());
+        });
+        assert_eq!(
+            monitor.admit(&invalid),
+            Err(KeyRefusal::Decimal("18446744073709551616".to_owned()))
+        );
+    }
+}
+
+#[test]
+#[trace("FR-338-AC-5", "FR-338-AC-7")]
+fn checker_past_age_keeps_u64_max_plus_one_as_its_exact_saturation() {
+    let unit = fixture(
+        INFINITE,
+        "on origin",
+        "always (holds(c.level = 1) implies once[0,18446744073709551615] holds(c.level = 2))",
+    );
+    let node = declaration(&unit);
+    let keys = SafetyKeys::clause_from_source(node, &context(node), SubjectKind::Ordinary)
+        .expect("checker past shape");
+    let mut branch = empty();
+    branch.past.push(PastMemory::Age {
+        path: vec![0, 1],
+        operator: PastOperator::Once,
+        age: u128::from(u64::MAX) + 1,
+    });
+    let key = keys
+        .key(std::slice::from_ref(&branch))
+        .expect("b+1 is representable and admitted");
+    assert_eq!(keys.admit(key.as_bytes()), Ok((key.clone(), vec![branch])));
+    assert_eq!(
+        wire(&key)[2][1][0][1][0][2],
+        Json::String("18446744073709551616".to_owned())
+    );
+    let invalid = altered(&key, |wire| {
+        wire[2][1][0][1][0][2] = Json::String("18446744073709551617".to_owned())
+    });
+    assert_eq!(
+        keys.admit(&invalid),
+        Err(KeyRefusal::Decimal("18446744073709551617".to_owned()))
+    );
+}
+
+/// Effective identity limits govern own context construction and the full key,
+/// with a typed byte denial before imported state membership is considered.
+#[test]
+#[trace("FR-259-AC-6", "FR-259-AC-7", "FR-338-AC-5")]
+fn caller_identity_limits_survive_own_context_construction_and_admission() {
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_eval::automaton::TranslationRefusal;
+    use fsl_eval::simulation::EncodingRefusal;
+    let zero = IdentityLimits { input_bytes: 0 };
+    let unit = fixture(INFINITE, "on origin", "always holds(c.level <= 3)");
+    let node = declaration(&unit);
+    let checked = node.clause();
+    let safety = Safety::reachable_invariant_with_limits(checked, &context(node), zero)
+        .expect_err("the caller's zero context allowance refuses");
+    let monitored =
+        SafetyKeys::clause_with_limits(checked, &context(node), SubjectKind::Ordinary, zero)
+            .expect_err("the same bound governs the checker safety monitor");
+    let unit = fixture(
+        INFINITE,
+        "on each (q: Counter)",
+        "eventually holds(c.level = 1)",
+    );
+    let node = declaration(&unit);
+    let buchi =
+        BuchiKeys::clause_with_limits(node.clause(), &context(node), SubjectKind::Ordinary, zero)
+            .expect_err("the same bound governs the checker Buchi context");
+    let unit = fixture(EVENT, "on origin", "eventually[0,2] holds(c.level = 1)");
+    let node = declaration(&unit);
+    let bounded = Bounded::clause_with_limits(node.clause(), &context(node), zero)
+        .expect_err("the same bound governs the checker bounded context");
+    for refused in [safety, monitored, buchi, bounded] {
+        let TranslationRefusal::Key(KeyRefusal::Canonical(EncodingRefusal::Limit(limit))) = refused
+        else {
+            panic!("the original configured byte denial stays typed: {refused:?}");
+        };
+        assert_eq!(limit.configured_bound(), 0);
+        assert!(limit.actual() > 0);
+    }
+    let honest = Safety::deadlock_freedom_with_limits(IdentityLimits {
+        input_bytes: u64::MAX,
+    })
+    .unwrap();
+    let key = honest.key(SafetyState::Carried).unwrap();
+    let bytes = u64::try_from(key.as_bytes().len()).unwrap();
+    let exact =
+        Safety::deadlock_freedom_with_limits(IdentityLimits { input_bytes: bytes }).unwrap();
+    assert_eq!(
+        exact.admit(key.as_bytes()),
+        Ok((key.clone(), SafetyState::Carried))
+    );
+    let shorter = Safety::deadlock_freedom_with_limits(IdentityLimits {
+        input_bytes: bytes - 1,
+    })
+    .unwrap();
+    let KeyRefusal::Canonical(EncodingRefusal::Limit(limit)) =
+        shorter.admit(key.as_bytes()).unwrap_err()
+    else {
+        panic!("one byte short is the caller limit, not malformed membership");
+    };
+    assert_eq!(limit.configured_bound(), bytes - 1);
+    assert_eq!(limit.actual(), u128::from(bytes));
+}

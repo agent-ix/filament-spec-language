@@ -928,22 +928,19 @@ fn inductive_row(
 ) -> Result<Row, HyperSettleRefusal> {
     let mut native_stop = None;
     let derived = with_hyper_replay(item, limits, cancel, |request| {
-        super::hyper_replay::subject::with_subjects(&request.subject, |clause, systems| {
-            for system in systems {
-                match system.try_initial() {
-                    Ok(initial) if initial.is_empty() => {
-                        return Ok(row_inconclusive(InconclusiveCause::NoInitialState))
-                    }
-                    Ok(_) => {}
-                    Err(stop) => {
-                        native_stop = Some(stop);
-                        return Ok(row_failed());
-                    }
+        use fsl_replay_certificate_check::settlement_diagnostics::{hyper_initials, HyperInitials};
+        hyper_initials(&request.subject).and_then(|initials| {
+            let universal_match = match initials {
+                HyperInitials::Empty => return Ok(row_inconclusive(InconclusiveCause::NoInitialState)),
+                HyperInitials::Stopped(stop) => {
+                    native_stop = Some(stop);
+                    return Ok(row_failed());
                 }
-            }
+                HyperInitials::Present { universal_match } => universal_match,
+            };
             let checked_witness =
                 witness.map(|witness| check_match_witness(request, witness, replay_limits));
-            if fsl_semantics::source::has_universal_match(clause)
+            if universal_match
                 && !matches!(checked_witness, Some(MatchWitnessCheck::Accepted))
             {
                 return Ok(row_inconclusive(InconclusiveCause::VacuousMatch));

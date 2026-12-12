@@ -2043,6 +2043,7 @@ dependencies = [
  "fsl-package-read",
  "fsl-replay",
  "fsl-replay-base",
+ "fsl-replay-certificate-check",
  "fsl-replay-spine",
  "fsl-route",
  "fsl-semantics",
@@ -2088,6 +2089,41 @@ dependencies = [
  "jsonschema 0.17.1",
  "serde",
  "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "fsl-replay-certificate-check"
+version = "0.2.4"
+dependencies = [
+ "base64 0.22.1",
+ "filament-canonical",
+ "filament-checked",
+ "filament-contract-model",
+ "filament-eval",
+ "filament-exact",
+ "filament-semantic-value",
+ "filament-specification-qualification",
+ "filament-walk",
+ "fsl-cst",
+ "fsl-eval",
+ "fsl-forms",
+ "fsl-foundation",
+ "fsl-model-intake",
+ "fsl-package-base",
+ "fsl-package-read",
+ "fsl-replay-base",
+ "fsl-replay-spine",
+ "fsl-route",
+ "fsl-semantics",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "jsonschema 0.17.1",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
  "thiserror",
 ]
 

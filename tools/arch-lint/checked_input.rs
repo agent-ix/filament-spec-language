@@ -118,7 +118,7 @@ const ADDRESSING_TYPES: [&str; 10] = [
 
 /// The stage-entry crates: layer 5 `fsl-eval`, layer R `fsl-route` and the
 /// layer-6 `replay` facade `fsl-replay` (minus [`SPINE`]).
-const STAGE_CRATES: [&str; 5] = ["fsl-eval/src", "fsl-route/src", "fsl-replay/src", "fsl-replay-base/src", "fsl-replay-spine/src"];
+const STAGE_CRATES: [&str; 6] = ["fsl-eval/src", "fsl-route/src", "fsl-replay/src", "fsl-replay-base/src", "fsl-replay-spine/src", "fsl-replay-certificate-check/src"];
 
 /// The workspace crates the stage crates depend on whose `pub use` items are
 /// followed: source directory and the crate name as a path spells it.

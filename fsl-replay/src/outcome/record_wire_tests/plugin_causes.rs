@@ -35,7 +35,7 @@ fn hybrid_plugin_cause_reads_insufficient_horizon() {
     assert_eq!(*jumps, 1);
     assert_eq!(
         exhaustive,
-        &BTreeSet::from([crate::hybrid::BoundDimension::Time])
+        &BTreeSet::from([crate::BoundDimension::Time])
     );
     let mut record = TerminalRecord::from_plugin_inconclusive(RequestIndex::new(0), plugin(), read)
         .expect("plugin cause is admitted");

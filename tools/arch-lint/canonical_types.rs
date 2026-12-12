@@ -787,8 +787,8 @@ impl WireOwners {
         Self {
             labels: declared_wire_labels(),
             label: WireOwner::new("fsl_foundation", &["wire_format"], "WireFormat"),
-            transition: WireOwner::new("fsl_replay", &["shared_wire"], "TransitionIdentity"),
-            state: WireOwner::new("fsl_replay", &["shared_wire"], "StateLocus"),
+            transition: WireOwner::new("fsl_replay_base", &["shared_wire", "transition"], "TransitionIdentity"),
+            state: WireOwner::new("fsl_replay_base", &["shared_wire", "state"], "StateLocus"),
         }
     }
 }
@@ -2381,6 +2381,10 @@ pub fn real() -> &'static str { \"native-run/1\" }
             (owners.label.krate.as_str(), owners.label.module.as_slice()),
             ("fsl_foundation", &["wire_format".to_owned()][..]),
         );
+        for (owner, module) in [(&owners.transition, "transition"), (&owners.state, "state")] {
+            assert_eq!(owner.krate, "fsl_replay_base");
+            assert_eq!(owner.module, ["shared_wire", module]);
+        }
         // The workspace declares every owner's crate, so no owner is skipped.
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()

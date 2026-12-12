@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Cause codec failures written as outcome documents.
 
+use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
 use crate::result::{CauseCodecError, IncompleteProjectionNativeFailure};
 use filament_exact::{IntegerReserveError, ValueFundingError};
 use filament_semantic_value::declaration::EnvironmentFailure;

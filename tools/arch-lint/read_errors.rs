@@ -47,7 +47,7 @@ use crate::layering::{source_tree_error, workspace_members, Policy};
 use crate::walk;
 
 /// The packages whose read refusals rule 1 judges.
-pub const SHAPE_PACKAGES: [&str; 3] = ["fsl-replay", "fsl-replay-base", "fsl-replay-spine"];
+pub const SHAPE_PACKAGES: [&str; 4] = ["fsl-replay", "fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check"];
 
 /// The shared type, which is the shape and so is not a finding.
 const SHARED: (&str, &str) = (
@@ -75,7 +75,7 @@ pub const READ_ERRORS: &[(&str, &str)] = &[
     ),
     (
         "ClockReadError",
-        "fsl-replay/src/refinement/clock_enabled.rs",
+        "fsl-replay-certificate-check/src/refinement/clock_enabled.rs",
     ),
     (
         "DiagnosticReadError",
