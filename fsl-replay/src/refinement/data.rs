@@ -12,7 +12,7 @@ pub use super::protocol_system::{
     AbstractProtocolSystem as AbstractProtocolSystemData, ProtocolSystemKind, ReplayStop,
     ReplayTransitions,
 };
-pub use super::read::{
+pub use super::read::vocabulary::{
     MappingExpressionView, ObjectMappingView, RefinementMemberView, StepMappingView,
 };
 pub use super::vocabulary::AbstractClassData;

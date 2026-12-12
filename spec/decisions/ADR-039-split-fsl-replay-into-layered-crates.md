@@ -351,8 +351,20 @@ the certificate crate.
 **Package-refinement and plan data (QSL-4419).**
 `refinement::package::vocabulary` holds the rows read from an admitted package
 and `PackageRefinementRefusal`; it stays FR-1051 checker code
-(`refinement/**`). Their row interfaces stay in `refinement::read`, which the
-certificate crate implements for the base types. `PackageRefinement::read`
+(`refinement/**`). `refinement::read::vocabulary` owns the private seal, the
+`RefinementWorld`, `MappingExpression`, `PopulationMapping`, `FieldMapping`,
+`ObjectMapping`, `StepMapping` and `RefinementRead` declarations, `MappingTarget`
+and the native borrowed views. Its `source` and `package` children own all eight
+source and six package implementations, restricted to stored field and table
+projections. Their lower native getters are plain projections; no expression
+evaluation, evaluator-input construction, subject fallback selection or timed
+selection enters the base. The root facade exports the declarations directly.
+Checker expression evaluation, native input construction and timed selection
+remain free functions in `refinement::read`; subject fallback selection remains
+in `refinement::map`. Producer code keeps its independent reader/evaluator and
+constructs its input in its own rank. No upper crate implements the sealed base
+traits for foreign records. These files remain FR-1051 checker code under
+`refinement/**`, despite base ownership. `PackageRefinement::read`
 stays written in `refinement::package`; at extraction it is a free function of
 the certificate crate. `plan_certificate::types::vocabulary` holds the plan
 data that holds no rule and stays FR-1051 producer code. `PlanStep`,
@@ -377,12 +389,15 @@ functions when the crates are extracted.
 
 **Refinement mapping data below the engines (QSL-4419).** The values state mapping
 returns, the borrowed views of the original mapping rows and the protocol
-system's memory-model variant are base data. The mapping and lifting rules, the
-read interfaces and `AbstractProtocolSystem` stay above. `MappingTarget` borrows
-the `MappingExpression` interface and `ReplayTransitions` takes its default
-from the spine, so neither moves yet. The three `vocabulary` files of
-`refinement::{map, read, protocol_system}` stay under `refinement/**` and stay
-FR-1051 checker code.
+system's memory-model variant are base data. The sealed native read interfaces
+and `MappingTarget`, which borrows the data-only `MappingExpression` interface,
+also belong to base in `refinement::read::vocabulary`, with their stored-data
+implementations. Mapping and lifting rules, expression evaluation, input
+construction, subject selection and `AbstractProtocolSystem` stay above.
+`ReplayTransitions` takes its default from the spine and stays above. The
+`vocabulary` files of `refinement::{map, read, protocol_system}`, including the
+read vocabulary's native projection children, stay under `refinement/**` and
+remain FR-1051 checker code.
 
 **Probability document ceilings below the engines (QSL-4421).**
 `probability_certificate::document::vocabulary` holds
