@@ -291,7 +291,7 @@ fn identity(
         let mut decoded = local.map_err(|error| malformed_native_run(error, path, &pending))?;
         while let Some((parent, _)) = pending.pop() {
             let mut parent = parent.map_err(|error| malformed_native_run(error, path, &pending))?;
-            fsl_replay_base::shared_wire::fairness::bind_owner(&mut parent, decoded);
+            fsl_replay_base::result::wire::fairness::bind_owner(&mut parent, decoded);
             decoded = parent;
         }
         return Ok(decoded);

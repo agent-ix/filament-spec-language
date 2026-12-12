@@ -15,7 +15,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::shared_wire::fairness::DeclarationKeyWire;
+use crate::result::wire::fairness::DeclarationKeyWire;
 use filament_checked::key::DeclarationKey;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::LocatedSpan;
@@ -29,7 +29,7 @@ use serde_json::value::RawValue;
 use super::NativeRunReadError;
 use crate::limits::AccountingLimits;
 use crate::proof_result::SettlementBasis;
-use crate::shared_wire::witness_record::RecordWire;
+use crate::result::wire::witness_record::RecordWire;
 
 mod extraction;
 mod locus;
