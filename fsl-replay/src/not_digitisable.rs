@@ -92,19 +92,18 @@ pub fn digital_closed_constraint(
         })
 }
 
-impl NotDigitisable {
-    /// The state-graph half of FSL FR-243's rule, read by the digital-clock
-    /// route and by its replay: `always possible` and `unique path` quantify
-    /// over every reachable timed state, which an integer-clock reading does
-    /// not visit. `possible` is preserved.
-    #[must_use]
-    #[implements("FR-243-AC-6")]
-    pub fn of_state_graph(claim: &CheckedStateGraphClaim, span: Span) -> Option<Self> {
-        let rule = match claim.form().view() {
-            StateGraphFormView::Possible { .. } => return None,
-            StateGraphFormView::AlwaysPossible { .. } => NotDigitisableRule::AlwaysPossible,
-            StateGraphFormView::UniquePath { .. } => NotDigitisableRule::UniquePath,
-        };
-        Some(Self { rule, span })
-    }
+/// Build the FSL FR-243 refusal detail for a state-graph claim that the
+/// digital-clock route cannot preserve. `possible` remains digitisable.
+#[must_use]
+#[implements("FR-243-AC-6")]
+pub fn not_digitisable_from_state_graph(
+    claim: &CheckedStateGraphClaim,
+    span: Span,
+) -> Option<NotDigitisable> {
+    let rule = match claim.form().view() {
+        StateGraphFormView::Possible { .. } => return None,
+        StateGraphFormView::AlwaysPossible { .. } => NotDigitisableRule::AlwaysPossible,
+        StateGraphFormView::UniquePath { .. } => NotDigitisableRule::UniquePath,
+    };
+    Some(NotDigitisable { rule, span })
 }

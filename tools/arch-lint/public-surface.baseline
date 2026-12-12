@@ -40641,6 +40641,7 @@ baseline	fsl-replay	function	proof_result::read_backend_provider_envelope_with_d
 origin	fsl-replay	function	protocol_analysis::artifact::replay_projection_counterexample
 baseline	fsl-replay	function	protocol_analysis::artifact::replay_projection_counterexample
 baseline	fsl-replay	function	protocol_analysis::counterexample::projection_counterexample_wire	replaces	fsl-replay	method	protocol_analysis::counterexample::ProjectionCounterexample::to_wire
+baseline	fsl-replay	function	protocol_analysis::counterexample::realizability_counterexample_wire	replaces	fsl-replay	method	protocol_analysis::counterexample::RealizabilityCounterexample::to_wire
 origin	fsl-replay	function	protocol_analysis::native_prefix::with_producer_native_protocol_prefix
 origin	fsl-replay	function	protocol_analysis::read_node_text
 baseline	fsl-replay	function	shared_wire::node_id_text::read_node_text	replaces	fsl-replay	function	protocol_analysis::read_node_text
@@ -41186,7 +41187,6 @@ baseline	fsl-replay	method	certificate::settlement::ModelCheckSettlementError::r
 origin	fsl-replay	method	certificate::simulation::CertifiedPosition::candidate_clock_block_count
 baseline	fsl-replay	method	certificate::simulation::CertifiedPosition::candidate_clock_block_count
 origin	fsl-replay	method	certificate::simulation::EvaluationOutcome::meter_counter
-baseline	fsl-replay	method	certificate::simulation::EvaluationOutcome::meter_counter
 origin	fsl-replay	method	certificate::simulation::IncompleteLimit::as_str
 baseline	fsl-replay	method	proof_result::failed_step::IncompleteLimit::as_str	replaces	fsl-replay	method	certificate::simulation::IncompleteLimit::as_str
 origin	fsl-replay	method	certificate::simulation::UndeterminedStep::cause
@@ -41194,7 +41194,6 @@ baseline	fsl-replay	method	proof_result::failed_step::UndeterminedStep::cause	re
 origin	fsl-replay	method	certificate::simulation::UndeterminedStep::evaluation
 baseline	fsl-replay	method	proof_result::failed_step::UndeterminedStep::evaluation	replaces	fsl-replay	method	certificate::simulation::UndeterminedStep::evaluation
 origin	fsl-replay	method	certificate::simulation::UndeterminedStep::new
-baseline	fsl-replay	method	certificate::simulation::UndeterminedStep::new
 origin	fsl-replay	method	certificate::smt::SmtProofBasis::proof_basis
 baseline	fsl-replay	method	certificate::smt::SmtProofBasis::proof_basis
 origin	fsl-replay	method	certificate::task_product::TaskArrivalKind::as_str
@@ -41341,7 +41340,6 @@ baseline	fsl-replay	method	contract_check::ContractClaim::bound
 origin	fsl-replay	method	contract_check::ContractClaim::claim
 baseline	fsl-replay	method	contract_check::ContractClaim::claim
 origin	fsl-replay	method	contract_check::ContractClaim::refusal
-baseline	fsl-replay	method	contract_check::ContractClaim::refusal
 origin	fsl-replay	method	contract_check::ContractClaim::subject
 baseline	fsl-replay	method	contract_check::ContractClaim::subject
 origin	fsl-replay	method	contract_check::ContractForm::as_str
@@ -43142,7 +43140,6 @@ baseline	fsl-replay	method	protocol_analysis::counterexample::ProtocolAnalysisCo
 origin	fsl-replay	method	protocol_analysis::counterexample::ProtocolAnalysisCounterexample::to_wire
 baseline	fsl-replay	method	protocol_analysis::counterexample::ProtocolAnalysisCounterexample::to_wire
 origin	fsl-replay	method	protocol_analysis::counterexample::RealizabilityCounterexample::to_wire
-baseline	fsl-replay	method	protocol_analysis::counterexample::RealizabilityCounterexample::to_wire
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::admit_json_ownership
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::admit_owned_storage
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::admit_work
@@ -43278,7 +43275,6 @@ origin	fsl-replay	method	refinement::failure::ProtocolPathRef::to_trace
 baseline	fsl-replay	method	refinement::failure::ProtocolPathRef::to_trace
 origin	fsl-replay	method	refinement::failure::RefinementFailure::position
 origin	fsl-replay	method	refinement::failure::Undetermined::cause
-baseline	fsl-replay	method	refinement::failure::Undetermined::cause
 origin	fsl-replay	method	refinement::history::HistoryValues::get
 baseline	fsl-replay	method	refinement::history::HistoryValues::get
 origin	fsl-replay	method	refinement::history::HistoryValues::iter
@@ -43296,7 +43292,6 @@ baseline	fsl-replay	method	refinement::liveness::AbstractClass::is_taken_along
 origin	fsl-replay	method	refinement::liveness::AbstractClass::is_taken_by
 baseline	fsl-replay	method	refinement::liveness::AbstractClass::is_taken_by
 origin	fsl-replay	method	refinement::outcome::SafetyUndecided::cause
-baseline	fsl-replay	method	refinement::outcome::SafetyUndecided::cause
 origin	fsl-replay	method	refinement::package::PackageRefinement::read
 baseline	fsl-replay	method	refinement::package::PackageRefinement::read
 origin	fsl-replay	method	refinement::package::PackageRefinementRefusal::pending_fact
@@ -45914,7 +45909,6 @@ origin	fsl-replay	reexport	EvaluationOutcome
 origin	fsl-replay	reexport	EvaluationOutcome::Incomplete
 origin	fsl-replay	reexport	EvaluationOutcome::Refused
 origin	fsl-replay	reexport	EvaluationOutcome::meter_counter
-baseline	fsl-replay	reexport	EvaluationOutcome::meter_counter
 origin	fsl-replay	reexport	ExactCheck::Dwell
 baseline	fsl-replay	reexport	ExactCheck::Dwell
 origin	fsl-replay	reexport	ExactCheck::Initial
@@ -49836,10 +49830,10 @@ baseline	fsl-replay	reexport	UndefinedSite::time
 origin	fsl-replay	reexport	UndefinedSite::transition
 baseline	fsl-replay	reexport	UndefinedSite::transition
 origin	fsl-replay	reexport	UndeterminedStep
+baseline	fsl-replay	reexport	UndeterminedStep
 origin	fsl-replay	reexport	UndeterminedStep::cause
 origin	fsl-replay	reexport	UndeterminedStep::evaluation
 origin	fsl-replay	reexport	UndeterminedStep::new
-baseline	fsl-replay	reexport	UndeterminedStep::new
 origin	fsl-replay	reexport	UnfinishedFold
 baseline	fsl-replay	reexport	UnfinishedFold
 origin	fsl-replay	reexport	Unresolved

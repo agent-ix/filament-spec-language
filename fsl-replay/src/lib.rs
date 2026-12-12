@@ -669,7 +669,10 @@ pub use instance_records::{
     combine_instance_records, Combined, InstanceFold, InstanceRecord, InstanceRecordStep,
     InstanceVerdict, UnfinishedFold,
 };
-pub use not_digitisable::{digital_closed_constraint, NotDigitisable, NotDigitisableRule};
+pub use not_digitisable::{
+    digital_closed_constraint, not_digitisable_from_state_graph, NotDigitisable,
+    NotDigitisableRule,
+};
 pub use outcome::diagnostic::OutcomeDiagnostic;
 pub use outcome::label::{undefined_reason, ItemLabel, Operation, OUTCOME_FORMAT};
 pub use outcome::locus::OutcomeLocus;
