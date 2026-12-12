@@ -12,10 +12,10 @@ use std::time::Duration;
 
 use filament_exact::Cancel;
 use fsl_analyze::analyze::document::{
-    resolve_items_with_protocol_ordinals, settle_prove_run, with_admitted_analyze, with_admitted_package_analyze,
-    with_admitted_package_prove, AdmittedAnalyze, AnalyzeDocumentError, AnalyzeRun,
-    AnalyzeSelection, ItemSelection, Negotiate, PackageRun, PackageRunError, ResolvedItem,
-    SettledRun, SubjectSelection,
+    resolve_items_with_protocol_ordinals, settle_prove_run, with_admitted_analyze,
+    with_admitted_package_analyze, with_admitted_package_prove, AdmittedAnalyze,
+    AnalyzeDocumentError, AnalyzeRun, AnalyzeSelection, ItemSelection, Negotiate, PackageRun,
+    PackageRunError, ResolvedItem, SettledRun, SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, SourceProvision};
 use fsl_analyze::provider::{EngineSet, ProviderOptions};
@@ -834,13 +834,14 @@ mod package_intake_tests {
     #[trace("TC-3220", "FR-1044-AC-16")]
     #[test]
     fn a_denied_world_charge_keeps_its_native_join_setting() {
-        let failure =
-            fsl_package_base::NativeJoinFailure::Limit(Box::new(fsl_package_base::NativeJoinLimitError {
+        let failure = fsl_package_base::NativeJoinFailure::Limit(Box::new(
+            fsl_package_base::NativeJoinLimitError {
                 native: fsl_package_base::NativeJoinFailure::UnitDefinitions {
                     setting: Setting::I2WorkUnits,
                 },
                 limit: LimitExceeded::new(Setting::I2WorkUnits, 0, 1),
-            }));
+            },
+        ));
         let original = format!("{failure:?}");
         let cause = package_input_refusal(
             PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(failure)),
@@ -2726,11 +2727,7 @@ fn source_protocol_control_ordinals(
         let Some(source_protocol) = package.checked().protocol(name) else {
             continue;
         };
-        let Some(source_keys) = package
-            .checker_record()
-            .checked()
-            .protocol_node_keys(name)
-        else {
+        let Some(source_keys) = package.checker_record().checked().protocol_node_keys(name) else {
             continue;
         };
         for control in execution.controls {
@@ -2751,17 +2748,18 @@ fn source_protocol_control_ordinals(
                         })
                 })
                 .or_else(|| {
-                    let mut matches = source_protocol
-                        .controls()
-                        .controls()
-                        .iter()
-                        .filter(|candidate| {
-                            candidate
-                                .path()
-                                .iter()
-                                .map(String::as_str)
-                                .eq(control.path.iter().map(String::as_str))
-                        });
+                    let mut matches =
+                        source_protocol
+                            .controls()
+                            .controls()
+                            .iter()
+                            .filter(|candidate| {
+                                candidate
+                                    .path()
+                                    .iter()
+                                    .map(String::as_str)
+                                    .eq(control.path.iter().map(String::as_str))
+                            });
                     let unique = matches.next()?;
                     matches.next().is_none().then_some(unique)
                 });
@@ -2769,13 +2767,18 @@ fn source_protocol_control_ordinals(
                 // Preserve an explicit ambiguity marker for matching source
                 // controls. The resolver must refuse instead of substituting
                 // a compact source ordinal for an unknown emitted identity.
-                for candidate in source_protocol.controls().controls().iter().filter(|candidate| {
-                    candidate
-                        .path()
-                        .iter()
-                        .map(String::as_str)
-                        .eq(control.path.iter().map(String::as_str))
-                }) {
+                for candidate in source_protocol
+                    .controls()
+                    .controls()
+                    .iter()
+                    .filter(|candidate| {
+                        candidate
+                            .path()
+                            .iter()
+                            .map(String::as_str)
+                            .eq(control.path.iter().map(String::as_str))
+                    })
+                {
                     if let Some(key) = source_keys.nodes().get(&candidate.node()) {
                         ordinals.entry(key.clone()).or_insert(None);
                     }
@@ -3752,107 +3755,7 @@ pub(super) fn read_subject(
 }
 
 #[cfg(test)]
-mod diagnostic_grant_intake_tests {
-    use super::*;
-    use fsl_foundation::budget::DiagnosticGrant;
-    use ix_trace_rs::trace;
-    use serde_json::{json, Value};
-
-    fn grant(cap: u64) -> Value {
-        let count = cap.to_string();
-        json!({
-            "retained_bytes": count,
-            "scalar_limits": {
-                "integer_bits": count, "decimal_digits": count, "scale_expansion": count,
-                "text_input_bytes": count, "text_scalars": count, "normalized_scalars": count,
-                "unit_edges": count, "value_occurrences": count, "work_units": count,
-                "result_units": count, "projection_bytes": count
-            },
-            "expansion_limits": {"max_candidates": count}
-        })
-    }
-
-    fn document(package: bool, grant: Value) -> Value {
-        let mut request = json!({"items": [], "diagnostics": {"load_buffering": grant}});
-        if package {
-            request["package"] = json!({"directory": "not-provisioned-handoff"});
-        } else {
-            request["program"] = json!({"source": {
-                "file": "not-provisioned.native", "authority": "test",
-                "identity": "diagnostic-intake", "document": "Diagnostics", "formal_revision": 1
-            }});
-        }
-        json!({"format": "native-analyze/1", "request": request})
-    }
-
-    #[trace("FR-226-AC-13", "FSpec-FR-520-AC-11")]
-    #[test]
-    fn source_and_package_request_readers_retain_explicit_exact_diagnostic_caps() {
-        for package in [false, true] {
-            for cap in [0, u64::MAX] {
-                let original = grant(cap);
-                let encoded = serde_json::to_vec(&document(package, original.clone())).unwrap();
-                let read: wire::AnalyzeRequest = super::super::request(&encoded).unwrap();
-                let grant: DiagnosticGrant = read.diagnostics.unwrap().load_buffering;
-                assert_eq!(serde_json::to_value(grant).unwrap(), original);
-                assert_eq!(grant.scalar_limits.work_units, cap);
-                assert_eq!(grant.retained_bytes, cap);
-                assert_eq!(grant.max_candidates, cap);
-                assert_eq!(read.package.is_some(), package);
-                assert_eq!(read.program.is_some(), !package);
-                let mut intake = intake_with_bytes(
-                    Path::new("/not-provisioned-diagnostic-intake"),
-                    FileCounts {
-                        programs: usize::from(!package),
-                        models: 0,
-                        observations: 0,
-                        extensions: 0,
-                    },
-                    RunLimits::default().dependent_bytes,
-                )
-                .unwrap();
-                let members =
-                    read_run_members(&read, &mut intake, &CommandLimits::analyze()).unwrap();
-                assert_eq!(members.limits.diagnostics, Some(grant));
-            }
-        }
-    }
-
-    #[trace("FR-226-AC-13", "FSpec-FR-520-AC-11")]
-    #[test]
-    fn malformed_diagnostic_caps_refuse_before_source_or_package_intake() {
-        for package in [false, true] {
-            for (pointer, bad, member) in [
-                ("/scalar_limits/work_units", json!(0), "work_units"),
-                ("/retained_bytes", json!(null), "retained_bytes"),
-                (
-                    "/expansion_limits/max_candidates",
-                    json!("18446744073709551616"),
-                    "max_candidates",
-                ),
-            ] {
-                let mut value = grant(1);
-                *value.pointer_mut(pointer).unwrap() = bad;
-                let bytes = serde_json::to_vec(&document(package, value)).unwrap();
-                let Err(cause) = read(
-                    Path::new("/not-provisioned-diagnostic-intake"),
-                    &bytes,
-                    RunLimits::default(),
-                    &CommandLimits::analyze(),
-                    super::super::request_shape::Family::Analyze,
-                ) else {
-                    panic!("a malformed diagnostic cap cannot reach acquisition");
-                };
-                assert_eq!(cause.code(), fsl_foundation::Code::InvalidRequest);
-                let detail = format!("{cause:?}");
-                assert!(
-                    detail.contains("diagnostics") && detail.contains(member),
-                    "{detail}"
-                );
-            }
-        }
-    }
-}
+mod diagnostic_grant_intake_tests;
 
 /// Preserve the native error from the same semantic projection boundary.
 #[implements("FSpec-FR-331-AC-87")]
@@ -4032,24 +3935,4 @@ fn loop_proof_projection_requires_fallback(
 }
 
 #[cfg(test)]
-mod loop_proof_projection_fallback_tests {
-    use super::loop_proof_projection_requires_fallback;
-    use fsl_package::{BareSelectionFailure, SlotSelectionFailure};
-    use ix_trace_rs::trace;
-
-    #[trace("FR-940-AC-65")]
-    #[test]
-    fn slot_selection_fault_does_not_request_source_fallback() {
-        let failure = BareSelectionFailure::Slot(SlotSelectionFailure::Fault(
-            filament_semantic_value::catalog::InternalFault::new(
-                "test",
-                "loop-proof-selection-invariant",
-            ),
-        ));
-
-        assert!(matches!(
-            loop_proof_projection_requires_fallback(failure),
-            Err(BareSelectionFailure::Slot(SlotSelectionFailure::Fault(_)))
-        ));
-    }
-}
+mod loop_proof_projection_fallback_tests;
