@@ -777,7 +777,7 @@ impl<M: MemoryModel> ClauseConstraints for ProtocolSystem<'_, M> {
         identity_bytes: u64,
     ) -> Option<StepPosition> {
         fsl_eval::simulation::protocol::protocol_step_position(
-            &package.input(),
+            &crate::certificate::subject::subject_input(package),
             &context.protocol,
             step,
             identity_bytes,

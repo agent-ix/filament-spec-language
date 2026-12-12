@@ -921,7 +921,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         &mut Option<TaskProductQuotient>,
     ),
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
-    let simulation = request.subject.simulation();
+    let simulation = crate::certificate::subject::subject_simulation(&request.subject);
     if certificate.task_product.is_some()
         && !matches!(request.item, CertifiedItem::Schedulability { .. })
     {
