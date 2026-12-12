@@ -11,6 +11,7 @@ use fsl_foundation::setting::Setting;
 use fsl_package::CheckedPackage;
 use fsl_replay::plan_certificate_transport::CertificateKind;
 use fsl_semantics::check::CheckedSynthesis;
+use ix_trace_rs::implements;
 
 use super::{
     certificate_outcome, checker_stop_cause, limit_reached, zero, NodeKey, ObjectiveKind,
@@ -50,6 +51,7 @@ impl<'a> CheckedPackagePlanCertificateChecker<'a> {
 }
 
 impl super::PlanCertificateChecker for CheckedPackagePlanCertificateChecker<'_> {
+    #[implements("FR-755-AC-1", "FR-755-AC-2")]
     fn check(
         &mut self,
         system: &ModelSystem<'_>,
