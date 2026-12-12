@@ -180,6 +180,7 @@ pub(crate) fn package_simulation_item<'a>(
 /// Capture the case budget at the native check entry and retain its typed stops.
 #[implements("FR-286-AC-31")]
 #[implements("FR-621-AC-37")]
+#[implements("FSpec-FR-483-AC-3")]
 fn check_item(index: RequestIndex, request: ContractRequest<'_>, cancel: &Cancel) -> EngineReport {
     let accounting = case_accounting(index, case_budget(&request));
     let outcome = check_contract(request, cancel, |request, candidate, wire| {

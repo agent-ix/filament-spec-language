@@ -158,6 +158,7 @@ pub(crate) fn value(
 }
 
 /// Settle a contract arm report and retain its reproduced counterexample.
+#[implements("FSpec-FR-483-AC-3")]
 pub(crate) fn contract(
     report: ContractReport<fsl_replay::contract_check::ReproducedContractViolation>,
     index: fsl_foundation::RequestIndex,

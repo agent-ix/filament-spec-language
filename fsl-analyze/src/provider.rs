@@ -3439,6 +3439,8 @@ fn component_premises(
 /// over the item's own subject: a reproduced violation settles `refuted`, a
 /// bound one `replay-refused`, any other `replay-parity` (FR-968 "Verdicts").
 #[implements("FR-262-AC-14")]
+#[implements("FR-968-AC-3")]
+#[implements("FSpec-FR-483-AC-3")]
 fn read_contract(
     request: crate::contract_check::ContractRequest<'_>,
     received: &fsl_replay::contract_check::ContractCounterexampleDocument,
