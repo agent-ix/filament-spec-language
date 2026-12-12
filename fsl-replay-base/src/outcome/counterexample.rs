@@ -5,7 +5,7 @@
 
 use crate::outcome::locus::WireLocusExt as _;
 use crate::shared_wire::fairness::FairnessReadExt as _;
-use crate::shared_wire::StateLocusExt as _;
+use crate::reference_codec::StateLocusExt as _;
 use crate::written_operation::OperationIdentities;
 use filament_exact::{ObjectReference, Rational, Value};
 use filament_semantic_value::fairness::FairnessConstraint;

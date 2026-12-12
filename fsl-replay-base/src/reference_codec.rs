@@ -20,12 +20,19 @@ use serde_json::{Map, Value};
 use std::cell::RefCell;
 mod json;
 mod output;
+mod wire_ext;
 pub mod refusal;
 pub use output::{
     with_model_output_context, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind,
     TaskProductReferenceError, ZoneCertificateReferenceError, ZoneCertificateWireError,
 };
+pub use wire_ext::{DbmBoundExt, RationalObjectExt, StateLocusExt};
 mod values;
+
+/// A task-product value has no wire spelling.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("the task-product value has no wire spelling")]
+pub struct TaskProductWireError;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod resource_tests;
