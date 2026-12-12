@@ -294,7 +294,7 @@ fn run_with_replay_context_using_allocator(
     let run_token = allocator
         .next()
         .ok_or_else(|| Box::new(RunRefusal::RunTokenExhausted))?;
-    let (outcome, (members, context, package_id)) = run_reading(
+    let (outcome, (members, context, package_id)) = run_reading::<fsl_package::UseEmissionBudget, _>(
         RunRequest::new(
             unit,
             packages,

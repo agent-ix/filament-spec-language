@@ -459,6 +459,7 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
         .clause_letters(&case.checked.checked().temporal_clauses()[0])
         .expect("letters");
     let identity = fsl_replay::ClauseIdentity::resolve(
+        fsl_package::provide_package,
         &case.checked,
         &case.documents.packages,
         case.clause(),

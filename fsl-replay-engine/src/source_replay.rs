@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Bind source compilation to the package writer. The checker retains the
+//! request, its evidence and the admission and verdict operations.
+
+use filament_exact::Cancel;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::simulation::{model::ReferenceBudget, protocol::ProtocolTransition};
+use fsl_package::UseEmissionBudget;
+use fsl_package_base::PackageProvision;
+use fsl_replay_base::{
+    bounds::ReplayLimits,
+    certificate::subject::vocabulary::ModelTraceSubject,
+    model_check::{
+        counterexample::TemporalCounterexample,
+        replay::vocabulary::{ModelTraceReplayResult, ProtocolTraceSubject},
+    },
+    request::ReplayRequest,
+    result::ReplayResult,
+    target::ModelSubjectTarget,
+    witness::{FamilyPayload, WitnessEnvelope},
+};
+use fsl_replay_certificate_check::{
+    certificate::closed_form::{
+        check::{self, CertificateRefusal, ClaimTriple, ClosedFormResult},
+        recompute::ClosedFormCheck,
+    },
+    execute::ReplayRefusal,
+    model_check::{
+        graph_replay,
+        replay::{self, ModelSubjectReplayEvidence, ModelTraceEvidence},
+    },
+    probability_certificate::{
+        self as probability, ExactProbabilityCertificateCheck, ProbabilityPackageRequest,
+        ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySourceRequest,
+    },
+    probability_certificate_wire::{
+        self as wire_check, CertificateCheck, ProbabilityCertificateWireError,
+    },
+    request::decoder::ReplayRequestWire,
+};
+use fsl_semantics::model::intake::ModelPackageInput;
+use std::borrow::Borrow;
+
+/// Replay an ordinary model trace with the original entry cancellation poll.
+pub fn replay_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
+    wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
+    subject: &ModelTraceSubject,
+    envelope: &WitnessEnvelope<P>,
+    reference_budget: Option<ReferenceBudget>,
+    replay_limits: ReplayLimits,
+    cancel: &Cancel,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let input = replay::prepare_ordinary_model_trace(
+        wire,
+        packages,
+        ModelTraceEvidence { subject, envelope },
+        reference_budget,
+        replay_limits,
+        cancel,
+    )?;
+    replay::replay_model_trace(input.compile::<UseEmissionBudget>())
+}
+
+/// Replay a trace with the selected temporal clocks.
+pub fn replay_model_trace_with_temporal_selections<
+    P: FamilyPayload + Borrow<TemporalCounterexample>,
+>(
+    wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
+    evidence: ModelTraceEvidence<'_, P>,
+    reference_budget: Option<ReferenceBudget>,
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
+    replay_limits: ReplayLimits,
+    cancel: &Cancel,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let input = replay::prepare_model_trace(
+        wire,
+        packages,
+        None,
+        evidence,
+        reference_budget,
+        temporal_selections,
+        replay_limits,
+        cancel,
+    )?;
+    replay::replay_model_trace(input.compile::<UseEmissionBudget>())
+}
+
+/// Replay the selected model subject against its witness.
+pub fn replay_model_subject<P: FamilyPayload + Borrow<TemporalCounterexample>>(
+    wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
+    evidence: ModelSubjectReplayEvidence<'_, P>,
+    reference_budget: Option<ReferenceBudget>,
+    replay_limits: ReplayLimits,
+    cancel: &Cancel,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let input = replay::prepare_model_trace(
+        wire,
+        packages,
+        Some(evidence.target),
+        ModelTraceEvidence {
+            subject: evidence.subject,
+            envelope: evidence.envelope,
+        },
+        reference_budget,
+        &[],
+        replay_limits,
+        cancel,
+    )?;
+    replay::replay_model_trace(input.compile::<UseEmissionBudget>())
+}
+
+/// Replay a protocol trace with the selected clocks.
+pub fn replay_protocol_trace_with_temporal_selections<
+    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
+>(
+    wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
+    subject: &ProtocolTraceSubject,
+    envelope: &WitnessEnvelope<P>,
+    reference_budget: Option<ReferenceBudget>,
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
+    replay_limits: ReplayLimits,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let input = replay::prepare_protocol_trace(
+        wire,
+        packages,
+        None,
+        subject,
+        envelope,
+        reference_budget,
+        temporal_selections,
+        replay_limits,
+    )?;
+    replay::replay_protocol_trace(input.compile::<UseEmissionBudget>())
+}
+
+/// Replay the protocol trace for its generated model root.
+pub fn replay_protocol_trace_from_model_subject<
+    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
+>(
+    wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
+    target: ModelSubjectTarget,
+    subject: &ProtocolTraceSubject,
+    envelope: &WitnessEnvelope<P>,
+    reference_budget: Option<ReferenceBudget>,
+    replay_limits: ReplayLimits,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let input = replay::prepare_protocol_trace(
+        wire,
+        packages,
+        Some((target, None)),
+        subject,
+        envelope,
+        reference_budget,
+        &[],
+        replay_limits,
+    )?;
+    replay::replay_protocol_trace(input.compile::<UseEmissionBudget>())
+}
+
+/// Replay the protocol repeat occurrence with the selected clocks.
+pub fn replay_protocol_model_subject_with_temporal_selections<
+    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
+>(
+    wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
+    target: ModelSubjectTarget,
+    protocol_occurrence: &OccurrenceKey,
+    subject: &ProtocolTraceSubject,
+    envelope: &WitnessEnvelope<P>,
+    reference_budget: Option<ReferenceBudget>,
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
+    replay_limits: ReplayLimits,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let input = replay::prepare_protocol_trace(
+        wire,
+        packages,
+        Some((target, Some(protocol_occurrence))),
+        subject,
+        envelope,
+        reference_budget,
+        temporal_selections,
+        replay_limits,
+    )?;
+    replay::replay_protocol_trace(input.compile::<UseEmissionBudget>())
+}
+
+/// Replay a graph witness without additional temporal selections.
+pub fn replay_model_graph(
+    wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
+    subject: &ModelTraceSubject,
+    provision: &PackageProvision,
+    replay_limits: ReplayLimits,
+) -> Result<ReplayResult, ReplayRefusal> {
+    replay_model_graph_with_temporal_selections(
+        wire,
+        packages,
+        subject,
+        &[],
+        provision,
+        replay_limits,
+    )
+}
+
+/// Replay a graph witness with the selected clocks.
+pub fn replay_model_graph_with_temporal_selections(
+    wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
+    subject: &ModelTraceSubject,
+    temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
+    provision: &PackageProvision,
+    replay_limits: ReplayLimits,
+) -> Result<ReplayResult, ReplayRefusal> {
+    replay_model_graph_with_cancel_and_temporal_selections(
+        wire,
+        packages,
+        subject,
+        temporal_clock_selections,
+        provision,
+        replay_limits,
+        &Cancel::new(),
+    )
+}
+
+/// Replay a graph witness under the original cancellation handle.
+pub fn replay_model_graph_with_cancel_and_temporal_selections(
+    wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
+    subject: &ModelTraceSubject,
+    temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
+    provision: &PackageProvision,
+    replay_limits: ReplayLimits,
+    cancel: &Cancel,
+) -> Result<ReplayResult, ReplayRefusal> {
+    let input = graph_replay::prepare_model_graph(
+        wire,
+        packages,
+        subject,
+        temporal_clock_selections,
+        provision,
+        replay_limits,
+        cancel,
+    )?;
+    graph_replay::replay_model_graph(input.compile::<UseEmissionBudget>())
+}
+
+/// Compile the requested source and check its closed-form result.
+pub fn check_closed_form(
+    request: ReplayRequest,
+    packages: &ModelPackageInput,
+    item: &fsl_package_base::ObligationIdentity,
+    claim: &ClaimTriple,
+    result: &ClosedFormResult,
+    cancel: &Cancel,
+) -> Result<ClosedFormCheck, CertificateRefusal> {
+    let input = check::prepare_closed_form(request, packages, item, claim, result, cancel)?;
+    check::check_closed_form(input.compile::<UseEmissionBudget>())
+}
+
+/// Compile the supplied package and independently check its probability certificate.
+pub fn check_probability_certificate_package(
+    parser_context: &fsl_cst::ParserContext,
+    request: ProbabilityPackageRequest<'_>,
+    limits: ProbabilitySourceLimits,
+    cancel: &Cancel,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilitySourceError> {
+    let input = probability::prepare_probability_package(parser_context, request, limits, cancel)?;
+    probability::check_recompiled(input.compile::<UseEmissionBudget>()?)
+}
+
+/// Compile the supplied source and independently check its probability certificate.
+pub fn check_probability_certificate_source(
+    parser_context: &fsl_cst::ParserContext,
+    request: ProbabilitySourceRequest<'_>,
+    limits: ProbabilitySourceLimits,
+    cancel: &Cancel,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilitySourceError> {
+    let input = probability::prepare_probability_source(parser_context, request, limits, cancel)?;
+    probability::check_recompiled(input.compile::<UseEmissionBudget>()?)
+}
+
+/// Check the certificate against the source and exact claim in the request.
+pub fn check_probability_certificate(
+    request: ReplayRequest,
+    packages: &ModelPackageInput,
+    subject: &ModelTraceSubject,
+    certificate: &[u8],
+    limits: ProbabilitySourceLimits,
+    cancel: &Cancel,
+) -> Result<CertificateCheck, ProbabilityCertificateWireError> {
+    let input = wire_check::prepare_probability_certificate(
+        &request,
+        packages,
+        subject,
+        certificate,
+        limits,
+        cancel,
+    )?;
+    Ok(probability::check_recompiled(
+        input.compile::<UseEmissionBudget>()?,
+    )?)
+}

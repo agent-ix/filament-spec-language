@@ -13,6 +13,7 @@ pub mod protocol_analysis;
 pub mod refinement_query;
 pub mod scalar;
 pub mod scalar_smt;
+pub mod source_replay;
 pub mod spine;
 pub mod statistical;
 pub mod value_check;

@@ -103,7 +103,7 @@ pub(crate) fn observed_replay_request(
     let package_name = fsl_semantics::library::LibraryName::new("fixture").expect("a library name");
     let dependencies = fsl_replay_spine::spine::DependencyInput::default();
     let execution_points = fsl_replay_spine::spine::StateClauseExecutionPoints::new();
-    let compiled = run_spine_with_temporal_selections_and_execution_points(
+    let compiled = run_spine_with_temporal_selections_and_execution_points::<fsl_package::UseEmissionBudget>(
         SpineUnit {
             identity: &source_identity,
             package: &package_name,

@@ -724,15 +724,22 @@ pub mod settle;
 pub use fsl_replay_spine::source_inventory;
 /// Source operations and higher replay operations at the public facade.
 pub mod spine {
+    pub use fsl_replay_engine::spine::{
+        admission_evidence, check, check_units, check_with_profile_catalog, package,
+        package_with_temporal_selections, request_available_package_selections,
+        request_check_selections, request_model_selections, request_package_selections, run,
+    };
+    #[cfg(feature = "filament-extraction")]
+    pub use fsl_replay_engine::spine::{check_fences, check_native_fences};
     #[cfg(feature = "test-support")]
     pub use fsl_replay_spine::spine::package_with_temporal_selections_and_probe;
     pub use fsl_replay_spine::spine::{
-        admission_evidence, admit_canonical_value_form, admit_parsed_unit_list,
-        bind_scalar_operands, canonical_function_arguments, check, check_units,
-        check_with_profile_catalog, classify_clause_run, classify_compile, classify_refusal,
+        admit_canonical_value_form, admit_parsed_unit_list,
+        bind_scalar_operands, canonical_function_arguments,
+        classify_clause_run, classify_compile, classify_refusal,
         core_vocabulary, default_accounting, effective_form, extension_forms,
         from_source_diagnostic, invalid_snapshot_relationship_identity, item_run_disposition_value,
-        item_run_result_value, node_key_form, package, package_with_temporal_selections, parse,
+        item_run_result_value, node_key_form, parse,
         parse_selecting_extensions, parse_selecting_extensions_context, parse_with_context,
         parse_with_extensions, parse_with_extensions_context, preflight_unit_list, query_proof,
         read_canonical_clause_run_request, read_clause_run_request, read_clause_selection,
@@ -740,8 +747,7 @@ pub mod spine {
         read_native_run_result, read_native_run_result_bounded, read_outcome_diagnostics,
         read_progress_assertion, read_route_result, read_sample_text, read_trace_binding,
         refusal_or_fault, relationship_call_outcome, relationship_package_selection,
-        request_available_package_selections, request_check_selections, request_model_selections,
-        request_package_selections, run, run_package, same_clause_run_disposition, sample_position,
+        run_package, same_clause_run_disposition, sample_position,
         select, select_units, snapshot_relationship_member, temporal_disposition_json,
         tl_support_of, undefined_item_disposition_value, universe_form,
         unknown_snapshot_relationship, write_clause_run_result, write_clause_run_result_for,
@@ -804,12 +810,12 @@ pub mod spine {
     pub(crate) use fsl_replay_spine::spine::{call_requirements, compile, protocol_replay};
     #[cfg(feature = "filament-extraction")]
     pub use fsl_replay_spine::spine::{
-        check_fences, FenceArtifact, FenceArtifactMetadata, FenceCheckRequest, FenceDiagnostic,
+        FenceArtifact, FenceArtifactMetadata, FenceCheckRequest, FenceDiagnostic,
         FenceReport, FenceResult, FilamentFenceCheckCause,
     };
     #[cfg(feature = "filament-extraction")]
     pub use fsl_replay_spine::spine::{
-        check_native_fences, CheckLimits, NativeFenceDiagnostic, NativeFenceReport,
+        CheckLimits, NativeFenceDiagnostic, NativeFenceReport,
         NativeFenceRequest, NativeFenceResult, NativeFenceUnit,
     };
     pub(crate) use fsl_replay_clause::spine::clause;
@@ -999,7 +1005,7 @@ pub use call_replay_context::{
     run_with_replay_context, CallReplayContext, ReplayContextRun, RunWithReplayContext,
 };
 pub use certificate::closed_form::check::{
-    check_closed_form, CertificateRefusal, ClaimTriple, ClosedFormResult,
+    CertificateRefusal, ClaimTriple, ClosedFormResult,
 };
 pub use certificate::closed_form::recompute::{recompute, ClosedFormCheck, ClosedFormDisagreement};
 pub use certificate::closed_form::settle::settle;
@@ -1084,8 +1090,9 @@ pub use fsl_replay_spine::application::{
     NestedCallSite, NestedCallSiteRefusal, NominalDeclaration, NominalDeclarationForm,
     NominalDeclarationMember, NominalDeclarationRefusal, SelectionRefusal,
 };
+pub use fsl_replay_engine::spine::{call_site, run_with_requirements};
 pub use fsl_replay_spine::spine::call_site::{
-    call_site, locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal, CallSiteSelection,
+    locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal, CallSiteSelection,
     CallSiteUnit, ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite, ImportedFunctionName,
     ImportedFunctionSite, OperationSite, PopulationSite, ValueParitySite,
 };
@@ -1095,7 +1102,7 @@ pub use limits::CertificateCheckLimits;
 pub use proof_result::certificate_locus::{CertificateLocus, QueryPart};
 pub use fsl_replay_settle::settle::plugin_replay::ReplayRunToken;
 pub use spine::call_requirements::{
-    call_requirements_for, run_with_requirements, CallRequirement, CallRequirements,
+    call_requirements_for, CallRequirement, CallRequirements,
     RunWithRequirements,
 };
 // FR-491: the state-clause evaluation entry and its typed result, at the root
@@ -1194,10 +1201,14 @@ pub use model_check::finite_hyper_replay::{
     FiniteHyperReplayRequest, PopulationDocument, PopulationTrace, ReproducedFiniteHyperRefutation,
 };
 pub use model_check::graph_evidence_read::{read_item_evidence, ItemEvidenceSubject, ItemOutcome};
-pub use model_check::graph_replay::{
-    replay_model_graph, replay_model_graph_from_package,
+pub use model_check::graph_replay::replay_model_graph_from_package;
+pub use fsl_replay_engine::source_replay::{
+    check_closed_form, check_probability_certificate, check_probability_certificate_package,
+    check_probability_certificate_source, replay_model_graph,
     replay_model_graph_with_cancel_and_temporal_selections,
-    replay_model_graph_with_temporal_selections,
+    replay_model_graph_with_temporal_selections, replay_model_subject, replay_model_trace,
+    replay_model_trace_with_temporal_selections, replay_protocol_model_subject_with_temporal_selections,
+    replay_protocol_trace_from_model_subject, replay_protocol_trace_with_temporal_selections,
 };
 pub use model_check::graph_settle::{
     settle_state_graph, StateGraphMethod, StateGraphRecord, StateGraphSettlementContext,
@@ -1275,13 +1286,10 @@ pub use model_check::replay::{
     clone_recording_read_json, materialize_recording_read_json,
     materialize_recording_read_json_with_ordinary_items, project_native_protocol_node_text,
     project_native_protocol_output, read_native_protocol_node_key, read_native_protocol_step_owned,
-    replay_checked_source_model_trace, replay_model_subject, replay_model_subject_from_package,
-    replay_model_trace, replay_model_trace_from_package,
-    replay_model_trace_with_temporal_selections, replay_model_wire,
-    replay_protocol_model_subject_from_package,
-    replay_protocol_model_subject_with_temporal_selections,
-    replay_protocol_trace_from_model_subject, replay_protocol_trace_from_model_subject_package,
-    replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
+    replay_checked_source_model_trace, replay_model_subject_from_package,
+    replay_model_trace_from_package, replay_model_wire,
+    replay_protocol_model_subject_from_package, replay_protocol_trace_from_model_subject_package,
+    replay_protocol_trace_from_package,
     replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix,
     BehaviourValuationEnd, BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar,
     HandoffSupply, ModelSubjectReplayEvidence, ModelTraceEnd, ModelTraceEvidence,
@@ -1438,7 +1446,6 @@ pub use probability_certificate::MonitorMember;
 pub use probability_certificate::PhaseProbe;
 pub use probability_certificate::{
     assemble_measure_probability_document, assemble_probability_proof_document,
-    check_probability_certificate_package, check_probability_certificate_source,
     conditional_measure_probability_certificate, digital_probability_product_key,
     is_digital_timed_key, read_general_activation_probability_certificate,
     read_general_long_run_probability_certificate,
@@ -1490,7 +1497,7 @@ pub use probability_certificate::{LongRunProbabilityPhase, ProbabilityWitnessSem
 pub use probability_certificate::{NativeGeneralLongRunControl, NativeRegionKey};
 pub use probability_certificate::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 pub use probability_certificate_wire::{
-    check_probability_certificate, CertificateCheck, ProbabilityCertificateWireError,
+    CertificateCheck, ProbabilityCertificateWireError,
 };
 pub use product_action::{
     ClassDelta, FreeDelay, FreeDelayActionRow, FreeDelayRow, FreeDelaysRace, FreeRacer, GivenRacer,

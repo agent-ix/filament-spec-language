@@ -133,7 +133,7 @@ impl FilamentFenceCheckCause {
     "FR-355-AC-9",
     "FR-355-AC-10"
 )]
-pub fn check_fences(
+pub fn check_fences<W: super::SourceWriter>(
     request: &FenceCheckRequest<'_>,
     limits: CheckLimits,
     cancel: &Cancel,
@@ -276,7 +276,7 @@ pub fn check_fences(
                             continue;
                         }
                     };
-                let checked = super::check(
+                let checked = super::check::<W>(
                     &parsed,
                     crate::spine::UnitCheckOptions::new(
                         identity.identity.clone(),

@@ -380,7 +380,7 @@ pub(crate) fn prepare_state_clause(
         work_units: request.accounting_limits().work_units,
         output_bytes: fsl_package_base::internal::emit_limit_values(&limits.spine.package.emit()).0,
     });
-    let compiled = recompile(&request, packages, &limits)?;
+    let compiled = recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits)?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
     let graph = compiled.checked.package().checker_record();

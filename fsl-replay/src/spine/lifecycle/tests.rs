@@ -33,8 +33,8 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
 use super::{
-    admit_parsed_unit_list, check, check_units, check_units_controlled, failure_of, package,
-    package_with_temporal_selections, parse, preflight_unit_list, refusal_or_fault, select,
+    admit_parsed_unit_list, check_units_controlled, failure_of,
+    parse, preflight_unit_list, refusal_or_fault, select,
     select_units, temporal_selections_for_source, AdmittedModels, CheckedUnit, EmittedUnit,
     FrontEndFailure, PackageEmissionLimits, ParseRequest, ParsedUnitSource, UnitCheckOptions,
 };
@@ -44,6 +44,7 @@ use crate::outcome::OutcomeDocument;
 use crate::limits::spine_limits::StageLimits;
 use crate::spine::RunRefusal;
 use crate::spine::{
+    check, check_units, package, package_with_temporal_selections,
     default_accounting, CompileRefusal, DependencyInput, SpineLimits, SpineStage, SuppliedLibrary,
     DEFAULT_WORK_UNITS,
 };
@@ -1108,7 +1109,7 @@ fn profile_aware_spine_check_retains_closure_and_distinct_wrong_kind() {
     )
     .expect("fixture model admits")
     .into_value();
-    let result = super::check_with_profile_catalog(
+    let result = crate::spine::check_with_profile_catalog(
         &parsed,
         super::ProfileCatalogInput {
             catalog: &catalog,
@@ -1203,7 +1204,7 @@ fn profile_aware_spine_check_admits_registered_finite_global_protocol() {
     )
     .expect("fixture model admits")
     .into_value();
-    let checked = super::check_with_profile_catalog(
+    let checked = crate::spine::check_with_profile_catalog(
         &parsed,
         super::ProfileCatalogInput {
             catalog: &catalog,
@@ -1278,7 +1279,7 @@ fn profile_aware_spine_check_refuses_an_omitted_protocol_definition() {
     )
     .expect("fixture model admits")
     .into_value();
-    let result = super::check_with_profile_catalog(
+    let result = crate::spine::check_with_profile_catalog(
         &parsed,
         super::ProfileCatalogInput {
             catalog: &catalog,
@@ -2398,7 +2399,7 @@ fn a_continued_protocol_refusal_has_no_subject_or_partial_reference_rows() {
     )
     .expect("the fixture model admits")
     .into_value();
-    let checked = super::check_for_continuation(
+    let checked = super::check_for_continuation::<fsl_package::UseEmissionBudget>(
         super::CheckSubject::from(&parsed),
         UnitCheckOptions::new(
             "fixture".to_owned(),
@@ -2462,7 +2463,7 @@ fn check_units_continues_past_a_protocol_refusal_only_when_asked() {
         )
         .expect("the fixture model admits")
         .into_value();
-        check_units_controlled(
+        check_units_controlled::<fsl_package::UseEmissionBudget>(
             &admitted,
             UnitCheckOptions::new(
                 "fixture".to_owned(),
@@ -4948,7 +4949,7 @@ fn the_recompile_checks_under_the_given_check_mode() {
         )
         .expect("no model is selected")
         .into_value();
-        check_units_controlled(
+        check_units_controlled::<fsl_package::UseEmissionBudget>(
             &admitted,
             UnitCheckOptions {
                 check_mode,
@@ -5020,7 +5021,7 @@ fn library_packages_are_charged_as_each_is_emitted() {
         )
         .expect("no model is selected")
         .into_value();
-        check_units_controlled(
+        check_units_controlled::<fsl_package::UseEmissionBudget>(
             &admitted,
             UnitCheckOptions::new(
                 "fixture".to_owned(),

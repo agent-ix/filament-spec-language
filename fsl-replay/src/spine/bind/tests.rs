@@ -106,7 +106,7 @@ fn compile(functions: &str) -> Unit {
 
 /// The caller's one admission of `unit`'s emitted bytes.
 fn admit(unit: &Unit) -> Box<CheckedPackageV2> {
-    let evidence = admission_evidence(
+    let evidence = crate::spine::admission_evidence(
         &unit.models,
         &unit.checked,
         &unit.emitted,

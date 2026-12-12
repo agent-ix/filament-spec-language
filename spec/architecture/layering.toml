@@ -313,14 +313,14 @@ core = true
 normal = [
     "filament-canonical", "filament-checked", "filament-contract-model",
     "filament-exact", "filament-semantic-value", "filament-walk",
-    "fsl-cst", "fsl-eval", "fsl-forms", "fsl-foundation", "fsl-package",
+    "fsl-cst", "fsl-eval", "fsl-forms", "fsl-foundation", "fsl-package-read",
     "fsl-package-base", "fsl-route", "fsl-semantics",
 ]
 exact_normal = [
     "base64", "filament-canonical", "filament-checked",
     "filament-contract-model", "filament-exact", "filament-semantic-value",
     "filament-walk", "fsl-cst",
-    "fsl-eval", "fsl-forms", "fsl-foundation", "fsl-package",
+    "fsl-eval", "fsl-forms", "fsl-foundation", "fsl-package-read",
     "fsl-package-base", "fsl-route", "fsl-semantics", "ix-trace-rs", "jsonschema",
     "serde", "serde_json", "thiserror",
 ]
@@ -938,28 +938,28 @@ layer = "5"
 core = true
 normal = [
     "fsl-eval-kernel",
+    "filament-contract-model",
     "filament-eval",
     "filament-exact",
     "filament-observation",
     "filament-semantic-value",
     "filament-walk",
     "fsl-foundation",
-    "fsl-package",
     "fsl-package-base",
     "fsl-package-read",
     "fsl-semantics",
     "filament-canonical",
 ]
-dev = ["filament-specification-qualification", "fsl-cst", "fsl-forms", "fsl-model-intake", "fsl-proptest-policy"]
+dev = ["fsl-package", "filament-specification-qualification", "fsl-cst", "fsl-forms", "fsl-model-intake", "fsl-proptest-policy"]
 build = []
 exact_normal = [
+    "filament-contract-model",
     "filament-eval",
     "filament-exact",
     "filament-observation",
     "filament-semantic-value",
     "filament-walk",
     "fsl-foundation",
-    "fsl-package",
     "fsl-package-base",
     "fsl-package-read",
     "fsl-semantics",
@@ -1581,14 +1581,14 @@ normal = [
     "filament-canonical", "filament-checked", "filament-contract-model",
     "filament-eval", "filament-exact", "filament-observation",
     "filament-semantic-value", "fsl-cst", "fsl-eval", "fsl-forms",
-    "fsl-foundation", "fsl-package", "fsl-package-base", "fsl-replay-base",
+    "fsl-foundation", "fsl-package", "fsl-package-base", "fsl-package-read", "fsl-replay-base",
     "fsl-route", "fsl-semantics", "fsl-source", "quire-rs",
 ]
 exact_normal = [
     "base64", "filament-canonical", "filament-checked",
     "filament-contract-model", "filament-eval", "filament-exact",
     "filament-observation", "filament-semantic-value", "fsl-cst", "fsl-eval",
-    "fsl-forms", "fsl-foundation", "fsl-package", "fsl-package-base",
+    "fsl-forms", "fsl-foundation", "fsl-package", "fsl-package-base", "fsl-package-read",
     "fsl-replay-base", "fsl-route", "fsl-semantics", "fsl-source", "ix-trace-rs",
     "quire-rs", "serde", "serde_json", "serde_path_to_error", "thiserror",
 ]

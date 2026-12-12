@@ -974,6 +974,22 @@ pub struct TraceInput<'a, P: FamilyPayload> {
     cancel: &'a Cancel,
 }
 
+/// The ordinary entry polls cancellation before entering the common trace
+/// path. Explicit selections and typed subjects enter that path directly.
+pub fn prepare_ordinary_model_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexample>>(
+    wire: ReplayRequestWire,
+    packages: &'a ModelPackageInput,
+    evidence: ModelTraceEvidence<'a, P>,
+    reference_budget: Option<ReferenceBudget>,
+    replay_limits: ReplayLimits,
+    cancel: &'a Cancel,
+) -> Result<SourceRequest<'a, TraceInput<'a, P>>, ReplayRefusal> {
+    poll_cancel(cancel)?;
+    prepare_model_trace(
+        wire, packages, None, evidence, reference_budget, &[], replay_limits, cancel,
+    )
+}
+
 /// Validate the target before recompiling the source request.
 #[implements("FR-071-AC-34", "FR-128-AC-19", "FR-128-AC-20")]
 pub fn prepare_model_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexample>>(
