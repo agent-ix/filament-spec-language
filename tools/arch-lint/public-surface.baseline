@@ -43102,9 +43102,9 @@ baseline	fsl-replay	method	protocol_analysis::artifact::AssessedRoot::record
 origin	fsl-replay	method	protocol_analysis::artifact::AssessedRoot::recording_record_funded
 baseline	fsl-replay	method	protocol_analysis::artifact::AssessedRoot::recording_record_funded
 origin	fsl-replay	method	protocol_analysis::artifact::AssessedRootDraft::read_wire
-baseline	fsl-replay	method	protocol_analysis::artifact::AssessedRootDraft::read_wire
+baseline	fsl-replay	function	protocol_analysis::artifact::read_assessed_root	replaces	fsl-replay	method	protocol_analysis::artifact::AssessedRootDraft::read_wire
 origin	fsl-replay	method	protocol_analysis::artifact::AssessedRootDraft::recording_copy_funded
-baseline	fsl-replay	method	protocol_analysis::artifact::AssessedRootDraft::recording_copy_funded
+baseline	fsl-replay	function	protocol_analysis::artifact::copy_assessed_root_funded	replaces	fsl-replay	method	protocol_analysis::artifact::AssessedRootDraft::recording_copy_funded
 origin	fsl-replay	method	protocol_analysis::artifact::AssessedRootMember::path
 baseline	fsl-replay	method	protocol_analysis::artifact::AssessedRootMember::path
 origin	fsl-replay	method	protocol_analysis::artifact::ProjectionCounterexample::choice
@@ -73072,4 +73072,4 @@ baseline	fsl-replay	function	refinement::protocol_system::protocol_new	replaces	
 baseline	fsl-replay	function	refinement::protocol_system::protocol_binder_record_bytes	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::binder_record_bytes
 baseline	fsl-replay	function	refinement::protocol_system::protocol_assumption_fairness	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::assumption_fairness
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0xc4c674dbe5a9a395
+# active fingerprint: 0x3f1739ebc36fea61
