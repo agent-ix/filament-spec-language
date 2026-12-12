@@ -13,7 +13,7 @@ use fsl_replay::{Cancel, Value};
 use ix_trace_rs::implements;
 
 pub use fsl_engine_arms::value_check::{
-    check_value, manifest, replayed, ValueCounterexample, ValueOutcome, ValueRefusal, ValueReport,
+    check_value, manifest, ValueCounterexample, ValueOutcome, ValueRefusal, ValueReport,
     ValueRequest,
 };
 
