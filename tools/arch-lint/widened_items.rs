@@ -276,7 +276,9 @@ pub(crate) fn test_support_context(
     let mut scans = Vec::new();
     let mut reexports = BTreeMap::new();
     for (name, package) in &packages {
-        let scan = scan(&name.replace('-', "_"), &package.root)?;
+        // Only the facade has approved callers. Its registered test tree
+        // is checked separately. All other roots include gated code here.
+        let scan = scan_sources(&name.replace('-', "_"), &package.root, name != facade)?;
         reexports.extend(scan.aliases.clone());
         reexports.extend(scan.reexports.clone());
         scans.push((name, scan));
@@ -329,6 +331,7 @@ pub(crate) fn test_support_facade(
         // This separate contract forbids facade exports even behind cfg.
         item.attrs.clear();
         Collector {
+            include_gated: true,
             krate: &krate,
             module: absolute,
             caller: module.clone(),
@@ -349,6 +352,7 @@ pub(crate) fn test_support_facade(
         let mut caller = module.clone();
         caller.push(function.sig.ident.to_string());
         Collector {
+            include_gated: true,
             krate: &krate,
             module: absolute,
             caller,
@@ -473,7 +477,7 @@ fn packages(root: &Path) -> Result<WorkspacePackages, String> {
     })
 }
 
-fn sources(source_root: &Path) -> Result<Vec<Source>, String> {
+fn sources(source_root: &Path, include_gated: bool) -> Result<Vec<Source>, String> {
     if !source_root.is_dir() {
         return Ok(Vec::new());
     }
@@ -489,7 +493,7 @@ fn sources(source_root: &Path) -> Result<Vec<Source>, String> {
             .iter()
             .map(|part| part.to_string_lossy().into_owned())
             .collect();
-        if module
+        if !include_gated && module
             .iter()
             .any(|part| part == "tests" || part.ends_with("_tests"))
         {
@@ -511,13 +515,19 @@ fn sources(source_root: &Path) -> Result<Vec<Source>, String> {
 }
 
 fn scan(krate: &str, root: &Path) -> Result<Scan, String> {
+    scan_sources(krate, root, false)
+}
+
+#[implements("FR-059-AC-25")]
+fn scan_sources(krate: &str, root: &Path, include_gated: bool) -> Result<Scan, String> {
     let mut scan = Scan::default();
-    for source in sources(&root.join("src"))? {
+    for source in sources(&root.join("src"), include_gated)? {
         let mut module = vec![krate.to_owned()];
         module.extend(source.module.iter().cloned());
         let mut bindings = Bindings::default();
         bindings.visit_file(&source.file);
         Collector {
+            include_gated,
             krate,
             module,
             caller: source.module.clone(),
@@ -579,6 +589,7 @@ fn doc_hidden(attributes: &[syn::Attribute]) -> bool {
 }
 
 struct Collector<'a> {
+    include_gated: bool,
     krate: &'a str,
     module: Vec<String>,
     caller: Vec<String>,
@@ -635,7 +646,7 @@ macro_rules! declared {
     ($($visit:ident: $item:ty, $name:ident . $($ident:ident).+;)*) => {$(
         #[implements("FR-059-AC-25")]
         fn $visit(&mut self, item: &'ast $item) {
-            if walk::test_only(&item.attrs) {
+            if !self.include_gated && walk::test_only(&item.attrs) {
                 return;
             }
             self.declare(&item.vis, &item.attrs, &item.$($ident).+);
@@ -652,7 +663,7 @@ macro_rules! scoped {
     ($($visit:ident: $item:ty, $name:ident . $($ident:ident).+;)*) => {$(
         #[implements("FR-059-AC-25")]
         fn $visit(&mut self, item: &'ast $item) {
-            if walk::test_only(&item.attrs) {
+            if !self.include_gated && walk::test_only(&item.attrs) {
                 return;
             }
             self.caller.push(item.$($ident).+.to_string());
@@ -675,7 +686,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
 
     #[implements("FR-059-AC-25")]
     fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
-        if walk::test_only(&item.attrs) {
+        if !self.include_gated && walk::test_only(&item.attrs) {
             return;
         }
         self.declare(&item.vis, &item.attrs, &item.ident);
@@ -685,10 +696,10 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             .items
             .iter()
             .filter_map(|member| match member {
-                syn::TraitItem::Fn(function) if !walk::test_only(&function.attrs) => {
+                syn::TraitItem::Fn(function) if self.include_gated || !walk::test_only(&function.attrs) => {
                     Some(function.sig.ident.to_string())
                 }
-                syn::TraitItem::Const(constant) if !walk::test_only(&constant.attrs) => {
+                syn::TraitItem::Const(constant) if self.include_gated || !walk::test_only(&constant.attrs) => {
                     Some(constant.ident.to_string())
                 }
                 _ => None,
@@ -702,7 +713,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
 
     #[implements("FR-059-AC-25")]
     fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
-        if walk::test_only(&item.attrs) {
+        if !self.include_gated && walk::test_only(&item.attrs) {
             return;
         }
         self.declare(&item.vis, &item.attrs, &item.ident);
@@ -710,7 +721,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
         let previous = self.owner.replace(item.ident.to_string());
         for field in &item.fields {
             if let Some(name) = &field.ident {
-                if !walk::test_only(&field.attrs) {
+                if self.include_gated || !walk::test_only(&field.attrs) {
                     self.declare(&field.vis, &field.attrs, name);
                 }
             }
@@ -746,7 +757,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
 
     #[implements("FR-059-AC-25")]
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        if walk::test_only(&item.attrs) {
+        if !self.include_gated && walk::test_only(&item.attrs) {
             return;
         }
         self.declare(&item.vis, &item.attrs, &item.ident);
@@ -759,7 +770,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
 
     #[implements("FR-059-AC-25")]
     fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
-        if walk::test_only(&item.attrs) {
+        if !self.include_gated && walk::test_only(&item.attrs) {
             return;
         }
         let owner = match item.self_ty.as_ref() {
@@ -781,7 +792,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
     }
 
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
-        if walk::test_only(&item.attrs) {
+        if !self.include_gated && walk::test_only(&item.attrs) {
             return;
         }
         let public = matches!(item.vis, syn::Visibility::Public(_));
