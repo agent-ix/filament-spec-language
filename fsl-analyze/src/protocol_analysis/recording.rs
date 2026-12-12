@@ -15,10 +15,7 @@ fn project_native_recording_value<
 >(
     native: NativeSubject<'_, '_, M>,
     value: &T,
-) -> Result<
-    serde_json::Value,
-    fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
-> {
+) -> Result<serde_json::Value, fsl_replay::NativeProtocolPrefixRefusal> {
     fsl_replay::project_native_protocol_output(
         native.system,
         native.original,

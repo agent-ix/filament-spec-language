@@ -25,3 +25,6 @@ pub(crate) mod shared_world;
 #[cfg(test)]
 #[path = "../../fsl-analyze/tests/support/units.rs"]
 pub(crate) mod units;
+
+#[cfg(test)]
+use fsl_replay_base::limits::spine_limits::default_accounting as units_default_accounting;

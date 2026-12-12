@@ -104,7 +104,7 @@ pub trait ProbabilityFunding<'a>: fsl_eval::simulation::model::ModelRestoreBudge
         &mut self,
         key: &fsl_replay_base::product_action::ProbabilityProductKey,
         instance: &filament_exact::ObjectReference,
-        phase: fsl_replay_base::product_action::ActivationPhase,
+        phase: fsl_replay_base::probability_certificate::vocabulary::ActivationPhase,
         identity: IdentityLimits,
         cancel: &Cancel,
     ) -> Result<fsl_replay_base::product_action::ProbabilityProductKey, ModelKeyError>;
