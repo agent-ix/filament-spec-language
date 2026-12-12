@@ -44296,11 +44296,10 @@ baseline	fsl-replay	method	statistical::result_reader::StatisticalVerdictReadErr
 origin	fsl-replay	method	statistical::settle::NotStatisticalRequest::diagnostic
 baseline	fsl-replay	method	statistical::settle::NotStatisticalRequest::diagnostic
 origin	fsl-replay	method	statistical::settle::StatisticalRecord::category
-baseline	fsl-replay	method	statistical::settle::StatisticalRecord::category
+baseline	fsl-replay	method	statistical::settle::vocabulary::StatisticalRecord::category	replaces	fsl-replay	method	statistical::settle::StatisticalRecord::category
 origin	fsl-replay	method	statistical::settle::StatisticalRecord::into_terminal
-baseline	fsl-replay	method	statistical::settle::StatisticalRecord::into_terminal
 origin	fsl-replay	method	statistical::settle::StatisticalRecord::measured
-baseline	fsl-replay	method	statistical::settle::StatisticalRecord::measured
+baseline	fsl-replay	method	statistical::settle::vocabulary::StatisticalRecord::measured	replaces	fsl-replay	method	statistical::settle::StatisticalRecord::measured
 origin	fsl-replay	method	statistical::settle::UnsettledRefusal::allocation
 baseline	fsl-replay	method	statistical::settle::UnsettledRefusal::allocation
 baseline	fsl-replay	method	statistical::verdict::StatisticalConfidence::alpha	replaces	fsl-replay	method	statistical::StatisticalConfidence::alpha
@@ -73083,4 +73082,4 @@ baseline	fsl-replay	function	refinement::protocol_system::protocol_new	replaces	
 baseline	fsl-replay	function	refinement::protocol_system::protocol_binder_record_bytes	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::binder_record_bytes
 baseline	fsl-replay	function	refinement::protocol_system::protocol_assumption_fairness	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::assumption_fairness
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0xa3ba9e82f6487f1e
+# active fingerprint: 0x81a9bdd619f0c8c9

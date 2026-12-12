@@ -9,7 +9,7 @@
 //! outcome with no terminal record. No record carries an FR-242 truth or an
 //! FR-243 basis: the record has neither.
 
-use filament_semantic_value::catalog::{CatalogCode, Category};
+use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::{BackendId, RequestIndex};
@@ -35,65 +35,40 @@ pub use vocabulary::{NotStatisticalRequest, StatisticalRecord, SubjectLimits};
 const BROKEN: CatalogCode = CatalogCode::new("runtime_invariant", "established-invariant-broken");
 const NOT_YET: CatalogCode = CatalogCode::new("unsupported_construct", "not-yet-implemented");
 
-impl StatisticalRecord {
-    fn of(value: TerminalValue) -> Self {
-        Self {
-            value,
-            diagnostic: None,
-        }
+fn statistical_record_of(value: TerminalValue) -> StatisticalRecord {
+    StatisticalRecord {
+        value,
+        diagnostic: None,
     }
+}
 
-    fn failed(diagnostic: CatalogCode) -> Self {
-        Self {
-            value: TerminalValue::Failed,
-            diagnostic: Some(diagnostic),
-        }
+fn statistical_record_failed(diagnostic: CatalogCode) -> StatisticalRecord {
+    StatisticalRecord {
+        value: TerminalValue::Failed,
+        diagnostic: Some(diagnostic),
     }
+}
 
-    /// The record's FSpec FR-409 `measured` decision; `None` for every
-    /// record that is not `measured`.
-    #[implements("FR-192-AC-1")]
-    pub fn measured(&self) -> Option<Decision> {
-        match self.value.native_value() {
-            TerminalValue::Shared(_) => unreachable!("native_value resolves shared storage"),
-            TerminalValue::Measured(verdict) => Some(verdict.decision),
-            TerminalValue::Proved { .. }
-            | TerminalValue::ProofView(_)
-            | TerminalValue::Tested
-            | TerminalValue::Refuted
-            | TerminalValue::Declined { .. }
-            | TerminalValue::Unsupported(_)
-            | TerminalValue::Incomplete(_)
-            | TerminalValue::IncompleteShared(_)
-            | TerminalValue::Inconclusive(_)
-            | TerminalValue::Failed
-            | TerminalValue::SpillStorageFailed(_)
-            | TerminalValue::ToolFailed(_) => None,
-        }
-    }
-
-    /// The record's ADR-013 O-16 category.
-    pub fn category(&self) -> Category {
-        self.value.category()
-    }
-
-    /// This record as the FR-331 terminal record of the item at
-    /// `request_index`, produced by `backend`, with its diagnostic.
-    pub fn into_terminal(self, request_index: RequestIndex, backend: BackendId) -> TerminalRecord {
-        let record = if matches!(self.value.native_value(), TerminalValue::Refuted) {
-            // A hand-built `refuted` value keeps the record it always had.
-            refuted_record(request_index, backend, None)
-        } else {
-            settled_record(
-                request_index,
-                backend,
-                self.value,
-                SettledEvidence::default(),
-            )
-        };
-        let diagnostic = self.diagnostic.or(record.diagnostic());
-        record.with_diagnostic(diagnostic)
-    }
+/// `record` as the FR-331 terminal record of the item at `request_index`,
+/// produced by `backend`, with its diagnostic.
+pub fn statistical_terminal_record(
+    record: StatisticalRecord,
+    request_index: RequestIndex,
+    backend: BackendId,
+) -> TerminalRecord {
+    let terminal = if matches!(record.value.native_value(), TerminalValue::Refuted) {
+        // A hand-built `refuted` value keeps the record it always had.
+        refuted_record(request_index, backend, None)
+    } else {
+        settled_record(
+            request_index,
+            backend,
+            record.value,
+            SettledEvidence::default(),
+        )
+    };
+    let diagnostic = record.diagnostic.or(terminal.diagnostic());
+    terminal.with_diagnostic(diagnostic)
 }
 
 /// A refusal FR-192 settles with no terminal record.
@@ -184,18 +159,18 @@ pub fn settle_statistical(
                     && test.decision != Decision::Undecided(UndecidedCause::UndecidedSuccessor)
             }) =>
         {
-            StatisticalRecord::of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            statistical_record_of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
                 limit: ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples),
                 value: verdict.basis.samples,
                 required: None,
             }))
         }
         StatisticalOutcome::Completed(verdict) => {
-            StatisticalRecord::of(TerminalValue::Measured(verdict))
+            statistical_record_of(TerminalValue::Measured(verdict))
         }
         StatisticalOutcome::Stopped { stop, .. } => match stop {
             StatisticalStop::Limit { limit, value } => {
-                StatisticalRecord::of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                statistical_record_of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
                     limit: ModelCheckLimit::Statistical(limit),
                     value,
                     required: None,
@@ -205,36 +180,36 @@ pub fn settle_statistical(
                 limit,
                 value,
                 required,
-            } => StatisticalRecord::of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            } => statistical_record_of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
                 limit: ModelCheckLimit::Statistical(limit),
                 value,
                 required: Some(required),
             })),
-            StatisticalStop::FamilyIncomplete(cause) => StatisticalRecord::of(
+            StatisticalStop::FamilyIncomplete(cause) => statistical_record_of(
                 TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause)),
             ),
-            StatisticalStop::FamilyIncompleteShared(cause) => StatisticalRecord::of(
+            StatisticalStop::FamilyIncompleteShared(cause) => statistical_record_of(
                 TerminalValue::Incomplete(IncompleteCause::SharedFamilySemanticIncomplete(cause)),
             ),
             StatisticalStop::Expansion(stop) => expansion_stop(&stop, subject)?,
-            StatisticalStop::IdleTailUndecided(stop) => StatisticalRecord::of(
+            StatisticalStop::IdleTailUndecided(stop) => statistical_record_of(
                 TerminalValue::Incomplete(IncompleteCause::IdleTailUndecided(stop)),
             ),
             StatisticalStop::AutomatonStates { value } => {
-                StatisticalRecord::of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                statistical_record_of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
                     limit: ModelCheckLimit::MaxAutomatonStates,
                     value,
                     required: None,
                 }))
             }
             StatisticalStop::Cancelled(source) => {
-                StatisticalRecord::of(TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                statistical_record_of(TerminalValue::Incomplete(IncompleteCause::Cancelled {
                     source,
                 }))
             }
         },
         StatisticalOutcome::Unsupported { cause, .. } => {
-            StatisticalRecord::of(TerminalValue::Unsupported(match cause {
+            statistical_record_of(TerminalValue::Unsupported(match cause {
                 StatisticalUnsupported::NotMarkov(cause) => UnavailabilityCause::NotMarkov(cause),
                 StatisticalUnsupported::TotalAboveDrawRange { total } => {
                     UnavailabilityCause::TotalAboveDrawRange { total }
@@ -265,7 +240,7 @@ fn expansion_stop(
         return Err(UnsettledRefusal::NativeConstruction(*stop));
     }
     let reached = |limit, value| {
-        StatisticalRecord::of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+        statistical_record_of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit,
             value,
             required: None,
@@ -280,8 +255,8 @@ fn expansion_stop(
             ModelCheckLimit::MaxCandidates,
             subject.expansion.max_candidates,
         ),
-        None if stop.is_internal_failure() => StatisticalRecord::failed(BROKEN),
-        None => StatisticalRecord::failed(stop.cause),
+        None if stop.is_internal_failure() => statistical_record_failed(BROKEN),
+        None => statistical_record_failed(stop.cause),
     })
 }
 
@@ -296,7 +271,7 @@ pub fn settle_statistical_refusal(
     refusal: StatisticalRefusal,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
     let request = |refusal| {
-        StatisticalRecord::of(TerminalValue::Unsupported(
+        statistical_record_of(TerminalValue::Unsupported(
             UnavailabilityCause::StatisticalRequest(refusal),
         ))
     };
@@ -332,16 +307,16 @@ pub fn settle_statistical_refusal(
             request(StatisticalRequestRefusal::MissingConfidence)
         }
         StatisticalRefusal::Workers => return Err(UnsettledRefusal::Workers),
-        StatisticalRefusal::ConfidenceBeyondPrecision => StatisticalRecord::of(
+        StatisticalRefusal::ConfidenceBeyondPrecision => statistical_record_of(
             TerminalValue::Unsupported(UnavailabilityCause::ConfidenceBeyondPrecision),
         ),
-        StatisticalRefusal::NoTest => StatisticalRecord::of(TerminalValue::Inconclusive(
+        StatisticalRefusal::NoTest => statistical_record_of(TerminalValue::Inconclusive(
             InconclusiveCause::NoInitialState,
         )),
         StatisticalRefusal::NoInstance => {
-            StatisticalRecord::of(TerminalValue::Inconclusive(InconclusiveCause::NoInstance))
+            statistical_record_of(TerminalValue::Inconclusive(InconclusiveCause::NoInstance))
         }
-        StatisticalRefusal::Internal(fault) => StatisticalRecord::failed(fault.catalog_code()),
+        StatisticalRefusal::Internal(fault) => statistical_record_failed(fault.catalog_code()),
     })
 }
 
@@ -353,19 +328,19 @@ fn settle_on_each(read: OnEachRead) -> Result<StatisticalRecord, UnsettledRefusa
     use ProbabilityDocumentError as Document;
     let not_yet = || StatisticalRecord {
         diagnostic: Some(NOT_YET),
-        ..StatisticalRecord::of(TerminalValue::Unsupported(UnavailabilityCause::Disposition))
+        ..statistical_record_of(TerminalValue::Unsupported(UnavailabilityCause::Disposition))
     };
     let cancelled = |source| {
-        StatisticalRecord::of(TerminalValue::Incomplete(IncompleteCause::Cancelled {
+        statistical_record_of(TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source,
         }))
     };
     Ok(match read {
-        OnEachRead::NoInitialState => StatisticalRecord::of(TerminalValue::Inconclusive(
+        OnEachRead::NoInitialState => statistical_record_of(TerminalValue::Inconclusive(
             InconclusiveCause::NoInitialState,
         )),
         OnEachRead::NoInstance => {
-            StatisticalRecord::of(TerminalValue::Inconclusive(InconclusiveCause::NoInstance))
+            statistical_record_of(TerminalValue::Inconclusive(InconclusiveCause::NoInstance))
         }
         OnEachRead::Unimplemented => not_yet(),
         OnEachRead::Admission(_) => return Err(UnsettledRefusal::Admission),
@@ -379,14 +354,14 @@ fn settle_on_each(read: OnEachRead) -> Result<StatisticalRecord, UnsettledRefusa
         OnEachRead::Document(Document::Graph(Graph::RequiresBound)) => {
             return Err(UnsettledRefusal::RequiresBound)
         }
-        OnEachRead::Document(Document::Graph(Graph::ExtentLimit)) => StatisticalRecord::of(
+        OnEachRead::Document(Document::Graph(Graph::ExtentLimit)) => statistical_record_of(
             TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
         ),
-        OnEachRead::Document(Document::Graph(Graph::NoInitialState)) => StatisticalRecord::of(
+        OnEachRead::Document(Document::Graph(Graph::NoInitialState)) => statistical_record_of(
             TerminalValue::Inconclusive(InconclusiveCause::NoInitialState),
         ),
         OnEachRead::Document(Document::Graph(Graph::NoInstance)) => {
-            StatisticalRecord::of(TerminalValue::Inconclusive(InconclusiveCause::NoInstance))
+            statistical_record_of(TerminalValue::Inconclusive(InconclusiveCause::NoInstance))
         }
         OnEachRead::Document(
             Document::Graph(
@@ -394,7 +369,7 @@ fn settle_on_each(read: OnEachRead) -> Result<StatisticalRecord, UnsettledRefusa
             )
             | Document::Unsupported,
         ) => not_yet(),
-        OnEachRead::Document(_) => StatisticalRecord::failed(BROKEN),
+        OnEachRead::Document(_) => statistical_record_failed(BROKEN),
     })
 }
 
@@ -412,7 +387,7 @@ fn predicate_refused(outcome: ClauseOutcome) -> Result<StatisticalRecord, Unsett
         outcome @ ClauseOutcome::Allocation { .. } => {
             Err(UnsettledRefusal::PredicateRefused(outcome))
         }
-        ClauseOutcome::FamilyIncomplete(cause) => Ok(StatisticalRecord::of(
+        ClauseOutcome::FamilyIncomplete(cause) => Ok(statistical_record_of(
             TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause)),
         )),
         _ => unreachable!("the borrowed classifier settled every other predicate outcome"),
@@ -430,7 +405,7 @@ fn predicate_shared(
     if matches!(outcome.as_ref(), ClauseOutcome::FamilyIncomplete(_)) {
         let retained = crate::proof_result::RetainedClauseSemanticIncomplete::new(outcome)
             .map_err(UnsettledRefusal::PredicateShared)?;
-        return Ok(StatisticalRecord::of(TerminalValue::Incomplete(
+        return Ok(statistical_record_of(TerminalValue::Incomplete(
             IncompleteCause::RetainedFamilySemanticIncomplete(retained),
         )));
     }
@@ -443,14 +418,14 @@ fn predicate_record(outcome: &ClauseOutcome) -> Option<StatisticalRecord> {
     Some(match outcome {
         ClauseOutcome::Allocation { .. } | ClauseOutcome::FamilyIncomplete(_) => return None,
         ClauseOutcome::KernelRefused(refusal) => match (refusal.code(), refusal.cause()) {
-            (Some(code), Some(cause)) => StatisticalRecord::failed(CatalogCode::new(code, cause)),
-            _ => StatisticalRecord::failed(BROKEN),
+            (Some(code), Some(cause)) => statistical_record_failed(CatalogCode::new(code, cause)),
+            _ => statistical_record_failed(BROKEN),
         },
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => {
-            StatisticalRecord::failed(*code)
+            statistical_record_failed(*code)
         }
         ClauseOutcome::Incomplete(incomplete) => {
-            StatisticalRecord::of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            statistical_record_of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
                 limit: ModelCheckLimit::EvaluationMeter {
                     counter: incomplete.limit_kind,
                 },
@@ -460,13 +435,14 @@ fn predicate_record(outcome: &ClauseOutcome) -> Option<StatisticalRecord> {
         }
         ClauseOutcome::KernelUndefined(_)
         | ClauseOutcome::FamilyUndefined(_)
-        | ClauseOutcome::NotBoolean => StatisticalRecord::failed(BROKEN),
+        | ClauseOutcome::NotBoolean => statistical_record_failed(BROKEN),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use filament_exact::{CancelCause, Integer, Rational, ScalarLimits};
+    use filament_semantic_value::catalog::Category;
     use filament_semantic_value::catalog::InternalFault;
     use filament_semantic_value::model_transition::ModelTransition;
     use filament_semantic_value::selection::DefinitionRef;
@@ -498,7 +474,7 @@ mod tests {
         }
         .cap_certification_from_bytes();
         let prefix = (owner.work_units(), owner.output_bytes());
-        let record = StatisticalRecord::of(value);
+        let record = statistical_record_of(value);
         assert_eq!(record.measured(), None);
         assert_eq!(record.category(), Category::Success);
         assert_eq!(
@@ -617,7 +593,8 @@ mod tests {
         };
         assert_eq!(record.measured(), Some(Decision::Rejected));
         assert_eq!(record.category(), Category::Violation);
-        let terminal = record.into_terminal(RequestIndex::new(0), BackendId::new("en-4"));
+        let terminal =
+            statistical_terminal_record(record, RequestIndex::new(0), BackendId::new("en-4"));
         assert!(std::ptr::eq(terminal.value(), original.native_value()));
         let TerminalValue::Shared(actual) = terminal.into_value() else {
             panic!("terminal conversion must keep the original retained source");
@@ -663,7 +640,8 @@ mod tests {
 
     /// `record`'s outcome item, as the wire writes it.
     fn wire(record: StatisticalRecord) -> serde_json::Value {
-        let mut terminal = record.into_terminal(RequestIndex::new(0), BackendId::new("en-4"));
+        let mut terminal =
+            statistical_terminal_record(record, RequestIndex::new(0), BackendId::new("en-4"));
         serde_json::to_value(OutcomeItem::from_terminal(&mut terminal)).expect("an item")
     }
 
@@ -1032,7 +1010,8 @@ mod tests {
         )));
         assert!(matches!(internal.value, TerminalValue::Failed));
         assert_eq!(internal.diagnostic, Some(BROKEN));
-        let mut terminal = internal.into_terminal(RequestIndex::new(0), BackendId::new("en-4"));
+        let mut terminal =
+            statistical_terminal_record(internal, RequestIndex::new(0), BackendId::new("en-4"));
         assert_eq!(terminal.diagnostic(), Some(BROKEN));
         let json = serde_json::to_value(OutcomeItem::from_terminal(&mut terminal)).unwrap();
         assert_eq!(json["result"], "failed");
@@ -1336,8 +1315,11 @@ mod tests {
     #[test]
     fn a_measured_item_writes_its_decision_and_no_basis() {
         let item = |decision| {
-            let mut record = settle(completed(decision))
-                .into_terminal(RequestIndex::new(0), BackendId::new("en-4"));
+            let mut record = statistical_terminal_record(
+                settle(completed(decision)),
+                RequestIndex::new(0),
+                BackendId::new("en-4"),
+            );
             OutcomeItem::from_terminal(&mut record)
         };
         let rejected = item(Decision::Rejected);

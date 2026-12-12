@@ -475,8 +475,9 @@ does the reader `DigitalProductKeyInput::read`, now the extension trait
 supply, the protocol trace run and end, the closure and protocol certificate
 requests and the state-record refusal are base data. `ReadDocument` and
 `ReproducedContractViolation` stay above, as stated for the operation-contract
-data. `HandoffSupply::admit_package` stays above as a separate `impl` block
-and becomes a free function at extraction. The new files stay under their
+data. `admit_handoff_package` and its private reader helper stay above as
+free functions in `model_check::replay`; no admission method remains on the
+base supply. The new files stay under their
 parents' FR-1051 classes: `certificate/closure/vocabulary.rs`,
 `contract_check/vocabulary.rs` and `model_check/replay/vocabulary.rs` are
 checker code (`certificate/**`, `contract_check/**`, `model_check/replay/**`).
@@ -579,8 +580,12 @@ it and adds no new path. A hand-built `StepSimulationSettlement` or
 `StatisticalRecord` with a `refuted` value still settles `refuted`, with no
 replay result, as before: both route that one value through `refuted_record`
 and every other value through `settled_record`. `statistical::settle` belongs to
-the settle crate (ADR-040), so `StatisticalRecord::into_terminal` needs no
-engine widening.
+the settle crate (ADR-040). The routing is the free function
+`statistical_terminal_record` written in `statistical::settle` and exported
+from the settle facade, so it needs no engine widening. `StatisticalRecord`'s
+stored readings `measured` and `category` are inherent methods beside the type
+in `statistical::settle::vocabulary`; its private builders `of` and `failed`
+are private free functions in `statistical::settle`.
 
 **Tests above rank 0 that call a base member the kit does not widen.** Left for
 the checked lane's test-move work, each building a record without a backend
