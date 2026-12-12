@@ -7,7 +7,19 @@ use ix_trace_rs::trace;
 
 fn native_ready(
     stop: Option<u8>,
-    consume: impl FnOnce(&mut Builder<'_, '_, '_>, usize, &DState, &Trajectory, &[Window]),
+    consume: impl FnOnce(
+        &mut Builder<
+            '_,
+            '_,
+            '_,
+            '_,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        >,
+        usize,
+        &DState,
+        &Trajectory,
+        &[Window],
+    ),
 ) {
     native_ready_with_bound(stop, 3, consume)
 }
@@ -15,7 +27,19 @@ fn native_ready(
 fn native_ready_with_bound(
     stop: Option<u8>,
     legal_until: u64,
-    consume: impl FnOnce(&mut Builder<'_, '_, '_>, usize, &DState, &Trajectory, &[Window]),
+    consume: impl FnOnce(
+        &mut Builder<
+            '_,
+            '_,
+            '_,
+            '_,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        >,
+        usize,
+        &DState,
+        &Trajectory,
+        &[Window],
+    ),
 ) {
     let world = crate::timed_world::mixed_due_draw_world_with(
         crate::timed_hand_models::PROFILES,
@@ -42,6 +66,7 @@ fn native_ready_with_bound(
         &ExactProbLimits::default(),
         &cancel,
         Some(false),
+        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
     )
     .unwrap();
     let local = builder
@@ -309,6 +334,7 @@ fn native_undefined_policy_from(
         &ExactProbLimits::default(),
         &cancel,
         Some(false),
+        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
     )
     .unwrap();
     let mut state = DState {
@@ -389,7 +415,13 @@ fn native_undefined_policy_from(
 }
 
 fn native_policy_move(
-    builder: &mut Builder<'_, '_, '_>,
+    builder: &mut Builder<
+        '_,
+        '_,
+        '_,
+        '_,
+        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+    >,
     at: usize,
     state: &DState,
 ) -> Step<Vec<Planned>> {
@@ -563,6 +595,7 @@ fn native_automatic_given_path(world: &crate::timed_world::World) -> UndefinedPa
         &ExactProbLimits::default(),
         &cancel,
         Some(false),
+        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
     )
     .unwrap();
     match builder.explore() {
@@ -655,6 +688,7 @@ fn automatic_given_distribution_keeps_distinct_complete_physical_chains() {
         &ExactProbLimits::default(),
         &cancel,
         Some(false),
+        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
     )
     .unwrap();
     let initial = builder

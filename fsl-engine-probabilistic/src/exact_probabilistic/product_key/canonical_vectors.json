@@ -1,0 +1,231 @@
+{
+  "digital": [
+    {
+      "name": "plain",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":2,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],2,3],[["model/type/Clock","a",["model/object","receiver"]],1,4]],"deadline":null,"tail":"running","monitor":null,"accumulator":null,"pending":null,"elapsed":null,"window":null},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"digital\",{\"state\":\"ready\"},\"ms\",\"2\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"1\",\"4\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"2\",\"3\"]],null,\"running\"]],null,null,null]"
+    },
+    {
+      "name": "deadline",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":2,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],2,3],[["model/type/Clock","a",["model/object","receiver"]],1,4]],"deadline":[2,1],"tail":"running","monitor":null,"accumulator":null,"pending":null,"elapsed":null,"window":null},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"digital\",{\"state\":\"ready\"},\"ms\",\"2\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"1\",\"4\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"2\",\"3\"]],[\"deadline\",\"2\",\"1\"],\"running\"]],null,null,null]"
+    },
+    {
+      "name": "deadline past its cap",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":2,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],2,3],[["model/type/Clock","a",["model/object","receiver"]],1,4]],"deadline":[2,4],"tail":"running","monitor":null,"accumulator":null,"pending":null,"elapsed":null,"window":null},
+      "expected": null
+    },
+    {
+      "name": "deadline limit overflow",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":2,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],2,3],[["model/type/Clock","a",["model/object","receiver"]],1,4]],"deadline":[18446744073709551615,0],"tail":"running","monitor":null,"accumulator":null,"pending":null,"elapsed":null,"window":null},
+      "expected": null
+    },
+    {
+      "name": "elapsed null",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":2,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],2,3],[["model/type/Clock","a",["model/object","receiver"]],1,4]],"deadline":null,"tail":"running","monitor":null,"accumulator":null,"pending":null,"elapsed":[4,null],"window":null},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"digital\",{\"state\":\"ready\"},\"ms\",\"2\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"1\",\"4\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"2\",\"3\"]],[\"elapsed\",\"4\",null],\"running\"]],null,null,null]"
+    },
+    {
+      "name": "elapsed value",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":2,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],2,3],[["model/type/Clock","a",["model/object","receiver"]],1,4]],"deadline":null,"tail":"running","monitor":null,"accumulator":null,"pending":null,"elapsed":[4,5],"window":null},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"digital\",{\"state\":\"ready\"},\"ms\",\"2\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"1\",\"4\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"2\",\"3\"]],[\"elapsed\",\"4\",\"5\"],\"running\"]],null,null,null]"
+    },
+    {
+      "name": "elapsed past its cap",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":2,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],2,3],[["model/type/Clock","a",["model/object","receiver"]],1,4]],"deadline":null,"tail":"running","monitor":null,"accumulator":null,"pending":null,"elapsed":[4,6],"window":null},
+      "expected": null
+    },
+    {
+      "name": "window clock",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":2,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],2,3],[["model/type/Clock","a",["model/object","receiver"]],1,4]],"deadline":null,"tail":"running","monitor":null,"accumulator":null,"pending":null,"elapsed":null,"window":[3,2]},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"digital\",{\"state\":\"ready\"},\"ms\",\"2\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"1\",\"4\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"2\",\"3\"]],[\"window\",\"3\",\"2\"],\"running\"]],null,null,null]"
+    },
+    {
+      "name": "window past its cap",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":2,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],2,3],[["model/type/Clock","a",["model/object","receiver"]],1,4]],"deadline":null,"tail":"running","monitor":null,"accumulator":null,"pending":null,"elapsed":null,"window":[3,5]},
+      "expected": null
+    },
+    {
+      "name": "deadline and window",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":2,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],2,3],[["model/type/Clock","a",["model/object","receiver"]],1,4]],"deadline":[2,1],"tail":"running","monitor":null,"accumulator":null,"pending":null,"elapsed":null,"window":[3,2]},
+      "expected": null
+    },
+    {
+      "name": "elapsed and window",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":2,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],2,3],[["model/type/Clock","a",["model/object","receiver"]],1,4]],"deadline":null,"tail":"running","monitor":null,"accumulator":null,"pending":null,"elapsed":[4,null],"window":[3,2]},
+      "expected": null
+    },
+    {
+      "name": "scale zero",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":0,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],2,3],[["model/type/Clock","a",["model/object","receiver"]],1,4]],"deadline":null,"tail":"running","monitor":null,"accumulator":null,"pending":null,"elapsed":null,"window":null},
+      "expected": null
+    },
+    {
+      "name": "duplicate identity",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":2,"clocks":[[["model/type/Clock","a",["model/object","receiver"]],1,4],[["model/type/Clock","a",["model/object","receiver"]],2,4]],"deadline":null,"tail":"running","monitor":null,"accumulator":null,"pending":null,"elapsed":null,"window":null},
+      "expected": null
+    },
+    {
+      "name": "clock past its cap",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":2,"clocks":[[["model/type/Clock","a",["model/object","receiver"]],5,4]],"deadline":null,"tail":"running","monitor":null,"accumulator":null,"pending":null,"elapsed":null,"window":null},
+      "expected": null
+    },
+    {
+      "name": "clock identity of the wrong arity",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":2,"clocks":[[["a"],1,4]],"deadline":null,"tail":"running","monitor":null,"accumulator":null,"pending":null,"elapsed":null,"window":null},
+      "expected": null
+    },
+    {
+      "name": "a present monitor",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":2,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],2,3],[["model/type/Clock","a",["model/object","receiver"]],1,4]],"deadline":null,"tail":"running","monitor":["window",["pending","1","0"]],"accumulator":null,"pending":null,"elapsed":null,"window":null},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"digital\",{\"state\":\"ready\"},\"ms\",\"2\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"1\",\"4\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"2\",\"3\"]],null,\"running\"]],[\"window\",[\"pending\",\"1\",\"0\"]],null,null]"
+    },
+    {
+      "name": "monitor, accumulator, pending and binding",
+      "input": {"binding":["binding"],"discrete":{"state":"ready"},"unit":"ms","scale":2,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],2,3],[["model/type/Clock","a",["model/object","receiver"]],1,4]],"deadline":null,"tail":"running","monitor":["window",["pending","1","0"]],"accumulator":["accumulator","1"],"pending":["pending"],"elapsed":null,"window":null},
+      "expected": "[\"filament.probability-product-key/v1\",[\"binding\"],null,null,[\"filament.simulation.state-key/v1\",[\"digital\",{\"state\":\"ready\"},\"ms\",\"2\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"1\",\"4\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"2\",\"3\"]],null,\"running\"]],[\"window\",[\"pending\",\"1\",\"0\"]],[\"accumulator\",\"1\"],[\"pending\"]]"
+    },
+    {
+      "name": "each tail",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":2,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],2,3],[["model/type/Clock","a",["model/object","receiver"]],1,4]],"deadline":null,"tail":"idle-entry","monitor":null,"accumulator":null,"pending":null,"elapsed":null,"window":null},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"digital\",{\"state\":\"ready\"},\"ms\",\"2\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"1\",\"4\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"2\",\"3\"]],null,\"idle-entry\"]],null,null,null]"
+    },
+    {
+      "name": "tail",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":2,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],2,3],[["model/type/Clock","a",["model/object","receiver"]],1,4]],"deadline":null,"tail":"idle-ready","monitor":null,"accumulator":null,"pending":null,"elapsed":null,"window":null},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"digital\",{\"state\":\"ready\"},\"ms\",\"2\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"1\",\"4\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"2\",\"3\"]],null,\"idle-ready\"]],null,null,null]"
+    },
+    {
+      "name": "tail",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":2,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],2,3],[["model/type/Clock","a",["model/object","receiver"]],1,4]],"deadline":null,"tail":"idle-delayed","monitor":null,"accumulator":null,"pending":null,"elapsed":null,"window":null},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"digital\",{\"state\":\"ready\"},\"ms\",\"2\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"1\",\"4\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"2\",\"3\"]],null,\"idle-delayed\"]],null,null,null]"
+    },
+    {
+      "name": "tail",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":2,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],2,3],[["model/type/Clock","a",["model/object","receiver"]],1,4]],"deadline":null,"tail":"running","monitor":null,"accumulator":null,"pending":null,"elapsed":null,"window":null},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"digital\",{\"state\":\"ready\"},\"ms\",\"2\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"1\",\"4\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"2\",\"3\"]],null,\"running\"]],null,null,null]"
+    }
+  ],
+  "region": [
+    {
+      "name": "plain",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],4,["open",1,2]],[["model/type/Clock","a",["model/object","receiver"]],4,["open",0,1]]],"claim_clocks":[],"tail":"running","monitor":null,"accumulator":null,"pending":null,"corner":null},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"region\",{\"state\":\"ready\"},\"ms\",\"1\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"0\",\"4\",\"1\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"1\",\"4\",\"2\"]],null,\"running\"]],null,null,null]"
+    },
+    {
+      "name": "integer and saturated places",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","a",["model/object","receiver"]],4,["integer",2]],[["model/type/Clock","z",["model/object","receiver"]],4,["saturated"]]],"claim_clocks":[],"tail":"running","monitor":null,"accumulator":null,"pending":null,"corner":null},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"region\",{\"state\":\"ready\"},\"ms\",\"1\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"2\",\"4\",\"0\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"4\",\"4\",\"0\"]],null,\"running\"]],null,null,null]"
+    },
+    {
+      "name": "deadline claim",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],4,["open",1,2]],[["model/type/Clock","a",["model/object","receiver"]],4,["open",0,1]]],"claim_clocks":[["deadline",3,["integer",1]]],"tail":"running","monitor":null,"accumulator":null,"pending":null,"corner":null},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"region\",{\"state\":\"ready\"},\"ms\",\"1\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"0\",\"4\",\"1\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"1\",\"4\",\"2\"]],[\"deadline\",\"3\",\"1\",\"0\"],\"running\"]],null,null,null]"
+    },
+    {
+      "name": "deadline claim, open place",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],4,["open",1,2]],[["model/type/Clock","a",["model/object","receiver"]],4,["open",0,1]]],"claim_clocks":[["deadline",3,["open",0,3]]],"tail":"running","monitor":null,"accumulator":null,"pending":null,"corner":null},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"region\",{\"state\":\"ready\"},\"ms\",\"1\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"0\",\"4\",\"1\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"1\",\"4\",\"2\"]],[\"deadline\",\"3\",\"0\",\"3\"],\"running\"]],null,null,null]"
+    },
+    {
+      "name": "deadline claim overflow",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],4,["open",1,2]],[["model/type/Clock","a",["model/object","receiver"]],4,["open",0,1]]],"claim_clocks":[["deadline",18446744073709551615,["integer",1]]],"tail":"running","monitor":null,"accumulator":null,"pending":null,"corner":null},
+      "expected": null
+    },
+    {
+      "name": "elapsed claim without a place",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],4,["open",1,2]],[["model/type/Clock","a",["model/object","receiver"]],4,["open",0,1]]],"claim_clocks":[["elapsed",3,null]],"tail":"running","monitor":null,"accumulator":null,"pending":null,"corner":null},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"region\",{\"state\":\"ready\"},\"ms\",\"1\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"0\",\"4\",\"1\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"1\",\"4\",\"2\"]],[\"elapsed\",\"3\",null,\"0\"],\"running\"]],null,null,null]"
+    },
+    {
+      "name": "elapsed claim with a place",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],4,["open",1,2]],[["model/type/Clock","a",["model/object","receiver"]],4,["open",0,1]]],"claim_clocks":[["elapsed",3,["integer",1]]],"tail":"running","monitor":null,"accumulator":null,"pending":null,"corner":null},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"region\",{\"state\":\"ready\"},\"ms\",\"1\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"0\",\"4\",\"1\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"1\",\"4\",\"2\"]],[\"elapsed\",\"3\",\"1\",\"0\"],\"running\"]],null,null,null]"
+    },
+    {
+      "name": "commit claim",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],4,["open",1,2]],[["model/type/Clock","a",["model/object","receiver"]],4,["open",0,1]]],"claim_clocks":[["commit",2,["integer",1]]],"tail":"running","monitor":null,"accumulator":null,"pending":null,"corner":null},
+      "expected": null
+    },
+    {
+      "name": "two claim clocks",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],4,["open",1,2]],[["model/type/Clock","a",["model/object","receiver"]],4,["open",0,1]]],"claim_clocks":[["deadline",3,["integer",1]],["elapsed",3,null]],"tail":"running","monitor":null,"accumulator":null,"pending":null,"corner":null},
+      "expected": null
+    },
+    {
+      "name": "non-consecutive classes without a window monitor",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","a",["model/object","receiver"]],5,["open",0,1]],[["model/type/Clock","z",["model/object","receiver"]],5,["open",1,3]]],"claim_clocks":[],"tail":"running","monitor":null,"accumulator":null,"pending":null,"corner":null},
+      "expected": null
+    },
+    {
+      "name": "non-consecutive classes under a window monitor",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","a",["model/object","receiver"]],5,["open",0,1]],[["model/type/Clock","z",["model/object","receiver"]],5,["open",1,3]]],"claim_clocks":[],"tail":"running","monitor":["window",["pending","1","0"]],"accumulator":null,"pending":null,"corner":null},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"region\",{\"state\":\"ready\"},\"ms\",\"1\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"0\",\"5\",\"1\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"1\",\"5\",\"3\"]],null,\"running\"]],[\"window\",[\"pending\",\"1\",\"0\"]],null,null]"
+    },
+    {
+      "name": "a present non-window monitor",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],4,["open",1,2]],[["model/type/Clock","a",["model/object","receiver"]],4,["open",0,1]]],"claim_clocks":[],"tail":"running","monitor":["deadline","eventually","pending"],"accumulator":null,"pending":null,"corner":null},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"region\",{\"state\":\"ready\"},\"ms\",\"1\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"0\",\"4\",\"1\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"1\",\"4\",\"2\"]],null,\"running\"]],[\"deadline\",\"eventually\",\"pending\"],null,null]"
+    },
+    {
+      "name": "a window monitor",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],4,["open",1,2]],[["model/type/Clock","a",["model/object","receiver"]],4,["open",0,1]]],"claim_clocks":[],"tail":"running","monitor":["window",["pending","1","0"]],"accumulator":null,"pending":null,"corner":null},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"region\",{\"state\":\"ready\"},\"ms\",\"1\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"0\",\"4\",\"1\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"1\",\"4\",\"2\"]],null,\"running\"]],[\"window\",[\"pending\",\"1\",\"0\"]],null,null]"
+    },
+    {
+      "name": "accumulator, pending and binding",
+      "input": {"binding":["binding"],"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],4,["open",1,2]],[["model/type/Clock","a",["model/object","receiver"]],4,["open",0,1]]],"claim_clocks":[],"tail":"running","monitor":null,"accumulator":["accumulator","1"],"pending":["pending"],"corner":null},
+      "expected": "[\"filament.probability-product-key/v1\",[\"binding\"],null,null,[\"filament.simulation.state-key/v1\",[\"region\",{\"state\":\"ready\"},\"ms\",\"1\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"0\",\"4\",\"1\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"1\",\"4\",\"2\"]],null,\"running\"]],null,[\"accumulator\",\"1\"],[\"pending\"]]"
+    },
+    {
+      "name": "scale zero",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":0,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],4,["open",1,2]],[["model/type/Clock","a",["model/object","receiver"]],4,["open",0,1]]],"claim_clocks":[],"tail":"running","monitor":null,"accumulator":null,"pending":null,"corner":null},
+      "expected": null
+    },
+    {
+      "name": "duplicate identity",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","a",["model/object","receiver"]],4,["open",0,1]],[["model/type/Clock","a",["model/object","receiver"]],4,["open",1,2]]],"claim_clocks":[],"tail":"running","monitor":null,"accumulator":null,"pending":null,"corner":null},
+      "expected": null
+    },
+    {
+      "name": "place past its cap",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","a",["model/object","receiver"]],2,["integer",2]]],"claim_clocks":[],"tail":"running","monitor":null,"accumulator":null,"pending":null,"corner":null},
+      "expected": null
+    },
+    {
+      "name": "corner",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],4,["open",1,2]],[["model/type/Clock","a",["model/object","receiver"]],4,["open",0,1]]],"claim_clocks":[],"tail":"running","monitor":null,"accumulator":null,"pending":null,"corner":{"coordinates":[12,13],"ticks_per_unit":8}},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"boundary-region\",{\"state\":\"ready\"},\"ms\",\"1\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"0\",\"4\",\"1\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"1\",\"4\",\"2\"]],null,\"running\",[\"13\",\"12\"]]],null,null,null]"
+    },
+    {
+      "name": "corner too short",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],4,["open",1,2]],[["model/type/Clock","a",["model/object","receiver"]],4,["open",0,1]]],"claim_clocks":[],"tail":"running","monitor":null,"accumulator":null,"pending":null,"corner":{"coordinates":[12],"ticks_per_unit":8}},
+      "expected": null
+    },
+    {
+      "name": "corner too long",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],4,["open",1,2]],[["model/type/Clock","a",["model/object","receiver"]],4,["open",0,1]]],"claim_clocks":[],"tail":"running","monitor":null,"accumulator":null,"pending":null,"corner":{"coordinates":[12,13,14],"ticks_per_unit":8}},
+      "expected": null
+    },
+    {
+      "name": "corner past a clock's cap",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],4,["open",1,2]],[["model/type/Clock","a",["model/object","receiver"]],4,["open",0,1]]],"claim_clocks":[],"tail":"running","monitor":null,"accumulator":null,"pending":null,"corner":{"coordinates":[33,13],"ticks_per_unit":8}},
+      "expected": null
+    },
+    {
+      "name": "corner with no ticks",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],4,["open",1,2]],[["model/type/Clock","a",["model/object","receiver"]],4,["open",0,1]]],"claim_clocks":[],"tail":"running","monitor":null,"accumulator":null,"pending":null,"corner":{"coordinates":[0,0],"ticks_per_unit":0}},
+      "expected": null
+    },
+    {
+      "name": "corner with a deadline claim",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],4,["open",1,2]],[["model/type/Clock","a",["model/object","receiver"]],4,["open",0,1]]],"claim_clocks":[["deadline",3,["integer",1]]],"tail":"running","monitor":null,"accumulator":null,"pending":null,"corner":{"coordinates":[12,13,8],"ticks_per_unit":8}},
+      "expected": "[\"filament.probability-product-key/v1\",null,null,null,[\"filament.simulation.state-key/v1\",[\"boundary-region\",{\"state\":\"ready\"},\"ms\",\"1\",[[[\"model/type/Clock\",\"a\",[\"model/object\",\"receiver\"]],\"0\",\"4\",\"1\"],[[\"model/type/Clock\",\"z\",[\"model/object\",\"receiver\"]],\"1\",\"4\",\"2\"]],[\"deadline\",\"3\",\"1\",\"0\"],\"running\",[\"13\",\"12\",\"8\"]]],null,null,null]"
+    },
+    {
+      "name": "corner with an elapsed claim",
+      "input": {"binding":null,"discrete":{"state":"ready"},"unit":"ms","scale":1,"clocks":[[["model/type/Clock","z",["model/object","receiver"]],4,["open",1,2]],[["model/type/Clock","a",["model/object","receiver"]],4,["open",0,1]]],"claim_clocks":[["elapsed",3,null]],"tail":"running","monitor":null,"accumulator":null,"pending":null,"corner":{"coordinates":[12,13],"ticks_per_unit":8}},
+      "expected": null
+    }
+  ]
+}

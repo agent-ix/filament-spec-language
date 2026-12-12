@@ -77,6 +77,7 @@ fn keys(world: &World, claim: &str) -> Option<Vec<String>> {
             limits: ExactProbLimits::default(),
         },
         &Cancel::new(),
+        crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
         Ok(ProbBuild::Built(product)) => Some(
             product

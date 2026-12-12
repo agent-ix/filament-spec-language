@@ -63,6 +63,7 @@ use super::digital_grid;
 use super::model_constraints::model_constraints;
 use super::region::Region;
 use super::residual::{self, Residual};
+use super::route::{FundedProbability, ProbabilityFunding, ProbabilityOperations};
 use super::store::ProductStateStore;
 use super::unbounded::{maximal_end_components_from, same_action, Choice, Graph};
 use super::window::{
@@ -75,11 +76,14 @@ use super::{
     ProductAction, ProductKind, ProductRefusal, ProductStop, UndefinedPath, UndefinedRead,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_replay::{ProbabilityDocumentError, ProbabilityKeyAdmission};
+use fsl_replay::ProbabilityDocumentError;
+#[cfg(test)]
+use fsl_replay::ProbabilityKeyAdmission;
 
 mod class_race;
 #[path = "elapsed_region.rs"]
 pub mod elapsed_region;
+mod funded_keys;
 
 pub const ELAPSED_REWARD: &str = "qsl_elapsed_time";
 
@@ -95,13 +99,14 @@ pub const ELAPSED_REWARD: &str = "qsl_elapsed_time";
 #[implements("FR-940-AC-39")]
 #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-14", "FR-877-AC-15")]
 #[implements("FR-498-AC-3")]
-pub(super) fn build<'s, 'a>(
+pub(super) fn build<'s, 'a, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     decided: Option<bool>,
+    operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
     let built = build_with_starts(
         system,
@@ -111,6 +116,7 @@ pub(super) fn build<'s, 'a>(
         cancel,
         decided,
         StartSeed::default(),
+        operations,
     )?;
     // EN-5 does not yet decide a long-run fraction over a timed subject. Its
     // product is walked only so that an undefined read it reaches settles
@@ -131,17 +137,19 @@ pub(super) fn build<'s, 'a>(
 /// The undefined read the lattice walk of an elapsed claim reaches, if any.
 /// The probe keeps the symbolic walk's work charge and working-bytes cap, and a
 /// stop it hits (cancellation or a limit) is the build's stop, not a miss.
-fn lattice_undefined(
+fn lattice_undefined<N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     decided: Option<bool>,
+    operations: N,
 ) -> Result<Option<ProbBuild>, ProductRefusal> {
     let Ok(timed) = TimedSystem::for_subject(system, claim.subject()) else {
         return Ok(None);
     };
-    let Ok(mut builder) = configured(system, timed, claim, limits, cancel, decided) else {
+    let Ok(mut builder) = configured(system, timed, claim, limits, cancel, decided, operations)
+    else {
         return Ok(None);
     };
     builder.symbolic_elapsed = false;
@@ -172,7 +180,7 @@ pub(super) struct StartSeed {
 /// first activating timed state; the ordinary origin route always calls
 /// [`build`] and retains the source's complete initial set.
 #[implements("FR-204-AC-57")]
-pub(super) fn build_with_starts<'s, 'a>(
+pub(super) fn build_with_starts<'s, 'a, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_replay::ClaimRef<'_>,
@@ -180,9 +188,12 @@ pub(super) fn build_with_starts<'s, 'a>(
     cancel: &Cancel,
     decided: Option<bool>,
     seed: StartSeed,
+    operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
     let activation_frontier = seed.activation_frontier;
-    let builder = configured_with_starts(system, timed, claim, limits, cancel, decided, seed)?;
+    let builder = configured_with_starts(
+        system, timed, claim, limits, cancel, decided, seed, operations,
+    )?;
     if activation_frontier {
         return builder.run_activation_frontier();
     }
@@ -192,7 +203,7 @@ pub(super) fn build_with_starts<'s, 'a>(
         // (FR-202-AC-24, FR-196-AC-13).
         return match builder.run_symbolic().map(|(built, _)| built) {
             Err(shape @ ProductRefusal::TimedFormShape { .. }) => {
-                match lattice_undefined(system, claim, limits, cancel, decided)? {
+                match lattice_undefined(system, claim, limits, cancel, decided, operations)? {
                     Some(undefined) => Ok(undefined),
                     None => Err(shape),
                 }
@@ -223,7 +234,7 @@ pub struct WindowKeyProbe {
 /// run both on a small stack. The claim's formula must be
 /// `always[..] eventually[..]` (occurrences 0 and 1).
 #[cfg(feature = "test-support")]
-pub(super) fn probe_window_keys<'s, 'a>(
+pub(super) fn probe_window_keys<'s, 'a, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_replay::ClaimRef<'_>,
@@ -231,8 +242,9 @@ pub(super) fn probe_window_keys<'s, 'a>(
     cancel: &'s Cancel,
     depth: usize,
     sorted: bool,
+    operations: N,
 ) -> Result<WindowKeyProbe, ProductRefusal> {
-    let builder = configured(system, timed, claim, limits, cancel, None)?;
+    let builder = configured(system, timed, claim, limits, cancel, None, operations)?;
     let into_refusal = |halt: Halt| match halt {
         Halt::Refusal(refusal) => refusal,
         Halt::Undefined(_) => fault("a-key-probe-reads-no-undefined-atom"),
@@ -283,14 +295,15 @@ pub(super) fn probe_window_keys<'s, 'a>(
     "FR-877-AC-17",
     "FR-875-AC-11"
 )]
-fn configured<'s, 'a, 'c>(
+fn configured<'s, 'a, 'c, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_replay::ClaimRef<'c>,
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     decided: Option<bool>,
-) -> Result<Builder<'s, 'a, 'c>, ProductRefusal> {
+    operations: N,
+) -> Result<Builder<'s, 'a, 'c, 's, N>, ProductRefusal> {
     configured_with_starts(
         system,
         timed,
@@ -299,6 +312,7 @@ fn configured<'s, 'a, 'c>(
         cancel,
         decided,
         StartSeed::default(),
+        operations,
     )
 }
 
@@ -312,7 +326,7 @@ fn configured<'s, 'a, 'c>(
     "FR-877-AC-17",
     "FR-204-AC-57"
 )]
-fn configured_with_starts<'s, 'a, 'c>(
+fn configured_with_starts<'s, 'a, 'c, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_replay::ClaimRef<'c>,
@@ -320,7 +334,8 @@ fn configured_with_starts<'s, 'a, 'c>(
     cancel: &'s Cancel,
     decided: Option<bool>,
     seed: StartSeed,
-) -> Result<Builder<'s, 'a, 'c>, ProductRefusal> {
+    operations: N,
+) -> Result<Builder<'s, 'a, 'c, 's, N>, ProductRefusal> {
     let StartSeed {
         states: start_states,
         binding: binding_override,
@@ -503,6 +518,7 @@ fn configured_with_starts<'s, 'a, 'c>(
         source_graph: None,
         working_bytes: Some(Rc::new(Cell::new(0))),
         caller_admission: None,
+        operations,
         source_clock_identities: Vec::new(),
         max_working_bytes: limits.document.storage_bytes,
         largest_key_bytes: 0,
@@ -1881,7 +1897,7 @@ fn scale_of_in(
     timed: &TimedSystem<'_, '_>,
     form: &Form<'_>,
     region: bool,
-    mut admission: Option<&mut ProbabilityKeyAdmission<'_>>,
+    mut admission: Option<&mut dyn ProbabilityFunding<'_>>,
 ) -> Result<(u64, u64), ProductRefusal> {
     let constraints = match admission.as_deref_mut() {
         Some(budget) => {
@@ -2130,10 +2146,7 @@ pub(super) fn bounded_window_form(claim: fsl_replay::ClaimRef<'_>) -> bool {
 }
 
 #[implements("FR-877-AC-7", "FR-877-AC-14", "FR-877-AC-15")]
-pub fn symbolic_elapsed_claim(
-    system: &ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
-) -> bool {
+pub fn symbolic_elapsed_claim(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
     matches!(
         claim.form(),
         ProbForm::Quantile {
@@ -2189,7 +2202,7 @@ fn caps_of_in(
     timed: &TimedSystem<'_, '_>,
     form: &Form<'_>,
     scale: &u64,
-    mut admission: Option<&mut ProbabilityKeyAdmission<'_>>,
+    mut admission: Option<&mut dyn ProbabilityFunding<'_>>,
 ) -> Result<Vec<u64>, ProductRefusal> {
     if let Some(budget) = admission.as_deref_mut() {
         budget
@@ -2522,9 +2535,172 @@ type SourceCapacity<'a, E> = Option<(
 )>;
 
 pub(super) mod source_collections;
-use source_collections::{state_admission, SourceMap, SourceSet, StateAdmission};
+use source_collections::{
+    reserve_source_queue_capacity, reserve_source_queue_capacity_with, source_bytes_compare,
+    source_collection_work, source_keys_compare, source_sort_usizes, state_admission, SourceMap,
+    SourceSet, StateAdmission,
+};
 
-struct Builder<'r, 'a, 'c> {
+fn stopped(limit: ModelCheckLimit, value: usize) -> Halt {
+    Halt::Refusal(ProductRefusal::Stopped(ProductStop::Limit {
+        limit,
+        value: u64::try_from(value).unwrap_or(u64::MAX),
+    }))
+}
+
+fn admission_denied<'fund>(admission: &mut (impl ProbabilityFunding<'fund> + ?Sized)) -> Halt {
+    admission_error(admission.refusal(ModelKeyError::Denied))
+}
+
+fn admission_error(error: ProbabilityDocumentError) -> Halt {
+    source_admission_refusal(error).into()
+}
+
+fn same_source_bytes<'fund>(
+    left: &[u8],
+    right: &[u8],
+    admission: &mut (impl ProbabilityFunding<'fund> + ?Sized),
+) -> Step<bool> {
+    admission
+        .work(
+            u64::try_from(left.len().min(right.len()))
+                .unwrap_or(u64::MAX)
+                .saturating_add(1),
+        )
+        .map_err(|_| admission_denied(admission))?;
+    Ok(left == right)
+}
+
+/// Model reward admission permits integers and quantities only. Compare
+/// those borrowed exact scalars directly after the caller's copy work was
+/// charged, without the general value equality walk's allocation stack.
+fn same_source_rewards(left: &[(Identifier, Value)], right: &[(Identifier, Value)]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|((left_name, left), (right_name, right))| {
+                left_name == right_name
+                    && match (left, right) {
+                        (Value::Integer(left), Value::Integer(right)) => left == right,
+                        (Value::Quantity(left), Value::Quantity(right)) => {
+                            left.unit() == right.unit() && left.magnitude() == right.magnitude()
+                        }
+                        _ => false,
+                    }
+            })
+}
+
+/// Extend the existing source buffer owner to requested-layout growth.
+/// Old allocations remain consumed in the original prefix. Geometric
+/// requests follow the existing bounded model-key writer's policy;
+/// allocator-provided excess is not an exact physical-storage guarantee.
+#[implements("FR-204-AC-45")]
+fn reserve_source_capacity<'fund, T>(
+    admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
+    values: &mut Vec<T>,
+    additional: usize,
+) -> Step<()> {
+    let Some(admission) = admission else {
+        return Ok(());
+    };
+    {
+        let mut admission = admission.borrow_mut();
+        admission
+            .work(1)
+            .map_err(|_| admission_denied(&mut *admission))?;
+    }
+    let mut reserve = |bytes: Option<usize>| -> Step<()> {
+        let mut admission = admission.borrow_mut();
+        let bytes = bytes
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or_else(|| admission_error(admission.refusal(ModelKeyError::SizeOverflow)))?;
+        admission
+            .work(bytes)
+            .map_err(|_| admission_denied(&mut *admission))?;
+        admission
+            .reserve_storage(bytes)
+            .map_err(|_| admission_denied(&mut *admission))
+    };
+    reserve_source_capacity_with(
+        values,
+        additional,
+        &mut Some((&mut reserve, &mut |error| {
+            admission_error(admission.borrow_mut().refusal(error))
+        })),
+    )
+}
+
+/// The same requested-layout operation for the existing heterogeneous
+/// choices callback owner. `None` retains its unqualified Vec operations.
+#[implements("FR-204-AC-45")]
+fn reserve_source_capacity_with<T, E>(
+    values: &mut Vec<T>,
+    additional: usize,
+    capacity: &mut SourceCapacity<'_, E>,
+) -> Result<(), E> {
+    let Some((reserve, failure)) = capacity.as_mut() else {
+        return Ok(());
+    };
+    let Some(needed) = values.len().checked_add(additional) else {
+        reserve(None)?;
+        return Err(failure(ModelKeyError::SizeOverflow));
+    };
+    if needed > values.capacity() {
+        let target = values
+            .capacity()
+            .checked_mul(2)
+            .map_or(needed, |doubled| needed.max(doubled));
+        let bytes = target.checked_mul(ProductStateStore::reserved_bytes_per_state(values));
+        reserve(bytes)?;
+        let bytes = bytes.ok_or_else(|| failure(ModelKeyError::SizeOverflow))?;
+        values
+            .try_reserve_exact(target - values.len())
+            .map_err(|_| {
+                failure(ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                ))
+            })?;
+    }
+    Ok(())
+}
+
+#[implements("FR-196-AC-13", "FR-204-AC-45")]
+fn copy_source_instance_with<E>(
+    instance: &ModelInstance,
+    mut copy_text: impl FnMut(&str) -> Result<String, E>,
+) -> Result<ModelInstance, E> {
+    Ok(ModelInstance {
+        population: filament_checked::key::DeclarationKey {
+            package: copy_text(&instance.population.package)?,
+            node: copy_text(&instance.population.node)?,
+        },
+        key: copy_text(&instance.key)?,
+    })
+}
+
+/// The event's phase after reading one letter.
+fn read_letter(kind: DeadlineKind, phase: DeadlinePhase, truths: &[bool]) -> DeadlinePhase {
+    if phase != DeadlinePhase::Pending {
+        return phase;
+    }
+    match (kind, truths) {
+        (DeadlineKind::Eventually, [target]) if *target => DeadlinePhase::Accept,
+        (DeadlineKind::Always, [target]) if !*target => DeadlinePhase::Reject,
+        (DeadlineKind::Until, [from, until]) => {
+            if *until {
+                DeadlinePhase::Accept
+            } else if !*from {
+                DeadlinePhase::Reject
+            } else {
+                DeadlinePhase::Pending
+            }
+        }
+        _ => DeadlinePhase::Pending,
+    }
+}
+
+struct Builder<'r, 'a, 'c, 'fund, N: ProbabilityOperations> {
     claim: fsl_replay::ClaimRef<'c>,
     system: &'r ModelSystem<'a>,
     timed: TimedSystem<'r, 'a>,
@@ -2582,7 +2758,8 @@ struct Builder<'r, 'a, 'c> {
     source_mode: bool,
     source_graph: Option<Rc<elapsed_region::SourceGraph>>,
     working_bytes: Option<Rc<Cell<u64>>>,
-    caller_admission: Option<Rc<RefCell<ProbabilityKeyAdmission<'r>>>>,
+    caller_admission: Option<Rc<RefCell<N::Admission<'fund>>>>,
+    operations: N,
     source_clock_identities: Vec<Vec<u8>>,
     max_working_bytes: u64,
     largest_key_bytes: u64,
@@ -2627,7 +2804,7 @@ pub(super) fn source_admission_refusal(error: ProbabilityDocumentError) -> Produ
     }
 }
 
-impl<'c> Builder<'_, '_, 'c> {
+impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     #[implements("FR-1042-AC-11", "FR-201-AC-88")]
     fn run(mut self) -> Result<ProbBuild, ProductRefusal> {
         match self.explore() {
@@ -2724,7 +2901,7 @@ impl<'c> Builder<'_, '_, 'c> {
             let mut admission = admission.borrow_mut();
             return admission
                 .work(1)
-                .map_err(|_| Self::admission_denied(&mut admission));
+                .map_err(|_| admission_denied(&mut *admission));
         }
         if self.cancel.poll() {
             if let Some(cause) = self.cancel.cause() {
@@ -2747,19 +2924,12 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(())
     }
 
-    fn stopped(limit: ModelCheckLimit, value: usize) -> Halt {
-        Halt::Refusal(ProductRefusal::Stopped(ProductStop::Limit {
-            limit,
-            value: u64::try_from(value).unwrap_or(u64::MAX),
-        }))
-    }
-
     fn budget_stop(&self, stop: BudgetStop, limit: ModelCheckLimit, value: usize) -> Halt {
         match stop {
             BudgetStop::Cancelled(cause) => {
                 ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into()
             }
-            BudgetStop::Limit(_) => Self::stopped(limit, value),
+            BudgetStop::Limit(_) => stopped(limit, value),
             BudgetStop::Accounting(_) => Halt::Refusal(fault("engine-budget-accounting-is-valid")),
         }
     }
@@ -2770,7 +2940,7 @@ impl<'c> Builder<'_, '_, 'c> {
             let mut admission = admission.borrow_mut();
             return admission
                 .check_storage(extra)
-                .map_err(|_| Self::admission_denied(&mut admission));
+                .map_err(|_| admission_denied(&mut *admission));
         }
         if (self.symbolic_elapsed || self.lattice_probe)
             && self
@@ -2796,7 +2966,7 @@ impl<'c> Builder<'_, '_, 'c> {
             let mut admission = admission.borrow_mut();
             return admission
                 .reserve_storage(bytes)
-                .map_err(|_| Self::admission_denied(&mut admission));
+                .map_err(|_| admission_denied(&mut *admission));
         }
         self.check_working_bytes(bytes)?;
         let working_bytes = self
@@ -2805,14 +2975,6 @@ impl<'c> Builder<'_, '_, 'c> {
             .ok_or_else(|| fault("legacy-working-storage-exists"))?;
         working_bytes.set(working_bytes.get().saturating_add(bytes));
         Ok(())
-    }
-
-    fn admission_denied(admission: &mut ProbabilityKeyAdmission<'_>) -> Halt {
-        Self::admission_error(admission.refusal(ModelKeyError::Denied))
-    }
-
-    fn admission_error(error: ProbabilityDocumentError) -> Halt {
-        source_admission_refusal(error).into()
     }
 
     #[implements("FR-196-AC-6", "FR-204-AC-45")]
@@ -2827,7 +2989,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         &mut *admission,
                         self.cancel,
                     )
-                    .map_err(|error| Self::admission_error(admission.refusal(error)))
+                    .map_err(|error| admission_error(admission.refusal(error)))
             }
             None => self
                 .system
@@ -2855,14 +3017,14 @@ impl<'c> Builder<'_, '_, 'c> {
                 &mut *admission,
                 self.cancel,
             )
-            .map_err(|error| Self::admission_error(admission.expansion_refusal(error)))?;
+            .map_err(|error| admission_error(admission.expansion_refusal(error)))?;
         self.source_findings(&findings)?;
         let timed = timed.ok_or_else(|| self.source_premise_refusal())?;
         let mut equal = bare.len() == timed.len();
         for (left, right) in bare.iter().zip(&timed) {
             admission
                 .work(1)
-                .map_err(|_| Self::admission_denied(&mut admission))?;
+                .map_err(|_| admission_denied(&mut *admission))?;
             let left_id = self
                 .system
                 .pending_key_bytes_with_budget(
@@ -2872,7 +3034,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     &mut *admission,
                     self.cancel,
                 )
-                .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                .map_err(|error| admission_error(admission.refusal(error)))?;
             let right_id = self
                 .system
                 .pending_key_bytes_with_budget(
@@ -2882,8 +3044,8 @@ impl<'c> Builder<'_, '_, 'c> {
                     &mut *admission,
                     self.cancel,
                 )
-                .map_err(|error| Self::admission_error(admission.refusal(error)))?;
-            equal &= Self::same_source_bytes(&left_id, &right_id, &mut admission)?;
+                .map_err(|error| admission_error(admission.refusal(error)))?;
+            equal &= same_source_bytes(&left_id, &right_id, &mut *admission)?;
             equal &= left.draws.len() == right.draws.len();
             for (left_draw, right_draw) in left.draws.iter().zip(&right.draws) {
                 let bits = left_draw
@@ -2898,19 +3060,19 @@ impl<'c> Builder<'_, '_, 'c> {
                                 .unwrap_or(u64::MAX)
                                 .saturating_add(1),
                         )
-                        .map_err(|_| Self::admission_denied(&mut admission))?;
+                        .map_err(|_| admission_denied(&mut *admission))?;
                     let magnitude_bits = match value {
                         Value::Integer(value) => {
                             admission
                                 .integer(value)
-                                .map_err(|_| Self::admission_denied(&mut admission))?;
+                                .map_err(|_| admission_denied(&mut *admission))?;
                             value.magnitude_bits()
                         }
                         Value::Quantity(value) => {
                             admission
                                 .integer(value.magnitude().numerator())
                                 .and_then(|()| admission.integer(value.magnitude().denominator()))
-                                .map_err(|_| Self::admission_denied(&mut admission))?;
+                                .map_err(|_| admission_denied(&mut *admission))?;
                             value.magnitude().max_part_bits().saturating_mul(2)
                         }
                         _ => return Err(self.source_premise_refusal()),
@@ -2919,9 +3081,9 @@ impl<'c> Builder<'_, '_, 'c> {
                 }
                 admission
                     .work(bits.saturating_add(reward_bytes).saturating_add(1))
-                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                    .map_err(|_| admission_denied(&mut *admission))?;
                 equal &= left_draw.probability == right_draw.probability
-                    && Self::same_source_rewards(&left_draw.rewards, &right_draw.rewards)
+                    && same_source_rewards(&left_draw.rewards, &right_draw.rewards)
                     && left_draw.successors.len() == right_draw.successors.len();
                 let left_pending = self
                     .system
@@ -2932,7 +3094,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         &mut *admission,
                         self.cancel,
                     )
-                    .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                    .map_err(|error| admission_error(admission.refusal(error)))?;
                 let right_pending = self
                     .system
                     .pending_key_bytes_with_budget(
@@ -2942,30 +3104,26 @@ impl<'c> Builder<'_, '_, 'c> {
                         &mut *admission,
                         self.cancel,
                     )
-                    .map_err(|error| Self::admission_error(admission.refusal(error)))?;
-                equal &= Self::same_source_bytes(&left_pending, &right_pending, &mut admission)?;
+                    .map_err(|error| admission_error(admission.refusal(error)))?;
+                equal &= same_source_bytes(&left_pending, &right_pending, &mut *admission)?;
                 let left_transition = admission
                     .encode_identity(&left_draw.transition, IdentityLimits::default())
-                    .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                    .map_err(|error| admission_error(admission.refusal(error)))?;
                 let right_transition = admission
                     .encode_identity(&right_draw.transition, IdentityLimits::default())
-                    .map_err(|error| Self::admission_error(admission.refusal(error)))?;
-                equal &=
-                    Self::same_source_bytes(&left_transition, &right_transition, &mut admission)?;
+                    .map_err(|error| admission_error(admission.refusal(error)))?;
+                equal &= same_source_bytes(&left_transition, &right_transition, &mut *admission)?;
                 for ((left_transition, left_post), (right_transition, right_post)) in
                     left_draw.successors.iter().zip(&right_draw.successors)
                 {
                     let left_transition = admission
                         .encode_identity(left_transition, IdentityLimits::default())
-                        .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                        .map_err(|error| admission_error(admission.refusal(error)))?;
                     let right_transition = admission
                         .encode_identity(right_transition, IdentityLimits::default())
-                        .map_err(|error| Self::admission_error(admission.refusal(error)))?;
-                    equal &= Self::same_source_bytes(
-                        &left_transition,
-                        &right_transition,
-                        &mut admission,
-                    )?;
+                        .map_err(|error| admission_error(admission.refusal(error)))?;
+                    equal &=
+                        same_source_bytes(&left_transition, &right_transition, &mut *admission)?;
                     let left_key = self
                         .system
                         .state_key_bytes_with_budget(
@@ -2974,7 +3132,7 @@ impl<'c> Builder<'_, '_, 'c> {
                             &mut *admission,
                             self.cancel,
                         )
-                        .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                        .map_err(|error| admission_error(admission.refusal(error)))?;
                     let right_key = self
                         .system
                         .state_key_bytes_with_budget(
@@ -2983,8 +3141,8 @@ impl<'c> Builder<'_, '_, 'c> {
                             &mut *admission,
                             self.cancel,
                         )
-                        .map_err(|error| Self::admission_error(admission.refusal(error)))?;
-                    equal &= Self::same_source_bytes(&left_key, &right_key, &mut admission)?;
+                        .map_err(|error| admission_error(admission.refusal(error)))?;
+                    equal &= same_source_bytes(&left_key, &right_key, &mut *admission)?;
                 }
             }
         }
@@ -2997,41 +3155,6 @@ impl<'c> Builder<'_, '_, 'c> {
             .into());
         }
         Ok(())
-    }
-
-    fn same_source_bytes(
-        left: &[u8],
-        right: &[u8],
-        admission: &mut ProbabilityKeyAdmission<'_>,
-    ) -> Step<bool> {
-        admission
-            .work(
-                u64::try_from(left.len().min(right.len()))
-                    .unwrap_or(u64::MAX)
-                    .saturating_add(1),
-            )
-            .map_err(|_| Self::admission_denied(admission))?;
-        Ok(left == right)
-    }
-
-    /// Model reward admission permits integers and quantities only. Compare
-    /// those borrowed exact scalars directly after the caller's copy work was
-    /// charged, without the general value equality walk's allocation stack.
-    fn same_source_rewards(left: &[(Identifier, Value)], right: &[(Identifier, Value)]) -> bool {
-        left.len() == right.len()
-            && left
-                .iter()
-                .zip(right)
-                .all(|((left_name, left), (right_name, right))| {
-                    left_name == right_name
-                        && match (left, right) {
-                            (Value::Integer(left), Value::Integer(right)) => left == right,
-                            (Value::Quantity(left), Value::Quantity(right)) => {
-                                left.unit() == right.unit() && left.magnitude() == right.magnitude()
-                            }
-                            _ => false,
-                        }
-                })
     }
 
     fn source_premise_refusal(&self) -> Halt {
@@ -3097,7 +3220,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 &mut *admission,
                 self.cancel,
             )
-            .map_err(|error| Self::admission_error(admission.refusal(error)))?
+            .map_err(|error| admission_error(admission.refusal(error)))?
             .map_err(|stop| self.source_timed_refusal(stop))?;
         if let Some(cause) = self.cancel.tripped() {
             return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into());
@@ -3137,7 +3260,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 .saturating_add(u64::try_from(step.carries().len()).unwrap_or(u64::MAX));
             admission
                 .work(scalar_work.saturating_add(1))
-                .map_err(|_| Self::admission_denied(&mut admission))?;
+                .map_err(|_| admission_denied(&mut *admission))?;
             if !step.task_releases().is_empty() {
                 return Err(self.source_premise_refusal());
             }
@@ -3155,7 +3278,7 @@ impl<'c> Builder<'_, '_, 'c> {
                             )
                             .saturating_add(1),
                     )
-                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                    .map_err(|_| admission_denied(&mut *admission))?;
                 if step.transition() == old.transition()
                     && (step.parts() != old.parts()
                         || step.resets() != old.resets()
@@ -3175,13 +3298,13 @@ impl<'c> Builder<'_, '_, 'c> {
                     &mut *admission,
                     self.cancel,
                 )
-                .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                .map_err(|error| admission_error(admission.refusal(error)))?;
             let mut present = false;
             for action in actions {
                 for draw in &action.draws {
                     admission
                         .work(1)
-                        .map_err(|_| Self::admission_denied(&mut admission))?;
+                        .map_err(|_| admission_denied(&mut *admission))?;
                     if draw.probability.is_zero() {
                         continue;
                     }
@@ -3196,7 +3319,7 @@ impl<'c> Builder<'_, '_, 'c> {
                                 .unwrap_or(u64::MAX)
                                 .saturating_add(1),
                             )
-                            .map_err(|_| Self::admission_denied(&mut admission))?;
+                            .map_err(|_| admission_denied(&mut *admission))?;
                         if transition != step.transition() {
                             continue;
                         }
@@ -3208,8 +3331,8 @@ impl<'c> Builder<'_, '_, 'c> {
                                 &mut *admission,
                                 self.cancel,
                             )
-                            .map_err(|error| Self::admission_error(admission.refusal(error)))?;
-                        present |= Self::same_source_bytes(&expected, &actual, &mut admission)?;
+                            .map_err(|error| admission_error(admission.refusal(error)))?;
+                        present |= same_source_bytes(&expected, &actual, &mut *admission)?;
                     }
                 }
             }
@@ -3240,89 +3363,13 @@ impl<'c> Builder<'_, '_, 'c> {
         let bytes = count
             .checked_mul(std::mem::size_of::<T>())
             .and_then(|bytes| u64::try_from(bytes).ok())
-            .ok_or_else(|| Self::admission_error(admission.refusal(ModelKeyError::SizeOverflow)))?;
+            .ok_or_else(|| admission_error(admission.refusal(ModelKeyError::SizeOverflow)))?;
         admission
             .work(u64::try_from(count).unwrap_or(u64::MAX))
-            .map_err(|_| Self::admission_denied(&mut admission))?;
+            .map_err(|_| admission_denied(&mut *admission))?;
         admission
             .reserve_storage(bytes)
-            .map_err(|_| Self::admission_denied(&mut admission))
-    }
-
-    /// Extend the existing source buffer owner to requested-layout growth.
-    /// Old allocations remain consumed in the original prefix. Geometric
-    /// requests follow the existing bounded model-key writer's policy;
-    /// allocator-provided excess is not an exact physical-storage guarantee.
-    #[implements("FR-204-AC-45")]
-    fn reserve_source_capacity<T>(
-        admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
-        values: &mut Vec<T>,
-        additional: usize,
-    ) -> Step<()> {
-        let Some(admission) = admission else {
-            return Ok(());
-        };
-        {
-            let mut admission = admission.borrow_mut();
-            admission
-                .work(1)
-                .map_err(|_| Self::admission_denied(&mut admission))?;
-        }
-        let mut reserve = |bytes: Option<usize>| -> Step<()> {
-            let mut admission = admission.borrow_mut();
-            let bytes = bytes
-                .and_then(|bytes| u64::try_from(bytes).ok())
-                .ok_or_else(|| {
-                    Self::admission_error(admission.refusal(ModelKeyError::SizeOverflow))
-                })?;
-            admission
-                .work(bytes)
-                .map_err(|_| Self::admission_denied(&mut admission))?;
-            admission
-                .reserve_storage(bytes)
-                .map_err(|_| Self::admission_denied(&mut admission))
-        };
-        Self::reserve_source_capacity_with(
-            values,
-            additional,
-            &mut Some((&mut reserve, &mut |error| {
-                Self::admission_error(admission.borrow_mut().refusal(error))
-            })),
-        )
-    }
-
-    /// The same requested-layout operation for the existing heterogeneous
-    /// choices callback owner. `None` retains its unqualified Vec operations.
-    #[implements("FR-204-AC-45")]
-    fn reserve_source_capacity_with<T, E>(
-        values: &mut Vec<T>,
-        additional: usize,
-        capacity: &mut SourceCapacity<'_, E>,
-    ) -> Result<(), E> {
-        let Some((reserve, failure)) = capacity.as_mut() else {
-            return Ok(());
-        };
-        let Some(needed) = values.len().checked_add(additional) else {
-            reserve(None)?;
-            return Err(failure(ModelKeyError::SizeOverflow));
-        };
-        if needed > values.capacity() {
-            let target = values
-                .capacity()
-                .checked_mul(2)
-                .map_or(needed, |doubled| needed.max(doubled));
-            let bytes = target.checked_mul(ProductStateStore::reserved_bytes_per_state(values));
-            reserve(bytes)?;
-            let bytes = bytes.ok_or_else(|| failure(ModelKeyError::SizeOverflow))?;
-            values
-                .try_reserve_exact(target - values.len())
-                .map_err(|_| {
-                    failure(ModelKeyError::Encoding(
-                        fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
-                    ))
-                })?;
-        }
-        Ok(())
+            .map_err(|_| admission_denied(&mut *admission))
     }
 
     #[implements("FR-204-AC-45")]
@@ -3335,7 +3382,7 @@ impl<'c> Builder<'_, '_, 'c> {
         values.try_reserve_exact(count).map_err(|_| {
             let bytes = count.saturating_mul(std::mem::size_of::<T>());
             let mut admission = caller.borrow_mut();
-            Self::admission_error(admission.refusal(ModelKeyError::Encoding(
+            admission_error(admission.refusal(ModelKeyError::Encoding(
                 fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
             )))
         })?;
@@ -3354,7 +3401,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         &mut *admission,
                         self.cancel,
                     )
-                    .map_err(|error| Self::admission_error(admission.refusal(error)))
+                    .map_err(|error| admission_error(admission.refusal(error)))
             }
             None => Ok(model.clone()),
         }
@@ -3372,7 +3419,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         &mut *admission,
                         self.cancel,
                     )
-                    .map_err(|error| Self::admission_error(admission.refusal(error)))
+                    .map_err(|error| admission_error(admission.refusal(error)))
             }
             None => Ok(scheduled.clone()),
         }
@@ -3394,7 +3441,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         &mut *admission,
                         self.cancel,
                     )
-                    .map_err(|error| Self::admission_error(admission.refusal(error)))?,
+                    .map_err(|error| admission_error(admission.refusal(error)))?,
             );
         }
         Ok(output)
@@ -3414,10 +3461,10 @@ impl<'c> Builder<'_, '_, 'c> {
                         .unwrap_or(u64::MAX)
                         .saturating_add(1),
                 )
-                .map_err(|_| Self::admission_denied(&mut admission))?;
+                .map_err(|_| admission_denied(&mut *admission))?;
             admission
                 .reserve_storage(u64::try_from(name.as_str().len()).unwrap_or(u64::MAX))
-                .map_err(|_| Self::admission_denied(&mut admission))?;
+                .map_err(|_| admission_denied(&mut *admission))?;
             let value = self
                 .system
                 .clone_value_with_budget(
@@ -3426,7 +3473,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     &mut *admission,
                     self.cancel,
                 )
-                .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                .map_err(|error| admission_error(admission.refusal(error)))?;
             output.push((name.clone(), value));
         }
         Ok(output)
@@ -3444,7 +3491,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         &mut *admission,
                         self.cancel,
                     )
-                    .map_err(|error| Self::admission_error(admission.refusal(error)))
+                    .map_err(|error| admission_error(admission.refusal(error)))
             }
             None => Ok(value.clone()),
         }
@@ -3474,10 +3521,10 @@ impl<'c> Builder<'_, '_, 'c> {
         let mut admission = admission.borrow_mut();
         admission
             .work(1)
-            .map_err(|_| Self::admission_denied(&mut admission))?;
+            .map_err(|_| admission_denied(&mut *admission))?;
         let bits = filament_exact::rational_arithmetic_bits(operation)
             .to_u64()
-            .ok_or_else(|| Self::admission_error(admission.refusal(ModelKeyError::SizeOverflow)))?;
+            .ok_or_else(|| admission_error(admission.refusal(ModelKeyError::SizeOverflow)))?;
         // The scalar owner uses at most four arithmetic blocks, two gcd
         // copies, and three quotient-work blocks for each exact division.
         // Each block fits the unreduced bound plus one 64-bit division pad.
@@ -3488,14 +3535,14 @@ impl<'c> Builder<'_, '_, 'c> {
             .saturating_mul(12);
         admission
             .reserve_storage(bytes)
-            .map_err(|_| Self::admission_denied(&mut admission))?;
+            .map_err(|_| admission_denied(&mut *admission))?;
         match filament_exact::evaluate_rational_arithmetic(operation, None, admission.meter()) {
             filament_exact::Outcome::Completed(value) => Ok(value),
             filament_exact::Outcome::Incomplete(error) => {
                 admission
                     .work(0)
-                    .map_err(|_| Self::admission_denied(&mut admission))?;
-                Err(Self::admission_error(ProbabilityDocumentError::Accounting(
+                    .map_err(|_| admission_denied(&mut *admission))?;
+                Err(admission_error(ProbabilityDocumentError::Accounting(
                     Box::new(error),
                 )))
             }
@@ -3584,21 +3631,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     #[implements("FR-196-AC-13", "FR-204-AC-45")]
     fn copy_source_instance(&self, instance: &ModelInstance) -> Step<ModelInstance> {
-        Self::copy_source_instance_with(instance, |text| self.copy_source_text(text))
-    }
-
-    #[implements("FR-196-AC-13", "FR-204-AC-45")]
-    fn copy_source_instance_with<E>(
-        instance: &ModelInstance,
-        mut copy_text: impl FnMut(&str) -> Result<String, E>,
-    ) -> Result<ModelInstance, E> {
-        Ok(ModelInstance {
-            population: filament_checked::key::DeclarationKey {
-                package: copy_text(&instance.population.package)?,
-                node: copy_text(&instance.population.node)?,
-            },
-            key: copy_text(&instance.key)?,
-        })
+        copy_source_instance_with(instance, |text| self.copy_source_text(text))
     }
 
     #[implements("FR-196-AC-13", "FR-204-AC-45")]
@@ -3762,7 +3795,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         &mut *admission,
                         self.cancel,
                     )
-                    .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                    .map_err(|error| admission_error(admission.refusal(error)))?;
                 let right = self
                     .system
                     .pending_key_bytes_with_budget(
@@ -3772,8 +3805,8 @@ impl<'c> Builder<'_, '_, 'c> {
                         &mut *admission,
                         self.cancel,
                     )
-                    .map_err(|error| Self::admission_error(admission.refusal(error)))?;
-                Self::same_source_bytes(&left, &right, &mut admission)
+                    .map_err(|error| admission_error(admission.refusal(error)))?;
+                same_source_bytes(&left, &right, &mut *admission)
             }
             (ProductAction::PostState(left), ProductAction::PostState(right)) => {
                 if left.binding.is_some()
@@ -3796,13 +3829,13 @@ impl<'c> Builder<'_, '_, 'c> {
                             .saturating_mul(2)
                             .saturating_add(1),
                     )
-                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                    .map_err(|_| admission_denied(&mut *admission))?;
                 Ok(left == right)
             }
             _ => {
                 admission
                     .work(1)
-                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                    .map_err(|_| admission_denied(&mut *admission))?;
                 Ok(same_action(left, right))
             }
         }
@@ -3823,7 +3856,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 let mut admission = admission.borrow_mut();
                 admission
                     .work(1)
-                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                    .map_err(|_| admission_denied(&mut *admission))?;
                 let Some(value) = clocks.get(constraint.place()) else {
                     return Ok(false);
                 };
@@ -3836,10 +3869,10 @@ impl<'c> Builder<'_, '_, 'c> {
                 ] {
                     admission
                         .integer(integer)
-                        .map_err(|_| Self::admission_denied(&mut admission))?;
+                        .map_err(|_| admission_denied(&mut *admission))?;
                     admission
                         .work(integer.magnitude_bits().saturating_add(1))
-                        .map_err(|_| Self::admission_denied(&mut admission))?;
+                        .map_err(|_| admission_denied(&mut *admission))?;
                 }
                 if constraint.op() != filament_checked::model::task::ClockOp::Equal {
                     let left = i128::from(value.numerator().magnitude_bits())
@@ -3855,8 +3888,8 @@ impl<'c> Builder<'_, '_, 'c> {
                     ) {
                         admission
                             .work(0)
-                            .map_err(|_| Self::admission_denied(&mut admission))?;
-                        return Err(Self::admission_error(ProbabilityDocumentError::Accounting(
+                            .map_err(|_| admission_denied(&mut *admission))?;
+                        return Err(admission_error(ProbabilityDocumentError::Accounting(
                             Box::new(error),
                         )));
                     }
@@ -3865,7 +3898,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     let limbs = u64::try_from(bits).unwrap_or(u64::MAX).div_ceil(64);
                     admission
                         .reserve_storage(limbs.saturating_mul(16))
-                        .map_err(|_| Self::admission_denied(&mut admission))?;
+                        .map_err(|_| admission_denied(&mut *admission))?;
                 }
             }
             if !constraint.holds(clocks) {
@@ -3918,13 +3951,13 @@ impl<'c> Builder<'_, '_, 'c> {
             let count = u64::try_from(dimensions).unwrap_or(u64::MAX);
             admission
                 .work(count.saturating_mul(count).saturating_add(count))
-                .map_err(|_| Self::admission_denied(&mut admission))?;
+                .map_err(|_| admission_denied(&mut *admission))?;
             admission
                 .reserve_storage(
                     u64::try_from(Region::construction_storage_bound(dimensions))
                         .unwrap_or(u64::MAX),
                 )
-                .map_err(|_| Self::admission_denied(&mut admission))?;
+                .map_err(|_| admission_denied(&mut *admission))?;
         }
         Ok(())
     }
@@ -3936,15 +3969,15 @@ impl<'c> Builder<'_, '_, 'c> {
             for integer in [value.numerator(), value.denominator()] {
                 admission
                     .integer(integer)
-                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                    .map_err(|_| admission_denied(&mut *admission))?;
                 admission
                     .work(integer.magnitude_bits().saturating_add(1))
-                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                    .map_err(|_| admission_denied(&mut *admission))?;
                 admission
                     .reserve_storage(
                         u64::try_from(integer.copy_footprint().bytes).unwrap_or(u64::MAX),
                     )
-                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                    .map_err(|_| admission_denied(&mut *admission))?;
             }
         }
         Ok(())
@@ -3961,7 +3994,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 let mut admission = admission.borrow_mut();
                 admission
                     .integer(&denominator)
-                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                    .map_err(|_| admission_denied(&mut *admission))?;
             }
             let mut values = self.source_buffer(clocks.len())?;
             for value in clocks {
@@ -3969,7 +4002,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 let mut admission = admission.borrow_mut();
                 admission
                     .integer(&numerator)
-                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                    .map_err(|_| admission_denied(&mut *admission))?;
                 admission
                     .work(
                         numerator
@@ -3977,7 +4010,7 @@ impl<'c> Builder<'_, '_, 'c> {
                             .saturating_add(denominator.magnitude_bits())
                             .saturating_add(1),
                     )
-                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                    .map_err(|_| admission_denied(&mut *admission))?;
                 values.push(
                     Rational::new(numerator, denominator.clone())
                         .map_err(|_| fault("scale-is-positive"))?,
@@ -4006,7 +4039,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 admission
                     .integer(value.numerator())
                     .and_then(|()| admission.integer(value.denominator()))
-                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                    .map_err(|_| admission_denied(&mut *admission))?;
                 admission
                     .work(
                         value
@@ -4015,7 +4048,7 @@ impl<'c> Builder<'_, '_, 'c> {
                             .saturating_add(value.denominator().magnitude_bits())
                             .saturating_add(1),
                     )
-                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                    .map_err(|_| admission_denied(&mut *admission))?;
                 // For reduced n/d and an exact nonnegative u64 result of
                 // n*scale/d, d divides scale and n and d both fit u64.
                 // The u128 product is exact and needs no BigInt buffer.
@@ -4239,7 +4272,7 @@ impl<'c> Builder<'_, '_, 'c> {
     fn local(&mut self, model: &ModelSimState) -> Step<Rc<Local>> {
         let key = self.model_key(model)?;
         if let Some(known) = self.locals.get_by(&key, &mut |left, right| {
-            Self::source_bytes_compare(self.caller_admission.as_ref(), left, right)
+            source_bytes_compare(self.caller_admission.as_ref(), left, right)
         })? {
             return Ok(Rc::clone(known));
         }
@@ -4255,7 +4288,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         &mut *admission,
                         self.cancel,
                     )
-                    .map_err(|error| Self::admission_error(admission.expansion_refusal(error)))?;
+                    .map_err(|error| admission_error(admission.expansion_refusal(error)))?;
                 self.source_findings(&findings)?;
                 actions.ok_or_else(|| self.source_premise_refusal())?
             }
@@ -4310,7 +4343,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         &mut *admission,
                         self.cancel,
                     )
-                    .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                    .map_err(|error| admission_error(admission.refusal(error)))?;
                 drop(admission);
                 result.map_err(|stop| self.source_timed_refusal(stop))?
             }
@@ -4333,7 +4366,7 @@ impl<'c> Builder<'_, '_, 'c> {
         let admission = self.caller_admission.as_ref();
         self.locals
             .insert_by(key, Rc::clone(&local), admission, &mut |left, right| {
-                Self::source_bytes_compare(admission, left, right)
+                source_bytes_compare(admission, left, right)
             })?;
         Ok(local)
     }
@@ -4352,7 +4385,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         &mut *admission,
                         self.cancel,
                     )
-                    .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                    .map_err(|error| admission_error(admission.refusal(error)))?;
                 drop(admission);
                 result.map_err(|stop| self.source_timed_refusal(stop))
             }
@@ -4592,160 +4625,6 @@ impl<'c> Builder<'_, '_, 'c> {
 
     // -- keys and truths ---------------------------------------------------
 
-    /// The source walk has no objective binding, monitor or tied lattice
-    /// control. Only its private progress clock extends the ordinary region.
-    #[implements("FR-196-AC-6", "FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
-    fn admitted_source_key(&self, state: &DState) -> Step<ProbabilityProductKey> {
-        if !self.source_mode
-            || self.lattice_elapsed
-            || !state.tied.is_empty()
-            || !matches!(self.form, Form::Labels(_))
-            || self.subdivisions == 1
-        {
-            return Err(fault("admitted-source-is-an-ordinary-dense-source").into());
-        }
-        let admission = self
-            .caller_admission
-            .as_ref()
-            .ok_or_else(|| fault("source-caller-admission-exists"))?;
-        let dimensions = self.caps.len().saturating_add(1);
-        self.reserve_working_bytes(
-            u64::try_from(dimensions)
-                .unwrap_or(u64::MAX)
-                .saturating_mul(
-                    u64::try_from(
-                        std::mem::size_of::<RegionClock>()
-                            + std::mem::size_of::<ClaimClock>()
-                            + 4 * std::mem::size_of::<u64>()
-                            + std::mem::size_of::<(JsonValue, u64, u64)>(),
-                    )
-                    .unwrap_or(u64::MAX),
-                ),
-        )?;
-        let clocks = state
-            .clocks
-            .iter()
-            .zip(&self.caps)
-            .map(|(value, cap)| (JsonValue::Null, *value, *cap))
-            .collect();
-        let deadline = state.deadline.map(|elapsed| (self.subdivisions, elapsed));
-        let (clocks, claim_clocks) = self.region_places(clocks, deadline, None, &[])?;
-        let model = self.model_key(&state.model)?;
-        let key = RegionKey {
-            binding: None,
-            discrete: JsonValue::Null,
-            unit: JsonValue::Null,
-            scale: self.base_scale,
-            clocks,
-            claim_clocks,
-            tail: match state.tail {
-                Tail::Running => DigitalTail::Running,
-                Tail::IdleReady => DigitalTail::IdleReady,
-                Tail::IdleDelayed => DigitalTail::IdleDelayed,
-                Tail::IdleEntry => DigitalTail::IdleEntry,
-            },
-            monitor: None,
-            accumulator: None,
-            pending: None,
-            corner: None,
-        };
-        let mut admission = admission.borrow_mut();
-        key.encode_from_canonical_with_budget(
-            &model,
-            &self.source_clock_identities,
-            None,
-            &self.timed.source().unit_node(),
-            IdentityLimits::default(),
-            &mut *admission,
-            self.cancel,
-        )
-        .map_err(|error| Self::admission_error(admission.refusal(error)))
-    }
-
-    #[implements("FR-196-AC-6", "FR-196-AC-10")]
-    #[implements("FR-201-AC-81")]
-    #[implements("FR-877-AC-9", "FR-877-AC-10")]
-    #[implements("FR-204-AC-55", "FR-204-AC-56")]
-    #[implements("FR-196-AC-32", "FR-920-AC-15")]
-    fn key_of(
-        &self,
-        state: &DState,
-        binding: usize,
-        monitor: Option<MonitorState>,
-        pending: Option<Pending>,
-    ) -> Step<ProbKey> {
-        if self.symbolic_elapsed
-            && (self.timed.live_clocks(&state.model)
-                != u64::try_from(self.caps.len()).unwrap_or(u64::MAX)
-                || self
-                    .timed
-                    .places()
-                    .iter()
-                    .any(|place| !self.timed.live(place, &state.model)))
-        {
-            return Err(ProductRefusal::TimedFormShape {
-                span: self.claim.facts().span(),
-                claim: self.claim.claim().occurrence().cloned(),
-                member: fsl_semantics::check::timed_form_member_path(self.claim.claim()),
-            }
-            .into());
-        }
-        let certificate_state = self.certificate_key(state, binding, monitor, pending.as_ref())?;
-        if self.caller_admission.is_some() {
-            self.reserve_working_bytes(
-                u64::try_from(certificate_state.as_bytes().len()).unwrap_or(u64::MAX),
-            )?;
-        }
-        // A window fraction keeps its exact sums in the product key, read as
-        // its terminal value `t/T` (FR-920).
-        let accumulator = match (&self.form, &state.window) {
-            (Form::Window(window), Some(WindowControl::Interval { phase, amount })) => {
-                let activated =
-                    !matches!(phase, IntervalPhase::Inactive | IntervalPhase::Unactivated);
-                let amount = if *phase == IntervalPhase::Censored {
-                    fsl_eval::probabilistic::Amount::Censored
-                } else {
-                    match amount {
-                        super::window::Amount::Exact(value) => {
-                            fsl_eval::probabilistic::Amount::Exact(value.clone())
-                        }
-                        super::window::Amount::AboveBound => {
-                            fsl_eval::probabilistic::Amount::AboveBound
-                        }
-                    }
-                };
-                Some(match &window.measure {
-                    WindowMeasure::Steps { .. } => super::Accumulator::Steps { activated, amount },
-                    WindowMeasure::Accumulate { .. } => {
-                        super::Accumulator::Reward { activated, amount }
-                    }
-                    WindowMeasure::Fraction { .. } => {
-                        return Err(fault("window-interval-control-is-no-fraction").into());
-                    }
-                })
-            }
-            (
-                Form::Window(_),
-                Some(WindowControl::Fraction {
-                    weighted, total, ..
-                }),
-            ) => Some(super::Accumulator::WeightedFraction {
-                true_sum: weighted.clone(),
-                total_sum: total.clone(),
-            }),
-            _ => None,
-        };
-        Ok(ProbKey {
-            binding: self.bindings[binding].instance.clone(),
-            activation_binding: self.bindings[binding].activation_binding.clone(),
-            model: certificate_state.as_bytes().to_vec(),
-            monitor,
-            accumulator,
-            pending,
-            certificate_state: Some(certificate_state),
-        })
-    }
-
     /// FR-920's `pending` member of a tie decision state,
     /// `["tied",remaining]`: each identity of `tied` as FR-196's `schedule`,
     /// in FR-187's canonical order; `None` for any other state.
@@ -4767,370 +4646,6 @@ impl<'c> Builder<'_, '_, 'c> {
         }
         let remaining: Vec<JsonValue> = ordered.into_iter().map(|(_, schedule)| schedule).collect();
         Ok(Some(json!(["tied", remaining])))
-    }
-
-    #[implements("FR-196-AC-6", "FR-196-AC-10", "FR-922-AC-5")]
-    #[implements("FR-920-AC-1", "FR-920-AC-2")]
-    #[implements("FR-201-AC-81")]
-    #[implements("FR-877-AC-9", "FR-877-AC-10")]
-    #[implements("FR-204-AC-35")]
-    #[implements("FR-196-AC-32", "FR-920-AC-15", "FR-204-AC-59")]
-    #[implements("FR-196-AC-25", "FR-196-AC-28")]
-    fn certificate_key(
-        &self,
-        state: &DState,
-        binding_index: usize,
-        monitor: Option<MonitorState>,
-        pending: Option<&Pending>,
-    ) -> Step<ProbabilityProductKey> {
-        if self.caller_admission.is_some() {
-            return self.certificate_metadata(
-                self.admitted_source_key(state)?,
-                state,
-                binding_index,
-                pending,
-            );
-        }
-        let (discrete, _) = self
-            .system
-            .state_key(
-                &state.model,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .map_err(|_| fault("certificate-discrete-state-key-encodes"))?;
-        let discrete: JsonValue = serde_json::from_slice(&discrete)
-            .map_err(|_| fault("certificate-discrete-state-key-is-json"))?;
-        let binding = self.bindings[binding_index]
-            .reference
-            .as_ref()
-            .map(|reference| {
-                let text = fsl_eval::simulation::model::reference_canonical_text(reference)
-                    .map_err(|_| fault("certificate-binding-encodes"))?;
-                serde_json::from_str(&text).map_err(|_| fault("certificate-binding-is-json"))
-            })
-            .transpose()?;
-        let binding = if self.bindings[binding_index].each.is_none()
-            && matches!(&self.form, Form::Window(window) if window.on_each)
-        {
-            None
-        } else {
-            binding
-        };
-        let unit = json!([
-            "declared",
-            fsl_foundation::node_wire::node_key_to_json(&self.timed.source().unit_node())
-                .map_err(|_| fault("certificate-time-unit-encodes"))?
-        ]);
-        let clocks = self
-            .timed
-            .places()
-            .iter()
-            .zip(&state.clocks)
-            .zip(&self.caps)
-            .map(|((place, value), cap)| {
-                let field = self
-                    .timed
-                    .model()
-                    .clock(place.clock())
-                    .ok_or_else(|| fault("certificate-clock-field-exists"))?;
-                let owner = field.owner();
-                let owner = owner.original();
-                let declaring = fsl_semantics::model::key::model_node_key(
-                    owner.package(),
-                    "model",
-                    "object_type",
-                    owner.node(),
-                )
-                .map_err(|_| fault("certificate-clock-type-encodes"))?;
-                let declaring = fsl_foundation::node_wire::node_key_to_json(&declaring)
-                    .map_err(|_| fault("certificate-clock-type-encodes"))?;
-                let receiver =
-                    fsl_eval::simulation::model::reference_canonical_text(place.object())
-                        .map_err(|_| fault("certificate-clock-receiver-encodes"))?;
-                let receiver: JsonValue = serde_json::from_str(&receiver)
-                    .map_err(|_| fault("certificate-clock-receiver-is-json"))?;
-                let identity = json!([declaring, field.name(), receiver]);
-                Ok((identity, *value, *cap))
-            })
-            .collect::<Result<Vec<_>, ProductRefusal>>()?;
-        let measure = match (&self.form, self.deadline_bound()?) {
-            (Form::Elapsed { .. }, Some(limit)) => Some((limit, state.deadline)),
-            _ => None,
-        };
-        // FR-920: a time-window measure keys its window clock in the claim
-        // clock slot, with its own monitor and accumulator members.
-        let window_key = match (&self.form, &state.window) {
-            (Form::Window(window), Some(control)) => {
-                if self.subdivisions != 1 {
-                    return Err(fault("a-window-key-is-digital").into());
-                }
-                let elapsed = window
-                    .horizon
-                    .elapsed()
-                    .map(|horizon| {
-                        self.bound_units(horizon)
-                            .map(|limit| (limit, state.deadline.unwrap_or(0)))
-                    })
-                    .transpose()?;
-                let remaining = window
-                    .horizon
-                    .positions()
-                    .then(|| window.remaining(state.deadline.unwrap_or(0)));
-                let (monitor, accumulator) = window_members(
-                    control,
-                    &window.measure,
-                    self.window_reward.as_ref(),
-                    remaining,
-                )?;
-                Some((monitor, accumulator, elapsed))
-            }
-            _ => None,
-        };
-        let deadline = match state
-            .deadline
-            .filter(|_| measure.is_none() && window_key.is_none())
-        {
-            Some(elapsed) => {
-                let limit = self
-                    .deadline_bound()?
-                    .ok_or_else(|| fault("certificate-deadline-bound-exists"))?;
-                Some((limit, elapsed))
-            }
-            None => None,
-        };
-        let monitor = monitor.map(|monitor| match monitor {
-            MonitorState::Deadline { kind, phase } => json!([
-                "deadline",
-                match kind {
-                    DeadlineKind::Eventually => "eventually",
-                    DeadlineKind::Always => "always",
-                    DeadlineKind::Until => "until",
-                },
-                match phase {
-                    DeadlinePhase::Pending => "pending",
-                    DeadlinePhase::Accept => "accept",
-                    DeadlinePhase::Reject => "reject",
-                }
-            ]),
-            MonitorState::Measure { phase, .. } => json!([
-                "measure",
-                null,
-                match phase {
-                    MeasurePhase::Inactive => "inactive",
-                    MeasurePhase::Active => "active",
-                    MeasurePhase::Complete => "complete",
-                    MeasurePhase::Censored => "censored",
-                    MeasurePhase::Unactivated => "unactivated",
-                }
-            ]),
-            _ => JsonValue::Null,
-        });
-        // The residual's monitor member is built last, after every step that can
-        // refuse, and handed to a consumer that drops it from a heap stack: a
-        // deep member is not stack-safe to drop (QSL-3996).
-        let with_residual = |monitor: Option<JsonValue>| match &state.residual {
-            Some(residual) => Some(residual::monitor_key(residual)),
-            None => monitor,
-        };
-        let tail = match state.tail {
-            Tail::Running => DigitalTail::Running,
-            Tail::IdleReady => DigitalTail::IdleReady,
-            Tail::IdleDelayed => DigitalTail::IdleDelayed,
-            Tail::IdleEntry => DigitalTail::IdleEntry,
-        };
-        let key = if self.subdivisions == 1 {
-            let tied_pending = self.tied_pending(&state.tied)?;
-            let input = DigitalProductKeyInput {
-                binding,
-                discrete,
-                unit,
-                scale: self.base_scale,
-                clocks: clocks
-                    .into_iter()
-                    .map(|(identity, value, cap)| DigitalClockKey {
-                        identity,
-                        value,
-                        cap,
-                    })
-                    .collect(),
-                deadline: deadline
-                    .filter(|_| window_key.is_none())
-                    .map(|(limit, elapsed)| DigitalDeadlineKey { limit, elapsed }),
-                tail,
-                monitor: match &window_key {
-                    Some((monitor, _, _)) => Some(monitor.clone().into()),
-                    None => with_residual(monitor).map(Into::into),
-                },
-                accumulator: window_key.as_ref().and_then(|(_, accumulator, _)| {
-                    (!accumulator.is_null()).then(|| accumulator.clone())
-                }),
-                pending: tied_pending,
-                elapsed: measure,
-                window: window_key.as_ref().and_then(|(_, _, clock)| *clock),
-            };
-            if let (
-                true,
-                Some(WindowControl::Fraction {
-                    weighted, total, ..
-                }),
-            ) = (
-                matches!(&self.form, Form::Window(window) if matches!(window.measure, WindowMeasure::Fraction { weight: FractionWeight::Delay, .. })),
-                &state.window,
-            )
-            {
-                self.poll()?;
-                let mut meter = self.system.fresh_meter();
-                let scale = Rational::from_integer(Integer::from(self.base_scale));
-                let true_sum = super::window::duration_arithmetic(
-                    filament_exact::RationalArithmetic::Divide(weighted, &scale),
-                    &mut meter,
-                )?;
-                let total_sum = super::window::duration_arithmetic(
-                    filament_exact::RationalArithmetic::Divide(total, &scale),
-                    &mut meter,
-                )?;
-                let working_bytes = self
-                    .working_bytes
-                    .as_ref()
-                    .ok_or_else(|| fault("legacy-working-storage-exists"))?;
-                let mut used = working_bytes.get();
-                let mut admission = fsl_replay::ProbabilityKeyAdmission::new(
-                    &mut meter,
-                    &mut used,
-                    self.max_working_bytes,
-                    self.cancel,
-                );
-                let result = fsl_replay::digital_probability_product_key_with_delay(
-                    input,
-                    &self.timed.source().unit_node(),
-                    &true_sum,
-                    &total_sum,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    &mut admission,
-                    self.cancel,
-                )
-                .and_then(|key| self.certificate_metadata_with_budget(key, state, binding_index, pending, &mut admission))
-                .map_err(|error| ProductRefusal::Document(Box::new(admission.refusal(error))));
-                working_bytes.set(used);
-                return result.map_err(Halt::from);
-            }
-            super::product_key::digital(input)
-        } else {
-            let boundary_region = matches!(&self.form, Form::MeanTime { .. });
-            let obligations = self.obligation_fractions(state);
-            let (clocks, claim_clocks) =
-                self.region_places(clocks, deadline, measure, &obligations)?;
-            self.check_window_key(state, &clocks)?;
-            let pending = self.tied_pending(&state.tied)?;
-            super::product_key::region(RegionKey {
-                binding,
-                discrete,
-                unit,
-                scale: self.base_scale,
-                corner: boundary_region.then(|| Corner {
-                    coordinates: state.corner.clone().unwrap_or_else(|| state.clocks.clone()),
-                    ticks_per_unit: self.subdivisions,
-                }),
-                clocks,
-                claim_clocks,
-                tail,
-                monitor: with_residual(monitor).map(Into::into),
-                accumulator: None,
-                pending,
-            })
-        }
-        .map_err(|_| fault("certificate-timed-product-key-encodes"))?;
-        self.certificate_metadata(key, state, binding_index, pending)
-    }
-
-    /// Set native instance/phase and public draw slots using the same caller.
-    #[implements("FR-196-AC-25", "FR-196-AC-28")]
-    fn certificate_metadata(
-        &self,
-        key: ProbabilityProductKey,
-        state: &DState,
-        binding: usize,
-        pending: Option<&Pending>,
-    ) -> Step<ProbabilityProductKey> {
-        if pending.is_none() && state.activation.is_none() {
-            return Ok(key);
-        }
-        self.with_key_budget(|budget| {
-            self.certificate_metadata_with_budget(key, state, binding, pending, budget)
-        })
-    }
-
-    /// Borrow the original key caller and retain its spent storage on failure.
-    #[implements("FR-196-AC-25", "FR-204-AC-45")]
-    fn with_key_budget<T>(
-        &self,
-        apply: impl FnOnce(&mut dyn ModelKeyBudget) -> Result<T, ModelKeyError>,
-    ) -> Step<T> {
-        if let Some(admission) = &self.caller_admission {
-            let mut admission = admission.borrow_mut();
-            return apply(&mut *admission)
-                .map_err(|error| Self::admission_error(admission.refusal(error)));
-        }
-        let mut meter = self.system.fresh_meter();
-        let working_bytes = self
-            .working_bytes
-            .as_ref()
-            .ok_or_else(|| fault("legacy-working-storage-exists"))?;
-        let mut used = working_bytes.get();
-        let mut admission = ProbabilityKeyAdmission::new(
-            &mut meter,
-            &mut used,
-            self.max_working_bytes,
-            self.cancel,
-        );
-        let result = apply(&mut admission)
-            .map_err(|error| ProductRefusal::Document(Box::new(admission.refusal(error))));
-        working_bytes.set(used);
-        result.map_err(Halt::from)
-    }
-
-    /// The metadata operations share their caller with the native base-key encoder.
-    #[implements("FR-196-AC-25", "FR-196-AC-28")]
-    fn certificate_metadata_with_budget(
-        &self,
-        key: ProbabilityProductKey,
-        state: &DState,
-        binding: usize,
-        pending: Option<&Pending>,
-        budget: &mut dyn ModelKeyBudget,
-    ) -> Result<ProbabilityProductKey, ModelKeyError> {
-        let key = match pending {
-            Some(pending) => fsl_replay::pending_product_key_with_budget(
-                &key,
-                &pending.identity_bytes,
-                IdentityLimits::default(),
-                budget,
-                self.cancel,
-            )?,
-            None => key,
-        };
-        match state.activation {
-            Some(phase) => {
-                let instance = self.bindings[binding]
-                    .each
-                    .as_ref()
-                    .or_else(|| {
-                        matches!(&self.form, Form::Window(window) if window.on_each)
-                            .then_some(self.bindings[binding].reference.as_ref())
-                            .flatten()
-                    })
-                    .ok_or(ModelKeyError::Unsupported("original activation instance"))?;
-                fsl_replay::activated_product_key_with_budget(
-                    &key,
-                    instance,
-                    phase,
-                    IdentityLimits::default(),
-                    budget,
-                    self.cancel,
-                )
-            }
-            None => Ok(key),
-        }
     }
 
     /// The places of one refined-grid state, read by the producer's own
@@ -5374,27 +4889,6 @@ impl<'c> Builder<'_, '_, 'c> {
 
     // -- the deadline event --------------------------------------------------
 
-    /// The event's phase after reading one letter.
-    fn read_letter(kind: DeadlineKind, phase: DeadlinePhase, truths: &[bool]) -> DeadlinePhase {
-        if phase != DeadlinePhase::Pending {
-            return phase;
-        }
-        match (kind, truths) {
-            (DeadlineKind::Eventually, [target]) if *target => DeadlinePhase::Accept,
-            (DeadlineKind::Always, [target]) if !*target => DeadlinePhase::Reject,
-            (DeadlineKind::Until, [from, until]) => {
-                if *until {
-                    DeadlinePhase::Accept
-                } else if !*from {
-                    DeadlinePhase::Reject
-                } else {
-                    DeadlinePhase::Pending
-                }
-            }
-            _ => DeadlinePhase::Pending,
-        }
-    }
-
     #[implements("FR-204-AC-21", "FR-204-AC-39")]
     fn deadline_start(
         &self,
@@ -5420,7 +4914,7 @@ impl<'c> Builder<'_, '_, 'c> {
             }
             Form::Deadline { kind, .. } => Ok(Some(MonitorState::Deadline {
                 kind: *kind,
-                phase: Self::read_letter(*kind, DeadlinePhase::Pending, truths),
+                phase: read_letter(*kind, DeadlinePhase::Pending, truths),
             })),
             Form::WindowFormula { .. } => {
                 let formula = self.formula()?;
@@ -5515,7 +5009,7 @@ impl<'c> Builder<'_, '_, 'c> {
             }
         }
         for truths in letters {
-            phase = Self::read_letter(kind, phase, truths);
+            phase = read_letter(kind, phase, truths);
         }
         Ok(Some(MonitorState::Deadline { kind, phase }))
     }
@@ -5653,9 +5147,7 @@ impl<'c> Builder<'_, '_, 'c> {
                             &mut *admission,
                             self.cancel,
                         )
-                        .map_err(|error| {
-                            Self::admission_error(admission.expansion_refusal(error))
-                        })?
+                        .map_err(|error| admission_error(admission.expansion_refusal(error)))?
                 }
                 None => self.timed.initial().map_err(ProductRefusal::Expansion)?,
             },
@@ -5730,7 +5222,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     trace_step: None,
                 };
                 let id = self.intern(target, None, None, at)?;
-                Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut starts, 1)?;
+                reserve_source_capacity(self.caller_admission.as_ref(), &mut starts, 1)?;
                 starts.push((at, self.bindings[binding].instance.clone(), ProbStateId(id)));
             }
         }
@@ -5754,12 +5246,12 @@ impl<'c> Builder<'_, '_, 'c> {
         initial: u32,
     ) -> Step<usize> {
         if let Some(known) = self.index.get_by(&target.key, &mut |left, right| {
-            Self::source_keys_compare(self.caller_admission.as_ref(), left, right)
+            source_keys_compare(self.caller_admission.as_ref(), left, right)
         })? {
             return Ok(*known);
         }
         if ProductStateStore::state_count(&self.nodes) >= self.max_states {
-            return Err(Self::stopped(
+            return Err(stopped(
                 ModelCheckLimit::ExactProbMaxStates,
                 self.max_states,
             ));
@@ -5775,15 +5267,15 @@ impl<'c> Builder<'_, '_, 'c> {
                 .as_ref()
                 .is_some_and(|residual| residual.decided().is_some())
             || target.state.tail == Tail::IdleEntry;
-        Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut self.nodes, 1)?;
+        reserve_source_capacity(self.caller_admission.as_ref(), &mut self.nodes, 1)?;
         let admission = self.caller_admission.as_ref();
         self.pending_keys
             .remove_by(&target.key, admission, &mut |left, right| {
-                Self::source_keys_compare(admission, left, right)
+                source_keys_compare(admission, left, right)
             })?;
         self.index
             .insert_by(target.key.clone(), id, admission, &mut |left, right| {
-                Self::source_keys_compare(admission, left, right)
+                source_keys_compare(admission, left, right)
             })?;
         ProductStateStore::push_state(
             &mut self.nodes,
@@ -5797,11 +5289,7 @@ impl<'c> Builder<'_, '_, 'c> {
             },
         );
         if !decided {
-            Self::reserve_source_queue_capacity(
-                self.caller_admission.as_ref(),
-                &mut self.queue,
-                1,
-            )?;
+            reserve_source_queue_capacity(self.caller_admission.as_ref(), &mut self.queue, 1)?;
             self.queue.push_back(id);
         }
         Ok(id)
@@ -5815,13 +5303,13 @@ impl<'c> Builder<'_, '_, 'c> {
         let known = self
             .index
             .get_by(key, &mut |left, right| {
-                Self::source_keys_compare(admission, left, right)
+                source_keys_compare(admission, left, right)
             })?
             .is_some();
         let pending = self
             .pending_keys
             .get_by(key, &mut |left, right| {
-                Self::source_keys_compare(admission, left, right)
+                source_keys_compare(admission, left, right)
             })?
             .is_some();
         match state_admission(
@@ -5837,7 +5325,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     self.partial = true;
                     return Ok(());
                 }
-                return Err(Self::stopped(
+                return Err(stopped(
                     ModelCheckLimit::ExactProbMaxStates,
                     self.max_states,
                 ));
@@ -5872,7 +5360,7 @@ impl<'c> Builder<'_, '_, 'c> {
         }
         self.pending_keys
             .insert_by(key.clone(), (), admission, &mut |left, right| {
-                Self::source_keys_compare(admission, left, right)
+                source_keys_compare(admission, left, right)
             })?;
         Ok(())
     }
@@ -5953,7 +5441,7 @@ impl<'c> Builder<'_, '_, 'c> {
                             last.resolved = Some(self.copy_boxed_source_key(resolution)?);
                         }
                     }
-                    Self::reserve_source_capacity(
+                    reserve_source_capacity(
                         self.caller_admission.as_ref(),
                         &mut steps,
                         prefix.len(),
@@ -6365,11 +5853,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 Tail::IdleReady | Tail::IdleDelayed
             )
         {
-            Self::reserve_source_capacity(
-                self.caller_admission.as_ref(),
-                &mut self.time_locked,
-                1,
-            )?;
+            reserve_source_capacity(self.caller_admission.as_ref(), &mut self.time_locked, 1)?;
             self.time_locked.push(at);
         }
         for edge in planned {
@@ -6414,16 +5898,12 @@ impl<'c> Builder<'_, '_, 'c> {
                 && self
                     .index
                     .get_by(&edge.target.key, &mut |left, right| {
-                        Self::source_keys_compare(self.caller_admission.as_ref(), left, right)
+                        source_keys_compare(self.caller_admission.as_ref(), left, right)
                     })?
                     .is_none()
             {
                 self.partial = true;
-                Self::reserve_source_capacity(
-                    self.caller_admission.as_ref(),
-                    &mut self.omitted,
-                    1,
-                )?;
+                reserve_source_capacity(self.caller_admission.as_ref(), &mut self.omitted, 1)?;
                 self.omitted.push((
                     at,
                     super::build::OmittedEdge {
@@ -6457,7 +5937,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 && edge.target.truths.first() == Some(&true)
                 && (edge.action.is_some() || matches!(edge.choice, ProductAction::IdleObserve))
             {
-                Self::reserve_source_capacity(
+                reserve_source_capacity(
                     self.caller_admission.as_ref(),
                     &mut self.observed_goals,
                     1,
@@ -6465,7 +5945,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 self.observed_goals.push(self.edges.len());
             }
             let to = self.intern(edge.target, Some(at), step, self.nodes[at].initial)?;
-            Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut self.edges, 1)?;
+            reserve_source_capacity(self.caller_admission.as_ref(), &mut self.edges, 1)?;
             self.edges.push(ProbEdge {
                 from: ProbStateId(at),
                 choice: edge.choice,
@@ -6476,7 +5956,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 elapsed,
                 rewards,
             });
-            Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut self.zero_delay, 1)?;
+            reserve_source_capacity(self.caller_admission.as_ref(), &mut self.zero_delay, 1)?;
             self.zero_delay.push(zero_delay);
         }
         self.pending_keys.clear(self.caller_admission.as_ref())?;
@@ -6503,7 +5983,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 |_| false,
             )?;
             super::observe_edge_construction();
-            Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut planned, 1)?;
+            reserve_source_capacity(self.caller_admission.as_ref(), &mut planned, 1)?;
             planned.push(Planned {
                 choice: ProductAction::PostState(Box::new(target.key.clone())),
                 action: None,
@@ -6566,7 +6046,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     .any(|edge| matches!(edge.choice, ProductAction::EnterIdleTail))
             {
                 let entry = self.enter_idle_tail(at, &state, &planned)?;
-                Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut planned, 1)?;
+                reserve_source_capacity(self.caller_admission.as_ref(), &mut planned, 1)?;
                 planned.push(entry);
             }
             if !planned.is_empty() {
@@ -6729,7 +6209,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 // No supported given draw races here. A bounded continuation
                 // is a source lock; a legal unbounded idle is a source summary.
                 if self.source_mode && unbounded && self.unit_delay(local, state)?.is_some() {
-                    Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
+                    reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
                     planned.push(self.delay_move(DelayMove {
                         at,
                         state,
@@ -6744,7 +6224,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 }
             } else if self.subdivisions == 1 {
                 if let Some(delayed) = self.unit_delay(local, state)? {
-                    Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
+                    reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
                     planned.push(self.delay_move(DelayMove {
                         at,
                         state,
@@ -6762,7 +6242,7 @@ impl<'c> Builder<'_, '_, 'c> {
             }
             if unbounded && !self.source_mode {
                 let entry = self.enter_idle_tail(at, state, planned)?;
-                Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
+                reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
                 planned.push(entry);
             }
             return Ok(());
@@ -6772,7 +6252,7 @@ impl<'c> Builder<'_, '_, 'c> {
             self.region_delay(at, state, local, planned)?;
             if local.quiescent {
                 let entry = self.enter_idle_tail(at, state, planned)?;
-                Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
+                reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
                 planned.push(entry);
             }
             return Ok(());
@@ -6783,7 +6263,7 @@ impl<'c> Builder<'_, '_, 'c> {
             self.window_delay(at, state, local, planned)?;
             if local.quiescent {
                 let entry = self.enter_idle_tail(at, state, planned)?;
-                Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
+                reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
                 planned.push(entry);
             }
             return Ok(());
@@ -6809,7 +6289,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     omit_unchanged: true,
                 })?;
                 if unit.target.key != self.nodes[at].key {
-                    Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
+                    reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
                     planned.push(unit);
                 }
             } else {
@@ -6826,7 +6306,7 @@ impl<'c> Builder<'_, '_, 'c> {
             // on the region route either (its unbounded wait is the tail).
             let tail_state = self.subdivisions == 1 || self.reads_clock();
             if local.quiescent && tail_state {
-                Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
+                reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
                 planned.push(self.delay_move(DelayMove {
                     at,
                     state,
@@ -6965,7 +6445,7 @@ impl<'c> Builder<'_, '_, 'c> {
             omit_unchanged: !unbounded,
         })?;
         if unbounded || moved.target.key != self.nodes[at].key {
-            Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
+            reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
             planned.push(moved);
         }
         Ok(())
@@ -7068,7 +6548,7 @@ impl<'c> Builder<'_, '_, 'c> {
         self.race_residual = None;
         let moved = moved?;
         if moved.target.key != self.nodes[at].key {
-            Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
+            reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
             planned.push(moved);
         }
         Ok(())
@@ -7268,7 +6748,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 planned: &planned,
                 omit_unchanged: false,
             })?;
-            Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut planned, 1)?;
+            reserve_source_capacity(self.caller_admission.as_ref(), &mut planned, 1)?;
             planned.push(delay);
         }
         if state.tail == Tail::IdleDelayed {
@@ -7288,7 +6768,7 @@ impl<'c> Builder<'_, '_, 'c> {
             let landed = [state.model.clone()];
             let target = self.arrive(at, reached, 0, &landed, Some(&taken), &planned, |_| false)?;
             super::observe_edge_construction();
-            Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut planned, 1)?;
+            reserve_source_capacity(self.caller_admission.as_ref(), &mut planned, 1)?;
             planned.push(Planned {
                 choice: ProductAction::IdleObserve,
                 action: None,
@@ -7321,11 +6801,7 @@ impl<'c> Builder<'_, '_, 'c> {
             self.tie_picks(at, state, &enabled, &mut planned)?;
         }
         if planned.is_empty() {
-            Self::reserve_source_capacity(
-                self.caller_admission.as_ref(),
-                &mut self.time_locked,
-                1,
-            )?;
+            reserve_source_capacity(self.caller_admission.as_ref(), &mut self.time_locked, 1)?;
             self.time_locked.push(at);
         }
         self.decisions = true;
@@ -7722,7 +7198,7 @@ impl<'c> Builder<'_, '_, 'c> {
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
         let compare_rewards = if self.caller_admission.is_some() {
-            Self::same_source_rewards
+            same_source_rewards
         } else {
             same_rewards
         };
@@ -7796,7 +7272,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     continue;
                 }
                 super::observe_edge_construction();
-                Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
+                reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
                 planned.push(Planned {
                     choice: ProductAction::Identity(self.copy_schedule(&action.identity)?),
                     action: Some(self.copy_schedule(&action.identity)?),
@@ -7888,7 +7364,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 trace_step: None,
             };
             super::observe_edge_construction();
-            Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
+            reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
             planned.push(Planned {
                 choice: ProductAction::Identity(self.copy_schedule(&action.identity)?),
                 action: Some(self.copy_schedule(&action.identity)?),
@@ -8443,7 +7919,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 drawn.push((self.copy_schedule(identity)?, *ticks));
             }
             let row = self.first_complete_tick_row(trajectory, &original_ready, &drawn, &free)?;
-            Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut default_rows, 1)?;
+            reserve_source_capacity(self.caller_admission.as_ref(), &mut default_rows, 1)?;
             default_rows.push(row);
         }
         let mut planned: Vec<Planned> = Vec::new();
@@ -8772,7 +8248,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 reference,
                 &mut additional,
             )?;
-            Self::reserve_source_capacity(
+            reserve_source_capacity(
                 self.caller_admission.as_ref(),
                 &mut histories,
                 additional.len(),
@@ -8894,7 +8370,7 @@ impl<'c> Builder<'_, '_, 'c> {
             {
                 let mut rest = remaining;
                 rest.remove(0);
-                Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut frontier, 1)?;
+                reserve_source_capacity(self.caller_admission.as_ref(), &mut frontier, 1)?;
                 frontier.push((mass, last, rest));
                 continue;
             }
@@ -8967,11 +8443,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         finish(self, next_mass, Some(next))?;
                         continue;
                     }
-                    Self::reserve_source_capacity(
-                        self.caller_admission.as_ref(),
-                        &mut frontier,
-                        1,
-                    )?;
+                    reserve_source_capacity(self.caller_admission.as_ref(), &mut frontier, 1)?;
                     frontier.push((next_mass, Some(next), rest));
                 }
             }
@@ -9205,13 +8677,13 @@ impl<'c> Builder<'_, '_, 'c> {
         let mut merged = None;
         if merge_automatic {
             let compare_rewards = if self.caller_admission.is_some() {
-                Self::same_source_rewards
+                same_source_rewards
             } else {
                 same_rewards
             };
             for (index, prior) in planned.iter().enumerate() {
                 self.poll()?;
-                if Self::source_bytes_compare(
+                if source_bytes_compare(
                     self.caller_admission.as_ref(),
                     &prior.target.key.model,
                     &target.key.model,
@@ -9252,7 +8724,7 @@ impl<'c> Builder<'_, '_, 'c> {
             prior.draw = None;
             return Ok(());
         }
-        Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
+        reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
         super::observe_edge_construction();
         planned.push(Planned {
             choice: ProductAction::Identity(self.copy_schedule(representative)?),
@@ -9370,7 +8842,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 } else {
                     ProductAction::Identity(builder.copy_schedule(identity)?)
                 };
-                Self::reserve_source_capacity(builder.caller_admission.as_ref(), &mut hops, 1)?;
+                reserve_source_capacity(builder.caller_admission.as_ref(), &mut hops, 1)?;
                 hops.push(TraceHop {
                     choice_source: if first_hop && outer_choice.is_some() {
                         builder.scheduler_choice_source(at)?
@@ -9503,7 +8975,7 @@ impl<'c> Builder<'_, '_, 'c> {
             prefix,
             |builder, mass, last| {
                 let last = last.ok_or_else(|| fault("original-due-race-has-an-enabled-winner"))?;
-                Self::reserve_source_capacity(builder.caller_admission.as_ref(), histories, 1)?;
+                reserve_source_capacity(builder.caller_admission.as_ref(), histories, 1)?;
                 histories.push((mass, last));
                 Ok(())
             },
@@ -9593,7 +9065,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 reference,
                 &mut additional,
             )?;
-            Self::reserve_source_capacity(
+            reserve_source_capacity(
                 self.caller_admission.as_ref(),
                 &mut histories,
                 additional.len(),
@@ -10259,7 +9731,7 @@ mod current_ready_tests {
                 &ExactProbLimits::default(),
                 &cancel,
                 Some(false),
-            )
+             crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
             .unwrap();
             let local = builder
                 .local(initial.discrete())
@@ -10341,6 +9813,7 @@ mod current_ready_tests {
             &ExactProbLimits::default(),
             &cancel,
             Some(false),
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         let local = builder
@@ -10433,6 +9906,7 @@ mod current_ready_tests {
             &ExactProbLimits::default(),
             &cancel,
             Some(false),
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         let local = builder
@@ -10478,7 +9952,7 @@ mod current_ready_tests {
                 &ExactProbLimits::default(),
                 &cancel,
                 Some(false),
-            )
+             crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
             .unwrap();
             let local = builder
                 .local(initial.discrete())
@@ -10603,7 +10077,7 @@ mod potential_enabled_tests {
                 &ExactProbLimits::default(),
                 &cancel,
                 Some(false),
-            )
+             crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
             .unwrap();
             let local = builder
                 .local(fire.discrete())
@@ -10711,6 +10185,7 @@ mod potential_enabled_tests {
             &ExactProbLimits::default(),
             &cancel,
             Some(false),
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         let local = builder
@@ -10806,6 +10281,7 @@ mod potential_enabled_tests {
             &ExactProbLimits::default(),
             &cancel,
             Some(false),
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         let local = builder
@@ -10865,7 +10341,7 @@ mod potential_enabled_tests {
                     &ExactProbLimits::default(),
                     &cancel,
                     Some(false),
-                )
+                 crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
                 .unwrap();
                 let local = builder
                     .local(initial.discrete())

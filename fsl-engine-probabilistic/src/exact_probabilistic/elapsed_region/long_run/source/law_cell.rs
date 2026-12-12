@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Joint feasibility of every current proposal before endpoint closure.
 
+use crate::exact_probabilistic::route::ProbabilityFunding;
 use filament_exact::{IntegerDecimalBudget, Reservation};
 use fsl_eval::simulation::model::ModelKeyError;
-use fsl_replay::{ClockPlace, ProbabilityDocumentError, ProbabilityKeyAdmission, Schedule};
+#[cfg(test)]
+use fsl_replay::ProbabilityKeyAdmission;
+use fsl_replay::{ClockPlace, ProbabilityDocumentError, Schedule};
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 
@@ -25,11 +28,11 @@ pub(super) struct Proposal<'a> {
 /// valuation. Only equality throughout every nonempty joint cell establishes
 /// uniqueness; disjoint Ready domains introduce no scheduler choice.
 #[implements("FR-204-AC-10", "FR-204-AC-11", "FR-204-AC-45")]
-pub(super) fn has_distinct_proposals(
+pub(super) fn has_distinct_proposals<'fund>(
     ready: &Geometry,
     windows: &[Region],
     scalar_bits: u64,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<bool, ProbabilityDocumentError> {
     let count = ready.live.len();
     if ready.region.caps().len() != count {
@@ -107,10 +110,10 @@ pub(super) fn has_distinct_proposals(
 }
 
 #[implements("FR-196-AC-29", "FR-204-AC-45")]
-fn reserve_relation(
+fn reserve_relation<'fund>(
     dimensions: usize,
     origins: usize,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<(), ProbabilityDocumentError> {
     let bytes = Dbm::buffer_storage_bytes(dimensions)
         .and_then(|matrix| {
@@ -135,14 +138,14 @@ fn reserve_relation(
 /// the proposal list must cover it exactly. Individual feasible winners do
 /// not establish that a legal proposal exists for each loser.
 #[implements("FR-196-AC-29", "FR-204-AC-45")]
-pub(super) fn strict<'s>(
+pub(super) fn strict<'fund, 's>(
     (ready, fire_geometry): (&Geometry, &Geometry),
     racers: impl Clone + ExactSizeIterator<Item = &'s Schedule>,
     proposals: &[Proposal<'_>],
     given: &[(Schedule, u64)],
     tie: &[&Schedule],
     scalar_bits: u64,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<Option<Dbm>, ProbabilityDocumentError> {
     let count = ready.live.len();
     let winner = count
@@ -291,12 +294,12 @@ pub(super) fn strict<'s>(
 /// Endpoint admission follows the complete native ordered argument/post law
 /// check. The caller must run that check on every branch before this call.
 #[implements("FR-196-AC-29", "FR-204-AC-45")]
-pub(super) fn finish(
+pub(super) fn finish<'fund>(
     original: &Dbm,
     ready: &Geometry,
     fire_geometry: &Geometry,
     scalar_bits: u64,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<Option<LawCell>, ProbabilityDocumentError> {
     let count = ready.live.len();
     let source_now = 1;
@@ -344,14 +347,14 @@ pub(super) fn finish(
 }
 
 #[implements("FR-196-AC-29", "FR-204-AC-45")]
-fn intersect_proposal_region(
+fn intersect_proposal_region<'fund>(
     cell: &mut Dbm,
     region: &Region,
     now: usize,
     source_now: usize,
     origins: &mut Vec<Option<usize>>,
     scalar_bits: u64,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<(), ProbabilityDocumentError> {
     let physical = origins.len();
     if region.caps().len() == physical + 1 {
@@ -365,14 +368,14 @@ fn intersect_proposal_region(
 }
 
 #[implements("FR-196-AC-29", "FR-204-AC-45")]
-fn intersect_corner(
+fn intersect_corner<'fund>(
     cell: &mut Dbm,
     region: &Region,
     corner: &[u64],
     now: usize,
     origins: &[Option<usize>],
     scalar_bits: u64,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<(), ProbabilityDocumentError> {
     if corner.len() != origins.len() || corner.len() != region.caps().len() {
         return Err(ProbabilityDocumentError::MalformedMember("clocks"));

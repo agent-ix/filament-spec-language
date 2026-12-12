@@ -35,7 +35,7 @@ const BOTH: &str = "delay M::Call::pulse ~ discrete { 1 ms: 1 };\n\
 
 #[trace("FR-204-AC-45")]
 #[test]
-fn paid_delay_class_and_canonical_operation_copies_preserve_the_existing_owner() {
+fn paid_delay_class_preserves_the_existing_owner() {
     for (laws, expected) in [
         ("", DelayClass::Free),
         (PULSE, DelayClass::Mixed),
@@ -55,27 +55,6 @@ fn paid_delay_class_and_canonical_operation_copies_preserve_the_existing_owner()
             delay_class_with_admission(&system, claim, &mut admission).unwrap(),
             Some(expected)
         );
-        let canonical = system
-            .operations_with_budget(IdentityLimits::default(), &mut admission, &cancel)
-            .unwrap();
-        assert_eq!(canonical, system.operations());
-        for (declaring, name, expected_text) in canonical {
-            assert_eq!(
-                system
-                    .operation_text_with_budget(
-                        &declaring,
-                        name,
-                        IdentityLimits::default(),
-                        &mut admission,
-                        &cancel
-                    )
-                    .unwrap(),
-                Some(expected_text),
-            );
-        }
-        drop(admission);
-        assert!(storage > 13);
-        assert!(work.consumed_work() > 0);
     }
 }
 

@@ -995,6 +995,7 @@ mod receipt_tests {
                 limits: limits.clone(),
             },
             &cancel,
+            candidate::NativeProbabilityOperations,
         )
         .expect("actual producer build") else {
             panic!("first actual undefined post");
@@ -1052,6 +1053,7 @@ mod receipt_tests {
                 limits: limits.clone(),
             },
             &cancel,
+            candidate::NativeProbabilityOperations,
         )
         .expect("original Every producer") else {
             panic!("Every A reaches the same actual undefined read");

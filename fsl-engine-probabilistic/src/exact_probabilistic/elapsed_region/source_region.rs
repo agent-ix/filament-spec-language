@@ -16,14 +16,14 @@ impl SourceGraph {
         reason = "Borrow the existing model, grid, region and original admission owners."
     )]
     #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-877-AC-12", "FR-877-AC-17")]
-    pub(super) fn is_locked_region_admitted(
+    pub(super) fn is_locked_region_admitted<'fund>(
         &self,
         timed: &TimedSystem<'_, '_>,
         model: &ModelSimState,
         grid: &long_run::Grid,
         region: &Region,
         live: &[usize],
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut impl FundedProbability<'fund>,
     ) -> Result<Option<bool>, ProductRefusal> {
         let Some(source_grid) = &self.source_grid else {
             return Ok(None);
@@ -126,11 +126,11 @@ impl SourceGraph {
 /// an Integer place. No region valuation is selected. Old saturation is
 /// accepted only when its whole interval is beyond the source's last constant.
 #[implements("FR-204-AC-44", "FR-204-AC-45")]
-fn coarsen(
+fn coarsen<'fund>(
     region: &Region,
     caps: &[u64],
     divisor: u64,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<Option<Vec<RegionClock>>, ProductRefusal> {
     if divisor == 0 || region.caps().len() != caps.len() {
         return Ok(None);

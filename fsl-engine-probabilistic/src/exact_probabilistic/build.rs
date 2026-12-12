@@ -10,6 +10,7 @@ use fsl_eval::simulation::model::{
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 
+use super::route::ProbabilityOperations;
 use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_checked::model::task::Workload;
 use filament_exact::{
@@ -65,32 +66,35 @@ use crate::model_check::graph::{ProductStateId, RetainedGraph};
     "FR-196-AC-12",
     "FR-196-AC-13"
 )]
-pub fn build_product(
+pub fn build_product<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
+    operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
-    build_retaining_monitor(request, cancel).map(|(build, _)| build)
+    build_retaining_monitor(request, cancel, operations).map(|(build, _)| build)
 }
 
 /// Build a product under a caller-owned item work scope.
 #[cfg(feature = "test-support")]
 #[implements("FR-203-AC-29")]
-pub fn build_product_with_work_scope(
+pub fn build_product_with_work_scope<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     work: WorkScope,
     cancel: &Cancel,
+    operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
-    build_retaining_monitor_in_scope(request, work, cancel).map(|(build, _)| build)
+    build_retaining_monitor_in_scope(request, work, cancel, operations).map(|(build, _)| build)
 }
 
 /// Build a timed product through the region construction for route comparisons.
 #[cfg(feature = "test-support")]
-pub fn build_product_with_region_route(
+pub fn build_product_with_region_route<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
+    operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
     let work = WorkScope::new(request.subject.simulation.meter);
-    match build_configured(request, work, cancel, None, Some(true)) {
+    match build_configured(request, work, cancel, None, Some(true), operations) {
         Ok((build, _)) => Ok(build),
         Err(BudgetedProductError::Product(error)) => Err(error),
         Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => Err(
@@ -101,23 +105,25 @@ pub fn build_product_with_region_route(
 
 /// Retain the reached semantic owner for certificate key projection. The
 /// monitor cache moves once after exploration, never once per product node.
-pub(super) fn build_retaining_monitor(
+pub(super) fn build_retaining_monitor<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
+    operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
     let work = WorkScope::new(request.subject.simulation.meter);
-    build_retaining_monitor_in_scope(request, work, cancel)
+    build_retaining_monitor_in_scope(request, work, cancel, operations)
 }
 
 /// [`build_retaining_monitor`] under the item's `work` allowance, so that a
 /// later reading of the same item spends only what the build left (FR-203).
 #[implements("FR-203-AC-29")]
-pub fn build_retaining_monitor_in_scope(
+pub fn build_retaining_monitor_in_scope<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     work: WorkScope,
     cancel: &Cancel,
+    operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
-    match build_configured(request, work, cancel, None, None) {
+    match build_configured(request, work, cancel, None, None, operations) {
         Ok(result) => Ok(result),
         Err(BudgetedProductError::Product(error)) => Err(error),
         Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => Err(
@@ -129,13 +135,14 @@ pub fn build_retaining_monitor_in_scope(
 /// [`build_retaining_monitor_in_scope`] over a route the caller has already
 /// read (`region`), so that the time-lock search runs once per claim.
 #[implements("FR-203-AC-29")]
-pub fn build_retaining_monitor_routed(
+pub fn build_retaining_monitor_routed<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     work: WorkScope,
     region: bool,
     cancel: &Cancel,
+    operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
-    match build_configured(request, work, cancel, None, Some(region)) {
+    match build_configured(request, work, cancel, None, Some(region), operations) {
         Ok(result) => Ok(result),
         Err(BudgetedProductError::Product(error)) => Err(error),
         Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => Err(
@@ -144,21 +151,22 @@ pub fn build_retaining_monitor_routed(
     }
 }
 
-test_support_public!(pub,
-/// One qualified build's original product failure or identity-owner stop.
-#[doc(hidden)]
-#[derive(Debug, thiserror::Error)]
-enum BudgetedProductError {
-    /// Existing product admission/evaluation semantics.
-    #[error(transparent)]
-    Product(#[from] ProductRefusal),
-    /// Raw identity failure, with a denied caller cause held by its budget.
-    #[error(transparent)]
-    Key(#[from] ModelKeyError),
-    /// Proof-only admission cannot create a native undefined refutation path.
-    #[error("the checked predicate is undefined: {0:?}")]
-    Undefined(UndefinedCause),
-}
+test_support_public!(
+    pub,
+    /// One qualified build's original product failure or identity-owner stop.
+    #[doc(hidden)]
+    #[derive(Debug, thiserror::Error)]
+    enum BudgetedProductError {
+        /// Existing product admission/evaluation semantics.
+        #[error(transparent)]
+        Product(#[from] ProductRefusal),
+        /// Raw identity failure, with a denied caller cause held by its budget.
+        #[error(transparent)]
+        Key(#[from] ModelKeyError),
+        /// Proof-only admission cannot create a native undefined refutation path.
+        #[error("the checked predicate is undefined: {0:?}")]
+        Undefined(UndefinedCause),
+    }
 );
 
 struct KeyPolicy<'a> {
@@ -168,31 +176,35 @@ struct KeyPolicy<'a> {
 
 /// Retain the semantic monitor while every key uses the item's work allowance.
 #[implements("FR-203-AC-29")]
-pub fn build_retaining_monitor_with_budget_in_scope(
+pub fn build_retaining_monitor_with_budget_in_scope<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     identity: IdentityLimits,
     budget: &mut dyn ModelKeyBudget,
     work: WorkScope,
     cancel: &Cancel,
+    operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError> {
     let policy = KeyPolicy {
         identity,
         budget: RefCell::new(budget),
     };
-    build_configured(request, work, cancel, Some(&policy), None)
+    build_configured(request, work, cancel, Some(&policy), None, operations)
 }
 
 /// Exercise the production budgeted builder without changing public requests.
 #[cfg(feature = "test-support")]
-pub fn build_product_with_key_budget(
+pub fn build_product_with_key_budget<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     identity: IdentityLimits,
     budget: &mut dyn ModelKeyBudget,
     cancel: &Cancel,
+    operations: N,
 ) -> Result<ProbBuild, BudgetedProductError> {
     let work = WorkScope::new(request.subject.simulation.meter);
-    build_retaining_monitor_with_budget_in_scope(request, identity, budget, work, cancel)
-        .map(|(build, _)| build)
+    build_retaining_monitor_with_budget_in_scope(
+        request, identity, budget, work, cancel, operations,
+    )
+    .map(|(build, _)| build)
 }
 
 /// Admit `simulation` under the item's `work` allowance.
@@ -234,168 +246,8 @@ pub fn admit_in_scope<'a>(
     })
 }
 
-#[implements("FR-125-AC-9")]
-fn build_configured(
-    request: ProductRequest<'_>,
-    work: WorkScope,
-    cancel: &Cancel,
-    key_policy: Option<&KeyPolicy<'_>>,
-    region: Option<bool>,
-) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError> {
-    let ProductRequest {
-        subject,
-        claim,
-        limits,
-    } = request;
-    let limits_all = limits;
-    let limits = limits_all.model;
-    let probabilistic = subject.simulation.input.probabilistic;
-    let automaton_meter = work.meter().with_cancel(cancel.clone());
-    let system = admit_in_scope(subject.simulation, work, cancel)?;
-    match TimedSystem::for_subject(&system, claim.subject()) {
-        Ok(timed) => {
-            if key_policy.is_some() {
-                return Err(
-                    ModelKeyError::Unsupported("untimed budgeted probabilistic product").into(),
-                );
-            }
-            return super::digital::build(&system, timed, claim, &limits_all, cancel, region)
-                .map(|build| (build, None))
-                .map_err(BudgetedProductError::Product);
-        }
-        Err(TimedSubjectRefusal::NoTimedModel { .. }) => {}
-        Err(TimedSubjectRefusal::NotSimulated(refusal)) => {
-            return Err(ProductRefusal::NotSimulated(refusal).into());
-        }
-        Err(TimedSubjectRefusal::ParameterizedGuard { .. }) => {
-            return Err(crate::exact_probabilistic::product_fault(
-                "timed-guard-reads-no-operation-parameter",
-            )
-            .into());
-        }
-        Err(TimedSubjectRefusal::NestedUnboundedCollection { .. }) => {
-            return Err(crate::exact_probabilistic::product_fault(
-                "timed-clocks-nest-no-unbounded-collections",
-            )
-            .into());
-        }
-        Err(TimedSubjectRefusal::Unbounded { .. }) => {
-            return Err(crate::exact_probabilistic::product_fault(
-                "timed-clock-owners-have-universes",
-            )
-            .into());
-        }
-    }
-    let (kind, workload) = match &claim.scheduler() {
-        filament_checked::model::probabilistic::ProbScheduler::Workload(name) => {
-            let workload = probabilistic.workload(name).ok_or_else(|| {
-                crate::exact_probabilistic::product_fault("claim-workload-is-declared")
-            })?;
-            (ProductKind::Dtmc, Some(workload))
-        }
-        filament_checked::model::probabilistic::ProbScheduler::Every => (ProductKind::Mdp, None),
-    };
-    let (plan, reads) =
-        Plan::of(claim, limits.max_automaton_states, automaton_meter).map_err(|fault| {
-            plan_refusal(
-                fault,
-                claim.claim().occurrence(),
-                fsl_semantics::check::timed_form_member_path(claim.claim()),
-            )
-        })?;
-    let bindings = match &claim.over() {
-        None => vec![(None, None)],
-        Some(over) => {
-            let ValueType::Reference(object) = over.1 else {
-                return Err(
-                    crate::exact_probabilistic::product_fault("over-is-an-object-type").into(),
-                );
-            };
-            // FR-125-AC-13: the empty claim (no initial state, no instance)
-            // is settled by the caller before this build reads a product,
-            // so only the instances of a non-empty claim are read here.
-            system
-                .claim_bindings(over.1)
-                .map_err(ProductRefusal::NotSimulated)?
-                .into_instances()
-                .into_iter()
-                .map(|instance| {
-                    let reference = system
-                        .written_reference(object.clone(), &instance)
-                        .map_err(ProductRefusal::Internal)?;
-                    Ok((Some(instance), Some(reference)))
-                })
-                .collect::<Result<Vec<_>, ProductRefusal>>()?
-        }
-    };
-    let builder = Builder {
-        system: &system,
-        key_policy,
-        target_mode: if key_policy.is_some()
-            && matches!(
-                claim.form(),
-                filament_checked::model::probabilistic::ProbForm::ExpectedReward { .. }
-            ) {
-            CandidateTargetMode::FirstRewardTarget
-        } else if key_policy.is_some()
-            && matches!(
-                claim.scheduler(),
-                filament_checked::model::probabilistic::ProbScheduler::Every
-            )
-            && matches!(
-                claim.form(),
-                filament_checked::model::probabilistic::ProbForm::Reach {
-                    target: filament_checked::model::probabilistic::ReachTarget::Eventually(_),
-                    ..
-                }
-            )
-        {
-            CandidateTargetMode::FirstMdpTarget
-        } else {
-            CandidateTargetMode::Continue
-        },
-        workload,
-        kind,
-        plan,
-        event_horizon: match &claim.form() {
-            filament_checked::model::probabilistic::ProbForm::Probability {
-                event: filament_checked::model::probabilistic::Event::Formula { horizon, .. },
-                ..
-            } => Some(*horizon),
-            _ => None,
-        },
-        measure_meter: system.fresh_meter().with_cancel(cancel.clone()),
-        reads,
-        bindings,
-        max_states: limits.limits.max_states,
-        max_transitions: limits.limits.max_transitions,
-        cancel,
-        nodes: Product::default(),
-        index: SourceMap::new(false),
-        pending_keys: SourceSet::new(false),
-        readings: BTreeMap::new(),
-        queue: VecDeque::new(),
-        fairness_operations: claim
-            .fairness()
-            .iter()
-            .filter_map(|constraint| {
-                system
-                    .operation_text(
-                        constraint.operation().declaring_type(),
-                        constraint.operation().name(),
-                    )
-                    .map(|text| FairnessOperationIdentity {
-                        operation: constraint.operation().clone(),
-                        text: text.to_owned(),
-                    })
-            })
-            .collect(),
-        fairness: claim.fairness().to_vec(),
-        partial: false,
-        omitted: Vec::new(),
-    };
-    builder.run()
-}
+mod funded_timed;
+use funded_timed::build_configured;
 
 fn plan_refusal(
     fault_: PlanFault,
@@ -2238,11 +2090,12 @@ impl Builder<'_, '_, '_, '_> {
 ///
 /// [`ProductRefusal`] when the subject does not admit or is not timed.
 #[cfg(feature = "test-support")]
-pub fn probe_deep_window_keys(
+pub fn probe_deep_window_keys<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     depth: usize,
     sorted: bool,
     cancel: &Cancel,
+    operations: N,
 ) -> Result<super::digital::WindowKeyProbe, ProductRefusal> {
     let ProductRequest {
         subject,
@@ -2253,5 +2106,7 @@ pub fn probe_deep_window_keys(
     let system = admit_in_scope(subject.simulation, work, cancel)?;
     let timed = TimedSystem::for_subject(&system, &claim.subject())
         .map_err(|_| crate::exact_probabilistic::product_fault("a-key-probe-subject-is-timed"))?;
-    super::digital::probe_window_keys(&system, timed, claim, &limits, cancel, depth, sorted)
+    super::digital::probe_window_keys(
+        &system, timed, claim, &limits, cancel, depth, sorted, operations,
+    )
 }

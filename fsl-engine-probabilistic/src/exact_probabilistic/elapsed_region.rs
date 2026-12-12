@@ -5,11 +5,15 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
+use crate::exact_probabilistic::route::{
+    FundedProbability, ProbabilityFunding, ProbabilityOperations,
+};
 use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use filament_exact::{Cancel, IntegerDecimalBudget, Rational, WorkScope};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{DelayClass, ModelSystem, TimedSystem};
 use fsl_foundation::budget::Budget;
+#[cfg(test)]
 use fsl_replay::ProbabilityKeyAdmission;
 use ix_trace_rs::implements;
 use serde_json::{json, Value as JsonValue};
@@ -50,6 +54,8 @@ pub struct SourceGraph {
     clock_identities: Vec<Vec<u8>>,
 }
 
+#[path = "elapsed_region/funded_source.rs"]
+mod funded_source;
 #[path = "elapsed_region/source_region.rs"]
 mod source_region;
 
@@ -62,17 +68,28 @@ pub struct Analysis {
 
 /// Build the symbolic elapsed product and its complete source continuation.
 #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-14")]
-pub fn build<'s, 'a>(
+pub fn build<'s, 'a, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     region: bool,
+    operations: N,
 ) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
-    match configured(system, timed, claim, limits, cancel, Some(region))?.run_symbolic() {
+    match configured(
+        system,
+        timed,
+        claim,
+        limits,
+        cancel,
+        Some(region),
+        operations,
+    )?
+    .run_symbolic()
+    {
         Err(shape @ ProductRefusal::TimedFormShape { .. }) => {
-            match lattice_undefined(system, claim, limits, cancel, Some(region))? {
+            match lattice_undefined(system, claim, limits, cancel, Some(region), operations)? {
                 Some(undefined) => Ok((undefined, None)),
                 None => Err(shape),
             }
@@ -234,9 +251,9 @@ impl Encode for SourceProjection<'_> {
 }
 
 #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
-fn project_admitted(
+fn project_admitted<'fund>(
     key: &ProbKey,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl FundedProbability<'fund>,
 ) -> Result<SourceKey, ProductRefusal> {
     let key = key
         .certificate_state
@@ -298,7 +315,7 @@ fn choices_with<E>(
 ) -> Result<Vec<Vec<Choice>>, E> {
     let admitted = capacity.is_some();
     let mut result = Vec::new();
-    Builder::reserve_source_capacity_with(&mut result, product.states.len(), &mut capacity)?;
+    super::reserve_source_capacity_with(&mut result, product.states.len(), &mut capacity)?;
     let rows = product.ids().map(|state| {
         let mut groups: Vec<Choice> = Vec::new();
         for edge in product.outgoing(state) {
@@ -314,14 +331,14 @@ fn choices_with<E>(
             }
             let probability = copy_probability(&edge.probability)?;
             if let Some(at) = matching {
-                Builder::reserve_source_capacity_with(&mut groups[at].edges, 1, &mut capacity)?;
+                super::reserve_source_capacity_with(&mut groups[at].edges, 1, &mut capacity)?;
                 groups[at].edges.push((edge.to.index(), probability));
             } else {
-                Builder::reserve_source_capacity_with(&mut groups, 1, &mut capacity)?;
+                super::reserve_source_capacity_with(&mut groups, 1, &mut capacity)?;
                 let action = copy_action(&edge.choice)?;
                 let edges = if admitted {
                     let mut edges = Vec::new();
-                    Builder::reserve_source_capacity_with(&mut edges, 1, &mut capacity)?;
+                    super::reserve_source_capacity_with(&mut edges, 1, &mut capacity)?;
                     edges.push((edge.to.index(), probability));
                     edges
                 } else {
@@ -353,7 +370,7 @@ fn components(
         allowed.iter().copied(),
         &mut |state| allowed.contains(&state),
         poll,
-        None,
+        None::<&Rc<RefCell<dyn ProbabilityFunding<'_>>>>,
     )
 }
 
@@ -362,15 +379,17 @@ fn components(
 /// polled only under admission. Buffers, reservations and bulk fills go to the
 /// admission in the kernel's order, and each component is sorted and retained
 /// as it closes.
-struct SourceWalk<'a, 'm, C> {
-    admission: Option<&'a Rc<RefCell<ProbabilityKeyAdmission<'m>>>>,
+struct SourceWalk<'a, A: ?Sized, C> {
+    admission: Option<&'a Rc<RefCell<A>>>,
     contains: &'a mut C,
     poll: &'a mut dyn FnMut() -> Result<(), ProductRefusal>,
     component: Vec<usize>,
     result: Vec<Vec<usize>>,
 }
 
-impl<C: FnMut(usize) -> bool> Walk for SourceWalk<'_, '_, C> {
+impl<'fund, A: ProbabilityFunding<'fund> + ?Sized, C: FnMut(usize) -> bool> Walk
+    for SourceWalk<'_, A, C>
+{
     type Error = ProductRefusal;
 
     fn node(&mut self) -> Result<(), ProductRefusal> {
@@ -408,7 +427,7 @@ impl<C: FnMut(usize) -> bool> Walk for SourceWalk<'_, '_, C> {
 
     fn close(&mut self) -> Result<(), ProductRefusal> {
         let mut component = std::mem::take(&mut self.component);
-        Builder::source_sort_usizes(self.admission, &mut component).map_err(traversal_refusal)?;
+        super::source_sort_usizes(self.admission, &mut component).map_err(traversal_refusal)?;
         traversal_reserve(self.admission, &mut self.result, 1)?;
         self.result.push(component);
         Ok(())
@@ -417,12 +436,12 @@ impl<C: FnMut(usize) -> bool> Walk for SourceWalk<'_, '_, C> {
 
 /// The SCC kernel with borrowed membership and original source admission.
 #[implements("FR-877-AC-14", "FR-877-AC-16", "FR-204-AC-45")]
-fn components_in<I: Iterator<Item = usize> + Clone>(
+fn components_in<'fund, I: Iterator<Item = usize> + Clone>(
     adjacency: &[Vec<usize>],
     allowed: I,
     contains: &mut impl FnMut(usize) -> bool,
     poll: &mut dyn FnMut() -> Result<(), ProductRefusal>,
-    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+    admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
 ) -> Result<Vec<Vec<usize>>, ProductRefusal> {
     let mut walk = SourceWalk {
         admission,
@@ -504,7 +523,7 @@ fn backwards(
         targets.iter().copied(),
         &mut |_| true,
         poll,
-        None,
+        None::<&Rc<RefCell<dyn ProbabilityFunding<'_>>>>,
     )?;
     Ok(reached
         .into_iter()
@@ -514,12 +533,12 @@ fn backwards(
 }
 
 #[implements("FR-877-AC-12", "FR-877-AC-16", "FR-204-AC-45")]
-fn backwards_in(
+fn backwards_in<'fund>(
     adjacency: &[Vec<usize>],
     targets: impl Iterator<Item = usize>,
     is_target: &mut impl FnMut(usize) -> bool,
     poll: &mut dyn FnMut() -> Result<(), ProductRefusal>,
-    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+    admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
 ) -> Result<Vec<bool>, ProductRefusal> {
     let mut reverse = traversal_buffer(admission, adjacency.len())?;
     traversal_work(admission, Some(adjacency.len()))?;
@@ -543,7 +562,7 @@ fn backwards_in(
         if !is_target(state) {
             continue;
         }
-        Builder::reserve_source_queue_capacity(admission, &mut queue, 1)
+        super::reserve_source_queue_capacity(admission, &mut queue, 1)
             .map_err(traversal_refusal)?;
         reached[state] = true;
         queue.push_back(state);
@@ -558,7 +577,7 @@ fn backwards_in(
                 poll()?;
             }
             if !reached[*next] {
-                Builder::reserve_source_queue_capacity(admission, &mut queue, 1)
+                super::reserve_source_queue_capacity(admission, &mut queue, 1)
                     .map_err(traversal_refusal)?;
                 reached[*next] = true;
                 queue.push_back(*next);
@@ -577,25 +596,25 @@ fn traversal_refusal(halt: Halt) -> ProductRefusal {
 }
 
 #[implements("FR-204-AC-45")]
-fn traversal_work(
-    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+fn traversal_work<'fund>(
+    admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
     count: Option<usize>,
 ) -> Result<(), ProductRefusal> {
-    Builder::source_collection_work(admission, count).map_err(traversal_refusal)
+    super::source_collection_work(admission, count).map_err(traversal_refusal)
 }
 
 #[implements("FR-204-AC-45")]
-fn traversal_reserve<T>(
-    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+fn traversal_reserve<'fund, T>(
+    admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
     values: &mut Vec<T>,
     count: usize,
 ) -> Result<(), ProductRefusal> {
-    Builder::reserve_source_capacity(admission, values, count).map_err(traversal_refusal)
+    super::reserve_source_capacity(admission, values, count).map_err(traversal_refusal)
 }
 
 #[implements("FR-204-AC-45")]
-fn traversal_buffer<T>(
-    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+fn traversal_buffer<'fund, T>(
+    admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
     count: usize,
 ) -> Result<Vec<T>, ProductRefusal> {
     if admission.is_none() {
@@ -607,8 +626,8 @@ fn traversal_buffer<T>(
 }
 
 #[implements("FR-204-AC-45")]
-fn traversal_sorted_find(
-    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+fn traversal_sorted_find<'fund>(
+    admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
     values: &[usize],
     state: usize,
 ) -> Result<Result<usize, usize>, ProductRefusal> {
@@ -625,694 +644,7 @@ fn traversal_sorted_find(
     Ok(Err(lower))
 }
 
-impl SourceGraph {
-    /// Build the existing model-only private-tick source for an Every subject
-    /// with no owned Given delay, sharing original work, storage and cancellation.
-    /// Clock carries, changing live-clock families and duplicate legacy clock
-    /// identities retain the symbolic source owner's form-shape refusal.
-    /// The source derives its own model-only grid. General region keys require
-    /// a separately established projection into that grid before querying it.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "Borrow the existing source and original accounting owners directly."
-    )]
-    #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
-    pub fn build_admitted(
-        system: &ModelSystem<'_>,
-        claim: fsl_replay::ClaimRef<'_>,
-        limits: &ExactProbLimits,
-        work: &WorkScope,
-        storage: &mut u64,
-        storage_bound: u64,
-        cancel: &Cancel,
-    ) -> Result<Self, ProductRefusal> {
-        let mut meter = work.meter();
-        let mut admission = ProbabilityKeyAdmission::new(
-            &mut meter,
-            storage,
-            storage_bound.min(limits.document.storage_bytes),
-            cancel,
-        );
-        admission.work(1).map_err(|_| {
-            super::source_admission_refusal(
-                admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
-            )
-        })?;
-        admission
-            .reserve_storage(
-                u64::try_from(
-                    std::mem::size_of::<Builder<'_, '_, '_>>()
-                        + std::mem::size_of::<SourceGraph>()
-                        + std::mem::size_of::<RefCell<ProbabilityKeyAdmission<'_>>>()
-                        + 2 * std::mem::size_of::<usize>(),
-                )
-                .unwrap_or(u64::MAX),
-            )
-            .map_err(|_| {
-                super::source_admission_refusal(
-                    admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
-                )
-            })?;
-        let delay_class =
-            super::super::route::delay_class_with_admission(system, claim, &mut admission)?;
-        if !matches!(
-            claim.scheduler(),
-            filament_checked::model::probabilistic::ProbScheduler::Every
-        ) || !matches!(
-            delay_class,
-            Some(fsl_eval::simulation::model::DelayClass::Free)
-        ) {
-            return Err(ProductRefusal::TimedFormShape {
-                span: claim.facts().span(),
-                claim: claim.claim().occurrence().cloned(),
-                member: fsl_semantics::check::timed_form_member_path(claim.claim()),
-            });
-        }
-        let scoped = system
-            .scoped_probability_worker(work.clone(), cancel)
-            .map_err(|failure| match failure {
-                fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(
-                    stop,
-                ) => ProductRefusal::Expansion(stop),
-                fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
-                    ProductRefusal::Admission(failure)
-                }
-                fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(error) => {
-                    ProductRefusal::predicate_refused(
-                        fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-                    )
-                }
-            })?;
-        let timed = TimedSystem::for_subject(&scoped, claim.subject())
-            .map_err(|_| fault("elapsed-source-timed-system"))?;
-        if timed.carries_clocks() {
-            return Err(ProductRefusal::TimedFormShape {
-                span: claim.facts().span(),
-                claim: claim.claim().occurrence().cloned(),
-                member: fsl_semantics::check::timed_form_member_path(claim.claim()),
-            });
-        }
-        // The existing source cap owner converts every model bound to an
-        // unsigned tick count. General's grid can discard negative bounds,
-        // but that distinct source-cap premise has not been implemented here.
-        let constraints = timed
-            .compared_constraints_with_budget(&mut admission, cancel)
-            .map_err(|error| super::source_admission_refusal(admission.refusal(error)))?;
-        admission
-            .work(u64::try_from(constraints.len()).unwrap_or(u64::MAX))
-            .map_err(|_| {
-                super::source_admission_refusal(
-                    admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
-                )
-            })?;
-        if constraints
-            .iter()
-            .any(|constraint| constraint.bound().numerator().is_negative())
-        {
-            return Err(ProductRefusal::TimedFormShape {
-                span: claim.facts().span(),
-                claim: claim.claim().occurrence().cloned(),
-                member: fsl_semantics::check::timed_form_member_path(claim.claim()),
-            });
-        }
-        let form = Form::Labels(Vec::new());
-        let (base_scale, model_subdivisions) =
-            super::scale_of_in(&scoped, &timed, &form, true, Some(&mut admission))?;
-        // The source's one private progress clock takes the same extra joint
-        // fractional rank as the elapsed objective clock in the legacy build.
-        let subdivisions = model_subdivisions
-            .checked_add(1)
-            .ok_or_else(|| fault("elapsed-source-rank-count-fits"))?;
-        let scale = base_scale
-            .checked_mul(subdivisions)
-            .ok_or_else(|| fault("elapsed-source-scale-fits"))?;
-        let caps = super::caps_of_in(&timed, &form, &scale, Some(&mut admission))?;
-        super::region_preflight(limits, &timed, &form, base_scale, subdivisions, &caps)?;
-        if u64::try_from(timed.places().len())
-            .unwrap_or(u64::MAX)
-            .saturating_add(1)
-            > limits.max_clocks
-        {
-            return Err(ProductRefusal::Stopped(super::super::ProductStop::Limit {
-                limit: fsl_replay::ModelCheckLimit::ExactProbMaxClocks,
-                value: limits.max_clocks,
-            }));
-        }
-        let result = Self::source(
-            &scoped,
-            timed,
-            claim,
-            None,
-            base_scale,
-            subdivisions,
-            caps,
-            limits.max_clocks,
-            limits.model.limits.max_states,
-            limits.model.limits.max_transitions,
-            Budget::from_settings(limits, system.meter_limits(), cancel),
-            cancel,
-            false,
-            None,
-            limits.document.storage_bytes,
-            Some(admission),
-        )
-        .and_then(Self::finish_source);
-        result.map_err(|halt| match halt {
-            Halt::Refusal(refusal) => refusal,
-            Halt::Undefined(_) => fault("source-only-graph-has-no-claim-predicates"),
-        })
-    }
-
-    /// A projection without fresh source membership is unavailable, rather
-    /// than a source lock.
-    #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
-    pub fn is_locked_admitted(
-        &self,
-        key: &ProbKey,
-        admission: &mut ProbabilityKeyAdmission<'_>,
-    ) -> Result<Option<bool>, ProductRefusal> {
-        let projected = project_admitted(key, admission)?;
-        admission
-            .work(
-                u64::try_from(self.keys.len())
-                    .unwrap_or(u64::MAX)
-                    .saturating_mul(
-                        u64::try_from(projected.len())
-                            .unwrap_or(u64::MAX)
-                            .saturating_add(1),
-                    ),
-            )
-            .map_err(|_| {
-                super::source_admission_refusal(
-                    admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
-                )
-            })?;
-        let fresh = self
-            .keys
-            .iter()
-            .zip(&self.fresh)
-            .any(|(key, fresh)| *fresh && *key == projected);
-        if !fresh {
-            return Ok(None);
-        }
-        let found = self
-            .divergent
-            .get_by(&projected, &mut |left, right| {
-                admission
-                    .work(
-                        u64::try_from(left.len().min(right.len()))
-                            .unwrap_or(u64::MAX)
-                            .saturating_add(1),
-                    )
-                    .map_err(|_| {
-                        super::source_admission_refusal(
-                            admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
-                        )
-                    })?;
-                Ok::<_, ProductRefusal>(left.cmp(right))
-            })?
-            .is_some();
-        Ok(Some(!found))
-    }
-
-    #[implements("FR-877-AC-12", "FR-877-AC-17")]
-    pub(super) fn is_locked(&self, key: &ProbKey) -> Result<Option<bool>, ProductRefusal> {
-        let projected = project(key)?;
-        if !self
-            .keys
-            .iter()
-            .zip(&self.fresh)
-            .any(|(key, fresh)| *fresh && *key == projected)
-        {
-            return Ok(None);
-        }
-        Ok(Some(!self.divergent.contains(&projected)))
-    }
-
-    #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-877-AC-21")]
-    fn build(builder: &Builder<'_, '_, '_>) -> super::Step<Self> {
-        let timed = TimedSystem::for_subject(builder.system, builder.claim.subject())
-            .map_err(|_| Halt::from(fault("elapsed-source-timed-system")))?;
-        // Continuation is genuinely dense even for a digitally admitted
-        // objective. Its private progress clock needs the joint rank cells,
-        // not the objective's integer representative lattice.
-        let (base_scale, subdivisions) =
-            super::scale_of(builder.system, &timed, &builder.form, true)?;
-        let scale = base_scale
-            .checked_mul(subdivisions)
-            .ok_or_else(|| fault("elapsed-source-scale-fits"))?;
-        let form = Form::Labels(Vec::new());
-        let caps = super::caps_of(&timed, &form, &scale)?;
-        let source = Self::source(
-            builder.system,
-            timed,
-            builder.claim,
-            builder.workload,
-            base_scale,
-            subdivisions,
-            caps,
-            builder.max_clocks,
-            builder.max_states,
-            builder.max_transitions,
-            builder.budget.clone(),
-            builder.cancel,
-            builder.lattice_elapsed,
-            builder.working_bytes.clone(),
-            builder.max_working_bytes,
-            None,
-        )?;
-        Self::finish_source(source)
-    }
-
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "Initialize the one existing source builder for both admission paths."
-    )]
-    #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
-    fn source<'r, 'a, 'c>(
-        system: &'r ModelSystem<'a>,
-        timed: TimedSystem<'r, 'a>,
-        claim: fsl_replay::ClaimRef<'c>,
-        workload: Option<&'r filament_checked::model::task::Workload>,
-        base_scale: u64,
-        subdivisions: u64,
-        caps: Vec<u64>,
-        max_clocks: u64,
-        max_states: usize,
-        max_transitions: usize,
-        budget: Budget,
-        cancel: &'r Cancel,
-        lattice_elapsed: bool,
-        working_bytes: Option<Rc<Cell<u64>>>,
-        max_working_bytes: u64,
-        admission: Option<ProbabilityKeyAdmission<'r>>,
-    ) -> super::Step<Builder<'r, 'a, 'c>> {
-        let scale = base_scale
-            .checked_mul(subdivisions)
-            .ok_or_else(|| fault("elapsed-source-scale-fits"))?;
-        let mut source_clock_identities = Vec::new();
-        let caller_admission = if let Some(mut admission) = admission {
-            admission
-                .reserve_storage(
-                    u64::try_from(caps.len())
-                        .unwrap_or(u64::MAX)
-                        .saturating_mul(
-                            u64::try_from(std::mem::size_of::<Vec<u8>>()).unwrap_or(u64::MAX),
-                        ),
-                )
-                .map_err(|_| Builder::admission_denied(&mut admission))?;
-            source_clock_identities.reserve_exact(caps.len());
-            for at in 0..caps.len() {
-                source_clock_identities.push(
-                    timed
-                        .ordinary_clock_place_identity_bytes_with_budget(
-                            at,
-                            IdentityLimits::default(),
-                            &mut admission,
-                            cancel,
-                        )
-                        .map_err(|error| Builder::admission_error(admission.refusal(error)))?,
-                );
-            }
-            // The ordinary source identity has no collection-slot component.
-            // Keep its original distinct-identity premise; do not silently use
-            // the General clock-place identity as a replacement.
-            for (at, identity) in source_clock_identities.iter().enumerate() {
-                for earlier in &source_clock_identities[..at] {
-                    admission
-                        .work(
-                            u64::try_from(identity.len().min(earlier.len()))
-                                .unwrap_or(u64::MAX)
-                                .saturating_add(1),
-                        )
-                        .map_err(|_| Builder::admission_denied(&mut admission))?;
-                    if identity == earlier {
-                        return Err(ProductRefusal::TimedFormShape {
-                            span: claim.facts().span(),
-                            claim: claim.claim().occurrence().cloned(),
-                            member: fsl_semantics::check::timed_form_member_path(claim.claim()),
-                        }
-                        .into());
-                    }
-                }
-            }
-            admission
-                .reserve_storage(
-                    u64::try_from(std::mem::size_of::<(
-                        Option<fsl_eval::model_subject::ModelInstance>,
-                        Option<filament_exact::ObjectReference>,
-                    )>())
-                    .unwrap_or(u64::MAX),
-                )
-                .map_err(|_| Builder::admission_denied(&mut admission))?;
-            Some(Rc::new(RefCell::new(admission)))
-        } else {
-            None
-        };
-        Ok(Builder {
-            claim,
-            system,
-            timed,
-            workload,
-            form: Form::Labels(Vec::new()),
-            scale,
-            base_scale,
-            subdivisions,
-            caps,
-            bindings: vec![super::ProductBinding {
-                instance: None,
-                reference: None,
-                each: None,
-                activation_binding: None,
-            }],
-            plain_tail: false,
-            maximise: false,
-            max_states,
-            max_transitions,
-            budget,
-            cancel,
-            locals: SourceMap::new(caller_admission.is_some()),
-            nodes: Vec::new(),
-            index: SourceMap::new(caller_admission.is_some()),
-            pending_keys: SourceSet::new(caller_admission.is_some()),
-            readings: BTreeMap::new(),
-            edges: Vec::new(),
-            zero_delay: Vec::new(),
-            queue: VecDeque::new(),
-            decisions: false,
-            time_locked: Vec::new(),
-            window_reward: None,
-            step_weights: None,
-            race_residual: None,
-            window_formula: None,
-            max_clocks,
-            partial: false,
-            omitted: Vec::new(),
-            observed_goals: Vec::new(),
-            start_states: None,
-            activation_frontier: false,
-            symbolic_elapsed: true,
-            lattice_elapsed,
-            lattice_probe: false,
-            source_mode: true,
-            source_graph: None,
-            working_bytes,
-            caller_admission,
-            source_clock_identities,
-            max_working_bytes,
-            largest_key_bytes: 0,
-        })
-    }
-
-    #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-877-AC-21", "FR-204-AC-45")]
-    fn finish_source(mut source: Builder<'_, '_, '_>) -> super::Step<Self> {
-        let lattice_elapsed = source.lattice_elapsed;
-        source.explore()?;
-        if source.caller_admission.is_some() {
-            let key_bytes = source.nodes.iter().fold(0_u64, |sum, node| {
-                sum.saturating_add(u64::try_from(node.key.model.len()).unwrap_or(u64::MAX))
-            });
-            let nodes = u64::try_from(source.nodes.len()).unwrap_or(u64::MAX);
-            let edges = u64::try_from(source.edges.len()).unwrap_or(u64::MAX);
-            source.reserve_working_bytes(
-                key_bytes
-                    .saturating_mul(4)
-                    .saturating_add(nodes.saturating_mul(
-                        64 * u64::try_from(std::mem::size_of::<usize>()).unwrap_or(u64::MAX),
-                    ))
-                    .saturating_add(
-                        edges.saturating_mul(
-                            16 * u64::try_from(
-                                std::mem::size_of::<Choice>() + std::mem::size_of::<Rational>(),
-                            )
-                            .unwrap_or(u64::MAX),
-                        ),
-                    ),
-            )?;
-        }
-        let mut keys = source.source_buffer::<SourceKey>(source.nodes.len())?;
-        let mut fresh = source.source_buffer::<bool>(source.nodes.len())?;
-        for node in &source.nodes {
-            keys.push(match &source.caller_admission {
-                Some(admission) => project_admitted(&node.key, &mut admission.borrow_mut())?,
-                None => project(&node.key)?,
-            });
-            fresh.push(lattice_elapsed || node.state.deadline == Some(0));
-        }
-        let mut ticks = SourceSet::new(source.caller_admission.is_some());
-        for edge in &source.edges {
-            Builder::source_collection_work(source.caller_admission.as_ref(), Some(1))?;
-            let tick = if lattice_elapsed {
-                !edge.elapsed.is_zero()
-            } else {
-                matches!(edge.choice, ProductAction::TerminalStutter)
-                    && source.nodes[edge.from.index()]
-                        .state
-                        .deadline
-                        .is_some_and(|clock| clock >= source.subdivisions)
-                    && source.nodes[edge.to.index()].state.deadline == Some(0)
-            };
-            if tick {
-                let admission = source.caller_admission.as_ref();
-                ticks.insert_by(
-                    (edge.from.index(), edge.to.index()),
-                    (),
-                    admission,
-                    &mut |left, right| {
-                        Builder::source_collection_work(admission, Some(2))?;
-                        Ok(left.cmp(right))
-                    },
-                )?;
-            }
-        }
-        let mut states = source.source_buffer::<ProbKey>(source.nodes.len())?;
-        states.extend(source.nodes.iter().map(|node| node.key.clone()));
-        let product = ProbProduct {
-            states,
-            kind: super::ProductKind::Mdp,
-            edges: std::mem::take(&mut source.edges),
-            initial: Vec::new(),
-            decided: Vec::new(),
-            labels: Vec::new(),
-            fairness_operations: Vec::new(),
-            fairness: Vec::new(),
-        };
-        // The admitted model-only source is qualified Free and has no row
-        // kernels. Legacy mixed sources retain the original row evaluation.
-        let evaluation = if source.caller_admission.is_none() {
-            Some(
-                crate::exact_probabilistic::rows::Evaluation::of(&product)
-                    .map_err(|_| fault("elapsed-source-row-kernels"))?,
-            )
-        } else {
-            None
-        };
-        let (keys, fresh) = if let Some(evaluation) = &evaluation {
-            (
-                evaluation
-                    .extend(&keys)
-                    .ok_or_else(|| fault("elapsed-source-row-projection"))?,
-                evaluation
-                    .extend(&fresh)
-                    .ok_or_else(|| fault("elapsed-source-row-progress"))?,
-            )
-        } else {
-            (keys, fresh)
-        };
-        let evaluated = evaluation
-            .as_ref()
-            .map_or(&product, |view| view.product.as_ref());
-        let choices = if let Some(admission) = &source.caller_admission {
-            let mut reserve = |bytes: Option<usize>| -> super::Step<()> {
-                let mut admission = admission.borrow_mut();
-                let bytes = bytes
-                    .and_then(|bytes| u64::try_from(bytes).ok())
-                    .ok_or_else(|| {
-                        Builder::admission_error(
-                            admission
-                                .refusal(fsl_eval::simulation::model::ModelKeyError::SizeOverflow),
-                        )
-                    })?;
-                admission
-                    .work(bytes)
-                    .map_err(|_| Builder::admission_denied(&mut admission))?;
-                admission
-                    .reserve_storage(bytes)
-                    .map_err(|_| Builder::admission_denied(&mut admission))
-            };
-            choices_with(
-                evaluated,
-                &mut |left, right| source.same_source_action(left, right),
-                &mut |action| source.copy_source_action(action),
-                &mut |probability| source.copy_rational(probability),
-                Some((&mut reserve, &mut |error| {
-                    Builder::admission_error(admission.borrow_mut().refusal(error))
-                })),
-            )?
-        } else {
-            choices(evaluated)
-        };
-        let mut adjacency = source.source_buffer::<Vec<usize>>(choices.len())?;
-        for actions in &choices {
-            let mut successors = Vec::new();
-            for choice in actions {
-                Builder::reserve_source_capacity(
-                    source.caller_admission.as_ref(),
-                    &mut successors,
-                    choice.edges.len(),
-                )?;
-                successors.extend(choice.edges.iter().map(|(to, _)| *to));
-            }
-            adjacency.push(successors);
-        }
-        let admission = source.caller_admission.as_ref();
-        let mut accepting = traversal_buffer(admission, keys.len())?;
-        traversal_work(admission, Some(keys.len()))?;
-        accepting.resize(keys.len(), false);
-        let mut poll = || source.poll().map_err(traversal_refusal);
-        for component in components_in(
-            &adjacency,
-            0..keys.len(),
-            &mut |_| true,
-            &mut poll,
-            admission,
-        )? {
-            let mut has_tick = false;
-            for &(from, to) in ticks.keys() {
-                traversal_work(admission, Some(1))?;
-                if traversal_sorted_find(admission, &component, from)?.is_ok()
-                    && traversal_sorted_find(admission, &component, to)?.is_ok()
-                {
-                    has_tick = true;
-                    break;
-                }
-            }
-            if has_tick {
-                for state in component {
-                    traversal_work(admission, Some(1))?;
-                    accepting[state] = true;
-                }
-            }
-        }
-        let reached = backwards_in(
-            &adjacency,
-            0..accepting.len(),
-            &mut |state| accepting[state],
-            &mut poll,
-            admission,
-        )?;
-        let mut divergent = SourceSet::new(admission.is_some());
-        for (state, reached) in reached.into_iter().enumerate() {
-            traversal_work(admission, Some(1))?;
-            if !reached {
-                continue;
-            }
-            let mut key = source.source_buffer::<u8>(keys[state].len())?;
-            key.extend_from_slice(&keys[state]);
-            divergent.insert_by(key, (), admission, &mut |left, right| {
-                Builder::source_bytes_compare(admission, left, right)
-            })?;
-        }
-        let source_grid = if source.caller_admission.is_some() {
-            for cap in &mut source.caps {
-                *cap = cap.div_ceil(source.subdivisions);
-            }
-            Some(long_run::Grid {
-                scale: source.base_scale,
-                caps: std::mem::take(&mut source.caps),
-            })
-        } else {
-            None
-        };
-        let clock_identities = std::mem::take(&mut source.source_clock_identities);
-        if source.caller_admission.is_some() {
-            source.poll()?;
-        }
-        Ok(Self {
-            lattice: lattice_elapsed,
-            product_states: product.states.len(),
-            keys,
-            fresh,
-            choices,
-            ticks,
-            divergent,
-            source_grid,
-            clock_identities,
-        })
-    }
-
-    #[implements("FR-877-AC-16", "FR-877-AC-17")]
-    fn can_stay(
-        &self,
-        domain_keys: &BTreeSet<SourceKey>,
-        poll: &mut dyn FnMut() -> Result<(), ProductRefusal>,
-    ) -> Result<bool, ProductRefusal> {
-        let domain: BTreeSet<_> = self
-            .keys
-            .iter()
-            .enumerate()
-            .filter_map(|(state, key)| domain_keys.contains(key).then_some(state))
-            .collect();
-        let mut graph = self.choices.clone();
-        for (state, choices) in graph.iter_mut().enumerate() {
-            poll()?;
-            if !domain.contains(&state) {
-                choices.clear();
-                continue;
-            }
-            choices.retain(|choice| choice.edges.iter().all(|(to, _)| domain.contains(to)));
-        }
-        let mut accepting = BTreeSet::new();
-        for component in mecs(&graph, domain.clone(), poll)? {
-            let members: BTreeSet<_> = component.iter().copied().collect();
-            if self.ticks.keys().any(|(from, to)| {
-                members.contains(from)
-                    && members.contains(to)
-                    && graph[*from].iter().any(|choice| {
-                        choice.edges.iter().all(|(to, _)| members.contains(to))
-                            && choice.edges.iter().any(|(target, _)| target == to)
-                    })
-            }) {
-                accepting.extend(component);
-            }
-        }
-        let mut winning = domain;
-        loop {
-            poll()?;
-            let adjacency: Vec<Vec<usize>> = graph
-                .iter()
-                .enumerate()
-                .map(|(state, choices)| {
-                    if !winning.contains(&state) {
-                        return Vec::new();
-                    }
-                    choices
-                        .iter()
-                        .filter(|choice| choice.edges.iter().all(|(to, _)| winning.contains(to)))
-                        .flat_map(|choice| choice.edges.iter().map(|(to, _)| *to))
-                        .collect()
-                })
-                .collect();
-            let targets = accepting.intersection(&winning).copied().collect();
-            let next = backwards(&adjacency, &targets, poll)?
-                .intersection(&winning)
-                .copied()
-                .collect();
-            if next == winning {
-                break;
-            }
-            winning = next;
-        }
-        let fresh_winning: BTreeSet<_> = winning
-            .into_iter()
-            .filter(|state| *state < self.product_states && self.fresh[*state])
-            .map(|state| self.keys[state].clone())
-            .collect();
-        Ok(domain_keys.is_subset(&fresh_winning))
-    }
-}
-
-impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
+impl<'r, 'a, 'c, 'fund, N: ProbabilityOperations> Builder<'r, 'a, 'c, 'fund, N> {
     #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-10", "FR-877-AC-20")]
     pub(super) fn run_symbolic(mut self) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
         let source = match SourceGraph::build(&self) {
@@ -1409,7 +741,7 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
         }
         let mut moved = self.reset_source_clock(at, state, planned)?;
         moved.choice = ProductAction::PostState(Box::new(moved.target.key.clone()));
-        Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
+        super::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
         planned.push(moved);
         Ok(())
     }
@@ -1482,6 +814,7 @@ mod source_admission_tests {
             &mut storage,
             limits.document.storage_bytes,
             &cancel,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         );
         assert!(
             matches!(result, Err(ProductRefusal::Stopped(ProductStop::Limit {
@@ -1520,6 +853,7 @@ mod source_admission_tests {
             &mut storage,
             limits.document.storage_bytes,
             &cancel,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         );
         assert!(
             matches!(result, Err(ProductRefusal::PredicateRefused(outcome))
@@ -1555,6 +889,7 @@ mod source_admission_tests {
             &mut storage,
             limits.document.storage_bytes,
             &cancel,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         );
         assert!(
             matches!(
@@ -1594,7 +929,7 @@ mod source_admission_tests {
                 &mut storage,
                 caller_bound,
                 &cancel,
-            );
+             crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations);
             assert!(matches!(
                 result,
                 Err(ProductRefusal::Stopped(ProductStop::Limit {
@@ -1630,6 +965,7 @@ mod source_admission_tests {
             &mut storage,
             limits.document.storage_bytes,
             &cancel,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         );
         assert!(matches!(
             result,
@@ -1687,7 +1023,7 @@ mod source_admission_tests {
                 &mut storage,
                 limits.document.storage_bytes,
                 &cancel,
-            );
+             crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations);
             assert!(matches!(result, Err(ProductRefusal::TimedFormShape { .. })));
             assert_eq!(
                 product_construction_counts(),
@@ -1706,7 +1042,16 @@ mod source_admission_tests {
         let cancel = Cancel::new();
         let limits = limits();
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
-        let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();
+        let mut builder = configured(
+            &system,
+            timed,
+            claim,
+            &limits,
+            &cancel,
+            Some(true),
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        )
+        .unwrap();
         let mut legacy =
             SourceGraph::build(&builder).unwrap_or_else(|_| panic!("tiny source builds"));
         let mut storage = 37;
@@ -1718,6 +1063,7 @@ mod source_admission_tests {
             &mut storage,
             limits.document.storage_bytes,
             &cancel,
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
         )
         .unwrap();
         assert_eq!(admitted.keys, legacy.keys);
@@ -1813,7 +1159,16 @@ mod source_admission_tests {
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = Cancel::new();
         let limits = limits();
-        let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();
+        let mut builder = configured(
+            &system,
+            timed,
+            claim,
+            &limits,
+            &cancel,
+            Some(true),
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        )
+        .unwrap();
         let source = SourceGraph::build(&builder).unwrap_or_else(|halt| match halt {
             Halt::Refusal(cause) => panic!("native source: {cause:?}"),
             Halt::Undefined(_) => panic!("model-only source has no predicate"),
@@ -1866,7 +1221,16 @@ mod source_admission_tests {
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = Cancel::new();
         let limits = limits();
-        let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();
+        let mut builder = configured(
+            &system,
+            timed,
+            claim,
+            &limits,
+            &cancel,
+            Some(true),
+            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        )
+        .unwrap();
         let source = SourceGraph::build(&builder).unwrap_or_else(|halt| match halt {
             Halt::Refusal(cause) => panic!("native source: {cause:?}"),
             Halt::Undefined(_) => panic!("model-only source has no predicate"),

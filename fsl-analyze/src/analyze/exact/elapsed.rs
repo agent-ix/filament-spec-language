@@ -374,6 +374,7 @@ pub(super) fn run(
             accounting::timed_model(accounting, &limits),
             cancel,
             region_route,
+            candidate::NativeProbabilityOperations,
         ) {
             Ok((built, analysis)) => (built, None, analysis),
             Err(refusal) => return build_refusal(refusal, subject),
@@ -384,6 +385,7 @@ pub(super) fn run(
             work.clone(),
             region_route,
             cancel,
+            candidate::NativeProbabilityOperations,
         ) {
             Ok((built, monitor)) => (built, monitor, None),
             Err(refusal) => return build_refusal(refusal, subject),

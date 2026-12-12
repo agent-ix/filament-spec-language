@@ -2,10 +2,240 @@
 //! Cumulative candidate identity admission shared by quantitative proof profiles.
 
 use super::*;
+use crate::exact_probabilistic::route::ProbabilityFunding;
 use crate::exact_probabilistic::{action_steps, policy_action, ProbStateId};
 use fsl_replay::ProbabilityKeyAdmission;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+#[cfg(test)]
+mod funded_key_tests;
+
+#[cfg(test)]
+mod canonical_vectors_tests;
+
+#[cfg(test)]
+mod native_reservation_observer;
+
+/// Supplies native operations on the accounting views the producer already uses.
+#[derive(Clone, Copy)]
+pub(super) struct NativeProbabilityOperations;
+
+impl crate::exact_probabilistic::route::ProbabilityOperations for NativeProbabilityOperations {
+    type Admission<'a> = NativeProbabilityAdmission<'a>;
+
+    #[implements("FR-204-AC-45")]
+    fn admission<'a>(
+        &self,
+        meter: &'a mut filament_exact::Meter,
+        storage: &'a mut u64,
+        storage_bound: u64,
+        cancel: &'a Cancel,
+    ) -> Self::Admission<'a> {
+        NativeProbabilityAdmission::new(ProbabilityKeyAdmission::new(
+            meter,
+            storage,
+            storage_bound,
+            cancel,
+        ))
+    }
+}
+
+/// Native operations on an existing probability admission. This adapter owns
+/// neither a replacement meter nor a replacement cumulative storage count.
+pub(super) struct NativeProbabilityAdmission<'a>(ProbabilityKeyAdmission<'a>);
+
+impl<'a> NativeProbabilityAdmission<'a> {
+    #[implements("FR-204-AC-45")]
+    pub(super) fn new(admission: ProbabilityKeyAdmission<'a>) -> Self {
+        Self(admission)
+    }
+}
+
+impl filament_exact::Reservation for NativeProbabilityAdmission<'_> {
+    #[implements("FR-204-AC-45")]
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
+        filament_exact::Reservation::reserve(&mut self.0, bytes)
+    }
+}
+
+impl filament_canonical::Reservation for NativeProbabilityAdmission<'_> {
+    #[implements("FR-204-AC-45")]
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+        filament_canonical::Reservation::reserve(&mut self.0, bytes)
+    }
+}
+
+impl filament_exact::IntegerDecimalBudget for NativeProbabilityAdmission<'_> {
+    #[implements("FR-204-AC-45")]
+    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
+        filament_exact::IntegerDecimalBudget::work(&mut self.0, units)
+    }
+}
+
+impl fsl_eval::simulation::model::ModelKeyBudget for NativeProbabilityAdmission<'_> {
+    fn permit_key_allocation(
+        &mut self,
+        requested: usize,
+    ) -> Result<(), filament_exact::ReservationDenied> {
+        fsl_eval::simulation::model::ModelKeyBudget::permit_key_allocation(&mut self.0, requested)
+    }
+
+    fn initialize_key_storage(
+        &mut self,
+        initialized_bytes: usize,
+    ) -> Result<(), filament_exact::ReservationDenied> {
+        fsl_eval::simulation::model::ModelKeyBudget::initialize_key_storage(
+            &mut self.0,
+            initialized_bytes,
+        )
+    }
+
+    fn preserve_key_failure(
+        &mut self,
+        original: fsl_eval::simulation::model::ModelKeyError,
+    ) -> fsl_eval::simulation::model::ModelKeyError {
+        fsl_eval::simulation::model::ModelKeyBudget::preserve_key_failure(&mut self.0, original)
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn integer(
+        &mut self,
+        value: &filament_exact::Integer,
+    ) -> Result<(), filament_exact::ReservationDenied> {
+        fsl_eval::simulation::model::ModelKeyBudget::integer(&mut self.0, value)
+    }
+
+    fn owned_storage(
+        &mut self,
+        units: u128,
+    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+        fsl_eval::simulation::model::ModelKeyBudget::owned_storage(&mut self.0, units)
+    }
+}
+
+impl fsl_eval::simulation::model::ModelRestoreBudget for NativeProbabilityAdmission<'_> {
+    #[implements("FR-204-AC-45")]
+    fn meter(&mut self) -> &mut filament_exact::Meter {
+        fsl_eval::simulation::model::ModelRestoreBudget::meter(&mut self.0)
+    }
+}
+
+impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
+    for NativeProbabilityAdmission<'a>
+{
+    #[implements("FR-204-AC-45")]
+    fn cancel(&self) -> &'a Cancel {
+        self.0.cancel()
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn check_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied> {
+        self.0.check_storage(bytes)
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn reserve_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied> {
+        #[cfg(test)]
+        native_reservation_observer::record(bytes);
+        self.0.reserve_storage(bytes)
+    }
+
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
+    fn read_identity(
+        &mut self,
+        bytes: &[u8],
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Result<filament_canonical::Document, fsl_eval::simulation::model::ModelKeyError> {
+        self.0.read_identity(bytes, identity)
+    }
+
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
+    fn refusal(
+        &mut self,
+        error: fsl_eval::simulation::model::ModelKeyError,
+    ) -> ProbabilityDocumentError {
+        self.0.refusal(error)
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn expansion_refusal(
+        &mut self,
+        error: fsl_eval::simulation::model::ModelKeyExpansionError,
+    ) -> ProbabilityDocumentError {
+        self.0.expansion_refusal(error)
+    }
+}
+
+impl<'a> crate::exact_probabilistic::route::FundedProbability<'a>
+    for NativeProbabilityAdmission<'a>
+{
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
+    fn encode_identity(
+        &mut self,
+        value: &impl filament_canonical::Encode,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Result<Vec<u8>, fsl_eval::simulation::model::ModelKeyError> {
+        self.0.encode_identity(value, identity)
+    }
+
+    #[implements("FR-920-AC-15")]
+    fn digital_key_with_delay(
+        &mut self,
+        input: fsl_replay::DigitalProductKeyInput,
+        unit: &filament_exact::NodeKey,
+        true_sum: &Rational,
+        total_sum: &Rational,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
+        let cancel = self.0.cancel();
+        fsl_replay::digital_probability_product_key_with_delay(
+            input,
+            unit,
+            true_sum,
+            total_sum,
+            identity,
+            &mut self.0,
+            cancel,
+        )
+    }
+
+    #[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    fn general_region_key(
+        &mut self,
+        key: &fsl_replay::RegionKey,
+        control: &fsl_replay::GeneralLongRunControl,
+        pending: Option<&[u8]>,
+        model: &[u8],
+        clocks: &[Vec<u8>],
+        binding: Option<&ObjectReference>,
+        unit: &filament_exact::NodeKey,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
+        let cancel = self.0.cancel();
+        key.encode_general_from_canonical_with_budget(
+            control,
+            pending,
+            model,
+            clocks,
+            binding,
+            unit,
+            identity,
+            &mut self.0,
+            cancel,
+        )
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn clone_general_control(
+        &mut self,
+        control: &fsl_replay::GeneralLongRunControl,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Result<fsl_replay::GeneralLongRunControl, fsl_eval::simulation::model::ModelKeyError> {
+        let cancel = self.0.cancel();
+        control.clone_with_budget(identity, &mut self.0, cancel)
+    }
+}
 
 pub(super) fn rational_bytes(value: &Rational) -> usize {
     usize::try_from(
@@ -45,13 +275,14 @@ impl<'a> CandidateBudget<'a> {
     pub(super) fn work_scope(&self) -> &WorkScope {
         self.work
     }
-    pub(super) fn admission(&mut self) -> ProbabilityKeyAdmission<'_> {
-        ProbabilityKeyAdmission::new(
+    #[implements("FR-203-AC-29", "FR-204-AC-45")]
+    pub(super) fn admission(&mut self) -> NativeProbabilityAdmission<'_> {
+        NativeProbabilityAdmission::new(ProbabilityKeyAdmission::new(
             &mut self.meter,
             &mut self.retained,
             self.storage_bound,
             self.cancel,
-        )
+        ))
     }
     pub(super) fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
         let mut admission = self.admission();
@@ -459,8 +690,95 @@ pub(super) fn ranks_where(
     Ok(rank)
 }
 
+#[implements("FR-203-AC-29", "FR-204-AC-45")]
 fn tick(candidate: &mut CandidateBudget<'_>) -> Result<(), ProbabilityDocumentError> {
     let mut admission = candidate.admission();
     filament_exact::IntegerDecimalBudget::work(&mut admission, 1)
         .map_err(|_| admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied))
+}
+
+#[implements("FR-203-AC-29", "FR-204-AC-45")]
+pub(super) fn build_product(
+    cx: &ProductCx<'_>,
+    mut request: ProductRequest<'_>,
+    candidate_budget: Option<&mut candidate::CandidateBudget<'_>>,
+    accounting: &mut accounting::Capture,
+) -> Step<(ProbBuild, Option<PropertyMonitor>)> {
+    let claim = cx.claim;
+    let limits = cx.limits;
+    let cancel = cx.cancel;
+    let work = &cx.work;
+    let simulation = &cx.simulation;
+    let subject = cx.subject();
+    let built = if let Some(budget) = candidate_budget {
+        use crate::exact_probabilistic::{
+            build_retaining_monitor_with_budget_in_scope, BudgetedProductError,
+        };
+        record_work_checkpoint(ExactWorkPhase::ProofOnlyBuild, work, false);
+        let identity = budget.identity;
+        let mut admission = budget.admission();
+        let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
+        match build_retaining_monitor_with_budget_in_scope(
+            accounting::product(accounting, request),
+            identity,
+            &mut admission,
+            work.clone(),
+            cancel,
+            candidate::NativeProbabilityOperations,
+        ) {
+            Ok(built) => built,
+            Err(BudgetedProductError::Product(error)) => {
+                return stop(build_refusal(error, subject))
+            }
+            Err(BudgetedProductError::Key(error)) => {
+                return stop(document_failure_at_claim(
+                    admission.refusal(error),
+                    subject,
+                    claim,
+                ));
+            }
+            Err(BudgetedProductError::Undefined(_)) => {
+                record_work_checkpoint(ExactWorkPhase::ProofOnlyBuild, work, true);
+                // The proof-only budgeted builder does not retain a failing path.
+                // Re-explore only that case under the same finite state, edge,
+                // expansion and evaluation limits; keys are bounded by the
+                // model identity owner, then admitted again by native replay.
+                let undefined_request = ProductRequest {
+                    subject: fsl_eval::model_subject::ModelSubject {
+                        simulation: simulation.clone(),
+                        proof_bounds,
+                    },
+                    claim,
+                    limits,
+                };
+                record_work_checkpoint(ExactWorkPhase::UndefinedReexploration, work, false);
+                let result = build_retaining_monitor_in_scope(
+                    accounting::product(accounting, undefined_request),
+                    work.clone(),
+                    cancel,
+                    candidate::NativeProbabilityOperations,
+                );
+                record_work_checkpoint(
+                    ExactWorkPhase::UndefinedReexploration,
+                    work,
+                    result.is_ok(),
+                );
+                match result {
+                    Ok(built) => built,
+                    Err(error) => return stop(build_refusal(error, subject)),
+                }
+            }
+        }
+    } else {
+        match build_retaining_monitor_in_scope(
+            accounting::product(accounting, request),
+            work.clone(),
+            cancel,
+            candidate::NativeProbabilityOperations,
+        ) {
+            Ok(built) => built,
+            Err(error) => return stop(build_refusal(error, subject)),
+        }
+    };
+    Ok(built)
 }

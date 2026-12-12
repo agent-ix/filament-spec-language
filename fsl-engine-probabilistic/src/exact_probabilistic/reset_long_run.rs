@@ -17,12 +17,13 @@ use fsl_eval::simulation::model::{
     Action, ClockValuation, GuardedStep, ModelSimState, ModelSystem, PlaceConstraint,
     ScheduledIdentity, TimedState, TimedStop, TimedSystem, TimedTerminalClass,
 };
-use fsl_replay::{ModelCheckLimit, ProbabilityKeyAdmission};
+use fsl_replay::ModelCheckLimit;
 
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::{One, ToPrimitive};
 
+use super::route::{ProbabilityFunding, ProbabilityOperations};
 use super::{ExactProbLimits, ProductRefusal, ProductStop};
 
 mod expand;
@@ -176,13 +177,14 @@ fn limit(limit: ModelCheckLimit, value: u64) -> BuildError {
 }
 
 #[implements("FR-203-AC-29")]
-fn key(
+fn key<N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     budget: &mut Admission<'_>,
+    operations: N,
 ) -> BuildResult<Vec<u8>> {
     let cancel = budget.cancel;
-    let mut admission = ProbabilityKeyAdmission::new(
+    let mut admission = operations.admission(
         budget.meter,
         &mut budget.retained,
         budget.limits.document.storage_bytes,
@@ -211,13 +213,14 @@ pub fn timed_error(error: TimedStop) -> BuildError {
 #[implements("FR-204-AC-42", "FR-204-AC-43", "FR-204-AC-44", "FR-204-AC-45")]
 #[implements("FR-480-AC-22")]
 #[implements("FR-204-AC-48")]
-pub fn source(
+pub fn source<N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     subject: &filament_checked::model::probabilistic::ModelSubjectRef,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     meter: &mut Meter,
+    operations: N,
 ) -> BuildResult<Source> {
     if timed.timed_model().is_none() {
         // a declared timed model is required.
@@ -259,26 +262,14 @@ pub fn source(
         retained_bytes: 0,
     };
     let mut known = BTreeMap::new();
-    for state in timed
-        .initial()
-        .map_err(|stop| BuildError::Refused(ProductRefusal::Expansion(stop)))?
-    {
-        if timed.places().iter().enumerate().any(|(at, place)| {
-            timed.live(place, state.discrete())
-                && state.clocks().get(at).is_none_or(|value| !value.is_zero())
-        }) {
-            // initial live ages must be zero.
-            return Err(BuildError::OutsideStage);
-        }
-        let id = intern(
-            system,
-            state.discrete().clone(),
-            &mut result,
-            &mut known,
-            &mut budget,
-        )?;
-        result.initial.push(id);
-    }
+    initial_states(
+        system,
+        timed,
+        &mut result,
+        &mut known,
+        &mut budget,
+        operations,
+    )?;
     for at in 0.. {
         if at == result.states.len() {
             break;
@@ -303,7 +294,7 @@ pub fn source(
             return Err(ProductRefusal::PredicateShared(evaluation).into());
         }
         let actions = {
-            let mut admission = ProbabilityKeyAdmission::new(
+            let mut admission = operations.admission(
                 budget.meter,
                 &mut budget.retained,
                 limits.document.storage_bytes,
@@ -409,6 +400,7 @@ pub fn source(
                         &mut result,
                         &mut known,
                         &mut budget,
+                        operations,
                     )? {
                         if interval.lower <= zero() {
                             return Err(BuildError::OutsideStage);
@@ -462,6 +454,7 @@ pub fn source(
                         &mut result,
                         &mut known,
                         &mut budget,
+                        operations,
                     )?
                     .is_some()
                 {
@@ -527,6 +520,39 @@ pub fn source(
     Ok(result)
 }
 
+#[implements("FR-204-AC-45")]
+fn initial_states<N: ProbabilityOperations>(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    result: &mut Source,
+    known: &mut BTreeMap<Vec<u8>, usize>,
+    budget: &mut Admission<'_>,
+    operations: N,
+) -> BuildResult<()> {
+    for state in timed
+        .initial()
+        .map_err(|stop| BuildError::Refused(ProductRefusal::Expansion(stop)))?
+    {
+        if timed.places().iter().enumerate().any(|(at, place)| {
+            timed.live(place, state.discrete())
+                && state.clocks().get(at).is_none_or(|value| !value.is_zero())
+        }) {
+            // initial live ages must be zero.
+            return Err(BuildError::OutsideStage);
+        }
+        let id = intern(
+            system,
+            state.discrete().clone(),
+            result,
+            known,
+            budget,
+            operations,
+        )?;
+        result.initial.push(id);
+    }
+    Ok(())
+}
+
 /// Canonical field dependency closure, independently derived from source
 /// declarations. Every placement of a retained field is handled by its owner.
 #[implements("FR-204-AC-48", "FR-196-AC-26")]
@@ -576,14 +602,16 @@ fn observed_fields(
     Ok(retained)
 }
 
-fn intern(
+#[implements("FR-204-AC-45")]
+fn intern<N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
     model: ModelSimState,
     source: &mut Source,
     known: &mut BTreeMap<Vec<u8>, usize>,
     budget: &mut Admission<'_>,
+    operations: N,
 ) -> BuildResult<usize> {
-    let key = key(system, &model, budget)?;
+    let key = key(system, &model, budget, operations)?;
     if let Some(id) = known.get(&key) {
         return Ok(*id);
     }
@@ -658,7 +686,7 @@ fn admissible(
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-204-AC-43")]
 #[implements("FR-204-AC-48")]
-fn law_at(
+fn law_at<N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     action: &Action,
@@ -669,6 +697,7 @@ fn law_at(
     source: &mut Source,
     known: &mut BTreeMap<Vec<u8>, usize>,
     budget: &mut Admission<'_>,
+    operations: N,
 ) -> BuildResult<Option<Vec<Draw>>> {
     let clocks = ClockValuation::new(vec![delay.clone(); timed.places().len()]);
     let mut result = Vec::new();
@@ -687,7 +716,7 @@ fn law_at(
         budget.scalar(&draw.probability)?;
         let mut posts = Vec::new();
         for (transition, post) in &draw.successors {
-            let post_key = key(system, post, budget)?;
+            let post_key = key(system, post, budget, operations)?;
             for step in steps
                 .iter()
                 .filter(|step| data_prefix(step.transition(), transition))
@@ -695,7 +724,7 @@ fn law_at(
                 if system.scheduled_transition(step.transition()).as_ref() != Some(selected) {
                     continue;
                 }
-                if key(system, step.post(), budget)? != post_key
+                if key(system, step.post(), budget, operations)? != post_key
                     || !step
                         .parts()
                         .iter()
@@ -714,7 +743,7 @@ fn law_at(
                 }
                 source.full_resets &= check_live_resets(timed, step, &source.retained_fields)?;
                 budget.step()?;
-                let target = intern(system, post.clone(), source, known, budget)?;
+                let target = intern(system, post.clone(), source, known, budget, operations)?;
                 budget.reserve(std::mem::size_of::<usize>())?;
                 posts.push(target);
             }
@@ -745,7 +774,7 @@ fn law_at(
         return Err(
             ProductRefusal::NotMarkov(Box::new(fsl_eval::simulation::model::NotMarkov {
                 state: fsl_eval::simulation::StateKey::from_canonical_bytes(key(
-                    system, origin, budget,
+                    system, origin, budget, operations,
                 )?),
                 transition: action.identity.clone(),
                 drawn_transition: selected_draw(system, &draw.transition, selected)?,

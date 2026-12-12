@@ -27,14 +27,14 @@ use fsl_eval::simulation::model::{ExpansionLimits, TimedSystem};
 use fsl_eval::simulation::{Draw, DrawValue, SampleEnd, SampledDisagreement};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::Code;
+use fsl_replay::settle::{settle_statistical, settle_statistical_refusal};
+use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::statistical::{
     replay_sampled_witness, Decision, MeasureValue, SampledParity, SampledWitnessReplay,
     StatisticalConfidence, StatisticalLimit, StatisticalLimits, StatisticalMethod,
     StatisticalOutcome, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
     StatisticalVerdict, WitnessReplay, WitnessValue,
 };
-use fsl_replay::settle::{settle_statistical, settle_statistical_refusal};
-use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::SymmetryRefusal;
 use fsl_replay::{
     settle_exact_prob_build_issue, ExactProbBuildIssue, IncompleteCause, ModelCheckLimit,
@@ -7002,7 +7002,11 @@ mod time_window_exact {
     }
 
     fn product_of(world: &crate::timed_world::World) -> ProbProduct {
-        match fsl_analyze::exact_probabilistic::build_product(request(world), &Cancel::new()) {
+        match fsl_analyze::exact_probabilistic::build_product(
+            request(world),
+            &Cancel::new(),
+            crate::prob_world::native_operations::NativeProbabilityOperations,
+        ) {
             Ok(ProbBuild::Built(product)) => product,
             other => panic!("a product: {other:?}"),
         }

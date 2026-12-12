@@ -496,501 +496,182 @@ mod tests {
         assert_eq!(encoded.as_bytes(), expected);
     }
 
-    /// Both encoders agree on every input of a small grid: the same bytes, or
-    /// a refusal from each. The analyzer's encoders are independent of
-    /// `fsl_replay`'s, so this fails when either changes alone.
-    fn same_digital(name: &str, input: impl Fn() -> DigitalProductKeyInput) {
-        match (
-            digital(input()),
-            fsl_replay::digital_probability_product_key(input()),
-        ) {
-            (Ok(analyzer), Ok(checker)) => {
-                assert_eq!(analyzer.as_bytes(), checker.as_bytes(), "{name}");
-            }
-            (Err(_), Err(_)) => {}
-            (analyzer, checker) => {
-                panic!("{name}: analyzer {analyzer:?} against checker {checker:?}")
-            }
+    fn fixed_vectors(kind: &str) -> &'static [Value] {
+        static CORPUS: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+        let corpus = CORPUS.get_or_init(|| {
+            serde_json::from_str(include_str!("product_key/canonical_vectors.json"))
+                .expect("the fixed canonical corpus is JSON")
+        });
+        let vectors = corpus[kind]
+            .as_array()
+            .expect("the named fixture grid exists");
+        let count = match kind {
+            "digital" => 21,
+            "region" => 24,
+            _ => panic!("unknown fixture grid: {kind}"),
+        };
+        assert_eq!(vectors.len(), count, "complete {kind} fixture grid");
+        vectors
+    }
+
+    fn fixture_number(value: &Value) -> u64 {
+        value.as_u64().expect("fixture integer fits u64")
+    }
+
+    fn fixture_optional(value: &Value) -> Option<Value> {
+        (!value.is_null()).then(|| value.clone())
+    }
+
+    fn fixture_tail(value: &Value) -> DigitalTail {
+        match value.as_str().expect("fixture tail is a string") {
+            "running" => DigitalTail::Running,
+            "idle-ready" => DigitalTail::IdleReady,
+            "idle-delayed" => DigitalTail::IdleDelayed,
+            "idle-entry" => DigitalTail::IdleEntry,
+            other => panic!("unknown fixture tail: {other}"),
         }
     }
 
-    fn same_region(name: &str, key: &RegionKey) {
-        match (region(key.clone()), key.encode()) {
-            (Ok(analyzer), Ok(checker)) => {
-                assert_eq!(analyzer.as_bytes(), checker.as_bytes(), "{name}");
-            }
-            (Err(_), Err(_)) => {}
-            (analyzer, checker) => {
-                panic!("{name}: analyzer {analyzer:?} against checker {checker:?}")
-            }
-        }
-    }
-
-    fn clock(name: &str, value: u64, cap: u64) -> fsl_replay::DigitalClockKey {
-        fsl_replay::DigitalClockKey {
-            identity: identity(name),
-            value,
-            cap,
-        }
-    }
-
-    fn digital_input() -> DigitalProductKeyInput {
+    fn fixed_digital_input(vector: &Value) -> DigitalProductKeyInput {
+        let input = &vector["input"];
         DigitalProductKeyInput {
-            binding: None,
-            discrete: json!({"state": "ready"}),
-            unit: json!("ms"),
-            scale: 2,
-            clocks: vec![clock("z", 2, 3), clock("a", 1, 4)],
-            deadline: None,
-            tail: DigitalTail::Running,
-            monitor: None,
-            accumulator: None,
-            pending: None,
-            elapsed: None,
-            window: None,
+            binding: fixture_optional(&input["binding"]),
+            discrete: input["discrete"].clone(),
+            unit: input["unit"].clone(),
+            scale: fixture_number(&input["scale"]),
+            clocks: input["clocks"]
+                .as_array()
+                .expect("fixture clocks are an array")
+                .iter()
+                .map(|clock| fsl_replay::DigitalClockKey {
+                    identity: clock[0].clone(),
+                    value: fixture_number(&clock[1]),
+                    cap: fixture_number(&clock[2]),
+                })
+                .collect(),
+            deadline: input["deadline"]
+                .as_array()
+                .map(|clock| fsl_replay::DigitalDeadlineKey {
+                    limit: fixture_number(&clock[0]),
+                    elapsed: fixture_number(&clock[1]),
+                }),
+            tail: fixture_tail(&input["tail"]),
+            monitor: fixture_optional(&input["monitor"]).map(MonitorMember::new),
+            accumulator: fixture_optional(&input["accumulator"]),
+            pending: fixture_optional(&input["pending"]),
+            elapsed: input["elapsed"]
+                .as_array()
+                .map(|clock| (fixture_number(&clock[0]), clock[1].as_u64())),
+            window: input["window"]
+                .as_array()
+                .map(|clock| (fixture_number(&clock[0]), fixture_number(&clock[1]))),
+        }
+    }
+
+    fn fixture_place(value: &Value) -> fsl_replay::ClockPlace {
+        match value[0].as_str().expect("fixture place has a tag") {
+            "integer" => fsl_replay::ClockPlace::Integer(fixture_number(&value[1])),
+            "open" => fsl_replay::ClockPlace::Open {
+                integer: fixture_number(&value[1]),
+                class: u32::try_from(fixture_number(&value[2]))
+                    .expect("fixture fraction class fits u32"),
+            },
+            "saturated" => fsl_replay::ClockPlace::Saturated,
+            other => panic!("unknown fixture place: {other}"),
+        }
+    }
+
+    fn fixed_region_input(vector: &Value) -> RegionKey {
+        let input = &vector["input"];
+        RegionKey {
+            binding: fixture_optional(&input["binding"]),
+            discrete: input["discrete"].clone(),
+            unit: input["unit"].clone(),
+            scale: fixture_number(&input["scale"]),
+            clocks: input["clocks"]
+                .as_array()
+                .expect("fixture clocks are an array")
+                .iter()
+                .map(|clock| fsl_replay::RegionClock {
+                    identity: clock[0].clone(),
+                    cap: fixture_number(&clock[1]),
+                    place: fixture_place(&clock[2]),
+                })
+                .collect(),
+            claim_clocks: input["claim_clocks"]
+                .as_array()
+                .expect("fixture claim clocks are an array")
+                .iter()
+                .map(
+                    |clock| match clock[0].as_str().expect("fixture claim has a tag") {
+                        "deadline" => ClaimClock::Deadline {
+                            limit: fixture_number(&clock[1]),
+                            place: fixture_place(&clock[2]),
+                        },
+                        "elapsed" => ClaimClock::Elapsed {
+                            window: fixture_number(&clock[1]),
+                            place: (!clock[2].is_null()).then(|| fixture_place(&clock[2])),
+                        },
+                        "commit" => ClaimClock::Commit {
+                            bound: fixture_number(&clock[1]),
+                            place: fixture_place(&clock[2]),
+                        },
+                        other => panic!("unknown fixture claim clock: {other}"),
+                    },
+                )
+                .collect(),
+            tail: fixture_tail(&input["tail"]),
+            monitor: fixture_optional(&input["monitor"]).map(MonitorMember::new),
+            accumulator: fixture_optional(&input["accumulator"]),
+            pending: fixture_optional(&input["pending"]),
+            corner: (!input["corner"].is_null()).then(|| fsl_replay::Corner {
+                coordinates: input["corner"]["coordinates"]
+                    .as_array()
+                    .expect("fixture coordinates are an array")
+                    .iter()
+                    .map(fixture_number)
+                    .collect(),
+                ticks_per_unit: fixture_number(&input["corner"]["ticks_per_unit"]),
+            }),
+        }
+    }
+
+    fn assert_fixed_outcome(
+        actual: Result<ProbabilityProductKey, ExactProbabilityGraphError>,
+        vector: &Value,
+    ) {
+        let name = vector["name"].as_str().expect("fixture has a name");
+        match &vector["expected"] {
+            Value::String(bytes) => {
+                let key =
+                    actual.unwrap_or_else(|error| panic!("{name}: expected bytes, got {error:?}"));
+                assert_eq!(key.as_bytes(), bytes.as_bytes(), "{name}");
+            }
+            Value::Null => assert!(
+                actual.is_err(),
+                "{name}: expected rejection, got {actual:?}"
+            ),
+            _ => panic!("{name}: expected outcome must be bytes or rejection"),
         }
     }
 
     #[trace("FR-196-AC-6")]
     #[test]
-    fn the_analyzer_digital_encoder_matches_the_checker_encoder_over_a_grid() {
-        let deadline = |limit, elapsed| Some(fsl_replay::DigitalDeadlineKey { limit, elapsed });
-        let monitor = || Some(MonitorMember::new(json!(["window", ["pending", "1", "0"]])));
-        type Case<'a> = (&'a str, Box<dyn Fn() -> DigitalProductKeyInput>);
-        let cases: Vec<Case<'_>> = vec![
-            ("plain", Box::new(digital_input)),
-            (
-                "deadline",
-                Box::new(move || DigitalProductKeyInput {
-                    deadline: deadline(2, 1),
-                    ..digital_input()
-                }),
-            ),
-            (
-                "deadline past its cap",
-                Box::new(move || DigitalProductKeyInput {
-                    deadline: deadline(2, 4),
-                    ..digital_input()
-                }),
-            ),
-            (
-                "deadline limit overflow",
-                Box::new(move || DigitalProductKeyInput {
-                    deadline: deadline(u64::MAX, 0),
-                    ..digital_input()
-                }),
-            ),
-            (
-                "elapsed null",
-                Box::new(|| DigitalProductKeyInput {
-                    elapsed: Some((4, None)),
-                    ..digital_input()
-                }),
-            ),
-            (
-                "elapsed value",
-                Box::new(|| DigitalProductKeyInput {
-                    elapsed: Some((4, Some(5))),
-                    ..digital_input()
-                }),
-            ),
-            (
-                "elapsed past its cap",
-                Box::new(|| DigitalProductKeyInput {
-                    elapsed: Some((4, Some(6))),
-                    ..digital_input()
-                }),
-            ),
-            (
-                "window clock",
-                Box::new(|| DigitalProductKeyInput {
-                    window: Some((3, 2)),
-                    ..digital_input()
-                }),
-            ),
-            (
-                "window past its cap",
-                Box::new(|| DigitalProductKeyInput {
-                    window: Some((3, 5)),
-                    ..digital_input()
-                }),
-            ),
-            (
-                "deadline and window",
-                Box::new(move || DigitalProductKeyInput {
-                    deadline: deadline(2, 1),
-                    window: Some((3, 2)),
-                    ..digital_input()
-                }),
-            ),
-            (
-                "elapsed and window",
-                Box::new(|| DigitalProductKeyInput {
-                    elapsed: Some((4, None)),
-                    window: Some((3, 2)),
-                    ..digital_input()
-                }),
-            ),
-            (
-                "scale zero",
-                Box::new(|| DigitalProductKeyInput {
-                    scale: 0,
-                    ..digital_input()
-                }),
-            ),
-            (
-                "duplicate identity",
-                Box::new(|| DigitalProductKeyInput {
-                    clocks: vec![clock("a", 1, 4), clock("a", 2, 4)],
-                    ..digital_input()
-                }),
-            ),
-            (
-                "clock past its cap",
-                Box::new(|| DigitalProductKeyInput {
-                    clocks: vec![clock("a", 5, 4)],
-                    ..digital_input()
-                }),
-            ),
-            (
-                "clock identity of the wrong arity",
-                Box::new(|| DigitalProductKeyInput {
-                    clocks: vec![fsl_replay::DigitalClockKey {
-                        identity: json!(["a"]),
-                        value: 1,
-                        cap: 4,
-                    }],
-                    ..digital_input()
-                }),
-            ),
-            (
-                "a present monitor",
-                Box::new(move || DigitalProductKeyInput {
-                    monitor: monitor(),
-                    ..digital_input()
-                }),
-            ),
-            (
-                "monitor, accumulator, pending and binding",
-                Box::new(move || DigitalProductKeyInput {
-                    binding: Some(json!(["binding"])),
-                    monitor: monitor(),
-                    accumulator: Some(json!(["accumulator", "1"])),
-                    pending: Some(json!(["pending"])),
-                    ..digital_input()
-                }),
-            ),
-            (
-                "each tail",
-                Box::new(|| DigitalProductKeyInput {
-                    tail: DigitalTail::IdleEntry,
-                    ..digital_input()
-                }),
-            ),
-        ];
-        for (name, input) in &cases {
-            same_digital(name, input);
-        }
-        for tail in [
-            DigitalTail::IdleReady,
-            DigitalTail::IdleDelayed,
-            DigitalTail::Running,
-        ] {
-            same_digital("tail", || DigitalProductKeyInput {
-                tail,
-                ..digital_input()
-            });
-        }
-    }
-
-    fn region_clock(
-        name: &str,
-        cap: u64,
-        place: fsl_replay::ClockPlace,
-    ) -> fsl_replay::RegionClock {
-        fsl_replay::RegionClock {
-            identity: identity(name),
-            cap,
-            place,
-        }
-    }
-
-    fn region_key() -> RegionKey {
-        RegionKey {
-            binding: None,
-            discrete: json!({"state": "ready"}),
-            unit: json!("ms"),
-            scale: 1,
-            clocks: vec![
-                region_clock(
-                    "z",
-                    4,
-                    fsl_replay::ClockPlace::Open {
-                        integer: 1,
-                        class: 2,
-                    },
-                ),
-                region_clock(
-                    "a",
-                    4,
-                    fsl_replay::ClockPlace::Open {
-                        integer: 0,
-                        class: 1,
-                    },
-                ),
-            ],
-            claim_clocks: Vec::new(),
-            tail: DigitalTail::Running,
-            monitor: None,
-            accumulator: None,
-            pending: None,
-            corner: None,
+    fn producer_digital_encoder_matches_fixed_canonical_vectors() {
+        let vectors = fixed_vectors("digital");
+        assert_eq!(vectors.len(), 21);
+        for vector in vectors {
+            assert_fixed_outcome(digital(fixed_digital_input(vector)), vector);
         }
     }
 
     #[trace("FR-920-AC-2")]
     #[test]
-    fn the_analyzer_region_encoder_matches_the_checker_encoder_over_a_grid() {
-        use fsl_replay::ClockPlace::{Integer, Open, Saturated};
-        let window = || Some(MonitorMember::new(json!(["window", ["pending", "1", "0"]])));
-        let with_claim = |claim| RegionKey {
-            claim_clocks: vec![claim],
-            ..region_key()
-        };
-        let corner = |coordinates: Vec<u64>, ticks_per_unit| {
-            Some(fsl_replay::Corner {
-                coordinates,
-                ticks_per_unit,
-            })
-        };
-        let gapped = |monitor| RegionKey {
-            clocks: vec![
-                region_clock(
-                    "a",
-                    5,
-                    Open {
-                        integer: 0,
-                        class: 1,
-                    },
-                ),
-                region_clock(
-                    "z",
-                    5,
-                    Open {
-                        integer: 1,
-                        class: 3,
-                    },
-                ),
-            ],
-            monitor,
-            ..region_key()
-        };
-        let keys: Vec<(&str, RegionKey)> = vec![
-            ("plain", region_key()),
-            (
-                "integer and saturated places",
-                RegionKey {
-                    clocks: vec![
-                        region_clock("a", 4, Integer(2)),
-                        region_clock("z", 4, Saturated),
-                    ],
-                    ..region_key()
-                },
-            ),
-            (
-                "deadline claim",
-                with_claim(ClaimClock::Deadline {
-                    limit: 3,
-                    place: Integer(1),
-                }),
-            ),
-            (
-                "deadline claim, open place",
-                with_claim(ClaimClock::Deadline {
-                    limit: 3,
-                    place: Open {
-                        integer: 0,
-                        class: 3,
-                    },
-                }),
-            ),
-            (
-                "deadline claim overflow",
-                with_claim(ClaimClock::Deadline {
-                    limit: u64::MAX,
-                    place: Integer(1),
-                }),
-            ),
-            (
-                "elapsed claim without a place",
-                with_claim(ClaimClock::Elapsed {
-                    window: 3,
-                    place: None,
-                }),
-            ),
-            (
-                "elapsed claim with a place",
-                with_claim(ClaimClock::Elapsed {
-                    window: 3,
-                    place: Some(Integer(1)),
-                }),
-            ),
-            (
-                "commit claim",
-                with_claim(ClaimClock::Commit {
-                    bound: 2,
-                    place: Integer(1),
-                }),
-            ),
-            (
-                "two claim clocks",
-                RegionKey {
-                    claim_clocks: vec![
-                        ClaimClock::Deadline {
-                            limit: 3,
-                            place: Integer(1),
-                        },
-                        ClaimClock::Elapsed {
-                            window: 3,
-                            place: None,
-                        },
-                    ],
-                    ..region_key()
-                },
-            ),
-            (
-                "non-consecutive classes without a window monitor",
-                gapped(None),
-            ),
-            (
-                "non-consecutive classes under a window monitor",
-                gapped(window()),
-            ),
-            (
-                "a present non-window monitor",
-                RegionKey {
-                    monitor: Some(MonitorMember::new(json!([
-                        "deadline",
-                        "eventually",
-                        "pending"
-                    ]))),
-                    ..region_key()
-                },
-            ),
-            (
-                "a window monitor",
-                RegionKey {
-                    monitor: window(),
-                    ..region_key()
-                },
-            ),
-            (
-                "accumulator, pending and binding",
-                RegionKey {
-                    binding: Some(json!(["binding"])),
-                    accumulator: Some(json!(["accumulator", "1"])),
-                    pending: Some(json!(["pending"])),
-                    ..region_key()
-                },
-            ),
-            (
-                "scale zero",
-                RegionKey {
-                    scale: 0,
-                    ..region_key()
-                },
-            ),
-            (
-                "duplicate identity",
-                RegionKey {
-                    clocks: vec![
-                        region_clock(
-                            "a",
-                            4,
-                            Open {
-                                integer: 0,
-                                class: 1,
-                            },
-                        ),
-                        region_clock(
-                            "a",
-                            4,
-                            Open {
-                                integer: 1,
-                                class: 2,
-                            },
-                        ),
-                    ],
-                    ..region_key()
-                },
-            ),
-            (
-                "place past its cap",
-                RegionKey {
-                    clocks: vec![region_clock("a", 2, Integer(2))],
-                    ..region_key()
-                },
-            ),
-            (
-                "corner",
-                RegionKey {
-                    corner: corner(vec![12, 13], 8),
-                    ..region_key()
-                },
-            ),
-            (
-                "corner too short",
-                RegionKey {
-                    corner: corner(vec![12], 8),
-                    ..region_key()
-                },
-            ),
-            (
-                "corner too long",
-                RegionKey {
-                    corner: corner(vec![12, 13, 14], 8),
-                    ..region_key()
-                },
-            ),
-            (
-                "corner past a clock's cap",
-                RegionKey {
-                    corner: corner(vec![33, 13], 8),
-                    ..region_key()
-                },
-            ),
-            (
-                "corner with no ticks",
-                RegionKey {
-                    corner: corner(vec![0, 0], 0),
-                    ..region_key()
-                },
-            ),
-            (
-                "corner with a deadline claim",
-                RegionKey {
-                    claim_clocks: vec![ClaimClock::Deadline {
-                        limit: 3,
-                        place: Integer(1),
-                    }],
-                    corner: corner(vec![12, 13, 8], 8),
-                    ..region_key()
-                },
-            ),
-            (
-                "corner with an elapsed claim",
-                RegionKey {
-                    claim_clocks: vec![ClaimClock::Elapsed {
-                        window: 3,
-                        place: None,
-                    }],
-                    corner: corner(vec![12, 13], 8),
-                    ..region_key()
-                },
-            ),
-        ];
-        for (name, key) in &keys {
-            same_region(name, key);
+    fn producer_region_encoder_matches_fixed_canonical_vectors() {
+        let vectors = fixed_vectors("region");
+        assert_eq!(vectors.len(), 24);
+        for vector in vectors {
+            assert_fixed_outcome(region(fixed_region_input(vector)), vector);
         }
     }
 }
