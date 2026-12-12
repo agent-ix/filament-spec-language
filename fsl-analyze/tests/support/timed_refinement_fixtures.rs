@@ -113,7 +113,7 @@ pub(crate) fn refinement_provisions(
     let concrete = world.concrete_request();
     let package = &world.package;
     let limits = concrete.emit;
-    let selections = fsl_replay::spine::RequestClocks::model_selections(package)
+    let selections = fsl_replay::spine::request_model_selections(package)
         .expect("the abstract package clock selections are available");
     let provision =
         fsl_package::provide_package(package, &selections, limits, &filament_exact::Cancel::new())
