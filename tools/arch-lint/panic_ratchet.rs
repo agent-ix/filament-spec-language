@@ -466,7 +466,6 @@ fn parse_baseline(text: &str) -> Result<BTreeMap<&'static str, BTreeMap<String, 
 #[cfg(test)]
 mod tests {
     use super::{check_with_baseline, parse_baseline, Counts, SiteCounter, CRATES, METRICS};
-    use ix_trace_rs::trace;
     use std::fs;
     use syn::visit::Visit;
     use tempfile::TempDir;
@@ -616,7 +615,6 @@ mod tests {
         assert!(check_with_baseline(root.path(), &baseline).is_ok());
     }
 
-    #[trace("QSL-4462")]
     #[test]
     fn baseline_rejects_an_unlisted_metric_row() {
         let changed = zero_baseline().replace("unwrap_used = 0", "unlisted_metric = 0");
