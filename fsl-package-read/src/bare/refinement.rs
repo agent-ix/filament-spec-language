@@ -48,6 +48,7 @@ impl BarePackage<'_> {
 
     // The native operation index validates supplied rows, including uniqueness,
     // but deliberately accepts a partial index for callers that read one slot.
+    #[implements("FR-245-AC-16")]
     fn complete_source_rows(
         &self,
         rows: &ReadIdentityRows,
@@ -93,6 +94,7 @@ impl BarePackage<'_> {
         self.aligned_object_facts(rows, budget)
     }
 
+    #[implements("FR-245-AC-16")]
     fn aligned_object_facts(&self, rows: &ReadIdentityRows, budget: &mut NativeJoinBudget) -> bool {
         let Ok(locus) = native_row::start(budget, "refinement-object-facts") else {
             return false;
@@ -168,6 +170,7 @@ impl BarePackage<'_> {
 
     // A matching pair of producer rows cannot override an admitted frame.
     // A query has no effects. An empty frame alone does not prove a result.
+    #[implements("FR-245-AC-16")]
     fn operation_facts_match(
         &self,
         object: &filament_contract_model::SelectedSourceObjectRow,
