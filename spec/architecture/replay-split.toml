@@ -110,6 +110,7 @@ paths = [
     "hybrid_replay::counterexample", "hybrid_replay::locus", "hybrid_replay::poly",
     "hybrid_replay::real", "hybrid_replay::stack", "hybrid_replay::trace",
     "hybrid_replay::vocabulary", "hybrid_replay::record",
+    "hybrid_replay::ExactRecord", "hybrid_replay::StaticReplay",
     "proof_result::vocabulary",
     "proof_result::solver_basis", "proof_result::bound_dimension",
     "proof_result::certificate_rule",
