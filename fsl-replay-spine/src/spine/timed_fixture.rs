@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Keep the timed fixture's prepared graph and its emission budget together.
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_package::UseEmissionBudget;
-use fsl_package_base::{CheckedPackage, EmitLimits, EmitRefusal};
+use fsl_package::{CheckedPackage, EmitLimits, EmitRefusal, UseEmissionBudget};
 use fsl_semantics::check::{PackageDeclarations, SourceCheckedGraph, SourcePreparedCheckRefusal};
 
 /// A source graph paired with the budget that captured it.
