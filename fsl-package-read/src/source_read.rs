@@ -304,6 +304,7 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
 ///
 /// Refuses [`ImportViewRefusal::Emission`] for an emission that omits a node.
 #[doc(hidden)]
+#[implements("FR-640-AC-17")]
 pub fn read_evaluation_emission<'package>(
     package: &'package CheckedPackage,
     emission: &Emission,
@@ -490,6 +491,7 @@ impl AdmittedPackageRead<'_> {
     /// protocol slot of the package is projected here, once (FR-390). A slot
     /// walk whose applications and `protocol_locations` rows do not pair, or
     /// whose expression has no projection, refuses the whole view.
+    #[implements("FR-640-AC-17")]
     pub fn evaluation_view(
         &self,
     ) -> Result<
