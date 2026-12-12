@@ -74,7 +74,7 @@ pub fn replay_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
         (
             wire,
             packages,
-            None,
+            (),
             ModelTraceEvidence { subject, envelope },
             reference_budget,
             &[][..],
@@ -101,7 +101,7 @@ pub fn replay_model_trace_with_temporal_selections<
         (
             wire,
             packages,
-            None,
+            (),
             evidence,
             reference_budget,
             temporal_selections,
@@ -125,7 +125,7 @@ pub fn replay_model_subject<P: FamilyPayload + Borrow<TemporalCounterexample>>(
         (
             wire,
             packages,
-            Some(evidence.target),
+            evidence.target,
             ModelTraceEvidence {
                 subject: evidence.subject,
                 envelope: evidence.envelope,
@@ -155,7 +155,7 @@ pub fn replay_protocol_trace_with_temporal_selections<
         (
             wire,
             packages,
-            None,
+            (),
             subject,
             envelope,
             reference_budget,
@@ -182,7 +182,7 @@ pub fn replay_protocol_trace_from_model_subject<
         (
             wire,
             packages,
-            Some((target, None)),
+            target,
             subject,
             envelope,
             reference_budget,
@@ -211,7 +211,7 @@ pub fn replay_protocol_model_subject_with_temporal_selections<
         (
             wire,
             packages,
-            Some((target, Some(protocol_occurrence))),
+            (target, protocol_occurrence),
             subject,
             envelope,
             reference_budget,

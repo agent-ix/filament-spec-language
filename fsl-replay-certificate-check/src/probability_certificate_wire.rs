@@ -2,7 +2,9 @@
 //! FR-201's layer-6 certificate checker over an FR-098 replay request.
 
 use crate::certificate::source::SourcePhase;
-use crate::probability_certificate::{CompiledProbability, ProbabilityPreparation};
+use crate::probability_certificate::{
+    CompiledProbability, ProbabilityPreparation, ProbabilityRoute,
+};
 use crate::{
     CertificateRole, ExactProbabilityCertificateCheck, ModelTraceSubject, ProbabilitySourceError,
     ProbabilitySourceLimits, ReplayRequest,
@@ -49,9 +51,10 @@ pub fn check_probability_certificate<'a>(
             prepare_probability_certificate(request, packages, subject, certificate, limits, cancel)
                 .map(ControlFlow::Continue)
         }
-        SourcePhase::Compiled(compiled) => {
-            Ok(crate::probability_certificate::check_recompiled(compiled)?)
-        }
+        SourcePhase::Compiled(compiled) => Ok(crate::probability_certificate::check_recompiled(
+            compiled,
+            ProbabilityRoute::Wire,
+        )?),
     }
 }
 
@@ -73,6 +76,7 @@ fn prepare_probability_certificate<'a>(
         request.package().bytes(),
         Some(request.package_name()),
         crate::probability_certificate::ProbabilityInputs {
+            route: ProbabilityRoute::Wire,
             provision: request.byte_provision(),
             packages,
             item,

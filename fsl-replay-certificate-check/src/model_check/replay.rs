@@ -31,10 +31,10 @@
 //! `stale_dependency`/`content-mismatch`. Replay needs no model checker and
 //! no solver, and reads no path, environment variable or clock.
 
-use fsl_replay_base::request::ByteProvisionExt as _;
-use fsl_replay_base::request::ReplayRequestExt as _;
 use crate::certificate::closure::{admit_capacity_rule, CapacityAdmissionRefusal};
 use filament_exact::NodeKey;
+use fsl_replay_base::request::ByteProvisionExt as _;
+use fsl_replay_base::request::ReplayRequestExt as _;
 use letters::{replayed_letters, ReplayedLetters};
 use std::borrow::Borrow;
 use std::collections::BTreeMap;
@@ -103,10 +103,9 @@ pub(super) use self::timed::timed_prefix;
 pub use crate::shared_wire::fairness::StrongFairnessHint;
 
 use crate::bounds::ReplayLimits;
+use crate::certificate::source::{SourcePhase, SourceRequest, SourceResult};
 use crate::certificate::subject::{CheckedSubject, ModelTraceSubject, SubjectPackage, TimedReplay};
 use crate::execute::recompile::request_limits;
-use crate::certificate::source::{SourcePhase, SourceRequest, SourceResult};
-use std::ops::ControlFlow;
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::{
     ClosureStutter, CounterexampleKind, Lasso, StepSite, TemporalCounterexample,
@@ -118,6 +117,7 @@ use crate::request::ReplayRequest;
 use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::target::{ModelSubjectTarget, ReplayTarget};
 use crate::witness::{FamilyPayload, WitnessEnvelope};
+use std::ops::ControlFlow;
 
 use fsl_replay_base::model_check::replay::vocabulary;
 pub use vocabulary::{
@@ -247,32 +247,66 @@ pub fn replay_model_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexample>>
 }
 
 /// The branch and its evidence are retained through the requested compilation.
-pub type ModelReplay<'a, P> = SourcePhase<(
-    ReplayRequestWire, &'a ModelPackageInput, Option<ModelSubjectTarget>, ModelTraceEvidence<'a, P>,
-    Option<ReferenceBudget>, &'a [fsl_package_base::TemporalClockSelection], ReplayLimits, &'a Cancel,
-), SourceResult<TraceInput<'a, P>>>;
+pub type ModelReplay<'a, P, S = ()> = SourcePhase<
+    (
+        ReplayRequestWire,
+        &'a ModelPackageInput,
+        S,
+        ModelTraceEvidence<'a, P>,
+        Option<ReferenceBudget>,
+        &'a [fsl_package_base::TemporalClockSelection],
+        ReplayLimits,
+        &'a Cancel,
+    ),
+    SourceResult<TraceInput<'a, P, S>>,
+>;
 
 /// Either the verdict or a request for the source of this exact witness.
 pub type TraceVerdict<'a, T> =
     Result<ControlFlow<ModelTraceReplayResult, SourceRequest<'a, T>>, ReplayRefusal>;
 
 /// Check a model trace with explicitly selected clocks.
-pub fn replay_model_trace_with_temporal_selections<'a, P: FamilyPayload + Borrow<TemporalCounterexample>>(
+pub fn replay_model_trace_with_temporal_selections<
+    'a,
+    P: FamilyPayload + Borrow<TemporalCounterexample>,
+>(
     step: ModelReplay<'a, P>,
 ) -> TraceVerdict<'a, TraceInput<'a, P>> {
     match step {
-        SourcePhase::Input((wire, packages, target, evidence, budget, clocks, limits, cancel)) =>
-            prepare_model_trace(wire, packages, target, evidence, budget, clocks, limits, cancel)
-                .map(ControlFlow::Continue),
-        SourcePhase::Compiled(source) => replay_model_trace_with_target(source).map(ControlFlow::Break),
+        SourcePhase::Input((wire, packages, (), evidence, budget, clocks, limits, cancel)) => {
+            prepare_model_trace(
+                wire, packages, None, evidence, budget, clocks, limits, cancel,
+            )
+            .map(ControlFlow::Continue)
+        }
+        SourcePhase::Compiled(source) => {
+            replay_model_trace_with_target(source).map(ControlFlow::Break)
+        }
     }
 }
 
 /// Replay the typed subject with the same target and envelope through compilation.
 pub fn replay_model_subject<'a, P: FamilyPayload + Borrow<TemporalCounterexample>>(
-    step: ModelReplay<'a, P>,
-) -> TraceVerdict<'a, TraceInput<'a, P>> {
-    replay_model_trace_with_temporal_selections(step)
+    step: ModelReplay<'a, P, ModelSubjectTarget>,
+) -> TraceVerdict<'a, TraceInput<'a, P, ModelSubjectTarget>> {
+    match step {
+        SourcePhase::Input((wire, packages, target, evidence, budget, clocks, limits, cancel)) => {
+            prepare_model_trace(
+                wire,
+                packages,
+                Some(target),
+                evidence,
+                budget,
+                clocks,
+                limits,
+                cancel,
+            )
+            .map(ControlFlow::Continue)
+        }
+        SourcePhase::Compiled(source) => {
+            replay_model_trace_with_target(source).map(ControlFlow::Break)
+        }
+    }
 }
 
 #[implements("FR-110-AC-16", "FR-531-AC-59", "FR-531-AC-60")]
@@ -335,10 +369,14 @@ fn admit_handoff_package_with_reader(
     let malformed =
         || ReplayRefusal::PackageRead(crate::execute::refusal::PackageReadRefusal::Malformed);
     let admission_refusal =
-        |refusal: fsl_package_read::internal::package_admission::PackageAdmissionRefusal| admission_replay_refusal(refusal);
-    let mut evidence =
-        fsl_package_read::internal::package_admission::checked_package_evidence(documents, &std::collections::BTreeMap::new())
-            .map_err(admission_refusal)?;
+        |refusal: fsl_package_read::internal::package_admission::PackageAdmissionRefusal| {
+            admission_replay_refusal(refusal)
+        };
+    let mut evidence = fsl_package_read::internal::package_admission::checked_package_evidence(
+        documents,
+        &std::collections::BTreeMap::new(),
+    )
+    .map_err(admission_refusal)?;
     let mut dependencies = Vec::with_capacity(supply.dependencies.len());
     let mut seen = std::collections::BTreeSet::new();
     for artifact in supply.dependencies {
@@ -350,11 +388,17 @@ fn admit_handoff_package_with_reader(
         if package.name() != artifact.identity {
             return Err(malformed());
         }
-        let identities =
-            fsl_package_read::bare::ReadIdentityRows::read(&artifact.identity_bytes, &package, budget)
-                .map_err(|_| malformed())?;
-        let equality = fsl_package_read::equality_file::ReadEqualityRows::read(&artifact.equality_bytes, &package)
-            .map_err(|_| malformed())?;
+        let identities = fsl_package_read::bare::ReadIdentityRows::read(
+            &artifact.identity_bytes,
+            &package,
+            budget,
+        )
+        .map_err(|_| malformed())?;
+        let equality = fsl_package_read::equality_file::ReadEqualityRows::read(
+            &artifact.equality_bytes,
+            &package,
+        )
+        .map_err(|_| malformed())?;
         let package = std::sync::Arc::new(package);
         evidence
             .insert_dependency_package(artifact.identity.as_str(), std::sync::Arc::clone(&package))
@@ -382,7 +426,9 @@ fn admit_handoff_package_with_reader(
 }
 
 #[implements("FR-110-AC-16", "FR-531-AC-63")]
-fn admission_replay_refusal(refusal: fsl_package_read::internal::package_admission::PackageAdmissionRefusal) -> ReplayRefusal {
+fn admission_replay_refusal(
+    refusal: fsl_package_read::internal::package_admission::PackageAdmissionRefusal,
+) -> ReplayRefusal {
     match refusal.reader_failure.as_deref() {
         Some(fsl_package_read::internal::package_admission::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) => {
             return ReplayRefusal::HostAllocationFailed(*failure);
@@ -536,7 +582,7 @@ mod host_allocation_admission_tests {
     #[test]
     fn replay_preserves_all_typed_reader_failure_classes() {
         use fsl_package_read::internal::package_admission::PackageAdmissionReaderFailure as Failure;
-use fsl_package_read::internal::package_admission::PackageAdmissionRefusal;
+        use fsl_package_read::internal::package_admission::PackageAdmissionRefusal;
 
         let locus = NativeJoinLocus {
             source: NativeJoinLocusSource::PackageRead(PackageReadStage::Envelope, 0),
@@ -754,7 +800,9 @@ fn replay_model_trace_from_package_with_target<
     let result = (|| {
         let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("FR-850", cause));
         let request = match model_subject_target {
-            Some(target) => crate::request::decoder::decode_model_subject(wire, target, replay_limits, true)?,
+            Some(target) => {
+                crate::request::decoder::decode_model_subject(wire, target, replay_limits, true)?
+            }
             None => crate::request::decoder::decode_package_route(wire, replay_limits)?,
         };
         let limits = request_limits(
@@ -781,9 +829,12 @@ fn replay_model_trace_from_package_with_target<
             read_limits,
             &mut budget,
         )?;
-        let identities =
-            fsl_package_read::bare::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
-                .map_err(|refusal| handoff_identities_refusal(refusal, &budget))?;
+        let identities = fsl_package_read::bare::ReadIdentityRows::read(
+            supply.identities,
+            &admitted,
+            &mut budget,
+        )
+        .map_err(|refusal| handoff_identities_refusal(refusal, &budget))?;
         let equality = supply
             .equality
             .map(|bytes| fsl_package_read::equality_file::ReadEqualityRows::read(bytes, &admitted))
@@ -1000,7 +1051,9 @@ fn replay_model_trace_from_package_with_target<
 }
 
 /// Inputs retained from the same decoded trace request.
-pub struct TraceInput<'a, P: FamilyPayload> {
+pub struct TraceInput<'a, P: FamilyPayload, S = ()> {
+    // A compiled trace must resume through the same kind of selector.
+    selector: std::marker::PhantomData<S>,
     subject: &'a ModelTraceSubject,
     envelope: &'a WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
@@ -1010,7 +1063,7 @@ pub struct TraceInput<'a, P: FamilyPayload> {
 
 /// Validate the target before recompiling the source request.
 #[implements("FR-071-AC-34", "FR-128-AC-19", "FR-128-AC-20")]
-fn prepare_model_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexample>>(
+fn prepare_model_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexample>, S>(
     wire: ReplayRequestWire,
     packages: &'a ModelPackageInput,
     model_target: Option<ModelSubjectTarget>,
@@ -1019,7 +1072,7 @@ fn prepare_model_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexample>>(
     temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
     cancel: &'a Cancel,
-) -> Result<SourceRequest<'a, TraceInput<'a, P>>, ReplayRefusal> {
+) -> Result<SourceRequest<'a, TraceInput<'a, P, S>>, ReplayRefusal> {
     poll_cancel(cancel)?;
     if let Some(target) = &model_target {
         validate_model_subject_target(target, evidence.envelope)?;
@@ -1027,8 +1080,18 @@ fn prepare_model_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexample>>(
     let typed_target = model_target.is_some();
     let request = decode_trace_request(wire, model_target, replay_limits);
     Ok(SourceRequest::new(
-        request, packages, temporal_selections, replay_limits,
-        TraceInput { subject: evidence.subject, envelope: evidence.envelope, reference_budget, typed_target, cancel },
+        request,
+        packages,
+        temporal_selections,
+        replay_limits,
+        TraceInput {
+            selector: std::marker::PhantomData,
+            subject: evidence.subject,
+            envelope: evidence.envelope,
+            reference_budget,
+            typed_target,
+            cancel,
+        },
     ))
 }
 
@@ -1039,10 +1102,17 @@ fn prepare_model_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexample>>(
     "FR-128-AC-13",
     "FR-128-AC-20"
 )]
-fn replay_model_trace_with_target<P: FamilyPayload + Borrow<TemporalCounterexample>>(
-    source: SourceResult<TraceInput<'_, P>>,
+fn replay_model_trace_with_target<P: FamilyPayload + Borrow<TemporalCounterexample>, S>(
+    source: SourceResult<TraceInput<'_, P, S>>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    let TraceInput { subject, envelope, reference_budget, typed_target, cancel } = source.subject;
+    let TraceInput {
+        subject,
+        envelope,
+        reference_budget,
+        typed_target,
+        cancel,
+        ..
+    } = source.subject;
     let payload: &TemporalCounterexample = envelope.family_payload().borrow();
     let result = (|| {
         replay_on(
@@ -1445,7 +1515,9 @@ pub fn replay_timed_counterexample<P: FamilyPayload + Borrow<TemporalCounterexam
 }
 
 /// A protocol trace retains the same typed selector and occurrence through compilation.
-pub struct ProtocolInput<'a, P: FamilyPayload> {
+pub struct ProtocolInput<'a, P: FamilyPayload, S = ()> {
+    // The plain, model-root and repeat-occurrence continuations are distinct.
+    selector: std::marker::PhantomData<S>,
     subject: &'a ProtocolTraceSubject,
     envelope: &'a WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
@@ -1454,29 +1526,90 @@ pub struct ProtocolInput<'a, P: FamilyPayload> {
 }
 
 /// The selected protocol occurrence travels with its model root.
-pub type ProtocolReplayInput<'a, P> = SourcePhase<(
-    ReplayRequestWire, &'a ModelPackageInput, Option<(ModelSubjectTarget, Option<&'a OccurrenceKey>)>,
-    &'a ProtocolTraceSubject, &'a WitnessEnvelope<P>, Option<ReferenceBudget>,
-    &'a [fsl_package_base::TemporalClockSelection], ReplayLimits,
-), SourceResult<ProtocolInput<'a, P>>>;
+pub type ProtocolReplayInput<'a, P, S = ()> = SourcePhase<
+    (
+        ReplayRequestWire,
+        &'a ModelPackageInput,
+        S,
+        &'a ProtocolTraceSubject,
+        &'a WitnessEnvelope<P>,
+        Option<ReferenceBudget>,
+        &'a [fsl_package_base::TemporalClockSelection],
+        ReplayLimits,
+    ),
+    SourceResult<ProtocolInput<'a, P, S>>,
+>;
 
 /// Check the protocol occurrence bound to the supplied model root.
 pub fn replay_protocol_trace_from_model_subject<
-    'a, P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
->(step: ProtocolReplayInput<'a, P>) -> TraceVerdict<'a, ProtocolInput<'a, P>> {
-    replay_protocol_trace_with_temporal_selections(step)
+    'a,
+    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
+>(
+    step: ProtocolReplayInput<'a, P, ModelSubjectTarget>,
+) -> TraceVerdict<'a, ProtocolInput<'a, P, ModelSubjectTarget>> {
+    match step {
+        SourcePhase::Input((wire, packages, target, subject, envelope, budget, clocks, limits)) => {
+            prepare_protocol_trace(
+                wire,
+                packages,
+                Some((target, None)),
+                subject,
+                envelope,
+                budget,
+                clocks,
+                limits,
+            )
+            .map(ControlFlow::Continue)
+        }
+        SourcePhase::Compiled(source) => replay_protocol_trace(source).map(ControlFlow::Break),
+    }
 }
 
 /// Check the protocol subject with the selected temporal clocks.
 pub fn replay_protocol_model_subject_with_temporal_selections<
-    'a, P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
->(step: ProtocolReplayInput<'a, P>) -> TraceVerdict<'a, ProtocolInput<'a, P>> {
-    replay_protocol_trace_with_temporal_selections(step)
+    'a,
+    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
+>(
+    step: ProtocolReplayInput<'a, P, (ModelSubjectTarget, &'a OccurrenceKey)>,
+) -> TraceVerdict<'a, ProtocolInput<'a, P, (ModelSubjectTarget, &'a OccurrenceKey)>> {
+    match step {
+        SourcePhase::Input((
+            wire,
+            packages,
+            (target, occurrence),
+            subject,
+            envelope,
+            budget,
+            clocks,
+            limits,
+        )) => prepare_protocol_trace(
+            wire,
+            packages,
+            Some((target, Some(occurrence))),
+            subject,
+            envelope,
+            budget,
+            clocks,
+            limits,
+        )
+        .map(ControlFlow::Continue),
+        SourcePhase::Compiled(source) => replay_protocol_trace(source).map(ControlFlow::Break),
+    }
 }
 
 /// Select a protocol trace from the original envelope or a typed model subject.
-#[implements("FR-071-AC-34", "FR-941-AC-8", "FR-217-AC-1", "FR-730-AC-1", "FR-850-AC-2")]
-fn prepare_protocol_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>>(
+#[implements(
+    "FR-071-AC-34",
+    "FR-941-AC-8",
+    "FR-217-AC-1",
+    "FR-730-AC-1",
+    "FR-850-AC-2"
+)]
+fn prepare_protocol_trace<
+    'a,
+    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
+    S,
+>(
     wire: ReplayRequestWire,
     packages: &'a ModelPackageInput,
     selection: Option<(ModelSubjectTarget, Option<&'a OccurrenceKey>)>,
@@ -1485,7 +1618,7 @@ fn prepare_protocol_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexample<P
     reference_budget: Option<ReferenceBudget>,
     temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
-) -> Result<SourceRequest<'a, ProtocolInput<'a, P>>, ReplayRefusal> {
+) -> Result<SourceRequest<'a, ProtocolInput<'a, P, S>>, ReplayRefusal> {
     let (target, protocol_occurrence) = match selection {
         Some((target, occurrence)) => {
             validate_model_subject_target(&target, envelope)?;
@@ -1496,8 +1629,18 @@ fn prepare_protocol_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexample<P
     let typed_target = target.is_some();
     let request = decode_trace_request(wire, target, replay_limits);
     Ok(SourceRequest::new(
-        request, packages, temporal_selections, replay_limits,
-        ProtocolInput { subject, envelope, reference_budget, typed_target, protocol_occurrence },
+        request,
+        packages,
+        temporal_selections,
+        replay_limits,
+        ProtocolInput {
+            selector: std::marker::PhantomData,
+            subject,
+            envelope,
+            reference_budget,
+            typed_target,
+            protocol_occurrence,
+        },
     ))
 }
 
@@ -1535,21 +1678,36 @@ fn prepare_protocol_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexample<P
 )]
 #[implements("FR-1051-AC-20")]
 pub fn replay_protocol_trace_with_temporal_selections<
-    'a, P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
->(step: ProtocolReplayInput<'a, P>) -> TraceVerdict<'a, ProtocolInput<'a, P>> {
+    'a,
+    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
+>(
+    step: ProtocolReplayInput<'a, P>,
+) -> TraceVerdict<'a, ProtocolInput<'a, P>> {
     match step {
-        SourcePhase::Input((wire, packages, target, subject, envelope, budget, clocks, limits)) =>
-            prepare_protocol_trace(wire, packages, target, subject, envelope, budget, clocks, limits)
-                .map(ControlFlow::Continue),
+        SourcePhase::Input((wire, packages, (), subject, envelope, budget, clocks, limits)) => {
+            prepare_protocol_trace(
+                wire, packages, None, subject, envelope, budget, clocks, limits,
+            )
+            .map(ControlFlow::Continue)
+        }
         SourcePhase::Compiled(source) => replay_protocol_trace(source).map(ControlFlow::Break),
     }
 }
 
-fn replay_protocol_trace<P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>>(
-    source: SourceResult<ProtocolInput<'_, P>>,
+fn replay_protocol_trace<
+    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
+    S,
+>(
+    source: SourceResult<ProtocolInput<'_, P, S>>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    let ProtocolInput { typed_target, protocol_occurrence, subject, envelope, reference_budget } =
-        source.subject;
+    let ProtocolInput {
+        typed_target,
+        protocol_occurrence,
+        subject,
+        envelope,
+        reference_budget,
+        ..
+    } = source.subject;
     let selected_occurrence = protocol_occurrence.unwrap_or_else(|| envelope.occurrence_key());
     replay_on(
         source.compiled,
@@ -1767,7 +1925,9 @@ fn replay_protocol_trace_from_package_with_target<
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("FR-850", cause));
     let request = match model_subject_target {
-        Some(target) => crate::request::decoder::decode_model_subject(wire, target, replay_limits, true)?,
+        Some(target) => {
+            crate::request::decoder::decode_model_subject(wire, target, replay_limits, true)?
+        }
         None => crate::request::decoder::decode_package_route(wire, replay_limits)?,
     };
     let limits = request_limits(
@@ -1794,8 +1954,9 @@ fn replay_protocol_trace_from_package_with_target<
         read_limits,
         &mut budget,
     )?;
-    let identities = fsl_package_read::bare::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
-        .map_err(|refusal| handoff_identities_refusal(refusal, &budget))?;
+    let identities =
+        fsl_package_read::bare::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
+            .map_err(|refusal| handoff_identities_refusal(refusal, &budget))?;
     let equality = supply
         .equality
         .map(|bytes| fsl_package_read::equality_file::ReadEqualityRows::read(bytes, &admitted))
@@ -1918,7 +2079,8 @@ fn replay_protocol_trace_from_package_with_target<
                 .iter()
                 .find(|control| {
                     control.id == target.repeat
-                        && control.operation == fsl_package_read::protocol_view::ControlOperation::Repeat
+                        && control.operation
+                            == fsl_package_read::protocol_view::ControlOperation::Repeat
                 })
                 .ok_or_else(|| fault("package-loop-proof-repeat-identity"))?;
             filament_exact::Origin::new(
@@ -2257,7 +2419,10 @@ fn decode_trace_request(
     replay_limits: ReplayLimits,
 ) -> Result<ReplayRequest, ReplayRefusal> {
     match target {
-        Some(target) => crate::request::decoder::decode_model_subject(wire, target, replay_limits, false).map_err(Into::into),
+        Some(target) => {
+            crate::request::decoder::decode_model_subject(wire, target, replay_limits, false)
+                .map_err(Into::into)
+        }
         None => crate::request::decoder::decode(wire, replay_limits).map_err(Into::into),
     }
 }
@@ -2267,7 +2432,14 @@ fn decode_trace_request(
 /// and the request's evaluation meter.
 #[implements("FR-531-AC-69")]
 fn replay_on(
-    compiled: Result<(ReplayRequest, crate::limits::CallerLimits, crate::execute::recompile::Recompiled), ReplayRefusal>,
+    compiled: Result<
+        (
+            ReplayRequest,
+            crate::limits::CallerLimits,
+            crate::execute::recompile::Recompiled,
+        ),
+        ReplayRefusal,
+    >,
     reference_budget: Option<ReferenceBudget>,
     model_subject: Option<&ModelTraceSubject>,
     replay: impl for<'p> FnOnce(

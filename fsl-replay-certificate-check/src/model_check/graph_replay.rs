@@ -26,21 +26,20 @@ use fsl_eval::simulation::{StateKey, StateKeyMap, TransitionSystem};
 use fsl_route::deadlock::ObligationKind;
 
 use crate::bounds::ReplayLimits;
+use crate::certificate::package_binding::{confirms_hyper, confirms_state_graph};
+use crate::certificate::source::{SourcePhase, SourceRequest, SourceResult};
 use crate::certificate::subject::{ModelTraceSubject, TimedReplay};
 use crate::certificate::zone_certificate::{
     check_state_graph_certificate, read_stored_certificate, CertifiedItem,
     StateGraphCertificateDecision, ZoneCertificateRequest, ZoneCertificateVerdict,
 };
 use crate::execute::recompile::request_limits;
-use crate::certificate::source::{SourcePhase, SourceRequest, SourceResult};
-use std::ops::ControlFlow;
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::ModelStep;
 use crate::model_check::graph_evidence_read::{
     invalid, read_graph_evidence, EvidenceForm, EvidenceSubject, OccurrenceTable,
 };
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
-use crate::certificate::package_binding::{confirms_hyper, confirms_state_graph};
 use crate::model_check::replay::{
     admit_handoff_package, fault, handoff_identities_refusal, handoff_join_refusal, refused,
     ModelTraceRefusal,
@@ -48,7 +47,6 @@ use crate::model_check::replay::{
 use crate::model_check::state_graph::{
     GraphEvidence, GraphEvidenceEnvelope, ModelPath, TrapClosure, WitnessPath,
 };
-use fsl_replay_base::proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
 use crate::request::decoder::ReplayRequestWire;
 use crate::request::ReplayRequest;
 use crate::result::{DisagreementCause, ReplayResultVerdict};
@@ -56,7 +54,11 @@ use crate::witness::ReplaySource;
 use crate::written_operation::OperationIdentities;
 use filament_exact::Cancel;
 use fsl_package_base::PackageProvision;
+use fsl_replay_base::proof_result::graph_replay_values::{
+    GraphReplayResult, GraphReplaySettlement,
+};
 use fsl_semantics::model::intake::ModelPackageInput;
+use std::ops::ControlFlow;
 
 /// Checker-owned inputs for a source graph replay.
 pub struct GraphInput<'a> {
@@ -97,8 +99,15 @@ fn prepare_model_graph<'a>(
     }
 
     Ok(SourceRequest::new(
-        Ok(request), packages, temporal_clock_selections, replay_limits,
-        GraphInput { subject, provision, cancel },
+        Ok(request),
+        packages,
+        temporal_clock_selections,
+        replay_limits,
+        GraphInput {
+            subject,
+            provision,
+            cancel,
+        },
     ))
 }
 
@@ -106,27 +115,29 @@ fn prepare_model_graph<'a>(
 #[implements("FR-170-AC-5", "FR-170-AC-7")]
 #[implements("FR-1051-AC-20", "FR-1051-AC-21")]
 #[implements("FR-1051-AC-4")]
-pub fn replay_model_graph<'a>(
-    step: GraphReplay<'a>,
-) -> GraphVerdict<'a> {
+pub fn replay_model_graph<'a>(step: GraphReplay<'a>) -> GraphVerdict<'a> {
     replay_model_graph_with_temporal_selections(step)
 }
 
 /// The original source inputs or the compilation the checker requested.
 /// The default entry supplies an empty selection and a fresh cancellation handle.
-pub type GraphReplay<'a> = SourcePhase<(
-    ReplayRequestWire,
-    &'a ModelPackageInput,
-    &'a ModelTraceSubject,
-    &'a [fsl_package_base::TemporalClockSelection],
-    &'a PackageProvision,
-    ReplayLimits,
-    &'a Cancel,
-), SourceResult<GraphInput<'a>>>;
+pub type GraphReplay<'a> = SourcePhase<
+    (
+        ReplayRequestWire,
+        &'a ModelPackageInput,
+        &'a ModelTraceSubject,
+        &'a [fsl_package_base::TemporalClockSelection],
+        &'a PackageProvision,
+        ReplayLimits,
+        &'a Cancel,
+    ),
+    SourceResult<GraphInput<'a>>,
+>;
 
 /// Compilation is a request for work, never a successful graph verdict.
 pub type GraphVerdict<'a> = Result<
-    ControlFlow<crate::result::ReplayResult, SourceRequest<'a, GraphInput<'a>>>, ReplayRefusal,
+    ControlFlow<crate::result::ReplayResult, SourceRequest<'a, GraphInput<'a>>>,
+    ReplayRefusal,
 >;
 
 /// Replay a graph with the original temporal selections.
@@ -139,9 +150,12 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections<'a>(
     step: GraphReplay<'a>,
 ) -> GraphVerdict<'a> {
     match step {
-        SourcePhase::Input((wire, packages, subject, selections, provision, limits, cancel)) =>
-            prepare_model_graph(wire, packages, subject, selections, provision, limits, cancel)
-                .map(ControlFlow::Continue),
+        SourcePhase::Input((wire, packages, subject, selections, provision, limits, cancel)) => {
+            prepare_model_graph(
+                wire, packages, subject, selections, provision, limits, cancel,
+            )
+            .map(ControlFlow::Continue)
+        }
         SourcePhase::Compiled(source) => check_graph(source).map(ControlFlow::Break),
     }
 }
@@ -149,7 +163,11 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections<'a>(
 fn check_graph(
     source: SourceResult<GraphInput<'_>>,
 ) -> Result<crate::result::ReplayResult, ReplayRefusal> {
-    let GraphInput { subject, provision, cancel } = source.subject;
+    let GraphInput {
+        subject,
+        provision,
+        cancel,
+    } = source.subject;
     let (request, caller, compiled) = source.compiled?;
     let ReplaySource::ModelGraph(envelope) = request.source() else {
         return Err(ReplayRefusal::WrongModelGraphSource);
@@ -407,8 +425,9 @@ pub fn replay_model_graph_from_package(
         read_limits,
         &mut budget,
     )?;
-    let identities = fsl_package_read::bare::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
-        .map_err(|refusal| handoff_identities_refusal(refusal, &budget))?;
+    let identities =
+        fsl_package_read::bare::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
+            .map_err(|refusal| handoff_identities_refusal(refusal, &budget))?;
     let equality = supply
         .equality
         .map(|bytes| fsl_package_read::equality_file::ReadEqualityRows::read(bytes, &admitted))

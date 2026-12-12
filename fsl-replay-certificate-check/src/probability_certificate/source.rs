@@ -1,27 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-282 source-backed probability certificate checking without an analyzer.
 
-use fsl_replay_base::request::ByteProvisionExt as _;
 use super::document::{ProbabilityDocumentError, ProbabilityDocumentLimits};
 use super::{
     CertificateRole, ExactProbabilityCertificateCheck, ObligationIdentity, ProbabilityCheckSubject,
     ProbabilitySubjectInput,
 };
-use crate::spine::{
-    self, FrontEndFailure, ParseRequest, SourceComponent, SpineLimits,
-};
+use crate::certificate::source::SourcePhase;
+use crate::spine::{self, FrontEndFailure, ParseRequest, SourceComponent, SpineLimits};
 use crate::{ByteProvision, DefinitionSourceRef};
 use filament_exact::{Cancel, ScalarLimits};
 use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_foundation::node_wire::{node_key_from_text, node_key_to_json};
 use fsl_foundation::source::{Source, SourceReadCause, SourceReadError};
 use fsl_foundation::SourceIdentity;
+use fsl_replay_base::request::ByteProvisionExt as _;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
 use ix_trace_rs::implements;
 use serde_json::value::RawValue;
 use std::collections::BTreeMap;
-use crate::certificate::source::SourcePhase;
 use std::ops::ControlFlow;
 
 /// All source and subject data needed to recheck one native-source certificate.
@@ -155,7 +153,15 @@ pub struct ProbabilityPackageRequest<'a> {
     pub role: CertificateRole,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProbabilityRoute {
+    Source,
+    Package,
+    Wire,
+}
+
 pub(crate) struct ProbabilityInputs<'a> {
+    pub(crate) route: ProbabilityRoute,
     pub(crate) provision: &'a ByteProvision,
     pub(crate) packages: &'a ModelPackageInput,
     pub(crate) item: ObligationIdentity,
@@ -190,14 +196,20 @@ pub struct CompiledProbability<'a> {
 /// taken apart or replaced by a launcher.
 pub struct ProbabilityWork<'slot, 'request> {
     pub(crate) request: ProbabilityPreparation<'request>,
-    pub(crate) reply: &'slot mut Option<Result<CompiledProbability<'request>, ProbabilitySourceError>>,
+    pub(crate) reply:
+        &'slot mut Option<Result<CompiledProbability<'request>, ProbabilitySourceError>>,
 }
 
 impl<'a> ProbabilityPreparation<'a> {
     /// Pair this admitted request with the receiving checker's slot.
-    pub fn work<'slot>(self, reply: &'slot mut Option<Result<CompiledProbability<'a>, ProbabilitySourceError>>)
-        -> ProbabilityWork<'slot, 'a> {
-        ProbabilityWork { request: self, reply }
+    pub fn work<'slot>(
+        self,
+        reply: &'slot mut Option<Result<CompiledProbability<'a>, ProbabilitySourceError>>,
+    ) -> ProbabilityWork<'slot, 'a> {
+        ProbabilityWork {
+            request: self,
+            reply,
+        }
     }
 }
 
@@ -215,28 +227,47 @@ impl ProbabilityPreparation<'_> {
 
 /// A probability verdict or a request for the next source operation.
 pub type ProbabilityVerdict<'a> = Result<
-    ControlFlow<ExactProbabilityCertificateCheck, ProbabilityPreparation<'a>>, ProbabilitySourceError,
+    ControlFlow<ExactProbabilityCertificateCheck, ProbabilityPreparation<'a>>,
+    ProbabilitySourceError,
 >;
 
 /// Admit the source identity and check the certificate against its compilation.
 pub fn check_probability_certificate_source<'a>(
-    step: SourcePhase<(&fsl_cst::ParserContext, ProbabilitySourceRequest<'a>, ProbabilitySourceLimits, &'a Cancel), CompiledProbability<'a>>,
+    step: SourcePhase<
+        (
+            &fsl_cst::ParserContext,
+            ProbabilitySourceRequest<'a>,
+            ProbabilitySourceLimits,
+            &'a Cancel,
+        ),
+        CompiledProbability<'a>,
+    >,
 ) -> ProbabilityVerdict<'a> {
     match step {
-        SourcePhase::Input((parser, request, limits, cancel)) =>
-            prepare_probability_source(parser, request, limits, cancel).map(ControlFlow::Continue),
-        SourcePhase::Compiled(compiled) => check_recompiled(compiled),
+        SourcePhase::Input((parser, request, limits, cancel)) => {
+            prepare_probability_source(parser, request, limits, cancel).map(ControlFlow::Continue)
+        }
+        SourcePhase::Compiled(compiled) => check_recompiled(compiled, ProbabilityRoute::Source),
     }
 }
 
 /// Reconstruct the named package and require its exact bytes before checking.
 pub fn check_probability_certificate_package<'a>(
-    step: SourcePhase<(&fsl_cst::ParserContext, ProbabilityPackageRequest<'a>, ProbabilitySourceLimits, &'a Cancel), CompiledProbability<'a>>,
+    step: SourcePhase<
+        (
+            &fsl_cst::ParserContext,
+            ProbabilityPackageRequest<'a>,
+            ProbabilitySourceLimits,
+            &'a Cancel,
+        ),
+        CompiledProbability<'a>,
+    >,
 ) -> ProbabilityVerdict<'a> {
     match step {
-        SourcePhase::Input((parser, request, limits, cancel)) =>
-            prepare_probability_package(parser, request, limits, cancel).map(ControlFlow::Continue),
-        SourcePhase::Compiled(compiled) => check_recompiled(compiled),
+        SourcePhase::Input((parser, request, limits, cancel)) => {
+            prepare_probability_package(parser, request, limits, cancel).map(ControlFlow::Continue)
+        }
+        SourcePhase::Compiled(compiled) => check_recompiled(compiled, ProbabilityRoute::Package),
     }
 }
 
@@ -249,12 +280,23 @@ fn prepare_probability_source<'a>(
     cancel: &'a Cancel,
 ) -> Result<ProbabilityPreparation<'a>, ProbabilitySourceError> {
     prepare_source(
-        parser_context, request.source, request.expected_source, request.package_name,
+        parser_context,
+        request.source,
+        request.expected_source,
+        request.package_name,
         ProbabilityInputs {
-            provision: request.provision, packages: request.packages, item: request.item.clone(),
-            initial: request.initial, universes: request.universes,
-            certificate: request.certificate, role: request.role,
-        }, None, limits, cancel,
+            route: ProbabilityRoute::Source,
+            provision: request.provision,
+            packages: request.packages,
+            item: request.item.clone(),
+            initial: request.initial,
+            universes: request.universes,
+            certificate: request.certificate,
+            role: request.role,
+        },
+        None,
+        limits,
+        cancel,
     )
 }
 
@@ -267,11 +309,21 @@ fn prepare_probability_package<'a>(
     cancel: &'a Cancel,
 ) -> Result<ProbabilityPreparation<'a>, ProbabilitySourceError> {
     prepare_package(
-        parser_context, request.package, request.package_name, ProbabilityInputs {
-            provision: request.provision, packages: request.packages, item: request.item.clone(),
-            initial: request.initial, universes: request.universes,
-            certificate: request.certificate, role: request.role,
-        }, limits, cancel,
+        parser_context,
+        request.package,
+        request.package_name,
+        ProbabilityInputs {
+            route: ProbabilityRoute::Package,
+            provision: request.provision,
+            packages: request.packages,
+            item: request.item.clone(),
+            initial: request.initial,
+            universes: request.universes,
+            certificate: request.certificate,
+            role: request.role,
+        },
+        limits,
+        cancel,
     )
 }
 
@@ -289,8 +341,8 @@ pub(crate) fn prepare_package<'a>(
         .intake
         .input_bytes
         .max(limits.observation.document_bytes);
-    let package = crate::ReplayPackage::read(bytes, ceiling)
-        .map_err(ProbabilitySourceError::PackageRead)?;
+    let package =
+        crate::ReplayPackage::read(bytes, ceiling).map_err(ProbabilitySourceError::PackageRead)?;
     let (name, sources) = package
         .name_and_sources()
         .map_err(|error| ProbabilitySourceError::Package(Box::new(error)))?;
@@ -326,7 +378,14 @@ pub(crate) fn prepare_package<'a>(
         content: text.text().to_owned(),
     };
     prepare_source(
-        parser_context, source, &expected, &name, request, Some(bytes), limits, cancel,
+        parser_context,
+        source,
+        &expected,
+        &name,
+        request,
+        Some(bytes),
+        limits,
+        cancel,
     )
 }
 
@@ -434,17 +493,39 @@ fn prepare_source<'a>(
         .map_err(|failure| ProbabilitySourceError::Compile(Box::new(failure)))?
         .into_value();
     Ok(ProbabilityPreparation {
-        checked_for_emission: None, parsed, models, package_name: package_name.to_owned(), limits, cancel, emitted,
-        inputs: request, held, resolved,
+        checked_for_emission: None,
+        parsed,
+        models,
+        package_name: package_name.to_owned(),
+        limits,
+        cancel,
+        emitted,
+        inputs: request,
+        held,
+        resolved,
     })
 }
 
 /// Confirm package bytes and claim ownership, then admit and check the document.
 #[implements("FR-282-AC-1", "FR-282-AC-11")]
-pub(crate) fn check_recompiled<'a>(compiled: CompiledProbability<'a>) -> ProbabilityVerdict<'a> {
-    let CompiledProbability { mut request, checked, emission } = compiled;
+pub(crate) fn check_recompiled<'a>(
+    compiled: CompiledProbability<'a>,
+    route: ProbabilityRoute,
+) -> ProbabilityVerdict<'a> {
+    // A source-only admission cannot stand in for package byte comparison
+    // or for the identity selected by the replay wire.
+    if compiled.request.inputs.route != route {
+        return Err(ProbabilitySourceError::PackageMismatch);
+    }
+    let CompiledProbability {
+        mut request,
+        checked,
+        emission,
+    } = compiled;
     if let Some(emitted) = request.emitted {
-        let recompiled = emission.as_ref().ok_or(ProbabilitySourceError::PackageMismatch)?;
+        let recompiled = emission
+            .as_ref()
+            .ok_or(ProbabilitySourceError::PackageMismatch)?;
         if recompiled.package().bytes() != emitted {
             return Err(ProbabilitySourceError::PackageMismatch);
         }
@@ -467,10 +548,18 @@ fn check_document(
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilitySourceError> {
     let limits = request.limits;
     let cancel = request.cancel;
-    let ProbabilityPreparation { inputs: request, held, mut resolved, emitted, .. } = request;
+    let ProbabilityPreparation {
+        inputs: request,
+        held,
+        mut resolved,
+        emitted,
+        ..
+    } = request;
     let several_initial = request.initial.len() > 1;
     if let (Some(held), None, None) = (&held, emitted, &resolved) {
-        let recompiled = emission.as_ref().ok_or(ProbabilitySourceError::PackageMismatch)?;
+        let recompiled = emission
+            .as_ref()
+            .ok_or(ProbabilitySourceError::PackageMismatch)?;
         resolved = Some(held.resolve(recompiled.package().bytes(), &request.item)?);
         refuse_foreign_claim(
             resolved.as_deref().unwrap_or_default(),
