@@ -431,7 +431,7 @@ pub fn call_site<S: CallSiteSelection>(
     // FR-640: a library clause on a clock compiles under the `clocks` the
     // caller selects; with none, the unit and its libraries need no
     // selection, and a clause that does need one refuses as emission does.
-    let check_selections = clocks.check_selections(&parsed);
+    let check_selections = spine::request_check_selections(clocks, &parsed);
     let checked = spine::check(
         crate::spine::CheckSubject {
             parsed: &parsed,
@@ -454,8 +454,7 @@ pub fn call_site<S: CallSiteSelection>(
     let emitted = if clocks.is_empty() {
         spine::package(&checked, limits.package, &cancel)
     } else {
-        let selections = clocks
-            .package_selections(&checked, &[&parsed])
+        let selections = spine::request_package_selections(clocks, &checked, &[&parsed])
             .map_err(|failure| Box::new(CallSiteRefusal::from(*failure)))?;
         spine::package_with_temporal_selections(&checked, &selections, limits.package, &cancel)
     }

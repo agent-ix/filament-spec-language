@@ -764,7 +764,11 @@ pub use fsl_replay::SubjectBinding;
 pub use fsl_replay::{checked_subject, subject_binding, subject_run_limits};
 
 /// [`checked_subject`] of a producer's model subject, with its proof bounds.
-pub use crate::engine_kernel::subject::checked_model_subject;
+pub fn checked_model_subject<'a>(
+    subject: &fsl_eval::model_subject::ModelSubject<'a>,
+) -> Option<fsl_replay::CheckedSubject<'a>> {
+    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+}
 
 /// The binding of each of `subjects`, in order: what a product closure
 /// request carries per alias (FR-1051 "No producer objects").
@@ -3366,7 +3370,11 @@ pub(crate) enum EngineReport {
     /// The value-validity arm's finding.
     Value(Box<value_check::ValueReport>),
     /// The operation-contract arm's finding.
-    Contract(Box<contract_check::ContractReport>),
+    Contract(
+        Box<
+            contract_check::ContractReport<fsl_replay::contract_check::ReproducedContractViolation>,
+        >,
+    ),
     /// An external provider's verdict, its counterexample replayed.
     Provider(Box<ProviderReport>),
     /// EN-1's state-graph record (FR-169) for the item's decisive instance.
