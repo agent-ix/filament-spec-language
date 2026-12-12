@@ -373,6 +373,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
             glob: false,
         })
         .collect();
+    let function_return_types = function_return_types(&reachability, &type_paths);
     for consumer in &packages {
         let mut aliases = consumer.dependencies.clone();
         aliases.extend(consumer.dev_dependencies.clone());
@@ -384,6 +385,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 &type_paths,
                 &item_index,
                 &trait_items_by_owner,
+                &function_return_types,
             )?;
             for reference in source_uses
                 .into_iter()
@@ -400,6 +402,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 &type_paths,
                 &item_index,
                 &trait_items_by_owner,
+                &function_return_types,
             )?;
             for reference in source_uses
                 .into_iter()
@@ -411,9 +414,8 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
     }
 
     // A caller of a public function can observe the types in its return
-    // signature. A caller of a public type can also observe its public fields
-    // and the types those fields expose. Expand only from already-referenced
-    // API items so unrelated public declarations remain unused.
+    // signature. Expand only from already-referenced API items so unrelated
+    // public declarations remain unused.
     let mut reachable: Vec<_> = production_uses.iter().cloned().collect();
     while let Some(item) = reachable.pop() {
         if let Some(targets) = reachability.remove(&item) {
@@ -469,6 +471,51 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
         items: items.into_keys().collect(),
         aliases: aliases.into_iter().collect(),
     })
+}
+
+#[implements("FR-060-AC-11")]
+fn function_return_types(
+    reachability: &BTreeMap<ApiKey, BTreeSet<ApiKey>>,
+    type_paths: &BTreeSet<Reference>,
+) -> BTreeMap<Reference, Vec<Reference>> {
+    reachability
+        .keys()
+        .filter(|item| matches!(item.kind.as_str(), "function" | "reexport"))
+        .filter_map(|function| {
+            let mut reachable = BTreeSet::new();
+            let mut pending = vec![function.clone()];
+            while let Some(item) = pending.pop() {
+                if !reachable.insert(item.clone()) {
+                    continue;
+                }
+                if let Some(targets) = reachability.get(&item) {
+                    pending.extend(targets.iter().cloned());
+                }
+            }
+            let return_types: Vec<_> = reachable
+                .into_iter()
+                .filter_map(|target| {
+                    let reference = Reference {
+                        package: target.package,
+                        path: target.path.split("::").map(str::to_owned).collect(),
+                        glob: false,
+                    };
+                    type_paths.contains(&reference).then_some(reference)
+                })
+                .collect();
+            if return_types.is_empty() {
+                return None;
+            }
+            Some((
+                Reference {
+                    package: function.package.clone(),
+                    path: function.path.split("::").map(str::to_owned).collect(),
+                    glob: false,
+                },
+                return_types,
+            ))
+        })
+        .collect()
 }
 
 fn absolute_root(path: &Path) -> Result<PathBuf, String> {
@@ -763,28 +810,20 @@ fn resolve_reachability(
                 items.values().any(|item| {
                     item.key.package == candidate.package
                         && item.path == candidate.path
-                        && if relation.from.kind == "struct" || relation.from.kind == "union" {
-                            item.key.kind == "field"
-                        } else {
-                            matches!(
-                                item.key.kind.as_str(),
-                                "struct" | "enum" | "union" | "type" | "reexport"
-                            )
-                        }
+                        && matches!(
+                            item.key.kind.as_str(),
+                            "struct" | "enum" | "union" | "type" | "reexport"
+                        )
                 })
             });
             let Some(target) = target else { continue };
             for item in items.values().filter(|item| {
                 item.key.package == target.package
                     && item.path == target.path
-                    && if relation.from.kind == "struct" || relation.from.kind == "union" {
-                        item.key.kind == "field"
-                    } else {
-                        matches!(
-                            item.key.kind.as_str(),
-                            "struct" | "enum" | "union" | "type" | "reexport"
-                        )
-                    }
+                    && matches!(
+                        item.key.kind.as_str(),
+                        "struct" | "enum" | "union" | "type" | "reexport"
+                    )
             }) {
                 edges
                     .entry(relation.from.clone())
@@ -1365,18 +1404,6 @@ impl ExportCollector<'_> {
     }
 
     #[implements("FR-060-AC-11")]
-    fn relate(&mut self, from: ApiKey, target_path: Vec<String>) {
-        self.pending_reachability.push(PendingReachability {
-            from,
-            target_candidates: vec![vec![Reference {
-                package: self.package.to_owned(),
-                path: target_path,
-                glob: false,
-            }]],
-        });
-    }
-
-    #[implements("FR-060-AC-11")]
     fn resolve_type_path(&self, path: &[String]) -> Vec<Reference> {
         let Some(first) = path.first() else {
             return Vec::new();
@@ -1492,11 +1519,6 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             let type_path = self.item_path(&item.ident.to_string());
             let support = self.test_support || has_test_support(&item.attrs);
             self.add(type_path.clone(), "struct", support);
-            let type_key = ApiKey {
-                package: self.package.to_owned(),
-                kind: "struct".to_owned(),
-                path: type_path.join("::"),
-            };
             for (index, field) in item.fields.iter().enumerate() {
                 if is_public(&field.vis) && !crate::walk::test_only(&field.attrs) {
                     let mut path = type_path.clone();
@@ -1523,7 +1545,6 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
                         kind: "field".to_owned(),
                         path: field_path.join("::"),
                     };
-                    self.relate(type_key.clone(), field_path);
                     self.relate_type(field_key, &field.ty);
                 }
             }
@@ -1562,11 +1583,6 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             let type_path = self.item_path(&item.ident.to_string());
             let support = self.test_support || has_test_support(&item.attrs);
             self.add(type_path.clone(), "union", support);
-            let type_key = ApiKey {
-                package: self.package.to_owned(),
-                kind: "union".to_owned(),
-                path: type_path.join("::"),
-            };
             for (index, field) in item.fields.named.iter().enumerate() {
                 if is_public(&field.vis) && !crate::walk::test_only(&field.attrs) {
                     let field_path: Vec<_> = type_path
@@ -1586,7 +1602,6 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
                         kind: "field".to_owned(),
                         path: field_path.join("::"),
                     };
-                    self.relate(type_key.clone(), field_path);
                     self.relate_type(field_key, &field.ty);
                 }
             }
@@ -1851,6 +1866,7 @@ fn file_uses(
     type_paths: &BTreeSet<Reference>,
     item_index: &ItemIndex,
     trait_items_by_owner: &BTreeMap<Reference, Vec<Reference>>,
+    function_return_types: &BTreeMap<Reference, Vec<Reference>>,
 ) -> Result<BTreeSet<Reference>, String> {
     let syntax = syntax_file(workspace_root, path)?;
     let mut imports = ImportCollector {
@@ -1865,6 +1881,7 @@ fn file_uses(
         type_paths,
         item_index,
         trait_items_by_owner,
+        function_return_types,
         bindings: Vec::new(),
         field_bindings: Vec::new(),
         local_types: Vec::new(),
@@ -1958,6 +1975,7 @@ struct UseVisitor<'a> {
     type_paths: &'a BTreeSet<Reference>,
     item_index: &'a ItemIndex,
     trait_items_by_owner: &'a BTreeMap<Reference, Vec<Reference>>,
+    function_return_types: &'a BTreeMap<Reference, Vec<Reference>>,
     bindings: Vec<BTreeMap<String, Reference>>,
     field_bindings: Vec<BTreeMap<String, BTreeMap<String, Reference>>>,
     local_types: Vec<BTreeMap<String, String>>,
@@ -2113,6 +2131,14 @@ impl UseVisitor<'_> {
                     return None;
                 };
                 let reference = self.resolve_path(&path.path)?;
+                if let Some(return_types) = self.function_return_types.get(&reference) {
+                    if let Some(return_type) = return_types
+                        .iter()
+                        .find(|reference| self.type_paths.contains(*reference))
+                    {
+                        return Some(return_type.clone());
+                    }
+                }
                 let mut owner = reference;
                 owner.path.pop();
                 self.type_paths.contains(&owner).then_some(owner)
@@ -2795,11 +2821,11 @@ mod tests {
         );
         write(
             "provider/src/lib.rs",
-            "mod carrier;\npub use carrier::Carrier;\npub fn make() -> Carrier { Carrier::new(vec![1, 2, 3]) }\n",
+            "mod carrier;\npub use carrier::Carrier;\npub fn make() -> Carrier { Carrier::new() }\n",
         );
         write(
             "provider/src/carrier.rs",
-            "pub struct Carrier { bytes: Vec<u8> }\nimpl Carrier {\n    pub(crate) fn new(bytes: Vec<u8>) -> Self { Self { bytes } }\n    pub fn as_bytes(&self) -> &[u8] { &self.bytes }\n}\n",
+            "pub struct Carrier { pub used: usize, pub dormant: usize }\nimpl Carrier {\n    pub(crate) fn new() -> Self { Self { used: 1, dormant: 0 } }\n}\n",
         );
         write(
             "consumer/Cargo.toml",
@@ -2807,7 +2833,7 @@ mod tests {
         );
         write(
             "consumer/src/lib.rs",
-            "pub fn consume() -> usize { let evidence = provider::make(); evidence.as_bytes().len() }\n",
+            "pub fn consume() -> usize { provider::make().used }\n",
         );
         let scan = scan_public_surface(root.path()).expect("source scan");
         let factory = ApiKey {
@@ -2835,6 +2861,32 @@ mod tests {
                 "carrier must be scanned: {carrier}"
             );
         }
+        let used_field = ApiKey {
+            package: "provider".to_owned(),
+            kind: "field".to_owned(),
+            path: "carrier::Carrier::used".to_owned(),
+        };
+        assert!(
+            scan.items.contains(&used_field),
+            "used field must be scanned"
+        );
+        assert!(
+            !scan.unused.contains_key(&used_field),
+            "the consumer reads the public field"
+        );
+        let dormant_field = ApiKey {
+            package: "provider".to_owned(),
+            kind: "field".to_owned(),
+            path: "carrier::Carrier::dormant".to_owned(),
+        };
+        assert!(
+            scan.items.contains(&dormant_field),
+            "sibling field must be scanned"
+        );
+        assert!(
+            scan.unused.contains_key(&dormant_field),
+            "an unread public sibling remains unused"
+        );
         let wrongly_unused: Vec<_> = carriers
             .iter()
             .filter(|carrier| scan.unused.contains_key(*carrier))
