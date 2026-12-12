@@ -3,11 +3,10 @@
 //! request carries and the result of its replay (PA-20), as data;
 //! `protocol_analysis` derives and re-walks it.
 
-use filament_contract_model::CheckedNodeId;
-use fsl_package::protocol_view::PortRef;
-
 use crate::proof_result::protocol_key::ProtocolAnalysisKey;
 use crate::result::SeparatingWitnessRecord;
+use filament_contract_model::CheckedNodeId;
+use fsl_package::protocol_view::PortRef;
 
 /// Whether a communication sends or receives.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -166,55 +165,5 @@ impl ProtocolAnalysisEvidence {
             ProjectionDecision::ActingInstance { .. } => 0,
         };
         std::mem::size_of_val(ce) + paths + ce.separating_witness.measured_bytes()
-    }
-}
-
-/// Why a counterexample's replay disagrees with the checked graph.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum WalkDisagreement {
-    /// The named choice is no choice of the graph.
-    UnknownChoice,
-    /// The role is told the outcome (or owns the choice), so nothing need
-    /// merge there.
-    NotMustMerge,
-    /// A step is not an admitted successor of its predecessor.
-    StepNotSuccessor(PortRef),
-    /// A path does not end at its stated action, or the action is not the
-    /// role's.
-    ActionMismatch,
-    /// A path leaves the case it is stated for.
-    WrongBranch,
-    /// The two cases merge, or diverge elsewhere than stated.
-    NotTheStatedDivergence,
-    /// A branch holds events beyond the horizon.
-    Cut,
-}
-
-/// How a counterexample replay settled (ADR-018 SM-7).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ProtocolReplaySettlement {
-    /// The walk reproduced the stated divergence.
-    Reproduced,
-    /// The walk disagrees with the checked graph.
-    Inconclusive(WalkDisagreement),
-}
-
-/// The result of the `ReplaySource::ProtocolAnalysis` arm.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProtocolReplayResult {
-    /// The settlement.
-    pub settlement: ProtocolReplaySettlement,
-}
-
-impl ProtocolReplayResult {
-    /// The category the result carries: a reproduced walk is a success, a
-    /// disagreeing one `inconclusive`.
-    #[must_use]
-    pub fn category(&self) -> filament_semantic_value::catalog::Category {
-        use filament_semantic_value::catalog::Category;
-        match self.settlement {
-            ProtocolReplaySettlement::Reproduced => Category::Success,
-            ProtocolReplaySettlement::Inconclusive(_) => Category::Inconclusive,
-        }
     }
 }

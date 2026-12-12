@@ -28,10 +28,11 @@ use crate::certificate::zone_certificate::vocabulary::{
     CertEdge, StoredCertNode, StoredZoneCertificate,
 };
 use crate::model_check::counterexample::ModelStep;
-use crate::model_check::limits::ReachedLimit;
+use crate::model_check::outcome::AppliedReduction;
+use crate::model_check::state_graph_certificate::StateGraphCertificate;
 use crate::model_check::subject_identity::SubjectIdentity;
-use crate::proof_result::state_graph_certificate::StateGraphCertificate;
-use crate::proof_result::{AppliedReduction, IncompleteCause};
+use crate::result::terminal_data::IncompleteCause;
+use crate::result::terminal_data::ReachedLimit;
 
 /// A path of the subject's state graph (ADR-022 GX-1): an initial state and
 /// the steps taken from it.
@@ -523,8 +524,6 @@ pub struct StateGraphInstanceOutcome {
     /// stored (FR-158); 0 with no constraint, or with no exploration.
     pub boundary_states: u64,
 }
-
-
 
 /// Internal operations on [`StateGraphInstanceOutcome`] used by higher replay layers.
 #[doc(hidden)]

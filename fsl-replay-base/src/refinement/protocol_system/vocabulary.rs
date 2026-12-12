@@ -7,7 +7,7 @@ use fsl_foundation::budget::Budget;
 
 use crate::refinement::vocabulary::RequiredTemporalFairness;
 
-use crate::model_check::limits::ReachedLimit;
+use crate::result::terminal_data::ReachedLimit;
 
 /// The abstract protocol transition system used by refinement.
 pub struct AbstractProtocolSystem<'a> {

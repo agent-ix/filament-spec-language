@@ -5,9 +5,9 @@
 use filament_contract_model::CheckedNodeId;
 use fsl_package::protocol_view::ViewRefusal;
 
-use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::protocol_causes::{InconclusiveCause, UnsupportedCause};
 use crate::proof_result::protocol_key::ProtocolAnalysisKey;
+use crate::result::terminal_data::ModelCheckLimit;
 
 /// Why premises (a) and (b) were not built from a package.
 #[derive(Debug, Eq, PartialEq, thiserror::Error)]

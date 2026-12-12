@@ -988,7 +988,7 @@ pub use crate::proof_result::proof_certificate::{
     ClosureCertificate, Component, ComponentCertificate, ComponentWitness, ProductStateRef,
     ProofCertificate,
 };
-pub use crate::proof_result::state_graph_certificate::StateGraphCertificate;
+pub use fsl_replay_base::model_check::state_graph_certificate::StateGraphCertificate;
 pub use crate::reference_codec::{
     TaskProductReferenceError, ZoneCertificateReferenceError, ZoneCertificateWireError,
 };
@@ -1228,7 +1228,7 @@ pub use model_check::hyper_smt_outcome::{
     HyperProductIdentity, HyperQueryRequest, HyperSmtOutcome, HyperSmtResult, SmtMethod,
 };
 pub use model_check::hyper_smt_query::{encode_hyper_query, HyperQuery};
-pub use proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
+pub use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
 pub use fsl_replay_settle::settle::exact_probabilistic::settle_exact_prob_build_issue;
 pub use fsl_replay_settle::settle::exact_probabilistic::ExactProbBuildRecord;
 pub use spine::compile::{CompileRequest, CompileUnit};

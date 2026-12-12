@@ -11,7 +11,8 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use crate::limits::statistical_limits::StatisticalLimit;
 use crate::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use crate::proof_result::SymmetryRefusal;
-use crate::statistical::claim::{ClaimForm, IdleTailUndecided, StatisticalMethod};
+use crate::result::terminal_data::IdleTailUndecided;
+use crate::statistical::claim::{ClaimForm, StatisticalMethod};
 use crate::statistical::verdict::{StatisticalBasis, StatisticalProvenance, StatisticalVerdict};
 
 /// Why a run stopped before its method completed (FR-191; ADR-024 SV-4).
