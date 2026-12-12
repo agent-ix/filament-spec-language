@@ -63,6 +63,7 @@ pub(crate) fn protocol_new_package<'a>(
 
 /// Open the selected protocol system using the model and bindings already
 /// admitted for the refinement's abstract subject.
+#[implements("FR-148-AC-6", "FR-148-AC-8", "FR-148-AC-13")]
 pub(crate) fn protocol_new<'a>(
     model: ModelSystem<'a>,
     subject: &ProtocolSubject<'a>,
@@ -128,6 +129,7 @@ pub(crate) fn protocol_new<'a>(
 
 /// Bound the protocol closures one replay runs over this system to
 /// `max_transitions` in total, counting from none consumed (FR-255-AC-30).
+#[implements("FR-255-AC-30")]
 pub(crate) fn protocol_bound_replay_transitions(
     owner: &AbstractProtocolSystem<'_>,
     max_transitions: u64,
@@ -143,6 +145,7 @@ pub(crate) fn protocol_bound_replay_transitions(
 /// counters, so the check and the replay spend one allowance
 /// (FR-255-AC-28). Call after [`Self::bound_replay_transitions`].
 #[implements("FR-255-AC-47")]
+#[implements("FR-255-AC-28")]
 pub(crate) fn protocol_share_replay_retained(
     owner: &AbstractProtocolSystem<'_>,
     retained: &Budget,
@@ -228,6 +231,7 @@ pub(crate) fn protocol_model<'a, 's>(owner: &'s AbstractProtocolSystem<'a>) -> &
 }
 
 /// Initial states of the abstract protocol, settled one at a time.
+#[implements("FR-148-AC-1")]
 pub fn protocol_initial<'a, 's>(
     owner: &'s AbstractProtocolSystem<'a>,
 ) -> Box<dyn Iterator<Item = Result<ProtocolCandidate, ProtocolRefusal>> + 's> {
@@ -292,6 +296,7 @@ pub(crate) fn protocol_binder_names(
 /// node-row argument fills (FR-141-AC-15). `node` is a full control path
 /// when it has a `/`, else the node's own name, which must name exactly
 /// one control; otherwise no types are returned.
+#[implements("FR-141-AC-15", "FR-141-AC-16")]
 pub(crate) fn protocol_node_binder_types(
     owner: &AbstractProtocolSystem<'_>,
     node: &str,
@@ -309,6 +314,7 @@ fn protocol_inputs(owner: &AbstractProtocolSystem<'_>) -> FairnessInputs {
     FairnessInputs::new(owner.protocol.clone(), owner.memory.clone())
 }
 
+#[implements("FR-148-AC-6", "FR-148-AC-7", "FR-148-AC-10")]
 fn protocol_authored_fairness_set(
     owner: &AbstractProtocolSystem<'_>,
     authored: &[FairnessConstraint],
@@ -329,6 +335,7 @@ fn protocol_authored_fairness_set(
 /// FR-148's specification environment assumptions: the protocol's
 /// derived scheduler and memory fairness members. Authored protocol
 /// constraints are supplied by the checked request when present.
+#[implements("FR-148-AC-6", "FR-148-AC-7", "FR-148-AC-10")]
 pub fn protocol_environment_fairness(
     owner: &AbstractProtocolSystem<'_>,
 ) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
@@ -337,6 +344,7 @@ pub fn protocol_environment_fairness(
 
 /// FR-148's specification assumptions, including only operation-class
 /// fairness rows on clauses directly required by the selected protocol.
+#[implements("FR-148-AC-6", "FR-148-AC-8", "FR-148-AC-13")]
 pub(crate) fn protocol_assumption_fairness(
     owner: &AbstractProtocolSystem<'_>,
 ) -> Result<Vec<ProtocolAssumptionFairness>, ProtocolFairnessError> {
@@ -367,6 +375,7 @@ pub(crate) fn protocol_assumption_fairness(
 
 /// FR-148/FR-379: classify one admitted protocol candidate with its
 /// checked terminal declaration.
+#[implements("FR-148-AC-11")]
 pub(crate) fn protocol_terminal_class(
     owner: &AbstractProtocolSystem<'_>,
     state: &ProtocolCandidate,
@@ -377,6 +386,7 @@ pub(crate) fn protocol_terminal_class(
 
 /// One bounded expansion and its terminal classification for an
 /// admitted protocol candidate.
+#[implements("FR-148-AC-11")]
 pub(crate) fn protocol_successors_and_terminal(
     owner: &AbstractProtocolSystem<'_>,
     state: &ProtocolCandidate,
@@ -387,6 +397,7 @@ pub(crate) fn protocol_successors_and_terminal(
 
 /// [`protocol_successors_and_terminal`] with what a method bound (the
 /// memory bound, the live-instance bound) left of the state unexpanded.
+#[implements("FR-148-AC-11")]
 pub(crate) fn protocol_successors_cut_and_terminal(
     owner: &AbstractProtocolSystem<'_>,
     state: &ProtocolCandidate,
@@ -483,6 +494,7 @@ pub(crate) fn protocol_transition_key(
 
 /// Expand one candidate, preserving the transition IDs supplied by the
 /// admitted system.
+#[implements("FR-148-AC-1")]
 pub fn protocol_successors(
     owner: &AbstractProtocolSystem<'_>,
     state: &ProtocolCandidate,

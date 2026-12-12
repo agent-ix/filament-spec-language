@@ -3,6 +3,7 @@
 
 use fsl_foundation::budget::Budget;
 use fsl_foundation::{Setting, SettingLimits};
+use ix_trace_rs::implements;
 
 use crate::refinement::data::ReplayTransitions;
 
@@ -27,6 +28,7 @@ impl SettingLimits for RetainedCaller {
 }
 
 /// Start a retained-byte ledger with the supplied bound or published default.
+#[implements("FR-255-AC-47")]
 pub(crate) fn fresh_replay_retained(bound: Option<u64>) -> Budget {
     Budget::from_settings(
         &RetainedCaller(bound),
@@ -36,6 +38,7 @@ pub(crate) fn fresh_replay_retained(bound: Option<u64>) -> Budget {
 }
 
 /// The published transition and retained-byte allowances, initially unused.
+#[implements("FR-255-AC-47")]
 pub(crate) fn default_replay_transitions() -> ReplayTransitions {
     ReplayTransitions {
         max: std::cell::Cell::new(
