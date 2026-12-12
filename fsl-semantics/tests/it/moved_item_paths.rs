@@ -43,13 +43,13 @@ fn doc_blocks(text: &str) -> Vec<(String, String)> {
 fn the_moved_item_paths_are_pinned_as_unresolvable_with_a_compiling_new_owner() {
     let cases = [
         (
-            "src/model/key.rs",
+            "../fsl-semantics-model/src/model/key.rs",
             "E0603",
             vec!["use fsl_semantics::model::key::DeclarationKey;"],
             "use filament_checked::key::DeclarationKey;",
         ),
         (
-            "src/value/definition.rs",
+            "../fsl-semantics-value/src/value/definition.rs",
             "E0432",
             vec![
                 "use fsl_semantics::value::AdmittedIntegerDivision;",
