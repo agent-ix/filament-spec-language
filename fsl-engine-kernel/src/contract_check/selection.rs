@@ -10,7 +10,10 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::step_simulation::StepObligation;
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_package::CheckedPackage;
-use fsl_replay::contract_check::{ContractClaim, ContractForm, ContractSelection, ContractSubject};
+use fsl_replay_base::contract_check::vocabulary::{
+    ContractClaim, ContractSelection, ContractSubject,
+};
+use fsl_replay_base::proof_result::claim_forms::ContractForm;
 use fsl_semantics::check::{AbstractionKey, CheckedAbstractionRelation};
 use ix_trace_rs::implements;
 type Target = ContractSubject;

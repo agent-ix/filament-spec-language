@@ -5,8 +5,10 @@
 
 use fsl_engine_kernel::model_check::refinement_kernel::step_view_over;
 use fsl_eval::model_subject::ProtocolSubject;
-use fsl_replay::protocol_analysis::arena::vocabulary::ArenaNames;
-use fsl_replay::{ProtocolStepView, StepViewRefusal, UnsteppedConstruct};
+use fsl_replay_base::protocol_analysis::arena::vocabulary::ArenaNames;
+use fsl_replay_base::refinement::vocabulary::{
+    ProtocolStepView, StepViewRefusal, UnsteppedConstruct,
+};
 use ix_trace_rs::implements;
 
 /// FR-578: read the stepped part of an already admitted protocol subject.

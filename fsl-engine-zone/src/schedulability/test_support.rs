@@ -3,12 +3,14 @@
 
 use crate::task_admission::schedule as admission;
 
-use filament_exact::{Cancel, Integer, Rational};
 use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
-use fsl_replay::{
-    ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, Identifier, QualifiedName,
-    ScheduleSubject, TaskFixpoint,
+use filament_exact::Identifier;
+use filament_exact::{Cancel, Integer, Rational};
+use fsl_foundation::QualifiedName;
+use fsl_replay_base::certificate::closed_form::task_set::vocabulary::{
+    ClosedFormScheduleClaim, ClosedFormTask, ScheduleSubject,
 };
+use fsl_replay_base::proof_result::closed_form_outcome::{ClosedFormOutcome, TaskFixpoint};
 
 use super::{analyze, ScheduleLimits};
 
@@ -38,10 +40,15 @@ pub(super) fn task(name: &str, c: i64, t: i64, d: i64, priority: u64) -> ClosedF
     }
 }
 
-pub(super) fn subject(name: &str, tasks: Vec<ClosedFormTask>, policy: SchedulingPolicy) -> ScheduleSubject {
+pub(super) fn subject(
+    name: &str,
+    tasks: Vec<ClosedFormTask>,
+    policy: SchedulingPolicy,
+) -> ScheduleSubject {
     let name = QualifiedName::new(vec![id(name)]).expect("one name segment");
     let set = admission::task_set(name, tasks).expect("valid published task set");
-    admission::subject(set, ClosedFormScheduleClaim::Schedulable(policy)).expect("valid scheduling claim")
+    admission::subject(set, ClosedFormScheduleClaim::Schedulable(policy))
+        .expect("valid scheduling claim")
 }
 
 pub(super) fn run(subject: &ScheduleSubject) -> ClosedFormOutcome {

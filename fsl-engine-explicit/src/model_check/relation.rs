@@ -17,11 +17,12 @@ use fsl_eval::simulation::{
     Expansion, ExpansionStop, Outcome, StateKey, SymmetryGroup, TransitionSystem,
 };
 use fsl_package::CheckedPackage;
-use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
-use fsl_replay::{
-    HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace,
-    HyperUndefined, ModelCheckLimit, ModelStep, ReachedLimit,
+use fsl_replay_base::model_check::counterexample::ModelStep;
+use fsl_replay_base::model_check::hyper_counterexample::{
+    HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace, HyperUndefined,
 };
+use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
@@ -109,7 +110,7 @@ pub struct ModelRelationCheckRequest<'a> {
     /// One subject per distinct used relation alias, in model declaration order.
     pub subjects: Vec<ModelSubject<'a>>,
     /// FR-126's graph budgets and FR-184's relation tuple budget.
-    pub limits: fsl_replay::ModelCheckLimits,
+    pub limits: fsl_replay_base::limits::model_check_limits::ModelCheckLimits,
     /// Opt-in inexact identity for each subject search (FR-126-AC-33).
     pub fingerprint: Option<super::FingerprintOptions>,
     /// Positive resident frontier and seen-set ceiling.
@@ -129,7 +130,7 @@ pub struct ModelRelationInput<'a> {
     /// One subject for each alias in declaration order.
     pub subjects: Vec<ModelSubject<'a>>,
     /// Graph and tuple budgets.
-    pub limits: fsl_replay::ModelCheckLimits,
+    pub limits: fsl_replay_base::limits::model_check_limits::ModelCheckLimits,
     /// Opt-in inexact identity for each subject search (FR-126-AC-33).
     pub fingerprint: Option<super::FingerprintOptions>,
     /// Positive resident frontier and seen-set ceiling.
@@ -158,7 +159,7 @@ pub enum ModelRelationOutcome {
     /// relation body.
     Holds {
         /// Independently checkable reachable subject closures.
-        certificate: fsl_replay::ProductClosureCertificate,
+        certificate: fsl_replay_base::model_check::outcome::ProductClosureCertificate,
         /// Search counts.
         stats: ModelRelationStats,
     },
@@ -807,7 +808,8 @@ fn exact_state_key(
 fn certificate(
     request: &ModelRelationInput<'_>,
     graphs: &[RelationGraph],
-) -> Result<fsl_replay::ProductClosureCertificate, ModelRelationRefusal> {
+) -> Result<fsl_replay_base::model_check::outcome::ProductClosureCertificate, ModelRelationRefusal>
+{
     let mut subjects = Vec::new();
     for (alias, graph) in request.relation.aliases().iter().zip(graphs) {
         let mut states: Vec<_> = graph
@@ -869,7 +871,7 @@ fn certificate(
                                 ))
                             })
                     };
-                    Ok(fsl_replay::HyperTransitionEdge {
+                    Ok(fsl_replay_base::model_check::outcome::HyperTransitionEdge {
                         pre_state: state_key(edge.source)?,
                         transition: transition.transition.clone(),
                         post_state: state_key(edge.target)?,
@@ -877,22 +879,24 @@ fn certificate(
                     })
                 })
                 .collect::<Result<Vec<_>, ModelRelationRefusal>>()?;
-            executions.push(fsl_replay::HyperExecutionEdges {
+            executions.push(fsl_replay_base::model_check::outcome::HyperExecutionEdges {
                 execution: name.clone(),
                 transitions,
             });
         }
-        subjects.push(fsl_replay::HyperSubjectClosure {
+        subjects.push(fsl_replay_base::model_check::outcome::HyperSubjectClosure {
             alias: alias.clone(),
             states,
             executions,
         });
     }
-    Ok(fsl_replay::ProductClosureCertificate {
-        form: filament_checked::model::hyper::HyperForm::StepRelation,
-        instance: Vec::new(),
-        reduction: None,
-        closure: fsl_replay::ProductClosure::Relation(subjects),
-        components: None,
-    })
+    Ok(
+        fsl_replay_base::model_check::outcome::ProductClosureCertificate {
+            form: filament_checked::model::hyper::HyperForm::StepRelation,
+            instance: Vec::new(),
+            reduction: None,
+            closure: fsl_replay_base::model_check::outcome::ProductClosure::Relation(subjects),
+            components: None,
+        },
+    )
 }

@@ -24,25 +24,28 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use filament_exact::{Integer, Rational};
+use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use filament_semantic_value::model_transition::ModelTransition;
 use fsl_engine_kernel::model_check::refinement_kernel::{
     abstract_classes, candidate_lasso_has_fair_run,
     candidate_lasso_has_fair_run_with_recurring_edge, check_step, physical_clock_block_count,
     AbstractClass,
 };
-use filament_exact::{Integer, Rational};
-use filament_semantic_value::catalog::InternalFault;
-use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
-use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Graph, Identity, Strength, Vertex,
 };
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, PlaceConstraint};
 use fsl_eval::simulation::ExpansionLimit;
-use fsl_replay::{
-    CandidateFairState, CandidateFairStep, CandidateStep, ConcreteStep, CounterexampleKind, Lasso,
-    ModelCheckLimit, ReachedLimit, RefinementFailure, RefinementPosition, Taken,
-    TemporalCounterexample, Undetermined,
+use fsl_replay_base::model_check::counterexample::{
+    CounterexampleKind, Lasso, TemporalCounterexample,
 };
+use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::proof_result::refinement_values::{RefinementFailure, Undetermined};
+use fsl_replay_base::refinement::failure::vocabulary::{CandidateStep, Taken};
+use fsl_replay_base::refinement::step::vocabulary::{ConcreteStep, RefinementPosition};
+use fsl_replay_base::refinement::vocabulary::{CandidateFairState, CandidateFairStep};
 use num_bigint::BigInt;
 
 type CandidateStepEvidence = (usize, Vec<u8>, ModelTransition, Vec<Vec<PlaceConstraint>>);
@@ -54,14 +57,14 @@ use super::super::concretise::ClockTransform;
 use super::{
     Judgement, Product, TimedRefinementStop, TimedRefinementUndecided, TimedSafetyOutcome,
 };
-use fsl_engine_kernel::model_check::fair_summary::FairScope;
-use fsl_engine_kernel::model_check::fair_walk::{fairness_constraints, FairModel};
 use crate::zone_check::concretise::{concretise, Stage, Target};
 use crate::zone_check::liveness::{next_cell, CellAtom, Cells, Sign};
 use crate::zone_check::search::{
     constrain_at, scaled, widen, zone_bytes, Halt, Run, ZoneCheckRefusal, ZoneStats, ZoneUndecided,
 };
 use crate::zone_check::{Bound, Dbm};
+use fsl_engine_kernel::model_check::fair_summary::FairScope;
+use fsl_engine_kernel::model_check::fair_walk::{fairness_constraints, FairModel};
 
 /// An outcome that ends the liveness half before it decides: undecided,
 /// stopped or a fault (its counts are replaced by the liveness product's).
@@ -900,7 +903,10 @@ impl Product<'_, '_> {
                     let reached = match stop.limit {
                         Some(ExpansionLimit::EvaluationMeter(counter)) => ReachedLimit {
                             limit: ModelCheckLimit::EvaluationMeter { counter },
-                            value: fsl_replay::meter_bound(&self.abstract_system.meter(), counter),
+                            value: fsl_replay_base::model_check::limits::meter_bound(
+                                &self.abstract_system.meter(),
+                                counter,
+                            ),
                         },
                         Some(ExpansionLimit::MaxCandidates) | None => ReachedLimit {
                             limit: ModelCheckLimit::MaxCandidates,
@@ -1087,7 +1093,10 @@ impl Product<'_, '_> {
                     let reached = match stop.limit {
                         Some(ExpansionLimit::EvaluationMeter(counter)) => ReachedLimit {
                             limit: ModelCheckLimit::EvaluationMeter { counter },
-                            value: fsl_replay::meter_bound(&self.abstract_system.meter(), counter),
+                            value: fsl_replay_base::model_check::limits::meter_bound(
+                                &self.abstract_system.meter(),
+                                counter,
+                            ),
                         },
                         Some(ExpansionLimit::MaxCandidates) | None => ReachedLimit {
                             limit: ModelCheckLimit::MaxCandidates,
@@ -1329,8 +1338,8 @@ impl Product<'_, '_> {
             Err(error) => Err(fairness(
                 run,
                 match error {
-                    fsl_replay::CandidateLivenessError::Fairness(error) => error,
-                    fsl_replay::CandidateLivenessError::InvalidGraph => FairnessError::EmptyLoop,
+                    fsl_replay_base::refinement::vocabulary::CandidateLivenessError::Fairness(error) => error,
+                    fsl_replay_base::refinement::vocabulary::CandidateLivenessError::InvalidGraph => FairnessError::EmptyLoop,
                 },
             )),
         }

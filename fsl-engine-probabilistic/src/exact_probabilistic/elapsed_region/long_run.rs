@@ -8,9 +8,9 @@
 use crate::exact_probabilistic::route::ProbabilityFunding;
 use filament_exact::{IntegerDecimalBudget, Reservation};
 use fsl_eval::simulation::model::{GuardedStep, ModelKeyError, TimedSystem};
-#[cfg(test)]
-use fsl_replay::ProbabilityKeyAdmission;
-use fsl_replay::{ProbabilityDocumentError, ProbabilityDocumentLimit};
+use fsl_replay_base::probability_certificate::document::vocabulary::{
+    ProbabilityDocumentError, ProbabilityDocumentLimit,
+};
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 
@@ -115,7 +115,7 @@ impl Geometry {
                         std::mem::size_of::<Region>()
                             + 6 * std::mem::size_of::<usize>()
                             + 4 * std::mem::size_of::<u64>()
-                            + 3 * std::mem::size_of::<fsl_replay::ClockPlace>()
+                            + 3 * std::mem::size_of::<fsl_replay_base::probability_certificate::region_key::types::ClockPlace>()
                             + std::mem::size_of::<Option<usize>>(),
                     )?
                     .checked_add(value)
@@ -206,7 +206,9 @@ pub(super) fn intersect_actual_region<'fund>(
     }
     let bytes = origins
         .len()
-        .checked_mul(std::mem::size_of::<fsl_replay::ClockPlace>())
+        .checked_mul(std::mem::size_of::<
+            fsl_replay_base::probability_certificate::region_key::types::ClockPlace,
+        >())
         .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
     admission
         .reserve(bytes)
@@ -214,7 +216,10 @@ pub(super) fn intersect_actual_region<'fund>(
     let places = region.places();
     for (at, (place, origin)) in places.iter().zip(origins).enumerate() {
         let Some(origin) = *origin else {
-            if !matches!(place, fsl_replay::ClockPlace::Saturated) {
+            if !matches!(
+                place,
+                fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Saturated
+            ) {
                 return Err(ProbabilityDocumentError::MalformedMember("clocks"));
             }
             continue;
@@ -223,17 +228,22 @@ pub(super) fn intersect_actual_region<'fund>(
             intersect_bound(cell, left, right, value, scalar_bits, admission)
         };
         match *place {
-            fsl_replay::ClockPlace::Integer(value) => {
+            fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Integer(
+                value,
+            ) => {
                 let value = BigInt::from(value);
                 bound(now, origin, Bound::le(value.clone()))?;
                 bound(origin, now, Bound::le(-value))?;
             }
-            fsl_replay::ClockPlace::Open { integer, .. } => {
+            fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open {
+                integer,
+                ..
+            } => {
                 let lower = BigInt::from(integer);
                 bound(origin, now, Bound::lt(-&lower))?;
                 bound(now, origin, Bound::lt(lower + 1))?;
             }
-            fsl_replay::ClockPlace::Saturated => {
+            fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Saturated => {
                 let maximum = region.caps()[at]
                     .checked_sub(1)
                     .ok_or(ProbabilityDocumentError::MalformedMember("clocks"))?;
@@ -242,7 +252,7 @@ pub(super) fn intersect_actual_region<'fund>(
         }
     }
     for (left, place) in places.iter().enumerate() {
-        let fsl_replay::ClockPlace::Open {
+        let fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open {
             integer: a,
             class: rank_a,
         } = *place
@@ -251,7 +261,7 @@ pub(super) fn intersect_actual_region<'fund>(
         };
         let a_origin = origins[left].ok_or(ProbabilityDocumentError::Malformed)?;
         for (right, place) in places.iter().enumerate().skip(left + 1) {
-            let fsl_replay::ClockPlace::Open {
+            let fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open {
                 integer: b,
                 class: rank_b,
             } = *place
@@ -392,213 +402,17 @@ fn check_scalar(actual: u64, bound: u64) -> Result<(), ProbabilityDocumentError>
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use filament_exact::Cancel;
-    use ix_trace_rs::trace;
-
-    fn close(original: &Dbm) -> Option<LawCell> {
-        let cancel = Cancel::new();
-        let mut meter = crate::exact_probabilistic::unbounded::default_refinement_meter(&cancel);
-        let mut storage = 0;
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 20, &cancel);
-        close_law_cell(original, 64, &mut admission).expect("admitted cell arithmetic")
-    }
-
-    #[trace("FR-196-AC-29")]
-    #[test]
-    fn general_actual_region_typing_precedes_endpoint_closure() {
-        use fsl_replay::ClockPlace;
-        let source = Region::of(
-            &[2, 2],
-            &[
-                ClockPlace::Open {
-                    integer: 0,
-                    class: 1,
-                },
-                ClockPlace::Open {
-                    integer: 0,
-                    class: 2,
-                },
-            ],
-        )
-        .unwrap();
-        let cancel = Cancel::new();
-        let mut meter = crate::exact_probabilistic::unbounded::default_refinement_meter(&cancel);
-        let mut storage = 0;
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 20, &cancel);
-        // Variables are 0, M-x, M-y, source-now=M=1, fire-now.
-        let mut root = Dbm::universe(5);
-        intersect_bound(&mut root, 3, 0, Bound::le(1.into()), 64, &mut admission).unwrap();
-        intersect_bound(&mut root, 0, 3, Bound::le((-1).into()), 64, &mut admission).unwrap();
-        intersect_bound(&mut root, 3, 4, Bound::le(0.into()), 64, &mut admission).unwrap();
-        intersect_actual_region(
-            &mut root,
-            &source,
-            3,
-            &[Some(1), Some(2)],
-            64,
-            &mut admission,
-        )
-        .unwrap();
-        assert!(!root.is_empty());
-        let simultaneous =
-            Region::of(&[2, 2], &[ClockPlace::Integer(1), ClockPlace::Integer(1)]).unwrap();
-        let mut impossible = root.clone();
-        intersect_actual_region(
-            &mut impossible,
-            &simultaneous,
-            4,
-            &[Some(1), Some(2)],
-            64,
-            &mut admission,
-        )
-        .unwrap();
-        assert!(
-            impossible.is_empty(),
-            "a common closed corner is not a reachable actual region"
-        );
-        assert!(close_law_cell(&impossible, 64, &mut admission)
-            .unwrap()
-            .is_none());
-        let first_boundary = Region::of(
-            &[2, 2],
-            &[
-                ClockPlace::Open {
-                    integer: 0,
-                    class: 1,
-                },
-                ClockPlace::Integer(1),
-            ],
-        )
-        .unwrap();
-        intersect_actual_region(
-            &mut root,
-            &first_boundary,
-            4,
-            &[Some(1), Some(2)],
-            64,
-            &mut admission,
-        )
-        .unwrap();
-        assert!(
-            !root.is_empty(),
-            "the actual first clock boundary remains feasible"
-        );
-        assert!(close_law_cell(&root, 64, &mut admission).unwrap().is_some());
-    }
-
-    #[trace("FR-196-AC-29", "FR-204-AC-45")]
-    #[test]
-    fn general_actual_region_retains_the_callers_prior_storage_charge() {
-        let region = Region::of(&[2], &[fsl_replay::ClockPlace::Integer(0)]).unwrap();
-        let cancel = Cancel::new();
-        let mut meter = crate::exact_probabilistic::unbounded::default_refinement_meter(&cancel);
-        let mut storage = 64;
-        let mut cell = Dbm::universe(2);
-        let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, 64, &cancel);
-        assert!(matches!(
-            intersect_actual_region(&mut cell, &region, 0, &[Some(1)], 64, &mut admission),
-            Err(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound: 64, actual }) if actual > 64
-        ));
-        assert_eq!(storage, 64);
-        assert!(!cell.is_empty());
-    }
-
-    #[trace("FR-196-AC-29")]
-    #[test]
-    fn general_law_closure_does_not_invent_a_simultaneous_guard() {
-        // p=M-x and q=M-y retain x<y as q-p<0. Requiring both
-        // m-p=1 and m-q=1 contradicts that strict original relation.
-        let mut cell = Dbm::universe(4);
-        cell.constrain(2, 1, Bound::lt(0.into())).unwrap();
-        for origin in [1, 2] {
-            cell.constrain(3, origin, Bound::le(1.into())).unwrap();
-            cell.constrain(origin, 3, Bound::le((-1).into())).unwrap();
-        }
-        assert!(cell.is_empty());
-        assert!(
-            close(&cell).is_none(),
-            "an empty strict cell has no legal closure edge"
-        );
-    }
-
-    #[trace("FR-196-AC-29")]
-    #[test]
-    fn general_law_closure_keeps_a_strict_free_winner_when_rounding_merges_delays() {
-        let mut cell = Dbm::universe(2);
-        cell.constrain(0, 1, Bound::lt(0.into())).unwrap();
-        cell.constrain(1, 0, Bound::lt(1.into())).unwrap();
-        assert!(!cell.is_empty());
-        let closed = close(&cell).expect("the original interval is nonempty");
-        assert_eq!(closed.bounds.bound(1, 0).unwrap(), &Bound::le(1.into()));
-        assert_eq!(closed.bounds.bound(0, 1).unwrap(), &Bound::le(0.into()));
-    }
-
-    #[trace("FR-196-AC-29", "FR-204-AC-45")]
-    #[test]
-    fn general_native_law_closure_copies_actual_bounds_from_the_original_prefix() {
-        let mut original = Dbm::universe(2);
-        let large = (BigInt::from(1u8) << 200usize) + BigInt::from(17u8);
-        original.constrain(1, 0, Bound::lt(large.clone())).unwrap();
-        let expected = original
-            .closed_nonempty(|_| Ok::<_, ()>(()))
-            .unwrap()
-            .unwrap();
-        // One 201-bit bound is copied. The pinned native BigInt uses four
-        // u64 digits on 64-bit targets and seven u32 digits otherwise.
-        let limb_bytes = if cfg!(target_pointer_width = "64") {
-            32
-        } else {
-            28
-        };
-        let requested = (4 * std::mem::size_of::<Bound>() + limb_bytes) as u64;
-        let spent = 137;
-        for scalar_bits in [256, 1 << 20] {
-            let cancel = Cancel::new();
-            let mut meter =
-                crate::exact_probabilistic::unbounded::default_refinement_meter(&cancel);
-            let mut storage = spent;
-            let mut admission =
-                ProbabilityKeyAdmission::new(&mut meter, &mut storage, spent + requested, &cancel);
-            let closed = close_law_cell(&original, scalar_bits, &mut admission)
-                .unwrap()
-                .unwrap();
-            assert_eq!(closed.bounds, expected);
-            assert_eq!(
-                closed.bounds.bound(1, 0).unwrap(),
-                &Bound::le(large.clone())
-            );
-            assert_eq!(
-                storage,
-                spent + requested,
-                "an unused scalar ceiling is not allocated storage"
-            );
-        }
-        let cancel = Cancel::new();
-        let mut meter = crate::exact_probabilistic::unbounded::default_refinement_meter(&cancel);
-        let mut storage = spent;
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, spent + requested - 1, &cancel);
-        assert!(matches!(close_law_cell(&original, 256, &mut admission),
-            Err(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, actual })
-            if bound == spent + requested - 1 && actual == spent + requested));
-        drop(admission);
-        assert_eq!(
-            storage,
-            spent + (4 * std::mem::size_of::<Bound>()) as u64,
-            "denying the bound copy retains the matrix's consumed prefix"
-        );
-        cancel.cancel(filament_exact::CancelCause::Deadline);
-        let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, 0, &cancel);
-        assert!(matches!(
-            close_law_cell(&original, 256, &mut admission),
-            Err(ProbabilityDocumentError::Cancelled(
-                filament_exact::CancelCause::Deadline
-            ))
-        ));
-    }
+#[cfg(feature = "test-support")]
+pub(super) fn run_scenario<
+    'model,
+    S: crate::exact_probabilistic::private_scenarios::Scenario<'model>,
+>(
+    name: &str,
+    scenario: &mut S,
+) -> bool {
+    tests::run_scenario(name, scenario) || source::run_scenario(name, scenario)
 }
+
+#[cfg(feature = "test-support")]
+#[path = "long_run_tests.rs"]
+mod tests;

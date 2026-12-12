@@ -14,7 +14,8 @@ use filament_checked::model::state_graph::PredicateRole;
 use filament_exact::{Cancel, ObjectReference};
 use fsl_eval::simulation::model::{ModelSystem, PredicateReading, TimedSystem};
 use fsl_eval::simulation::ConstraintValue;
-use fsl_replay::{ModelPath, ModelStep};
+use fsl_replay_base::model_check::counterexample::ModelStep;
+use fsl_replay_base::model_check::state_graph::ModelPath;
 use ix_trace_rs::implements;
 
 use super::search::{TimedStateGraph, ZoneCheckLimits, ZoneCheckRefusal};
@@ -59,7 +60,7 @@ pub enum TimedStateGraphDecision {
         /// The deciding node.
         node: usize,
         /// The timed-subject reading that was undefined.
-        reading: fsl_replay::GraphUndefined,
+        reading: fsl_replay_base::proof_result::state_graph_record::GraphUndefined,
         /// The `E(P)` nodes, when the form is `always possible`.
         ef_nodes: Vec<usize>,
     },
@@ -198,7 +199,7 @@ pub fn decide_timed_state_graph_with_constraint(
             .map_err(|_| ZoneCheckRefusal::Fault("state-graph-key"))?;
         undefined.push((
             node,
-            fsl_replay::GraphUndefined {
+            fsl_replay_base::proof_result::state_graph_record::GraphUndefined {
                 predicate: None,
                 transition: None,
                 state_key,
@@ -267,7 +268,10 @@ fn prefer_undefined(
     system: &ModelSystem<'_>,
     graph: &TimedStateGraph,
     decision: TimedStateGraphDecision,
-    mut candidates: Vec<(usize, fsl_replay::GraphUndefined)>,
+    mut candidates: Vec<(
+        usize,
+        fsl_replay_base::proof_result::state_graph_record::GraphUndefined,
+    )>,
 ) -> TimedStateGraphDecision {
     for entry in &graph.undefined {
         let Some(cause) = entry.reading.cause.clone() else {
@@ -284,7 +288,7 @@ fn prefer_undefined(
         };
         candidates.push((
             entry.node,
-            fsl_replay::GraphUndefined {
+            fsl_replay_base::proof_result::state_graph_record::GraphUndefined {
                 predicate: None,
                 transition: entry.reading.transition.clone(),
                 state_key,
@@ -323,7 +327,10 @@ fn predicate(
     state: &fsl_eval::simulation::model::ModelSimState,
     over: Option<&ObjectReference>,
     cancel: &Cancel,
-    undefined: &mut Vec<(usize, fsl_replay::GraphUndefined)>,
+    undefined: &mut Vec<(
+        usize,
+        fsl_replay_base::proof_result::state_graph_record::GraphUndefined,
+    )>,
 ) -> Result<bool, ZoneCheckRefusal> {
     if predicate.is_constant_true() {
         return Ok(true);
@@ -346,7 +353,7 @@ fn predicate(
                 .map_err(|_| ZoneCheckRefusal::Fault("state-graph-key"))?;
             undefined.push((
                 index,
-                fsl_replay::GraphUndefined {
+                fsl_replay_base::proof_result::state_graph_record::GraphUndefined {
                     predicate: Some(role),
                     transition: None,
                     state_key,

@@ -337,7 +337,7 @@ const CORPUS: &[Entry] = &[
     Entry {
         route: "R-45",
         ticket: "QSL-3550",
-        file: "../fsl-engine-zone/tests/it/schedulability/false_claim.rs",
+        file: "tests/it/schedulability/false_claim.rs",
         test: "r45_a_schedule_forged_for_a_missed_deadline_disagrees_over_bound",
         asserts: "OverBound",
         forged: true,

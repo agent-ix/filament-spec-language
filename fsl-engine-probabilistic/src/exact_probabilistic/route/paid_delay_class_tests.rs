@@ -2,55 +2,32 @@
 //! The existing declaration classifier on its original caller prefix.
 
 use super::*;
+use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::ProductStop;
 use filament_exact::CancelCause;
 use filament_exact::{Charge, ChargePoint, Integer, LimitKind, WorkScope};
-use fsl_replay::ModelCheckLimit;
+use fsl_eval::simulation::model::ModelSystem;
+use fsl_replay_base::model_check::limits::ModelCheckLimit;
 use ix_trace_rs::trace;
 
-fn world(laws: &str) -> crate::timed_world::World {
-    crate::timed_world::world(
-        &crate::timed_world::document(
-            &["x"],
-            &[("pulse", &["x"]), ("other", &["x"])],
-        ),
-        "profile ev = \"filament.temporal.timed/v1\";\n",
-        &format!(
-            "{}\
-            pre Pulse using v on M::Call::pulse {{ self.x >= 1 ms }}\n\
-            post Pulsed using v on M::Call::pulse {{ self.x = 0 ms }}\n\
-            pre Other using v on M::Call::other {{ self.x >= 1 ms }}\n\
-            post Othered using v on M::Call::other {{ self.x = 0 ms }}\n\
-            {laws}\n\
-            probabilistic Q using ev on M over (c: M::Call) under every scheduler on origin {{ \
-            quantile rational(1,2) of (elapsed from holds(c.inflight) until holds(c.late) within 4 ms) >= 1 ms }}",
-            crate::timed_world::DENSE,
-        ),
-    )
-}
-
-const PULSE: &str = "delay M::Call::pulse ~ discrete { 1 ms: 1 };";
-const BOTH: &str = "delay M::Call::pulse ~ discrete { 1 ms: 1 };\n\
-    delay M::Call::other ~ discrete { 2 ms: 1 };";
-
 #[trace("FR-204-AC-45")]
-#[test]
-fn paid_delay_class_preserves_the_existing_owner() {
-    for (laws, expected) in [
-        ("", DelayClass::Free),
-        (PULSE, DelayClass::Mixed),
-        (BOTH, DelayClass::Given),
+fn paid_delay_class_preserves_the_existing_owner<'model, S: Scenario<'model>>(scenario: &mut S) {
+    for (index, expected) in [
+        (0, DelayClass::Free),
+        (1, DelayClass::Mixed),
+        (2, DelayClass::Given),
     ] {
-        let world = world(laws);
-        let system = world.system();
-        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
+        let (request, claim, _) = scenario.fixture(index);
+        let system = ModelSystem::new(request).expect("the system admits");
         assert_eq!(delay_class(&system, claim), Some(expected));
         let work = WorkScope::new(system.meter_limits());
         let mut meter = work.meter();
         let mut storage = 13;
         let cancel = Cancel::new();
         let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 20, &cancel);
+            scenario
+                .operations()
+                .admission(&mut meter, &mut storage, 1 << 20, &cancel);
         assert_eq!(
             delay_class_with_admission(&system, claim, &mut admission).unwrap(),
             Some(expected)
@@ -59,12 +36,12 @@ fn paid_delay_class_preserves_the_existing_owner() {
 }
 
 #[trace("FR-204-AC-45")]
-#[test]
-fn paid_delay_class_cannot_reset_spent_work_storage_or_cancellation() {
+fn paid_delay_class_cannot_reset_spent_work_storage_or_cancellation<'model, S: Scenario<'model>>(
+    scenario: &mut S,
+) {
     for case in 0..3 {
-        let world = world(BOTH);
-        let system = world.system();
-        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
+        let (request, claim, _) = scenario.fixture(case);
+        let system = ModelSystem::new(request).expect("the system admits");
         let mut scalar = system.meter_limits();
         if case == 0 {
             scalar.work_units = 5;
@@ -82,7 +59,10 @@ fn paid_delay_class_cannot_reset_spent_work_storage_or_cancellation() {
         let mut meter = work.meter();
         let mut storage = 19;
         let bound = if case == 1 { 19 } else { 1 << 20 };
-        let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
+        let mut admission =
+            scenario
+                .operations()
+                .admission(&mut meter, &mut storage, bound, &cancel);
         let result = delay_class_with_admission(&system, claim, &mut admission);
         match (case, result) {
             (0, Err(super::super::ProductRefusal::PredicateRefused(outcome))) => {
@@ -112,4 +92,17 @@ fn paid_delay_class_cannot_reset_spent_work_storage_or_cancellation() {
             assert_eq!(work.consumed_work(), 5);
         }
     }
+}
+
+pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &mut S) -> bool {
+    match name {
+        "paid_delay_class_preserves_the_existing_owner" => {
+            paid_delay_class_preserves_the_existing_owner(scenario);
+        }
+        "paid_delay_class_cannot_reset_spent_work_storage_or_cancellation" => {
+            paid_delay_class_cannot_reset_spent_work_storage_or_cancellation(scenario);
+        }
+        _ => return false,
+    }
+    true
 }

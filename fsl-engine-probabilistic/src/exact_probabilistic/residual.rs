@@ -26,7 +26,7 @@ use filament_walk::drop_children;
 use fsl_foundation::walk::{
     debug_tree, fold as fold_tree, DebugField, DebugNode, Entered, Flow, Fold, Kids,
 };
-use fsl_replay::ClockPlace;
+use fsl_replay_base::probability_certificate::region_key::types::ClockPlace;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use serde_json::{json, Value};
@@ -80,7 +80,7 @@ pub(super) struct Window {
 
 impl Window {
     /// A closed interval `[lower, upper]`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn closed(lower: u64, upper: u64) -> Self {
         Self {
             lower,
@@ -2676,8 +2676,16 @@ impl ConcreteRun {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod stack_tests;
+
+#[cfg(feature = "test-support")]
+pub(super) fn run_private_scenario<'model, S: super::private_scenarios::Scenario<'model>>(
+    name: &str,
+    scenario: &mut S,
+) -> bool {
+    stack_tests::run_scenario(name, scenario)
+}
 
 #[cfg(test)]
 mod tests;

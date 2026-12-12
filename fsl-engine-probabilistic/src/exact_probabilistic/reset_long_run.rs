@@ -17,7 +17,7 @@ use fsl_eval::simulation::model::{
     Action, ClockValuation, GuardedStep, ModelSimState, ModelSystem, PlaceConstraint,
     ScheduledIdentity, TimedState, TimedStop, TimedSystem, TimedTerminalClass,
 };
-use fsl_replay::ModelCheckLimit;
+use fsl_replay_base::model_check::limits::ModelCheckLimit;
 
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -35,7 +35,9 @@ pub enum BuildError {
     OutsideStage,
     UndefinedReplay,
     Refused(ProductRefusal),
-    Document(fsl_replay::ProbabilityDocumentError),
+    Document(
+        fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError,
+    ),
 }
 
 impl From<ProductRefusal> for BuildError {
@@ -44,8 +46,12 @@ impl From<ProductRefusal> for BuildError {
     }
 }
 
-impl From<fsl_replay::ProbabilityDocumentError> for BuildError {
-    fn from(value: fsl_replay::ProbabilityDocumentError) -> Self {
+impl From<fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError>
+    for BuildError
+{
+    fn from(
+        value: fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError,
+    ) -> Self {
         Self::Document(value)
     }
 }

@@ -1,0 +1,65 @@
+[package]
+name = "fsl-replay-clause"
+version = "0.2.4"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+
+[features]
+default = []
+test-support = ["fsl-replay-base/test-support", "fsl-replay-spine/test-support", "dep:fsl-model-intake"]
+filament-extraction = ["fsl-replay-spine/filament-extraction", "dep:fsl-source", "fsl-source/filament-extraction"]
+
+[dependencies]
+fsl-model-intake = { path = "../fsl-model-intake", optional = true }
+fsl-replay-base = { workspace = true }
+fsl-replay-spine = { workspace = true }
+fsl-replay-engine = { workspace = true }
+fsl-replay-certificate-check = { workspace = true }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+filament-exact = { workspace = true }
+filament-checked = { workspace = true }
+filament-semantic-value = { workspace = true }
+filament-observation = { workspace = true }
+filament-contract-model = { workspace = true }
+filament-walk = { workspace = true }
+fsl-foundation = { path = "../fsl-foundation" }
+fsl-package = { path = "../fsl-package" }
+fsl-package-base = { workspace = true, features = ["std"] }
+fsl-semantics = { path = "../fsl-semantics" }
+filament-eval = { workspace = true }
+fsl-eval = { path = "../fsl-eval" }
+fsl-forms = { path = "../fsl-forms" }
+fsl-cst = { path = "../fsl-cst" }
+serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
+serde = { version = "1.0.228", features = ["derive"] }
+filament-canonical = { workspace = true, features = ["serde_json"] }
+thiserror = "2.0.20"
+fsl-source = { path = "../fsl-source", optional = true }
+
+[dev-dependencies]
+allocation-counter = "0.8.1"
+filament-specification = { workspace = true }
+quire-rs = { workspace = true }
+fsl-replay-certificate-check = { workspace = true, features = ["test-support"] }
+filament-exact = { workspace = true, features = ["test-support"] }
+fsl-package = { path = "../fsl-package", features = ["test-support"] }
+fsl-package-base = { workspace = true, features = ["std"] }
+fsl-model-intake = { path = "../fsl-model-intake" }
+fsl-replay-base = { workspace = true, features = ["test-support"] }
+fsl-replay-spine = { workspace = true, features = ["test-support"] }
+filament-checked = { workspace = true, features = ["test-support"] }
+fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+# FR-063: `xtask seam-probe` builds this crate under `--cfg seam_probe --cfg
+# seam_probe_downstream --cfg seam_probe_eval_downstream`, which reports its
+# own seam, and the root crate adds `--cfg seam_probe_replay_downstream`,
+# which gives that seam its probe arm.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)", "cfg(seam_probe_downstream)", "cfg(seam_probe_eval_downstream)", "cfg(seam_probe_replay_downstream)", "cfg(kani)"] }
+
+[lints.clippy]
+all = "deny"

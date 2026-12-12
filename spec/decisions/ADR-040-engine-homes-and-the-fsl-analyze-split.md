@@ -135,8 +135,20 @@ fsl-command, fsl-inspect, filament-driver
 
 `fsl-analyze` reaches the checkers only through settlement and the
 check entries FR-1051 lets producer code name. Engine crates and the kernel
-depend on `fsl-replay-base` only. Until ADR-039's crates exist, the edge is
-to `fsl-replay`, and the guards of D-7 hold the narrower rule by path.
+depend on `fsl-replay-base` only within the replay split. The eight engines
+of D-2 may depend on that base where their existing layering row permits
+the dependency kind; this permission does not extend to other outside
+consumers. They may not depend on the `fsl-replay` facade or a higher replay
+split crate through a normal, development or build dependency, including an
+optional, target-specific, renamed or workspace-inherited declaration.
+Normal permission also permits development use; build permission remains
+separate. Source references resolve to their defining owner: a facade alias
+does not make higher behavior base vocabulary. Native reader, replay and
+encoding operations that remain higher are bound by the analyzer through
+the producer's required operation interfaces; evidence construction and
+settlement stay with their higher owners. This is the target
+boundary; its completion requires the resolved dependency and feature
+checks and the actual test registrations, not textual import absence.
 
 **The protocol arena edge is cut, not accepted.** Today
 `fsl-analyze/src/protocol_analysis/realize.rs:38` and
@@ -334,6 +346,21 @@ its definition and a user in different crates: for example
 across a new crate boundary widen. The plan file lists each widened item,
 and the extraction PR's review checks the list. The root surface of
 `fsl-analyze` does not change.
+
+For the engine-to-base boundary, `fsl-engine-probabilistic` may add one
+whole-scenario test entry behind its existing `test-support` feature. That
+feature is off by default and enabled by no production dependency, as the
+feature guard must verify. The entry takes and returns only already-public
+types, exposes no private type, helper or constructor, and changes no
+existing visibility. Its private assertions stay inside the engine;
+`fsl-analyze` hosts the named cases and supplies the real
+`ProbabilityOperations` and encoder calls, without copying or including
+source, adding a development back edge or adding a guard allowance. The
+independent high-risk review checks the signature against these constraints.
+This producer test entry grants no test surface or visibility widening to
+`fsl-replay`, `fsl-replay-base` or `fsl-replay-spine`; checker evidence and
+trusted-base construction authority remain unchanged. Unsplittable producer
+algorithms retain their engine home.
 
 ## Consequences
 

@@ -48,11 +48,18 @@ use fsl_eval::simulation::StateKey;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
-use fsl_replay::{
-    ActivationPhase, ClaimClock, ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey,
-    DigitalProductKeyInput, DigitalTail, ModelCheckLimit, ProbabilityProductKey, RegionClock,
-    RegionKey, TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
+use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::probability_certificate::document::vocabulary::{
+    TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
 };
+use fsl_replay_base::probability_certificate::region_key::types::RegionKey;
+use fsl_replay_base::probability_certificate::region_key::types::{
+    ClaimClock, ClockPlace, Corner, RegionClock,
+};
+use fsl_replay_base::probability_certificate::vocabulary::{
+    ActivationPhase, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail,
+};
+use fsl_replay_base::product_action::ProbabilityProductKey;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -76,9 +83,7 @@ use super::{
     ProductAction, ProductKind, ProductRefusal, ProductStop, UndefinedPath, UndefinedRead,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_replay::ProbabilityDocumentError;
-#[cfg(test)]
-use fsl_replay::ProbabilityKeyAdmission;
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 
 mod class_race;
 #[path = "elapsed_region.rs"]
@@ -102,7 +107,7 @@ pub const ELAPSED_REWARD: &str = "qsl_elapsed_time";
 pub(super) fn build<'s, 'a, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     decided: Option<bool>,
@@ -139,7 +144,7 @@ pub(super) fn build<'s, 'a, N: ProbabilityOperations>(
 /// stop it hits (cancellation or a limit) is the build's stop, not a miss.
 fn lattice_undefined<N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     decided: Option<bool>,
@@ -183,7 +188,7 @@ pub(super) struct StartSeed {
 pub(super) fn build_with_starts<'s, 'a, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     decided: Option<bool>,
@@ -237,7 +242,7 @@ pub struct WindowKeyProbe {
 pub(super) fn probe_window_keys<'s, 'a, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     depth: usize,
@@ -298,7 +303,7 @@ pub(super) fn probe_window_keys<'s, 'a, N: ProbabilityOperations>(
 fn configured<'s, 'a, 'c, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: fsl_replay::ClaimRef<'c>,
+    claim: fsl_semantics::source::ClaimRef<'c>,
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     decided: Option<bool>,
@@ -329,7 +334,7 @@ fn configured<'s, 'a, 'c, N: ProbabilityOperations>(
 fn configured_with_starts<'s, 'a, 'c, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: fsl_replay::ClaimRef<'c>,
+    claim: fsl_semantics::source::ClaimRef<'c>,
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     decided: Option<bool>,
@@ -1212,17 +1217,17 @@ fn window_form<'c>(
 }
 
 /// Whether `claim` is a time-window measure this route decides.
-pub fn is_window_claim(claim: fsl_replay::ClaimRef<'_>) -> bool {
+pub fn is_window_claim(claim: fsl_semantics::source::ClaimRef<'_>) -> bool {
     window_form(claim.claim()).is_some_and(|form| !form.quantile)
 }
 
 /// Whether `claim` is a `mean of (fraction ...)` time-window measure.
-pub fn is_window_mean(claim: fsl_replay::ClaimRef<'_>) -> bool {
+pub fn is_window_mean(claim: fsl_semantics::source::ClaimRef<'_>) -> bool {
     window_form(claim.claim()).is_some_and(|form| form.mean)
 }
 
 /// Whether `claim` is an activation-conditioned quantile over a timed window.
-pub fn is_window_quantile(claim: fsl_replay::ClaimRef<'_>) -> bool {
+pub fn is_window_quantile(claim: fsl_semantics::source::ClaimRef<'_>) -> bool {
     window_form(claim.claim()).is_some_and(|form| form.quantile)
 }
 
@@ -1345,7 +1350,7 @@ fn window_members(
 /// from the checked subject: `[model, name]` and its unit.
 fn window_reward(
     system: &ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     form: &Form<'_>,
 ) -> Result<Option<(JsonValue, JsonValue)>, ProductRefusal> {
     let Form::Window(window) = form else {
@@ -1401,7 +1406,7 @@ impl<'c> Form<'c> {
     #[implements("FR-204-AC-21")]
     #[implements("FR-498-AC-3")]
     #[implements("FR-204-AC-58")]
-    fn of(claim: fsl_replay::ClaimRef<'c>) -> Result<Self, ProductRefusal> {
+    fn of(claim: fsl_semantics::source::ClaimRef<'c>) -> Result<Self, ProductRefusal> {
         let shape = || ProductRefusal::TimedFormShape {
             span: claim.facts().span(),
             claim: claim.claim().occurrence().cloned(),
@@ -1568,7 +1573,9 @@ impl<'c> Form<'c> {
                 let (plan, reads) = super::plan::Plan::of(
                     claim_ref,
                     1,
-                    filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+                    filament_exact::Meter::new(
+                        fsl_replay_base::limits::spine_limits::default_accounting(u64::MAX),
+                    ),
                 )
                 .map_err(|_| shape())?;
                 drop(plan);
@@ -1768,7 +1775,10 @@ impl<'c, P, C: Fn(usize) -> Option<&'c P>> Fold for ShapeOf<'_, '_, 'c, P, C> {
 
 /// FR-204 "Admission": the delay distributions and the form shape.
 #[implements("FR-940-AC-39")]
-fn admit(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> Result<(), ProductRefusal> {
+fn admit(
+    system: &ModelSystem<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
+) -> Result<(), ProductRefusal> {
     let delays = system.input().probabilistic.delays();
     for delay in delays.iter().filter(|delay| {
         claim
@@ -2017,7 +2027,7 @@ fn scale_of_in(
 /// same closed subject and digital scale admission as the product builder.
 pub(super) fn timed_measure_objective(
     system: &ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
 ) -> Result<(TimedProbabilityObjective, u64), ProductRefusal> {
     let timed = TimedSystem::for_subject(system, claim.subject())
         .map_err(|_| fault("timed-subject-admitted"))?;
@@ -2052,7 +2062,10 @@ pub(super) fn timed_measure_objective(
 
 /// Whether a product built with no route already read takes the region
 /// successor: a strict reading, or a formula that is not a deadline event.
-pub(super) fn region_route(timed: &TimedSystem<'_, '_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
+pub(super) fn region_route(
+    timed: &TimedSystem<'_, '_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
+) -> bool {
     strict_reading(timed, claim)
         || matches!(
             &claim.form(),
@@ -2067,7 +2080,10 @@ pub(super) fn region_route(timed: &TimedSystem<'_, '_>, claim: fsl_replay::Claim
 /// included: the route admission table's `closed`, which no claim form changes.
 #[implements("FR-921-AC-5")]
 #[implements("FR-1042-AC-11")]
-pub(super) fn strict_reading(timed: &TimedSystem<'_, '_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
+pub(super) fn strict_reading(
+    timed: &TimedSystem<'_, '_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
+) -> bool {
     model_constraints(timed)
         .into_iter()
         .any(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))
@@ -2105,7 +2121,7 @@ pub(super) fn strict_reading(timed: &TimedSystem<'_, '_>, claim: fsl_replay::Cla
 pub(super) fn certificate_scale(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     region: bool,
 ) -> Result<u64, ProductRefusal> {
     let form = Form::of(claim)?;
@@ -2130,7 +2146,7 @@ pub(super) fn certificate_scale(
 pub(super) fn residual_formula(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
 ) -> Option<residual::Formula> {
     let form = Form::of(claim).ok()?;
     let Form::WindowFormula { shape, .. } = &form else {
@@ -2141,12 +2157,15 @@ pub(super) fn residual_formula(
 }
 
 /// Whether the claim is a window form, read by FR-196's window monitor.
-pub(super) fn bounded_window_form(claim: fsl_replay::ClaimRef<'_>) -> bool {
+pub(super) fn bounded_window_form(claim: fsl_semantics::source::ClaimRef<'_>) -> bool {
     matches!(Form::of(claim), Ok(Form::WindowFormula { .. }))
 }
 
 #[implements("FR-877-AC-7", "FR-877-AC-14", "FR-877-AC-15")]
-pub fn symbolic_elapsed_claim(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
+pub fn symbolic_elapsed_claim(
+    system: &ModelSystem<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
+) -> bool {
     matches!(
         claim.form(),
         ProbForm::Quantile {
@@ -2157,7 +2176,10 @@ pub fn symbolic_elapsed_claim(system: &ModelSystem<'_>, claim: fsl_replay::Claim
 }
 
 #[implements("FR-877-AC-8", "FR-877-AC-15")]
-fn free_elapsed_claim(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
+fn free_elapsed_claim(
+    system: &ModelSystem<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
+) -> bool {
     matches!(
         claim.form(),
         ProbForm::Quantile {
@@ -2701,7 +2723,7 @@ fn read_letter(kind: DeadlineKind, phase: DeadlinePhase, truths: &[bool]) -> Dea
 }
 
 struct Builder<'r, 'a, 'c, 'fund, N: ProbabilityOperations> {
-    claim: fsl_replay::ClaimRef<'c>,
+    claim: fsl_semantics::source::ClaimRef<'c>,
     system: &'r ModelSystem<'a>,
     timed: TimedSystem<'r, 'a>,
     workload: Option<&'r Workload>,
@@ -2797,7 +2819,9 @@ pub(super) fn source_admission_refusal(error: ProbabilityDocumentError) -> Produ
             })
         }
         ProbabilityDocumentError::Build(error) => match *error {
-            fsl_replay::ExactProbBuildIssue::Expansion(stop) => ProductRefusal::Expansion(stop),
+            fsl_replay_base::exact_probabilistic::ExactProbBuildIssue::Expansion(stop) => {
+                ProductRefusal::Expansion(stop)
+            }
             _ => fault("admitted-source-expansion-has-an-original-stop"),
         },
         _ => fault("admitted-source-identity-encodes"),
@@ -7985,8 +8009,12 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     free: chosen
                         .iter()
                         .map(|(identity, ticks)| {
-                            self.copy_schedule(identity)
-                                .map(|identity| (identity, fsl_replay::FreeDelay::Tick(*ticks)))
+                            self.copy_schedule(identity).map(|identity| {
+                                (
+                                    identity,
+                                    fsl_replay_base::product_action::FreeDelay::Tick(*ticks),
+                                )
+                            })
                         })
                         .collect::<Step<Vec<_>>>()?,
                 }]);
@@ -8106,7 +8134,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                             .ok_or_else(|| fault("free-assignment-is-in-original-window"))?;
                         chosen.push((
                             self.copy_schedule(identity)?,
-                            fsl_replay::FreeDelay::Tick(ticks),
+                            fsl_replay_base::product_action::FreeDelay::Tick(ticks),
                         ));
                     }
                     return Ok(FreeDelayRow {
@@ -9022,7 +9050,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             }
             let mut least = row.given.iter().map(|(_, ticks)| *ticks).min();
             for (_, delay) in &row.free {
-                let fsl_replay::FreeDelay::Tick(ticks) = delay else {
+                let fsl_replay_base::product_action::FreeDelay::Tick(ticks) = delay else {
                     return Err(fault("tick-policy-has-no-class-proposal").into());
                 };
                 least = Some(least.map_or(*ticks, |before| before.min(*ticks)));
@@ -9044,7 +9072,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 }
             }
             for (identity, delay) in &row.free {
-                if *delay == fsl_replay::FreeDelay::Tick(least) {
+                if *delay == fsl_replay_base::product_action::FreeDelay::Tick(least) {
                     tied.push(self.copy_schedule(identity)?);
                 }
             }
@@ -9636,809 +9664,39 @@ mod constraint_tests;
 #[cfg(test)]
 mod window_shape_tests;
 
-#[cfg(all(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 mod observer_tests;
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 mod source_prefix_tests;
+
+#[cfg(feature = "test-support")]
+pub(super) fn run_private_scenario<'model, S: super::private_scenarios::Scenario<'model>>(
+    name: &str,
+    scenario: &mut S,
+) -> bool {
+    source_prefix_tests::run_scenario(name, scenario)
+        || source_collections::run_scenario(name, scenario)
+        || elapsed_region::run_private_scenario(name, scenario)
+        || current_ready_tests::run_scenario(name, scenario)
+        || potential_enabled_tests::run_scenario(name, scenario)
+        || observer_tests::run_scenario(name, scenario)
+        || dynamic_chain_tests::run_scenario(name, scenario)
+        || complete_policy_tests::run_scenario(name, scenario)
+        || receipt_tests::run_scenario(name, scenario)
+}
 
 include!("digital_receipt_tests.rs");
 
-#[cfg(test)]
-mod current_ready_tests {
-    use super::*;
-    use filament_exact::{CancelCause, WorkScope};
-    use ix_trace_rs::trace;
+#[cfg(feature = "test-support")]
+mod current_ready_tests;
 
-    fn world() -> crate::timed_world::World {
-        let mut document: serde_json::Value =
-            serde_json::from_slice(&crate::timed_world::document(
-                &["x"],
-                &[
-                    ("a", &["late", "retried"]),
-                    ("b", &["phase"]),
-                    ("resume", &["phase"]),
-                    ("later", &[]),
-                ],
-            ))
-            .unwrap();
-        document["types"][1]["operations"][0]["params"] =
-            json!([crate::timed_world::boolean_parameter("a", "which")]);
-        let body = format!("{}\n\
-            pre A using v on M::Call::a {{ self.phase = 0 }}\n\
-            post TookA using v on M::Call::a {{ self.late = (pre(self.late) or not which) and self.retried = (pre(self.retried) or which) }}\n\
-            pre B using v on M::Call::b {{ true }}\n\
-            post TookB using v on M::Call::b {{ self.phase = 1 }}\n\
-            pre Resume using v on M::Call::resume {{ true }}\n\
-            post Resumed using v on M::Call::resume {{ self.phase = 0 }}\n\
-            pre Later using v on M::Call::later {{ self.x >= 0 ms }}\n\
-            post LaterSame using v on M::Call::later {{ true }}\n\
-            delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
-            delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
-            delay M::Call::resume ~ discrete {{ 1 ms: 1 }};\n\
-            delay M::Call::later ~ discrete {{ 2 ms: 1 }};\n\
-            workload Zero on M {{ weight Call::a = 0; weight Call::b = 0; weight Call::resume = 0; weight Call::later = 7; }}\n\
-            workload Unit on M {{ weight Call::a = 1; weight Call::b = 1; weight Call::resume = 0; weight Call::later = 7; }}\n\
-            workload Mixed on M {{ weight Call::a = 0; weight Call::b = 1; weight Call::resume = 0; weight Call::later = 7; }}\n\
-            probabilistic Q using inf on M under Unit on origin {{\
-            long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
-            crate::timed_world::DENSE);
-        crate::timed_world::world(
-            &serde_json::to_vec(&document).unwrap(),
-            crate::timed_hand_models::PROFILES,
-            &body,
-        )
-    }
+#[cfg(feature = "test-support")]
+mod potential_enabled_tests;
 
-    fn fraction(numerator: u64, denominator: u64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
-    }
-
-    fn identity<'a>(enabled: &'a [Enabled<'_>], operation: &str) -> &'a ScheduledIdentity {
-        &enabled
-            .iter()
-            .find(|choice| choice.identity.operation.contains(operation))
-            .expect("the native operation is enabled")
-            .identity
-    }
-
-    fn post<'a>(enabled: &'a [Enabled<'_>], selected: &ScheduledIdentity) -> &'a EnabledPost {
-        let choice = enabled
-            .iter()
-            .find(|choice| choice.identity == *selected)
-            .expect("the selected native identity is enabled");
-        assert_eq!(choice.draws.len(), 1);
-        assert_eq!(choice.draws[0].posts.len(), 1);
-        &choice.draws[0].posts[0]
-    }
-
-    #[trace("FR-204-AC-20", "FR-204-AC-45", "FSpec-FR-725-AC-20")]
-    #[test]
-    fn current_ready_zero_and_unit_keep_two_original_a_denominators_after_a_native_post() {
-        for admitted in [false, true] {
-            let world = world();
-            let system = world.system();
-            let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
-            let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
-            let initial = timed
-                .initial()
-                .expect("the fixture initial domain constructs")
-                .remove(0);
-            let cancel = Cancel::new();
-            let mut builder = configured(
-                &system,
-                timed,
-                claim,
-                &ExactProbLimits::default(),
-                &cancel,
-                Some(false),
-             crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
-            .unwrap();
-            let local = builder
-                .local(initial.discrete())
-                .unwrap_or_else(|_| panic!("native local"));
-            let enabled = builder
-                .enabled(&local, initial.discrete(), &vec![0; builder.caps.len()])
-                .unwrap_or_else(|_| panic!("native Ready choices"));
-            let original: Vec<_> = enabled
-                .iter()
-                .map(|choice| choice.identity.clone())
-                .collect();
-            let a: Vec<_> = original
-                .iter()
-                .filter(|id| id.operation.contains("Call/a"))
-                .cloned()
-                .collect();
-            assert_eq!(a.len(), 2, "two native scheduled parameter identities");
-            let b = identity(&enabled, "Call/b").clone();
-            assert!(original
-                .iter()
-                .any(|id| id.operation.contains("Call/later")));
-            let due = vec![a[0].clone(), a[1].clone(), b.clone()];
-            let after_a = post(&enabled, &a[0]);
-            let local_after_a = builder
-                .local(&after_a.model)
-                .unwrap_or_else(|_| panic!("native A post local"));
-            let after = builder
-                .enabled(&local_after_a, &after_a.model, &after_a.clocks)
-                .unwrap_or_else(|_| panic!("native A post choices"));
-            assert!(after.iter().any(|choice| choice.identity == a[1]));
-            let remaining = vec![a[1].clone(), b];
-            let work = WorkScope::new(system.meter_limits());
-            let mut meter = work.meter();
-            let mut storage = 23;
-            if admitted {
-                let bound = builder.max_working_bytes;
-                let admission =
-                    ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
-                builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
-                builder.working_bytes = None;
-            }
-            for name in ["Zero", "Unit"] {
-                let workload = system.input().probabilistic.workload(name).unwrap();
-                assert_eq!(
-                    builder
-                        .current_ready_probabilities(workload, &original, &due, &enabled)
-                        .unwrap_or_else(|_| panic!("initial native shares")),
-                    vec![fraction(1, 4), fraction(1, 4), fraction(1, 2)]
-                );
-                assert_eq!(builder.current_ready_probabilities(workload, &original, &remaining, &after)
-                    .unwrap_or_else(|_| panic!("remaining native shares")),
-                    vec![fraction(1,3), fraction(2,3)],
-                    "remaining counts would incorrectly give halves; outside-due weight7 contributes nothing");
-            }
-            drop(builder);
-            if admitted {
-                assert!(storage > 23);
-                assert!(work.consumed_work() > 0);
-            }
-        }
-    }
-
-    #[trace("FR-204-AC-20", "FSpec-FR-725-AC-20")]
-    #[test]
-    fn current_ready_positive_exhaustion_and_native_disable_reenable_preserve_due_order() {
-        let world = world();
-        let system = world.system();
-        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
-        let initial = timed
-            .initial()
-            .expect("the fixture initial domain constructs")
-            .remove(0);
-        let cancel = Cancel::new();
-        let mut builder = configured(
-            &system,
-            timed,
-            claim,
-            &ExactProbLimits::default(),
-            &cancel,
-            Some(false),
-            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
-        )
-        .unwrap();
-        let local = builder
-            .local(initial.discrete())
-            .unwrap_or_else(|_| panic!("native local"));
-        let enabled = builder
-            .enabled(&local, initial.discrete(), &vec![0; builder.caps.len()])
-            .unwrap_or_else(|_| panic!("native Ready choices"));
-        let original: Vec<_> = enabled
-            .iter()
-            .map(|choice| choice.identity.clone())
-            .collect();
-        let a: Vec<_> = original
-            .iter()
-            .filter(|id| id.operation.contains("Call/a"))
-            .cloned()
-            .collect();
-        assert_eq!(a.len(), 2);
-        let b = identity(&enabled, "Call/b").clone();
-        let resume = identity(&enabled, "Call/resume").clone();
-        let due = vec![a[0].clone(), a[1].clone(), b.clone(), resume.clone()];
-        let workload = system.input().probabilistic.workload("Mixed").unwrap();
-        assert_eq!(
-            builder
-                .current_ready_probabilities(workload, &original, &due, &enabled)
-                .unwrap_or_else(|_| panic!("positive B suppresses the zeros")),
-            vec![zero(), zero(), one(), zero()]
-        );
-        let after_b = post(&enabled, &b);
-        let local_b = builder
-            .local(&after_b.model)
-            .unwrap_or_else(|_| panic!("native B post local"));
-        let disabled = builder
-            .enabled(&local_b, &after_b.model, &after_b.clocks)
-            .unwrap_or_else(|_| panic!("native B post choices"));
-        assert!(!disabled.iter().any(|choice| a.contains(&choice.identity)));
-        let rest = vec![a[0].clone(), a[1].clone(), resume.clone()];
-        assert_eq!(
-            builder
-                .current_ready_probabilities(workload, &original, &rest, &disabled)
-                .unwrap_or_else(|_| panic!("disabled due gets no fallback mass")),
-            vec![zero(), zero(), one()]
-        );
-        assert_eq!(
-            builder
-                .current_ready_probabilities(workload, &original, &a, &disabled)
-                .unwrap_or_else(|_| panic!("all disabled due")),
-            vec![zero(), zero()]
-        );
-        let after_resume = post(&disabled, &resume);
-        let local_resume = builder
-            .local(&after_resume.model)
-            .unwrap_or_else(|_| panic!("native resume post local"));
-        let reenabled = builder
-            .enabled(&local_resume, &after_resume.model, &after_resume.clocks)
-            .unwrap_or_else(|_| panic!("native resume post choices"));
-        assert!(a
-            .iter()
-            .all(|id| reenabled.iter().any(|choice| choice.identity == *id)));
-        assert_eq!(
-            builder
-                .current_ready_probabilities(workload, &original, &a, &reenabled)
-                .unwrap_or_else(|_| panic!("positive due exhausted; zero due resumes")),
-            vec![fraction(1, 2), fraction(1, 2)]
-        );
-        assert_eq!(
-            builder
-                .current_ready_probabilities(workload, &original, &a[1..], &reenabled)
-                .unwrap_or_else(|_| panic!("one remaining zero identity")),
-            vec![one()]
-        );
-    }
-
-    #[trace("FR-204-AC-20")]
-    #[test]
-    fn current_ready_rejects_enabled_foreign_parameter_identity_of_the_same_operation() {
-        let world = world();
-        let system = world.system();
-        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
-        let initial = timed
-            .initial()
-            .expect("the fixture initial domain constructs")
-            .remove(0);
-        let cancel = Cancel::new();
-        let mut builder = configured(
-            &system,
-            timed,
-            claim,
-            &ExactProbLimits::default(),
-            &cancel,
-            Some(false),
-            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
-        )
-        .unwrap();
-        let local = builder
-            .local(initial.discrete())
-            .unwrap_or_else(|_| panic!("native local"));
-        let enabled = builder
-            .enabled(&local, initial.discrete(), &vec![0; builder.caps.len()])
-            .unwrap_or_else(|_| panic!("native Ready choices"));
-        let a: Vec<_> = enabled
-            .iter()
-            .filter(|choice| choice.identity.operation.contains("Call/a"))
-            .map(|choice| choice.identity.clone())
-            .collect();
-        assert_eq!(a.len(), 2);
-        assert_ne!(
-            a[0], a[1],
-            "native full identities differ while the operation is the same"
-        );
-        let workload = system.input().probabilistic.workload("Unit").unwrap();
-        assert!(matches!(
-            builder.current_ready_probabilities(workload, &a[..1], &a[1..], &enabled),
-            Err(Halt::Refusal(ProductRefusal::Internal(_)))
-        ));
-    }
-
-    #[trace("FR-204-AC-45", "FR-877-AC-10")]
-    #[test]
-    fn current_ready_preserves_original_storage_work_and_first_cancel_prefixes() {
-        for case in 0..3 {
-            let world = world();
-            let system = world.system();
-            let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
-            let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
-            let initial = timed
-                .initial()
-                .expect("the fixture initial domain constructs")
-                .remove(0);
-            let cancel = Cancel::new();
-            let mut builder = configured(
-                &system,
-                timed,
-                claim,
-                &ExactProbLimits::default(),
-                &cancel,
-                Some(false),
-             crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
-            .unwrap();
-            let local = builder
-                .local(initial.discrete())
-                .unwrap_or_else(|_| panic!("native local"));
-            let enabled = builder
-                .enabled(&local, initial.discrete(), &vec![0; builder.caps.len()])
-                .unwrap_or_else(|_| panic!("native Ready choices"));
-            let original: Vec<_> = enabled
-                .iter()
-                .map(|choice| choice.identity.clone())
-                .collect();
-            let due = vec![identity(&enabled, "Call/b").clone()];
-            let workload = system.input().probabilistic.workload("Unit").unwrap();
-            let mut scalar = system.meter_limits();
-            if case == 1 {
-                scalar.work_units = 5;
-            }
-            let work = WorkScope::new(scalar);
-            if case == 1 {
-                work.meter()
-                    .charge(
-                        filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                            .work(Integer::from(5_u64)),
-                    )
-                    .unwrap();
-            }
-            let mut meter = work.meter();
-            let mut storage = 19;
-            let bound = if case == 0 {
-                19
-            } else {
-                builder.max_working_bytes
-            };
-            if case == 2 {
-                cancel.cancel(CancelCause::Deadline);
-                cancel.cancel(CancelCause::Requested);
-            }
-            let admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
-            builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
-            builder.working_bytes = None;
-            let refusal = builder
-                .current_ready_probabilities(workload, &original, &due, &enabled)
-                .expect_err("the original prefix stops before a probability vector is returned");
-            match (case, refusal) {
-                (
-                    0,
-                    Halt::Refusal(ProductRefusal::Stopped(ProductStop::Limit {
-                        limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                        value: 19,
-                    })),
-                ) => {}
-                (1, Halt::Refusal(ProductRefusal::PredicateRefused(outcome))) => {
-                    let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome
-                    else {
-                        panic!("the original work limit outcome is retained")
-                    };
-                    assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits)
-                }
-                (
-                    2,
-                    Halt::Refusal(ProductRefusal::Stopped(ProductStop::Cancelled(
-                        CancelCause::Deadline,
-                    ))),
-                ) => {}
-                _ => panic!("the native first cause survives"),
-            }
-            drop(builder);
-            assert_eq!(storage, 19);
-            match case {
-                0 => assert!(work.consumed_work() > 0),
-                1 => assert_eq!(work.consumed_work(), 5),
-                2 => assert_eq!(work.consumed_work(), 0),
-                _ => unreachable!(),
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod potential_enabled_tests {
-    use super::*;
-    use filament_exact::{CancelCause, WorkScope};
-    use ix_trace_rs::trace;
-
-    fn mixed_world(reset: bool) -> crate::timed_world::World {
-        crate::timed_world::mixed_due_draw_world(crate::timed_hand_models::PROFILES, reset)
-    }
-
-    fn choice<'a, 'local>(choices: &'a [Enabled<'local>], operation: &str) -> &'a Enabled<'local> {
-        choices
-            .iter()
-            .find(|choice| choice.identity.operation.contains(operation))
-            .expect("the native operation is offered")
-    }
-
-    fn not_markov<T>(result: Step<T>) -> Box<NotMarkov> {
-        match result {
-            Err(Halt::Refusal(ProductRefusal::NotMarkov(cause)))
-            | Err(Halt::Refusal(ProductRefusal::NotMarkovOutput(cause, _))) => cause,
-            _ => panic!("the original native NotMarkov diagnostic is required"),
-        }
-    }
-
-    #[trace("FR-187-AC-3", "FR-204-AC-20", "FR-204-AC-45")]
-    #[test]
-    fn potential_enabled_retains_later_mixed_draws_until_positive_selection() {
-        for reset in [false, true] {
-            let world = mixed_world(reset);
-            let system = world.system();
-            let claim = crate::test_claims::claim_refs(world.package.checker_record())[0];
-            let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
-            let initial = timed
-                .initial()
-                .expect("the fixture initial domain constructs")
-                .remove(0);
-            let fire = timed.delay(&initial, &one()).unwrap().unwrap();
-            let cancel = Cancel::new();
-            let mut builder = configured(
-                &system,
-                timed,
-                claim,
-                &ExactProbLimits::default(),
-                &cancel,
-                Some(false),
-             crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
-            .unwrap();
-            let local = builder
-                .local(fire.discrete())
-                .unwrap_or_else(|_| panic!("native Fire local"));
-            let clocks = builder
-                .digital(fire.clocks())
-                .unwrap_or_else(|_| panic!("native Fire clocks"));
-            let initial_choices = builder
-                .enabled(&local, fire.discrete(), &clocks)
-                .unwrap_or_else(|_| panic!("the original Ready draw law is complete"));
-            let original: Vec<_> = initial_choices
-                .iter()
-                .map(|choice| choice.identity.clone())
-                .collect();
-            let a = choice(&initial_choices, "Call/a");
-            builder
-                .validate_current_posts(fire.discrete(), a)
-                .unwrap_or_else(|_| panic!("A has one native post"));
-            let after_a = &a.draws[0].posts[0];
-            let local_a = builder
-                .local(&after_a.model)
-                .unwrap_or_else(|_| panic!("native A post local"));
-            let potential = builder
-                .potential_enabled(&local_a, &after_a.model, &after_a.clocks)
-                .unwrap_or_else(|_| panic!("inventory must not select B"));
-            let b = choice(&potential, "Call/b");
-            let c = choice(&potential, "Call/c");
-            assert_eq!(
-                b.draws.len(),
-                2,
-                "both positive native random draws survive inventory"
-            );
-            assert!(
-                b.draws
-                    .iter()
-                    .all(|draw| draw.probability
-                        == Rational::new(1_u64.into(), 2_u64.into()).unwrap())
-            );
-            assert!(
-                b.draws.iter().any(|draw| draw.posts.len() == 1),
-                "the favorable actual draw is legal"
-            );
-            let due = vec![b.identity.clone(), c.identity.clone()];
-            let workload = system.input().probabilistic.workload("W").unwrap();
-            assert_eq!(
-                builder
-                    .current_ready_probabilities(workload, &original, &due, &potential)
-                    .unwrap_or_else(|_| panic!("potential positive PM2 shares")),
-                vec![Rational::new(1_u64.into(), 2_u64.into()).unwrap(); 2]
-            );
-            let selected = builder.validate_current_posts(&after_a.model, b);
-            if reset {
-                assert!(b.draws.iter().all(|draw| draw.posts.len() == 1));
-                selected
-                    .unwrap_or_else(|_| panic!("native reset makes every positive B draw legal"));
-                let ordinary = builder
-                    .enabled(&local_a, &after_a.model, &after_a.clocks)
-                    .unwrap_or_else(|_| panic!("ordinary complete sibling"));
-                assert_eq!(choice(&ordinary, "Call/b").draws.len(), 2);
-            } else {
-                let blocked = b.draws.iter().find(|draw| draw.posts.is_empty()).unwrap();
-                let cause = not_markov(selected);
-                assert_eq!(cause.transition, b.identity);
-                assert_eq!(&cause.drawn_transition, blocked.transition);
-                assert!(fsl_eval::simulation::model::same_values(
-                    &cause.random,
-                    &blocked.random
-                ));
-                assert_eq!(cause.post_states, 0);
-                assert!(cause.post_state_examples.is_empty());
-                assert_eq!(
-                    cause.state,
-                    system
-                        .state_key(&after_a.model, IdentityLimits::default())
-                        .unwrap()
-                        .1
-                );
-                let ordinary =
-                    not_markov(builder.enabled(&local_a, &after_a.model, &after_a.clocks));
-                assert_eq!(
-                    ordinary, cause,
-                    "ordinary still reports its original first empty draw"
-                );
-            }
-        }
-    }
-
-    #[trace("FR-204-AC-20")]
-    #[test]
-    fn potential_enabled_zero_suppressed_or_unselected_mixed_identity_can_be_disabled() {
-        let world = mixed_world(false);
-        let system = world.system();
-        let claim = crate::test_claims::claim_refs(world.package.checker_record())[0];
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
-        let initial = timed
-            .initial()
-            .expect("the fixture initial domain constructs")
-            .remove(0);
-        let fire = timed.delay(&initial, &one()).unwrap().unwrap();
-        let cancel = Cancel::new();
-        let mut builder = configured(
-            &system,
-            timed,
-            claim,
-            &ExactProbLimits::default(),
-            &cancel,
-            Some(false),
-            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
-        )
-        .unwrap();
-        let local = builder
-            .local(fire.discrete())
-            .unwrap_or_else(|_| panic!("native Fire local"));
-        let clocks = builder
-            .digital(fire.clocks())
-            .unwrap_or_else(|_| panic!("native Fire clocks"));
-        let initial_choices = builder
-            .enabled(&local, fire.discrete(), &clocks)
-            .unwrap_or_else(|_| panic!("native original law"));
-        let original: Vec<_> = initial_choices
-            .iter()
-            .map(|choice| choice.identity.clone())
-            .collect();
-        let after_a = &choice(&initial_choices, "Call/a").draws[0].posts[0];
-        let local_a = builder
-            .local(&after_a.model)
-            .unwrap_or_else(|_| panic!("native A post local"));
-        let potential = builder
-            .potential_enabled(&local_a, &after_a.model, &after_a.clocks)
-            .unwrap_or_else(|_| panic!("mixed inventory remains available"));
-        let b = choice(&potential, "Call/b");
-        let c = choice(&potential, "Call/c");
-        assert!(b.draws.iter().any(|draw| draw.posts.is_empty()));
-        let due = vec![b.identity.clone(), c.identity.clone()];
-        let quiet = system.input().probabilistic.workload("Quiet").unwrap();
-        assert_eq!(
-            builder
-                .current_ready_probabilities(quiet, &original, &due, &potential)
-                .unwrap_or_else(|_| panic!("zero B is suppressed before strict validation")),
-            vec![zero(), one()]
-        );
-        builder
-            .validate_current_posts(&after_a.model, c)
-            .unwrap_or_else(|_| panic!("selecting C does not validate unselected B"));
-        let after_c = &c.draws[0].posts[0];
-        let local_c = builder
-            .local(&after_c.model)
-            .unwrap_or_else(|_| panic!("native C post local"));
-        let unavailable = builder
-            .potential_enabled(&local_c, &after_c.model, &after_c.clocks)
-            .unwrap_or_else(|_| panic!("all-empty B is omitted after C's real disabling post"));
-        assert!(!unavailable
-            .iter()
-            .any(|choice| choice.identity == b.identity));
-        let ordinary = builder
-            .enabled(&local_c, &after_c.model, &after_c.clocks)
-            .unwrap_or_else(|_| panic!("ordinary also omits entirely unavailable B"));
-        assert!(!ordinary.iter().any(|choice| choice.identity == b.identity));
-        assert_eq!(
-            builder
-                .current_ready_probabilities(
-                    quiet,
-                    &original,
-                    std::slice::from_ref(&b.identity),
-                    &unavailable
-                )
-                .unwrap_or_else(|_| panic!("disabled due is neutral")),
-            vec![zero()]
-        );
-    }
-
-    #[trace("FR-187-AC-3", "FR-204-AC-20", "FR-204-AC-43")]
-    #[test]
-    fn potential_enabled_preserves_two_native_posts_and_selected_workload_refuses_them() {
-        let body = format!(
-            "{}\n\
-            pre Fork using v on M::Call::fork {{ self.x >= 0 ms }}\n\
-            post Forked using v on M::Call::fork {{ true }}\n\
-            workload W on M {{ weight Call::fork = 1; }}\n\
-            probabilistic Q using inf on M under W on origin {{\
-            long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
-            crate::timed_world::DENSE
-        );
-        let world = crate::timed_world::world(
-            &crate::timed_world::document(&["x"], &[("fork", &["late"])]),
-            crate::timed_hand_models::PROFILES,
-            &body,
-        );
-        let system = world.system();
-        let claim = crate::test_claims::claim_refs(world.package.checker_record())[0];
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
-        let initial = timed
-            .initial()
-            .expect("the fixture initial domain constructs")
-            .remove(0);
-        let cancel = Cancel::new();
-        let mut builder = configured(
-            &system,
-            timed,
-            claim,
-            &ExactProbLimits::default(),
-            &cancel,
-            Some(false),
-            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
-        )
-        .unwrap();
-        let local = builder
-            .local(initial.discrete())
-            .unwrap_or_else(|_| panic!("native nondeterministic local"));
-        let clocks = builder
-            .digital(initial.clocks())
-            .unwrap_or_else(|_| panic!("native initial clocks"));
-        let ordinary = builder
-            .enabled(&local, initial.discrete(), &clocks)
-            .unwrap_or_else(|_| panic!("ordinary permits scheduler post alternatives"));
-        let potential = builder
-            .potential_enabled(&local, initial.discrete(), &clocks)
-            .unwrap_or_else(|_| panic!("potential retains every post alternative"));
-        let fork = choice(&potential, "Call/fork");
-        assert_eq!(fork.draws.len(), 1);
-        assert_eq!(
-            fork.draws[0].posts.len(),
-            2,
-            "an unconstrained modified native Boolean gives two posts"
-        );
-        assert_eq!(choice(&ordinary, "Call/fork").draws[0].posts.len(), 2);
-        let cause = not_markov(builder.validate_current_posts(initial.discrete(), fork));
-        assert_eq!(cause.transition, fork.identity);
-        assert_eq!(cause.post_states, 2);
-        assert_eq!(
-            cause.post_state_examples,
-            fork.draws[0]
-                .posts
-                .iter()
-                .map(|post| system
-                    .state_key(&post.model, IdentityLimits::default())
-                    .unwrap()
-                    .1)
-                .collect::<Vec<_>>()
-        );
-    }
-
-    #[trace("FR-204-AC-45", "FR-877-AC-10")]
-    #[test]
-    fn potential_enabled_and_selected_validation_preserve_original_stop_prefixes() {
-        for potential in [false, true] {
-            for case in 0..3 {
-                let world = mixed_world(false);
-                let system = world.system();
-                let claim = crate::test_claims::claim_refs(world.package.checker_record())[0];
-                let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
-                let initial = timed
-                    .initial()
-                    .expect("the fixture initial domain constructs")
-                    .remove(0);
-                let cancel = Cancel::new();
-                let mut builder = configured(
-                    &system,
-                    timed,
-                    claim,
-                    &ExactProbLimits::default(),
-                    &cancel,
-                    Some(false),
-                 crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations)
-                .unwrap();
-                let local = builder
-                    .local(initial.discrete())
-                    .unwrap_or_else(|_| panic!("native local before stop"));
-                let clocks = builder
-                    .digital(initial.clocks())
-                    .unwrap_or_else(|_| panic!("native clocks before stop"));
-                let offered = builder
-                    .potential_enabled(&local, initial.discrete(), &clocks)
-                    .unwrap_or_else(|_| panic!("native offered choices before stop"));
-                let c = choice(&offered, "Call/c");
-                let mut limits = system.meter_limits();
-                if case == 1 {
-                    limits.work_units = 5;
-                }
-                let work = WorkScope::new(limits);
-                if case == 1 {
-                    work.meter()
-                        .charge(
-                            filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                                .work(Integer::from(5_u64)),
-                        )
-                        .unwrap();
-                }
-                let mut meter = work.meter();
-                let mut storage = 17;
-                if case == 2 {
-                    cancel.cancel(CancelCause::Deadline);
-                    cancel.cancel(CancelCause::Requested);
-                }
-                let admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, 17, &cancel);
-                builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
-                builder.working_bytes = None;
-                let result = if potential {
-                    builder.potential_enabled(&local, initial.discrete(), &clocks)
-                } else {
-                    builder.enabled(&local, initial.discrete(), &clocks)
-                };
-                match (case, result) {
-                    (
-                        0,
-                        Err(Halt::Refusal(ProductRefusal::Stopped(ProductStop::Limit {
-                            limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                            value: 17,
-                        }))),
-                    ) => {}
-                    (
-                        2,
-                        Err(Halt::Refusal(ProductRefusal::Stopped(ProductStop::Cancelled(
-                            CancelCause::Deadline,
-                        )))),
-                    ) => {}
-                    (1, Err(Halt::Refusal(ProductRefusal::PredicateRefused(outcome)))) => {
-                        let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) =
-                            *outcome
-                        else {
-                            panic!("the original work limit outcome is retained")
-                        };
-                        assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits)
-                    }
-                    _ => panic!("the collector retains its original first stop"),
-                }
-                if case == 2 {
-                    assert!(matches!(
-                        builder.validate_current_posts(initial.discrete(), c),
-                        Err(Halt::Refusal(ProductRefusal::Stopped(
-                            ProductStop::Cancelled(CancelCause::Deadline)
-                        )))
-                    ));
-                }
-                if case == 1 {
-                    match builder.validate_current_posts(initial.discrete(), c) {
-                        Err(Halt::Refusal(ProductRefusal::PredicateRefused(outcome))) => {
-                            let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) =
-                                *outcome
-                            else {
-                                panic!("the original work limit outcome is retained")
-                            };
-                            assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits)
-                        }
-                        _ => panic!("selected validation preserves the original exhausted work"),
-                    }
-                }
-                drop(builder);
-                assert_eq!(storage, 17);
-                if case == 1 {
-                    assert_eq!(work.consumed_work(), 5);
-                }
-            }
-        }
-    }
-}
-
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 mod dynamic_chain_tests;
 
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 mod complete_policy_tests;
 
 #[cfg(test)]

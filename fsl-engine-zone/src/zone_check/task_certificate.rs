@@ -17,10 +17,12 @@ use filament_exact::Integer;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ClockRole, TaskAutomaton, TaskProductSystem};
 use fsl_eval::simulation::StateKey;
-use fsl_replay::{
-    CertEdge, DivergenceWitness, DivergentTarget, StoredCertNode, StoredZone,
-    StoredZoneCertificate, TaskClockCeiling, TaskDiagonalConstraint, TaskDiagonalOperator,
-    TaskProductCertificate, TaskSubtraction,
+use fsl_replay_base::certificate::task_product::vocabulary::{
+    TaskClockCeiling, TaskDiagonalConstraint, TaskDiagonalOperator, TaskProductCertificate,
+    TaskSubtraction,
+};
+use fsl_replay_base::certificate::zone_certificate::vocabulary::{
+    CertEdge, DivergenceWitness, DivergentTarget, StoredCertNode, StoredZone, StoredZoneCertificate,
 };
 use num_bigint::BigInt;
 
@@ -345,7 +347,7 @@ pub fn task_product_certificate(
     Ok(StoredZoneCertificate {
         obligation,
         scale: Integer::from_big(graph.scale.clone()),
-        lu_bounds: fsl_replay::LuBounds {
+        lu_bounds: fsl_replay_base::certificate::zone_certificate::vocabulary::LuBounds {
             lower: Vec::new(),
             upper: Vec::new(),
         },
@@ -561,7 +563,9 @@ fn erase_loops(
 #[cfg(test)]
 mod tests {
     use super::{canonical, erase_loops};
-    use fsl_replay::{DivergenceWitness, DivergentTarget};
+    use fsl_replay_base::certificate::zone_certificate::vocabulary::{
+        DivergenceWitness, DivergentTarget,
+    };
 
     /// Edges 0: A->B, 1: B->A, 2: A->C, 3: C->A, 4: B->B (nodes A=0, B=1, C=2).
     const ENDS: [(usize, usize); 5] = [(0, 1), (1, 0), (0, 2), (2, 0), (1, 1)];

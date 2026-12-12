@@ -3,7 +3,7 @@
 
 use fsl_replay::{
     ClaimClock, DigitalProductKeyInput, DigitalTail, ExactProbabilityGraphError, MonitorMember,
-    ProbabilityProductKey, RegionKey,
+    NativeRegionKey, ProbabilityProductKey, RegionKey,
 };
 use ix_trace_rs::trace;
 use serde_json::Value;

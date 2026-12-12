@@ -2,6 +2,7 @@
 //! Hand-derived reset-position ratios and adverse source/certificate controls.
 
 use super::*;
+use fsl_replay::NativeRegionKey;
 
 mod strict_endpoints;
 

@@ -2,8 +2,6 @@
 //! FR-920's shared General region control and complete-key wire admission.
 //! These codecs establish no source geometry, probability law or sharpness.
 
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
-use fsl_replay_base::product_action::ScheduleExt as _;
 use super::ModelKeyScope;
 use super::{ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityProductKey};
 use crate::Schedule;
@@ -11,6 +9,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use fsl_eval::simulation::model::ModelKeyError;
+pub use fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl;
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
+use fsl_replay_base::product_action::ScheduleExt as _;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -29,69 +30,6 @@ pub use envelope::{
     write_general_long_run_reset_probability_certificate, GeneralLongRunDocument,
     ProbabilityLimitReading,
 };
-
-/// The seven closed General monitor stages. References retain complete native
-/// keys; schedules retain their original raw canonical owner.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum GeneralLongRunControl {
-    /// An original actual position.
-    Ready {
-        /// Predicate held at this position.
-        held: bool,
-    },
-    /// Free waiting before the current plan is committed.
-    Free {
-        /// Predicate inherited from the actual position.
-        held: bool,
-        /// The original ready position, never a later free-wait position.
-        ready: ProbabilityProductKey,
-    },
-    /// The full current Given vector, public before any free proposal.
-    Given {
-        /// Predicate inherited from the actual position.
-        held: bool,
-        /// Original ready position.
-        ready: ProbabilityProductKey,
-        /// Complete Given vector in strictly increasing Schedule order.
-        given: Vec<(Schedule, u64)>,
-    },
-    /// Committed original minimum tie at the actual pre-fire corner.
-    Fire {
-        /// Predicate inherited from the actual position.
-        held: bool,
-        /// Original ready position.
-        ready: ProbabilityProductKey,
-        /// Immutable complete Given vector.
-        given: Vec<(Schedule, u64)>,
-        /// Original nonempty minimum tie in strictly increasing Schedule order.
-        tie: Vec<Schedule>,
-    },
-    /// Physical waiting under one committed plan.
-    Wait {
-        /// Predicate inherited from the actual position.
-        held: bool,
-        /// Immutable target fire key.
-        fire: ProbabilityProductKey,
-    },
-    /// Remaining due identities, retaining the original fire law.
-    Tied {
-        /// Predicate at the latest actual position.
-        held: bool,
-        /// Original fire key, never a previous tied key.
-        fire: ProbabilityProductKey,
-        /// Nonempty remaining due identities in strictly increasing order.
-        remaining: Vec<Schedule>,
-    },
-    /// One selected operation with its public pending draw in the key.
-    Operation {
-        /// Predicate inherited from the physical pre-position.
-        held: bool,
-        /// Complete physical pre-position.
-        physical_pre: ProbabilityProductKey,
-        /// Original operation identity, including nonrandom arguments.
-        identity: Box<Schedule>,
-    },
-}
 
 #[derive(Clone, Copy)]
 enum Stage {
@@ -138,7 +76,71 @@ impl Stage {
     }
 }
 
-impl GeneralLongRunControl {
+/// Native copy and codec operations retained by replay.
+pub trait NativeGeneralLongRunControl: Sized {
+    /// Copy every owned control member through the original caller's key
+    /// admission and the existing canonical Schedule constructor.
+    ///
+    /// # Errors
+    /// Original work, storage, capacity, encoding and cancellation refusals.
+    /// As in ordinary Clone, the admitted operation's Box allocation remains
+    /// subject to the host allocator's behavior.
+    fn clone_with_budget(
+        &self,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, ModelKeyError>;
+
+    /// Validate and write the closed monitor. Complete references are admitted
+    /// structurally; source membership and immutable-law comparison are separate.
+    fn to_json(&self) -> Result<Value, ProbabilityDocumentError>;
+
+    /// Read a closed General monitor using the caller's existing byte limits.
+    /// No field here authenticates a source clock, draw or probability law.
+    fn from_json(
+        value: &Value,
+        limits: ProbabilityDocumentLimits,
+    ) -> Result<Self, ProbabilityDocumentError>;
+
+    /// Admit an existing complete General key's canonical octets and return its
+    /// typed monitor. Original binding and activation bytes are retained.
+    fn from_key(
+        key: &ProbabilityProductKey,
+        limits: ProbabilityDocumentLimits,
+    ) -> Result<Self, ProbabilityDocumentError>;
+
+    /// Read a native key's typed control under its original caller admission.
+    ///
+    /// # Errors
+    /// Original caller denial, cancellation, byte limits and malformed syntax.
+    fn from_key_with_budget(
+        key: &ProbabilityProductKey,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, ModelKeyError>;
+
+    /// Read complete unpadded KeyText through the existing eight-slot native
+    /// owner, with this family's explicit admission instead of legacy admission.
+    fn read_key(
+        text: &str,
+        limits: ProbabilityDocumentLimits,
+    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>;
+
+    /// Read a complete General key under the original caller's key admission.
+    ///
+    /// # Errors
+    /// Caller denial, cancellation and canonical representation failures remain distinct.
+    fn read_key_with_budget(
+        text: &str,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<ProbabilityProductKey, ModelKeyError>;
+}
+
+impl NativeGeneralLongRunControl for GeneralLongRunControl {
     /// Copy every owned control member through the original caller's key
     /// admission and the existing canonical Schedule constructor.
     ///
@@ -147,7 +149,7 @@ impl GeneralLongRunControl {
     /// As in ordinary Clone, the admitted operation's Box allocation remains
     /// subject to the host allocator's behavior.
     #[implements("FR-204-AC-45")]
-    pub fn clone_with_budget(
+    fn clone_with_budget(
         &self,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
@@ -239,31 +241,17 @@ impl GeneralLongRunControl {
         Ok(copied)
     }
 
-    /// The held predicate; an inactive instance uses the false sentinel.
-    #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
-    pub fn held(&self) -> bool {
-        match self {
-            Self::Ready { held }
-            | Self::Free { held, .. }
-            | Self::Given { held, .. }
-            | Self::Fire { held, .. }
-            | Self::Wait { held, .. }
-            | Self::Tied { held, .. }
-            | Self::Operation { held, .. } => *held,
-        }
-    }
-
     /// Validate and write the closed monitor. Complete references are admitted
     /// structurally; source membership and immutable-law comparison are separate.
     #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
-    pub fn to_json(&self) -> Result<Value, ProbabilityDocumentError> {
+    fn to_json(&self) -> Result<Value, ProbabilityDocumentError> {
         let bytes = with_default_admission(transport_limits(), |scope| {
             let bytes = scope.encode(&ControlEvents {
                 control: self,
                 bytes: scope.identity.input_bytes,
             })?;
             let parsed = scope.read(&bytes)?;
-            Self::from_node_with_scope(parsed.root(), scope)?;
+            from_node_with_scope(parsed.root(), scope)?;
             Ok(bytes)
         })?;
         serde_json::from_slice(&bytes).map_err(|_| ProbabilityDocumentError::Malformed)
@@ -272,14 +260,14 @@ impl GeneralLongRunControl {
     /// Read a closed General monitor using the caller's existing byte limits.
     /// No field here authenticates a source clock, draw or probability law.
     #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
-    pub fn from_json(
+    fn from_json(
         value: &Value,
         limits: ProbabilityDocumentLimits,
     ) -> Result<Self, ProbabilityDocumentError> {
         with_default_admission(limits, |scope| {
             let bytes = scope.encode(value)?;
             let parsed = scope.read(&bytes)?;
-            Self::from_node_with_scope(parsed.root(), scope)
+            from_node_with_scope(parsed.root(), scope)
         })
     }
 
@@ -287,7 +275,7 @@ impl GeneralLongRunControl {
     /// typed monitor. Original binding and activation bytes are retained.
     #[implements("FR-920-AC-11", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
     #[implements("FR-921-AC-32")]
-    pub fn from_key(
+    fn from_key(
         key: &ProbabilityProductKey,
         limits: ProbabilityDocumentLimits,
     ) -> Result<Self, ProbabilityDocumentError> {
@@ -302,7 +290,7 @@ impl GeneralLongRunControl {
     /// # Errors
     /// Original caller denial, cancellation, byte limits and malformed syntax.
     #[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
-    pub fn from_key_with_budget(
+    fn from_key_with_budget(
         key: &ProbabilityProductKey,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
@@ -317,7 +305,7 @@ impl GeneralLongRunControl {
     /// owner, with this family's explicit admission instead of legacy admission.
     #[implements("FR-920-AC-11", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
     #[implements("FR-921-AC-32")]
-    pub fn read_key(
+    fn read_key(
         text: &str,
         limits: ProbabilityDocumentLimits,
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
@@ -331,7 +319,7 @@ impl GeneralLongRunControl {
     /// # Errors
     /// Caller denial, cancellation and canonical representation failures remain distinct.
     #[implements("FR-920-AC-11", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
-    pub fn read_key_with_budget(
+    fn read_key_with_budget(
         text: &str,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
@@ -339,94 +327,97 @@ impl GeneralLongRunControl {
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
         read_key_with_scope(text, &ModelKeyScope::new(identity, budget, cancel)).map(|(key, _)| key)
     }
+}
 
-    #[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
-    pub(crate) fn from_node_with_scope(
-        node: NodeRef<'_>,
-        scope: &ModelKeyScope<'_>,
-    ) -> Result<Self, ModelKeyError> {
-        scope.work(1)?;
-        let Node::Array(parts) = node.node() else {
-            return Err(bad_control());
-        };
-        let part = |index| parts.clone().nth(index).ok_or_else(bad_control);
-        if !matches!(part(0)?.node(), Node::String("delay-long-run")) {
-            return Err(bad_control());
-        }
-        let Node::String(stage) = part(1)?.node() else {
-            return Err(bad_control());
-        };
-        let stage = Stage::read(stage)?;
-        if parts.len() != stage.arity() {
-            return Err(bad_control());
-        }
-        let Node::Bool(held) = part(2)?.node() else {
-            return Err(bad_control());
-        };
-        if matches!(stage, Stage::Ready) {
-            return Ok(Self::Ready { held });
-        }
-        let Node::String(text) = part(3)?.node() else {
-            return Err(bad_control());
-        };
-        let (reference, control) = read_key_with_scope(text, scope)?;
-        match stage {
-            Stage::Free | Stage::Given | Stage::Fire if !matches!(control, Self::Ready { .. }) => {
-                return Err(bad_control())
-            }
-            Stage::Wait | Stage::Tied if !matches!(control, Self::Fire { .. }) => {
-                return Err(bad_control())
-            }
-            _ => {}
-        }
-        Ok(match stage {
-            Stage::Ready => return Err(bad_control()),
-            Stage::Free => Self::Free {
-                held,
-                ready: reference,
-            },
-            Stage::Given => Self::Given {
-                held,
-                ready: reference,
-                given: given_from_node(part(4)?, scope)?,
-            },
-            Stage::Fire => Self::Fire {
-                held,
-                ready: reference,
-                given: given_from_node(part(4)?, scope)?,
-                tie: due_from_node(part(5)?, scope)?,
-            },
-            Stage::Wait => Self::Wait {
-                held,
-                fire: reference,
-            },
-            Stage::Tied => Self::Tied {
-                held,
-                fire: reference,
-                remaining: due_from_node(part(4)?, scope)?,
-            },
-            Stage::Operation => {
-                scope.reserve(std::mem::size_of::<Schedule>())?;
-                Self::Operation {
-                    held,
-                    physical_pre: reference,
-                    identity: Box::new(Schedule::from_node_with_scope(part(4)?, scope)?),
-                }
-            }
-        })
+#[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+pub(crate) fn from_node_with_scope(
+    node: NodeRef<'_>,
+    scope: &ModelKeyScope<'_>,
+) -> Result<GeneralLongRunControl, ModelKeyError> {
+    scope.work(1)?;
+    let Node::Array(parts) = node.node() else {
+        return Err(bad_control());
+    };
+    let part = |index| parts.clone().nth(index).ok_or_else(bad_control);
+    if !matches!(part(0)?.node(), Node::String("delay-long-run")) {
+        return Err(bad_control());
     }
+    let Node::String(stage) = part(1)?.node() else {
+        return Err(bad_control());
+    };
+    let stage = Stage::read(stage)?;
+    if parts.len() != stage.arity() {
+        return Err(bad_control());
+    }
+    let Node::Bool(held) = part(2)?.node() else {
+        return Err(bad_control());
+    };
+    if matches!(stage, Stage::Ready) {
+        return Ok(GeneralLongRunControl::Ready { held });
+    }
+    let Node::String(text) = part(3)?.node() else {
+        return Err(bad_control());
+    };
+    let (reference, control) = read_key_with_scope(text, scope)?;
+    match stage {
+        Stage::Free | Stage::Given | Stage::Fire
+            if !matches!(control, GeneralLongRunControl::Ready { .. }) =>
+        {
+            return Err(bad_control())
+        }
+        Stage::Wait | Stage::Tied if !matches!(control, GeneralLongRunControl::Fire { .. }) => {
+            return Err(bad_control())
+        }
+        _ => {}
+    }
+    Ok(match stage {
+        Stage::Ready => return Err(bad_control()),
+        Stage::Free => GeneralLongRunControl::Free {
+            held,
+            ready: reference,
+        },
+        Stage::Given => GeneralLongRunControl::Given {
+            held,
+            ready: reference,
+            given: given_from_node(part(4)?, scope)?,
+        },
+        Stage::Fire => GeneralLongRunControl::Fire {
+            held,
+            ready: reference,
+            given: given_from_node(part(4)?, scope)?,
+            tie: due_from_node(part(5)?, scope)?,
+        },
+        Stage::Wait => GeneralLongRunControl::Wait {
+            held,
+            fire: reference,
+        },
+        Stage::Tied => GeneralLongRunControl::Tied {
+            held,
+            fire: reference,
+            remaining: due_from_node(part(4)?, scope)?,
+        },
+        Stage::Operation => {
+            scope.reserve(std::mem::size_of::<Schedule>())?;
+            GeneralLongRunControl::Operation {
+                held,
+                physical_pre: reference,
+                identity: Box::new(Schedule::from_node_with_scope(part(4)?, scope)?),
+            }
+        }
+    })
+}
 
-    #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
-    pub(crate) fn validate_monitor(value: &Value) -> Result<Self, ProbabilityDocumentError> {
-        Self::from_json(value, transport_limits())
-    }
+#[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
+pub(crate) fn validate_monitor(
+    value: &Value,
+) -> Result<GeneralLongRunControl, ProbabilityDocumentError> {
+    GeneralLongRunControl::from_json(value, transport_limits())
+}
 
-    #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
-    pub(crate) fn validate_key(
-        key: &ProbabilityProductKey,
-    ) -> Result<(), ProbabilityDocumentError> {
-        Self::read_key(&URL_SAFE_NO_PAD.encode(key.as_bytes()), transport_limits()).map(|_| ())
-    }
+#[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
+pub(crate) fn validate_key(key: &ProbabilityProductKey) -> Result<(), ProbabilityDocumentError> {
+    GeneralLongRunControl::read_key(&URL_SAFE_NO_PAD.encode(key.as_bytes()), transport_limits())
+        .map(|_| ())
 }
 
 fn bad_control() -> ModelKeyError {
@@ -741,6 +732,7 @@ mod tests {
     use super::super::scheduler_choice::{read_scheduler_choice, write_scheduler_choice};
     use super::super::{activated_product_key, reset_product_key_with_budget};
     use super::*;
+    use crate::probability_certificate::region_key::NativeRegionKey;
     use crate::{
         ActivationPhase, ClaimClock, ClockPlace, Corner, DigitalTail, ProductAction, RegionClock,
         RegionKey,
@@ -862,13 +854,7 @@ mod tests {
             let body = write_scheduler_choice(&choice, limits(), &cancel).unwrap();
             let mut meter = limits().accounting_meter(&cancel);
             assert_eq!(
-                read_scheduler_choice(
-                    &body,
-                    limits(),
-                    &cancel,
-                    (&mut meter, &mut 0)
-                )
-                .unwrap(),
+                read_scheduler_choice(&body, limits(), &cancel, (&mut meter, &mut 0)).unwrap(),
                 choice
             );
             let mut document = envelope_document(

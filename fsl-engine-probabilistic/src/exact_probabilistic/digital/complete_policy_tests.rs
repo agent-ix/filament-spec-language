@@ -2,53 +2,80 @@
 //! Complete original Given policies through the native due frontier.
 
 use super::*;
+use crate::exact_probabilistic::private_scenarios::Scenario;
+use crate::exact_probabilistic::route::ProbabilityOperations;
 use filament_exact::{CancelCause, WorkScope};
-use ix_trace_rs::trace;
+use fsl_replay_base::product_action::FreeDelay;
+use ix_trace_rs::{implements, trace};
 
-fn native_ready(
-    stop: Option<u8>,
-    consume: impl FnOnce(
-        &mut Builder<
-            '_,
-            '_,
-            '_,
-            '_,
-            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
-        >,
-        usize,
-        &DState,
-        &Trajectory,
-        &[Window],
-    ),
-) {
-    native_ready_with_bound(stop, 3, consume)
+pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &mut S) -> bool {
+    match name {
+        "complete_tick_policy_searches_every_positive_given_row_beyond_candidate_zero" => {
+            complete_tick_policy_searches_every_positive_given_row_beyond_candidate_zero(scenario)
+        }
+        "complete_tick_policy_preserves_typed_stop_before_trying_another_assignment" => {
+            complete_tick_policy_preserves_typed_stop_before_trying_another_assignment(scenario)
+        }
+        "complete_tick_policy_merges_disjoint_given_rows_at_the_first_undefined_post" => {
+            complete_tick_policy_merges_disjoint_given_rows_at_the_first_undefined_post(scenario)
+        }
+        "complete_tick_policy_conditions_each_visible_prefix_before_later_histories_diverge" => {
+            complete_tick_policy_conditions_each_visible_prefix_before_later_histories_diverge(
+                scenario,
+            )
+        }
+        "complete_tick_policy_refuses_an_unobserved_positive_given_row_without_a_completion" => {
+            complete_tick_policy_refuses_an_unobserved_positive_given_row_without_a_completion(
+                scenario,
+            )
+        }
+        "complete_tick_policy_retains_merged_factors_in_a_completed_parent_episode" => {
+            complete_tick_policy_retains_merged_factors_in_a_completed_parent_episode(scenario)
+        }
+        "automatic_given_histories_merge_without_manufacturing_a_free_delay_policy" => {
+            automatic_given_histories_merge_without_manufacturing_a_free_delay_policy(scenario)
+        }
+        "automatic_given_first_undefined_post_precedes_its_remaining_due_kernel" => {
+            automatic_given_first_undefined_post_precedes_its_remaining_due_kernel(scenario)
+        }
+        "automatic_given_distribution_keeps_distinct_complete_physical_chains" => {
+            automatic_given_distribution_keeps_distinct_complete_physical_chains(scenario)
+        }
+        _ => return false,
+    }
+    true
 }
 
-fn native_ready_with_bound(
+#[implements("FR-204-AC-45")]
+fn native_ready<'model, S: Scenario<'model>>(
     stop: Option<u8>,
-    legal_until: u64,
+    scenario: &mut S,
     consume: impl FnOnce(
-        &mut Builder<
-            '_,
-            '_,
-            '_,
-            '_,
-            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
-        >,
+        &mut Builder<'_, '_, '_, '_, S::Operations>,
         usize,
         &DState,
         &Trajectory,
         &[Window],
     ),
 ) {
-    let world = crate::timed_world::mixed_due_draw_world_with(
-        crate::timed_hand_models::PROFILES,
-        false,
-        legal_until,
-        "delay M::Call::c ~ discrete { 0 ms: 1, 1 ms: 1 };\n",
-    );
-    let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Law");
+    native_ready_with_bound(stop, 3, scenario, consume)
+}
+
+#[implements("FR-204-AC-45")]
+fn native_ready_with_bound<'model, S: Scenario<'model>>(
+    stop: Option<u8>,
+    _legal_until: u64,
+    scenario: &mut S,
+    consume: impl FnOnce(
+        &mut Builder<'_, '_, '_, '_, S::Operations>,
+        usize,
+        &DState,
+        &Trajectory,
+        &[Window],
+    ),
+) {
+    let (request, claim, _) = scenario.fixture(usize::from(stop.unwrap_or(0)));
+    let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let initial = timed
         .initial()
@@ -63,10 +90,10 @@ fn native_ready_with_bound(
         &system,
         timed,
         claim,
-        &ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         Some(false),
-        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        scenario.operations(),
     )
     .unwrap();
     let local = builder
@@ -136,7 +163,7 @@ fn native_ready_with_bound(
             cancel.cancel(CancelCause::Deadline);
             cancel.cancel(CancelCause::Requested);
         }
-        builder.caller_admission = Some(Rc::new(RefCell::new(ProbabilityKeyAdmission::new(
+        builder.caller_admission = Some(Rc::new(RefCell::new(scenario.operations().admission(
             &mut meter,
             &mut storage,
             19,
@@ -152,9 +179,13 @@ fn native_ready_with_bound(
 }
 
 #[trace("FR-204-AC-20", "FR-196-AC-29", "FR-202-AC-8")]
-#[test]
-fn complete_tick_policy_searches_every_positive_given_row_beyond_candidate_zero() {
-    native_ready(None, |builder, at, _, trajectory, windows| {
+fn complete_tick_policy_searches_every_positive_given_row_beyond_candidate_zero<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    native_ready(None, scenario, |builder, at, _, trajectory, windows| {
         let b = windows
             .iter()
             .find(|window| window.identity.operation.contains("Call/b"))
@@ -178,7 +209,7 @@ fn complete_tick_policy_searches_every_positive_given_row_beyond_candidate_zero(
                 .first_complete_tick_row(trajectory, &original, &drawn, &free)
                 .unwrap_or_else(|_| panic!("a later native completion exists"));
             assert_eq!(row.given, drawn);
-            assert_eq!(row.free[0].1, fsl_replay::FreeDelay::Tick(given + 1));
+            assert_eq!(row.free[0].1, FreeDelay::Tick(given + 1));
         }
         let racers = vec![(
             c,
@@ -204,7 +235,7 @@ fn complete_tick_policy_searches_every_positive_given_row_beyond_candidate_zero(
             assert_eq!(rows[0].given[0].1, 0);
             assert_eq!(rows[1].given[0].1, 1);
             for row in rows {
-                let fsl_replay::FreeDelay::Tick(ticks) = row.free[0].1 else {
+                let FreeDelay::Tick(ticks) = row.free[0].1 else {
                     panic!("native Tick family")
                 };
                 assert!(
@@ -217,110 +248,66 @@ fn complete_tick_policy_searches_every_positive_given_row_beyond_candidate_zero(
 }
 
 #[trace("FR-204-AC-45", "FR-877-AC-10", "FR-196-AC-29")]
-#[test]
-fn complete_tick_policy_preserves_typed_stop_before_trying_another_assignment() {
+fn complete_tick_policy_preserves_typed_stop_before_trying_another_assignment<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
     for stop in [0, 1] {
-        native_ready(Some(stop), |builder, _, _, trajectory, windows| {
-            let b = windows
-                .iter()
-                .find(|window| window.identity.operation.contains("Call/b"))
-                .unwrap();
-            let c = windows
-                .iter()
-                .find(|window| window.identity.operation.contains("Call/c"))
-                .unwrap();
-            let original = vec![b.identity.clone(), c.identity.clone()];
-            let free = vec![(Vec::new(), &b.identity, b.delays.iter().copied().collect())];
-            let result = builder.first_complete_tick_row(
-                trajectory,
-                &original,
-                &[(c.identity.clone(), 0)],
-                &free,
-            );
-            match (stop, result) {
-                (
-                    0,
-                    Err(Halt::Refusal(ProductRefusal::Stopped(ProductStop::Limit {
-                        limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                        value: 19,
-                    }))),
-                ) => {}
-                (
-                    1,
-                    Err(Halt::Refusal(ProductRefusal::Stopped(ProductStop::Cancelled(
-                        CancelCause::Deadline,
-                    )))),
-                ) => {}
-                _ => panic!("a typed first stop is not a disabled assignment"),
-            }
-        });
+        native_ready(
+            Some(stop),
+            scenario,
+            |builder, _, _, trajectory, windows| {
+                let b = windows
+                    .iter()
+                    .find(|window| window.identity.operation.contains("Call/b"))
+                    .unwrap();
+                let c = windows
+                    .iter()
+                    .find(|window| window.identity.operation.contains("Call/c"))
+                    .unwrap();
+                let original = vec![b.identity.clone(), c.identity.clone()];
+                let free = vec![(Vec::new(), &b.identity, b.delays.iter().copied().collect())];
+                let result = builder.first_complete_tick_row(
+                    trajectory,
+                    &original,
+                    &[(c.identity.clone(), 0)],
+                    &free,
+                );
+                match (stop, result) {
+                    (
+                        0,
+                        Err(Halt::Refusal(ProductRefusal::Stopped(ProductStop::Limit {
+                            limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                            value: 19,
+                        }))),
+                    ) => {}
+                    (
+                        1,
+                        Err(Halt::Refusal(ProductRefusal::Stopped(ProductStop::Cancelled(
+                            CancelCause::Deadline,
+                        )))),
+                    ) => {}
+                    _ => panic!("a typed first stop is not a disabled assignment"),
+                }
+            },
+        );
     }
 }
 
-fn undefined_policy_world(free: &[&str], stop: u64) -> crate::timed_world::World {
-    undefined_policy_world_with_zero_window(free, stop, false)
+#[implements("FR-202-AC-8", "FR-204-AC-20")]
+fn native_undefined_policy<'model, S: Scenario<'model>>(scenario: &mut S) -> UndefinedPath {
+    native_undefined_policy_from(scenario, false)
 }
 
-fn undefined_policy_world_with_zero_window(
-    free: &[&str],
-    stop: u64,
-    zero_window: bool,
-) -> crate::timed_world::World {
-    undefined_policy_world_with_delays(free, stop, zero_window, "")
-}
-
-fn undefined_policy_world_with_delays(
-    free: &[&str],
-    stop: u64,
-    zero_window: bool,
-    additional_delays: &str,
-) -> crate::timed_world::World {
-    let mut operations = vec![("a", &["phase"][..])];
-    operations.extend(free.iter().map(|name| (*name, &["phase"][..])));
-    let mut body = String::from(crate::timed_world::DENSE);
-    body.push_str("function quotient using v(divisor: Integer): Integer pure { 1 div divisor }\n");
-    for (name, _) in &operations {
-        let clock_guard = if zero_window && *name != "a" {
-            " and self.x <= 0 ms"
-        } else {
-            ""
-        };
-        body.push_str(&format!(
-            "pre Pre_{name} using v on M::Call::{name} {{ self.phase < {stop}{clock_guard} }}\n\
-             post Post_{name} using v on M::Call::{name} {{ self.phase = pre(self.phase) + 1 }}\n",
-        ));
-    }
-    body.push_str(
-        "time invariant Ready when { self.phase = 0 } { self.x <= 3 ms }\n\
-        delay M::Call::a ~ discrete { 2 ms: 1, 3 ms: 1 };\n",
-    );
-    body.push_str(additional_delays);
-    body.push_str("workload W on M { weight Call::a = 1;");
-    for name in free {
-        body.push_str(&format!("weight Call::{name} = 1;"));
-    }
-    body.push_str(&format!("}}\n\
-        probabilistic Q using inf on M over (c: M::Call) under W on origin {{\
-        long_run_fraction holds(quotient({stop} - c.phase) >= 0) weighted by delay <= rational(1,2) }}\n"));
-    crate::timed_world::world_with_mode(
-        &crate::timed_world::document(&["x"], &operations),
-        "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
-         profile d = \"filament.value.integer-division.truncating/v1\";\n",
-        &body,
-        filament_semantic_value::checking::CheckMode::Kernel,
-    )
-}
-
-fn native_undefined_policy(world: &crate::timed_world::World) -> UndefinedPath {
-    native_undefined_policy_from(world, false)
-}
-
-fn native_undefined_policy_from(
-    world: &crate::timed_world::World,
+#[implements("FR-202-AC-8", "FR-204-AC-20")]
+fn native_undefined_policy_from<'model, S: Scenario<'model>>(
+    scenario: &mut S,
     with_parent_episode: bool,
 ) -> UndefinedPath {
-    let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
+    let (request, claim, _) = scenario.fixture(0);
+    let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let initial = timed
         .initial()
@@ -331,10 +318,10 @@ fn native_undefined_policy_from(
         &system,
         timed,
         claim,
-        &ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         Some(false),
-        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        scenario.operations(),
     )
     .unwrap();
     let mut state = DState {
@@ -414,14 +401,9 @@ fn native_undefined_policy_from(
     }
 }
 
-fn native_policy_move(
-    builder: &mut Builder<
-        '_,
-        '_,
-        '_,
-        '_,
-        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
-    >,
+#[implements("FR-202-AC-8", "FR-204-AC-20")]
+fn native_policy_move<N: ProbabilityOperations>(
+    builder: &mut Builder<'_, '_, '_, '_, N>,
     at: usize,
     state: &DState,
 ) -> Step<Vec<Planned>> {
@@ -443,10 +425,13 @@ fn native_policy_move(
 }
 
 #[trace("FR-202-AC-8", "FR-202-AC-25", "FR-204-AC-20", "FR-204-AC-21")]
-#[test]
-fn complete_tick_policy_merges_disjoint_given_rows_at_the_first_undefined_post() {
-    let world = undefined_policy_world(&["b"], 1);
-    let path = native_undefined_policy(&world);
+fn complete_tick_policy_merges_disjoint_given_rows_at_the_first_undefined_post<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    let path = native_undefined_policy(scenario);
     assert_eq!(path.steps.len(), 1);
     assert_eq!(
         path.probability,
@@ -464,16 +449,17 @@ fn complete_tick_policy_merges_disjoint_given_rows_at_the_first_undefined_post()
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].given[0].1, 2);
     assert_eq!(rows[1].given[0].1, 3);
-    assert!(rows
-        .iter()
-        .all(|row| row.free[0].1 == fsl_replay::FreeDelay::Tick(0)));
+    assert!(rows.iter().all(|row| row.free[0].1 == FreeDelay::Tick(0)));
 }
 
 #[trace("FR-202-AC-8", "FR-202-AC-25", "FR-204-AC-20", "FR-204-AC-21")]
-#[test]
-fn complete_tick_policy_conditions_each_visible_prefix_before_later_histories_diverge() {
-    let world = undefined_policy_world(&["b", "c", "d"], 2);
-    let path = native_undefined_policy(&world);
+fn complete_tick_policy_conditions_each_visible_prefix_before_later_histories_diverge<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    let path = native_undefined_policy(scenario);
     assert_eq!(path.steps.len(), 2);
     assert_eq!(
         path.steps[0].probability,
@@ -498,9 +484,13 @@ fn complete_tick_policy_conditions_each_visible_prefix_before_later_histories_di
 }
 
 #[trace("FR-204-AC-20", "FR-196-AC-29", "FR-187-AC-3", "FR-202-AC-8")]
-#[test]
-fn complete_tick_policy_refuses_an_unobserved_positive_given_row_without_a_completion() {
-    native_ready_with_bound(None, 2, |builder, at, _, trajectory, windows| {
+fn complete_tick_policy_refuses_an_unobserved_positive_given_row_without_a_completion<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    native_ready_with_bound(None, 2, scenario, |builder, at, _, trajectory, windows| {
         let b = windows
             .iter()
             .find(|window| window.identity.operation.contains("Call/b"))
@@ -521,7 +511,7 @@ fn complete_tick_policy_refuses_an_unobserved_positive_given_row_without_a_compl
         let good = builder
             .first_complete_tick_row(trajectory, &original, &[(c.identity.clone(), 0)], &free)
             .unwrap_or_else(|_| panic!("observed row is legal"));
-        assert_eq!(good.free[0].1, fsl_replay::FreeDelay::Tick(1));
+        assert_eq!(good.free[0].1, FreeDelay::Tick(1));
         let half = Rational::new(1_u64.into(), 2_u64.into()).unwrap();
         match builder.free_delays_moves(
             at,
@@ -550,10 +540,13 @@ fn complete_tick_policy_refuses_an_unobserved_positive_given_row_without_a_compl
     "FR-204-AC-20",
     "FR-204-AC-21"
 )]
-#[test]
-fn complete_tick_policy_retains_merged_factors_in_a_completed_parent_episode() {
-    let world = undefined_policy_world_with_zero_window(&["b"], 2, true);
-    let path = native_undefined_policy_from(&world, true);
+fn complete_tick_policy_retains_merged_factors_in_a_completed_parent_episode<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    let path = native_undefined_policy_from(scenario, true);
     assert_eq!(path.steps.len(), 2);
     assert_eq!(path.position, 2);
     assert_eq!(
@@ -572,9 +565,7 @@ fn complete_tick_policy_retains_merged_factors_in_a_completed_parent_episode() {
             panic!("each original scheduler policy is complete")
         };
         assert_eq!(rows.len(), 2);
-        assert!(rows
-            .iter()
-            .all(|row| row.free[0].1 == fsl_replay::FreeDelay::Tick(0)));
+        assert!(rows.iter().all(|row| row.free[0].1 == FreeDelay::Tick(0)));
     }
     assert_ne!(path.steps[0].target, path.steps[1].target);
     assert_eq!(
@@ -583,19 +574,23 @@ fn complete_tick_policy_retains_merged_factors_in_a_completed_parent_episode() {
     );
 }
 
-fn native_automatic_given_path(world: &crate::timed_world::World) -> UndefinedPath {
-    let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
+#[implements("FR-204-AC-20", "FR-204-AC-21")]
+fn native_automatic_given_path<'model, S: Scenario<'model>>(
+    index: usize,
+    scenario: &mut S,
+) -> UndefinedPath {
+    let (request, claim, _) = scenario.fixture(index);
+    let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let cancel = Cancel::new();
     let mut builder = configured(
         &system,
         timed,
         claim,
-        &ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         Some(false),
-        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        scenario.operations(),
     )
     .unwrap();
     match builder.explore() {
@@ -605,16 +600,14 @@ fn native_automatic_given_path(world: &crate::timed_world::World) -> UndefinedPa
 }
 
 #[trace("FR-204-AC-20", "FR-204-AC-21", "FR-196-AC-13", "FR-202-AC-25")]
-#[test]
-fn automatic_given_histories_merge_without_manufacturing_a_free_delay_policy() {
+fn automatic_given_histories_merge_without_manufacturing_a_free_delay_policy<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
     for stop in [1, 2] {
-        let world = undefined_policy_world_with_delays(
-            &["b"],
-            stop,
-            false,
-            "delay M::Call::b ~ discrete { 0 ms: 1 };\n",
-        );
-        let path = native_automatic_given_path(&world);
+        let path = native_automatic_given_path(usize::try_from(stop - 1).unwrap(), scenario);
         assert_eq!(path.position, stop);
         assert_eq!(path.steps.len(), usize::try_from(stop).unwrap());
         assert_eq!(
@@ -636,26 +629,13 @@ fn automatic_given_histories_merge_without_manufacturing_a_free_delay_policy() {
 }
 
 #[trace("FR-204-AC-20", "FR-204-AC-21", "FR-196-AC-30", "FR-202-AC-25")]
-#[test]
-fn automatic_given_first_undefined_post_precedes_its_remaining_due_kernel() {
-    let world = crate::timed_world::world_with_mode(
-        &crate::timed_world::document(&["x"], &[("a", &["phase"]), ("b", &[])]),
-        "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
-         profile d = \"filament.value.integer-division.truncating/v1\";\n",
-        &format!("{}\n\
-            function quotient using v(divisor: Integer): Integer pure {{ 1 div divisor }}\n\
-            pre A using v on M::Call::a {{ self.phase = 0 }}\n\
-            post APost using v on M::Call::a {{ self.phase = 1 }}\n\
-            pre B using v on M::Call::b {{ if self.phase = 0 then true else quotient(1 - self.phase) > 0 }}\n\
-            delay M::Call::a ~ discrete {{ 0 ms: 1 }};\n\
-            delay M::Call::b ~ discrete {{ 0 ms: 1 }};\n\
-            workload W on M {{ weight Call::a = 1; weight Call::b = 0; }}\n\
-            probabilistic Q using inf on M over (c: M::Call) under W on origin {{\
-            long_run_fraction holds(quotient(1 - c.phase) >= 0) weighted by delay <= rational(1,2) }}",
-            crate::timed_world::DENSE),
-        filament_semantic_value::checking::CheckMode::Kernel,
-    );
-    let path = native_automatic_given_path(&world);
+fn automatic_given_first_undefined_post_precedes_its_remaining_due_kernel<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    let path = native_automatic_given_path(0, scenario);
     assert_eq!(path.position, 1);
     assert_eq!(path.steps.len(), 1);
     assert_eq!(path.probability, one());
@@ -674,21 +654,24 @@ fn automatic_given_first_undefined_post_precedes_its_remaining_due_kernel() {
 }
 
 #[trace("FR-204-AC-20", "FR-196-AC-13")]
-#[test]
-fn automatic_given_distribution_keeps_distinct_complete_physical_chains() {
-    let world = crate::timed_world::ready_zero_share_world(false, true);
-    let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "ZeroLaw");
+fn automatic_given_distribution_keeps_distinct_complete_physical_chains<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    let (request, claim, _) = scenario.fixture(0);
+    let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let cancel = Cancel::new();
     let mut builder = configured(
         &system,
         timed,
         claim,
-        &ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         Some(false),
-        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        scenario.operations(),
     )
     .unwrap();
     let initial = builder

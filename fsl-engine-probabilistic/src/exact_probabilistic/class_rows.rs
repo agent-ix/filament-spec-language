@@ -10,17 +10,17 @@
 //! share nothing but the wire type.
 
 use super::region::Region;
-use fsl_replay::ClassDelta;
+use fsl_replay_base::product_action::ClassDelta;
 use ix_trace_rs::implements;
 
 /// The selected region of a mixed race for the concrete witness realiser.
 #[implements("FR-204-AC-10", "FR-202-AC-8")]
 pub fn target(
     caps: &[u64],
-    places: &[fsl_replay::ClockPlace],
+    places: &[fsl_replay_base::probability_certificate::region_key::types::ClockPlace],
     timer_cap: u64,
     steps: u32,
-) -> Option<Vec<fsl_replay::ClockPlace>> {
+) -> Option<Vec<fsl_replay_base::probability_certificate::region_key::types::ClockPlace>> {
     let mut region = Region::of(caps, places)?.with_timer(timer_cap)?;
     for _ in 0..steps {
         region = region.successor();
@@ -249,7 +249,7 @@ fn weak_orders(count: usize) -> Vec<Vec<u32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_replay::ClockPlace;
+    use fsl_replay_base::probability_certificate::region_key::types::ClockPlace;
     use ix_trace_rs::trace;
 
     /// The fixture of FR-204-AC-9 and AC-11: clock `x` (constant 3, cap 4)
@@ -351,7 +351,7 @@ mod tests {
 
         let (chain, _) = race();
         let sets = vec![vec![1]; 64];
-        let mut limits = fsl_replay::AccountingLimits::default().0;
+        let mut limits = fsl_replay_base::limits::AccountingLimits::default().0;
         limits.work_units = 32;
         let mut meter = Meter::new(limits);
         let mut admitted = 0;

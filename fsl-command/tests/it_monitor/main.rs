@@ -11,6 +11,7 @@ mod counter;
 mod letters;
 #[path = "../../../fsl-analyze/tests/support/units.rs"]
 mod units;
+use fsl_replay::spine::default_accounting as units_default_accounting;
 #[path = "../../../fsl-analyze/tests/support/world.rs"]
 mod shared_world;
 

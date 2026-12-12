@@ -2,6 +2,7 @@
 //! General queries of the existing independent original-source lock owner.
 
 use super::*;
+use crate::probability_certificate::region_key::NativeRegionKey;
 use ix_trace_rs::implements;
 
 impl Context<'_, '_, '_> {

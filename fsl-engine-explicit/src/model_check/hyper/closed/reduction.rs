@@ -8,7 +8,8 @@ use std::ops::Range;
 use filament_exact::{Cancel, Charge, ChargePoint, LimitKind, Meter};
 use fsl_eval::hyper::{ClosedExecution, ParameterBinding};
 use fsl_eval::simulation::{ExpansionStop, Permutation};
-use fsl_replay::{HyperOutcome, ModelCheckLimit};
+use fsl_replay_base::model_check::hyper_outcome::HyperOutcome;
+use fsl_replay_base::model_check::limits::ModelCheckLimit;
 
 use super::super::{fault, reduce, widen, Run, Totals};
 use crate::model_check::refusal::ModelCheckRefusal;

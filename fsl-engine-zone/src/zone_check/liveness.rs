@@ -47,10 +47,13 @@ use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{GuardedStep, ModelSimState, PlaceConstraint};
 use fsl_eval::simulation::Permutation;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
-use fsl_replay::{
-    Combined, CounterexampleKind, FairnessMember, InstanceRecordStep, InstanceVerdict, Lasso,
-    ModelStep, TemporalCounterexample, TimedPoint, UndefinedEvaluation, UndefinedLocus,
-    UndefinedSite,
+use fsl_replay_base::certificate::zone_certificate::vocabulary::FairnessMember;
+use fsl_replay_base::instance_records::vocabulary::{
+    Combined, InstanceRecordStep, InstanceVerdict,
+};
+use fsl_replay_base::model_check::counterexample::{
+    CounterexampleKind, Lasso, ModelStep, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
+    UndefinedLocus, UndefinedSite,
 };
 use ix_trace_rs::implements;
 use num_bigint::BigInt;

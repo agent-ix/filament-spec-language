@@ -9,7 +9,7 @@ mod lists;
 mod rules;
 
 const CLASSES: Classes = Classes {
-    by_file: &["fsl-replay", "fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check"],
+    by_file: &["fsl-replay", "fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check", "fsl-replay-engine", "fsl-replay-clause", "fsl-replay-settle", "fsl-replay-outcome", "fsl-replay-planner"],
     checker_files: &[
         "probability_certificate.rs",
         "probability_certificate/**",
@@ -171,7 +171,7 @@ const CLASSES: Classes = Classes {
         "outcome/statistical_wire.rs",
         "outcome/wire_values.rs",
         "outcome/recording.rs",
-        "outcome/recording_accounting.rs",
+        "recording_accounting.rs",
         "outcome/recording_vocabulary.rs",
         "outcome/recording_header.rs",
         "outcome/proof_basis_funding.rs",
@@ -313,7 +313,7 @@ const CLASSES: Classes = Classes {
         "spine/run_value/references.rs",
         "spine/run_value.rs",
         "spine/subject.rs",
-        "test_support.rs",
+        "temporal_fixture.rs",
         "supplied_limits.rs",
         "target.rs",
         "task_transition.rs",
@@ -329,6 +329,7 @@ const CLASSES: Classes = Classes {
         "witness/state_clause.rs",
         "witness/value.rs",
         "witness/value_text.rs",
+        "wire_replay.rs",
         "written_operation.rs",
     ],
     trusted_crates: &[
@@ -501,7 +502,7 @@ const BASE: &[BaseRow] = &[
             "fsl_replay_spine::application",
             "fsl_replay_base::model_check::identity",
             "fsl_replay_base::model_check::limits",
-            "fsl_replay::outcome",
+            "fsl_replay_outcome::outcome",
             "fsl_replay_base::outcome",
             "fsl_replay_spine::spine_eval_api",
         ],
@@ -516,7 +517,7 @@ const BASE: &[BaseRow] = &[
         modules: &[
             "fsl_replay_base::reference_codec",
             "fsl_replay_base::product_action",
-            "fsl_replay::outcome",
+            "fsl_replay_outcome::outcome",
             "fsl_replay_base::outcome",
             "fsl_replay_base::outcome::counterexample",
             "fsl_replay_certificate_check::probability_certificate::document",

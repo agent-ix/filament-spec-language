@@ -89,6 +89,7 @@ paths = [
     "protocol_analysis::profile", "protocol_analysis::project",
     "protocol_analysis::realize", "protocol_analysis::recording",
     "protocol_analysis::recording_input", "protocol_analysis::recording_request",
+    "protocol_analysis::recording_workflow_bindings",
     "protocol_analysis::step_view", "protocol_analysis::subject",
     "protocol_analysis::finite_replay",
 ]

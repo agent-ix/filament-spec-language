@@ -31,9 +31,10 @@ use fsl_eval::simulation::{
     NotSimulated, ObservedSample, ObserverDecision, SampleExpansion, SampleObservation,
     SampleProvenance, StateKey, StopReason,
 };
-use fsl_replay::{
-    GraphWitness, ModelCheckLimit, ModelCheckLimits, ModelPath, ModelStep, WitnessSource,
-};
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+use fsl_replay_base::model_check::counterexample::ModelStep;
+use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::model_check::state_graph::{GraphWitness, ModelPath, WitnessSource};
 
 use super::{
     budget_is_ceiling, cancelled, expansion_stop, fault, sampler, step_ceiling, stopped,
@@ -236,8 +237,8 @@ impl Phase<'_, '_> {
         started: &mut bool,
         mut accounting: Option<
             &mut Result<
-                fsl_replay::outcome::accounting::ItemAccounting,
-                fsl_replay::outcome::accounting::AccountingError,
+                fsl_replay_base::outcome::accounting::ItemAccounting,
+                fsl_replay_base::outcome::accounting::AccountingError,
             >,
         >,
     ) -> Result<(Sampled, Option<Halt>), ModelCheckRefusal> {
@@ -399,7 +400,7 @@ impl Phase<'_, '_> {
                                     ModelCheckLimit::EvaluationMeter {
                                         counter: incomplete.limit_kind,
                                     },
-                                    fsl_replay::meter_bound(
+                                    fsl_replay_base::model_check::limits::meter_bound(
                                         &self.budgets.meter,
                                         incomplete.limit_kind,
                                     ),
@@ -518,7 +519,8 @@ mod tests {
         sample_request, sample_request_observed, Expansion, ExpansionStop, SampleRequest,
         TransitionSystem,
     };
-    use fsl_replay::{DEFAULT_WITNESS_SAMPLES, DEFAULT_WITNESS_SEED};
+    use fsl_replay_base::limits::model_check_limits::DEFAULT_WITNESS_SAMPLES;
+    use fsl_replay_base::model_check::limits::DEFAULT_WITNESS_SEED;
     use ix_trace_rs::trace;
     use serde::Serialize;
 

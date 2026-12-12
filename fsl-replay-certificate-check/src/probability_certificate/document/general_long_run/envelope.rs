@@ -12,6 +12,7 @@ use super::super::{
     TIMED_PROFILE,
 };
 use super::GeneralLongRunControl;
+use super::NativeGeneralLongRunControl;
 use crate::{Cancel, ProductAction};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;

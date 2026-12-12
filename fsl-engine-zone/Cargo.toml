@@ -16,7 +16,7 @@ fsl-engine-kernel = { path = "../fsl-engine-kernel" }
 fsl-eval = { path = "../fsl-eval" }
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-package = { path = "../fsl-package" }
-fsl-replay = { path = "../fsl-replay" }
+fsl-replay-base = { workspace = true }
 fsl-route = { path = "../fsl-route" }
 fsl-semantics = { path = "../fsl-semantics" }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
@@ -43,7 +43,7 @@ fsl-eval = { path = "../fsl-eval", features = ["test-support"] }
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
-fsl-replay = { path = "../fsl-replay", features = ["test-support"] }
+fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 serde_json = { version = "1.0.151", features = ["raw_value"] }
 

@@ -105,7 +105,9 @@ where
                 .region
                 .caps()
                 .len()
-                .saturating_mul(std::mem::size_of::<fsl_replay::ClockPlace>()),
+                .saturating_mul(std::mem::size_of::<
+                    fsl_replay_base::probability_certificate::region_key::types::ClockPlace,
+                >()),
         )?;
         let places = geometry.region.places();
         let timed = self.timed;
@@ -160,21 +162,21 @@ where
                 (None, None) if origin(left) == origin(right) => true,
                 (None, None) => match (coordinate(origin(left)), coordinate(origin(right))) {
                     (
-                        Some(fsl_replay::ClockPlace::Integer(l)),
-                        Some(fsl_replay::ClockPlace::Integer(r)),
+                        Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Integer(l)),
+                        Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Integer(r)),
                     ) => l == r,
                     (
-                        Some(fsl_replay::ClockPlace::Open {
+                        Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open {
                             integer: l,
                             class: lc,
                         }),
-                        Some(fsl_replay::ClockPlace::Open {
+                        Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open {
                             integer: r,
                             class: rc,
                         }),
                     ) => l == r && lc == rc,
-                    (Some(fsl_replay::ClockPlace::Saturated), _)
-                    | (_, Some(fsl_replay::ClockPlace::Saturated))
+                    (Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Saturated), _)
+                    | (_, Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Saturated))
                     | (None, _)
                     | (_, None) => return Ok(None),
                     _ => false,
@@ -186,14 +188,14 @@ where
                         origin(right)
                     };
                     match coordinate(from) {
-                        Some(fsl_replay::ClockPlace::Integer(ticks)) => {
+                        Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Integer(ticks)) => {
                             let factor = Rational::from_integer(Integer::from(self.scale));
                             let scaled =
                                 self.arithmetic(RationalArithmetic::Multiply(value, &factor))?;
                             scaled == Rational::from_integer(Integer::from(*ticks))
                         }
-                        Some(fsl_replay::ClockPlace::Open { .. }) => false,
-                        Some(fsl_replay::ClockPlace::Saturated) | None => return Ok(None),
+                        Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open { .. }) => false,
+                        Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Saturated) | None => return Ok(None),
                     }
                 }
             };
@@ -406,549 +408,17 @@ where
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ix_trace_rs::trace;
+#[cfg(feature = "test-support")]
+#[path = "workload_tests.rs"]
+mod tests;
 
-    #[trace("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
-    #[test]
-    fn native_workload_ties_keep_original_ready_shares_and_one_automatic_row() {
-        let world = crate::timed_world::general_original_share_world(
-            false,
-            ">= rational(1, 10)",
-            "<= rational(1, 4)",
-        );
-        let sixth = Rational::new(1_u64.into(), 6_u64.into()).unwrap();
-        check_original_shares(world, false, true, [sixth.clone(), sixth]);
-    }
-
-    #[trace("FR-921-AC-33", "FSpec-FR-725-AC-13")]
-    #[test]
-    fn native_workload_point_proposals_and_open_free_choices_have_distinct_objectives() {
-        let half = Rational::new(1_u64.into(), 2_u64.into()).unwrap();
-        check_original_shares(
-            crate::timed_world::general_free_share_world(
-                false,
-                ">= rational(1, 10)",
-                "<= rational(3, 4)",
-            ),
-            false,
-            false,
-            [half.clone(), half],
-        );
-        check_original_shares(
-            crate::timed_world::general_free_share_world(
-                true,
-                ">= rational(1, 10)",
-                "<= rational(3, 4)",
-            ),
-            true,
-            false,
-            [zero(), one()],
-        );
-    }
-
-    fn native_zero_world(outside_positive: bool, toggle: bool) -> crate::timed_world::World {
-        crate::timed_world::ready_zero_share_world(outside_positive, toggle)
-    }
-
-    fn native_source(world: &crate::timed_world::World, name: &str) -> Source {
-        native_source_result(world, name).unwrap()
-    }
-
-    fn native_source_result(
-        world: &crate::timed_world::World,
-        name: &str,
-    ) -> Result<Source, Error> {
-        let original = world.system();
-        let cancel = Cancel::new();
-        let work = filament_exact::WorkScope::new(original.meter_limits());
-        let system = original
-            .scoped_probability_worker(work.clone(), &cancel)
-            .unwrap();
-        let timed = TimedSystem::new(&system, "M").unwrap();
-        let claim = crate::test_claims::claim_ref(world.package.checker_record(), name);
-        let limits = fsl_replay::ExactProbLimits::default();
-        let document = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
-        let mut meter = work.meter();
-        let mut storage = 0;
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, document.storage_bytes, &cancel);
-        let grid =
-            super::super::super::grid::derive(&timed, claim, &limits, &cancel, &mut admission)
-                .unwrap();
-        let instance = claim.over().map(|over| {
-            system
-                .claim_bindings(over.1)
-                .unwrap()
-                .into_instances()
-                .pop()
-                .expect("the native bound object")
-        });
-        let reference = claim.over().map(|_| world.reference("c"));
-        every_free_native(
-            Subject {
-                timed: &timed,
-                claim,
-                instance,
-                binding: reference.as_ref(),
-                activation: None,
-                grid: &grid,
-            },
-            document,
-            &cancel,
-            admission,
-        )
-    }
-
-    fn fraction(numerator: u64, denominator: u64) -> Rational {
-        Rational::new(numerator.into(), denominator.into()).unwrap()
-    }
-
-    #[trace("FR-204-AC-20", "FR-204-AC-21", "FSpec-FR-725-AC-20")]
-    #[test]
-    fn a_suppressed_zero_due_never_stages_its_undefined_post_before_the_positive_disabler() {
-        let world = crate::timed_world::world_with_mode(
-            &crate::timed_world::document(&["x"], &[("a", &["phase"]), ("b", &["phase"])]),
-            "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
-             profile d = \"filament.value.integer-division.truncating/v1\";\n",
-            &format!("{}\n\
-                function quotient using v(divisor: Integer): Integer pure {{ 1 div divisor }}\n\
-                pre A using v on M::Call::a {{ self.phase = 0 }}\n\
-                post APost using v on M::Call::a {{ self.phase = 1 }}\n\
-                pre B using v on M::Call::b {{ self.phase = 0 }}\n\
-                post BPost using v on M::Call::b {{ self.phase = 2 }}\n\
-                delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
-                delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
-                workload W on M {{ weight Call::a = 1; weight Call::b = 0; }}\n\
-                probabilistic Q using inf on M over (c: M::Call) under W on origin {{\
-                long_run_fraction holds(quotient(2 - c.phase) >= 0) weighted by delay >= rational(1,2) }}",
-                crate::timed_world::DENSE),
-            filament_semantic_value::checking::CheckMode::Kernel,
-        );
-        let source = native_source(&world, "Q");
-        let fire = source
-            .positions
-            .iter()
-            .position(|position| {
-                matches!(
-                    &position.control, GeneralLongRunControl::Fire { tie, .. } if tie.len() == 2
-                )
-            })
-            .expect("the original A/B due tie exists");
-        let choices = source.product.outgoing(ProbStateId(fire));
-        assert_eq!(choices.len(), 1);
-        let selected = source.positions[choices[0].to.index()]
-            .selected
-            .as_ref()
-            .unwrap();
-        assert!(selected.operation().contains("Call/a"));
-        assert_eq!(choices[0].probability, one());
-        assert!(
-            source
-                .positions
-                .iter()
-                .filter_map(|position| position.selected.as_ref())
-                .all(|selected| !selected.operation().contains("Call/b")),
-            "zero support creates no Operation; after A, B is genuinely disabled"
-        );
-        assert!(source
-            .product
-            .edges
-            .iter()
-            .all(|edge| !edge.probability.is_zero()));
-    }
-
-    fn post_of(source: &Source, operation: ProbStateId) -> ProbStateId {
-        let posts = source.product.outgoing(operation);
-        assert_eq!(
-            posts.len(),
-            1,
-            "the actual native current draw has one post"
-        );
-        assert_eq!(posts[0].probability, one());
-        posts[0].to
-    }
-
-    #[trace("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
-    #[test]
-    fn native_zero_pm2_keeps_ready_counts_unit_parity_and_b_last_one_sixth() {
-        for outside_positive in [false, true] {
-            let world = native_zero_world(outside_positive, false);
-            let zero_source = native_source(&world, "ZeroLaw");
-            let unit_source = native_source(&world, "UnitLaw");
-            let mut distributions = Vec::new();
-            for source in [&zero_source, &unit_source] {
-                let fire = source.positions.iter().position(|position| matches!(
-                    &position.control, GeneralLongRunControl::Fire { tie, .. } if tie.len() == 3
-                )).expect("the original A0,A1,B0 minimum tie exists");
-                assert_eq!(
-                    source.enabled[fire]
-                        .iter()
-                        .any(|identity| identity.operation().contains("Call/later")),
-                    outside_positive,
-                    "the positive outside-due identity is currently physically enabled",
-                );
-                let GeneralLongRunControl::Fire { given, .. } = &source.positions[fire].control
-                else {
-                    unreachable!();
-                };
-                assert_eq!(
-                    given.len(),
-                    if outside_positive { 4 } else { 3 },
-                    "the original complete Given vector retains the Ready inventory"
-                );
-                let mut first_a = 0;
-                let mut first_b = 0;
-                let mut b_last = zero();
-                let mut first_probabilities = Vec::new();
-                for edge in source.product.outgoing(ProbStateId(fire)) {
-                    let selected = source.positions[edge.to.index()].selected.as_ref().unwrap();
-                    let is_a = selected.operation().contains("Call/a");
-                    assert!(
-                        is_a || selected.operation().contains("Call/b"),
-                        "positive later is outside the minimum due set"
-                    );
-                    first_probabilities.push((is_a, edge.probability.clone()));
-                    if !is_a {
-                        first_b += 1;
-                        assert_eq!(edge.probability, fraction(1, 2));
-                        continue;
-                    }
-                    first_a += 1;
-                    assert_eq!(edge.probability, fraction(1, 4));
-                    let tied = post_of(source, edge.to);
-                    let GeneralLongRunControl::Tied { remaining, .. } =
-                        &source.positions[tied.index()].control
-                    else {
-                        panic!("A leaves two original due identities");
-                    };
-                    assert_eq!(remaining.len(), 2);
-                    let mut second_a = 0;
-                    let mut second_b = 0;
-                    for next in source.product.outgoing(tied) {
-                        let selected = source.positions[next.to.index()].selected.as_ref().unwrap();
-                        if selected.operation().contains("Call/a") {
-                            second_a += 1;
-                            assert_eq!(
-                                next.probability,
-                                fraction(1, 3),
-                                "original N_A remains two"
-                            );
-                            let last = post_of(source, next.to);
-                            let final_edges = source.product.outgoing(last);
-                            assert_eq!(final_edges.len(), 1);
-                            assert!(source.positions[final_edges[0].to.index()]
-                                .selected
-                                .as_ref()
-                                .unwrap()
-                                .operation()
-                                .contains("Call/b"));
-                            assert_eq!(final_edges[0].probability, one());
-                            b_last = b_last.add(&edge.probability.mul(&next.probability));
-                        } else {
-                            second_b += 1;
-                            assert!(selected.operation().contains("Call/b"));
-                            assert_eq!(next.probability, fraction(2, 3));
-                        }
-                    }
-                    assert_eq!((second_a, second_b), (1, 1));
-                }
-                assert_eq!((first_a, first_b), (2, 1));
-                assert_eq!(b_last, fraction(1, 6));
-                first_probabilities.sort();
-                distributions.push(first_probabilities);
-            }
-            assert_eq!(
-                distributions[0], distributions[1],
-                "all-zero and unit weights agree against the same original Ready counts"
-            );
-        }
-    }
-
-    #[trace("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
-    #[test]
-    fn native_zero_pm2_tracks_positive_exhaustion_disable_and_reenable() {
-        let world = native_zero_world(false, true);
-        let source = native_source(&world, "ZeroLaw");
-        let fire = source
-            .positions
-            .iter()
-            .position(|position| {
-                matches!(
-                    &position.control, GeneralLongRunControl::Fire { tie, .. } if tie.len() == 4
-                )
-            })
-            .expect("the original A0,A1,B0,C0 minimum tie exists");
-        let mut saw_c = false;
-        for edge in source.product.outgoing(ProbStateId(fire)) {
-            let selected = source.positions[edge.to.index()].selected.as_ref().unwrap();
-            if selected.operation().contains("Call/a") {
-                assert_eq!(edge.probability, zero(), "positive due suppresses zero A");
-                continue;
-            }
-            assert_eq!(edge.probability, fraction(1, 2));
-            if selected.operation().contains("Call/b") {
-                continue;
-            }
-            assert!(selected.operation().contains("Call/c"));
-            saw_c = true;
-            let disabled_b = post_of(&source, edge.to);
-            let GeneralLongRunControl::Tied { remaining, .. } =
-                &source.positions[disabled_b.index()].control
-            else {
-                panic!("C retains the original due continuation");
-            };
-            assert_eq!(
-                remaining.len(),
-                3,
-                "disabled B remains original due after C fires"
-            );
-            let mut enabled_a = 0;
-            for next in source.product.outgoing(disabled_b) {
-                let selected = source.positions[next.to.index()].selected.as_ref().unwrap();
-                assert!(
-                    selected.operation().contains("Call/a"),
-                    "B is physically disabled"
-                );
-                assert_eq!(
-                    next.probability,
-                    fraction(1, 2),
-                    "exhausted C and disabled positive B do not suppress zero fallback"
-                );
-                enabled_a += 1;
-                let reenabled_b = post_of(&source, next.to);
-                let mut positive_b = 0;
-                for after in source.product.outgoing(reenabled_b) {
-                    let selected = source.positions[after.to.index()]
-                        .selected
-                        .as_ref()
-                        .unwrap();
-                    if selected.operation().contains("Call/a") {
-                        assert_eq!(
-                            after.probability,
-                            zero(),
-                            "re-enabled positive B suppresses A again"
-                        );
-                    } else {
-                        assert!(selected.operation().contains("Call/b"));
-                        assert_eq!(after.probability, one());
-                        positive_b += 1;
-                    }
-                }
-                assert_eq!(positive_b, 1);
-            }
-            assert_eq!(enabled_a, 2);
-        }
-        assert!(saw_c, "the actual native disabling post was visited");
-    }
-
-    fn check_original_shares(
-        world: crate::timed_world::World,
-        residual: bool,
-        original_shares: bool,
-        values: [Rational; 2],
-    ) {
-        let original = world.system();
-        let cancel = Cancel::new();
-        let work = filament_exact::WorkScope::new(original.meter_limits());
-        let system = original
-            .scoped_probability_worker(work.clone(), &cancel)
-            .unwrap();
-        let timed = TimedSystem::new(&system, "M").unwrap();
-        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Lower");
-        let instance = system
-            .claim_bindings(&claim.over().unwrap().1)
-            .unwrap()
-            .into_instances()
-            .pop()
-            .unwrap();
-        let reference = world.reference("c");
-        let limits = fsl_replay::ExactProbLimits::default();
-        let document = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
-        let mut meter = work.meter();
-        let mut storage = 0;
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, document.storage_bytes, &cancel);
-        let grid =
-            super::super::super::grid::derive(&timed, claim, &limits, &cancel, &mut admission)
-                .unwrap();
-        let source = every_free_native(
-            Subject {
-                timed: &timed,
-                claim,
-                instance: Some(instance),
-                binding: Some(&reference),
-                activation: None,
-                grid: &grid,
-            },
-            document,
-            &cancel,
-            admission,
-        )
-        .unwrap();
-        assert_eq!(
-            source.residual_choice, residual,
-            "original proposal freedom determines the objective"
-        );
-        assert!(
-            source.dead.is_empty(),
-            "every original source position has its continuation"
-        );
-        let graph = crate::exact_probabilistic::Graph::new(&source.product).unwrap();
-        let third = Rational::new(1_u64.into(), 3_u64.into()).unwrap();
-        let mut observed_second_a = false;
-        for (at, position) in source.positions.iter().enumerate() {
-            if !matches!(
-                position.control,
-                GeneralLongRunControl::Fire { .. } | GeneralLongRunControl::Tied { .. }
-            ) {
-                continue;
-            }
-            assert_eq!(graph.choices[at].len(), 1, "PM-2 dispatch is automatic");
-            let GeneralLongRunControl::Tied { remaining, .. } = &position.control else {
-                continue;
-            };
-            if !original_shares || remaining.len() != 2 {
-                continue;
-            }
-            for edge in source.product.outgoing(ProbStateId(at)) {
-                let target = &source.positions[edge.to.index()];
-                if target
-                    .selected
-                    .as_ref()
-                    .is_some_and(|identity| identity.operation().contains("Call/a\""))
-                {
-                    assert_eq!(
-                        edge.probability, third,
-                        "the remaining A share stays 1/4 against B's 1/2"
-                    );
-                    observed_second_a = true;
-                }
-            }
-        }
-        if original_shares {
-            assert!(observed_second_a, "the real second A dispatch was checked");
-        }
-        let accepting = source.accepting_components(&mut meter, &cancel).unwrap();
-        let predicate = source
-            .product
-            .labels
-            .iter()
-            .map(|labels| labels[0])
-            .collect::<Vec<_>>();
-        for (objective, value) in [
-            crate::exact_probabilistic::UnboundedObjective::Min,
-            crate::exact_probabilistic::UnboundedObjective::Max,
-        ]
-        .into_iter()
-        .zip(values)
-        {
-            let solution = crate::exact_probabilistic::decide_general_delay_long_run_mdp(
-                &source.product,
-                &predicate,
-                &accepting,
-                objective,
-                &limits,
-                &cancel,
-                &mut meter,
-            )
-            .unwrap();
-            assert_eq!(
-                solution.values[source.product.initial[0].2.index()],
-                crate::exact_probabilistic::ExtRational::Finite(value)
-            );
-        }
-    }
-    #[trace("FR-204-AC-20", "FR-187-AC-3", "FR-196-AC-29")]
-    #[test]
-    fn original_given_workload_completion_suppresses_mixed_zero_before_native_disabling_post() {
-        let world = super::super::potential_law_tests::mixed_world_for(
-            "Quiet",
-            "delay M::Call::a ~ discrete { 1 ms: 1 };\n\
-             delay M::Call::b ~ discrete { 1 ms: 1 };\n\
-             delay M::Call::c ~ discrete { 1 ms: 1 };\n",
-        );
-        let source = native_source(&world, "Q");
-        let fire = source
-            .positions
-            .iter()
-            .position(|position| {
-                matches!(
-                    &position.control, GeneralLongRunControl::Fire { given, tie, .. }
-                    if given.len() == 3 && tie.len() == 3
-                )
-            })
-            .expect("one original complete three-Given minimum");
-        let first = source.product.outgoing(ProbStateId(fire));
-        assert_eq!(
-            first.len(),
-            2,
-            "only the two positive original identities stage Operations"
-        );
-        let a = first
-            .iter()
-            .find(|edge| {
-                source.positions[edge.to.index()]
-                    .selected
-                    .as_ref()
-                    .unwrap()
-                    .operation()
-                    .contains("Call/a")
-            })
-            .unwrap();
-        assert_eq!(a.probability, fraction(1, 2));
-        let after_a = post_of(&source, a.to);
-        let GeneralLongRunControl::Tied { remaining, .. } =
-            &source.positions[after_a.index()].control
-        else {
-            panic!("original B and C remain due after the actual A post");
-        };
-        assert_eq!(remaining.len(), 2);
-        assert!(
-            !source.enabled[after_a.index()]
-                .iter()
-                .any(|identity| identity.operation().contains("Call/b")),
-            "fairness keeps ALL-positive-draw-complete enabledness, separately from potential PM2 inventory"
-        );
-        let next = source.product.outgoing(after_a);
-        assert_eq!(next.len(), 1);
-        assert_eq!(next[0].probability, one());
-        assert!(source.positions[next[0].to.index()]
-            .selected
-            .as_ref()
-            .unwrap()
-            .operation()
-            .contains("Call/c"));
-        assert!(
-            source
-                .positions
-                .iter()
-                .filter_map(|position| position.selected.as_ref())
-                .all(|identity| !identity.operation().contains("Call/b")),
-            "zero B never stages a draw before C's genuine disabling post"
-        );
-    }
-
-    #[trace("FR-204-AC-20", "FR-187-AC-3", "FR-196-AC-29")]
-    #[test]
-    fn original_given_workload_completion_keeps_a_positive_mixed_draw_refusal() {
-        let world = super::super::potential_law_tests::mixed_world_for(
-            "W",
-            "delay M::Call::a ~ discrete { 1 ms: 1 };\n\
-             delay M::Call::b ~ discrete { 1 ms: 1 };\n\
-             delay M::Call::c ~ discrete { 1 ms: 1 };\n",
-        );
-        let error = native_source_result(&world, "Q")
-            .err()
-            .expect("positive B after A has a missing native post");
-        let Error::Product(ProductRefusal::NotMarkov(cause)) = error else {
-            panic!("the original selected-law refusal must remain typed");
-        };
-        assert_eq!(cause.post_states, 0);
-        assert!(cause.post_state_examples.is_empty());
-        assert!(cause.transition.operation.contains("Call/b"));
-        assert_eq!(cause.random.len(), 1);
-    }
+#[cfg(feature = "test-support")]
+pub(super) fn run_scenario<
+    'model,
+    S: crate::exact_probabilistic::private_scenarios::Scenario<'model>,
+>(
+    name: &str,
+    scenario: &mut S,
+) -> bool {
+    tests::run_scenario(name, scenario)
 }

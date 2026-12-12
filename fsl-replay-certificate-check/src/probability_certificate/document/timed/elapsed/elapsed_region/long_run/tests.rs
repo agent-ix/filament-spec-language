@@ -1,5 +1,6 @@
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::*;
+use crate::probability_certificate::document::general_long_run::NativeGeneralLongRunControl;
 use ix_trace_rs::trace;
 
 #[trace("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]

@@ -15,7 +15,7 @@ use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::{
     ClockValuation, GuardedStep, PlaceConstraint, TimedState, TimedSystem,
 };
-use fsl_replay::ModelStep;
+use fsl_replay_base::model_check::counterexample::ModelStep;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 

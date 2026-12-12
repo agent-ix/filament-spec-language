@@ -7,7 +7,9 @@ use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::Weighting;
 use filament_exact::{IntegerDecimalBudget, Rational, Reservation};
 use fsl_eval::simulation::model::{ModelKeyError, TimedSystem};
-use fsl_replay::{ExactProbLimits, ModelCheckLimit, ProbabilityDocumentError};
+use fsl_replay_base::limits::model_check_limits::ExactProbLimits;
+use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -39,7 +41,7 @@ fn denied<'fund>(budget: &mut impl ProbabilityFunding<'fund>) -> ProbabilityDocu
 #[implements("FR-196-AC-27", "FR-196-AC-30", "FR-204-AC-45", "FR-924-AC-10")]
 pub fn derive<'fund>(
     timed: &TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &filament_exact::Cancel,
     budget: &mut impl ProbabilityFunding<'fund>,

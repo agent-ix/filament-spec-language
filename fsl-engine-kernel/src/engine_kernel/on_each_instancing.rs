@@ -7,7 +7,8 @@
 
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_replay::{ExactProbabilityGraphError, ProbabilityDocumentError};
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
+use fsl_replay_base::proof_result::certificate_refusals::ExactProbabilityGraphError;
 use ix_trace_rs::implements;
 
 use crate::engine_kernel::instance_tuples::{parameter_instances, ParameterRequest};
@@ -54,7 +55,7 @@ pub fn claim_parameters<'a, 'm>(
 /// are read.
 pub fn instancing(
     system: &ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
 ) -> Result<OnEachInstances, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::NoClaimInstances;
     if !claim.activation().is_each() {
@@ -96,7 +97,7 @@ pub fn not_simulated(error: fsl_eval::simulation::NotSimulated) -> ProbabilityDo
 #[implements("FR-875-AC-1")]
 pub fn on_each_has_instance(
     system: &ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     cancel: &Cancel,
 ) -> Result<OnEachInstances, ProbabilityDocumentError> {
     poll(cancel)?;

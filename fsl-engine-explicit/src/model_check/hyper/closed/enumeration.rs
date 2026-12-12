@@ -12,7 +12,11 @@ use fsl_eval::hyper::{
 };
 use fsl_eval::simulation::model::{guard_stop, GuardSite, GuardStop};
 use fsl_eval::simulation::TransitionSystem;
-use fsl_replay::{HyperCounterexample, HyperCounterexampleKind, HyperOutcome, ModelCheckLimit};
+use fsl_replay_base::model_check::hyper_counterexample::{
+    HyperCounterexample, HyperCounterexampleKind,
+};
+use fsl_replay_base::model_check::hyper_outcome::HyperOutcome;
+use fsl_replay_base::model_check::limits::ModelCheckLimit;
 use ix_trace_rs::implements;
 
 use super::super::{fault, widen, Run, Totals};
@@ -219,7 +223,7 @@ impl Run<'_, '_> {
                             }
                             Some(GuardStop::Refused) => {
                                 return Err(Stop::Outcome(Box::new(HyperOutcome::Undecided {
-                                    cause: fsl_replay::UndecidedCause::UndecidedSuccessor,
+                                    cause: fsl_replay_base::model_check::outcome::UndecidedCause::UndecidedSuccessor,
                                     stats: totals.stats(),
                                 })));
                             }

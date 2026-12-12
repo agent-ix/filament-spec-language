@@ -1,53 +1,33 @@
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 mod receipt_tests {
     use super::*;
+    use crate::exact_probabilistic::private_scenarios::Scenario;
+    use crate::exact_probabilistic::route::ProbabilityOperations;
+    use fsl_replay_base::product_action::FreeDelay;
     use ix_trace_rs::trace;
 
-    fn world() -> crate::timed_world::World {
-        crate::timed_world::world_with_mode(
-            &crate::timed_world::document(&["x"], &[("a", &["phase"]), ("b", &[])]),
-            "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
-             profile d = \"filament.value.integer-division.truncating/v1\";\n",
-            &format!(
-                "{}\n\
-                 function quotient using v(divisor: Integer): Integer pure {{ 1 div divisor }}\n\
-                 pre A using v on M::Call::a {{ self.phase = 0 }}\n\
-                 post APost using v on M::Call::a {{ self.phase = 1 }}\n\
-                 pre B using v on M::Call::b {{ self.phase = 0 }}\n\
-                 delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
-                 delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
-                 workload W on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
-                 probabilistic Q using inf on M over (c: M::Call) under W on origin {{ \
-                 long_run_fraction holds(quotient(1 - c.phase) >= 0) weighted by delay >= rational(1,2) }}",
-                crate::timed_world::DENSE,
-            ),
-            filament_semantic_value::checking::CheckMode::Kernel,
-        )
+    pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &mut S) -> bool {
+        match name {
+            "undefined_digital_mixed_receipt_names_every_positive_original_row_before_reading_the_post" => undefined_digital_mixed_receipt_names_every_positive_original_row_before_reading_the_post(scenario),
+            "first_undefined_tied_post_keeps_due_key_and_automatic_choice_receipt" => first_undefined_tied_post_keeps_due_key_and_automatic_choice_receipt(scenario),
+            "original_trace_copy_keeps_context_full_policy_decision_source_and_nonempty_chain" => original_trace_copy_keeps_context_full_policy_decision_source_and_nonempty_chain(scenario),
+            _ => return false,
+        }
+        true
     }
 
     #[trace("FR-196-AC-14", "FR-196-AC-31", "FR-203-AC-33")]
-    #[test]
-    fn undefined_digital_mixed_receipt_names_every_positive_original_row_before_reading_the_post() {
-        let world = crate::timed_world::world_with_mode(
-            &crate::timed_world::document(&["x"], &[("a", &["phase"]), ("b", &[])]),
-            "profile timed = \"filament.temporal.timed/v1\";\n\
-             profile d = \"filament.value.integer-division.truncating/v1\";\n",
-            &format!("{}\n\
-                function quotient using v(divisor: Integer): Integer pure {{ 1 div divisor }}\n\
-                pre A using v on M::Call::a {{ self.phase = 0 }}\n\
-                post APost using v on M::Call::a {{ self.phase = 1 }}\n\
-                pre B using v on M::Call::b {{ self.phase = 0 and self.x >= 1 ms and self.x <= 2 ms }}\n\
-                delay M::Call::a ~ discrete {{ 1 ms: 1, 3 ms: 1 }};\n\
-                workload W on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
-                probabilistic Q using timed on M over (c: M::Call) under W on origin {{ \
-                expected elapsed until holds(quotient(1 - c.phase) < 0) <= 4 ms }}", crate::timed_world::DENSE),
-            filament_semantic_value::checking::CheckMode::Kernel,
-        );
-        let system = world.system();
-        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
+    fn undefined_digital_mixed_receipt_names_every_positive_original_row_before_reading_the_post<
+        'model,
+        S: Scenario<'model>,
+    >(
+        scenario: &mut S,
+    ) {
+        let (request, claim, _) = scenario.fixture(0);
+        let system = ModelSystem::new(request).expect("the system admits");
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = Cancel::new();
-        let limits = ExactProbLimits::default();
+        let limits = scenario.exact_limits();
         let mut builder = configured(
             &system,
             timed,
@@ -55,7 +35,7 @@ mod receipt_tests {
             &limits,
             &cancel,
             Some(false),
-            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            scenario.operations(),
         )
         .unwrap();
         let Err(Halt::Undefined(path)) = builder.explore() else {
@@ -76,9 +56,7 @@ mod receipt_tests {
         assert!(rows
             .iter()
             .all(|row| row.given.len() == 1 && row.free.len() == 1));
-        assert!(rows
-            .iter()
-            .all(|row| row.free[0].1 == fsl_replay::FreeDelay::Tick(1)));
+        assert!(rows.iter().all(|row| row.free[0].1 == FreeDelay::Tick(1)));
         assert_eq!(
             path.steps[0].choice_source.as_deref(),
             Some(path.initial_key.as_ref())
@@ -96,14 +74,17 @@ mod receipt_tests {
     }
 
     #[trace("FR-196-AC-8", "FR-196-AC-13", "FR-203-AC-33")]
-    #[test]
-    fn first_undefined_tied_post_keeps_due_key_and_automatic_choice_receipt() {
-        let world = world();
-        let system = world.system();
-        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
+    fn first_undefined_tied_post_keeps_due_key_and_automatic_choice_receipt<
+        'model,
+        S: Scenario<'model>,
+    >(
+        scenario: &mut S,
+    ) {
+        let (request, claim, _) = scenario.fixture(0);
+        let system = ModelSystem::new(request).expect("the system admits");
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = Cancel::new();
-        let limits = ExactProbLimits::default();
+        let limits = scenario.exact_limits();
         let mut builder = configured(
             &system,
             timed,
@@ -111,7 +92,7 @@ mod receipt_tests {
             &limits,
             &cancel,
             None,
-            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            scenario.operations(),
         )
         .unwrap();
         let Err(Halt::Undefined(path)) = builder.explore() else {
@@ -151,14 +132,20 @@ mod receipt_tests {
     }
 
     #[trace("FR-196-AC-13", "FR-196-AC-14", "FR-196-AC-28", "FR-204-AC-45")]
-    #[test]
-    fn original_trace_copy_keeps_context_full_policy_decision_source_and_nonempty_chain() {
-        let world = world();
-        let system = world.system();
-        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
+    fn original_trace_copy_keeps_context_full_policy_decision_source_and_nonempty_chain<
+        'model,
+        S: Scenario<'model>,
+    >(
+        scenario: &mut S,
+    ) {
+        let (request, claim, _) = scenario.fixture(0);
+        let system = ModelSystem::new(request).expect("the system admits");
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = Cancel::new();
-        let limits = ExactProbLimits::default();
+        let limits = scenario.exact_limits();
+        // The retained admission must drop before these ledgers.
+        let mut meter;
+        let mut storage;
         let mut builder = configured(
             &system,
             timed,
@@ -166,7 +153,7 @@ mod receipt_tests {
             &limits,
             &cancel,
             None,
-            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            scenario.operations(),
         )
         .unwrap();
         let Err(Halt::Undefined(path)) = builder.explore() else {
@@ -192,11 +179,11 @@ mod receipt_tests {
         let policy = ProductAction::FreeDelays(vec![
             FreeDelayRow {
                 given: vec![(a.clone(), 1)],
-                free: vec![(b.clone(), fsl_replay::FreeDelay::Tick(2))],
+                free: vec![(b.clone(), FreeDelay::Tick(2))],
             },
             FreeDelayRow {
                 given: vec![(a.clone(), 3)],
-                free: vec![(b.clone(), fsl_replay::FreeDelay::Tick(1))],
+                free: vec![(b.clone(), FreeDelay::Tick(1))],
             },
         ]);
         let mut reached = builder
@@ -222,9 +209,9 @@ mod receipt_tests {
             }],
         };
         let work = filament_exact::WorkScope::new(system.meter_limits());
-        let mut meter = work.meter();
-        let mut storage = 31;
-        builder.caller_admission = Some(Rc::new(RefCell::new(ProbabilityKeyAdmission::new(
+        meter = work.meter();
+        storage = 31;
+        builder.caller_admission = Some(Rc::new(RefCell::new(scenario.operations().admission(
             &mut meter,
             &mut storage,
             1 << 24,

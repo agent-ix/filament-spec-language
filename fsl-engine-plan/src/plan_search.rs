@@ -23,16 +23,17 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, TransitionSystem};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
-use fsl_replay::plan_certificate_transport::CertificateKind;
+use fsl_replay_base::plan_certificate_transport::CertificateKind;
 use ix_trace_rs::implements;
 
 use crate::plan_source::{PlanOperations, PlanPrefix};
 pub use certificate::CheckedPackagePlanCertificateChecker;
 pub use certificate::{Certificate, CertificateOutcome, CertificateRule};
 
-pub use fsl_replay::plan_certificate::{
-    Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanLengths, PlanLimit,
-    PlanOutcome, PlanScenario, PlanSearchLimits, StepTotal,
+pub use fsl_replay_base::limits::plan_search::{PlanLimit, PlanSearchLimits};
+pub use fsl_replay_base::plan_certificate::types::vocabulary::{
+    Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanLengths, PlanOutcome,
+    PlanScenario, StepTotal,
 };
 
 /// FR-755's two library test seams, never reachable from a request.
@@ -111,7 +112,7 @@ pub enum PlanStopCause<E: std::fmt::Debug, T> {
     /// An original native failure prevented the next evaluation or model state.
     NativeFailure(Box<PlanSearchError<E>>),
     /// The requested policy set contains a policy with no admitted instance.
-    Inconclusive(Box<fsl_replay::InconclusiveCause>),
+    Inconclusive(Box<fsl_replay_base::proof_result::InconclusiveCause>),
     /// A planner limit or an evaluation-meter counter denied a charge.
     LimitReached {
         /// The member or counter name, e.g. `max_states`.
@@ -264,7 +265,7 @@ pub trait PlanCertificateChecker<E: std::fmt::Debug, T> {
     fn check(
         &mut self,
         system: &ModelSystem<'_>,
-        transport: fsl_replay::plan_certificate_transport::PlanCertificateTransport,
+        transport: fsl_replay_base::plan_certificate_transport::PlanCertificateTransport,
         budget: Budget,
         cancel: &Cancel,
         plan_value: Option<&Rational>,
@@ -276,7 +277,7 @@ pub trait PlanCertificateChecker<E: std::fmt::Debug, T> {
 pub enum PlanSearchError<E: std::fmt::Debug> {
     /// The request owner refused projected fields or path materialization.
     #[error("plan output materialization stopped: {0}")]
-    Output(#[from] fsl_replay::CauseCodecError),
+    Output(#[from] fsl_replay_base::result::CauseCodecError),
     /// The original native clause failed, retaining its request and point.
     #[error("native clause evaluation failed: {0:?}")]
     NativeEvaluation(Box<fsl_eval::simulation::model::ClauseOutcome>),
@@ -488,18 +489,20 @@ enum Stop<E: std::fmt::Debug, T> {
     Error(PlanSearchError<E>),
 }
 
-fn certificate_outcome(outcome: fsl_replay::PlanCertificateOutcome) -> CertificateOutcome {
+fn certificate_outcome(
+    outcome: fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateOutcome,
+) -> CertificateOutcome {
     match outcome {
-        fsl_replay::PlanCertificateOutcome::Accepted => CertificateOutcome::Accepted,
-        fsl_replay::PlanCertificateOutcome::Rejected { rule, entry } => {
+        fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateOutcome::Accepted => CertificateOutcome::Accepted,
+        fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateOutcome::Rejected { rule, entry } => {
             CertificateOutcome::Rejected {
                 rule: match rule {
-                    fsl_replay::PlanCertificateRule::Closure => CertificateRule::Closure,
-                    fsl_replay::PlanCertificateRule::Descent => CertificateRule::Descent,
-                    fsl_replay::PlanCertificateRule::Goal => CertificateRule::Goal,
-                    fsl_replay::PlanCertificateRule::Initial => CertificateRule::Initial,
-                    fsl_replay::PlanCertificateRule::Improvement => CertificateRule::Improvement,
-                    fsl_replay::PlanCertificateRule::GoalFree => CertificateRule::GoalFree,
+                    fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateRule::Closure => CertificateRule::Closure,
+                    fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateRule::Descent => CertificateRule::Descent,
+                    fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateRule::Goal => CertificateRule::Goal,
+                    fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateRule::Initial => CertificateRule::Initial,
+                    fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateRule::Improvement => CertificateRule::Improvement,
+                    fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateRule::GoalFree => CertificateRule::GoalFree,
                 },
                 entry,
             }
@@ -542,7 +545,7 @@ pub fn search<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Ret
                 certified: false,
                 explored: PlanExplored::default(),
                 cause: Some(PlanStopCause::Inconclusive(Box::new(
-                    fsl_replay::InconclusiveCause::NoInstance,
+                    fsl_replay_base::proof_result::InconclusiveCause::NoInstance,
                 ))),
                 negative_step: None,
             });

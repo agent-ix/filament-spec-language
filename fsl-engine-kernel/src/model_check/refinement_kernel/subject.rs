@@ -16,7 +16,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::protocol::{Capacities, ResolvedMemory};
 use fsl_eval::simulation::{ExpansionStop, InitialStateRefusal, SubjectSystem};
-use fsl_replay::{RefinementRead, RefinementWorld};
+use fsl_replay_base::refinement::read::vocabulary::{RefinementRead, RefinementWorld};
 use fsl_semantics::check::AbstractSide;
 use ix_trace_rs::implements;
 
@@ -26,9 +26,11 @@ use fsl_semantics::model::state::ModelState;
 use super::history::initial_history;
 use super::map::{map_state, subject_models};
 
-pub(super) use fsl_replay::{AbstractInitial, ProtocolSystemsRefusal, SubjectRefusal};
+pub(super) use fsl_replay_base::refinement::vocabulary::{
+    AbstractInitial, ProtocolSystemsRefusal, SubjectRefusal,
+};
 /// The admitted model pair and optional abstract protocol system for a refinement run.
-pub type RefinementSystems<'a> = fsl_replay::refinement_data::RefinementSystemsData<
+pub type RefinementSystems<'a> = fsl_replay_base::refinement::vocabulary::RefinementSystemsData<
     'a,
     super::protocol_system::AbstractProtocolSystem<'a>,
 >;
@@ -311,7 +313,7 @@ pub fn with_protocol_systems_with_initial_limit<R>(
     if !form.protocol.requirements().is_empty() {
         return Err(SubjectRefusal::ProtocolAbstractSide.into());
     }
-    if let fsl_replay::refinement_data::RefinementMemberView::Package(owner) =
+    if let fsl_replay_base::refinement::read::vocabulary::RefinementMemberView::Package(owner) =
         refinement.member_view()
     {
         let selected = match owner.protocol {

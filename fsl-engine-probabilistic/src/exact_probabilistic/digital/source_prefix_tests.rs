@@ -2,35 +2,27 @@
 //! Original caller admission at the existing source arithmetic owner.
 
 use super::*;
+use crate::exact_probabilistic::private_scenarios::Scenario;
+use crate::exact_probabilistic::route::ProbabilityOperations;
 use filament_exact::{Charge, ChargePoint, LimitKind, WorkScope};
 use ix_trace_rs::trace;
 
-fn world() -> crate::timed_world::World {
-    crate::timed_world::world(
-        &crate::timed_world::document(&["x"], &[("pulse", &["x"])]),
-        "profile ev = \"filament.temporal.timed/v1\";\n",
-        &format!(
-            "{}\
-            pre Pulse using v on M::Call::pulse {{ self.x >= 1 ms }}\n\
-            post Pulsed using v on M::Call::pulse {{ self.x = 0 ms }}\n\
-            time invariant Bounded when {{ true }} {{ self.x <= 1 ms }}\n\
-            probabilistic Q using ev on M over (c: M::Call) under every scheduler on origin {{ \
-            quantile rational(1,2) of (elapsed from holds(c.inflight) until holds(c.late) within 4 ms) >= 1 ms }}",
-            crate::timed_world::DENSE,
-        ),
-    )
-}
-
 #[trace("FR-204-AC-45", "FR-877-AC-10")]
-#[test]
-fn source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes() {
+fn source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
     for case in 0..4 {
-        let world = world();
-        let system = world.system();
-        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
+        let (request, claim, _) = scenario.fixture(case);
+        let system = ModelSystem::new(request).expect("the system admits");
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
-        let limits = ExactProbLimits::default();
+        let limits = scenario.exact_limits();
         let cancel = Cancel::new();
+        // The retained admission must drop before these ledgers.
+        let mut meter;
+        let mut storage;
         let mut builder = configured(
             &system,
             timed,
@@ -38,7 +30,7 @@ fn source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes() {
             &limits,
             &cancel,
             Some(true),
-            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            scenario.operations(),
         )
         .unwrap();
         let mut scalar = system.meter_limits();
@@ -57,10 +49,12 @@ fn source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes() {
         if case == 3 {
             cancel.cancel(filament_exact::CancelCause::Deadline);
         }
-        let mut meter = work.meter();
-        let mut storage = 17;
+        meter = work.meter();
+        storage = 17;
         let bound = if case == 0 { 17 } else { 1 << 20 };
-        let admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
+        let admission = scenario
+            .operations()
+            .admission(&mut meter, &mut storage, bound, &cancel);
         builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
         builder.working_bytes = None;
         let refusal = builder
@@ -105,14 +99,20 @@ fn source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes() {
 }
 
 #[trace("FR-204-AC-45", "FR-877-AC-12")]
-#[test]
-fn admitted_source_valuation_and_grid_conversion_keep_legacy_exact_values() {
-    let world = world();
-    let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
+fn admitted_source_valuation_and_grid_conversion_keep_legacy_exact_values<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    let (request, claim, _) = scenario.fixture(0);
+    let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
-    let limits = ExactProbLimits::default();
+    let limits = scenario.exact_limits();
     let cancel = Cancel::new();
+    // The retained admission must drop before these ledgers.
+    let mut meter;
+    let mut storage;
     let mut builder = configured(
         &system,
         timed,
@@ -120,7 +120,7 @@ fn admitted_source_valuation_and_grid_conversion_keep_legacy_exact_values() {
         &limits,
         &cancel,
         Some(true),
-        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        scenario.operations(),
     )
     .unwrap();
     builder.scale = 2;
@@ -133,9 +133,11 @@ fn admitted_source_valuation_and_grid_conversion_keep_legacy_exact_values() {
         .digital(&expected)
         .unwrap_or_else(|_| panic!("legacy grid"));
     let work = WorkScope::new(system.meter_limits());
-    let mut meter = work.meter();
-    let mut storage = 23;
-    let admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 20, &cancel);
+    meter = work.meter();
+    storage = 23;
+    let admission = scenario
+        .operations()
+        .admission(&mut meter, &mut storage, 1 << 20, &cancel);
     builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
     builder.working_bytes = None;
     let actual = builder
@@ -154,11 +156,14 @@ fn admitted_source_valuation_and_grid_conversion_keep_legacy_exact_values() {
 }
 
 #[trace("FR-196-AC-28", "FR-204-AC-45")]
-#[test]
-fn source_scheduled_identity_copy_denies_the_original_retained_prefix() {
-    let world = world();
-    let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
+fn source_scheduled_identity_copy_denies_the_original_retained_prefix<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    let (request, claim, _) = scenario.fixture(0);
+    let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let initial = timed
         .initial()
@@ -169,8 +174,11 @@ fn source_scheduled_identity_copy_denies_the_original_retained_prefix() {
         .expect("decided actions");
     let identity = &actions[0].identity;
     assert!(!identity.operation.is_empty());
-    let limits = ExactProbLimits::default();
+    let limits = scenario.exact_limits();
     let cancel = Cancel::new();
+    // The retained admission must drop before these ledgers.
+    let mut meter;
+    let mut storage;
     let mut builder = configured(
         &system,
         timed,
@@ -178,13 +186,15 @@ fn source_scheduled_identity_copy_denies_the_original_retained_prefix() {
         &limits,
         &cancel,
         Some(true),
-        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        scenario.operations(),
     )
     .unwrap();
     let work = WorkScope::new(system.meter_limits());
-    let mut meter = work.meter();
-    let mut storage = 19;
-    let admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, 19, &cancel);
+    meter = work.meter();
+    storage = 19;
+    let admission = scenario
+        .operations()
+        .admission(&mut meter, &mut storage, 19, &cancel);
     builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
     builder.working_bytes = None;
     let result = builder.copy_schedule(identity);
@@ -201,11 +211,14 @@ fn source_scheduled_identity_copy_denies_the_original_retained_prefix() {
 }
 
 #[trace("FR-204-AC-45", "FR-877-AC-10")]
-#[test]
-fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling() {
-    let world = world();
-    let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
+fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    let (request, claim, _) = scenario.fixture(0);
+    let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let initial = timed
         .initial()
@@ -216,8 +229,11 @@ fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling()
     assert!(!constraints.is_empty());
     let clocks = ClockValuation::new(vec![Rational::from_integer(Integer::from(7_u64))]);
     assert!(!constraints.iter().all(|bound| bound.holds(&clocks)));
-    let limits = ExactProbLimits::default();
+    let limits = scenario.exact_limits();
     let cancel = Cancel::new();
+    // The retained admission must drop before these ledgers.
+    let mut meter;
+    let mut storage;
     let mut builder = configured(
         &system,
         timed,
@@ -225,15 +241,17 @@ fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling()
         &limits,
         &cancel,
         Some(true),
-        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        scenario.operations(),
     )
     .unwrap();
     let mut scalar = system.meter_limits();
     scalar.integer_bits = 3;
     let work = WorkScope::new(scalar);
-    let mut meter = work.meter();
-    let mut storage = 0;
-    let admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 20, &cancel);
+    meter = work.meter();
+    storage = 0;
+    let admission = scenario
+        .operations()
+        .admission(&mut meter, &mut storage, 1 << 20, &cancel);
     builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
     builder.working_bytes = None;
     // Each original operand fits three bits. Ordering's cross-product
@@ -247,11 +265,15 @@ fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling()
 }
 
 #[trace("FR-204-AC-45")]
-#[test]
-fn source_capacity_growth_uses_original_prefix_before_changing_the_buffer() {
+fn source_capacity_growth_uses_original_prefix_before_changing_the_buffer<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
     for case in 0..3 {
-        let world = world();
-        let original = world.system();
+        let (request, _, _) = scenario.fixture(case);
+        let original = ModelSystem::new(request).expect("the system admits");
         let work = WorkScope::new(original.meter_limits());
         let cancel = Cancel::new();
         let _worker = original
@@ -269,7 +291,7 @@ fn source_capacity_growth_uses_original_prefix_before_changing_the_buffer() {
             cancel.cancel(filament_exact::CancelCause::Deadline);
         }
         let bound = if case == 0 { 17 } else { 1 << 20 };
-        let admission = Rc::new(RefCell::new(ProbabilityKeyAdmission::new(
+        let admission = Rc::new(RefCell::new(scenario.operations().admission(
             &mut meter,
             &mut storage,
             bound,
@@ -313,10 +335,14 @@ fn source_capacity_growth_uses_original_prefix_before_changing_the_buffer() {
 }
 
 #[trace("FR-204-AC-45")]
-#[test]
-fn source_capacity_growth_remains_geometric_and_preserves_legacy_none() {
-    let world = world();
-    let original = world.system();
+fn source_capacity_growth_remains_geometric_and_preserves_legacy_none<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    let (request, _, _) = scenario.fixture(0);
+    let original = ModelSystem::new(request).expect("the system admits");
     let work = WorkScope::new(original.meter_limits());
     let cancel = Cancel::new();
     let _worker = original
@@ -324,7 +350,7 @@ fn source_capacity_growth_remains_geometric_and_preserves_legacy_none() {
         .unwrap();
     let mut meter = work.meter();
     let mut storage = 11;
-    let admission = Rc::new(RefCell::new(ProbabilityKeyAdmission::new(
+    let admission = Rc::new(RefCell::new(scenario.operations().admission(
         &mut meter,
         &mut storage,
         4096,
@@ -342,7 +368,7 @@ fn source_capacity_growth_remains_geometric_and_preserves_legacy_none() {
     assert!(storage > 11 && storage <= 4096);
     let mut legacy: Vec<u64> = Vec::new();
     assert!(reserve_source_capacity(
-        None::<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+        None::<&Rc<RefCell<<S::Operations as ProbabilityOperations>::Admission<'_>>>>,
         &mut legacy,
         64
     )
@@ -355,18 +381,24 @@ fn source_capacity_growth_remains_geometric_and_preserves_legacy_none() {
 }
 
 #[trace("FR-204-AC-45")]
-#[test]
-fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue() {
-    let world = world();
-    let original = world.system();
+fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    let (request, claim, _) = scenario.fixture(0);
+    let original = ModelSystem::new(request).expect("the system admits");
     let work = WorkScope::new(original.meter_limits());
     let cancel = Cancel::new();
     let system = original
         .scoped_probability_worker(work.clone(), &cancel)
         .unwrap();
-    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
-    let limits = ExactProbLimits::default();
+    let limits = scenario.exact_limits();
+    // The retained admission must drop before these ledgers.
+    let mut meter;
+    let mut storage;
     let mut builder = configured(
         &system,
         timed,
@@ -374,7 +406,7 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue() {
         &limits,
         &cancel,
         Some(true),
-        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        scenario.operations(),
     )
     .unwrap();
     let initial = builder
@@ -406,9 +438,9 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue() {
         resolution: None,
         trace_step: None,
     };
-    let mut meter = work.meter();
-    let mut storage = 23;
-    builder.caller_admission = Some(Rc::new(RefCell::new(ProbabilityKeyAdmission::new(
+    meter = work.meter();
+    storage = 23;
+    builder.caller_admission = Some(Rc::new(RefCell::new(scenario.operations().admission(
         &mut meter,
         &mut storage,
         23,
@@ -430,4 +462,32 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue() {
     );
     drop(builder);
     assert_eq!(storage, 23);
+}
+
+pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &mut S) -> bool {
+    match name {
+        "source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes" => {
+            source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes(scenario);
+        }
+        "admitted_source_valuation_and_grid_conversion_keep_legacy_exact_values" => {
+            admitted_source_valuation_and_grid_conversion_keep_legacy_exact_values(scenario);
+        }
+        "source_scheduled_identity_copy_denies_the_original_retained_prefix" => {
+            source_scheduled_identity_copy_denies_the_original_retained_prefix(scenario);
+        }
+        "source_clock_comparison_preserves_the_original_intermediate_integer_ceiling" => {
+            source_clock_comparison_preserves_the_original_intermediate_integer_ceiling(scenario);
+        }
+        "source_capacity_growth_uses_original_prefix_before_changing_the_buffer" => {
+            source_capacity_growth_uses_original_prefix_before_changing_the_buffer(scenario);
+        }
+        "source_capacity_growth_remains_geometric_and_preserves_legacy_none" => {
+            source_capacity_growth_remains_geometric_and_preserves_legacy_none(scenario);
+        }
+        "source_intern_denies_node_capacity_before_mutating_the_index_or_queue" => {
+            source_intern_denies_node_capacity_before_mutating_the_index_or_queue(scenario);
+        }
+        _ => return false,
+    }
+    true
 }

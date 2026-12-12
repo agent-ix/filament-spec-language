@@ -3,6 +3,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+extern crate self as fsl_replay_certificate_check;
+
 macro_rules! test_support_public {
     ($fallback:vis, $(#[$attr:meta])* enum $($item:tt)*) => {
         #[cfg(feature = "test-support")]

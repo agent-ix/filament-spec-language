@@ -17,7 +17,7 @@ impl SourceGraph {
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
     pub fn build_admitted<N: ProbabilityOperations>(
         system: &ModelSystem<'_>,
-        claim: fsl_replay::ClaimRef<'_>,
+        claim: fsl_semantics::source::ClaimRef<'_>,
         limits: &ExactProbLimits,
         work: &WorkScope,
         storage: &mut u64,
@@ -133,7 +133,7 @@ impl SourceGraph {
             > limits.max_clocks
         {
             return Err(ProductRefusal::Stopped(super::super::ProductStop::Limit {
-                limit: fsl_replay::ModelCheckLimit::ExactProbMaxClocks,
+                limit: fsl_replay_base::model_check::limits::ModelCheckLimit::ExactProbMaxClocks,
                 value: limits.max_clocks,
             }));
         }
@@ -278,7 +278,7 @@ impl SourceGraph {
     pub(super) fn source<'r, 'a, 'c, 'fund, N: ProbabilityOperations>(
         system: &'r ModelSystem<'a>,
         timed: TimedSystem<'r, 'a>,
-        claim: fsl_replay::ClaimRef<'c>,
+        claim: fsl_semantics::source::ClaimRef<'c>,
         workload: Option<&'r filament_checked::model::task::Workload>,
         base_scale: u64,
         subdivisions: u64,

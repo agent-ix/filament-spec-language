@@ -75,6 +75,11 @@ fn family_outcome_types_are_defined_in_no_fsl_crate() {
             "fsl-replay-base/src",
             "fsl-replay-spine/src",
             "fsl-replay-certificate-check/src",
+            "fsl-replay-engine/src",
+            "fsl-replay-clause/src",
+            "fsl-replay-settle/src",
+            "fsl-replay-outcome/src",
+            "fsl-replay-planner/src",
         ],
     )
     .expect("the definition scan runs cleanly");

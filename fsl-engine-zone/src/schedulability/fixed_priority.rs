@@ -6,8 +6,11 @@ use ix_trace_rs::implements;
 
 use crate::task_admission::schedule as admission;
 
-use fsl_replay::{
-    ClosedFormEvidence, ClosedFormOutcome, ClosedFormTask, MissEvidence, ScheduleSubject, TaskFixpoint,
+use fsl_replay_base::certificate::closed_form::task_set::vocabulary::{
+    ClosedFormTask, ScheduleSubject,
+};
+use fsl_replay_base::proof_result::closed_form_outcome::{
+    ClosedFormEvidence, ClosedFormOutcome, MissEvidence, TaskFixpoint,
 };
 
 use super::arith::int;

@@ -3,6 +3,7 @@
 
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::*;
+use crate::probability_certificate::document::general_long_run::NativeGeneralLongRunControl;
 
 #[implements("FR-196-AC-15", "FR-921-AC-33", "FSpec-FR-725-AC-15")]
 pub(super) fn decode_profile_key(
