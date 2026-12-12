@@ -49,7 +49,6 @@ use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::outcome::{MemoryCause, ModelCheckOutcome, ReductionCause, RunStats};
 use crate::model_check::replay::{
     no_value_cause, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement,
-    StrongFairnessHint,
 };
 use crate::proof_result::proof_certificate::ProofCertificate;
 use crate::proof_result::settling::{
@@ -58,10 +57,9 @@ use crate::proof_result::settling::{
 };
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
-    MemoryBoundMember, ProofBasis, RecordWarning, RecordWarnings, SettlementBasis,
-    SharedCertificateLocus, StaleIdentity, StatedInstanceBound, StatedMemoryBound, TerminalRecord,
-    TerminalRecordRefusal, TerminalValue, UnavailabilityCause,
-    WeakAccessFailure as OutcomeWeakAccessFailure,
+    MemoryBoundMember, ProofBasis, RecordWarning, SettlementBasis, SharedCertificateLocus,
+    StaleIdentity, StatedInstanceBound, StatedMemoryBound, TerminalRecord, TerminalRecordRefusal,
+    TerminalValue, UnavailabilityCause, WeakAccessFailure as OutcomeWeakAccessFailure,
 };
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ProtocolSubject;
