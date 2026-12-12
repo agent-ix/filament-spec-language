@@ -44,7 +44,6 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, Permutation, StateKey, SymmetryGroup};
 use fsl_replay::outcome::accounting::{AccountingError, AccountingMethod, ItemAccounting};
-use fsl_replay::ReplayRefusal;
 use fsl_replay::{
     AppliedReduction, GraphReplayResult, GraphUndefined, IncompleteCause, ModelCheckLimit,
     ModelCheckLimits, ModelCheckOutcome, OpenCause, Proviso, ReachedLimit, RunEnd,
@@ -53,7 +52,6 @@ use fsl_replay::{
 };
 use fsl_route::reductions::Reductions;
 use fsl_semantics::model::footprint::SymbolicLocation;
-use fsl_semantics::model::observation::AdmissionFailure;
 
 use super::check::BOUND_POSITIONS;
 use crate::model_check::refusal::fault;
@@ -1095,7 +1093,7 @@ pub struct SettledStateGraphRun {
 
 /// Why the combined state-graph check and settlement could not run.
 #[derive(Debug, thiserror::Error)]
-pub enum StateGraphPipelineRefusal {
+pub enum StateGraphPipelineRefusal<S> {
     /// The engine refused before producing a run.
     #[error(transparent)]
     Engine(#[from] ModelCheckRefusal),
@@ -1105,7 +1103,7 @@ pub enum StateGraphPipelineRefusal {
         /// The untouched failing native instance.
         original: StateGraphInstanceOutcome,
         /// The actual provider refusal, without synthesized budget or allocation data.
-        refusal: fsl_replay::ModelCheckSettlementError,
+        refusal: S,
         /// The original replay allocation diagnostic, when replay produced one.
         allocation: Option<Box<fsl_semantics::model::observation::AdmissionRecord>>,
     },
@@ -1125,7 +1123,7 @@ pub enum StateGraphPipelineRefusal {
 /// The caller's settlement operation over native state-graph evidence.
 /// Each invocation borrows the original output owner and replay callback only
 /// for that call; the owned instance returns on either success or refusal.
-pub type StateGraphSettlement =
+pub type StateGraphSettlement<R, S> =
     for<'context, 'subject, 'owner, 'cancel, 'callback, 'environment> fn(
         StateGraphInstanceOutcome,
         StateGraphSettlementContext<'context, 'subject>,
@@ -1134,20 +1132,19 @@ pub type StateGraphSettlement =
         &'callback mut (dyn FnMut(
             &StateGraphInstanceOutcome,
             &mut OutputAdmission,
-        ) -> Result<GraphReplayResult, ReplayRefusal>
+        ) -> Result<GraphReplayResult, R>
                             + 'environment),
     ) -> Result<
         (StateGraphRecord, StateGraphInstanceOutcome),
-        (
-            StateGraphInstanceOutcome,
-            fsl_replay::ModelCheckSettlementError,
-        ),
+        (StateGraphInstanceOutcome, S),
     >;
 
 /// Run FR-166–FR-168 and settle every state-graph item instance under FR-169.
 ///
 /// `replay` is called only for evidence rows whose verdict requires replay;
 /// `settle` supplies the settlement map and its certificate check.
+/// `capture_admission` retains a replay allocation failure even when settlement
+/// returns a different refusal.
 /// The optional deadlock-freedom result remains on `run` for its own FR-127
 /// settlement path.
 #[implements("FSpec-FR-331-AC-87")]
@@ -1155,17 +1152,23 @@ pub type StateGraphSettlement =
     clippy::result_large_err,
     reason = "the refusal preserves native settlement evidence and its original owner record"
 )]
-pub fn check_and_settle_state_graph(
-    settle: StateGraphSettlement,
+pub fn check_and_settle_state_graph<R, S>(
+    settle: StateGraphSettlement<R, S>,
+    capture_admission: fn(&R) -> Option<ModelCheckRefusal>,
     request: StateGraphRequest<'_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-    replay: impl FnMut(
-        &StateGraphInstanceOutcome,
-        &mut OutputAdmission,
-    ) -> Result<GraphReplayResult, ReplayRefusal>,
-) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal> {
-    check_and_settle_state_graph_until(settle, request, output_owner, cancel, replay, None)
+    replay: impl FnMut(&StateGraphInstanceOutcome, &mut OutputAdmission) -> Result<GraphReplayResult, R>,
+) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal<S>> {
+    check_and_settle_state_graph_until(
+        settle,
+        capture_admission,
+        request,
+        output_owner,
+        cancel,
+        replay,
+        None,
+    )
 }
 
 /// Settle one native analyzer item while retaining actual producer metadata even on a later refusal.
@@ -1178,19 +1181,18 @@ pub fn check_and_settle_state_graph(
     clippy::result_large_err,
     reason = "accounting uses the same evidence-preserving native refusal as the main path"
 )]
-pub fn check_and_settle_state_graph_with_accounting(
-    settle: StateGraphSettlement,
+pub fn check_and_settle_state_graph_with_accounting<R, S>(
+    settle: StateGraphSettlement<R, S>,
+    capture_admission: fn(&R) -> Option<ModelCheckRefusal>,
     request: StateGraphRequest<'_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-    replay: impl FnMut(
-        &StateGraphInstanceOutcome,
-        &mut OutputAdmission,
-    ) -> Result<GraphReplayResult, ReplayRefusal>,
+    replay: impl FnMut(&StateGraphInstanceOutcome, &mut OutputAdmission) -> Result<GraphReplayResult, R>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
-) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal> {
+) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal<S>> {
     check_and_settle_state_graph_until(
         settle,
+        capture_admission,
         request,
         output_owner,
         cancel,
@@ -1208,17 +1210,18 @@ pub fn check_and_settle_state_graph_with_accounting(
     clippy::result_large_err,
     reason = "settlement keeps the original replay refusal with its native instance evidence"
 )]
-fn check_and_settle_state_graph_until(
-    settle: StateGraphSettlement,
+fn check_and_settle_state_graph_until<R, S>(
+    settle: StateGraphSettlement<R, S>,
+    capture_admission: fn(&R) -> Option<ModelCheckRefusal>,
     request: StateGraphRequest<'_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     mut replay: impl FnMut(
         &StateGraphInstanceOutcome,
         &mut OutputAdmission,
-    ) -> Result<GraphReplayResult, ReplayRefusal>,
+    ) -> Result<GraphReplayResult, R>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
-) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal> {
+) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal<S>> {
     let max_depth = request
         .max_depth
         .map(u64::try_from)
@@ -1271,22 +1274,8 @@ fn check_and_settle_state_graph_until(
                 cancel,
                 &mut |instance, loan| {
                     let result = replay(instance, loan);
-                    if let Err(ReplayRefusal::Admission(failure)) = &result {
-                        if failure.allocation_requested().is_some() {
-                            replay_admission = Some(match failure {
-                                AdmissionFailure::Refused(record) => ModelCheckRefusal::Admission(
-                                    Box::new(AdmissionFailure::Refused(record.clone())),
-                                ),
-                                AdmissionFailure::Incomplete(record) => {
-                                    ModelCheckRefusal::Admission(Box::new(
-                                        AdmissionFailure::Incomplete(record.clone()),
-                                    ))
-                                }
-                                AdmissionFailure::Fault(_) => unreachable!(
-                                    "an internal admission fault has no allocator request"
-                                ),
-                            });
-                        }
+                    if let Some(admission) = result.as_ref().err().and_then(capture_admission) {
+                        replay_admission = Some(admission);
                     }
                     result
                 },

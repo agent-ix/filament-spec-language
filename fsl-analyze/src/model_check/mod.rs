@@ -59,9 +59,11 @@ pub fn check_and_settle_state_graph(
         &fsl_replay::StateGraphInstanceOutcome,
         &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<fsl_replay::GraphReplayResult, fsl_replay::ReplayRefusal>,
-) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal> {
+) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal<fsl_replay::ModelCheckSettlementError>>
+{
     fsl_engine_explicit::model_check::check_and_settle_state_graph(
         settle_state_graph_instance,
+        capture_replay_admission,
         request,
         output_owner,
         cancel,
@@ -88,15 +90,26 @@ pub fn check_and_settle_state_graph_with_accounting(
         fsl_replay::outcome::accounting::ItemAccounting,
         fsl_replay::outcome::accounting::AccountingError,
     >,
-) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal> {
+) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal<fsl_replay::ModelCheckSettlementError>>
+{
     fsl_engine_explicit::model_check::check_and_settle_state_graph_with_accounting(
         settle_state_graph_instance,
+        capture_replay_admission,
         request,
         output_owner,
         cancel,
         replay,
         accounting,
     )
+}
+
+/// Keep the original allocator denial while settlement consumes the replay result.
+fn capture_replay_admission(refusal: &fsl_replay::ReplayRefusal) -> Option<ModelCheckRefusal> {
+    let fsl_replay::ReplayRefusal::Admission(failure) = refusal else {
+        return None;
+    };
+    failure.allocation_requested()?;
+    Some(ModelCheckRefusal::Admission(Box::new(failure.clone())))
 }
 
 #[allow(
