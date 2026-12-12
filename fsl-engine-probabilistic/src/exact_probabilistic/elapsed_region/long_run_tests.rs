@@ -140,6 +140,7 @@ fn general_actual_region_retains_the_callers_prior_storage_charge<'model, S: Sce
         intersect_actual_region(&mut cell, &region, 0, &[Some(1)], 64, &mut admission),
         Err(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound: 64, actual }) if actual > 64
     ));
+    drop(admission);
     assert_eq!(storage, 64);
     assert!(!cell.is_empty());
 }
@@ -218,6 +219,7 @@ fn general_native_law_closure_copies_actual_bounds_from_the_original_prefix<
             closed.bounds.bound(1, 0).unwrap(),
             &Bound::le(large.clone())
         );
+        drop(admission);
         assert_eq!(
             storage,
             spent + requested,

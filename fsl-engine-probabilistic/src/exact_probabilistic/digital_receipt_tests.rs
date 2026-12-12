@@ -143,6 +143,9 @@ mod receipt_tests {
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = Cancel::new();
         let limits = scenario.exact_limits();
+        // The retained admission must drop before these ledgers.
+        let mut meter;
+        let mut storage;
         let mut builder = configured(
             &system,
             timed,
@@ -206,8 +209,8 @@ mod receipt_tests {
             }],
         };
         let work = filament_exact::WorkScope::new(system.meter_limits());
-        let mut meter = work.meter();
-        let mut storage = 31;
+        meter = work.meter();
+        storage = 31;
         builder.caller_admission = Some(Rc::new(RefCell::new(scenario.operations().admission(
             &mut meter,
             &mut storage,

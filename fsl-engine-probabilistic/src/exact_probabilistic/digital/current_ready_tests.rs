@@ -44,6 +44,9 @@ fn current_ready_zero_and_unit_keep_two_original_a_denominators_after_a_native_p
             .expect("the fixture initial domain constructs")
             .remove(0);
         let cancel = Cancel::new();
+        // The retained admission must drop before these ledgers.
+        let mut meter;
+        let mut storage;
         let mut builder = configured(
             &system,
             timed,
@@ -85,8 +88,8 @@ fn current_ready_zero_and_unit_keep_two_original_a_denominators_after_a_native_p
         assert!(after.iter().any(|choice| choice.identity == a[1]));
         let remaining = vec![a[1].clone(), b];
         let work = WorkScope::new(system.meter_limits());
-        let mut meter = work.meter();
-        let mut storage = 23;
+        meter = work.meter();
+        storage = 23;
         if admitted {
             let bound = builder.max_working_bytes;
             let admission =
@@ -277,6 +280,9 @@ fn current_ready_preserves_original_storage_work_and_first_cancel_prefixes<
             .expect("the fixture initial domain constructs")
             .remove(0);
         let cancel = Cancel::new();
+        // The retained admission must drop before these ledgers.
+        let mut meter;
+        let mut storage;
         let mut builder = configured(
             &system,
             timed,
@@ -312,8 +318,8 @@ fn current_ready_preserves_original_storage_work_and_first_cancel_prefixes<
                 )
                 .unwrap();
         }
-        let mut meter = work.meter();
-        let mut storage = 19;
+        meter = work.meter();
+        storage = 19;
         let bound = if case == 0 {
             19
         } else {

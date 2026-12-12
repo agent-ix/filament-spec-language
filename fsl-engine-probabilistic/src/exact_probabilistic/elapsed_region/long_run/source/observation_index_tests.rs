@@ -11,7 +11,7 @@ type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a>;
 type NativeKey<A> =
     fn(&Position, &mut A) -> Result<ProbabilityProductKey, ProbabilityDocumentError>;
 
-fn insert<'fund, A: ProbabilityFunding<'fund>>(
+fn insert<'fund, A: FundedProbability<'fund>>(
     indices: &mut SourceSet<usize>,
     index: usize,
     admission: &mut A,

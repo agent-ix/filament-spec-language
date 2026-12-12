@@ -20,6 +20,9 @@ fn source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes<
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let limits = scenario.exact_limits();
         let cancel = Cancel::new();
+        // The retained admission must drop before these ledgers.
+        let mut meter;
+        let mut storage;
         let mut builder = configured(
             &system,
             timed,
@@ -46,8 +49,8 @@ fn source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes<
         if case == 3 {
             cancel.cancel(filament_exact::CancelCause::Deadline);
         }
-        let mut meter = work.meter();
-        let mut storage = 17;
+        meter = work.meter();
+        storage = 17;
         let bound = if case == 0 { 17 } else { 1 << 20 };
         let admission = scenario
             .operations()
@@ -107,6 +110,9 @@ fn admitted_source_valuation_and_grid_conversion_keep_legacy_exact_values<
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let limits = scenario.exact_limits();
     let cancel = Cancel::new();
+    // The retained admission must drop before these ledgers.
+    let mut meter;
+    let mut storage;
     let mut builder = configured(
         &system,
         timed,
@@ -127,8 +133,8 @@ fn admitted_source_valuation_and_grid_conversion_keep_legacy_exact_values<
         .digital(&expected)
         .unwrap_or_else(|_| panic!("legacy grid"));
     let work = WorkScope::new(system.meter_limits());
-    let mut meter = work.meter();
-    let mut storage = 23;
+    meter = work.meter();
+    storage = 23;
     let admission = scenario
         .operations()
         .admission(&mut meter, &mut storage, 1 << 20, &cancel);
@@ -170,6 +176,9 @@ fn source_scheduled_identity_copy_denies_the_original_retained_prefix<
     assert!(!identity.operation.is_empty());
     let limits = scenario.exact_limits();
     let cancel = Cancel::new();
+    // The retained admission must drop before these ledgers.
+    let mut meter;
+    let mut storage;
     let mut builder = configured(
         &system,
         timed,
@@ -181,8 +190,8 @@ fn source_scheduled_identity_copy_denies_the_original_retained_prefix<
     )
     .unwrap();
     let work = WorkScope::new(system.meter_limits());
-    let mut meter = work.meter();
-    let mut storage = 19;
+    meter = work.meter();
+    storage = 19;
     let admission = scenario
         .operations()
         .admission(&mut meter, &mut storage, 19, &cancel);
@@ -222,6 +231,9 @@ fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling<
     assert!(!constraints.iter().all(|bound| bound.holds(&clocks)));
     let limits = scenario.exact_limits();
     let cancel = Cancel::new();
+    // The retained admission must drop before these ledgers.
+    let mut meter;
+    let mut storage;
     let mut builder = configured(
         &system,
         timed,
@@ -235,8 +247,8 @@ fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling<
     let mut scalar = system.meter_limits();
     scalar.integer_bits = 3;
     let work = WorkScope::new(scalar);
-    let mut meter = work.meter();
-    let mut storage = 0;
+    meter = work.meter();
+    storage = 0;
     let admission = scenario
         .operations()
         .admission(&mut meter, &mut storage, 1 << 20, &cancel);

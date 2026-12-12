@@ -94,6 +94,7 @@ fn source_region_coarsening_refuses_an_old_saturated_interval_crossing_source_bo
         coarsen(&region, &[4], 2, &mut admission).unwrap().is_none(),
         "native x>4 spans source x/2<3 and x/2>3, so it has no single source place"
     );
+    drop(admission);
     assert_eq!(
         storage, 0,
         "an unproved containment allocates no mapped geometry"

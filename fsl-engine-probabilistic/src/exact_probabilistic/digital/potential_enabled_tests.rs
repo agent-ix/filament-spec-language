@@ -295,6 +295,9 @@ fn potential_enabled_and_selected_validation_preserve_original_stop_prefixes<
                 .expect("the fixture initial domain constructs")
                 .remove(0);
             let cancel = Cancel::new();
+            // The retained admission must drop before these ledgers.
+            let mut meter;
+            let mut storage;
             let mut builder = configured(
                 &system,
                 timed,
@@ -328,8 +331,8 @@ fn potential_enabled_and_selected_validation_preserve_original_stop_prefixes<
                     )
                     .unwrap();
             }
-            let mut meter = work.meter();
-            let mut storage = 17;
+            meter = work.meter();
+            storage = 17;
             if case == 2 {
                 cancel.cancel(CancelCause::Deadline);
                 cancel.cancel(CancelCause::Requested);
