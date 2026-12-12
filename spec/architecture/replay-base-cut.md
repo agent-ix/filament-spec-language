@@ -92,6 +92,10 @@ confirm this initial set; additions require a real moved-source reference.
    `fsl-replay`. Insert the prepared layering tables, add the base edge to
    the facade's `normal` and `exact_normal`, and reconcile both exact lists
    against their final manifests. Register the base's zero-direction rule.
+   Add each new source root to `tools/arch-lint/workspace.rs` in the commit
+   that registers its package. Check `every_workspace_member_is_a_scan_root`.
+   The panic ratchet counts all three replay trees against the original
+   replay ceiling and keeps their test-only module paths separate.
 4. Review the facade's actual exports and consumer references in the PR
    diff. Do not create or preserve a second copy of its root item list.
    Use surviving consumer checks only where their data is needed to decide

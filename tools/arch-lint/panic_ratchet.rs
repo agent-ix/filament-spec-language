@@ -17,6 +17,9 @@ const CRATES: [&str; 10] = [
     "fsl-command",
     "fsl-export",
 ];
+// Charge moved replay sites to the original ceiling. Resolve test-only
+// module paths independently in each root.
+const REPLAY_SPLITS: [&str; 2] = ["fsl-replay-base", "fsl-replay-spine"];
 const METRICS: [&str; 6] = [
     "unwrap_used",
     "expect_used",
@@ -120,8 +123,12 @@ fn check_with_baseline(workspace_root: &Path, baseline_text: &str) -> Result<Str
 }
 
 fn collect(workspace_root: &Path) -> Result<BTreeMap<String, Counts>, String> {
-    let mut all = BTreeMap::new();
-    for crate_name in CRATES {
+    let mut all = BTreeMap::<String, Counts>::new();
+    let roots = CRATES
+        .into_iter()
+        .map(|name| (name, name))
+        .chain(REPLAY_SPLITS.into_iter().map(|name| ("fsl-replay", name)));
+    for (budget, crate_name) in roots {
         let relative_root = format!("{crate_name}/src");
         let source_root = workspace_root.join(&relative_root);
         let files = arch_lint::workspace::source_files(workspace_root, &relative_root)
@@ -165,7 +172,7 @@ fn collect(workspace_root: &Path) -> Result<BTreeMap<String, Counts>, String> {
             visitor.visit_file(&parsed);
             counts.add(visitor.counts);
         }
-        all.insert(crate_name.to_owned(), counts);
+        all.entry(budget.to_owned()).or_default().add(counts);
     }
     Ok(all)
 }
@@ -465,7 +472,9 @@ fn parse_baseline(text: &str) -> Result<BTreeMap<&'static str, BTreeMap<String, 
 
 #[cfg(test)]
 mod tests {
-    use super::{check_with_baseline, parse_baseline, Counts, SiteCounter, CRATES, METRICS};
+    use super::{
+        check_with_baseline, parse_baseline, Counts, SiteCounter, CRATES, METRICS, REPLAY_SPLITS,
+    };
     use std::fs;
     use syn::visit::Visit;
     use tempfile::TempDir;
@@ -479,7 +488,7 @@ mod tests {
 
     fn fixture(source: &str) -> TempDir {
         let root = tempfile::tempdir().expect("fixture directory");
-        for crate_name in CRATES {
+        for crate_name in CRATES.into_iter().chain(REPLAY_SPLITS) {
             let src = root.path().join(crate_name).join("src");
             fs::create_dir_all(&src).expect("crate source directory");
             fs::write(
@@ -562,6 +571,21 @@ mod tests {
     #[test]
     fn new_panic_macro_site_is_rejected_by_count_comparison() {
         assert_new_site_fails("fn f() { panic!(\"stop\"); }", "panic_macro");
+
+        let root = fixture("");
+        for package in ["fsl-replay", "fsl-replay-base", "fsl-replay-spine"] {
+            fs::write(
+                root.path().join(package).join("src/lib.rs"),
+                "fn f() { panic!(\"stop\"); }",
+            )
+            .expect("replay source");
+        }
+        let error = check_with_baseline(root.path(), &zero_baseline())
+            .expect_err("all replay sites must consume the original budget");
+        assert_eq!(
+            error.trim(),
+            "FAIL fsl-replay panic_macro: 3 is above ratchet 0"
+        );
     }
 
     #[test]
