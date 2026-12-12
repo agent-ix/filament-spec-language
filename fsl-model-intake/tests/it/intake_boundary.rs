@@ -335,6 +335,54 @@ fn rational_defects_keep_their_first_refusal_through_byte_intake() {
 
 #[trace("FR-056-AC-19", "FR-505-AC-2", "TC-1300")]
 #[test]
+fn rational_duplicate_bounds_report_each_declaration_in_source_order() {
+    let mut document = handoff_with_ratio_bounds(|bounds| bounds.push(bounds[1].clone()));
+    let types = document["types"].as_array_mut().expect("model types");
+    let ratio_index = types
+        .iter()
+        .position(|definition| definition["identity"] == RATIO)
+        .expect("fixture declares Ratio");
+    let ratio = types.remove(ratio_index);
+    types.insert(2, ratio);
+    let exact = types
+        .iter_mut()
+        .find(|definition| definition["identity"] == "ix://agent-ix/checked-handoff/Exact")
+        .expect("fixture declares Exact");
+    let exact_bounds = exact["constraints"].as_array_mut().expect("Exact bounds");
+    exact_bounds.push(exact_bounds[2].clone());
+
+    let refusals =
+        parse_document_with_causes(document.to_string().as_bytes(), IntakeLimits::default())
+            .expect_err("both Rational declarations refuse");
+    let refusals: Vec<_> = refusals.iter().collect();
+    let [ratio, exact] = refusals.as_slice() else {
+        panic!("expected one refusal per declaration: {refusals:?}");
+    };
+    for (refusal, location, keyword) in [
+        (ratio, "$.types[2].constraints[4]:", "maxNumerator"),
+        (exact, "$.types[11].constraints[4]:", "minDenominator"),
+    ] {
+        assert_eq!(refusal.code, Code::InvalidModelBinding);
+        assert!(
+            matches!(
+                &refusal.cause,
+                ModelRefusalCause::IntakeMalformedDeclaration { member, .. }
+                    if member.to_string() == "TypeDefinition.constraints[4].keyword"
+            ),
+            "{refusal:?}"
+        );
+        assert!(
+            refusal.detail.starts_with(location)
+                && refusal
+                    .detail
+                    .contains(&format!("\"{keyword}\" is declared twice")),
+            "{refusal:?}"
+        );
+    }
+}
+
+#[trace("FR-056-AC-19", "FR-505-AC-2", "TC-1300")]
+#[test]
 fn rational_bound_identity_collision_across_types_remains_a_shared_refusal() {
     let other_bound = "ix://agent-ix/checked-handoff/Exact/constraints/maxNumerator";
     let document = handoff_with_ratio_bounds(|bounds| {

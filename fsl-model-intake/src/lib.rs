@@ -6,7 +6,7 @@
 )]
 //! Outer adapter from FCD package documents to FSL's FCD-free model input.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 pub use agent_ix_extraction_frontend::ArtifactInput;
@@ -300,8 +300,8 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
         .filter(|diagnostic| diagnostic.severity == agent_ix_semantic_ir::diag::Severity::Error)
         .collect();
     if !diagnostics.is_empty() {
-        if let Some(refusal) = repeated_rational_bound_refusal(ir, &diagnostics) {
-            return Err(single_refusal(refusal));
+        if let Some(refusals) = repeated_rational_bound_refusals(ir, &diagnostics) {
+            return Err(refusals);
         }
         let refusals: Vec<_> = diagnostics
             .iter()
@@ -333,15 +333,15 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
 }
 
 /// A repeated Rational bound can repeat its generated identity as well as its
-/// keyword. Report the value-type checker's first defect when these repetitions
-/// account for every shared error. Other identity collisions and schema defects
-/// retain the shared reader's diagnosis.
+/// keyword. Report the value-type checker's first defect per declaration, in
+/// input order, when these repetitions account for every shared error.
+/// Other identity collisions and schema defects retain the shared diagnosis.
 #[implements("FR-505-AC-2", "FR-505-AC-8")]
 #[ix_trace_rs::string_edge]
-fn repeated_rational_bound_refusal(
+fn repeated_rational_bound_refusals(
     ir: &agent_ix_semantic_ir::json::Json,
     diagnostics: &[agent_ix_semantic_ir::diag::Located],
-) -> Option<ModelRefusal> {
+) -> Option<(ModelRefusal, Refusals)> {
     let position = |diagnostic: &agent_ix_semantic_ir::diag::Located| {
         if diagnostic.code != agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY {
             return None;
@@ -355,41 +355,56 @@ fn repeated_rational_bound_refusal(
             bound.strip_suffix("/identity")?.parse::<usize>().ok()?,
         ))
     };
-    let (owner, _) = position(diagnostics.first()?)?;
-    let definition = ir.get("types")?.at(owner)?;
-    // Core Data runs uniqueness only after the schema establishes the meaning.
-    if definition.get("scalar")?.as_str()? != "rational" {
-        return None;
-    }
-    let constraints = definition.get("constraints")?.as_array()?;
+    let mut by_owner = BTreeMap::<usize, BTreeSet<usize>>::new();
     for diagnostic in diagnostics {
-        let (candidate_owner, index) = position(diagnostic)?;
-        if candidate_owner != owner {
-            return None;
-        }
-        let bound = constraints.get(index)?;
-        let keyword = bound.get("keyword")?;
-        let identity = bound.get("identity")?;
-        if !matches!(
-            keyword.as_str(),
-            Some("minNumerator" | "maxNumerator" | "minDenominator" | "maxDenominator")
-        ) || !constraints[..index].iter().any(|earlier| {
-            earlier.get("keyword") == Some(keyword) && earlier.get("identity") == Some(identity)
-        }) {
-            return None;
-        }
+        let (owner, index) = position(diagnostic)?;
+        by_owner.entry(owner).or_default().insert(index);
     }
 
     let package = ir.get("package")?.get("identity")?.as_str()?;
-    let node = definition.get("identity")?.as_str()?;
-    let value = value_from_json(definition).ok()?;
-    fsl_semantics::model::intake::read_value_type(
-        package,
-        &value,
-        node,
-        &format!("$.types[{owner}]"),
-    )
-    .err()
+    let types = ir.get("types")?;
+    let mut refusals = by_owner.into_iter().map(|(owner, positions)| {
+        let definition = types.at(owner)?;
+        // Core Data runs uniqueness only after the schema establishes the meaning.
+        if definition.get("scalar")?.as_str()? != "rational" {
+            return None;
+        }
+        let constraints = definition.get("constraints")?.as_array()?;
+        if *positions.last()? >= constraints.len() {
+            return None;
+        }
+        // Core Data reports each claim after the first. A cross-owner collision
+        // therefore produces a diagnostic with no prior local claim somewhere.
+        let mut seen = HashSet::new();
+        let mut positions = positions.into_iter().peekable();
+        for (index, bound) in constraints.iter().enumerate() {
+            let keyword = bound.get("keyword")?.as_str()?;
+            let identity = bound.get("identity")?.as_str()?;
+            let repeated = !seen.insert((keyword, identity));
+            if positions.next_if_eq(&index).is_some()
+                && (!repeated
+                    || !matches!(
+                        keyword,
+                        "minNumerator" | "maxNumerator" | "minDenominator" | "maxDenominator"
+                    ))
+            {
+                return None;
+            }
+        }
+
+        let node = definition.get("identity")?.as_str()?;
+        let value = value_from_json(definition).ok()?;
+        fsl_semantics::model::intake::read_value_type(
+            package,
+            &value,
+            node,
+            &format!("$.types[{owner}]"),
+        )
+        .err()
+    });
+    let first = refusals.next()??;
+    let rest = refusals.collect::<Option<Vec<_>>>()?;
+    Some((first.clone(), Refusals::new(first, rest)))
 }
 
 #[implements("FR-056-AC-19", "FR-056-AC-73")]
