@@ -1161,22 +1161,21 @@ fn settle_protocol_check_product(
         certificate.max_store_buffer,
         certificate.max_messages,
     ) {
-        SubjectMemory::Sc => certificate
-            .subject
-            .model
-            .simulation()
-            .input
-            .protocol_definition(&certificate.subject.protocol)
-            .is_some_and(|definition| match definition {
-                ProtocolDefinition::Source(protocol) => !protocol.channels().is_empty(),
-                ProtocolDefinition::Package(form) => !form.channels.is_empty(),
-            })
-            .then_some(MemoryBound {
-                member: MemoryBoundMember::MaxMessages,
-                value: certificate
-                    .max_messages
-                    .unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND),
-            }),
+        SubjectMemory::Sc => {
+            crate::certificate::subject::subject_simulation(&certificate.subject.model)
+                .input
+                .protocol_definition(&certificate.subject.protocol)
+                .is_some_and(|definition| match definition {
+                    ProtocolDefinition::Source(protocol) => !protocol.channels().is_empty(),
+                    ProtocolDefinition::Package(form) => !form.channels.is_empty(),
+                })
+                .then_some(MemoryBound {
+                    member: MemoryBoundMember::MaxMessages,
+                    value: certificate
+                        .max_messages
+                        .unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND),
+                })
+        }
         SubjectMemory::Tso(tso) => Some(MemoryBound {
             member: MemoryBoundMember::MaxStoreBuffer,
             value: tso.max_store_buffer(),
@@ -1227,7 +1226,7 @@ fn settle_protocol_check_product(
     // instance bound it ran under and whether a state of the run reached it,
     // by the engine's run, whatever it settled, or by the closure checker's
     // re-expansion.
-    let input = &certificate.subject.model.simulation().input;
+    let input = &crate::certificate::subject::subject_simulation(&certificate.subject.model).input;
     let on_each = input
         .protocol_definition(&certificate.subject.protocol)
         .is_some_and(|definition| input.protocol_activates_on_each(&definition));

@@ -322,6 +322,7 @@ impl fsl_eval::hyper::HyperLetters for ReplayLetters<'_, '_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::certificate::subject::subject_input;
     use crate::spine::{self, ComposedUnit};
     use filament_exact::{LimitKind, ValueType};
     use fsl_eval::simulation::model::{
@@ -513,7 +514,7 @@ mod tests {
             read: None,
         };
         let cancel = Cancel::new();
-        let evaluator = package.input().evaluator;
+        let evaluator = subject_input(&package).evaluator;
         let letters =
             ReplayLetters::new(&package, evaluator, clause, vec![&first, &second], &cancel)
                 .expect("the letters admit");
@@ -555,7 +556,7 @@ mod tests {
         let cancel = Cancel::new();
         let letters = ReplayLetters::new(
             &package,
-            package.input().evaluator,
+            subject_input(&package).evaluator,
             clause,
             vec![&only, &only],
             &cancel,
@@ -591,7 +592,7 @@ mod tests {
         let cancel = Cancel::new();
         let letters = ReplayLetters::new(
             &package,
-            package.input().evaluator,
+            subject_input(&package).evaluator,
             clause,
             vec![&own, &own],
             &cancel,
@@ -624,7 +625,7 @@ mod tests {
         let cancel = Cancel::new();
         let letters = ReplayLetters::new(
             &package,
-            package.input().evaluator,
+            subject_input(&package).evaluator,
             clause,
             vec![&only, &only],
             &cancel,
@@ -664,7 +665,7 @@ mod tests {
             read: None,
         };
         let cancel = Cancel::new();
-        let evaluator = package.input().evaluator;
+        let evaluator = subject_input(&package).evaluator;
         let refusal = ReplayLetters::new(
             &package,
             evaluator,
