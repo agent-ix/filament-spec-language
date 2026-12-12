@@ -35028,7 +35028,6 @@ baseline	fsl-replay	enum	statistical::result_reader::StatisticalBoundReadError
 origin	fsl-replay	enum	statistical::result_reader::StatisticalVerdictReadError
 baseline	fsl-replay	enum	statistical::result_reader::StatisticalVerdictReadError
 origin	fsl-replay	enum	statistical::settle::UnsettledRefusal
-baseline	fsl-replay	enum	statistical::settle::UnsettledRefusal
 baseline	fsl-replay	enum	statistical::verdict::ConfidenceRefusal	replaces	fsl-replay	enum	statistical::ConfidenceRefusal
 origin	fsl-replay	enum	statistical::witness::RecordedReading
 baseline	fsl-replay	enum	statistical::witness::RecordedReading
@@ -44301,7 +44300,6 @@ origin	fsl-replay	method	statistical::settle::StatisticalRecord::into_terminal
 origin	fsl-replay	method	statistical::settle::StatisticalRecord::measured
 baseline	fsl-replay	method	statistical::settle::vocabulary::StatisticalRecord::measured	replaces	fsl-replay	method	statistical::settle::StatisticalRecord::measured
 origin	fsl-replay	method	statistical::settle::UnsettledRefusal::allocation
-baseline	fsl-replay	method	statistical::settle::UnsettledRefusal::allocation
 baseline	fsl-replay	method	statistical::verdict::StatisticalConfidence::alpha	replaces	fsl-replay	method	statistical::StatisticalConfidence::alpha
 baseline	fsl-replay	method	statistical::verdict::StatisticalConfidence::beta	replaces	fsl-replay	method	statistical::StatisticalConfidence::beta
 origin	fsl-replay	method	statistical::witness::SampledWitness::counterexample
@@ -59133,21 +59131,18 @@ baseline	fsl-replay	variant	statistical::result_reader::StatisticalVerdictReadEr
 origin	fsl-replay	variant	statistical::result_reader::StatisticalVerdictReadError::SchemaDefinition
 baseline	fsl-replay	variant	statistical::result_reader::StatisticalVerdictReadError::SchemaDefinition
 origin	fsl-replay	variant	statistical::settle::UnsettledRefusal::Admission
-baseline	fsl-replay	variant	statistical::settle::UnsettledRefusal::Admission
+baseline	fsl-replay	variant	statistical::settle::vocabulary::UnsettledRefusal::Admission	replaces	fsl-replay	variant	statistical::settle::UnsettledRefusal::Admission
 origin	fsl-replay	variant	statistical::settle::UnsettledRefusal::NativeConstruction
-baseline	fsl-replay	variant	statistical::settle::UnsettledRefusal::NativeConstruction
 origin	fsl-replay	variant	statistical::settle::UnsettledRefusal::NotStatistical
-baseline	fsl-replay	variant	statistical::settle::UnsettledRefusal::NotStatistical
+baseline	fsl-replay	variant	statistical::settle::vocabulary::UnsettledRefusal::NotStatistical	replaces	fsl-replay	variant	statistical::settle::UnsettledRefusal::NotStatistical
 origin	fsl-replay	variant	statistical::settle::UnsettledRefusal::PredicateRefused
-baseline	fsl-replay	variant	statistical::settle::UnsettledRefusal::PredicateRefused
 origin	fsl-replay	variant	statistical::settle::UnsettledRefusal::PredicateShared
-baseline	fsl-replay	variant	statistical::settle::UnsettledRefusal::PredicateShared
 origin	fsl-replay	variant	statistical::settle::UnsettledRefusal::RequiresBound
-baseline	fsl-replay	variant	statistical::settle::UnsettledRefusal::RequiresBound
+baseline	fsl-replay	variant	statistical::settle::vocabulary::UnsettledRefusal::RequiresBound	replaces	fsl-replay	variant	statistical::settle::UnsettledRefusal::RequiresBound
 origin	fsl-replay	variant	statistical::settle::UnsettledRefusal::Symmetry
-baseline	fsl-replay	variant	statistical::settle::UnsettledRefusal::Symmetry
+baseline	fsl-replay	variant	statistical::settle::vocabulary::UnsettledRefusal::Symmetry	replaces	fsl-replay	variant	statistical::settle::UnsettledRefusal::Symmetry
 origin	fsl-replay	variant	statistical::settle::UnsettledRefusal::Workers
-baseline	fsl-replay	variant	statistical::settle::UnsettledRefusal::Workers
+baseline	fsl-replay	variant	statistical::settle::vocabulary::UnsettledRefusal::Workers	replaces	fsl-replay	variant	statistical::settle::UnsettledRefusal::Workers
 baseline	fsl-replay	variant	statistical::verdict::ConfidenceRefusal::Alpha	replaces	fsl-replay	variant	statistical::ConfidenceRefusal::Alpha
 baseline	fsl-replay	variant	statistical::verdict::ConfidenceRefusal::Beta	replaces	fsl-replay	variant	statistical::ConfidenceRefusal::Beta
 baseline	fsl-replay	variant	statistical::verdict::ConfidenceRefusal::Indifference	replaces	fsl-replay	variant	statistical::ConfidenceRefusal::Indifference
