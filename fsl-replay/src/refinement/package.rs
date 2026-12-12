@@ -414,6 +414,9 @@ pub fn read_package_refinement<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::refinement::protocol_system::{
+        protocol_initial, protocol_model_state, protocol_state_key, protocol_successors,
+    };
     use fsl_eval::simulation::model::ModelSystem;
     use ix_trace_rs::trace;
 
@@ -610,8 +613,7 @@ step Impl::Counter::retryB -> stutter;
                     .as_ref()
                     .expect("the package protocol opened");
                 assert_eq!(protocol.protocol_name(), "Twice");
-                let initial = protocol
-                    .initial()
+                let initial = protocol_initial(protocol)
                     .collect::<Result<Vec<_>, _>>()
                     .expect("protocol initial states");
                 assert_eq!(
@@ -619,8 +621,7 @@ step Impl::Counter::retryB -> stutter;
                     1,
                     "the declared initial counter has one protocol entry"
                 );
-                let expanded = protocol
-                    .successors(&initial[0])
+                let expanded = protocol_successors(protocol, &initial[0])
                     .expect("the package first attempt executes");
                 assert!(
                     !expanded.successors.is_empty(),
@@ -631,8 +632,7 @@ step Impl::Counter::retryB -> stutter;
                 let mut current = initial[0].clone();
                 let mut distinct_control = false;
                 for _ in 0..8 {
-                    let Some((_, next)) = protocol
-                        .successors(&current)
+                    let Some((_, next)) = protocol_successors(protocol, &current)
                         .expect("the genuine protocol successor")
                         .successors
                         .into_iter()
@@ -643,7 +643,7 @@ step Impl::Counter::retryB -> stutter;
                     let model_key = |state| {
                         model
                             .state_key(
-                                protocol.model_state(state).expect("same protocol owner"),
+                                protocol_model_state(protocol, state).expect("same protocol owner"),
                                 model.identity_limits(),
                             )
                             .unwrap()
@@ -651,8 +651,8 @@ step Impl::Counter::retryB -> stutter;
                     };
                     if model_key(&current) == model_key(&next) {
                         assert_ne!(
-                            protocol.state_key(&current).unwrap().0,
-                            protocol.state_key(&next).unwrap().0,
+                            protocol_state_key(protocol, &current).unwrap().0,
+                            protocol_state_key(protocol, &next).unwrap().0,
                             "equal model states retain distinct protocol control in full keys"
                         );
                         distinct_control = true;

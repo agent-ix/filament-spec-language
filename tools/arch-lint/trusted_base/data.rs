@@ -269,6 +269,7 @@ const CLASSES: Classes = Classes {
         "spine_eval_api.rs",
         "spine/identity_form.rs",
         "spine/lifecycle.rs",
+        "spine/protocol_replay.rs",
         "spine/native_fences.rs",
         "spine/native_result/protocol.rs",
         "spine/native_result/protocol_entry.rs",
