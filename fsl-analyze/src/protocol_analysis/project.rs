@@ -63,9 +63,8 @@ impl ProjectionRoleEvents for RoleEvents<'_, '_> {
         self.0.is_empty()
     }
 
-    fn event(&self, index: usize) -> (&PortRef, &GlobalEventKind) {
-        let event = self.0[index];
-        (&event.at, &event.kind)
+    fn event(&self, index: usize) -> Option<(&PortRef, &GlobalEventKind)> {
+        self.0.get(index).map(|event| (&event.at, &event.kind))
     }
 
     fn sort_by(&mut self, compare: &mut dyn FnMut(&PortRef, &PortRef) -> std::cmp::Ordering) {
@@ -163,15 +162,13 @@ impl ProjectionOperations for NativeProjectionOperations {
         max_depth: u64,
         calls: &mut u64,
         cancel: &Cancel,
-    ) -> Result<BranchMerge, CancelCause> {
-        structure.merge_with_cancel(
-            role,
-            &structure.events()[event_index],
-            cases,
-            max_depth,
-            calls,
-            cancel,
-        )
+    ) -> Result<Option<BranchMerge>, CancelCause> {
+        let Some(event) = structure.events().get(event_index) else {
+            return Ok(None);
+        };
+        structure
+            .merge_with_cancel(role, event, cases, max_depth, calls, cancel)
+            .map(Some)
     }
 
     fn shortest_path(

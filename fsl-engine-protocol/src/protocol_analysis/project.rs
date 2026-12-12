@@ -30,10 +30,8 @@ pub trait ProjectionRoleEvents {
     /// Whether no event was selected.
     fn is_empty(&self) -> bool;
     /// Borrow an event's port and kind at its current sorted position.
-    ///
-    /// # Panics
-    /// The caller must supply an index below [`Self::len`].
-    fn event(&self, index: usize) -> (&PortRef, &GlobalEventKind);
+    /// Returns `None` when the index is outside the selected native vector.
+    fn event(&self, index: usize) -> Option<(&PortRef, &GlobalEventKind)>;
     /// Stably sort the original vector with the producer's port comparator.
     fn sort_by(&mut self, compare: &mut dyn FnMut(&PortRef, &PortRef) -> std::cmp::Ordering);
 }
@@ -102,9 +100,9 @@ pub trait ProjectionOperations {
     ) -> Option<ChoiceBasis>;
     /// Merge the original native event's cases with the original remaining budget.
     ///
-    /// # Panics
     /// `event_index` must come from enumerating this same structure's unchanged
     /// [`Self::events`] iterator, not a filtered, sorted or role-events position.
+    /// Returns `Ok(None)` when that required native index is absent.
     fn merge_with_cancel(
         &self,
         structure: &Self::Structure,
@@ -114,7 +112,7 @@ pub trait ProjectionOperations {
         max_depth: u64,
         calls: &mut u64,
         cancel: &Cancel,
-    ) -> Result<BranchMerge, CancelCause>;
+    ) -> Result<Option<BranchMerge>, CancelCause>;
     /// Find the original canonical shortest causal path.
     fn shortest_path(
         &self,
@@ -366,7 +364,10 @@ pub fn project_accounted<O: ProjectionOperations>(
                             &mut merge_calls,
                             cancel,
                         )
-                        .map_err(ProjectionRefusal::Cancelled)?;
+                        .map_err(ProjectionRefusal::Cancelled)?
+                        .ok_or(ProjectionRefusal::Inconsistent(
+                            "merge event index is outside the native events",
+                        ))?;
                     match merge {
                         BranchMerge::Merged(pairs) => merged.extend(pairs),
                         BranchMerge::Cut => cut = true,
@@ -461,10 +462,11 @@ pub fn project_accounted<O: ProjectionOperations>(
             poll_cancel(cancel)?;
             Ok(result(key, AnalysisOutcome::Proved(witness)))
         }
-        Err(limit) => {
+        Err(WitnessFailure::Limit(limit)) => {
             poll_cancel(cancel)?;
             Ok(result(key, AnalysisOutcome::Failed(limit)))
         }
+        Err(WitnessFailure::Inconsistent(reason)) => Err(ProjectionRefusal::Inconsistent(reason)),
     }
 }
 
@@ -566,6 +568,11 @@ impl Candidate {
     }
 }
 
+enum WitnessFailure {
+    Limit(RunLimit),
+    Inconsistent(&'static str),
+}
+
 #[implements("FR-570-AC-1")]
 fn witness<O: ProjectionOperations>(
     operations: &O,
@@ -575,7 +582,7 @@ fn witness<O: ProjectionOperations>(
     budget: RunBudget,
     merge_evidence: Vec<MergeEvidence>,
     activation: Option<CheckedNodeId>,
-) -> Result<ProjectionWitness, RunLimit> {
+) -> Result<ProjectionWitness, WitnessFailure> {
     operations.with_role_events(structure, role, |kept| {
         kept.sort_by(&mut |left, right| {
             operations
@@ -586,7 +593,9 @@ fn witness<O: ProjectionOperations>(
         let mut correspondence = BTreeMap::new();
         let mut events = Vec::new();
         for position in 0..kept.len() {
-            let (at, kind) = kept.event(position);
+            let (at, kind) = kept.event(position).ok_or(WitnessFailure::Inconsistent(
+                "role event index is outside the selected events",
+            ))?;
             let id = LocalEventId(u32::try_from(position).unwrap_or(u32::MAX));
             let kind = match kind {
                 GlobalEventKind::Send(_) | GlobalEventKind::Receive(_) => {
@@ -639,14 +648,23 @@ fn witness<O: ProjectionOperations>(
             correspondence.insert(at.clone(), id);
             events.push(LocalEvent { id, kind });
         }
-        let ids: Vec<Option<LocalEventId>> = (0..kept.len())
-            .map(|position| correspondence.get(kept.event(position).0).copied())
-            .collect();
-        let ats: Vec<&PortRef> = (0..kept.len())
-            .map(|position| kept.event(position).0)
-            .collect();
+        let mut ids: Vec<Option<LocalEventId>> = Vec::with_capacity(kept.len());
+        for position in 0..kept.len() {
+            let (at, _) = kept.event(position).ok_or(WitnessFailure::Inconsistent(
+                "role event index is outside the selected events",
+            ))?;
+            ids.push(correspondence.get(at).copied());
+        }
+        let mut ats: Vec<&PortRef> = Vec::with_capacity(kept.len());
+        for position in 0..kept.len() {
+            let (at, _) = kept.event(position).ok_or(WitnessFailure::Inconsistent(
+                "role event index is outside the selected events",
+            ))?;
+            ats.push(at);
+        }
         let mut edges: Vec<(LocalEventId, LocalEventId)> = operations
-            .induced_cover(structure, &ats, budget.max_transitions)?
+            .induced_cover(structure, &ats, budget.max_transitions)
+            .map_err(WitnessFailure::Limit)?
             .into_iter()
             .filter_map(|(from, to)| Some((ids[from]?, ids[to]?)))
             .collect();
