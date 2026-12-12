@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use crate::model_check::counterexample::UndefinedEvaluation;
 use crate::model_check::limits::ModelCheckLimit;
+use crate::probability_certificate_data::ProbabilityCertificatePart;
 use crate::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use crate::product_action::{ProbabilityProductKey, ProductAction};
 use crate::proof_result::certificate_refusals::ExactProbabilityGraphError;
@@ -137,30 +138,6 @@ pub enum ProbabilityCertificateRule {
     RankBroken,
 }
 
-/// The checked component of a conditional probability certificate.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ProbabilityCertificatePart {
-    /// The satisfied-and-activated numerator.
-    Numerator,
-    /// The activation denominator.
-    Denominator,
-    /// The original active-history long-run envelope.
-    Post,
-    /// The proper conditional reset optimum.
-    Reset,
-}
-impl ProbabilityCertificatePart {
-    /// Canonical published part spelling.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Numerator => "numerator",
-            Self::Denominator => "denominator",
-            Self::Post => "post",
-            Self::Reset => "reset",
-        }
-    }
-}
-
 /// The locus of an exact-certificate rejection.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProbabilityCertificateLocus {
@@ -209,26 +186,6 @@ impl From<ExactProbabilityGraphError> for ProbabilityWitnessError {
     fn from(value: ExactProbabilityGraphError) -> Self {
         Self::Graph(value)
     }
-}
-
-/// The exact rational value certified for one probabilistic product state.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ExactProbabilityValue {
-    /// The complete canonical product-state key.
-    pub state: ProbabilityProductKey,
-    /// The exact value at that state.
-    pub value: Rational,
-}
-
-/// An exact-value certificate's state values (FR-201).
-///
-/// This certificate form does not itself establish graph completeness. The
-/// replay facade must re-enumerate the subject and pass that checker-owned
-/// graph to the independent checker before accepting the certificate.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ExactProbabilityCertificate {
-    /// One value for every state in the checker-owned graph, in key order.
-    pub values: Vec<ExactProbabilityValue>,
 }
 
 /// A semantic operation, draw and resulting state in a finite witness.

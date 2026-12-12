@@ -15,7 +15,7 @@ use super::{
     warning_retention, CatalogCode, CrossCheckRun, InconclusiveCause, RecordWarnings,
     RetainedWarningSource, TerminalRecord, TerminalValue,
 };
-use crate::exact_probabilistic::ExactProbabilityCertificate;
+use crate::probability_certificate_data::ExactProbabilityCertificate;
 use crate::result::ReplayResult;
 use crate::shared_wire::diagnostic::RecordedDiagnosticStream;
 use fsl_foundation::budget::VerdictCancellation;
