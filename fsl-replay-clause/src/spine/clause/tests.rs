@@ -37,6 +37,11 @@ use fsl_semantics::model::observation::{
 };
 use ix_trace_rs::trace;
 use serde_json::json;
+use crate::nodes_fixture::{PACKAGE_IDENTITY, node_type, population_identity, domain_document,
+    unit_and_packages, model_header_json, snapshot_bytes, no_cycle_selection, request, no_cycle_request};
+use crate::clause_request_fixture::{source, document_identity_json,
+    config_version_request_for, config_version_request, config_version_document_ref,
+    config_version_objects, config_version_snapshot, config_version_current_selection};
 use crate::config_version_fixture::{
     CONFIG_VERSION_PACKAGE_IDENTITY, config_version_type, config_version_population_identity,
     version_number_type, config_version_domain_document, config_version_domain_document_with_operations,
@@ -133,148 +138,7 @@ fn private_clause_source_generators_keep_format_identity() {
     }
 }
 
-const PACKAGE_IDENTITY: &str = "test/nodes";
 
-fn node_type() -> String {
-    format!("ix://{PACKAGE_IDENTITY}/Node")
-}
-
-fn population_identity() -> String {
-    format!("ix://{PACKAGE_IDENTITY}/all_nodes")
-}
-
-/// The `test/nodes` domain package (Semantic IR 2.0.0): one `Node` type
-/// with an optional self-reference `next`, one closed population.
-fn domain_document() -> Vec<u8> {
-    let node = node_type();
-    let field_identity = format!("{node}/next");
-    let population = population_identity();
-    let envelope = json!({
-        "contractVersion": "2.0.0",
-        "canonicalization": {"algorithm": "rfc8785-v1"},
-        "source": {
-            "identity": format!("ix://{PACKAGE_IDENTITY}/spec"),
-            "version": "1.0.0",
-            "dialect": "spec-bundle",
-        },
-        "package": {
-            "identity": PACKAGE_IDENTITY,
-            "version": "1.0.0",
-            "mappingVersions": [],
-            "profileVersions": [],
-        },
-        "occurrences": [],
-        "extensions": [],
-        "constructs": [
-            {
-                "kind": {"module": PACKAGE_IDENTITY, "name": "object_type"},
-                "moduleVersion": "1.0.0",
-                "construct": {
-                    "identity": "none",
-                    "shape": "record",
-                    "members": {},
-                    "meaning": "filament.meaning.model.object-type/v1",
-                },
-            },
-            {
-                "kind": {"module": PACKAGE_IDENTITY, "name": "population"},
-                "moduleVersion": "1.0.0",
-                "construct": {
-                    "identity": "none",
-                    "shape": "record",
-                    "members": {},
-                    "meaning": "filament.meaning.model.population/v1",
-                },
-            },
-        ],
-        "types": [
-            {
-                "identity": node,
-                "displayName": node,
-                "kind": {"module": PACKAGE_IDENTITY, "name": "object_type"},
-                "roles": [],
-                "origin": {
-                    "generated": {
-                        "generatorIdentity": node,
-                        "generatorVersion": "1.0.0",
-                        "inputIdentities": [node],
-                    }
-                },
-                "constraints": [],
-                "extensions": [],
-                "unknownPolicy": "reject",
-                "supertypes": [],
-                "fields": [
-                    {
-                        "identity": field_identity,
-                        "name": "next",
-                        "typeRef": node,
-                        "presence": "optional",
-                        "nullable": false,
-                        "defaultKind": "none",
-                        // `lower: 1` (not 0), matching the already-passing
-                        // `fsl-semantics` `ConfigVersion` fixture's own
-                        // optional self-reference field exactly: FR-104's
-                        // `reaches` admits an edge field only when its
-                        // *declared* type is a bare `Reference<T>` (never
-                        // `Option<Reference<T>>`) -- `next`'s wire
-                        // `presence: "optional"` alone (not `multiplicity`)
-                        // is what lets an object omit it, and FR-106's own
-                        // admission (`document.rs`'s `admit_object_field`)
-                        // reads that same `presence`, not `multiplicity`.
-                        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
-                        "origin": {
-                            "generated": {
-                                "generatorIdentity": field_identity,
-                                "generatorVersion": "1.0.0",
-                                "inputIdentities": [field_identity],
-                            }
-                        },
-                    },
-                ],
-                "operations": [],
-            },
-        ],
-        "populations": [
-            {
-                "identity": population,
-                "displayName": population,
-                "kind": {"module": PACKAGE_IDENTITY, "name": "population"},
-                "members": [node],
-                "extent": "closed",
-                "origin": {
-                    "generated": {
-                        "generatorIdentity": population,
-                        "generatorVersion": "1.0.0",
-                        "inputIdentities": [population],
-                    }
-                },
-            },
-        ],
-    });
-    envelope.to_string().into_bytes()
-}
-
-/// The unit text selecting [`domain_document`] as model alias `M`, plus
-/// `NoCycle` and the `Function`-selection fixtures.
-fn unit_and_packages() -> (String, fsl_semantics::model::intake::ModelPackageInput) {
-    let document = domain_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
-    let unit = format!(
-        "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"filament.model.complete/v1\";\n\
-         model M = {PACKAGE_IDENTITY:?};\n\
-         invariant NoCycle using v on M::Node at current {{ not reaches(self, self, next) }}\n\
-         function isPositive using v(n: Integer): Boolean pure {{ n > 0 }}\n\
-         function seven using v(): Integer pure {{ 7 }}\n\
-         function hasNext using v(n: M::Node): Boolean pure {{ present(deref(n).next) }}\n"
-    );
-    (unit, packages)
-}
-
-fn source() -> fsl_foundation::SourceIdentity {
-    fsl_foundation::SourceIdentity::new("agent-ix", "clause-run-fixture")
-}
 
 fn compiled() -> ComposedUnit {
     let (unit, packages) = unit_and_packages();
@@ -289,71 +153,6 @@ fn compiled() -> ComposedUnit {
     .unwrap_or_else(|refusal| panic!("compile refused: {refusal:?}"))
 }
 
-/// FR-868: the closed `model` header, `{"identity": I}`.
-fn model_header_json() -> serde_json::Value {
-    json!({ "identity": PACKAGE_IDENTITY })
-}
-
-fn document_identity_json(label: &DocumentRef) -> serde_json::Value {
-    json!({
-        "authority": label.authority,
-        "identity": label.identity,
-    })
-}
-
-/// A snapshot document naming `label`, admitting the given `next` chain in
-/// population `all_nodes` (each entry a `(key, next_key)` pair; `None`
-/// means `next` is absent), observed `current`.
-fn snapshot_bytes(label: &DocumentRef, chain: &[(&str, Option<&str>)]) -> Vec<u8> {
-    let population = population_identity();
-    let node = node_type();
-    let objects: Vec<_> = chain
-        .iter()
-        .map(|(key, next)| {
-            let next_field = match next {
-                Some(next_key) => {
-                    json!({"present": {"reference": {"population": population, "key": next_key}}})
-                }
-                None => json!({"absent": {}}),
-            };
-            json!({
-                "key": key,
-                "type": node,
-                "fields": {"next": next_field},
-            })
-        })
-        .collect();
-    let value = json!({
-        "format": "filament.state.snapshot/v1",
-        "identity": document_identity_json(label),
-        "observation": "current",
-        "anchor": {"kind": "initialization", "name": "init"},
-        "model": model_header_json(),
-        "populations": [
-            {"population": population, "complete": true, "objects": objects},
-        ],
-    });
-    value.to_string().into_bytes()
-}
-
-/// A [`ClauseSelection`] naming `NoCycle` at `label`'s snapshot, self object
-/// `self_key` in `all_nodes`.
-fn no_cycle_selection(label: DocumentRef, self_key: &str) -> ClauseSelection {
-    ClauseSelection {
-        name: "NoCycle".to_owned(),
-        input: ClauseSelectionInput::Current {
-            snapshot: label,
-            anchor: SelectedAnchor {
-                kind: fsl_semantics::model::observation::AnchorKind::Initialization,
-                name: "init".to_owned(),
-            },
-            self_object: Some(SelectedObject {
-                population: fsl_semantics::model::key::PopulationKey::decode(population_identity()),
-                key: self_key.to_owned(),
-            }),
-        },
-    }
-}
 
 /// A `Node` object reference in a single hand-picked universe -- the
 /// evaluator never resolves a universe by name, only by reference equality
@@ -780,45 +579,6 @@ fn evaluate_clause_reports_incomplete_when_the_meter_is_exhausted() {
 // FR-109: `run_clause`.
 // ---------------------------------------------------------------------------
 
-fn request(selection: ClauseRunSelection) -> ClauseRunRequest {
-    let (unit, packages) = unit_and_packages();
-    ClauseRunRequest {
-        clocks: Default::default(),
-        source: ClauseRunSource::Program {
-            identity: source(),
-            path: "clause-run.native".to_owned(),
-            bytes: unit.into_bytes(),
-        },
-        packages,
-        dependencies: DependencyInput::default(),
-        snapshots: BTreeMap::new(),
-        invocations: BTreeMap::new(),
-        selection,
-        package_name: "fixture".to_owned(),
-        limits: SpineLimits::default(),
-        observation_limits: ObservationLimits::default(),
-        accounting: default_accounting(1_000_000),
-    }
-}
-
-/// A healthy-parent (acyclic) or violating-parent (cyclic) `NoCycle`
-/// request, for FR-109-AC-1 and FR-109-AC-5.
-fn no_cycle_request(chain: &[(&str, Option<&str>)]) -> (ClauseRunRequest, DocumentRef) {
-    let label = DocumentRef {
-        authority: "test".to_owned(),
-        identity: "snap".to_owned(),
-    };
-    let bytes = snapshot_bytes(&label, chain);
-    let selection = no_cycle_selection(label.clone(), "a");
-
-    let mut request = request(ClauseRunSelection::Clause(selection));
-    request.snapshots.insert(
-        fsl_semantics::model::observation::document_reference(&bytes)
-            .expect("a document names itself"),
-        bytes,
-    );
-    (request, label)
-}
 
 /// TC-468 (FR-109-AC-1): a `Clause` selection over a `current` snapshot of
 /// an acyclic chain evaluates `NoCycle` to `Completed(Boolean(true))`, and
@@ -1120,66 +880,6 @@ fn run_clause_reports_not_a_predicate_for_an_integer_function() {
     assert_eq!(report.disposition.stage(), ClauseRunStage::Select);
 }
 
-/// TC-2951 / FR-867-AC-4: a selected integer function keeps its typed
-/// diagnostic in the outcome item, and its native result is accepted by the
-/// strict public reader.
-#[trace("TC-2951", "FR-867-AC-4")]
-#[test]
-fn integer_function_claim_refusal_round_trips_with_typed_diagnostic() {
-    let label = DocumentRef {
-        authority: "test".to_owned(),
-        identity: "integer-claim-snapshot".to_owned(),
-    };
-    let bytes = snapshot_bytes(&label, &[]);
-    let mut request = request(ClauseRunSelection::Function {
-        name: "seven".to_owned(),
-        arguments: Vec::new(),
-        snapshot: label,
-        snapshot_path: None,
-    });
-    request.snapshots.insert(
-        fsl_semantics::model::observation::document_reference(&bytes)
-            .expect("a document names itself"),
-        bytes,
-    );
-    let report = run_clause(request).expect("the claim selection is formed");
-
-    let item = crate::OutcomeItem::from_clause_run(crate::RequestIndex::new(0), "seven", &report)
-        .expect("a refusal is an outcome item");
-    let item = serde_json::to_value(item).expect("the item serializes");
-    assert_eq!(
-        item["diagnostic"],
-        json!({
-            "code": "ill_typed",
-            "cause": "type-mismatch",
-            "detail": {
-                "function": "seven",
-                "expected": "Boolean",
-                "actual": "Integer",
-            },
-        })
-    );
-
-    let native = fsl_replay_spine::spine::write_clause_run_result(&report).expect("the refusal serializes");
-    let value: serde_json::Value = serde_json::from_slice(&native).expect("valid result JSON");
-    assert_eq!(
-        value["disposition"]["refusal"]["fields"],
-        json!({"name": "seven"})
-    );
-    assert!(
-        value["disposition"]["refusal"]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("seven") && message.contains("Integer")),
-        "the refusal message names the selection and its type: {value}"
-    );
-    assert!(
-        matches!(
-            fsl_replay_spine::spine::read_native_run_result(&native),
-            Ok(fsl_replay_spine::spine::NativeRunResult::Clause(_))
-        ),
-        "the strict reader accepts the typed selection refusal"
-    );
-}
 
 /// TC-2951 / FR-867-AC-4: an unknown function selection round-trips through
 /// the strict native result reader with its catalog name intact.
@@ -1219,44 +919,6 @@ fn unknown_function_claim_refusal_round_trips_with_name() {
     );
 }
 
-/// TC-2951 / FR-867-AC-4: a Boolean function selection remains a tested item.
-#[trace("TC-2951", "FR-867-AC-4")]
-#[test]
-fn boolean_function_claim_round_trips_as_tested() {
-    let label = DocumentRef {
-        authority: "test".to_owned(),
-        identity: "boolean-claim-snapshot".to_owned(),
-    };
-    let bytes = snapshot_bytes(&label, &[]);
-    let mut request = request(ClauseRunSelection::Function {
-        name: "isPositive".to_owned(),
-        arguments: vec![ClauseArgument {
-            parameter: "n".to_owned(),
-            value: ClauseArgumentValue::Integer(5),
-        }],
-        snapshot: label,
-        snapshot_path: None,
-    });
-    request.snapshots.insert(
-        fsl_semantics::model::observation::document_reference(&bytes)
-            .expect("a document names itself"),
-        bytes,
-    );
-    let report = run_clause(request).expect("the claim selection is formed");
-
-    let item =
-        crate::OutcomeItem::from_clause_run(crate::RequestIndex::new(0), "isPositive", &report)
-            .expect("a successful claim is an outcome item");
-    assert_eq!(item.result(), crate::ItemLabel::Tested);
-    let item = serde_json::to_value(item).expect("the tested item serializes");
-    assert!(item.get("diagnostic").is_none());
-
-    let native = fsl_replay_spine::spine::write_clause_run_result(&report).expect("the result serializes");
-    assert!(matches!(
-        fsl_replay_spine::spine::read_native_run_result(&native),
-        Ok(fsl_replay_spine::spine::NativeRunResult::Clause(_))
-    ));
-}
 
 /// [`ClauseRunRefusal::EmptySource`]: an empty unit refuses before any
 /// stage runs. Not one of FR-109's own AC rows (`ClauseRunRefusal` is only
@@ -1527,44 +1189,6 @@ fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
 // ---------------------------------------------------------------------------
 
 
-/// The shared `ClauseRunRequest` shape for a config-version unit: `unit` and
-/// `packages` (either the base unit or a unit extending it) supply the
-/// program, `path` names it for diagnostics, and every other member is the
-/// same across every config-version test.
-fn config_version_request_for(
-    unit: String,
-    packages: fsl_semantics::model::intake::ModelPackageInput,
-    path: &str,
-    selection: ClauseRunSelection,
-) -> ClauseRunRequest {
-    ClauseRunRequest {
-        clocks: Default::default(),
-        source: ClauseRunSource::Program {
-            identity: source(),
-            path: path.to_owned(),
-            bytes: unit.into_bytes(),
-        },
-        packages,
-        dependencies: DependencyInput::default(),
-        snapshots: BTreeMap::new(),
-        invocations: BTreeMap::new(),
-        selection,
-        package_name: "fixture".to_owned(),
-        limits: SpineLimits::default(),
-        observation_limits: ObservationLimits::default(),
-        accounting: default_accounting(1_000_000),
-    }
-}
-
-fn config_version_request(selection: ClauseRunSelection) -> ClauseRunRequest {
-    let (unit, packages) = config_version_unit_and_packages();
-    config_version_request_for(
-        unit,
-        packages,
-        "clause-run-config-version.native",
-        selection,
-    )
-}
 
 /// FR-651-AC-1: the replay batch boundary invokes its compiler once for a
 /// mixed call/value-invariant request.
@@ -1631,83 +1255,6 @@ fn mixed_program_batch_compiles_once_for_call_and_value_invariants() {
     ));
 }
 
-fn config_version_document_ref(identity: &str) -> DocumentRef {
-    DocumentRef {
-        authority: "test".to_owned(),
-        identity: identity.to_owned(),
-    }
-}
-
-/// The `root`/`child` population objects shared by every config-version
-/// snapshot: `root` at `root_version` (no parent), and, when `child_version`
-/// is `Some`, `child` at that version naming `root`. `child_version` is
-/// `None` for the absent-parent case (a single `root` object).
-fn config_version_objects(root_version: i64, child_version: Option<i64>) -> Vec<serde_json::Value> {
-    let population = config_version_population_identity();
-    let config_version = config_version_type();
-    let mut objects = vec![json!({
-        "key": "root", "type": config_version,
-        "fields": {"versionNumber": {"integer": root_version.to_string()}, "parent": {"absent": {}}},
-    })];
-    if let Some(child_version) = child_version {
-        objects.push(json!({
-            "key": "child", "type": config_version,
-            "fields": {
-                "versionNumber": {"integer": child_version.to_string()},
-                "parent": {"present": {"reference": {"population": population, "key": "root"}}},
-            },
-        }));
-    }
-    objects
-}
-
-/// A current snapshot: `root` at `root_version` (no parent), `child` at
-/// `child_version` naming `root` (or, when `root_version` is `None`, a
-/// single `root` object with no parent -- the absent-parent case).
-fn config_version_snapshot(
-    label: &DocumentRef,
-    root_version: i64,
-    child_version: Option<i64>,
-) -> Vec<u8> {
-    let population = config_version_population_identity();
-    let objects = config_version_objects(root_version, child_version);
-    let value = json!({
-        "format": "filament.state.snapshot/v1",
-        "identity": document_identity_json(label),
-        "observation": "current",
-        "anchor": {"kind": "handler", "name": "validate"},
-        "model": {
-            "identity": CONFIG_VERSION_PACKAGE_IDENTITY,
-        },
-        "populations": [{"population": population, "complete": true, "objects": objects}],
-    });
-    value.to_string().into_bytes()
-}
-
-/// A `ClauseSelection` naming `clause_name` at `label`'s current snapshot,
-/// self object `self_key`.
-fn config_version_current_selection(
-    clause_name: &str,
-    label: DocumentRef,
-    self_key: &str,
-) -> ClauseSelection {
-    ClauseSelection {
-        name: clause_name.to_owned(),
-        input: ClauseSelectionInput::Current {
-            snapshot: label,
-            anchor: SelectedAnchor {
-                kind: fsl_semantics::model::observation::AnchorKind::Handler,
-                name: "validate".to_owned(),
-            },
-            self_object: Some(SelectedObject {
-                population: fsl_semantics::model::key::PopulationKey::decode(
-                    config_version_population_identity(),
-                ),
-                key: self_key.to_owned(),
-            }),
-        },
-    }
-}
 
 /// Runs `clause_name` (an invariant) over one current snapshot, through
 /// `run_clause` end to end (genuine FR-106 admission, then S6a).
@@ -5042,7 +4589,7 @@ fn a_refused_dependency_protocol_precedes_the_importing_units_s3_check() {
     assert_ne!(locus.source(), &importer_source);
 }
 
-mod accounting_boundaries;
+
 mod call_site;
 mod call_site_owners;
 mod clause_paths;
@@ -5058,7 +4605,7 @@ mod layers;
 mod link_replay;
 mod malformed_trace;
 mod model_gate;
-mod observation_limits;
+
 mod one_source;
 mod operation_contract_run;
 mod ordered_end_positions;

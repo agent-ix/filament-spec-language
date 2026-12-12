@@ -23,3 +23,9 @@ mod call_fixtures;
 #[cfg(test)]
 #[path = "../../tests/support/replay_config_version.rs"]
 mod config_version_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_clause_request.rs"]
+mod clause_request_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_nodes_fixture.rs"]
+mod nodes_fixture;

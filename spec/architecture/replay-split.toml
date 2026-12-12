@@ -276,6 +276,9 @@ paths = [
     "replay_complete_package_tests", "replay_composite_wire_tests", "replay_funding_outcome_tests",
     "statistical_outcome_tests",
     "exact_probabilistic_outcome_tests",
+    "clause_accounting_outcome_tests",
+    "clause_observation_outcome_tests",
+    "clause_function_outcome_tests",
 ]
 
 [[crates]]

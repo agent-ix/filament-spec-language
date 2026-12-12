@@ -1792,3 +1792,19 @@ mod statistical_outcome_tests;
 
 #[cfg(test)]
 mod exact_probabilistic_outcome_tests;
+
+#[cfg(test)]
+#[path = "../../tests/support/replay_config_version.rs"]
+mod config_version_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_clause_request.rs"]
+mod clause_request_fixture;
+#[cfg(test)]
+mod clause_accounting_outcome_tests;
+#[cfg(test)]
+#[path = "../../tests/support/replay_nodes_fixture.rs"]
+mod nodes_fixture;
+#[cfg(test)]
+mod clause_observation_outcome_tests;
+#[cfg(test)]
+mod clause_function_outcome_tests;

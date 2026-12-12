@@ -6,8 +6,9 @@ use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use super::{no_cycle_request, run_clause};
+use crate::nodes_fixture::no_cycle_request;
 use crate::outcome::OutcomeItem;
+use fsl_replay_clause::spine::clause::run_clause;
 
 const LIMIT: u64 = 10;
 
