@@ -390,7 +390,7 @@ mod tests {
 
     use filament_exact::{Cancel, Rational, ScalarLimits};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-    use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
+    use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
     use fsl_eval::simulation::TransitionSystem;
     use fsl_foundation::SourceIdentity;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;

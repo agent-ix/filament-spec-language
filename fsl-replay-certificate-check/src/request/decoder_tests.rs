@@ -8,7 +8,7 @@ use crate::limits::spine_limits::is_replay_wire_stage_setting;
 use crate::target::ReplayTargetMembers;
 use filament_exact::Identifier;
 use filament_semantic_value::provenance::OccurrenceKey as OccurrenceKeyForTest;
-use fsl_foundation::{QualifiedName, Setting};
+use fsl_foundation::{Code, QualifiedName, Setting};
 use ix_trace_rs::trace;
 
 #[trace("FR-071-AC-7")]
