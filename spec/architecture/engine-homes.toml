@@ -145,6 +145,9 @@ owners = [
     { crate = "fsl-replay-base", role = "vocabulary", source = "fsl-replay-base/src" },
     # ADR-040 D-3/D-4: independent model evidence replay has its checker home.
     { crate = "fsl-replay-certificate-check", role = "checker", source = "fsl-replay-certificate-check/src" },
+    # ADR-039 ranks 3/4: execution producers and settlement have separate homes.
+    { crate = "fsl-replay-engine", role = "replay", source = "fsl-replay-engine/src" },
+    { crate = "fsl-replay-settle", role = "settlement", source = "fsl-replay-settle/src" },
 ]
 
 [[mirrored_modules]]
@@ -154,6 +157,7 @@ owners = [
     { crate = "fsl-analyze", role = "adapter" },
     { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
     { crate = "fsl-replay-base", role = "vocabulary", source = "fsl-replay-base/src" },
+    { crate = "fsl-replay-engine", role = "replay", source = "fsl-replay-engine/src" },
 ]
 
 [[mirrored_modules]]
@@ -171,6 +175,8 @@ owners = [
     { crate = "fsl-analyze", role = "adapter" },
     { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
     { crate = "fsl-replay-base", role = "vocabulary", source = "fsl-replay-base/src" },
+    { crate = "fsl-replay-engine", role = "replay", source = "fsl-replay-engine/src" },
+    { crate = "fsl-replay-settle", role = "settlement", source = "fsl-replay-settle/src" },
 ]
 
 [[mirrored_modules]]
@@ -190,6 +196,7 @@ owners = [
     { crate = "fsl-engine-arms", role = "engine" },
     { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
     { crate = "fsl-replay-base", role = "vocabulary", source = "fsl-replay-base/src" },
+    { crate = "fsl-replay-engine", role = "replay", source = "fsl-replay-engine/src" },
 ]
 
 [[mirrored_modules]]
@@ -197,4 +204,5 @@ name = "monitor_plan"
 owners = [
     { crate = "fsl-monitor", role = "producer" },
     { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
+    { crate = "fsl-replay-engine", role = "replay", source = "fsl-replay-engine/src" },
 ]
