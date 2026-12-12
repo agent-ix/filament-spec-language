@@ -15,7 +15,12 @@ is an execution checklist, not a new boundary rule or a readiness count.
   ADR-011 `6`; rank 0 is enforced by the split plans, not a new layer name.
 - `replay-base-split.toml` is an inactive source-root plan for the extracted
   base. It gives mixed parents only base children. Its direction ceilings
-  are zero and its cycle ceiling retains the current 19 until measured.
+  are zero. The inactive cycle value 19 is a placeholder within the existing
+  combined budget, not a new allowance. At activation measure both source
+  roots and split the pre-cut cycle budget between their plans: the two
+  `scc_modules` ceilings must sum to no more than the then-current pre-cut
+  ceiling (19 at this preparation revision). Never activate this plan at
+  19 while retaining the facade's 19.
 
 The manifest's lower dependencies are justified by existing base source:
 front-end refusals retain CST/forms values; limits use evaluator and semantics
@@ -49,6 +54,9 @@ confirm this initial set; additions require a real moved-source reference.
 4. Preserve `replay-root-surface.txt` and `replay-path-consumers.txt` exactly.
    Keep the facade plan for remaining higher source; remove only ownership
    rows whose definitions actually left it and lower measured ratchets.
+   Assign each measured cycle count its share of the existing combined
+   cycle budget; the new base and retained facade ceilings together must
+   not exceed the pre-cut ceiling. Do not duplicate that allowance.
    Activate the base plan for the new source root. Update mirrored-module
    owners with their real source roots where a parent now exists in both
    crates. Do not disguise the original source tree as a new rank.

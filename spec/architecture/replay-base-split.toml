@@ -7,7 +7,10 @@ source = "fsl-replay-base/src"
 [ratchet]
 upward = 0
 sideways = 0
-# Preserve the current upper bound until the moved source is measured.
+# Inactive preparation placeholder, not an additional cycle allowance.
+# At activation measure both source roots and divide the existing cycle
+# budget between this plan and the facade; their sum must not exceed the
+# pre-cut budget (currently 19). Never activate both plans at 19.
 scc_modules = 19
 items_upward = 0
 items_sideways = 0
