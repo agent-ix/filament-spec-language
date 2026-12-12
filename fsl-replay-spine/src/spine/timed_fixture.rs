@@ -13,9 +13,14 @@ pub struct Prepared {
 impl Prepared {
     /// Check the declarations under the fixture's source-use budget.
     pub fn check(
-        declarations: PackageDeclarations,
+        mut declarations: PackageDeclarations,
         mode: CheckMode,
     ) -> Result<Self, SourcePreparedCheckRefusal<EmitRefusal>> {
+        // The test-only S3 switches suppress real emission refusals. Restore the
+        // production settings even when a caller supplied overridden declarations.
+        declarations.emit_unwritten_timed_members = false;
+        declarations.emit_unwritten_protocols = false;
+        declarations.emit_unwritten_refinements = false;
         let mut owner =
             UseEmissionBudget::new(EmitLimits::fixture(), &filament_exact::Cancel::new());
         let graph = owner.check_source(

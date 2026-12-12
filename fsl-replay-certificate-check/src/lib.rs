@@ -270,3 +270,59 @@ use test_support::{
 use witness::{NoPayload, WitnessEnvelope, WitnessPacket};
 #[cfg(test)]
 use written_operation::OperationIdentities;
+
+#[cfg(test)]
+mod timed_fixture_tests {
+    use super::{shared_world, timed_fixture::Prepared, timed_hand_models, timed_world};
+    use filament_semantic_value::checking::CheckMode;
+    use fsl_semantics::check::{
+        CheckCause, ExcludedClauseForm, SourcePreparedCheckRefusal, TemporalCause,
+    };
+    use ix_trace_rs::trace;
+
+    #[trace("FR-230-AC-50")]
+    #[test]
+    fn prepared_fixture_cannot_suppress_an_excluded_clock_guard() {
+        let document = timed_world::document(&["x"], &[("read", &[])]);
+        let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+        let prepare = |lower| {
+            let body = format!(
+                "{}pre ReadReady using v on M::Call::read {{ self.x >= {lower} ms or self.phase > 0 }}\n",
+                timed_world::DENSE
+            );
+            let unit =
+                timed_world::unit_text(timed_world::PACKAGE, timed_hand_models::PROFILES, &body);
+            let mut declarations = shared_world::declarations(
+                &unit,
+                &shared_world::UnitSource {
+                    authority: "test",
+                    identity: "fr-239",
+                    path: "fr-239.native",
+                },
+                "package",
+                &packages,
+                shared_world::OperationClauses::Parsed,
+                Vec::new(),
+            )
+            .expect("the timed guard assembles");
+            declarations.emit_unwritten_timed_members = true;
+            declarations.emit_unwritten_protocols = true;
+            declarations.emit_unwritten_refinements = true;
+            Prepared::check(declarations, CheckMode::Linked)
+        };
+        let Err(SourcePreparedCheckRefusal::Check(refusals)) = prepare(1) else {
+            panic!("a data-only disjunct must be refused before linking");
+        };
+        assert!(refusals.iter().any(|r| matches!(
+            &*r.cause,
+            CheckCause::Temporal(cause) if matches!(
+                &**cause,
+                TemporalCause::ExcludedClauseForm { form: ExcludedClauseForm::DataOnlyDisjunct, .. }
+            )
+        )), "{refusals:?}");
+        prepare(0)
+            .unwrap_or_else(|_| panic!("all clocks meet the zero bound"))
+            .link()
+            .expect("the admitted guard links with its original budget");
+    }
+}

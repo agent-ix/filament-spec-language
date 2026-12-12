@@ -622,7 +622,7 @@ fn unit_declarations(
         });
         declarations.protocol_profile = None;
     }
-    declarations.with_unwritten_timed_members()
+    declarations
 }
 
 #[allow(clippy::too_many_arguments)] // one fixture's package, text and universe
