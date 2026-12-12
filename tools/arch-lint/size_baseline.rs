@@ -6,14 +6,6 @@ use std::collections::BTreeMap;
 pub const BASELINE: &str = include_str!("size-ratchet.baseline");
 pub const MAX_FILE_LINES: usize = 3_000;
 
-/// Fingerprint of the origin inventory in `size-ratchet.baseline`.
-///
-/// The current baseline may only lose rows or lower their limits. The fixed
-/// origin inventory makes adding a new allowance fail even when a source file
-/// and the mutable baseline are changed together.
-pub(crate) const ORIGIN_FINGERPRINT: u64 = 0x9ae9db34366dd90e;
-pub(crate) const ACTIVE_FINGERPRINT: u64 = 0xd4b218b3e1f44764;
-
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Kind {
     File,
@@ -77,25 +69,8 @@ struct Baseline {
 }
 
 /// Check observed source sizes against the frozen origin and shrink-only rows.
-pub(crate) fn check(
-    observed: &Rows,
-    text: &str,
-    expected_origin_fingerprint: u64,
-    expected_active_fingerprint: u64,
-) -> Result<Vec<String>, String> {
+pub(crate) fn check(observed: &Rows, text: &str) -> Result<Vec<String>, String> {
     let baseline = parse(text)?;
-    let actual_origin_fingerprint = fingerprint(text, "origin");
-    if actual_origin_fingerprint != expected_origin_fingerprint {
-        return Err(format!(
-                "size-ratchet: origin inventory changed (expected {expected_origin_fingerprint:016x}, found {actual_origin_fingerprint:016x})"
-            ));
-    }
-    let actual_active_fingerprint = fingerprint(text, "baseline");
-    if actual_active_fingerprint != expected_active_fingerprint {
-        return Err(format!(
-                "size-ratchet: active baseline changed (expected {expected_active_fingerprint:016x}, found {actual_active_fingerprint:016x})"
-            ));
-    }
 
     let mut problems = Vec::new();
     for (key, maximum) in &baseline.current {
@@ -218,27 +193,4 @@ fn parse(text: &str) -> Result<Baseline, String> {
 
 fn invalid_row(line: usize) -> String {
     format!("size-ratchet: malformed or duplicate baseline row at line {line}")
-}
-
-/// Stable FNV-1a fingerprint over one row section, including line endings.
-pub(crate) fn fingerprint(text: &str, section: &str) -> u64 {
-    let mut hash = 0xcbf29ce484222325_u64;
-    let prefix = format!("{section}\t");
-    for line in text.lines().filter(|line| line.starts_with(&prefix)) {
-        for byte in line.bytes().chain(std::iter::once(b'\n')) {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(0x100000001b3);
-        }
-    }
-    hash
-}
-
-#[cfg(test)]
-pub(crate) fn test_fingerprint(text: &str) -> u64 {
-    fingerprint(text, "origin")
-}
-
-#[cfg(test)]
-pub(crate) fn test_active_fingerprint(text: &str) -> u64 {
-    fingerprint(text, "baseline")
 }

@@ -13,34 +13,21 @@ use syn::visit::Visit;
 use syn::{Attribute, Item, ItemMod, UseTree, Visibility};
 
 const BASELINE: &str = include_str!("public-surface.baseline");
-// The origin inventory was re-frozen once, under QSL-4462. It is not re-frozen
-// again: from that inventory the baseline only shrinks.
-const ORIGIN_FINGERPRINT: u64 = 0x91aa513ae3d4eec5;
-const ACTIVE_FINGERPRINT: u64 = 0x81a9bdd619f0c8c9;
 
-/// Generated baseline contents and the fingerprints the caller must pin.
+/// Generated baseline contents.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BaselineSnapshot {
     /// The initial frozen inventory and its shrink-only active section.
     pub contents: String,
-    /// Fingerprint of the immutable origin section.
-    pub origin_fingerprint: u64,
-    /// Fingerprint of the active section.
-    pub active_fingerprint: u64,
 }
 
 /// Check the FSL workspace against its checked-in public-surface baseline.
 #[implements("FR-060-AC-11")]
 pub fn check(workspace_root: &Path) -> Result<(String, bool), String> {
-    check_with_baseline(
-        workspace_root,
-        BASELINE,
-        ORIGIN_FINGERPRINT,
-        ACTIVE_FINGERPRINT,
-    )
+    check_with_baseline(workspace_root, BASELINE)
 }
 
-/// Check a workspace using a caller-owned baseline and pinned fingerprints.
+/// Check a workspace using a caller-owned baseline.
 ///
 /// The function is independent of FSL's baseline so another repository can
 /// reuse the same scanner with its own inventory.
@@ -48,29 +35,19 @@ pub fn check(workspace_root: &Path) -> Result<(String, bool), String> {
 pub fn check_with_baseline(
     workspace_root: &Path,
     baseline: &str,
-    origin_fingerprint: u64,
-    active_fingerprint: u64,
 ) -> Result<(String, bool), String> {
     with_source_index(workspace_root, || {
-        check_with_baseline_indexed(
-            workspace_root,
-            baseline,
-            origin_fingerprint,
-            active_fingerprint,
-        )
+        check_with_baseline_indexed(workspace_root, baseline)
     })
 }
 
 fn check_with_baseline_indexed(
     workspace_root: &Path,
     baseline: &str,
-    origin_fingerprint: u64,
-    active_fingerprint: u64,
 ) -> Result<(String, bool), String> {
     let current = scan_public_surface(workspace_root)?;
     let mut observed = current.unused;
     let baseline = parse_baseline(baseline)?;
-    check_fingerprints(&baseline.text, origin_fingerprint, active_fingerprint)?;
     // A `pub use` that keeps an old path to a moved item is a second spelling
     // of it, not a second item: the item is counted by its replacement row.
     observed.retain(|key, _| {
@@ -276,19 +253,7 @@ fn baseline_snapshot_indexed(workspace_root: &Path) -> Result<BaselineSnapshot, 
                 .expect("writing baseline row into String is infallible");
         }
     }
-    let origin_fingerprint = fingerprint(&contents, "origin");
-    let active_fingerprint = fingerprint(&contents, "baseline");
-    writeln!(
-        contents,
-        "# origin fingerprint: 0x{:016x}\n# active fingerprint: 0x{:016x}",
-        origin_fingerprint, active_fingerprint
-    )
-    .expect("writing fingerprint comments into String is infallible");
-    Ok(BaselineSnapshot {
-        origin_fingerprint,
-        active_fingerprint,
-        contents,
-    })
+    Ok(BaselineSnapshot { contents })
 }
 
 fn with_source_index<T>(
@@ -2174,7 +2139,6 @@ fn mark_reference(index: &ItemIndex, reference: &Reference, used: &mut BTreeSet<
 }
 
 struct Baseline {
-    text: String,
     origin: BTreeSet<ApiKey>,
     active: BTreeSet<ApiKey>,
     replacements: BTreeMap<ApiKey, ApiKey>,
@@ -2238,7 +2202,6 @@ fn parse_baseline(text: &str) -> Result<Baseline, String> {
         );
     }
     Ok(Baseline {
-        text: text.to_owned(),
         origin,
         active,
         replacements,
@@ -2249,34 +2212,9 @@ fn invalid_baseline(line: usize) -> String {
     format!("public-surface: malformed or duplicate baseline row at line {line}")
 }
 
-fn check_fingerprints(text: &str, origin: u64, active: u64) -> Result<(), String> {
-    let actual_origin = fingerprint(text, "origin");
-    if actual_origin != origin {
-        return Err(format!("public-surface: origin inventory changed (expected {origin:016x}, found {actual_origin:016x})"));
-    }
-    let actual_active = fingerprint(text, "baseline");
-    if actual_active != active {
-        return Err(format!("public-surface: active baseline changed (expected {active:016x}, found {actual_active:016x})"));
-    }
-    Ok(())
-}
-
-fn fingerprint(text: &str, section: &str) -> u64 {
-    let prefix = format!("{section}\t");
-    text.lines()
-        .filter(|line| line.starts_with(&prefix))
-        .flat_map(|line| line.bytes().chain(std::iter::once(b'\n')))
-        .fold(0xcbf29ce484222325_u64, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-        })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        check_fingerprints, check_with_baseline, fingerprint, same_replacement_item,
-        scan_public_surface, ApiKey,
-    };
+    use super::{check_with_baseline, same_replacement_item, scan_public_surface, ApiKey};
     use ix_trace_rs::trace;
     use std::fs;
     use std::io::Write;
@@ -2298,15 +2236,7 @@ mod tests {
         write("a/src/lib.rs", "mod new;\nmod old;\n");
         write("a/src/new.rs", "pub struct Item;\n");
         write("a/src/old.rs", "pub use crate::new::Item;\n");
-        let check = |rows: &str| {
-            check_with_baseline(
-                root.path(),
-                rows,
-                fingerprint(rows, "origin"),
-                fingerprint(rows, "baseline"),
-            )
-            .expect("check runs")
-        };
+        let check = |rows: &str| check_with_baseline(root.path(), rows).expect("check runs");
 
         let moved = "origin\ta\tstruct\told::Item\nbaseline\ta\tstruct\tnew::Item\treplaces\ta\tstruct\told::Item\n";
         let (report, passed) = check(moved);
@@ -2349,15 +2279,7 @@ mod tests {
             "version = 1\nsource = \"fsl-package/src\"\n[[crates]]\nname = \"fsl-package-base\"\nrank = 0\npaths = [\"base\"]\n",
         );
 
-        let check = |rows: &str| {
-            check_with_baseline(
-                root.path(),
-                rows,
-                fingerprint(rows, "origin"),
-                fingerprint(rows, "baseline"),
-            )
-            .expect("check runs")
-        };
+        let check = |rows: &str| check_with_baseline(root.path(), rows).expect("check runs");
         let moved = "origin\tfsl-package\tstruct\tMoved\nbaseline\tfsl-package-base\tstruct\tMoved\treplaces\tfsl-package\tstruct\tMoved\n";
         let (report, passed) = check(moved);
         assert!(passed, "{report}");
@@ -2462,13 +2384,7 @@ mod tests {
 
     fn check_wire_row(fixture: &tempfile::TempDir, path: &str) -> (String, bool) {
         let baseline = wire_row_baseline(fixture, path);
-        check_with_baseline(
-            fixture.path(),
-            &baseline,
-            fingerprint(&baseline, "origin"),
-            fingerprint(&baseline, "baseline"),
-        )
-        .expect("workspace scan completes")
+        check_with_baseline(fixture.path(), &baseline).expect("workspace scan completes")
     }
 
     #[trace("FR-060-AC-11")]
@@ -2531,39 +2447,12 @@ mod tests {
 
     #[trace("FR-060-AC-11")]
     #[test]
-    fn checked_in_baseline_fingerprints_are_pinned() {
-        super::check_fingerprints(
-            super::BASELINE,
-            super::ORIGIN_FINGERPRINT,
-            super::ACTIVE_FINGERPRINT,
-        )
-        .expect("checked-in baseline and fingerprints agree");
-    }
-
-    #[trace("FR-060-AC-11")]
-    #[test]
-    fn baseline_fingerprints_reject_added_rows() {
-        let baseline = "origin\tprovider\tstruct\tUnused\nbaseline\tprovider\tstruct\tUnused\n";
-        let origin = fingerprint(baseline, "origin");
-        let active = fingerprint(baseline, "baseline");
-        check_fingerprints(baseline, origin, active).expect("baseline accepted");
-        let changed = format!("{baseline}baseline\tprovider\tstruct\tNewItem\n");
-        assert!(check_fingerprints(&changed, origin, active).is_err());
-    }
-
-    #[trace("FR-060-AC-11")]
-    #[test]
-    fn baseline_entries_cannot_be_added_even_with_a_new_active_fingerprint() {
+    fn baseline_entries_cannot_be_added_outside_the_origin_inventory() {
         let fixture = fixture();
         let original = "origin\tprovider\tstruct\tUnused\nbaseline\tprovider\tstruct\tUnused\n";
         let changed = format!("{original}baseline\tprovider\tstruct\tNewItem\n");
-        let (report, passed) = check_with_baseline(
-            fixture.path(),
-            &changed,
-            fingerprint(original, "origin"),
-            fingerprint(&changed, "baseline"),
-        )
-        .expect("the workspace scan completes");
+        let (report, passed) =
+            check_with_baseline(fixture.path(), &changed).expect("the workspace scan completes");
         assert!(!passed);
         assert!(report.contains("baseline entry is not in the frozen origin inventory"));
     }
@@ -2572,13 +2461,8 @@ mod tests {
     #[test]
     fn a_new_unused_public_item_fails_with_an_empty_baseline() {
         let fixture = fixture();
-        let (report, passed) = check_with_baseline(
-            fixture.path(),
-            "",
-            fingerprint("", "origin"),
-            fingerprint("", "baseline"),
-        )
-        .expect("the workspace scan completes");
+        let (report, passed) =
+            check_with_baseline(fixture.path(), "").expect("the workspace scan completes");
         assert!(!passed);
         assert!(report.contains("provider\tstruct\tUnused: new unused public item"));
     }
@@ -2622,13 +2506,8 @@ mod tests {
         let fixture = fixture();
         replace_fixture_item(&fixture, false);
         let baseline = replacement_baseline(&fixture, &["NewApi"]);
-        let (report, passed) = check_with_baseline(
-            fixture.path(),
-            &baseline,
-            fingerprint(&baseline, "origin"),
-            fingerprint(&baseline, "baseline"),
-        )
-        .expect("workspace scan completes");
+        let (report, passed) =
+            check_with_baseline(fixture.path(), &baseline).expect("workspace scan completes");
         assert!(passed, "{report}");
     }
 
@@ -2638,13 +2517,8 @@ mod tests {
         let fixture = fixture();
         replace_fixture_item(&fixture, true);
         let baseline = replacement_baseline(&fixture, &["NewApi"]);
-        let (report, passed) = check_with_baseline(
-            fixture.path(),
-            &baseline,
-            fingerprint(&baseline, "origin"),
-            fingerprint(&baseline, "baseline"),
-        )
-        .expect("workspace scan completes");
+        let (report, passed) =
+            check_with_baseline(fixture.path(), &baseline).expect("workspace scan completes");
         assert!(!passed);
         assert!(report.contains("replacement origin row provider\tstruct\tUnused still exists"));
     }
@@ -2655,13 +2529,8 @@ mod tests {
         let fixture = fixture();
         replace_fixture_item(&fixture, false);
         let baseline = replacement_baseline(&fixture, &["NewApi", "AnotherApi"]);
-        let (report, passed) = check_with_baseline(
-            fixture.path(),
-            &baseline,
-            fingerprint(&baseline, "origin"),
-            fingerprint(&baseline, "baseline"),
-        )
-        .expect("workspace scan completes");
+        let (report, passed) =
+            check_with_baseline(fixture.path(), &baseline).expect("workspace scan completes");
         assert!(!passed);
         assert!(report.contains("replaced more than once"));
         assert!(

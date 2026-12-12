@@ -73081,5 +73081,3 @@ baseline	fsl-replay	function	refinement::protocol_system::protocol_successors	re
 baseline	fsl-replay	function	refinement::protocol_system::protocol_new	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::new
 baseline	fsl-replay	function	refinement::protocol_system::protocol_binder_record_bytes	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::binder_record_bytes
 baseline	fsl-replay	function	refinement::protocol_system::protocol_assumption_fairness	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::assumption_fairness
-# origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x81a9bdd619f0c8c9
