@@ -13,7 +13,7 @@ use serde::Serialize;
 use serde_json::value::RawValue;
 
 use super::{CauseCodecError, CauseWire};
-use crate::shared_wire::witness_record::RecordWire;
+use crate::result::wire::witness_record::RecordWire;
 use crate::{InputSettlement, ReplayResult, WitnessSettlement};
 
 mod arms;

@@ -693,9 +693,9 @@ mod scalar;
 /// Wire values shared by the replay readers and writers.
 pub mod shared_wire {
     pub(crate) use fsl_replay_base::shared_wire::{
-        bound, diagnostic, fairness, identity_from_wire, identity_octets, kernel_diagnostic_fields,
+        bound, diagnostic, identity_from_wire, identity_octets, kernel_diagnostic_fields,
         kernel_diagnostic_pair, model_step, request_clocks, validate_diagnostic_context,
-        witness_record, SAMPLE_AUTHORITY,
+        SAMPLE_AUTHORITY,
     };
     pub use fsl_replay_base::shared_wire::{
         graph_evidence, join_pointer_with, node_id_text, protocol_send_record_wire,
@@ -917,7 +917,7 @@ pub mod spine {
         limits::spine_limits::ExternalPackageBytes,
         outcome::label::kernel_undefined_reason,
         result::wire::temporal::{replay_locus_wire, replay_outcome_wire, ReasonWire},
-        shared_wire::fairness::fairness_wire,
+        result::wire::fairness::fairness_wire,
     };
     pub(crate) use fsl_replay_spine::spine::{
         call::{convert_outcome, run_reading},

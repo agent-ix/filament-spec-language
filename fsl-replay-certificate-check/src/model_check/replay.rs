@@ -100,7 +100,7 @@ mod qsl_2204_tc1070;
 
 pub(super) use self::timed::timed_prefix;
 
-pub use crate::shared_wire::fairness::StrongFairnessHint;
+pub use crate::result::wire::fairness::StrongFairnessHint;
 
 use crate::bounds::ReplayLimits;
 use crate::certificate::subject::{CheckedSubject, ModelTraceSubject, SubjectPackage, TimedReplay};

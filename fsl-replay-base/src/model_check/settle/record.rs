@@ -14,7 +14,7 @@ use crate::proof_result::{
     RecordWarnings, SettlementBasis, StatedInstanceBound, StatedMemoryBound, TerminalValue,
 };
 use crate::shared_wire::diagnostic::RecordedDiagnosticStream;
-use crate::shared_wire::fairness::StrongFairnessHint;
+use crate::result::wire::fairness::StrongFairnessHint;
 
 /// One EN-1 item's terminal record (FR-127 Outputs). Only the settlement maps
 /// of this crate construct one, so a `refuted` record always came from a

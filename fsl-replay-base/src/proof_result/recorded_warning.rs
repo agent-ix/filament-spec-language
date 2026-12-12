@@ -14,7 +14,7 @@ use crate::shared_wire::TransitionIdentity;
 pub enum RecordedWarningView<T> {
     /// An actual replay hint about a stronger, unauthored fairness premise.
     #[serde(rename = "fairness.strong-would-exclude")]
-    StrongFairnessWouldExclude(crate::shared_wire::fairness::StrongFairnessHint),
+    StrongFairnessWouldExclude(crate::result::wire::fairness::StrongFairnessHint),
     /// A relaxed load followed by a store to another shared location under RA.
     #[serde(rename = "memory.load-buffering-shape")]
     LoadBufferingShape {

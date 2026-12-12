@@ -4,7 +4,7 @@
 //! `TemporalCounterexample` over a model subject, and canonical assignments.
 
 use crate::outcome::locus::WireLocusExt as _;
-use crate::shared_wire::fairness::FairnessReadExt as _;
+use crate::result::wire::fairness::FairnessReadExt as _;
 use crate::reference_codec::StateLocusExt as _;
 use crate::written_operation::OperationIdentities;
 use filament_exact::{ObjectReference, Rational, Value};
@@ -664,7 +664,7 @@ fn read_document_with(
         .iter()
         .enumerate()
         .map(|(index, member)| {
-            serde_json::from_value::<crate::shared_wire::fairness::FairnessRead>(member.clone())
+            serde_json::from_value::<crate::result::wire::fairness::FairnessRead>(member.clone())
                 .map(|read| read.typed())
                 .map_err(|_| malformed("invalid-value", format!("/fairness/{index}")))
         })

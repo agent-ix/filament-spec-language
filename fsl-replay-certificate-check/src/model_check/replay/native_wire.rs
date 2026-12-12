@@ -2084,7 +2084,7 @@ impl SeparatingWitnessRecordWire for crate::SeparatingWitnessRecord {
             cancel,
             self,
             locus,
-            crate::shared_wire::witness_record::ProtocolWitnessWire::recording,
+            crate::result::wire::witness_record::ProtocolWitnessWire::recording,
             |wire, writer| wire.encode_recording_into(writer),
         )
     }
