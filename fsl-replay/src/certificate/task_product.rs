@@ -65,6 +65,7 @@ pub fn task_queue_bound_candidate_max_jobs(
 /// Builds the FR-418 queue rows for one S3-checked task set, in its task
 /// source order. Every row is derived from the checked declaration; the
 /// certificate reader independently recomputes it before acceptance.
+#[implements("FR-249-AC-1")]
 pub fn task_queue_bounds_from_evaluator_task_set(
     task_set: &filament_checked::model::task::CheckedTaskSet,
 ) -> Option<Vec<TaskQueueBound>> {
