@@ -147,6 +147,7 @@ pub(crate) fn judge(verdict: ValueCheckVerdict) -> Step {
 /// search and its replay share one evaluator, so only a reported candidate
 /// (or an evaluator that is not deterministic) reaches it.
 #[doc(hidden)]
+#[implements("FSpec-FR-483-AC-3")]
 pub fn replayed<E>(reproduced: Option<E>) -> ValueOutcome<E> {
     match reproduced {
         Some(reproduced) => ValueOutcome::Refuted(Box::new(reproduced)),
@@ -511,6 +512,7 @@ mod tests {
     use super::*;
     use filament_exact::CancelCause;
     use fsl_replay_base::value_check::vocabulary::Violation;
+    use ix_trace_rs::trace;
 
     /// A verdict is a step: a refused evaluation is never a held goal, a
     /// stop is never a pass, and a violation keeps the violation it found.
@@ -540,6 +542,7 @@ mod tests {
     /// A replay that does not reproduce is `replay-parity`, with no
     /// counterexample; one that does is `refuted`.
     #[test]
+    #[trace("FSpec-FR-483-AC-3")]
     fn a_replay_that_does_not_reproduce_is_replay_parity() {
         assert!(matches!(replayed::<()>(None), ValueOutcome::ReplayParity));
     }
