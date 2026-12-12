@@ -66,7 +66,7 @@ pub enum BareTimedModelFailure {
 
 impl BarePackage<'_> {
     #[implements("FR-940-AC-29", "FR-940-AC-39")]
-    fn timed_model_nodes(&self) -> Vec<CheckedNodeId> {
+    fn timed_model_nodes(&self) -> Vec<&CheckedNodeId> {
         self.package()
             .resolved_graph()
             .nodes
@@ -77,7 +77,7 @@ impl BarePackage<'_> {
                     Some(CheckedNodeKind::TimedModel(_))
                 )
             })
-            .map(|node| node.node_id.clone())
+            .map(|node| &node.node_id)
             .collect()
     }
 
@@ -211,7 +211,7 @@ impl BarePackage<'_> {
         let Some(first) = timed.first() else {
             return Ok((Vec::new(), Vec::new()));
         };
-        let failure = || BareTimedModelFailure::Unread(first.clone());
+        let failure = || BareTimedModelFailure::Unread((*first).clone());
         let roots = TimedModelNodes::from_admitted(self.package()).map_err(|_| failure())?;
         let declarations = self.clock_declarations().map_err(|_| failure())?;
         let state_clauses = self.state_clause_declarations().map_err(|_| failure())?;
@@ -741,8 +741,8 @@ impl BarePackage<'_> {
             );
             sources.push(source);
         }
-        if let Some(node) = timed.iter().find(|node| !consumed.contains(*node)) {
-            return Err(BareTimedModelFailure::Unread(node.clone()));
+        if let Some(node) = timed.iter().find(|node| !consumed.contains(**node)) {
+            return Err(BareTimedModelFailure::Unread((*node).clone()));
         }
         Ok((models, sources))
     }
