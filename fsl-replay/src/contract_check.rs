@@ -489,6 +489,7 @@ fn undefined_of(outcome: &ClauseOutcome) -> Option<UndefinedCause> {
 /// implementation binding, or an invariant's context has a bound
 /// operation. An [`InternalFault`] when a simulation item has no
 /// abstract system.
+#[implements("FSpec-FR-485-AC-5")]
 fn contract_target_new<'s, 'a>(
     claim: ContractClaim,
     package: &'s CheckedPackage,
@@ -541,6 +542,7 @@ fn contract_target_new<'s, 'a>(
 #[implements("FSpec-FR-485-AC-15")]
 #[implements("FSpec-FR-485-AC-16")]
 #[implements("FSpec-FR-485-AC-20")]
+#[implements("FSpec-FR-485-AC-21")]
 fn contract_target_document(
     target: &ContractTargetData<'_, '_>,
     counterexample: &ContractCounterexample,
@@ -665,6 +667,7 @@ fn contract_target_document(
 
 /// The declaration identity text of each parameter of the operation
 /// `execution` applied; empty with no transition.
+#[implements("FSpec-FR-485-AC-10")]
 fn contract_target_parameters(
     target: &ContractTargetData<'_, '_>,
     execution: &ContractExecution,
@@ -695,6 +698,8 @@ fn contract_target_parameters(
 /// # Errors
 ///
 /// An [`InternalFault`] when the evaluator breaks one of its invariants.
+#[implements("FSpec-FR-485-AC-18")]
+#[implements("FSpec-FR-483-AC-3")]
 fn contract_target_replay(
     target: &ContractTargetData<'_, '_>,
     counterexample: &ContractCounterexample,
@@ -768,6 +773,7 @@ fn contract_target_replay(
 #[implements("FSpec-FR-485-AC-18")]
 #[implements("FSpec-FR-485-AC-19")]
 #[implements("FSpec-FR-485-AC-21")]
+#[implements("FSpec-FR-485-AC-13")]
 fn contract_target_read_document(
     target: &ContractTargetData<'_, '_>,
     document: &ContractCounterexampleDocument,
@@ -893,6 +899,7 @@ fn contract_target_read_document(
 /// The context of the executions of this claim's counterexample of
 /// `obligation` (FSpec FR-485 "The context"); `None` for an obligation
 /// the claim's form never records.
+#[implements("FSpec-FR-485-AC-16")]
 fn contract_target_document_context(
     target: &ContractTargetData<'_, '_>,
     obligation: ContractObligation,
@@ -926,6 +933,7 @@ fn contract_target_document_context(
 
 /// The FR-485 state record `state` writes for an execution of `context`
 /// whose context object is `object`, as a document carries it.
+#[implements("FSpec-FR-485-AC-15")]
 fn contract_target_state_record(
     target: &ContractTargetData<'_, '_>,
     state: &ModelState,
@@ -946,6 +954,7 @@ fn contract_target_state_record(
 
 /// The index of the subject's initial state equal to `state`, by state
 /// key.
+#[implements("FSpec-FR-485-AC-18")]
 fn contract_target_initial_index(
     target: &ContractTargetData<'_, '_>,
     state: &ModelState,
@@ -988,6 +997,7 @@ fn contract_target_values(
 
 /// Whether `found` is the violation `recorded` names: the same
 /// obligation, transition, pre-state, post-state and cause.
+#[implements("FSpec-FR-483-AC-3")]
 fn contract_target_same(
     target: &ContractTargetData<'_, '_>,
     found: &ContractCounterexample,
@@ -1089,6 +1099,7 @@ fn contract_target_anchor_of(
 /// when nothing is replayed, else the one `recorded` names alone (FSpec
 /// FR-485 "Replay"), and none when it records another operation or an
 /// argument vector that is not this operation's.
+#[implements("FSpec-FR-485-AC-18")]
 fn contract_target_operation_cases(
     target: &ContractTargetData<'_, '_>,
     state: &ModelSimState,
@@ -1169,6 +1180,8 @@ fn contract_target_clause(
 /// holds and every invariant whose context `holds_for` admits holds.
 /// `Ok(Some(false))` when one is false or undefined, `Ok(None)` when one
 /// decided nothing else.
+#[implements("FSpec-FR-485-AC-2")]
+#[implements("FSpec-FR-485-AC-4")]
 fn contract_target_premises(
     target: &ContractTargetData<'_, '_>,
     state: &ModelSimState,
@@ -1211,6 +1224,7 @@ fn contract_target_context_key(
         .ok_or_else(|| ContractCheckError::Fault(fault("a-context-type-has-a-declaration-key")))
 }
 
+#[implements("FSpec-FR-485-AC-10")]
 fn contract_target_execution(
     target: &ContractTargetData<'_, '_>,
     context: DeclarationKey,
@@ -1228,6 +1242,7 @@ fn contract_target_execution(
     contract_target_execution_anchor(context, operation, pre, step)
 }
 
+#[implements("FSpec-FR-485-AC-10")]
 fn contract_target_execution_anchor(
     context: DeclarationKey,
     operation: Option<NodeKey>,
@@ -1255,6 +1270,7 @@ fn contract_target_execution_anchor(
     }
 }
 
+#[implements("FSpec-FR-485-AC-10")]
 fn contract_target_violation(
     target: &ContractTargetData<'_, '_>,
     obligation: ContractObligation,
@@ -1286,6 +1302,7 @@ fn contract_target_goal(
 /// `state`: each object it is false (`None`) or undefined for, in the
 /// order the evaluator finds them; `Err(())` when it fails for none and
 /// decided nothing at one.
+#[implements("FSpec-FR-485-AC-2")]
 fn contract_target_goals(
     target: &ContractTargetData<'_, '_>,
     state: &ModelSimState,
@@ -1319,6 +1336,9 @@ fn contract_target_goals(
     })
 }
 
+#[implements("FSpec-FR-485-AC-2")]
+#[implements("FSpec-FR-485-AC-3")]
+#[implements("FSpec-FR-485-AC-18")]
 fn contract_target_invariant(
     target: &ContractTargetData<'_, '_>,
     case: &ContractCase,
@@ -1408,6 +1428,7 @@ fn contract_target_invariant(
     Ok(evaluated)
 }
 
+#[implements("FSpec-FR-485-AC-18")]
 fn contract_target_precondition(
     target: &ContractTargetData<'_, '_>,
     state: &ModelSimState,
@@ -1475,6 +1496,8 @@ fn contract_target_precondition(
     Ok(evaluated)
 }
 
+#[implements("FSpec-FR-485-AC-4")]
+#[implements("FSpec-FR-485-AC-18")]
 fn contract_target_postcondition(
     target: &ContractTargetData<'_, '_>,
     state: &ModelSimState,
@@ -1549,6 +1572,7 @@ fn contract_target_systems<'s, 'a>(
 }
 
 #[implements("FSpec-FR-485-AC-16")]
+#[implements("FSpec-FR-485-AC-9")]
 fn contract_target_simulation_initial(
     target: &ContractTargetData<'_, '_>,
     refinement: &dyn RefinementRead,
@@ -1596,6 +1620,7 @@ fn contract_target_simulation_initial(
 }
 
 #[implements("FSpec-FR-485-AC-21")]
+#[implements("FSpec-FR-485-AC-9")]
 fn contract_target_simulation_step(
     target: &ContractTargetData<'_, '_>,
     refinement: &dyn RefinementRead,
