@@ -88,17 +88,26 @@ impl SourceWriter for UseEmissionBudget {
         selections: &[TemporalClockSelection],
         limits: EmitLimits,
         cancel: &Cancel,
-        encoding: fsl_package_base::internal::source::SourceEncoding,
+        output: &std::sync::OnceLock<(
+            fsl_semantics::check::SourceUseIdentity,
+            fsl_package_base::EmittedPackage,
+        )>,
     ) -> Result<ProtocolProvision<'a>, EmitRefusal> {
-        self.bind_encoding(encoding);
-        source_emission_operation(package, self)?
-            .emit(
-                &EmitRequest::new(limits)
-                    .selections(selections)
-                    .cancel(cancel)
-                    .protocol_results(),
-            )
-            .map(Into::into)
+        let produced = source_emission_operation(package, self)?.emit(
+            &EmitRequest::new(limits)
+                .selections(selections)
+                .cancel(cancel)
+                .protocol_results(),
+        )?;
+        if let Some(emission) = produced.emission() {
+            output
+                .set((
+                    package.checker_record().source_use_identity(),
+                    emission.package().clone(),
+                ))
+                .map_err(|_| EmitRefusal::SourceUseContextChanged)?;
+        }
+        Ok(produced.into())
     }
 
     #[implements("FR-640-AC-17")]

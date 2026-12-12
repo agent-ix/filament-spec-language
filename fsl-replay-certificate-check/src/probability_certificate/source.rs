@@ -192,27 +192,6 @@ pub struct CompiledProbability<'a> {
     pub(crate) emission: Option<spine::EmittedUnit>,
 }
 
-/// A single compilation and its checker-owned return slot. Neither can be
-/// taken apart or replaced by a launcher.
-pub struct ProbabilityWork<'slot, 'request> {
-    pub(crate) request: ProbabilityPreparation<'request>,
-    pub(crate) reply:
-        &'slot mut Option<Result<CompiledProbability<'request>, ProbabilitySourceError>>,
-}
-
-impl<'a> ProbabilityPreparation<'a> {
-    /// Pair this admitted request with the receiving checker's slot.
-    pub fn work<'slot>(
-        self,
-        reply: &'slot mut Option<Result<CompiledProbability<'a>, ProbabilitySourceError>>,
-    ) -> ProbabilityWork<'slot, 'a> {
-        ProbabilityWork {
-            request: self,
-            reply,
-        }
-    }
-}
-
 impl ProbabilityPreparation<'_> {
     fn check_owner(&self, checked: &spine::CheckedUnit) -> Result<(), ProbabilitySourceError> {
         if let (Some(_), Some(model)) = (&self.held, self.inputs.item.model()) {

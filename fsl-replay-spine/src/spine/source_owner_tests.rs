@@ -127,20 +127,18 @@ impl<const AT_LINK: bool, const STRIP_OWNER: bool> SourceWriter
         selections: &[TemporalClockSelection],
         limits: EmitLimits,
         cancel: &Cancel,
-        encoding: fsl_package_base::internal::source::SourceEncoding,
+        output: &std::sync::OnceLock<(
+            fsl_semantics::check::SourceUseIdentity,
+            fsl_package_base::EmittedPackage,
+        )>,
     ) -> Result<ProtocolProvision<'a>, EmitRefusal> {
         let mut first = self
             .0
-            .protocols(package, selections, limits, cancel, encoding)?;
-        let (_, second) = fsl_package_base::internal::source::SourceOutput::request(
-            package,
-            selections.into(),
-            limits,
-            cancel,
-        );
+            .protocols(package, selections, limits, cancel, output)?;
+        let second = std::sync::OnceLock::new();
         let mut other = UseEmissionBudget::new(limits, cancel);
         let emission = other
-            .protocols(package, selections, limits, cancel, second)?
+            .protocols(package, selections, limits, cancel, &second)?
             .emission;
         assert_eq!(
             first

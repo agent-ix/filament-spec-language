@@ -158,8 +158,9 @@ impl EmittedPackage {
         })
     }
 
+    /// Whether these handles share the exact same encoded bytes allocation.
     #[implements("FR-282-AC-20")]
-    pub(crate) fn same_output(&self, other: &Self) -> bool {
+    pub fn same_output(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.bytes, &other.bytes)
     }
 

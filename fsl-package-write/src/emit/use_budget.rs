@@ -14,7 +14,6 @@ use super::{EmitLimits, EmitRefusal};
 
 /// The caller-owned use-location budget retained by the package writer.
 pub struct UseEmissionBudget {
-    pub(super) encoding: Option<fsl_package_base::internal::source::SourceEncoding>,
     state: Arc<Mutex<fsl_package_base::UseEmissionBudgetState>>,
 }
 
@@ -23,7 +22,6 @@ impl UseEmissionBudget {
     /// Create the caller's original allowance and share its cancellation identity.
     pub fn new(limits: EmitLimits, cancel: &Cancel) -> Self {
         Self {
-            encoding: None,
             state: Arc::new(Mutex::new(fsl_package_base::UseEmissionBudgetState {
                 ledger: filament_contract_model::NativeJoinBudget::new(
                     fsl_package_base::internal::emit_limit_values(&limits).1,
@@ -39,16 +37,10 @@ impl UseEmissionBudget {
 }
 
 impl UseEmissionBudget {
-    /// Reserve this caller's independent source pass for one encoded output.
-    #[implements("FSpec-FR-322-AC-666")]
-    pub fn bind_encoding(&mut self, encoding: fsl_package_base::internal::source::SourceEncoding) {
-        self.encoding = Some(encoding);
-    }
-
     pub(crate) fn from_shared(
         state: Arc<Mutex<fsl_package_base::UseEmissionBudgetState>>,
     ) -> Self {
-        Self { state, encoding: None }
+        Self { state }
     }
 
     pub(crate) fn shared_state(

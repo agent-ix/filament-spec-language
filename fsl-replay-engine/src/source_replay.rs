@@ -43,6 +43,25 @@ use fsl_semantics::model::intake::ModelPackageInput;
 use std::borrow::Borrow;
 use std::ops::ControlFlow;
 
+use crate::probability_certificate::{ProbabilityWork, Task};
+
+impl ProbabilityWork<'_, '_> {
+    /// Execute the checker-selected operation once with the production writer.
+    pub fn compile(self) {
+        match self.0 {
+            Task::Certificate { request, reply } => {
+                *reply = Some(request.compile::<UseEmissionBudget>());
+            }
+            Task::Kernel { subject, options, reply } => {
+                *reply = Some(
+                    fsl_replay_spine::spine::check::<UseEmissionBudget>(subject, options)
+                        .map(|stage| stage.into_value()),
+                );
+            }
+        }
+    }
+}
+
 const NO_TEMPORAL_SELECTIONS: &[fsl_package_base::TemporalClockSelection] = &[];
 
 /// Drive the checker through admission and compilation. Only the checker

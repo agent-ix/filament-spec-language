@@ -1,127 +1,42 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Exercise the real checker against a launcher which returns unrelated E4 output.
-
-use std::collections::BTreeMap;
-use std::process::ExitCode;
-
-use filament_exact::Cancel;
-use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_foundation::Span;
-use fsl_package::ClockConfiguration;
-use fsl_package::UseEmissionBudget;
-use fsl_package::{AdmittedPackages, ImportViewRefusal};
-use fsl_package_base::internal::source::{ProtocolProvision, SourceWriter};
-use fsl_package_base::{
-    CheckedPackage, Emission, EmitLimits, EmitRefusal, Import, LinkRefusal, TemporalClockSelection,
-};
-use fsl_semantics::check::{
-    SourceCheckedGraph, SourcePreparation, SourcePreparedCheckRefusal, SourceUseRefusal,
-};
-use fsl_semantics::library::LibraryName;
-use ix_trace_rs::trace;
+//! A launcher with an unrelated genuine emission cannot fill the checker’s slot.
 
 use super::certificate_kinds::{domain, package_request, package_source};
 use fsl_probability_check::{Command, Compiler};
 use fsl_replay::probability_compilation::ProbabilityWork;
+use ix_trace_rs::trace;
 use serde_json::{json, Value};
-
-struct OtherEmission(UseEmissionBudget);
+use std::process::ExitCode;
 
 struct Substitute;
 
 impl Compiler for Substitute {
-    type Writer = OtherEmission;
-
     fn compile(work: ProbabilityWork<'_, '_>) {
-        work.compile::<Self::Writer>();
-    }
-}
-
-impl SourceWriter for OtherEmission {
-    type Admitted = AdmittedPackages;
-    type ClosureError = ImportViewRefusal;
-
-    fn begin(limits: EmitLimits, cancel: &Cancel) -> Self {
-        Self(UseEmissionBudget::new(limits, cancel))
-    }
-
-    fn prepare(
-        &mut self,
-        request: SourcePreparation<'_>,
-    ) -> Result<(), SourcePreparedCheckRefusal<EmitRefusal>> {
-        self.0.prepare(request)
-    }
-
-    fn source_refusal(refusal: SourceUseRefusal<EmitRefusal>) -> EmitRefusal {
-        UseEmissionBudget::source_refusal(refusal)
-    }
-
-    fn link(
-        self,
-        graph: SourceCheckedGraph,
-        imports: Vec<Import>,
-        limits: EmitLimits,
-    ) -> Result<CheckedPackage, LinkRefusal> {
-        self.0.link(graph, imports, limits)
-    }
-
-    fn selection(
-        source: RawSourceRef,
-        span: Span,
-        clock: ClockConfiguration,
-    ) -> TemporalClockSelection {
-        UseEmissionBudget::selection(source, span, clock)
-    }
-
-    fn dependency(
-        package: &CheckedPackage,
-        selections: &[TemporalClockSelection],
-        limits: EmitLimits,
-        cancel: &Cancel,
-    ) -> Result<Emission, EmitRefusal> {
-        UseEmissionBudget::dependency(package, selections, limits, cancel)
-    }
-
-    fn protocols<'a>(
-        &'a mut self,
-        package: &'a CheckedPackage,
-        selections: &[TemporalClockSelection],
-        limits: EmitLimits,
-        cancel: &Cancel,
-        encoding: fsl_package_base::internal::source::SourceEncoding,
-    ) -> Result<ProtocolProvision<'a>, EmitRefusal> {
-        let mut result = self
-            .0
-            .protocols(package, selections, limits, cancel, encoding)?;
         let (original, _) =
             super::bounded::compile_source_with(&package_source(), domain().as_bytes());
         let other = fsl_replay::spine::package(
             &original,
             fsl_replay::spine::PackageEmissionLimits::default(),
-            cancel,
+            &filament_exact::Cancel::new(),
         )
-        .expect("the original source emits")
+        .expect("unrelated genuine emission")
         .into_value();
-        assert_ne!(
-            result.emission.as_ref().unwrap().package().bytes(),
-            other.package().bytes()
-        );
-        result.emission = Some(other.emission().clone());
-        Ok(result)
+        assert!(!other.package().bytes().is_empty());
+        // The only callable operation takes no arguments. The two compile-fail
+        // cases on ProbabilityWork pin the failed injection paths.
+        work.compile();
     }
+}
 
-    fn dependencies(
-        package: &CheckedPackage,
-        limits: EmitLimits,
-        admitted: Option<&Self::Admitted>,
-    ) -> Result<BTreeMap<LibraryName, Emission>, Self::ClosureError> {
-        UseEmissionBudget::dependencies(package, limits, admitted)
-    }
+struct Skip;
+
+impl Compiler for Skip {
+    fn compile(_work: ProbabilityWork<'_, '_>) {}
 }
 
 #[test]
 #[trace("TC-2065", "FR-282-AC-20")]
-fn replacing_only_the_recompiled_emission_preserves_the_package_mismatch() {
+fn an_unrelated_genuine_emission_cannot_fill_the_pending_package_request() {
     let mut request = package_request(&package_source());
     let other = package_source().replace(
         "terminal Stop",
@@ -135,6 +50,20 @@ fn replacing_only_the_recompiled_emission_preserves_the_package_mismatch() {
     let output: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(code, ExitCode::from(2), "{output}");
     assert_eq!(output["status"], "refused");
+    assert_eq!(
+        output["reason"],
+        "conflicting_identity: probability certificate package"
+    );
+}
+
+#[test]
+#[trace("TC-2065", "FR-282-AC-20")]
+fn dropping_the_request_cannot_approve_a_good_certificate() {
+    let input = serde_json::to_vec(&package_request(&package_source())).unwrap();
+    let mut bytes = Vec::new();
+    let code = Command(Skip).execute(std::iter::empty(), input.as_slice(), &mut bytes);
+    let output: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(code, ExitCode::from(2), "{output}");
     assert_eq!(
         output["reason"],
         "conflicting_identity: probability certificate package"

@@ -15,6 +15,6 @@ package = "fsl-replay-engine"
 rank = 3
 paths = [
     "compile_entry", "composite", "execute", "instance_records", "model_check",
-    "monitor_plan", "protocol_analysis", "protocol_witness", "refinement_query",
+    "monitor_plan", "probability_certificate", "protocol_analysis", "protocol_witness", "refinement_query",
     "scalar", "scalar_smt", "source_replay", "spine", "statistical", "value_check",
 ]

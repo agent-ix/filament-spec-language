@@ -2,17 +2,14 @@
 //! Bind the existing checker CLI to production source compilation.
 #![forbid(unsafe_code)]
 
-use fsl_package::UseEmissionBudget;
 use fsl_probability_check::{Command, Compiler};
 use fsl_replay::probability_compilation::ProbabilityWork;
 
 struct Production;
 
 impl Compiler for Production {
-    type Writer = UseEmissionBudget;
-
     fn compile(work: ProbabilityWork<'_, '_>) {
-        work.compile::<UseEmissionBudget>();
+        work.compile();
     }
 }
 

@@ -9,6 +9,7 @@ pub mod execute;
 pub mod instance_records;
 pub mod model_check;
 pub mod monitor_plan;
+pub mod probability_certificate;
 pub mod protocol_analysis;
 pub mod refinement_query;
 pub mod scalar;

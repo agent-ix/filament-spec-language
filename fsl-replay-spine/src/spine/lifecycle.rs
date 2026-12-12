@@ -2392,16 +2392,19 @@ pub fn package_with_temporal_selections_and_probe(
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
     package_with_temporal_selections_impl::<fsl_package::UseEmissionBudget>(
         checked, selections, limits, cancel,
-        |owner, package, selections, limits, cancel, encoding| {
-            owner.bind_encoding(encoding);
+        |owner, package, selections, limits, cancel, output| {
             let probe = std::cell::RefCell::new(probe);
-            fsl_package::source_emission_operation(package, owner)?
+            let produced = fsl_package::source_emission_operation(package, owner)?
                 .emit(&fsl_package::EmitRequest::new(limits)
                     .selections(selections)
                     .cancel(cancel)
                     .probe(&probe)
-                    .protocol_results())
-                .map(Into::into)
+                    .protocol_results())?;
+            if let Some(emission) = produced.emission() {
+                output.set((package.checker_record().source_use_identity(), emission.package().clone()))
+                    .map_err(|_| pkg::EmitRefusal::SourceUseContextChanged)?;
+            }
+            Ok(produced.into())
         },
     )
 }
@@ -2418,7 +2421,7 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
         &[pkg::TemporalClockSelection],
         pkg::EmitLimits,
         &Cancel,
-        fsl_package_base::internal::source::SourceEncoding,
+        &std::sync::OnceLock<(fsl_semantics::check::SourceUseIdentity, pkg::EmittedPackage)>,
     ) -> Result<ProtocolProvision<'a>, pkg::EmitRefusal>,
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
     stage(
@@ -2447,7 +2450,7 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
                     .into());
                 }
             }
-            let own: Arc<[_]> = selections
+            let own: Vec<_> = selections
                 .iter()
                 .filter(|selection| {
                     let (_, _, selection_source, _, _) =
@@ -2462,11 +2465,9 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
             // This E4 request pays for its own traversal, borrowing the
             // original checked source captures under the caller's limits.
             let mut owner = W::begin(limits.emit(), cancel);
-            let (output, encoding) = fsl_package_base::internal::source::SourceOutput::request(
-                &checked.package, Arc::clone(&own), limits.emit(), cancel,
-            );
+            let output = std::sync::OnceLock::new();
             let protocol_emission = charged(cancel, &mut work.e4, || {
-                produce(&mut owner, &checked.package, &own, limits.emit(), cancel, encoding)
+                produce(&mut owner, &checked.package, &own, limits.emit(), cancel, &output)
             })
             .map_err(emit_refusal)?;
             let results = merge_emission_results(
@@ -2532,7 +2533,9 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
                     ));
                 }
             };
-            if !output.contains(emission) {
+            if !output.get().is_some_and(|(graph, bytes)| {
+                graph.matches(checked.package.checker_record()) && bytes.same_output(emission.package())
+            }) {
                 return Err(emit_refusal(pkg::EmitRefusal::SourceUseContextChanged).into());
             }
             let sources = checked

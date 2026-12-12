@@ -1504,9 +1504,9 @@ pub mod probability_compilation {
     pub use fsl_replay_certificate_check::certificate::source::SourcePhase;
     pub use fsl_replay_certificate_check::probability_certificate::{
         check_probability_certificate_package, check_probability_certificate_source,
-        CompiledProbability, ProbabilityPreparation, ProbabilityWork,
+        CompiledProbability, ProbabilityPreparation,
     };
-    pub use fsl_replay_spine::spine::{check, SourceWriter};
+    pub use fsl_replay_engine::probability_certificate::ProbabilityWork;
 }
 
 pub use probability_certificate_wire::{

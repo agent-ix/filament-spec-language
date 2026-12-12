@@ -156,7 +156,6 @@ normal = [
     "fsl-cst",
     "fsl-eval",
     "fsl-foundation",
-    "fsl-package",
     "fsl-package-base",
     "fsl-replay",
     "fsl-semantics",
@@ -166,6 +165,7 @@ dev = [
     "fsl-analyze",
     "fsl-certificate-mutation",
     "fsl-command",
+    "fsl-package",
     "fsl-route",
     "filament-canonical",
 ]

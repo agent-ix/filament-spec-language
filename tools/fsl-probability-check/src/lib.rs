@@ -17,7 +17,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_package_base::ObligationIdentity;
 use fsl_replay::probability_compilation::{
-    self, check_probability_certificate_package, check_probability_certificate_source,
+    check_probability_certificate_package, check_probability_certificate_source,
     CompiledProbability, ProbabilityPreparation, ProbabilityWork, SourcePhase,
 };
 use fsl_replay::shared_wire::{ProbabilisticBound, RationalObject};
@@ -148,9 +148,6 @@ fn checker_package_input<'a>(
 /// The executable provides only the binding for source compilation.
 /// The checker owns both the request and the one-use reply slot.
 pub trait Compiler {
-    /// Concrete owner for the checker's fixed Kernel compilation.
-    type Writer: probability_compilation::SourceWriter;
-
     /// Service exactly the requested compilation. No verdict is returned.
     fn compile(work: ProbabilityWork<'_, '_>);
 }
@@ -174,7 +171,7 @@ fn certificate<'a, C: Compiler, I>(
             ControlFlow::Break(verdict) => return Ok(verdict),
             ControlFlow::Continue(request) => {
                 let mut reply = None;
-                C::compile(request.work(&mut reply));
+                C::compile(ProbabilityWork::certificate(request, &mut reply));
                 phase =
                     SourcePhase::Compiled(reply.ok_or(ProbabilitySourceError::PackageMismatch)??);
             }
@@ -420,7 +417,8 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
     let models = spine::select(&parsed, &packages, spine_limits.model, cancel)
         .map_err(|error| format!("model selection refused: {error:?}"))?
         .into_value();
-    let checked = probability_compilation::check::<C::Writer>(
+    let mut reply = None;
+    C::compile(ProbabilityWork::kernel(
         fsl_replay::spine::CheckSubject {
             parsed: &parsed,
             execution_points: Some(&spine::StateClauseExecutionPoints::default()),
@@ -439,9 +437,11 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
             refinement_internals: None,
             check_mode: Some(filament_semantic_value::checking::CheckMode::Kernel),
         },
-    )
-    .map_err(|error| format!("kernel checking refused: {error:?}"))?
-    .into_value();
+        &mut reply,
+    ));
+    let checked = reply
+        .ok_or_else(|| "kernel checking returned no result".to_owned())?
+        .map_err(|error| format!("kernel checking refused: {error:?}"))?;
 
     let node = fsl_foundation::node_wire::node_key_from_text(request.item.node_id.get())
         .map_err(|error| error.to_string())?;
