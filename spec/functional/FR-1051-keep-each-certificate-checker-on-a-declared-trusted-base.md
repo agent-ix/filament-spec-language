@@ -277,8 +277,8 @@ interface data definition:
 - `fsl_eval_kernel::automaton::capture_vector::CaptureVector`
 - `fsl_eval_kernel::automaton::capture_vector::CapturedLane`
 - `fsl_replay::certificate::zone_certificate::AbstractModelJoinSupply`
-- `fsl_replay::target::ModelSubjectTarget`
-- `fsl_replay::target::ReplayTarget`
+- `fsl_replay_base::target::ModelSubjectTarget`
+- `fsl_replay_base::target::ReplayTarget`
 - `fsl_replay::hybrid_replay::certificate::wire::HybridCertificate`
 - `fsl_replay::hybrid_replay::certificate::wire::Body`
 - `fsl_replay::hybrid_replay::certificate::wire::WireStep`
@@ -446,15 +446,15 @@ The producer and independent checker share this data-only representation.
 These nine exact types carry the plan certificate to the checker; the
 transport contains no producer rules or checker decisions:
 
-- `fsl_replay::plan_certificate_transport::CertificateKind`
-- `fsl_replay::plan_certificate_transport::CertificateObjective`
-- `fsl_replay::plan_certificate_transport::CertificateNodeKey`
-- `fsl_replay::plan_certificate_transport::CertificateStep`
-- `fsl_replay::plan_certificate_transport::CertificateOutcomeState`
-- `fsl_replay::plan_certificate_transport::CertificateScenario`
-- `fsl_replay::plan_certificate_transport::PlanCertificateEntry`
-- `fsl_replay::plan_certificate_transport::PlanCertificateCheckConfig`
-- `fsl_replay::plan_certificate_transport::PlanCertificateTransport`
+- `fsl_replay_base::plan_certificate_transport::CertificateKind`
+- `fsl_replay_base::plan_certificate_transport::CertificateObjective`
+- `fsl_replay_base::plan_certificate_transport::CertificateNodeKey`
+- `fsl_replay_base::plan_certificate_transport::CertificateStep`
+- `fsl_replay_base::plan_certificate_transport::CertificateOutcomeState`
+- `fsl_replay_base::plan_certificate_transport::CertificateScenario`
+- `fsl_replay_base::plan_certificate_transport::PlanCertificateEntry`
+- `fsl_replay_base::plan_certificate_transport::PlanCertificateCheckConfig`
+- `fsl_replay_base::plan_certificate_transport::PlanCertificateTransport`
 
 This is a type-only extent. It admits no other SMT or probabilistic type,
 including `Term`, and no method or trait implementation, encoder, normalizer,
@@ -486,7 +486,7 @@ The canonical JCS `impl Encode for ProtocolFairness` (recorded as the C-1
 entry `fsl_eval::simulation::protocol::fairness::ProtocolFairness::encode_into`)
 writes a member's four fields to canonical bytes; the checker orders and
 deduplicates its rebuilt set by those bytes. It derives no member.
-`fsl_replay::contract_check::vocabulary::DocumentLocus::new` is C-2 document assembly from
+`fsl_replay_base::contract_check::vocabulary::DocumentLocus::new` is C-2 document assembly from
 the supplied node and origin role/ordinal; it resolves no claim or occurrence.
 `fsl_replay::certificate::zone::Zone::from_stored_bounds` is C-2 supplied-member
 assembly: it checks that `dim * dim` bounds were supplied and stores them in the
@@ -513,11 +513,11 @@ The temporal, reduction and protocol outcome entries admit only stored variants
 and payloads, not category derivation, constraint evaluation or loop-proof
 validation. Finite false tuples retain only supplied trace identities and position;
 they admit no quantification or replay operation.
-The exact C-4 function `fsl_replay::fault::contract` only builds a stable fault identity from the invariant name the caller supplies; it decides no acceptance and derives no member. The C-4 functions `fsl_replay::fault::identity` and `fsl_replay::refinement::step::refinement_step` build a stable fault identity or a refinement-step fault from the stage and invariant name the caller supplies and decide nothing. The C-1 functions `fsl_replay::outcome::counterexample::temporal_wire`, `protocol_temporal_wire` and `binding_wire` and `fsl_replay::shared_wire::transition::protocol_transition_wire` and `protocol_send_record_wire` only place members in canonical wire form: each is copied from the counterexample, transition, send record or reference passed in, and the members a document derives (`trace_position`, the written position of an undefined evaluation, the state a terminal stutter repeats) are supplied by the caller. The checker derives them itself from the payload it holds in `model_check::replay::native_wire`, and compares the document it writes with the supplied one; the writers derive nothing and decide no judgement. The C-1 function `fsl_replay::hybrid_replay::HybridCounterexample::from_wire` reads a formula-kind hybrid counterexample wire value to its typed members, applying the FR-193 `admit` well-formedness refusals (inverted intervals, a loop before the last position, the initial mode); it resolves no locus and decides no judgement. The C-4 function `fsl_replay::outcome::accounting::AccountingCount::new` only admits a counter at or below the RFC 8785 exact-integer bound, its C-3 `get` returns the stored count and its C-1 `deserialize` reads a canonical integer through `new`. The C-2 function `fsl_replay::shared_wire::transition::TransitionIdentity::borrowed` wraps a supplied transition for writing and its C-3 `into_model` returns the held transition. The C-1 function `fsl_replay::shared_wire::fairness::fairness_wire` writes a supplied fairness constraint to its canonical member bytes. None derives a fairness constraint, a transition identity or a judgement.
+The exact C-4 function `fsl_replay_base::fault::contract` only builds a stable fault identity from the invariant name the caller supplies; it decides no acceptance and derives no member. The C-4 functions `fsl_replay_base::fault::identity` and `fsl_replay::refinement::step::refinement_step` build a stable fault identity or a refinement-step fault from the stage and invariant name the caller supplies and decide nothing. The C-1 functions `fsl_replay_base::outcome::counterexample::temporal_wire`, `protocol_temporal_wire` and `binding_wire` and `fsl_replay_base::shared_wire::transition::protocol_transition_wire` and `protocol_send_record_wire` only place members in canonical wire form: each is copied from the counterexample, transition, send record or reference passed in, and the members a document derives (`trace_position`, the written position of an undefined evaluation, the state a terminal stutter repeats) are supplied by the caller. The checker derives them itself from the payload it holds in `model_check::replay::native_wire`, and compares the document it writes with the supplied one; the writers derive nothing and decide no judgement. The C-1 function `fsl_replay_base::hybrid_replay::counterexample::HybridCounterexample::from_wire` reads a formula-kind hybrid counterexample wire value to its typed members, applying the FR-193 `admit` well-formedness refusals (inverted intervals, a loop before the last position, the initial mode); it resolves no locus and decides no judgement. The C-4 function `fsl_replay_base::outcome::accounting::AccountingCount::new` only admits a counter at or below the RFC 8785 exact-integer bound, its C-3 `get` returns the stored count and its C-1 `deserialize` reads a canonical integer through `new`. The C-2 function `fsl_replay_base::shared_wire::transition::TransitionIdentity::borrowed` wraps a supplied transition for writing and its C-3 `into_model` returns the held transition. The C-1 function `fsl_replay_base::shared_wire::fairness::fairness_wire` writes a supplied fairness constraint to its canonical member bytes. None derives a fairness constraint, a transition identity or a judgement.
 The exact C-1 functions
-`fsl_replay::shared_wire::transition::protocol_transition_wire_with_budget`,
-`fsl_replay::shared_wire::transition::protocol_send_record_wire_with_budget`
-and `fsl_replay::shared_wire::transition::protocol_wire_from_native` share
+`fsl_replay_base::shared_wire::transition::protocol_transition_wire_with_budget`,
+`fsl_replay_base::shared_wire::transition::protocol_send_record_wire_with_budget`
+and `fsl_replay_base::shared_wire::transition::protocol_wire_from_native` share
 only canonical wire conversion. The first two invoke the existing native
 budgeted writers for a typed `ProtocolTransition` or `SendRecord`;
 `protocol_wire_from_native` canonical-reads those native bytes and writes the
@@ -532,9 +532,9 @@ producer and checker derive the encoded fields independently.
 A stored-member
 accessor is shared only when separately recorded under its actual codec class.
 The C-2 function
-`fsl_replay::exact_probabilistic::ProbabilitySubsystemCertificate::from_canonical_bytes`
+`fsl_replay_base::exact_probabilistic::ProbabilitySubsystemCertificate::from_canonical_bytes`
 only stores the bytes its caller admitted or wrote. The C-2 function
-`fsl_replay::proof_result::failed_step::UndeterminedStep::from_parts` only
+`fsl_replay_base::proof_result::failed_step::UndeterminedStep::from_parts` only
 stores the cause and the evaluation outcome its checker caller supplies; it
 derives neither.
 The C-1 reader `fsl_model_intake::parse_neutral_document` decodes supplied
@@ -544,13 +544,13 @@ decision. The checker assembles package identity membership into the existing
 neutral input type; model-unit compilation and FCD validation remain producer-
 side, while FSL package selection performs its own semantic checks on the
 neutral documents.
-The C-1 functions `fsl_replay::outcome::counterexample::protocol_step_members_with`,
-`fsl_replay::reference_codec::written_native_json_with_budget`,
+The C-1 functions `fsl_replay_base::outcome::counterexample::protocol_step_members_with`,
+`fsl_replay_base::reference_codec::written_native_json_with_budget`,
 `materialize_recording_document_with_budget`,
 `materialize_recording_document_with_ordinary_items`,
-`fsl_replay::shared_wire::join_pointer_with`,
-`fsl_replay::shared_wire::state::StateLocus::read_with_budget`,
-`fsl_replay::shared_wire::transition::protocol_transition_wire_with_budget`,
+`fsl_replay_base::shared_wire::join_pointer_with`,
+`fsl_replay_base::shared_wire::state::StateLocus::read_with_budget`,
+`fsl_replay_base::shared_wire::transition::protocol_transition_wire_with_budget`,
 `protocol_send_record_wire_with_budget` and `protocol_wire_from_native` only
 read or write their supplied canonical representation under the caller's
 budget. The protocol step reader checks the wrapper's required and optional
@@ -563,15 +563,15 @@ the public `ProbabilisticSchedulerChoice::to_bytes` method had. It copies the
 supplied actions and weights into canonical JCS and reads the bytes back for
 syntax, canonical form, positive distinct weights, scalar bits and total mass 1;
 it derives no action, weight or model decision.
-The exact C-2 builder `fsl_replay::reference_codec::clone_recording_json_with_budget`
+The exact C-2 builder `fsl_replay_base::reference_codec::clone_recording_json_with_budget`
 recursively copies the caller-supplied JSON members to an owned tree under the
 same caller budget; it reads no claim, schema or producer decision. The C-2
-builder `fsl_replay::result::wire::ProtocolWitnessWire::recording` stores only
+builder `fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire::recording` stores only
 the supplied deciding-element text, path and optional trace-position text.
 Protocol family checks, native membership and canonical-position validation
 remain in the checker replay path before the builder is called.
 The C-1 function
-`fsl_replay::shared_wire::diagnostic::RecordedDiagnosticStream::validate_catalog` checks
+`fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream::validate_catalog` checks
 only the recorded stream's diagnostic catalog pair and the declared text shape
 of its diagnostic payload; it derives no result or claim.
 The checker constructs any semantic request fields from its own checked owner;
