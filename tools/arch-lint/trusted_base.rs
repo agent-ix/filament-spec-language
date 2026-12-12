@@ -297,6 +297,7 @@ impl Check<'_> {
     }
 
     /// The classes of the file holding `module`.
+    #[implements("FR-1051-AC-6")]
     fn file_classes(&self, module: usize) -> Vec<Class> {
         let package = self.index.package_of(module);
         let classes = &self.policy.classes;
@@ -322,6 +323,7 @@ impl Check<'_> {
 
     /// The class of code at a site or definition: `within` names the items
     /// around it.
+    #[implements("FR-1051-AC-1", "FR-1051-AC-2", "FR-1051-AC-3")]
     fn class(&self, module: usize, within: &str) -> Option<Class> {
         let (file, _) = self.by_file_path(module, self.index.file_of(module));
         let classes = &self.policy.classes;

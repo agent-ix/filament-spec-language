@@ -93,6 +93,7 @@ fn route_ids(cell: &str) -> Vec<String> {
         .collect()
 }
 
+#[implements("FR-1051-AC-9")]
 fn class_differences(differences: &mut Vec<String>, text: &str, policy: &Policy) {
     let classes = &policy.classes;
     let mut checker = owned(classes.checker_files);
