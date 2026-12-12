@@ -13475,7 +13475,7 @@ pub fn read_evaluation_emission<'package>(
         identity,
         domain_packages,
         limits,
-        &emissions,
+        emissions,
         witnesses,
     )
 }

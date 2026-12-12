@@ -310,7 +310,7 @@ pub fn read_evaluation_emission<'package>(
     identity: LibraryName,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: V2ReadLimits,
-    emissions: &BTreeMap<LibraryName, Emission>,
+    mut emissions: BTreeMap<LibraryName, Emission>,
     witnesses: impl EvaluationWitnessSupplier + 'package,
 ) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
     let mut held = BTreeMap::new();
@@ -320,10 +320,11 @@ pub fn read_evaluation_emission<'package>(
         domain_packages,
         admitted: BTreeMap::new(),
         limits,
-        emissions,
+        emissions: &emissions,
     };
     let read = reader.read_emitted(package, emission, identity.clone())?;
     let mut closure = reader.admitted;
+    emissions.retain(|name, _| closure.contains_key(name));
     closure.insert(identity.clone(), Arc::clone(&read.admitted));
     let reader_nodes = reader_node_keys(&read.admitted).map_err(|_| ImportViewRefusal::Read {
         package: identity,
@@ -339,6 +340,7 @@ pub fn read_evaluation_emission<'package>(
         witnesses: Box::new(witnesses),
         read,
         dependencies: crate::internal::read::admitted_packages_from_map(closure),
+        dependency_emissions: emissions,
         reader_nodes,
         identity: admitted_identity,
     })
@@ -423,6 +425,9 @@ pub struct AdmittedPackageRead<'package> {
     witnesses: Box<dyn EvaluationWitnessSupplier + 'package>,
     read: V2Read,
     dependencies: AdmittedPackages,
+    /// Inputs actually read by this admission. Projection validates each
+    /// witness against that same admitted package on its native budget.
+    dependency_emissions: BTreeMap<LibraryName, Emission>,
     reader_nodes: std::collections::HashSet<NodeKey>,
     /// The admitted package's identity, read from its `name()` and never
     /// from the source package (FR-940 `identity`).
@@ -566,13 +571,10 @@ impl AdmittedPackageRead<'_> {
                     Code::UnsupportedExactType => fault(),
                 }
             })?;
-        let mut held = BTreeMap::new();
-        hold_closure(self.source, &mut held);
-        let dependencies = held
+        let dependencies = self.dependency_emissions
             .iter()
-            .map(|(identity, (_, linked))| {
+            .map(|(identity, emission)| {
                 let admitted = self.dependencies.package(identity).ok_or_else(fault)?;
-                let emission = linked.ok_or_else(fault)?;
                 Ok((admitted, emission))
             })
             .collect::<Result<Vec<_>, ViewFailure>>()?;
