@@ -287,3 +287,99 @@ fn genuine_native_fire_copy_stops_at_late_tie_without_refunding_given_prefix() {
     );
     assert_eq!(fire.to_json().unwrap(), fire_before);
 }
+
+fn source_constructor_world() -> crate::timed_world::World {
+    crate::timed_world::world(
+        &crate::timed_world::document(&["x"], &[("pulse", &["x"])]),
+        "profile ev = \"filament.temporal.timed/v1\";\n",
+        &format!("{}\n\
+                pre Pulse using v on M::Call::pulse {{ self.x >= 1 ms }}\n\
+                post Pulsed using v on M::Call::pulse {{ self.x = 0 ms }}\n\
+                time invariant Bounded when {{ true }} {{ self.x <= 1 ms }}\n\n\
+                probabilistic Q using ev on M over (c: M::Call) under every scheduler on origin {{\
+                quantile rational(1,2) of (elapsed from holds(c.inflight) until holds(c.late) within 4 ms) >= 1 ms }}\n",
+                crate::timed_world::DENSE),
+    )
+}
+
+#[cfg(target_pointer_width = "64")]
+#[trace("FR-204-AC-45", "FR-877-AC-10")]
+#[test]
+fn native_source_constructor_preserves_original_first_reservation_and_prefix() {
+    use crate::exact_probabilistic::{
+        elapsed_region::SourceGraph, product_construction_counts,
+        reset_product_construction_counts, ProductConstructionCounts, ProductRefusal, ProductStop,
+    };
+
+    let world = source_constructor_world();
+    let system = world.system();
+    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
+    let mut limits = crate::exact_probabilistic::ExactProbLimits::default();
+    limits.document.storage_bytes = 1 << 26;
+
+    assert_eq!(std::mem::size_of::<NativeProbabilityOperations>(), 0);
+    assert_eq!(std::mem::align_of::<NativeProbabilityOperations>(), 1);
+    assert_eq!(std::mem::size_of::<SourceGraph>(), 208);
+    assert_eq!(std::mem::align_of::<SourceGraph>(), 8);
+    assert_eq!(
+        std::mem::size_of::<std::cell::RefCell<NativeProbabilityAdmission<'_>>>(),
+        128
+    );
+    assert_eq!(
+        std::mem::align_of::<std::cell::RefCell<NativeProbabilityAdmission<'_>>>(),
+        16
+    );
+    assert_eq!(
+        std::mem::size_of::<std::cell::RefCell<fsl_replay::ProbabilityKeyAdmission<'_>>>(),
+        128
+    );
+    assert_eq!(
+        std::mem::align_of::<std::cell::RefCell<fsl_replay::ProbabilityKeyAdmission<'_>>>(),
+        16
+    );
+
+    for (bound, retained, spent) in [(1841, 1841, 8), (1840, 17, 4)] {
+        let work = WorkScope::new(system.meter_limits());
+        work.meter()
+            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(3_u64)))
+            .expect("the original earlier phase spent three work units");
+        let cancel = Cancel::new();
+        let mut storage = 17;
+        reset_product_construction_counts();
+        super::native_reservation_observer::begin();
+        let result = SourceGraph::build_admitted(
+            &system,
+            claim,
+            &limits,
+            &work,
+            &mut storage,
+            bound,
+            &cancel,
+            &NativeProbabilityOperations,
+        );
+        let request = super::native_reservation_observer::take()
+            .expect("the genuine native view received the constructor reservation");
+        eprintln!(
+            "native first reservation={request}, bound={bound}, retained={storage}, work={}",
+            work.consumed_work()
+        );
+        assert_eq!(
+            request, 1824,
+            "the original complete allocation request is unchanged"
+        );
+        assert_eq!(storage, retained);
+        assert_eq!(work.consumed_work(), spent);
+        let refusal = result
+            .err()
+            .expect("the next unpaid phase retains its refusal");
+        assert!(
+            matches!(refusal, ProductRefusal::Stopped(ProductStop::Limit {
+            limit: fsl_replay::ModelCheckLimit::CertificateMaxWorkingBytes, value,
+        }) if value == bound)
+        );
+        assert_eq!(
+            product_construction_counts(),
+            ProductConstructionCounts::default()
+        );
+    }
+}

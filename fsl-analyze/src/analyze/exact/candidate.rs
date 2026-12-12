@@ -14,6 +14,9 @@ mod funded_key_tests;
 #[cfg(test)]
 mod canonical_vectors_tests;
 
+#[cfg(test)]
+mod native_reservation_observer;
+
 /// Supplies native operations on the accounting views the producer already uses.
 pub(super) struct NativeProbabilityOperations;
 
@@ -132,6 +135,8 @@ impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
 
     #[implements("FR-204-AC-45")]
     fn reserve_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied> {
+        #[cfg(test)]
+        native_reservation_observer::record(bytes);
         self.0.reserve_storage(bytes)
     }
 
