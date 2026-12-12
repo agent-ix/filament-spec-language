@@ -44,10 +44,8 @@ fn exercise<'model, S: Scenario<'model>>(case: u8, scenario: &mut S) {
         .into_instances()
         .pop()
         .unwrap();
-    let limits = ProbabilityDocumentLimits::for_exact(
-        &scenario.exact_limits(),
-        system.meter_limits(),
-    );
+    let limits =
+        ProbabilityDocumentLimits::for_exact(&scenario.exact_limits(), system.meter_limits());
     let mut meter = work.meter().with_cancel(cancel.clone());
     let mut storage = 23;
     let mut admission =
@@ -174,17 +172,22 @@ fn exercise<'model, S: Scenario<'model>>(case: u8, scenario: &mut S) {
             .collect::<Vec<_>>();
         // Reborrow the SAME native caller's meter and spent storage, changing
         // only this bounded phase's allowance/token state.
-        let Builder {
-            source,
-            known,
-            pending,
-            windows,
-            key,
-            admission,
-            instance,
-            ..
-        } = builder;
-        drop(admission);
+        let (source, known, pending, windows, key, instance) = {
+            // End the whole old owner before borrowing its original ledger again.
+            let builder = builder;
+            let Builder {
+                source,
+                known,
+                pending,
+                windows,
+                key,
+                admission,
+                instance,
+                ..
+            } = builder;
+            drop(admission);
+            (source, known, pending, windows, key, instance)
+        };
         let prefix = storage;
         if case == 2 {
             let remaining = limits.accounting.work_units - work.consumed_work();

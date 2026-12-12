@@ -396,6 +396,9 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue<
         .unwrap();
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let limits = scenario.exact_limits();
+    // The retained admission must drop before these ledgers.
+    let mut meter;
+    let mut storage;
     let mut builder = configured(
         &system,
         timed,
@@ -435,8 +438,8 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue<
         resolution: None,
         trace_step: None,
     };
-    let mut meter = work.meter();
-    let mut storage = 23;
+    meter = work.meter();
+    storage = 23;
     builder.caller_admission = Some(Rc::new(RefCell::new(scenario.operations().admission(
         &mut meter,
         &mut storage,

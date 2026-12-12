@@ -76,6 +76,7 @@ fn built<'model, S: Scenario<'model>>(
 
 #[trace("FR-877-AC-14")]
 #[test]
+#[cfg(test)]
 fn signed_transient_pair_preserves_both_exact_values() {
     let world = fixture("<= 1 ms");
     let cancel = Cancel::new();
