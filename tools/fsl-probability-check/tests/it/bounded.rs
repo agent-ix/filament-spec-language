@@ -1855,10 +1855,10 @@ fn replace_source_and_rebind_with_mode(
                 .get(&old)
                 .expect("the old key is reached by the actual checked monitor");
             let model = fsl_foundation::canonical_json::encode(&encoded[4][1]).unwrap();
-            *key = fsl_replay::ProbabilityProductKey::for_formula_state(
+            *key = fsl_replay::model_product_key(
                 Some(&binding.reference),
                 &model,
-                monitor,
+                Some(monitor),
                 io,
                 &cancel,
             )

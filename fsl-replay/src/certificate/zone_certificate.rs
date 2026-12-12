@@ -138,7 +138,10 @@ use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
 use super::closure::CertificateRejection;
-use super::simulation::{position_matches, CertifiedPosition, EvaluationOutcome, FailedStep};
+use super::simulation::{
+    evaluation_meter_counter, evaluation_of_undetermined, failed_step_of, position_matches,
+    CertifiedPosition,
+};
 use super::subject::{own_clause, CheckedSubject};
 use super::zone::{LuBounds, Zone, ZoneError};
 use super::{CertificateLocus, CertificateMember, CertificateRule};
@@ -146,8 +149,9 @@ use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::IncompleteCause;
 use crate::refinement::{
     check_initial, check_step, open_systems, CandidateStep, ConcreteStep, RefinementPosition,
-    RefinementRead, StepVerdict, SubjectRefusal, Taken,
+    StepVerdict, SubjectRefusal, Taken,
 };
+use crate::refinement::read::vocabulary::RefinementRead;
 use crate::timed::{clock_constraints, follow_carries};
 
 #[cfg(test)]
@@ -921,7 +925,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         &mut Option<TaskProductQuotient>,
     ),
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
-    let simulation = request.subject.simulation();
+    let simulation = crate::certificate::subject::subject_simulation(&request.subject);
     if certificate.task_product.is_some()
         && !matches!(request.item, CertifiedItem::Schedulability { .. })
     {
@@ -1116,18 +1120,19 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         }
     }
     let auxiliary_timed = match refined.as_ref() {
-        Some(refined) => refined
-            .refinement
-            .abstract_timed_model(refined.abstract_system.input())
-            .map(|model| {
-                TimedSystem::in_package(
-                    refined.abstract_system,
-                    model.model(),
-                    model.model_node().package(),
-                )
-                .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))
-            })
-            .transpose()?,
+        Some(refined) => crate::refinement::read::abstract_timed_model(
+            &refined.refinement,
+            refined.abstract_system.input(),
+        )
+        .map(|model| {
+            TimedSystem::in_package(
+                refined.abstract_system,
+                model.model(),
+                model.model_node().package(),
+            )
+            .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))
+        })
+        .transpose()?,
         None => None,
     };
     let letters = own_clause
@@ -3158,7 +3163,7 @@ impl<O> Checker<'_, '_, O> {
                     self.unsound(&failed)?;
                     if !entry {
                         let verdict =
-                            FailedStep::of(failed, Some(step.transition())).ok_or_else(|| {
+                            failed_step_of(failed, Some(step.transition())).ok_or_else(|| {
                                 Halt::Refusal(ZoneCertificateRefusal::Fault(
                                     CheckerFault::RefinementStep,
                                 ))
@@ -3326,7 +3331,7 @@ impl<O> Checker<'_, '_, O> {
             StepVerdict::Stopped(reached) => stop(reached.limit, reached.value),
             StepVerdict::Fault(_) => Err(fault(CheckerFault::RefinementStep)),
             StepVerdict::Undetermined(undetermined) => {
-                match EvaluationOutcome::of_undetermined(undetermined).meter_counter() {
+                match evaluation_meter_counter(evaluation_of_undetermined(undetermined)) {
                     Some(counter) => stop(
                         ModelCheckLimit::EvaluationMeter { counter },
                         crate::meter_bound(&self.timed.system().meter(), counter),

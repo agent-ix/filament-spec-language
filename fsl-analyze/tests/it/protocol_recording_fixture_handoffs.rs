@@ -784,7 +784,7 @@ fn authored_checkpoint_with_retry(
         FinalCheckpoint::Unrecovered => Status::Unrecovered,
     };
     let expected_summary = final_checkpoint.summary();
-    let definition = fsl_replay::protocol_analysis::with_producer_native_protocol_prefix(
+    let definition = fsl_engine_protocol::protocol_analysis::with_producer_native_protocol_prefix(
         system,
         budget,
         selector,
@@ -1147,7 +1147,7 @@ pub(super) fn authored_mixed_checkpoint(
             fsl_replay::read_protocol_step(step, &format!("/lifecycle/prefix/{at}")).unwrap()
         })
         .collect::<Vec<_>>();
-    let encoded = fsl_replay::protocol_analysis::with_producer_native_protocol_prefix(
+    let encoded = fsl_engine_protocol::protocol_analysis::with_producer_native_protocol_prefix(
         system,
         budget,
         selector,

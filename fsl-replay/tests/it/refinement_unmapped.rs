@@ -11,7 +11,7 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::refinement::{check_step, map_state};
 use fsl_replay::ObjectKey;
 use fsl_replay::{
-    ConcreteStep, EvalFailure, HistoryValues, MappingFailure, MappingRowRef, PackageRefinement,
+    ConcreteStep, EvalFailure, HistoryValues, MappingFailure, MappingRowRef,
     RefinementPosition, StepArgument, StepVerdict, Taken, Undetermined,
 };
 use fsl_semantics::library::LibraryName;
@@ -1155,9 +1155,13 @@ fn an_inherited_operation_row_lifts_its_receiver_against_its_target_subtype() {
             .clone();
         let view = fsl_package::AnalysisView::refinement(&bare, &refinement_node)
             .expect("the admitted refinement view");
-        let refinement =
-            PackageRefinement::read(view, &bare, &input, fsl_replay::OpenArgumentRows::Refuse)
-                .expect("the package refinement reads its target_type rows");
+        let refinement = fsl_replay::read_package_refinement(
+            view,
+            &bare,
+            &input,
+            fsl_replay::OpenArgumentRows::Refuse,
+        )
+        .expect("the package refinement reads its target_type rows");
 
         let concrete = world.concrete_system(UNLIMITED);
         let abstracted = world.abstract_system(UNLIMITED);

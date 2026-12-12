@@ -115,6 +115,7 @@ pub use outcome::statistical_verdict_wire;
 pub use outcome::ConformanceAttemptOutcomeOutput;
 pub use outcome::{read_protocol_step, read_protocol_step_owned, ProtocolWireStep};
 pub use reference_codec::admit_native_value_bytes;
+pub use reference_codec::written_native_json_with_budget;
 pub use reference_codec::{
     with_model_output_context, ReferenceCodec, ReferenceCodecError, ReferenceFailure,
     ReferenceHelper, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind, ReferenceScope,
@@ -284,11 +285,11 @@ pub use call_replay_context::{
     run_with_replay_context, CallReplayContext, ReplayContextRun, RunWithReplayContext,
 };
 pub use proof_result::plugin_replay::ReplayRunToken;
-pub use request::call_requirements::{
+pub use spine::call_requirements::{
     call_requirements_for, run_with_requirements, CallRequirement, CallRequirements,
     RunWithRequirements,
 };
-pub use request::call_site::{
+pub use spine::call_site::{
     call_site, locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal, CallSiteSelection,
     CallSiteUnit, ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite, ImportedFunctionName,
     ImportedFunctionSite, OperationSite, PopulationSite, ValueParitySite,
@@ -337,7 +338,14 @@ pub use certificate::subject::{
     ModelTraceSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
     TimedReplay,
 };
+pub use certificate::task_product::wire::{
+    task_product_from_wire, task_product_from_wire_with_references, task_product_to_wire,
+    task_product_to_wire_with_references,
+};
 pub use certificate::task_product::{
+    task_product_closed_finite_product, task_product_closed_no_release_product,
+    task_product_matches_checked_task_set, task_product_no_release_from_plan,
+    task_queue_bound_candidate_max_jobs, task_queue_bounds_from_evaluator_task_set,
     TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling, TaskClosureEvidence, TaskClosureMethod,
     TaskDiagonalConstraint, TaskDiagonalOperator, TaskJobPhase, TaskLiveJob,
     TaskPendingBudgetChange, TaskProductCertificate, TaskProductShapeReason,
@@ -390,7 +398,7 @@ pub use crate::proof_result::solver_basis::SolverHorizon;
 pub use crate::proof_result::solver_basis::SolverMethod;
 pub use crate::proof_result::solver_basis::SolverOutcome;
 pub use crate::proof_result::solver_basis::SolverStop;
-pub use request::call_site::value_identity::{
+pub use spine::call_site::value_identity::{
     value_parity_obligation, IdentityEncodeError, ValueParityArgument, ValueParityPreimage,
 };
 pub use spine::compile::{CompileRequest, CompileUnit};
@@ -560,11 +568,14 @@ pub use model_check::replay::{
     ModelTraceValue, NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun,
     ProtocolTraceSubject, StrongFairnessHint,
 };
+pub use model_check::settle::record::ModelCheckRecord;
 pub use model_check::settle::{
-    settle_model_check, settle_model_check_over_stutter_closure, settle_protocol_check,
+    cancelled_model_terminal, model_terminal, model_terminal_with_owner,
+    move_model_diagnostics_to_terminal, retain_model_terminal, settle_model_check,
+    settle_model_check_over_stutter_closure, settle_protocol_check,
     settle_protocol_verdict_before_diagnostics, settle_smt_proof, settle_smt_proof_with_evidence,
-    smt_query_digest, ModelCheckRecord, ModelCheckTerminalRetentionError, SmtProofSettlement,
-    Truth, EXPLICIT_STATE, K_INDUCTION,
+    smt_query_digest, try_map_model_diagnostics, ModelCheckTerminalRetentionError,
+    SmtProofSettlement, Truth, EXPLICIT_STATE, K_INDUCTION,
 };
 #[cfg(feature = "test-support")]
 pub use model_check::settle::{
@@ -615,21 +626,26 @@ pub use proof_result::refinement_values::{
     MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure,
     RefinementTraceSettlement, StepArgument, StepRejection, TerminalSuccessDirection,
 };
+pub use refinement::protocol_system::vocabulary::AbstractProtocolSystem;
+pub use refinement::read::vocabulary::{
+    FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
+    RefinementRead, RefinementWorld, RefinementWorldView, StepMapping,
+};
 pub use refinement::{
-    AbstractClass, AbstractInitial, AbstractProtocolBinding, AbstractProtocolSystem,
+    AbstractClass, AbstractInitial, AbstractProtocolBinding,
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
     AssumptionTarget, CandidateFairHop, CandidateFairState, CandidateFairStep,
-    CandidateLivenessError, CandidateStep, ConcreteStep, EvalFailure, FieldMapping, HiddenSlot,
-    HistoryValues, LivenessHalf, MappedState, MappingExpression, MappingFailure, MappingTarget,
-    MappingUndetermined, ObjectMapping, OpenArgumentRows, PackageRefinement,
-    PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep, PopulationMapping,
+    CandidateLivenessError, CandidateStep, ConcreteStep, EvalFailure, HiddenSlot,
+    HistoryValues, LivenessHalf, MappedState, MappingFailure,
+    MappingUndetermined, OpenArgumentRows, PackageRefinement,
+    read_package_refinement, PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep,
     ProtocolAssumptionFairness, ProtocolAssumptionReason, ProtocolAssumptionWitness,
     ProtocolCandidate, ProtocolClassKey, ProtocolPathNode, ProtocolPathRef, ProtocolRelationError,
     ProtocolStateRelation, ProtocolStep, ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal,
-    ProtocolTrace, RefinementOutcome, RefinementPosition, RefinementRead, RefinementReplayRequest,
-    RefinementSystems, RefinementWitness, RefinementWitnessError, RefinementWorld,
+    ProtocolTrace, RefinementOutcome, RefinementPosition, RefinementReplayRequest,
+    RefinementSystems, RefinementWitness, RefinementWitnessError,
     RequiredTemporalFairness, SafetyOutcome, SafetyUndecided, SourceRefinement, StateIndex,
-    StepMapping, StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken, Undetermined,
+    StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken, Undetermined,
     UnsteppedConstruct,
 };
 // The equality operator a composite parity claim names (FR-358).
@@ -637,6 +653,16 @@ pub use filament_semantic_value::declaration::EqualityOperator;
 // The typed identity and catalog code a `TerminalRecord` and a
 // `TerminalValue` are built from, so the code generator, which depends on
 // this crate alone, names them without naming `fsl_foundation`.
+pub use crate::probability_certificate::document::key::{
+    activated_product_key, activated_product_key_with_budget, formula_product_key_with_budget,
+    model_product_key, model_product_key_with_budget, pending_product_key_with_budget,
+    reset_product_key_with_budget,
+};
+pub use crate::probability_certificate::model_state_product_key;
+pub use crate::probability_certificate::witness::{
+    subsystem_from_bytes, subsystem_from_long_run, subsystem_from_measure_document,
+    subsystem_from_reset_long_run, subsystem_from_value_bound, subsystem_from_weighted_long_run,
+};
 pub use crate::proof_result::claim_forms::ProbabilisticSchedulerChoice;
 pub use crate::proof_result::claim_forms::ProbabilityBoundSide;
 pub use crate::proof_result::claim_forms::SubsystemBoundKind;
@@ -657,7 +683,10 @@ pub use instance_records::{
     combine_instance_records, Combined, InstanceFold, InstanceRecord, InstanceRecordStep,
     InstanceVerdict, UnfinishedFold,
 };
-pub use not_digitisable::{digital_closed_constraint, NotDigitisable, NotDigitisableRule};
+pub use not_digitisable::{
+    digital_closed_constraint, not_digitisable_from_state_graph, NotDigitisable,
+    NotDigitisableRule,
+};
 pub use outcome::diagnostic::OutcomeDiagnostic;
 pub use outcome::label::{undefined_reason, ItemLabel, Operation, OUTCOME_FORMAT};
 pub use outcome::locus::OutcomeLocus;
@@ -711,6 +740,7 @@ pub use probability_certificate::{
     write_measure_probability_certificate, write_on_each_window_document,
     write_probability_certificate, write_probability_proof_document,
     write_probability_proof_document_with_work_scope, write_reset_long_run_probability_certificate,
+    write_scheduler_choice,
     write_value_bounds_certificate, write_value_bounds_measure_certificate,
     write_value_bounds_proof_document, write_weighted_long_run_probability_certificate,
     ActivationPhase, BoundMembers, CertificateRole, ChainRefusal, ClaimBinding, ClaimClock,

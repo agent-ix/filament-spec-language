@@ -8,13 +8,10 @@ mod completion_boundaries;
 
 use std::collections::BTreeMap;
 
-use filament_exact::{
-    Cancel, CancelCause, ChargePoint, Incomplete, Integer, LimitKind, ScalarLimits,
-};
+use filament_exact::{Cancel, CancelCause, ScalarLimits};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
-use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_eval::simulation::model::{operation_identity_text, ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
@@ -27,7 +24,6 @@ use fsl_replay::{
     SimulationCertificateRequest, SimulationRefusal, StaleIdentity, StepRejection, StepVerdict,
     Taken, TemporalCertificateCheck, TerminalValue,
 };
-use fsl_replay::{EvalFailure, MappingRowRef, MappingUndetermined, Undetermined, UndeterminedStep};
 use fsl_replay::{UndefinedEvaluation, UndefinedLocus, UndefinedSite};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::trace;
@@ -1099,7 +1095,8 @@ fn a_position_reached_only_from_a_later_position_is_malformed() {
 }
 
 /// FR-149-AC-8 (TC-556): the locus of AC-3's rejection and AC-2's, and one
-/// verdict of each other kind, serialize as the wire-form table lists, and
+/// verdict of each other kind but `Undetermined` (its serialization is a unit
+/// test of `fsl-replay`), serialize as the wire-form table lists, and
 /// FR-120-AC-40: a name identity is written as the bare name.
 #[trace("TC-556", "FR-149-AC-8", "TC-471", "FR-120-AC-40")]
 #[test]
@@ -1211,38 +1208,6 @@ fn a_rejection_serializes_its_locus_and_verdict() {
                     "receiver": null,
                     "arguments": []
                 }
-            }),
-        ),
-        (
-            FailedStep::Undetermined(UndeterminedStep::new(Undetermined::Mapping(Box::new(
-                MappingUndetermined {
-                    row: MappingRowRef::Object {
-                        concrete_type: key(CAS, "Counter"),
-                    },
-                    object: None,
-                    cause: EvalFailure::Evaluation(Box::new(ClauseOutcome::Incomplete(
-                        Incomplete {
-                            limit_kind: LimitKind::IntegerBits,
-                            limit: 8,
-                            consumed: 8,
-                            next_charge: Integer::from(1_i64),
-                            charge_point: ChargePoint::GraphExpand,
-                        },
-                    ))),
-                },
-            )))),
-            serde_json::json!({
-                "kind": "Undetermined",
-                "cause": "MappingUndetermined",
-                "evaluation": {"outcome": "incomplete", "limit": "integer_bits"},
-            }),
-        ),
-        (
-            FailedStep::Undetermined(UndeterminedStep::new(Undetermined::UndecidedSuccessor)),
-            serde_json::json!({
-                "kind": "Undetermined",
-                "cause": "UndecidedSuccessor",
-                "evaluation": {"outcome": "refused"},
             }),
         ),
     ];

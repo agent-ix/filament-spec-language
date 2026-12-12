@@ -2429,7 +2429,7 @@ impl RunError {
                 fsl_replay::OutcomeDocument::from_replay_output_failure(0, error)
             }
             RunCause::Source(failure) => OutcomeDocument::new(operation, None, self.category())
-                .with_diagnostics(vec![OutcomeDiagnostic::from_source_diagnostic(
+                .with_diagnostics(vec![fsl_replay::spine::from_source_diagnostic(
                     &failure.diagnostic,
                 )]),
             RunCause::ModelUnit(failure) => OutcomeDocument::new(
@@ -2542,7 +2542,7 @@ impl RunError {
                         },
                         0,
                     );
-                    OutcomeDiagnostic::from_source_diagnostic(&source)
+                    fsl_replay::spine::from_source_diagnostic(&source)
                 } else {
                     OutcomeDiagnostic::new(
                         native_header_selection_cause(diagnostic.code),

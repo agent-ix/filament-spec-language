@@ -139,6 +139,10 @@ The outcome vocabulary that lower crates use (locus, diagnostic, item label,
 counterexample wire) belongs to the base crate, and so do `outcome::accounting`
 and `outcome::engine` (the rank ADR-040 gives an engine outcome type), the zone
 engine's outcomes included. The rest of `outcome` is the rank-5 document crate.
+The plain refusal causes `MalformedOperationReason` and `PackageReadRefusal`
+are base-owned in `execute::refusal::causes::vocabulary`; `causes.rs` retains
+their existing re-exports, while `ReplayRefusal` and its decision behavior stay
+at the certificate rank.
 
 ### Settled cuts (QSL-4407)
 
@@ -148,8 +152,8 @@ Accepted with these three cuts, taken from ADR-040 and ADR-043:
    `hyper_replay`, `finite_hyper_replay`, `graph_replay`, `race_replay`,
    `graph_evidence_read`), all of `refinement`, and `contract_check` move
    from the engine rank to the certificate rank, so each crate holds one
-   FR-1051 class. The B-11 service items they name in `execute` (`ReplayRefusal` with its field types,
-   `PackageReadRefusal`, `request_limits`, `recompile`,
+   FR-1051 class. The B-11 service items they name in `execute` (`ReplayRefusal` with its remaining field types,
+   `request_limits`, `recompile`,
    `recompile_with_temporal_selections`) and the B-12 module `not_digitisable`
    move down with them, together with `model_check::graph_hyper`. The moved
    services stay FR-1051 producer code that checker code may name; the
@@ -204,9 +208,8 @@ root items. The count does not rise and no new name appears before slice F.
    that was not reachable before. An evidence token that only a checker may
    construct (`ReproducedTimedChain`) is never widened: the base crate carries
    a payload instead.
-4. The root surface (`replay-root-surface.txt`) and the
-   path-consumer list (`replay-path-consumers.txt`) do not change;
-   the facade re-exports every public path.
+4. The path-consumer list (`replay-path-consumers.txt`) does not change; the
+   facade re-exports every public path.
 5. Each group's move and its extraction into its package land together. An old
    public module path to a type that moved inside one package counts the
    type's members twice in the public-surface inventory.
@@ -222,9 +225,9 @@ root items. The count does not rise and no new name appears before slice F.
 `[ratchet]` in `replay-split.toml` is the count reached so far and may only
 fall. `arch-lint replay-split` fails when a count rises above the ratchet, when a
 crossing item has no class in `replay-split-items.toml`, when a class
-contradicts the item's fields, when `replay-path-consumers.txt` is wrong, or
-when the root surface differs from `replay-root-surface.txt`. A cut series stops, and is reported
-instead of continued, when two consecutive commits each lower `items_upward`
+contradicts the item's fields, or when `replay-path-consumers.txt` is wrong. A
+cut series stops, and is reported instead of continued, when two consecutive
+commits each lower `items_upward`
 by fewer than 5, or when a cut needs a file that another open pull request
 changes.
 
@@ -272,6 +275,24 @@ free function beside the outcome document; its test in
 diagnostics that `spine::filament_fences` and `spine::native_fences` report
 come from `spine::front_end_report`, which `OutcomeDocument` also calls.
 
+**Model-check settlement rows.** `model_check::settle::vocabulary::Row`
+contains only stored terminal fields in the base. Its construction, replay
+refusal projection and certificate-result mappings remain the crate-private
+`row_*` free functions in `model_check::settle`, shared by the graph, hyper,
+refinement, existential and step settlement maps. No settlement decision moves
+into the vocabulary, and the row and its fields keep their current visibility.
+
+`ModelCheckRecord` is stored separately in `model_check::settle::record` at
+base rank. This file remains FR-1051 settling code. Only its stored value and
+verdict-cancellation projections accompany the declaration. Diagnostic
+conversion and transfer, terminal settlement, cancellation settlement and
+owner-funded retention are free functions in `model_check::settle`; the
+converter callbacks, denial restoration and original snapshot capture stay
+there. The base free storage factory and snapshot read/store helpers are
+crate-private, never facade exports. The record remains non-exhaustive and
+its cancellation field keeps its restricted visibility. No constructor,
+evidence token or field is widened in this cut.
+
 **Engine crates and the outcome document crate.** The guard scans only
 `fsl-replay/src`. `fsl-engine-kernel` returns an admission refusal as its
 category and diagnostic (`engine_kernel::admission_refusal`) and the analyze
@@ -315,7 +336,7 @@ its body.
 | `SeparatingWitnessRecord::recording_wire_funded` | the native protocol prefix scope of `model_check::replay` | An extension trait, `SeparatingWitnessRecordWire`, written in `model_check::replay::native_wire` and re-exported at the root. The trusted-base codec row is renamed one for one to the trait method |
 | `PluginReplayContext`, `PluginReplayInvocation`, `PluginReplayRefusal` | built from checked units and an `execute` obligation | Stay in settle. `call_replay_context`, their one lower caller, is settle too, and `PackageId`, which `request` reads, is in `identity` (base). The base-ranked tests in `proof_result::plugin_tests` that build them move up with them |
 | `ClaimForm::admits` | `StatisticalMethod` | Moved down to `statistical::claim` (base), beside `ClaimForm`. This changes its FR-1051 class from producer code (`statistical.rs`) to out of scope (`statistical/claim.rs`): it is a pure table over two base enums of which method decides which form (FR-189, FR-190), it checks no certificate, and `fsl-engine-statistical` calls it |
-| `ProtocolAnalysisKey` with its bounds, premises, drafts and read refusals; `ProtocolAnalysisEvidence` with the projection counterexample; `ProtocolReplayResult` | data of a proof result, a witness envelope and a replay result | Base (`proof_result::{protocol_key, protocol_evidence}`). `protocol_premises_from_view` and `projection_counterexample_wire` are free functions written in the engine rank and exported by `protocol_analysis` |
+| `ProtocolAnalysisKey` with its bounds, premises, drafts and read refusals; `ProtocolAnalysisEvidence` with the projection counterexample; `ProtocolReplayResult` | data of a proof result, a witness envelope and a replay result | Base (`proof_result::{protocol_key, protocol_evidence}`). `protocol_premises_from_view`, `projection_counterexample_wire` and `realizability_counterexample_wire` are free functions written in the engine rank and exported by `protocol_analysis` |
 | `CertificateRule` and the hybrid `Rule` | an `inconclusive` cause | Base (`proof_result::certificate_rule`). The decision tables `CertificateRule::listed_at` (`proof_result::certificate_locus`) and `Rule::is_proof_rule`, which it calls, are base too: the cause readers call `listed_at`, no checker does, and an extension trait in a higher crate would be out of their reach |
 
 `CompileRefusal` moves down as classified, so the `OutcomeDiagnostic`
@@ -332,7 +353,7 @@ constructors that take it stay inherent in base.
 | `is_effective_form` | Base (`identity`), with the one reader of an effective id's owner chain. That reader returns a base `FormDefect`, which `spine::identity_form` turns into its read stop. At extraction the reader, the member check and the defect types are widened to the spine (criterion 3) |
 | `HyperProductIdentity` | Base (`model_check::hyper_smt_outcome`), with its accessors, `of`, the checks `of` runs and `HyperQueryRequest`. No field or constructor is widened, so only `of` and `encode_hyper_query`, which calls it, make one (FR-315-AC-14) |
 | `CompileRefusal`, `CallSiteRefusal` | Base (`outcome::front_end_refusal`, `outcome::call_site_refusal`) with their field types, message writers and `causes()`; the spine and `call_site` re-export them. The `OutcomeDiagnostic` constructors stay inherent in base. At extraction `CompileRefusal::is_closure_level`, `LocatedAssemblyRefusal` with its `new` and `iter`, and the two `from_compile_refusal*_for_operation` methods are widened to the spine (the latter also to the outcome crate), and `RefusalCause::{new, reaching, INVARIANT}` to the spine and the clause crate (criterion 3). Widening `LocatedAssemblyRefusal::new` lets a crate outside `fsl-replay` build an `Assembly` refusal; that is accepted, since the refusal carries no evidence |
-| `OutcomeDiagnostic::from_source_diagnostic` | Open. It is a public method of a base type written in the spine, so it must leave the spine before extraction, but it takes S1's pre-check diagnostic and `arch-lint checked-input` (ADR-032 CK-3) admits that only in the spine. Base code calls `project_source_diagnostic`, which it wraps |
+| `OutcomeDiagnostic::from_source_diagnostic` | Spine free function `spine::from_source_diagnostic`, no longer a method of the base type. It takes S1's pre-check diagnostic, which `arch-lint checked-input` (ADR-032 CK-3) admits only in the spine, so it stays there. Base code calls `project_source_diagnostic`, which it wraps |
 | `TemporalValuation` | `canonical_atom` belongs to the clause rank, so no base module names it. The spine's re-export of `TemporalValuation` remains |
 
 **Certificate data that base modules read.**
@@ -343,29 +364,47 @@ constructors that take it stay inherent in base.
 | `ProbabilityWitnessError` | `exact_probabilistic` | Moved to `exact_probabilistic` (base, FR-1051 producer code) with the rejection it holds: `ProbabilityCertificateRejection`, `ProbabilityCertificateRule`, `ProbabilityCertificatePart` and `ProbabilityCertificateLocus`. `ExactProbBuildIssue` and `ExactProbBuildRecord` stay in base (ADR-040 D-3), and the `From<QualifiedBoundedError>` impl the producer calls stays beside the type. `From<MonitorError>` takes a checker type and stays in the checker |
 | `TaskTransitionTemplate` | `reference_codec` | The struct is in `task_transition` (base). `to_wire_with_references` and `from_wire_with_references` only call the `ReferenceScope` codec and are written beside it in `reference_codec` (base), not in `task_transition`, which would put `task_transition` into the module cycle. This changes their FR-1051 class from checker (`certificate/**`) to producer (`reference_codec.rs`). `from_wire`, `to_wire` and `same_identity` use checker helpers: they are the extension trait `TaskTransitionTemplateWire`, written in `certificate::task_product::wire` and re-exported at the root. The reader at a pointer stays a `pub(crate)` free function there, `read_task_transition_template`, which `certificate::zone_certificate::wire` calls. The tests below that rank that call `from_wire` and `same_identity` (in `reference_codec` and `spine::run_value::accounting_tests`) move with the cut or compare wire values instead |
 | `TaskProductShapeRefusal` | `reference_codec::output` | Moved to `task_transition` (base) with `TaskProductShapeReason`. `rejection` returns a checker type, so it is the crate-private extension trait `TaskProductShapeRejection`, written in `certificate::task_product::wire`; only the certificate crate's own tests call it |
+| `TaskQueueBound`, `TaskProductCertificate` | `certificate::task_product` | Their data and the `ABSTRACTION` discriminator belong to base `certificate::task_product::vocabulary`. Queue derivation and candidate construction remain free functions in the higher checker module; task-product wire reading and writing remain free functions in its `wire` child. The facade exports these functions for external callers without making the checker modules public. Producer task-admission construction stays independent |
 | `ZoneCertificate`, `CertEdge`, `CertNode` | `model_check::state_graph`, `reference_codec::output` | Inverted (criterion 2): the base holds the certificate as data, `StoredZoneCertificate` over `StoredZone` (the matrix an engine writes, `dim * dim` bounds in row-major order, nothing closed or compared), and `GraphEvidenceEnvelope` stores it directly, with `with_zone_certificate` and `zone_certificate` as its own methods; the base trait `RetainedZoneCertificate` and its slot are removed. `ZoneCertificate` and `CertNode` as the checker reads them, over its own `Zone` (the default of the type parameter), are aliases at certificate rank, and `read_stored_certificate` is the one place a stored matrix becomes a `Zone`: it keeps each bound as given and derives nothing (FR-1051); the check refuses a zone that is not its own closure. The envelope's retained size counts the stored node and edge sizes, as before. The wire methods are the certificate-rank trait `ZoneCertificateWire`, implemented for the checker's certificate; the producer's read-back of its own wire moves to `fsl-analyze`, which reads the stored certificate first. `ReferenceScope::retain_zone_certificate` is the method of the extension trait `ZoneCertificateScope`, written in `certificate::zone_certificate::retention` and re-exported at the root. It is recorded as C-1: it writes the typed certificate to its wire value through `to_wire_with_references` and keeps that value. The writer places the stored members (the stored LU bounds once for each distinct node state and clock, the clock names as the supplied source spells them, `automaton` as 0, the only admitted value), refuses the forms it cannot write, and judges no claim. Trusted-base records: `ZoneCertificate::from_wire` and `from_wire_with_source`, now named at `certificate::zone_certificate::vocabulary::ZoneCertificate`, stay C-1 (the read-back in `fsl-analyze` calls them); `StoredZone::new` is C-2, it checks that `dim * dim` bounds were supplied and stores them; `read_stored_certificate` is C-2, it moves each supplied member and builds each node's zone through `Zone::from_stored_bounds` (C-2), deriving no bound; `GraphEvidenceEnvelope::with_zone_certificate` stays C-2, it stores the certificate its caller built. |
-| `ProbabilityProductKey` | `product_action`, `proof_result` | Moved to `product_action` (base) with `from_canonical_bytes` and `as_bytes`; the trusted-base codec record names that path. The other methods call checker codecs, so they stay written in `probability_certificate` and become an extension trait in the certificate crate that the facade re-exports |
-| `CertificateLocus` | `proof_result` | Moved to `proof_result::certificate_locus` (base, FR-1051 settling code) with `QueryPart` and its writers. The step verdict it holds moved with it: `FailedStep`, `UndeterminedStep`, `EvaluationOutcome`, `IncompleteLimit` and the FR-149 verdict writer to `proof_result::failed_step`, and `Undetermined`, `EvalFailure` and `MappingUndetermined` to `proof_result::refinement_values`. `UndeterminedStep`'s members stay private. Its base constructor `from_parts` is crate-visible and takes the evaluation outcome from the caller, and its one caller is the checker's `UndeterminedStep::new`, which derives the outcome from the cause. The readings (`FailedStep::of`, `UndeterminedStep::new`, `EvaluationOutcome::{of_undetermined, meter_counter}`, `IncompleteLimit::of`, `Undetermined::cause`) stay written in `certificate::simulation` and `refinement::failure`. That a cause and its outcome agree therefore rests on `from_parts` having checker callers only. At extraction the readings become extension traits or free functions in the certificate crate, a producer test that calls `new` names that crate's form, and `from_parts` is widened to the certificate crate; Rust cannot restrict it to that crate, so the agreement is then a convention. The public-surface inventory drops 14 `reexport` rows with no replacement (`EvaluationOutcome` and its variants, `FailedStep`'s variants, `IncompleteLimit`'s variants and `as_str`, `UndeterminedStep` with `cause` and `evaluation`, and `CertificateRule::listed_at`) because the scanner follows one re-export level and names a method by the module of its impl block; the surface did not shrink |
-| `ExactProbabilityCertificate`, `ProbabilisticCounterexample`, `ProbabilityUndefinedWitness` | `proof_result`, `outcome::counterexample` | Moved to `exact_probabilistic` (base) with their field types (`ExactProbabilityValue`, `ProbabilityWitnessPath`, `ProbabilityWitnessStep`, `ProbabilitySubsystemCertificate` and its `as_bytes`). The `ProbabilitySubsystemCertificate` constructors call checker codecs, so they stay written in `probability_certificate::witness`, where the trusted-base data records them as codecs. They wrap their bytes through the base `from_canonical_bytes`, recorded as a codec, so the member stays private. At extraction they become free functions or an extension trait in the certificate crate and `from_canonical_bytes` is widened to it. Accepted limit: Rust cannot restrict it to that crate, so that only admitted or written bytes are wrapped is then a convention, and native replay checks the bytes again |
-| `CheckedSubject`, `SubjectPackage` | `outcome::counterexample` | Not moved: their one reader below the checker was `replay_task_product_trace`, which FR-1051 classes as checker code and which builds its model input with the checker's own `CheckedSubject::simulation`. It and `TaskProductTraceReplayRefusal` moved up to `certificate::task_product::replay`; `outcome` re-exports both at their paths. The step alphabet bound `Spelling` and the `outcome::counterexample` module are widened to the crate; at extraction `Spelling` is public in base (criterion 3) |
+| `ProbabilityProductKey` | `product_action`, `proof_result` | Moved to `product_action` (base) with `from_canonical_bytes` and `as_bytes`; the trusted-base codec record names that path. The other methods call checker codecs, so they are free functions, not inherent methods: `model_state_product_key` in `probability_certificate`, and `model_product_key`, `model_product_key_with_budget`, `formula_product_key_with_budget`, `activated_product_key`, `activated_product_key_with_budget`, `pending_product_key_with_budget` and `reset_product_key_with_budget` in `probability_certificate::document::key`, which already existed as the bodies of the methods. The monitor argument of `model_product_key` and `formula_product_key_with_budget` is an `Option`, absent for the model key. The two crate-private comparators are the existing `same_model_state_key` and `same_product_key`. The root re-exports each one, and at extraction they move to the certificate crate with the facade re-exports |
+| `ExactProbabilityCertificate`, `ProbabilisticCounterexample`, `ProbabilityUndefinedWitness` | `proof_result`, `outcome::counterexample` | Moved to `exact_probabilistic` (base) with their field types (`ExactProbabilityValue`, `ProbabilityWitnessPath`, `ProbabilityWitnessStep`, `ProbabilitySubsystemCertificate` and its `as_bytes`). The `ProbabilitySubsystemCertificate` constructors call checker codecs, so they are the free functions `subsystem_from_bytes`, `subsystem_from_long_run`, `subsystem_from_weighted_long_run`, `subsystem_from_reset_long_run`, `subsystem_from_value_bound` and `subsystem_from_measure_document`, written in `probability_certificate::witness`, where the trusted-base data records them as codecs with their former classes. They wrap their bytes through the base `from_canonical_bytes`, recorded as a codec, so the member stays private. At extraction they move to the certificate crate and `from_canonical_bytes` is widened to it. Accepted limit: Rust cannot restrict it to that crate, so that only admitted or written bytes are wrapped is then a convention, and native replay checks the bytes again |
+| `ProbabilisticSchedulerChoice` | `proof_result::claim_forms` | Stays in `proof_result`. `from_bytes` and `to_bytes` call the document accounting helpers (work and storage charges, scalar checks), which are checker code, so they became free functions written in `probability_certificate::document::scheduler_choice`: `read_scheduler_choice` (crate-private) and `write_scheduler_choice` (public, re-exported by the facade; `fsl-analyze` writes policy bodies with it). The writer is recorded in the trusted base as a C-1 codec at its defining path. |
+| `CertificateLocus` | `proof_result` | Moved to `proof_result::certificate_locus` (base, FR-1051 settling code) with `QueryPart` and its writers. The step verdict it holds moved with it: `FailedStep`, `UndeterminedStep`, `EvaluationOutcome`, `IncompleteLimit` and the FR-149 verdict writer to `proof_result::failed_step`, and `Undetermined`, `EvalFailure` and `MappingUndetermined` to `proof_result::refinement_values`. `UndeterminedStep`'s members stay private. Its base constructor `from_parts` is crate-visible and takes the evaluation outcome from the caller, and its one caller is the checker's `undetermined_step`, which derives the outcome from the cause. The readings (`failed_step_of`, `undetermined_step`, `evaluation_of_undetermined`, `evaluation_meter_counter`, `incomplete_limit`, `undetermined_cause`, `safety_undecided_cause`) are free functions written in `certificate::simulation`, `refinement::failure` and `refinement::outcome`, all crate-private. That a cause and its outcome agree therefore rests on `from_parts` having checker callers only. At extraction the readings move to the certificate crate as they are, no producer calls them (the serialization of `UndeterminedStep` is tested in `fsl-replay`), and `from_parts` is widened to the certificate crate; Rust cannot restrict it to that crate, so the agreement is then a convention. The public-surface inventory drops 14 `reexport` rows with no replacement (`EvaluationOutcome` and its variants, `FailedStep`'s variants, `IncompleteLimit`'s variants and `as_str`, `UndeterminedStep` with `cause` and `evaluation`, and `CertificateRule::listed_at`) because the scanner follows one re-export level and names a method by the module of its impl block; the surface did not shrink |
+| `CheckedSubject`, `SubjectPackage` | `outcome::counterexample` | Not moved: their one reader below the checker was `replay_task_product_trace`, which FR-1051 classes as checker code and which builds its model input with the checker's own `subject_simulation`. It and `TaskProductTraceReplayRefusal` moved up to `certificate::task_product::replay`; `outcome` re-exports both at their paths. The step alphabet bound `Spelling` and the `outcome::counterexample` module are widened to the crate; at extraction `Spelling` is public in base (criterion 3) |
 
 **Operation-contract and realizability data (QSL-4419).** The engine crates
 name this data, so it is at base rank. `contract_check::vocabulary` holds the
 claim, the subject, the cases, the counterexample, its wire document and
-`ContractRefusal`; it stays FR-1051 checker code (`contract_check/**`).
+`ContractRefusal`, together with the public route facts `ContractSimulationData`
+and `ContractTargetData`; it stays FR-1051 checker code (`contract_check/**`).
+The target's evaluation, encoding and replay remain private free functions in
+the certificate-rank parent. The route facts keep their original native owners
+and grant no checker evidence construction authority.
 `protocol_analysis::strategy`, the realizability artifacts, is remapped whole.
 `ReadDocument` and `ReproducedContractViolation` do not move: only the checker
-builds the token (criterion 3). `ContractClaim::refusal` stays written in
-`contract_check`; at extraction it is an extension trait or free function of
-the certificate crate.
+builds the token (criterion 3). The certificate-rank
+`contract_check::contract_claim_refusal(&ContractClaim)` free function keeps
+the refusal decision beside the checker while the claim data stays at base rank.
 
 **Package-refinement and plan data (QSL-4419).**
 `refinement::package::vocabulary` holds the rows read from an admitted package
 and `PackageRefinementRefusal`; it stays FR-1051 checker code
-(`refinement/**`). Their row interfaces stay in `refinement::read`, which the
-certificate crate implements for the base types. `PackageRefinement::read`
-stays written in `refinement::package`; at extraction it is a free function of
-the certificate crate. `plan_certificate::types::vocabulary` holds the plan
+(`refinement/**`). `refinement::read::vocabulary` owns the private seal, the
+`RefinementWorld`, `MappingExpression`, `PopulationMapping`, `FieldMapping`,
+`ObjectMapping`, `StepMapping` and `RefinementRead` declarations, `MappingTarget`
+and the native borrowed views. Its `source` and `package` children own all eight
+source and six package implementations, restricted to stored field and table
+projections. Their lower native getters are plain projections; no expression
+evaluation, evaluator-input construction, subject fallback selection or timed
+selection enters the base. The root facade exports the declarations directly.
+Checker expression evaluation, native input construction and timed selection
+remain free functions in `refinement::read`; subject fallback selection remains
+in `refinement::map`. Producer code keeps its independent reader/evaluator and
+constructs its input in its own rank. No upper crate implements the sealed base
+traits for foreign records. These files remain FR-1051 checker code under
+`refinement/**`, despite base ownership. `read_package_refinement` stays written
+in `refinement::package` as a free function; at extraction it moves to the
+certificate crate unchanged. `plan_certificate::types::vocabulary` holds the plan
 data that holds no rule and stays FR-1051 producer code. `PlanStep`,
 `RetainedPlanSemanticIncomplete`, and `PlanView` and `RuleStop` which hold
 them, do not move: their constructors guard what they retain.
@@ -376,24 +415,37 @@ verdicts (with the owned operations of `ParameterDomain`), the
 `not_digitisable` member with its strict reading, and the task-product key are
 base data. The fold, record selection, target selection, `ReproducedViolation`
 and the digitisation rules stay above. `NotDigitisable::of_state_graph` is an
-inherent method on a base type; it becomes a free function when the crates are
-extracted.
+inherent method on a base type; it becomes the rank-2 free function
+`not_digitisable_from_state_graph`.
 
 **Projection records below the engines.** The projection artifacts' records,
 the assessed-root draft and the global structure's run limits, event kinds,
 choice bases and merge results are base data. `GlobalStructure`, `AssessedRoot`
-and the projection replay stay above. The draft's `read_wire` and
-`recording_copy_funded` are inherent methods on a base type; they become free
-functions when the crates are extracted.
+and the projection replay stay above. The draft's `read_assessed_root` and
+`copy_assessed_root_funded` are free functions in `protocol_analysis::artifact`;
+their validation and funded-copy operations stay above the base data.
 
 **Refinement mapping data below the engines (QSL-4419).** The values state mapping
 returns, the borrowed views of the original mapping rows and the protocol
-system's memory-model variant are base data. The mapping and lifting rules, the
-read interfaces and `AbstractProtocolSystem` stay above. `MappingTarget` borrows
-the `MappingExpression` interface and `ReplayTransitions` takes its default
-from the spine, so neither moves yet. The three `vocabulary` files of
-`refinement::{map, read, protocol_system}` stay under `refinement/**` and stay
-FR-1051 checker code.
+system's memory-model variant are base data. The sealed native read interfaces
+and `MappingTarget`, which borrows the data-only `MappingExpression` interface,
+also belong to base in `refinement::read::vocabulary`, with their stored-data
+implementations. Mapping and lifting rules, expression evaluation, input
+construction and subject selection stay above. `AbstractProtocolSystem` and
+`ReplayTransitions` are stored data in `protocol_system::vocabulary`; only
+stored-reference getters accompany them. Protocol construction, execution,
+fairness, encoding and ledger mutation are checker-owned free functions in
+`protocol_system`. `ReplayTransitions` has no `Default` implementation:
+`spine::protocol_replay` supplies its default and fresh retained ledgers at
+rank 1, above the rank-0 storage and below the rank-2 checker callers. Its two
+exact non-member-deriving ledger services are recorded under FR-1051 B-11;
+the child is producer infrastructure, not a shared decision or codec exception.
+At extraction its crate-private service visibility is widened for those
+checker callers (criterion 3). The kernel retains its independent constructor,
+fairness and execution functions over the same storage. The
+`vocabulary` files of `refinement::{map, read, protocol_system}`, including the
+read vocabulary's native projection children, stay under `refinement/**` and
+remain FR-1051 checker code.
 
 **Probability document ceilings below the engines (QSL-4421).**
 `probability_certificate::document::vocabulary` holds
@@ -406,6 +458,10 @@ projections keep their codec records at the new path. The `pub(crate)`
 called by the checker, so at extraction they are widened to it (criterion 3).
 `TimedProbabilityObjective` and `ProbabilityDocumentError` move with QSL-4419
 (below), once `TimedChain` and `ChainRefusal` are base data.
+
+Its `retain_reference_output` method needs only lower items (the build issue,
+the reference output context and `ModelSystem`), so it moved with the type into
+`document::vocabulary`.
 
 **Probability and statistical data below the engines (QSL-4419).** The
 probability document's timed objective metadata and refusals, the refuting
@@ -444,8 +500,9 @@ does the reader `DigitalProductKeyInput::read`, now the extension trait
 supply, the protocol trace run and end, the closure and protocol certificate
 requests and the state-record refusal are base data. `ReadDocument` and
 `ReproducedContractViolation` stay above, as stated for the operation-contract
-data. `HandoffSupply::admit_package` stays above as a separate `impl` block
-and becomes a free function at extraction. The new files stay under their
+data. `admit_handoff_package` and its private reader helper stay above as
+free functions in `model_check::replay`; no admission method remains on the
+base supply. The new files stay under their
 parents' FR-1051 classes: `certificate/closure/vocabulary.rs`,
 `contract_check/vocabulary.rs` and `model_check/replay/vocabulary.rs` are
 checker code (`certificate/**`, `contract_check/**`, `model_check/replay/**`).
@@ -548,8 +605,15 @@ it and adds no new path. A hand-built `StepSimulationSettlement` or
 `StatisticalRecord` with a `refuted` value still settles `refuted`, with no
 replay result, as before: both route that one value through `refuted_record`
 and every other value through `settled_record`. `statistical::settle` belongs to
-the settle crate (ADR-040), so `StatisticalRecord::into_terminal` needs no
-engine widening.
+the settle crate (ADR-040). The routing is the free function
+`statistical_terminal_record` written in `statistical::settle` and exported
+from the settle facade, so it needs no engine widening. `StatisticalRecord`'s
+stored readings `measured` and `category` are inherent methods beside the type
+in `statistical::settle::vocabulary`; its private builders `of` and `failed`
+are private free functions in `statistical::settle`. The ordinary
+`UnsettledRefusal` data and its stored-allocation projection also belong to
+`statistical::settle::vocabulary`, exported directly by the settle facade;
+its settlement, admission and classification rules stay in `statistical::settle`.
 
 **Tests above rank 0 that call a base member the kit does not widen.** Left for
 the checked lane's test-move work, each building a record without a backend

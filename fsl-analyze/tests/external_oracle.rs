@@ -152,7 +152,7 @@ fn tck_reach_agrees_with_each_exported_hand_answer() {
         let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{}.tck", case.name));
         std::fs::write(&file, case.system)
             .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
-        let mut invocation = external_oracle::runner::tck_reach(&pin, &program)
+        let mut invocation = external_oracle::runner::tck_reach(&program)
             .unwrap_or_else(|failure| panic!("{}: {failure}", case.route));
         invocation
             .command

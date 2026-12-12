@@ -174,3 +174,8 @@ pub struct TaskProductCertificate {
     /// The closure method and declared live-job cap, which FR-418 recomputes.
     pub time_progress: TaskTimeProgress,
 }
+
+impl TaskProductCertificate {
+    /// FSpec FR-415/FR-418's bounded-subtraction abstraction discriminator.
+    pub const ABSTRACTION: &'static str = "bounded-subtraction-diagonal/v1";
+}

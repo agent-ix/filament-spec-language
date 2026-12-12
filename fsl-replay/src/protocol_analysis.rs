@@ -36,10 +36,8 @@ use fsl_package::protocol_view::{
 };
 use ix_trace_rs::implements;
 
-mod native_prefix;
 pub(crate) mod vocabulary;
 pub use vocabulary::{AnalysisOutcome, PremiseRefusal, ProtocolAnalysisResult, RunLimit};
-pub use native_prefix::{with_producer_native_protocol_prefix, ProducerNativeProtocolPrefixView};
 
 /// Charge producer-owned native protocol work or storage against the original
 /// operation. Certificate replay retains its independent admission path.
@@ -356,7 +354,10 @@ mod strategy;
 mod structure;
 pub use crate::spine::protocol_premises::protocol_premises_from_view;
 pub use artifact::*;
-pub use counterexample::{projection_counterexample_wire, ProtocolAnalysisCounterexample};
+pub use counterexample::{
+    projection_counterexample_wire, realizability_counterexample_wire,
+    ProtocolAnalysisCounterexample,
+};
 pub use realizability_replay::*;
 pub use strategy::*;
 pub use structure::*;

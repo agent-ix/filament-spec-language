@@ -2,6 +2,7 @@
 //! Original General activation conditioning and proper per-root reset replay.
 
 use super::super::*;
+use crate::probability_certificate::document::reset_product_key_with_budget;
 use crate::{
     ExactProbabilityValue, GeneralLongRunDocument, ProbabilityCertificatePart,
     ProbabilityConditional,
@@ -156,7 +157,7 @@ fn root_key(
         budget.limits.storage_bytes,
         budget.cancel,
     );
-    key.with_reset_root_with_budget(root, roots, identity, &mut admission, budget.cancel)
+    reset_product_key_with_budget(key, root, roots, identity, &mut admission, budget.cancel)
         .map_err(|error| admission.refusal(error))
 }
 

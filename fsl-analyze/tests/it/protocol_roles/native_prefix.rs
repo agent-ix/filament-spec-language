@@ -7,11 +7,11 @@ use filament_contract_model::{
 };
 use filament_exact::CancelCause;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_engine_protocol::protocol_analysis::with_producer_native_protocol_prefix;
 use fsl_eval::simulation::model::ReferenceBudget;
 use fsl_replay::protocol_analysis::{
     admit_native_protocol_charge, admit_native_protocol_json_ownership,
     admit_recording_read_charge, native_protocol_recording_root_matches,
-    with_producer_native_protocol_prefix,
 };
 use fsl_replay::{
     NativeProtocolPrefixMember, NativeProtocolPrefixRefusal, SeparatingWitnessRecordWire,
@@ -94,6 +94,31 @@ fn raw_step(
 }
 fn read(raw: &Json) -> fsl_replay::ProtocolWireStep {
     fsl_replay::read_protocol_step(raw, "/steps/0").expect("shared raw-step reader")
+}
+
+#[trace("FR-895-AC-56", "FR-286-AC-41")]
+#[test]
+fn native_prefix_native_step_wire_bytes_are_pinned() {
+    let world = world();
+    let allowance = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    let system = original(&world, Some(&allowance), Some(&cancel));
+    let (raw, _) = raw_step(&system, 0);
+    let step = read(&raw);
+    let bytes =
+        with_producer_native_protocol_prefix(&system, &allowance, 0, &[step], &cancel, |prefix| {
+            let transition = prefix.transition(0).expect("matched native transition");
+            let wire = fsl_replay::shared_wire::protocol_transition_wire(transition)
+                .expect("the native transition has its existing wire spelling");
+            filament_canonical::to_vec(&wire, filament_canonical::Limits::new(8_000_000))
+                .expect("the native transition wire has canonical bytes")
+        })
+        .expect("the original native prefix matches its own transition");
+    assert_eq!(
+        bytes,
+        br#"{"arguments":[],"node":"Main/Work","operation":"{\"node\":\"ix://test/fill/Cell/touch\",\"package\":\"test/fill\"}","receiver":{"identity":"63","object_type":{"original":{"node":"ix://test/fill/Cell","package":"test/fill"},"owner_effective_type":null},"type":"reference","universe":{"ordinal":0,"package":"test/fill","path":["model","object_type","ix://test/fill/Cell"]}},"step":"attempt","thread":{"instance":"0","steps":[],"type":"thread-path"},"type":"protocol-transition"}"#,
+        "the native protocol transition bytes are unchanged"
+    );
 }
 
 #[trace("FR-895-AC-54", "FR-895-AC-56", "FR-895-AC-59")]
@@ -2040,9 +2065,10 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                     for position in [Some(1), None] {
                         // Optional position is a representation check; eligibility
                         // for closed absence belongs to the native assessment.
-                        let owned = draft
-                            .recording_copy_funded(system, allowance, cancel, locus)
-                            .unwrap();
+                        let owned = fsl_replay::protocol_analysis::copy_assessed_root_funded(
+                            &draft, system, allowance, cancel, locus,
+                        )
+                        .unwrap();
                         let record = AssessedRoot::new(Some(owned))
                             .unwrap()
                             .recording_record_funded(
@@ -2125,9 +2151,10 @@ fn recording_root_witness_codec_stops_on_original_denial_before_later_cancel() {
                         .accounted_charge(kind, u128::from(remaining), locus)
                         .unwrap();
                     drop(ledger);
-                    let error = draft
-                        .recording_copy_funded(system, allowance, cancel, locus)
-                        .unwrap_err();
+                    let error = fsl_replay::protocol_analysis::copy_assessed_root_funded(
+                        &draft, system, allowance, cancel, locus,
+                    )
+                    .unwrap_err();
                     assert!(
                         matches!(&error,NativeProtocolPrefixRefusal::Budget{denied,locus:Some(actual),..} if denied.kind==kind && *actual==locus)
                     );
@@ -2136,9 +2163,10 @@ fn recording_root_witness_codec_stops_on_original_denial_before_later_cancel() {
                 cancel.cancel(CancelCause::Deadline);
                 for ((system, allowance), expected) in cases.into_iter().zip(errors) {
                     assert_eq!(
-                        draft
-                            .recording_copy_funded(system, allowance, cancel, locus)
-                            .unwrap_err(),
+                        fsl_replay::protocol_analysis::copy_assessed_root_funded(
+                            &draft, system, allowance, cancel, locus
+                        )
+                        .unwrap_err(),
                         expected
                     );
                 }

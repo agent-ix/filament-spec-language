@@ -57,7 +57,6 @@ mod imported_call;
 mod integer_division;
 mod interval_soundness;
 mod library_resolution;
-mod moved_item_paths;
 mod narrowing_conversions;
 mod native_literals;
 mod native_scalar_equality;

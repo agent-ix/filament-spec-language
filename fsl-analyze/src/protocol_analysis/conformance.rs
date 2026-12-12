@@ -855,7 +855,13 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
                 ));
             }
         };
-    let owned_root = match assessed_root.recording_copy_funded(system, original, cancel, locus) {
+    let owned_root = match fsl_replay::protocol_analysis::copy_assessed_root_funded(
+        assessed_root,
+        system,
+        original,
+        cancel,
+        locus,
+    ) {
         Ok(root) => root,
         Err(error) => {
             return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Recording(
@@ -2706,17 +2712,17 @@ fn behavior_report(
                     .is_some_and(|stats| stats.message_bound_limited > 0),
             })
         });
-    let terminal = record
-        .into_terminal(
+    let terminal = fsl_replay::model_terminal(
+        record,
+        index,
+        fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
+    )
+    .unwrap_or_else(|_| {
+        TerminalRecord::failed(
             index,
             fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
         )
-        .unwrap_or_else(|_| {
-            TerminalRecord::failed(
-                index,
-                fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
-            )
-        });
+    });
     crate::analyze::EngineReport::GlobalConformance(Box::new(ConformanceReport {
         recording_owner: None,
         shared_recording_output: None,

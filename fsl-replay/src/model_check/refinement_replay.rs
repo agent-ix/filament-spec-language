@@ -27,6 +27,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use crate::refinement::protocol_system::{
+    protocol_assumption_fairness, protocol_charge_replay, protocol_environment_fairness,
+    protocol_initial, protocol_model, protocol_model_state, protocol_state_key,
+    protocol_successors, protocol_transition_key,
+};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -49,6 +54,7 @@ use crate::model_check::replay::{
     reexecute, refused, timed_prefix, unfair_constraint, ModelTraceRefusal, Position,
 };
 use crate::proof_result::refinement_values::RefinementTraceSettlement;
+use crate::refinement::read::vocabulary::RefinementRead;
 use crate::refinement::ReplayStop;
 use crate::refinement::{
     abstract_class_is_enabled_in, abstract_class_is_taken_by, abstract_classes,
@@ -61,7 +67,7 @@ use crate::refinement::{
     RefinementPosition, RefinementSystems, RowClockStep, StepVerdict, Taken,
 };
 use crate::refinement::{
-    with_replay_systems, with_replay_systems_accounted, RefinementRead, RefinementReplayRequest,
+    with_replay_systems, with_replay_systems_accounted, RefinementReplayRequest,
 };
 use crate::result::DisagreementCause;
 
@@ -158,8 +164,7 @@ fn protocol_assumption_witness_on(
             )
             .map_err(|_| fault("assumption-replay-concrete-state-has-a-key"))?
             .1,
-        protocol
-            .state_key(&candidate)
+        protocol_state_key(protocol, &candidate)
             .map_err(|_| fault("assumption-replay-protocol-state-has-a-key"))?
             .0,
     )];
@@ -181,8 +186,7 @@ fn protocol_assumption_witness_on(
                 )
                 .map_err(|_| fault("assumption-replay-concrete-state-has-a-key"))?
                 .1,
-            protocol
-                .state_key(&candidate)
+            protocol_state_key(protocol, &candidate)
                 .map_err(|_| fault("assumption-replay-protocol-state-has-a-key"))?
                 .0,
         ));
@@ -224,15 +228,11 @@ fn protocol_assumption_witness_on(
         }
 
         if let Some(identity) = &step.protocol {
-            let expansion = protocol
-                .successors(&candidate)
+            let expansion = protocol_successors(protocol, &candidate)
                 .map_err(|_| fault("assumption-replay-protocol-expansion-succeeds"))?;
             let Some((_, next)) = expansion.successors.into_iter().find(|(transition, next)| {
-                protocol
-                    .transition_key(transition)
-                    .is_ok_and(|key| key == *identity)
-                    && protocol
-                        .state_key(next)
+                protocol_transition_key(protocol, transition).is_ok_and(|key| key == *identity)
+                    && protocol_state_key(protocol, next)
                         .is_ok_and(|(key, _)| key == step.protocol_post)
             }) else {
                 return Ok(ProtocolAssumptionReplaySettlement::Inconclusive(
@@ -240,8 +240,7 @@ fn protocol_assumption_witness_on(
                 ));
             };
             candidate = next;
-        } else if protocol
-            .state_key(&candidate)
+        } else if protocol_state_key(protocol, &candidate)
             .map_or(true, |(key, _)| key != step.protocol_post)
         {
             return Ok(ProtocolAssumptionReplaySettlement::Inconclusive(
@@ -252,15 +251,15 @@ fn protocol_assumption_witness_on(
             // The transition has already been selected by identity above.
             protocol_states
                 .last()
-                .and_then(|before| protocol.successors(before).ok())
+                .and_then(|before| protocol_successors(protocol, before).ok())
                 .and_then(|expansion| {
                     expansion
                         .successors
                         .into_iter()
                         .find_map(|(transition, next)| {
-                            (protocol.transition_key(&transition).ok().as_ref() == Some(identity)
-                                && protocol
-                                    .state_key(&next)
+                            (protocol_transition_key(protocol, &transition).ok().as_ref()
+                                == Some(identity)
+                                && protocol_state_key(protocol, &next)
                                     .is_ok_and(|(key, _)| key == step.protocol_post))
                             .then_some(transition)
                         })
@@ -283,8 +282,7 @@ fn protocol_assumption_witness_on(
                 )
                 .map_err(|_| fault("assumption-replay-concrete-state-has-a-key"))?
                 .1,
-            protocol
-                .state_key(&candidate)
+            protocol_state_key(protocol, &candidate)
                 .map_err(|_| fault("assumption-replay-protocol-state-has-a-key"))?
                 .0,
         ));
@@ -346,7 +344,7 @@ fn protocol_assumption_witness_on(
                 ));
             };
             let reproduced = if let Some(expected) = protocol_undetermined_locus(locus) {
-                let expansion = protocol.successors(&candidate).map_err(|_| {
+                let expansion = protocol_successors(protocol, &candidate).map_err(|_| {
                     fault("assumption-replay-protocol-undetermined-expansion-succeeds")
                 })?;
                 expansion.findings.iter().any(|finding| {
@@ -374,9 +372,10 @@ fn protocol_assumption_witness_on(
     }
 }
 
+#[implements("FR-145-AC-7")]
 fn assumption_sources_match(
     refinement: &dyn RefinementRead,
-    protocol: &crate::refinement::AbstractProtocolSystem<'_>,
+    protocol: &crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem<'_>,
     identities: &[crate::refinement::AssumptionIdentity],
 ) -> Result<bool, ReplayRefusal> {
     for identity in identities {
@@ -413,8 +412,7 @@ fn assumption_sources_match(
                 identity.origin == expected_origin
                     && identity.kind == assumption.kind()
                     && identity.granularity == assumption.granularity()
-                    && protocol
-                        .environment_fairness()
+                    && protocol_environment_fairness(protocol)
                         .map_err(|_| fault("assumption-replay-protocol-fairness-resolves"))?
                         .contains(assumption)
             }
@@ -436,8 +434,7 @@ fn assumption_sources_match(
                         .any(|required| {
                             required.clause == *clause && required.constraint == *constraint
                         })
-                    && protocol
-                        .assumption_fairness()
+                    && protocol_assumption_fairness(protocol)
                         .map_err(|_| fault("assumption-replay-protocol-fairness-resolves"))?
                         .iter()
                         .any(|member| {
@@ -500,7 +497,7 @@ impl From<ReplayRefusal> for InitialClosureStop {
 fn protocol_initial_closure(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
-    protocol: &crate::refinement::AbstractProtocolSystem<'_>,
+    protocol: &crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem<'_>,
     concrete: &fsl_eval::simulation::model::ModelSimState,
     target: &[u8],
 ) -> Result<Option<InitialClosure>, InitialClosureStop> {
@@ -537,9 +534,9 @@ fn protocol_initial_closure(
     let internal: BTreeSet<_> = refinement.abstract_internal_names().collect();
     let mut queue = VecDeque::new();
     let mut seen = BTreeSet::new();
-    for root in protocol.initial() {
+    for root in protocol_initial(protocol) {
         let root = root.map_err(|error| refused(ModelTraceRefusal::Protocol(error)))?;
-        let Some(model) = protocol.model_state(&root) else {
+        let Some(model) = protocol_model_state(protocol, &root) else {
             continue;
         };
         let mut root_visible = model.state().clone();
@@ -562,7 +559,7 @@ fn protocol_initial_closure(
         if key != mapped_key {
             continue;
         }
-        let Ok((protocol_key, _)) = protocol.state_key(&root) else {
+        let Ok((protocol_key, _)) = protocol_state_key(protocol, &root) else {
             continue;
         };
         let root_bytes = crate::refinement::closure_path_node_bytes(&protocol_key);
@@ -570,22 +567,21 @@ fn protocol_initial_closure(
             continue;
         }
         // A queued root holds a clone of its state, as a stored path node.
-        protocol.charge_replay(0, root_bytes)?;
+        protocol_charge_replay(protocol, 0, root_bytes)?;
         queue.push_back((root.clone(), root, Vec::new()));
     }
     let mut expanded = 0_u64;
     while let Some((root, state, path)) = queue.pop_front() {
-        let (key, _) = protocol
-            .state_key(&state)
+        let (key, _) = protocol_state_key(protocol, &state)
             .map_err(|_| fault("assumption-replay-protocol-state-has-a-key"))?;
         if key == target {
             return Ok(Some((root, path)));
         }
-        let expansion = protocol
-            .successors(&state)
+        let expansion = protocol_successors(protocol, &state)
             .map_err(|_| fault("assumption-replay-protocol-initial-expands"))?;
         // Every successor the expansion yields is a transition expanded.
-        protocol.charge_replay(
+        protocol_charge_replay(
+            protocol,
             u64::try_from(expansion.successors.len()).unwrap_or(u64::MAX),
             0,
         )?;
@@ -597,15 +593,14 @@ fn protocol_initial_closure(
             if !internal.contains(class.as_str()) {
                 continue;
             }
-            let (next_key, _) = protocol
-                .state_key(&next)
+            let (next_key, _) = protocol_state_key(protocol, &next)
                 .map_err(|_| fault("assumption-replay-protocol-state-has-a-key"))?;
             let node_bytes = crate::refinement::closure_path_node_bytes(&next_key);
             if !seen.insert(next_key) {
                 continue;
             }
             expanded = expanded.saturating_add(1);
-            if expanded > protocol.model().max_candidates() {
+            if expanded > protocol_model(protocol).max_candidates() {
                 return Ok(None);
             }
             // The queued entry stores a clone of the whole path to `next`:
@@ -615,7 +610,7 @@ fn protocol_initial_closure(
                     .unwrap_or(u64::MAX)
                     .saturating_add(1),
             );
-            protocol.charge_replay(0, stored)?;
+            protocol_charge_replay(protocol, 0, stored)?;
             let mut next_path = path.clone();
             next_path.push((transition, next.clone()));
             queue.push_back((root.clone(), next, next_path));
@@ -646,7 +641,7 @@ struct AssumptionLasso<'a> {
 fn assumption_lasso_matches(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
-    protocol: &crate::refinement::AbstractProtocolSystem<'_>,
+    protocol: &crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem<'_>,
     lasso: AssumptionLasso<'_>,
 ) -> Result<bool, ReplayRefusal> {
     let AssumptionLasso {
@@ -715,8 +710,7 @@ fn assumption_lasso_matches(
                     ..
                 },
             ) => {
-                if !protocol
-                    .assumption_fairness()
+                if !protocol_assumption_fairness(protocol)
                     .map_err(|_| fault("assumption-replay-protocol-fairness-resolves"))?
                     .iter()
                     .any(|member| member.fairness == *assumption)
@@ -729,8 +723,7 @@ fn assumption_lasso_matches(
                     let Some(state) = protocol_states.get(index) else {
                         return Ok(false);
                     };
-                    let expansion = protocol
-                        .successors(state)
+                    let expansion = protocol_successors(protocol, state)
                         .map_err(|_| fault("assumption-replay-protocol-lasso-expands"))?;
                     // An `each` identity naming no member is vacuous only
                     // while no loop step or successor belongs to its class.
@@ -977,9 +970,11 @@ fn timed_refinement_trace_on(
     exploration: &ExplorationLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
-    let model = refinement
-        .required_concrete_timed_model(systems.concrete.input())
-        .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
+    let model = crate::refinement::read::required_concrete_timed_model(
+        refinement,
+        systems.concrete.input(),
+    )
+    .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
     let timed = TimedSystem::in_package(
         &systems.concrete,
         model.model(),
@@ -1134,6 +1129,7 @@ fn invariant_reading(
 }
 
 /// Replay FR-900's derived abstract clocks along the mapped discrete path.
+#[implements("FR-900-AC-2", "FR-900-AC-3")]
 fn replay_abstract_timed_failure(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
@@ -1141,7 +1137,9 @@ fn replay_abstract_timed_failure(
     positions: &[Position],
     concrete_timed: &TimedSystem<'_, '_>,
 ) -> Result<Option<(RefinementFailure, Vec<ModelState>)>, ReplayRefusal> {
-    let Some(timed_model) = refinement.abstract_timed_model(systems.abstract_system.input()) else {
+    let Some(timed_model) =
+        crate::refinement::read::abstract_timed_model(refinement, systems.abstract_system.input())
+    else {
         return Ok(None);
     };
     let timed = TimedSystem::in_package(
@@ -1469,7 +1467,7 @@ fn settle_positions(
                         }
                         Ok(ProtocolStateRelation::Decided { failure: None, .. }) => {}
                         Err(ProtocolRelationError::Expansion(stop)) => {
-                            match stop_verdict(protocol.model(), stop) {
+                            match stop_verdict(protocol_model(protocol), stop) {
                                 StepVerdict::NativeConstruction(stop) => {
                                     return Err(native_construction(stop))
                                 }
@@ -2325,6 +2323,7 @@ enum TimedLoop {
 /// The segments of `loop_taken`'s delays over a timed abstract subject
 /// (FR-899 "Timed subjects"), replay's own reading of its enabledness over
 /// the instants of the loop.
+#[implements("FR-899-AC-9")]
 fn timed_loop_segments(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
@@ -2333,7 +2332,9 @@ fn timed_loop_segments(
     loop_trail: &[RefinementPosition],
     loop_taken: &[Taken],
 ) -> Result<TimedLoop, ReplayRefusal> {
-    let Some(timed_model) = refinement.abstract_timed_model(systems.abstract_system.input()) else {
+    let Some(timed_model) =
+        crate::refinement::read::abstract_timed_model(refinement, systems.abstract_system.input())
+    else {
         return Ok(TimedLoop::Untimed);
     };
     let timed = TimedSystem::in_package(
@@ -2374,6 +2375,7 @@ fn timed_loop_segments(
 
 /// Replay FR-148's fairness-independent observable divergence check over the
 /// same protocol candidate sets and the concrete lasso.
+#[implements("FR-148-AC-5")]
 fn replay_protocol_divergence(
     _refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
@@ -2521,8 +2523,7 @@ fn replay_protocol_divergence(
     }
     for position in loop_positions {
         for candidate in &position.abstract_protocol_states {
-            let expansion = protocol
-                .successors(candidate)
+            let expansion = protocol_successors(protocol, candidate)
                 .map_err(|_| fault("protocol-divergence-expansion"))?;
             if !expansion.successors.iter().any(|(transition, _)| {
                 crate::refinement::protocol_transition_class(protocol, transition).as_deref()
@@ -2576,7 +2577,7 @@ fn same_product_state(
         position
             .abstract_protocol_states
             .iter()
-            .map(|state| protocol.state_key(state).map(|(key, _)| key))
+            .map(|state| protocol_state_key(protocol, state).map(|(key, _)| key))
             .collect::<Result<Vec<_>, _>>()
     };
     Ok(left.history.key(&systems.concrete).map_err(encodes)?
@@ -2634,12 +2635,12 @@ enum ProtocolHiddenGraph {
 /// configuration, or the settlement a stop or an undecided contract ends the
 /// replay with.
 fn protocol_enabled_at(
-    protocol: &crate::refinement::AbstractProtocolSystem<'_>,
+    protocol: &crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem<'_>,
     candidate: &crate::refinement::ProtocolCandidate,
 ) -> Result<Result<Vec<ModelTransition>, RefinementTraceSettlement>, ReplayRefusal> {
-    let expansion = match protocol.successors(candidate) {
+    let expansion = match protocol_successors(protocol, candidate) {
         Ok(expansion) => expansion,
-        Err(stop) => match stop_verdict(protocol.model(), stop) {
+        Err(stop) => match stop_verdict(protocol_model(protocol), stop) {
             StepVerdict::NativeConstruction(stop) => return Err(native_construction(stop)),
             StepVerdict::Stopped(reached) => {
                 return Ok(Err(RefinementTraceSettlement::Stopped(reached)));
@@ -2675,13 +2676,12 @@ fn protocol_enabled_at(
 /// with its own enabledness and its own taken application.
 #[implements("FR-899-AC-1")]
 fn protocol_hidden_graph(
-    protocol: &crate::refinement::AbstractProtocolSystem<'_>,
+    protocol: &crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem<'_>,
     loop_trail: &[RefinementPosition],
     loop_taken: &[Taken],
 ) -> Result<ProtocolHiddenGraph, ReplayRefusal> {
     let key_of = |candidate: &crate::refinement::ProtocolCandidate| {
-        protocol
-            .state_key(candidate)
+        protocol_state_key(protocol, candidate)
             .map(|(key, _)| key)
             .map_err(|_| fault("hidden-liveness-protocol-candidate-has-a-state-key"))
     };
@@ -2716,8 +2716,7 @@ fn protocol_hidden_graph(
                     }
                 }
                 Taken::Protocol(transitions) => {
-                    let expansion = protocol
-                        .successors(candidate)
+                    let expansion = protocol_successors(protocol, candidate)
                         .map_err(|_| fault("hidden-liveness-protocol-candidate-expands"))?;
                     for (transition, post) in expansion.successors {
                         if !transitions.contains(&transition) {

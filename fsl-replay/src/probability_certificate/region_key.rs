@@ -945,7 +945,10 @@ fn place_events<S: Sink + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ActivationPhase, ProbabilityDocumentError, ProbabilityKeyAdmission};
+    use crate::{
+        activated_product_key, activated_product_key_with_budget, ActivationPhase,
+        ProbabilityDocumentError, ProbabilityKeyAdmission,
+    };
     use filament_exact::{CancelCause, Meter, ObjectId, ObjectReference};
     use ix_trace_rs::trace;
     use serde_json::json;
@@ -1142,16 +1145,16 @@ mod tests {
             ObjectId::new("receiver").unwrap(),
         );
         for phase in [ActivationPhase::Waiting, ActivationPhase::Active] {
-            let expected = key
-                .with_activation(
-                    &instance,
-                    phase,
-                    crate::ProbabilityDocumentIoLimits::default(),
-                    &cancel,
-                )
-                .unwrap();
+            let expected = activated_product_key(
+                &key,
+                &instance,
+                phase,
+                crate::ProbabilityDocumentIoLimits::default(),
+                &cancel,
+            )
+            .unwrap();
             let (activated, _) = funded(u64::MAX, accounting, &cancel, |budget| {
-                key.with_activation_with_budget(&instance, phase, identity, budget, &cancel)
+                activated_product_key_with_budget(&key, &instance, phase, identity, budget, &cancel)
             });
             assert_eq!(activated.unwrap(), expected);
         }

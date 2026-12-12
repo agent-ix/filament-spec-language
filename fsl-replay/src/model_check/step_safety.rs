@@ -24,7 +24,9 @@ use crate::certificate::smt::{
 use crate::certificate::zone_certificate::CertificateCheckLimits;
 use crate::certificate::{CertificateLocus, CertificateRule, QueryPart};
 use crate::execute::ReplayRefusal;
-use crate::model_check::settle::Row;
+use crate::model_check::settle::{
+    row_inconclusive, row_proof, row_refused, row_refuted, row_stopped_run, Row,
+};
 use crate::model_check::step_settle::{
     settle_step_simulation, BackendCertificate, OtherBackendResult, StepBackendOutcome,
     StepSimulationSettlement, STEP_INDUCTION_DEPTH,
@@ -564,15 +566,15 @@ fn decisive_row(
     if counterexamples.first().copied().unwrap_or(false) {
         return Ok(Some(match replay_initial() {
             Ok(RefinementTraceSettlement::Reproduced { .. }) => {
-                Row::refuted(SettlementBasis::DecisiveCounterexample)
+                row_refuted(SettlementBasis::DecisiveCounterexample)
             }
             Ok(RefinementTraceSettlement::Inconclusive(cause)) => {
-                Row::inconclusive(InconclusiveCause::ReplayParity(cause))
+                row_inconclusive(InconclusiveCause::ReplayParity(cause))
             }
             Ok(RefinementTraceSettlement::Stopped(reached)) => {
-                Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
+                row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
             }
-            Err(refusal) => Row::refused(refusal)?,
+            Err(refusal) => row_refused(refusal)?,
         }));
     }
     if let Some((hypothesis, result)) = hypotheses
@@ -580,7 +582,7 @@ fn decisive_row(
         .map(|(hypothesis, value)| (hypothesis, ItemLabel::of(value)))
         .find(|(_, result)| *result != ItemLabel::Proved)
     {
-        return Ok(Some(Row::inconclusive(
+        return Ok(Some(row_inconclusive(
             InconclusiveCause::HypothesesNotEstablished {
                 hypothesis: hypothesis.clone(),
                 result,
@@ -592,14 +594,14 @@ fn decisive_row(
         .skip(1)
         .any(|is_counterexample| *is_counterexample)
     {
-        return Ok(Some(Row::inconclusive(
+        return Ok(Some(row_inconclusive(
             InconclusiveCause::InductionNotClosed {
                 depth: STEP_INDUCTION_DEPTH,
             },
         )));
     }
     if let Some((rule, at, _)) = &certification.rejected {
-        return Ok(Some(Row::inconclusive(
+        return Ok(Some(row_inconclusive(
             InconclusiveCause::CertificateRejected {
                 rule: *rule,
                 at: at.clone(),
@@ -620,7 +622,7 @@ fn proof_row(records: &[StepSimulationSettlement], hypotheses: &[(NodeKey, Termi
                 .proof_view()
                 .is_some_and(|(_, certification)| certification == Certification::Certified)
         });
-    Row::proof(
+    row_proof(
         ProofBasis::Inductive {
             depth: STEP_INDUCTION_DEPTH,
         },

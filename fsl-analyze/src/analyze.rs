@@ -5749,23 +5749,28 @@ fn cancelled_terminal(
         | EngineReport::ConsumingUse { original, .. } => {
             cancelled_terminal(*original, index, backend, source)
         }
-        EngineReport::Protocol(record, _) => record.into_cancelled_terminal(index, backend, source),
+        EngineReport::Protocol(record, _) => {
+            fsl_replay::cancelled_model_terminal(*record, index, backend, source)
+        }
         EngineReport::FiniteReplay(report) => {
             use crate::protocol_analysis::FiniteReplayReport;
             match *report {
                 FiniteReplayReport::Claim(claim) => match claim.refuted {
-                    Some(refuted) => refuted
-                        .record
-                        .into_cancelled_terminal(index, backend, source),
+                    Some(refuted) => fsl_replay::cancelled_model_terminal(
+                        *refuted.record,
+                        index,
+                        backend,
+                        source,
+                    ),
                     None => TerminalRecord::incomplete(
                         index,
                         backend,
                         IncompleteCause::Cancelled { source },
                     ),
                 },
-                FiniteReplayReport::UndefinedStep { refuted, .. } => refuted
-                    .record
-                    .into_cancelled_terminal(index, backend, source),
+                FiniteReplayReport::UndefinedStep { refuted, .. } => {
+                    fsl_replay::cancelled_model_terminal(*refuted.record, index, backend, source)
+                }
                 FiniteReplayReport::Replayed(_) | FiniteReplayReport::Declined { .. } => {
                     TerminalRecord::incomplete(
                         index,
@@ -5853,8 +5858,8 @@ fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
             failure,
         });
     }
-    let (terminal, original) = (*model)
-        .into_terminal_retaining(index, backend, owner, |stream| {
+    let (terminal, original) =
+        fsl_replay::retain_model_terminal(*model, index, backend, owner, |stream| {
             stream.map(|_| ProtocolDiagnosticSource::Terminal)
         })
         .map_err(|error| NativeModelRetention::Terminal(Box::new(error)))?;
@@ -6134,7 +6139,8 @@ fn settle(
             })
         })?,
         EngineReport::Statistical(statistical, output) => boxed_arm(|| {
-            let mut terminal_record = statistical.into_terminal(index, backend);
+            let mut terminal_record =
+                fsl_replay::settle::statistical_terminal_record(*statistical, index, backend);
             if let Some(transition) = output.transition {
                 terminal_record = terminal_record.with_backend_transition(transition);
             }

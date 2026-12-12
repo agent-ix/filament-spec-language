@@ -102,10 +102,10 @@ pub(super) fn replay(
             )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         let monitor_key = monitor.key(control).map_err(monitor_error)?;
-        ProbabilityProductKey::for_formula_state(
+        model_product_key(
             reference,
             &bytes,
-            &monitor_key,
+            Some(&monitor_key),
             limits.document,
             cancel,
         )

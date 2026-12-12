@@ -24,7 +24,7 @@ pub enum ClauseRunStage {
 pub const DEFAULT_MODEL_MAX_CANDIDATES: u64 = 1_000_000;
 
 /// The authority label of a position that carries a record sample.
-pub const SAMPLE_AUTHORITY: &str = "record-sample";
+pub const SAMPLE_AUTHORITY: &str = crate::shared_wire::SAMPLE_AUTHORITY;
 
 /// A mandatory source attribution unavailable beside an original result.
 #[derive(Debug)]

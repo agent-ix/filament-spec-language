@@ -69,7 +69,7 @@ pub use instances::{
 };
 pub use instances::{OnEachInstances, OnEachOutcome};
 pub(super) mod general_long_run;
-mod key;
+pub(crate) mod key;
 pub use general_long_run::{
     read_general_long_run_probability_certificate,
     read_general_long_run_reset_probability_certificate,
@@ -81,6 +81,8 @@ pub use key::digital_probability_product_key_with_delay;
 pub(super) use key::{same_model_state_key, same_product_key};
 mod mdp;
 mod scheduler_choice;
+use scheduler_choice::read_scheduler_choice;
+pub use self::scheduler_choice::write_scheduler_choice;
 #[cfg(feature = "test-support")]
 pub use mdp::CyclicMdpProbabilityPhase;
 #[cfg(not(feature = "test-support"))]
@@ -230,32 +232,6 @@ pub struct ProbabilityRewardObjective {
     pub name: filament_exact::Identifier,
     /// None for integer rewards; the admitted UnitId for quantities.
     pub unit: Option<filament_exact::UnitId>,
-}
-
-impl ProbabilityDocumentError {
-    /// Retain a native NotMarkov error's reference spelling before its actual
-    /// runtime ends. Native callers without backend policy keep the original
-    /// error. Every other error passes through unchanged.
-    #[must_use]
-    #[implements("FR-940-AC-61", "FR-277-AC-14")]
-    pub fn retain_reference_output(self, system: &ModelSystem<'_>, cancel: &Cancel) -> Self {
-        let Self::Build(issue) = self else {
-            return self;
-        };
-        let crate::ExactProbBuildIssue::NotMarkov(cause) = issue.as_ref() else {
-            return Self::Build(issue);
-        };
-        match crate::with_model_output_context(system, cancel, |scope| {
-            scope.retain_transition(&cause.drawn_transition)
-        }) {
-            Ok(Some(Ok(transition))) => Self::BuildOutput { issue, transition },
-            Ok(None) => Self::Build(issue),
-            Ok(Some(Err(cause))) => {
-                Self::ReferenceOutput(Box::new(crate::ReferenceOutputError::Codec(cause)))
-            }
-            Err(cause) => Self::ReferenceOutput(Box::new(cause)),
-        }
-    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -3679,7 +3655,7 @@ mod tests {
         }
     }
     pub(super) fn fixture_key(index: usize) -> ProbabilityProductKey {
-        ProbabilityProductKey::for_model_state(None, model_bytes(index)).unwrap()
+        model_state_product_key(None, model_bytes(index)).unwrap()
     }
 
     #[trace("FR-196-AC-9", "FR-196-AC-18", "FR-259-AC-7")]
@@ -3830,7 +3806,7 @@ mod tests {
         model["semantic"]["entries"][0]["value"]["entries"][0]["key"]["identity"] =
             json!("m".repeat(size));
         let bytes = canonical(&model, limits().bytes).unwrap();
-        ProbabilityProductKey::for_model_state(None, &bytes).unwrap()
+        model_state_product_key(None, &bytes).unwrap()
     }
     fn bytes() -> Vec<u8> {
         write_probability_certificate(&document(), limits(), &Cancel::new()).unwrap()

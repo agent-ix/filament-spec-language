@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native subject bindings and checked-package admission for refinement replay.
 
+use super::protocol_system::{
+    protocol_bound_replay_transitions, protocol_replay_transitions, protocol_share_replay_retained,
+};
 use fsl_eval::simulation::ExpansionLimit;
 use fsl_foundation::budget::Budget;
 use fsl_semantics::check::AbstractSide;
@@ -100,7 +103,7 @@ pub(crate) fn with_systems_accounted<R: ReplayCompletion>(
         Declared::Source(package, _) => *package,
         Declared::Package(owner, _) => *owner,
     };
-    let concrete = request.subject.concrete.simulation();
+    let concrete = crate::certificate::subject::subject_simulation(&request.subject.concrete);
     super::subject::with_refinement_abstract_world(
         refinement,
         &concrete,
@@ -186,6 +189,7 @@ fn with_world_accounted<R: ReplayCompletion>(
 }
 
 #[implements("FR-630-AC-12", "FR-630-AC-13")]
+#[implements("FR-255-AC-30", "FR-255-AC-47")]
 fn read_opened<R: ReplayCompletion>(
     request: &RefinementReplayRequest<'_, '_>,
     refinement: &dyn RefinementRead,
@@ -202,11 +206,12 @@ fn read_opened<R: ReplayCompletion>(
     systems.concrete.cancel_plan_with(request.cancel);
     systems.abstract_system.cancel_plan_with(request.cancel);
     if let Some(protocol) = systems.abstract_protocol.as_ref() {
-        protocol.bound_replay_transitions(crate::certificate::timed_explore::widen(
-            request.limits.limits.max_transitions,
-        ));
+        protocol_bound_replay_transitions(
+            protocol,
+            crate::certificate::timed_explore::widen(request.limits.limits.max_transitions),
+        );
         if let Some(retained) = request.retained {
-            protocol.share_replay_retained(retained);
+            protocol_share_replay_retained(protocol, retained);
         }
     }
     let result = match read(refinement, &systems) {
@@ -228,7 +233,7 @@ fn read_opened<R: ReplayCompletion>(
     let transitions = systems
         .abstract_protocol
         .as_ref()
-        .map(|protocol| protocol.replay_transitions());
+        .map(|protocol| protocol_replay_transitions(protocol));
     Ok((result, transitions))
 }
 
@@ -395,7 +400,8 @@ mod cancellation_tests {
                 &request,
                 |_| (),
                 |_, _| {
-                    let mut simulation = request.subject.concrete.simulation();
+                    let mut simulation =
+                        crate::certificate::subject::subject_simulation(&request.subject.concrete);
                     simulation.observation.document_bytes = 0;
                     let failure = match fsl_eval::simulation::model::ModelSystem::new_with_cancel(
                         simulation, &cancel,

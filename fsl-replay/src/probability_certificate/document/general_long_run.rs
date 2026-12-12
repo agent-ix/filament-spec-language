@@ -736,6 +736,8 @@ pub(in crate::probability_certificate) fn owns(
 
 #[cfg(test)]
 mod tests {
+    use super::super::scheduler_choice::{read_scheduler_choice, write_scheduler_choice};
+    use super::super::{activated_product_key, reset_product_key_with_budget};
     use super::*;
     use crate::{
         ActivationPhase, ClaimClock, ClockPlace, Corner, DigitalTail, ProductAction, RegionClock,
@@ -833,14 +835,14 @@ mod tests {
         let origin = key(&GeneralLongRunControl::Ready { held: false });
         let mut phases = Vec::new();
         for phase in [ActivationPhase::Waiting, ActivationPhase::Active] {
-            let activated = origin
-                .with_activation(
-                    &reference(),
-                    phase,
-                    crate::ProbabilityDocumentIoLimits::default(),
-                    &cancel,
-                )
-                .unwrap();
+            let activated = activated_product_key(
+                &origin,
+                &reference(),
+                phase,
+                crate::ProbabilityDocumentIoLimits::default(),
+                &cancel,
+            )
+            .unwrap();
             let native: Value = serde_json::from_slice(activated.as_bytes()).unwrap();
             assert!(
                 native[2].is_object(),
@@ -855,10 +857,10 @@ mod tests {
                 bytes
             );
             let choice = crate::ProbabilisticSchedulerChoice::Deterministic(action.clone());
-            let body = choice.to_bytes(limits(), &cancel).unwrap();
+            let body = write_scheduler_choice(&choice, limits(), &cancel).unwrap();
             let mut meter = limits().accounting_meter(&cancel);
             assert_eq!(
-                crate::ProbabilisticSchedulerChoice::from_bytes(
+                read_scheduler_choice(
                     &body,
                     limits(),
                     &cancel,
@@ -914,14 +916,14 @@ mod tests {
     #[trace("FR-196-AC-15", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
     #[test]
     fn native_each_action_refuses_malformed_reference_identities() {
-        let activated = key(&GeneralLongRunControl::Ready { held: false })
-            .with_activation(
-                &reference(),
-                ActivationPhase::Waiting,
-                crate::ProbabilityDocumentIoLimits::default(),
-                &Cancel::new(),
-            )
-            .unwrap();
+        let activated = activated_product_key(
+            &key(&GeneralLongRunControl::Ready { held: false }),
+            &reference(),
+            ActivationPhase::Waiting,
+            crate::ProbabilityDocumentIoLimits::default(),
+            &Cancel::new(),
+        )
+        .unwrap();
         for malformed in [
             changed(&activated, |value| value[2]["extra"] = json!(true)),
             changed(&activated, |value| {
@@ -1116,14 +1118,14 @@ mod tests {
     fn general_activation_and_pending_draw_use_the_original_native_slots() {
         let origin = key(&GeneralLongRunControl::Ready { held: false });
         for phase in [ActivationPhase::Waiting, ActivationPhase::Active] {
-            let activated = origin
-                .with_activation(
-                    &reference(),
-                    phase,
-                    crate::ProbabilityDocumentIoLimits::default(),
-                    &Cancel::new(),
-                )
-                .unwrap();
+            let activated = activated_product_key(
+                &origin,
+                &reference(),
+                phase,
+                crate::ProbabilityDocumentIoLimits::default(),
+                &Cancel::new(),
+            )
+            .unwrap();
             let wire: Value = serde_json::from_slice(activated.as_bytes()).unwrap();
             assert_eq!(wire[1], reference_json());
             assert_eq!(wire[2], reference_json());
@@ -1140,14 +1142,14 @@ mod tests {
                 GeneralLongRunControl::Ready { held: false }
             );
         }
-        let waiting = origin
-            .with_activation(
-                &reference(),
-                ActivationPhase::Waiting,
-                crate::ProbabilityDocumentIoLimits::default(),
-                &Cancel::new(),
-            )
-            .unwrap();
+        let waiting = activated_product_key(
+            &origin,
+            &reference(),
+            ActivationPhase::Waiting,
+            crate::ProbabilityDocumentIoLimits::default(),
+            &Cancel::new(),
+        )
+        .unwrap();
         assert!(GeneralLongRunControl::from_key(
             &changed(&waiting, |value| value[5][2] = json!(true)),
             limits()
@@ -1332,7 +1334,8 @@ mod tests {
             limits.storage_bytes,
             &cancel,
         );
-        key.with_reset_root_with_budget(
+        reset_product_key_with_budget(
+            key,
             root,
             roots,
             filament_semantic_value::identity_limits::IdentityLimits {
@@ -1355,14 +1358,14 @@ mod tests {
     fn general_reset_role_keeps_root_identity_and_refuses_source_role_confusion() {
         use super::super::{LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow};
         let cancel = Cancel::new();
-        let original = key(&GeneralLongRunControl::Ready { held: false })
-            .with_activation(
-                &reference(),
-                ActivationPhase::Waiting,
-                crate::ProbabilityDocumentIoLimits::default(),
-                &cancel,
-            )
-            .unwrap();
+        let original = activated_product_key(
+            &key(&GeneralLongRunControl::Ready { held: false }),
+            &reference(),
+            ActivationPhase::Waiting,
+            crate::ProbabilityDocumentIoLimits::default(),
+            &cancel,
+        )
+        .unwrap();
         assert_eq!(reset_root(&original, 0, 1), original);
         let first = reset_root(&original, 0, 2);
         let second = reset_root(&original, 1, 2);
@@ -1451,14 +1454,14 @@ mod tests {
     fn general_reset_non_reset_choices_retain_post_state_and_ordinary_support() {
         use super::super::{LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow};
         let cancel = Cancel::new();
-        let original = key(&GeneralLongRunControl::Ready { held: false })
-            .with_activation(
-                &reference(),
-                ActivationPhase::Waiting,
-                crate::ProbabilityDocumentIoLimits::default(),
-                &cancel,
-            )
-            .unwrap();
+        let original = activated_product_key(
+            &key(&GeneralLongRunControl::Ready { held: false }),
+            &reference(),
+            ActivationPhase::Waiting,
+            crate::ProbabilityDocumentIoLimits::default(),
+            &cancel,
+        )
+        .unwrap();
         for action in [
             ProductAction::PostState(original.clone()),
             ProductAction::UnitDelay,
@@ -1770,22 +1773,22 @@ mod tests {
         };
         let cancel = Cancel::new();
         let origin = key(&GeneralLongRunControl::Ready { held: false });
-        let waiting = origin
-            .with_activation(
-                &reference(),
-                ActivationPhase::Waiting,
-                crate::ProbabilityDocumentIoLimits::default(),
-                &cancel,
-            )
-            .unwrap();
-        let active = origin
-            .with_activation(
-                &reference(),
-                ActivationPhase::Active,
-                crate::ProbabilityDocumentIoLimits::default(),
-                &cancel,
-            )
-            .unwrap();
+        let waiting = activated_product_key(
+            &origin,
+            &reference(),
+            ActivationPhase::Waiting,
+            crate::ProbabilityDocumentIoLimits::default(),
+            &cancel,
+        )
+        .unwrap();
+        let active = activated_product_key(
+            &origin,
+            &reference(),
+            ActivationPhase::Active,
+            crate::ProbabilityDocumentIoLimits::default(),
+            &cancel,
+        )
+        .unwrap();
         let mut keys = vec![waiting, active.clone()];
         keys.sort();
         let mut expected: ProbabilityCertificateDocument = super::super::tests::document();

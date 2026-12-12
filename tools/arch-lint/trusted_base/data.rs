@@ -62,6 +62,7 @@ const CLASSES: Classes = Classes {
     checker_crates: &["tools/fsl-probability-check"],
     settling_files: &[
         "model_check/settle.rs",
+        "model_check/settle/record.rs",
         "model_check/graph_settle.rs",
         "model_check/hyper_settle.rs",
         "model_check/existential_settle.rs",
@@ -269,6 +270,7 @@ const CLASSES: Classes = Classes {
         "spine_eval_api.rs",
         "spine/identity_form.rs",
         "spine/lifecycle.rs",
+        "spine/protocol_replay.rs",
         "spine/native_fences.rs",
         "spine/native_result/protocol.rs",
         "spine/native_result/protocol_entry.rs",
@@ -658,8 +660,8 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         "P-12",
         Rule::ProducerCall,
         &[(
-            "with_native_protocol_prefix",
-            &["fsl-replay/src/model_check/replay/native_wire.rs"],
+            "with_producer_native_protocol_prefix",
+            &["fsl-engine-protocol/src/protocol_analysis/native_prefix.rs"],
         )],
     ),
 ];

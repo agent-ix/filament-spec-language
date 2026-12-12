@@ -27,7 +27,6 @@
 
 version = 1
 source = "fsl-replay/src"
-surface = "spec/architecture/replay-root-surface.txt"
 consumers = "spec/architecture/replay-path-consumers.txt"
 consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
@@ -62,6 +61,7 @@ paths = [
     "model_check::finite_hyper_replay::data::vocabulary",
     "model_check::finite_hyper_replay::vocabulary",
     "model_check::settle::vocabulary",
+    "model_check::settle::record",
     "statistical::claim", "statistical::verdict",
     "statistical::settle::vocabulary",
     "outcome::call_record", "outcome::call_site_refusal", "outcome::counterexample",
@@ -126,7 +126,7 @@ paths = [
     # The refinement rows read from an admitted package; the reader stays at
     # the certificate rank.
     "refinement::package::vocabulary",
-    # Mapping results, borrowed row views and the protocol system's variant;
+    # Mapping results, borrowed row views and protocol system/ledger storage;
     # the mapping rules and read interfaces stay at the certificate rank.
     "refinement::map::vocabulary", "refinement::read::vocabulary",
     "refinement::protocol_system::vocabulary",
@@ -167,6 +167,8 @@ paths = [
     # rank.
     "refinement::failure::vocabulary", "refinement::step::vocabulary",
     "refinement::history::vocabulary", "certificate::simulation::vocabulary",
+    # Plain replay refusal causes; the refusal behavior stays at certificate rank.
+    "execute::refusal::causes::vocabulary",
     # A task-product key is plain data; its checker stays at certificate rank.
     "certificate::task_product::key",
     # The probability document's ceilings, timed route and form, and workload

@@ -16,7 +16,7 @@ use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityCertificate, ExactProbabilityValue, OnEachOutcome,
     OnEachWindowActivation, OnEachWindowDocument, OnEachWindowReset, OnEachWindowResetPolicy,
     OnEachWindowRoot, ProbabilisticCounterexample, ProbabilityDocumentLimits,
-    ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness, ProbabilityWitnessReplay,
+    ProbabilityUndefinedWitness, ProbabilityWitnessReplay,
 };
 
 use ix_trace_rs::implements;
@@ -182,7 +182,7 @@ pub(super) fn run(
                     fsl_replay::ProbabilityCertificateLocus::ProductState(key) => Some(key),
                     _ => None,
                 };
-                let subsystem = match ProbabilitySubsystemCertificate::from_bytes(
+                let subsystem = match fsl_replay::subsystem_from_bytes(
                     &generated.bytes,
                     accounting::document(accounting, document_limits),
                     cancel,

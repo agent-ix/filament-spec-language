@@ -8,19 +8,18 @@
 //! which [`SafetyOutcome::Holds`] carries.
 
 use crate::proof_result::InconclusiveCause;
+use crate::refinement::failure::undetermined_cause;
 
 mod vocabulary;
 pub use vocabulary::{LivenessHalf, RefinementOutcome, SafetyOutcome, SafetyUndecided};
 
-impl SafetyUndecided {
-    /// The cause the item settles `inconclusive` with.
-    pub fn cause(&self) -> InconclusiveCause {
-        match self {
-            Self::NoInitialState => InconclusiveCause::NoInitialState,
-            Self::Undetermined(undetermined) => undetermined.cause(),
-            Self::ProtocolAssumptionNotEstablished(witness) => {
-                InconclusiveCause::ProtocolAssumptionNotEstablished((**witness).clone())
-            }
+/// The cause the item settles `inconclusive` with.
+pub(crate) fn safety_undecided_cause(undecided: &SafetyUndecided) -> InconclusiveCause {
+    match undecided {
+        SafetyUndecided::NoInitialState => InconclusiveCause::NoInitialState,
+        SafetyUndecided::Undetermined(undetermined) => undetermined_cause(undetermined),
+        SafetyUndecided::ProtocolAssumptionNotEstablished(witness) => {
+            InconclusiveCause::ProtocolAssumptionNotEstablished((**witness).clone())
         }
     }
 }

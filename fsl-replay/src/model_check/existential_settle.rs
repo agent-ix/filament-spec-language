@@ -10,7 +10,10 @@ use ix_trace_rs::implements;
 use super::existential_outcome::{ExistentialInstanceOutcome, ExistentialOutcome};
 use super::graph_hyper::atom_location;
 use super::graph_settle::{StateGraphMethod, StateGraphRecord};
-use super::settle::Row;
+use super::settle::{
+    row_failed, row_inconclusive, row_proof, row_proved, row_refused, row_refuted, row_stopped_run,
+    row_stopped_shared_run, Row,
+};
 use super::state_graph::{
     GraphEvidence, GraphUndefined, RunEnd, TrapClosure, WitnessPath, WitnessSource,
 };
@@ -107,8 +110,7 @@ impl ExistentialRequest<'_, '_> {
     }
 
     fn evaluator(&self) -> &dyn ModelEvaluator {
-        self.original.subject.subjects[0]
-            .simulation()
+        crate::certificate::subject::subject_simulation(&self.original.subject.subjects[0])
             .input
             .evaluator
     }
@@ -295,13 +297,13 @@ fn settle_existential_read(
                     decided
                 }
                 GraphReplaySettlement::Inconclusive(cause) => {
-                    Row::inconclusive(InconclusiveCause::ReplayParity(cause))
+                    row_inconclusive(InconclusiveCause::ReplayParity(cause))
                 }
                 GraphReplaySettlement::Stopped(reached) => {
-                    Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
+                    row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
                 }
             },
-            Err(refusal) => Row::refused(refusal)?,
+            Err(refusal) => row_refused(refusal)?,
         })
     };
     let row = match outcome {
@@ -326,7 +328,7 @@ fn settle_existential_read(
                             .collect(),
                         over: over.clone(),
                     },
-                    Row::proof(
+                    row_proof(
                         ProofBasis::Witness {
                             sources: lassos
                                 .iter()
@@ -350,10 +352,10 @@ fn settle_existential_read(
                             .into());
                         }
                     };
-                    Row::inconclusive(InconclusiveCause::CertificateRejected { rule, at })
+                    row_inconclusive(InconclusiveCause::CertificateRejected { rule, at })
                 }
-                ProductClosureCheck::Stopped { cause, .. } => Row::stopped_run(cause, None),
-                ProductClosureCheck::FamilyIncomplete(cause) => Row::stopped_run(
+                ProductClosureCheck::Stopped { cause, .. } => row_stopped_run(cause, None),
+                ProductClosureCheck::FamilyIncomplete(cause) => row_stopped_run(
                     IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                     None,
                 ),
@@ -387,7 +389,7 @@ fn settle_existential_read(
                         .collect(),
                     over: over.clone(),
                 },
-                Row::inconclusive(InconclusiveCause::WellDefinednessUnchecked {
+                row_inconclusive(InconclusiveCause::WellDefinednessUnchecked {
                     sources: lassos
                         .iter()
                         .map(|witness| witness.source.clone())
@@ -400,7 +402,7 @@ fn settle_existential_read(
             fingerprint_bits,
             fingerprint_seed,
             fingerprint_key_inputs,
-        } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+        } => row_inconclusive(InconclusiveCause::FingerprintCollisionBound {
             fingerprint_bits,
             fingerprint_seed,
             fingerprint_key_inputs,
@@ -414,7 +416,7 @@ fn settle_existential_read(
                 closure: TrapClosure::Product,
                 over: over.clone(),
             },
-            Row::refuted(SettlementBasis::ClosedScope),
+            row_refuted(SettlementBasis::ClosedScope),
             None,
         )?,
         ExistentialOutcome::Undefined {
@@ -442,32 +444,32 @@ fn settle_existential_read(
                     undefined: found,
                     over: over.clone(),
                 },
-                Row::refuted(SettlementBasis::DecisiveCounterexample),
+                row_refuted(SettlementBasis::DecisiveCounterexample),
                 match &finding.site.locus {
                     UndefinedLocus::Contract(name) => Some(name.as_str()),
                     _ => None,
                 },
             )?
         }
-        ExistentialOutcome::NoInitialState => Row::inconclusive(InconclusiveCause::NoInitialState),
+        ExistentialOutcome::NoInitialState => row_inconclusive(InconclusiveCause::NoInitialState),
         ExistentialOutcome::NoDecision {
             end: RunEnd::Stopped { cause, limit },
             ..
-        } => Row::stopped_run(cause, limit),
+        } => row_stopped_run(cause, limit),
         ExistentialOutcome::NoDecision {
             end: RunEnd::StoppedShared { cause, limit },
             ..
-        } => Row::stopped_shared_run(&cause, limit),
+        } => row_stopped_shared_run(&cause, limit),
         ExistentialOutcome::NoDecision {
             end: RunEnd::Completed,
             open,
         } => {
             if open.contains(&super::state_graph::OpenCause::UndecidedSuccessor) {
-                Row::inconclusive(InconclusiveCause::UndecidedSuccessor)
+                row_inconclusive(InconclusiveCause::UndecidedSuccessor)
             } else if let Some(depth) = method.max_depth {
-                Row::inconclusive(InconclusiveCause::BoundReached { depth })
+                row_inconclusive(InconclusiveCause::BoundReached { depth })
             } else {
-                Row::failed()
+                row_failed()
             }
         }
     };
@@ -546,27 +548,27 @@ fn settle_closed(
         })) => {
             return Err(fsl_eval::simulation::ExpansionStop::allocation(requested).into());
         }
-        Err(ClosedStop::Encoding(_)) => Row::failed(),
+        Err(ClosedStop::Encoding(_)) => row_failed(),
         // A witness or trap past a contract conjunction with no value is no
         // result (ADR-018 UE-6): the engine's outcome disagrees with this
         // recomputation.
-        Err(ClosedStop::Undefined { .. }) => Row::failed(),
-        Err(ClosedStop::Refused) => Row::inconclusive(InconclusiveCause::UndecidedSuccessor),
+        Err(ClosedStop::Undefined { .. }) => row_failed(),
+        Err(ClosedStop::Refused) => row_inconclusive(InconclusiveCause::UndecidedSuccessor),
         // A state that cannot be expanded leaves the successor relation unknown.
         Err(ClosedStop::Expansion(stop)) => {
             if stop.allocation_requested.is_some() {
                 return Err(stop.into());
             }
-            Row::inconclusive(InconclusiveCause::UndecidedSuccessor)
+            row_inconclusive(InconclusiveCause::UndecidedSuccessor)
         }
-        Err(ClosedStop::Executions { limit }) => Row::stopped_run(
+        Err(ClosedStop::Executions { limit }) => row_stopped_run(
             IncompleteCause::ResourceExhausted,
             Some(super::limits::ReachedLimit {
                 limit: super::limits::ModelCheckLimit::MaxStates,
                 value: u64::try_from(limit).unwrap_or(u64::MAX),
             }),
         ),
-        Err(ClosedStop::Cancelled) => Row::stopped_run(
+        Err(ClosedStop::Cancelled) => row_stopped_run(
             match cancel.cause() {
                 Some(source) => IncompleteCause::Cancelled { source },
                 None => IncompleteCause::ResourceExhausted,
@@ -655,7 +657,7 @@ fn settle_closed(
                             });
                             // A possibility proof is its witnesses, as a
                             // lasso proof is, one source per initial state.
-                            Row::proved(
+                            row_proved(
                                 ProofBasis::Witness {
                                     sources: vec![WitnessSource::Explored; paths.len()],
                                 },
@@ -665,8 +667,8 @@ fn settle_closed(
                         Err(refusal @ ProductClosureRefusal::NativeConstruction(_)) => {
                             return Err(refusal.into())
                         }
-                        Err(_) => Row::stopped_run(IncompleteCause::ResourceExhausted, None),
-                        _ => Row::failed(),
+                        Err(_) => row_stopped_run(IncompleteCause::ResourceExhausted, None),
+                        _ => row_failed(),
                     }
                 }
                 ExistentialOutcome::Trapped { stem } => {
@@ -678,13 +680,13 @@ fn settle_closed(
                                 closure: TrapClosure::Product,
                                 over: over.clone(),
                             });
-                            Row::refuted(SettlementBasis::ClosedScope)
+                            row_refuted(SettlementBasis::ClosedScope)
                         }
-                        Ok(true) => Row::failed(),
+                        Ok(true) => row_failed(),
                         Err(refusal @ ProductClosureRefusal::NativeConstruction(_)) => {
                             return Err(refusal.into())
                         }
-                        Err(_) => Row::stopped_run(IncompleteCause::ResourceExhausted, None),
+                        Err(_) => row_stopped_run(IncompleteCause::ResourceExhausted, None),
                     }
                 }
                 // `settle_existential` diverts only the two closed outcomes here.

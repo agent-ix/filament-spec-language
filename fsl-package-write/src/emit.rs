@@ -5087,6 +5087,7 @@ fn inspection_source_map(
 /// step-simulation obligation, the initial one at `region` and the one of
 /// `steps[i]` at that row's own region (FR-322-AC-87, AC-88). Every step
 /// row has a sidecar entry at its region, eligible or not (FR-322-AC-129).
+#[implements("FR-322-AC-87", "FR-322-AC-88")]
 fn refinement_node(
     ids: &StructuralIds,
     graph: &SourceCheckedGraph,
@@ -5102,6 +5103,8 @@ fn refinement_node(
     EmitRefusal,
 > {
     let emission = refinement_body(refinement, facts)?;
+    let proof_eligible =
+        emission.proof_eligible && !refinement_has_unmapped_clock_field(graph, refinement, facts);
     let concrete_node = node_id(
         ids,
         refinement
@@ -5137,7 +5140,7 @@ fn refinement_node(
         },
         declaration_region.clone(),
     )];
-    if emission.proof_eligible {
+    if proof_eligible {
         let generated = std::iter::once(declaration_region).chain(row_regions);
         for (ordinal, region) in generated.enumerate() {
             occurrences.push((
@@ -5185,6 +5188,56 @@ fn refinement_node(
         source_entries,
         step_rows,
     ))
+}
+
+/// S3's refinement facts omit clock fields from `hidden`, because clocks are
+/// places rather than ordinary object attributes. The checked-package reader
+/// still considers those fields when deciding whether a refinement may carry
+/// generated proof occurrences. Keep the writer's source map on that same
+/// boundary: an unmapped abstract clock field makes the refinement
+/// ineligible for generated occurrences.
+#[implements("FR-322-AC-87")]
+fn refinement_has_unmapped_clock_field(
+    graph: &SourceCheckedGraph,
+    refinement: &CheckedRefinement,
+    facts: &RefinementFacts,
+) -> bool {
+    let selection = facts.abstract_model_selection();
+    let Some(view) = graph
+        .selected_model_views()
+        .values()
+        .find(|view| view.domain_package().model_selection.identity == selection.identity)
+    else {
+        return false;
+    };
+
+    refinement.objects().iter().any(|object| {
+        let mut owners = BTreeSet::from([object.abstract_type().clone()]);
+        let mut pending = vec![object.abstract_type().clone()];
+        while let Some(owner) = pending.pop() {
+            for supertype in view.model_index().direct_supertypes(&owner) {
+                if owners.insert(supertype.clone()) {
+                    pending.push(supertype.clone());
+                }
+            }
+        }
+
+        view.domain_package().records.iter().any(|record| {
+            let fsl_semantics::model::domain_package::DomainPackageRecord::FieldMember(field) =
+                record
+            else {
+                return false;
+            };
+            matches!(
+                &field.value_type,
+                fsl_semantics::model::domain_package::ValueTypeRef::Clock
+            ) && owners.contains(&field.owner)
+                && !object
+                    .fields()
+                    .iter()
+                    .any(|mapping| mapping.field() == &field.key)
+        })
+    })
 }
 
 /// FR-322 "Operand index segments": the `node` of a refinement's external
@@ -7048,6 +7101,7 @@ fn map_embedded_body_to_original(
 /// Type references discovered while emitting a declaration do not create
 /// additional occurrences on that declaration node.
 #[ix_trace_rs::string_edge]
+#[implements("FR-322-AC-87")]
 fn normalize_model_declaration_occurrences(
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &mut Vec<CheckedSourceMapEntry>,
@@ -7084,6 +7138,8 @@ fn normalize_model_declaration_occurrences(
     for node in nodes.iter_mut().filter(|node| {
         matches!(node.node_tag.as_ref(), "model" | "relation")
             && matches!(node.owner.as_ref(), Some(CheckedNodeOwner::Model { .. }))
+            && !(node.node_tag.as_ref() == CheckedNodeTag::Relation.as_wire()
+                && node.semantic_form.as_ref() == "refinement")
     }) {
         let Some(CheckedNodeOwner::Model { identity, .. }) = node.owner.as_ref() else {
             return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);

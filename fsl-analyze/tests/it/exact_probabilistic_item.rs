@@ -1333,8 +1333,8 @@ fn the_bound_reference_is_part_of_the_product_key() {
         .expect("the owner encodes its initial state")
         .0;
     let bound =
-        ProbabilityProductKey::for_model_state(Some(&binding.reference), &model).expect("encodes");
-    let unbound = ProbabilityProductKey::for_model_state(None, &model).expect("encodes");
+        fsl_replay::model_state_product_key(Some(&binding.reference), &model).expect("encodes");
+    let unbound = fsl_replay::model_state_product_key(None, &model).expect("encodes");
     assert_ne!(bound, unbound);
     let text = String::from_utf8(bound.as_bytes().to_vec()).expect("JSON text");
     assert!(
@@ -1980,10 +1980,10 @@ fn rekey_undefined(
             )
             .unwrap()
             .0;
-        let key = ProbabilityProductKey::for_formula_state(
+        let key = fsl_replay::model_product_key(
             reference,
             &raw,
-            &monitor_key,
+            Some(&monitor_key),
             fsl_replay::ProbabilityDocumentIoLimits::default(),
             &Cancel::new(),
         )
@@ -2170,10 +2170,10 @@ fn external_always_initial_key(world: &World, system: &ModelSystem<'_>) -> Proba
         )
         .unwrap()
         .0;
-    ProbabilityProductKey::for_formula_state(
+    fsl_replay::model_product_key(
         reference,
         &raw,
-        &monitor_key,
+        Some(&monitor_key),
         fsl_replay::ProbabilityDocumentIoLimits::default(),
         &Cancel::new(),
     )

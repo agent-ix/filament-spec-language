@@ -473,7 +473,7 @@ fn parse_long_run_policy_choice(
     cx: &mut Context<'_>,
 ) -> Result<LongRunPolicyChoice, ProbabilityDocumentError> {
     Ok(
-        match super::super::ProbabilisticSchedulerChoice::from_bytes(
+        match read_scheduler_choice(
             bytes.as_bytes(),
             cx.limits,
             cx.cancel,
@@ -516,7 +516,7 @@ fn policy_choices(
                     super::super::ProbabilisticSchedulerChoice::Randomized(distribution.clone())
                 }
             };
-            let bytes = choice.to_bytes(limits, cancel)?;
+            let bytes = write_scheduler_choice(&choice, limits, cancel)?;
             rows.push(
                 filament_canonical::read_bounded(&bytes, limits.bytes, limits.storage_bytes)
                     .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?,
@@ -928,10 +928,8 @@ fn subject(
                 let bytes = system
                     .state_key_bytes_with_budget(state, identity, budget, cancel)
                     .map_err(Error::Key)?;
-                ProbabilityProductKey::for_model_state_with_budget(
-                    reference, &bytes, identity, budget, cancel,
-                )
-                .map_err(Error::Key)
+                model_product_key_with_budget(reference, &bytes, identity, budget, cancel)
+                    .map_err(Error::Key)
             })
         })();
         encoded.map_err(|error| {
