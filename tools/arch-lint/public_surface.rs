@@ -47,7 +47,10 @@ fn check_with_baseline_indexed(
     let current = scan_public_surface(workspace_root)?;
     let mut observed = current.unused;
     let baseline = parse_baseline(baseline)?;
-    let replay_split_assignments = replay_split_assignments(workspace_root);
+    let replay_assignments = replay_split_assignments(workspace_root, "replay-split.toml");
+    let replay_base_split_assignments =
+        replay_split_assignments(workspace_root, "replay-base-split.toml");
+    let replay_base_origin_aliases = replay_base_origin_aliases(workspace_root);
     // A `pub use` that keeps an old path to a moved item is a second spelling
     // of it, not a second item: the item is counted by its replacement row.
     observed.retain(|key, _| {
@@ -65,11 +68,14 @@ fn check_with_baseline_indexed(
             Some(origin) if baseline.origin.contains(origin) => {
                 let same_crate = key.package == origin.package;
                 let planned_extraction = if origin.package == "fsl-replay" {
-                    replay_split_assignments
-                        .get(&key.package)
-                        .is_some_and(|(source, paths)| {
-                            source == &origin.package && item_path_is_declared(&key.path, paths)
-                        })
+                    replay_replacement_is_planned(
+                        key,
+                        origin,
+                        &current.aliases,
+                        &replay_assignments,
+                        &replay_base_split_assignments,
+                        &replay_base_origin_aliases,
+                    )
                 } else {
                     extracted_source_package(workspace_root, &key.package)
                         .is_some_and(|source| source == origin.package)
@@ -243,30 +249,36 @@ fn extracted_source_package(workspace_root: &Path, package: &str) -> Option<Stri
     None
 }
 
-/// Map each replay-split package to its source package and declared item paths.
-fn replay_split_assignments(workspace_root: &Path) -> BTreeMap<String, (String, Vec<String>)> {
-    let Ok(contents) =
-        fs::read_to_string(workspace_root.join("spec/architecture/replay-split.toml"))
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct PlannedSourcePaths {
+    source_package: String,
+    package: String,
+    paths: Vec<String>,
+}
+
+/// Read package path assignments from an architecture source-split plan.
+fn replay_split_assignments(workspace_root: &Path, plan_name: &str) -> Vec<PlannedSourcePaths> {
+    let Ok(contents) = fs::read_to_string(workspace_root.join("spec/architecture").join(plan_name))
     else {
-        return BTreeMap::new();
+        return Vec::new();
     };
     let Ok(plan) = contents.parse::<toml::Value>() else {
-        return BTreeMap::new();
+        return Vec::new();
     };
     let Some(source) = plan
         .get("source")
         .and_then(toml::Value::as_str)
         .and_then(|source| source.strip_suffix("/src"))
     else {
-        return BTreeMap::new();
+        return Vec::new();
     };
     let Some(crates) = plan.get("crates").and_then(toml::Value::as_array) else {
-        return BTreeMap::new();
+        return Vec::new();
     };
     crates
         .iter()
         .filter_map(|entry| {
-            let declared_package = entry
+            let package = entry
                 .get("package")
                 .or_else(|| entry.get("name"))
                 .and_then(toml::Value::as_str)?;
@@ -280,9 +292,105 @@ fn replay_split_assignments(workspace_root: &Path) -> BTreeMap<String, (String, 
                         .map(str::to_owned)
                         .collect()
                 })?;
-            Some((declared_package.to_owned(), (source.to_owned(), paths)))
+            Some(PlannedSourcePaths {
+                source_package: source.to_owned(),
+                package: package.to_owned(),
+                paths,
+            })
         })
         .collect()
+}
+
+/// Read exact origin re-export paths and their physical targets from the base
+/// split plan. The mapping binds the frozen public spelling to the item moved.
+fn replay_base_origin_aliases(workspace_root: &Path) -> BTreeMap<String, String> {
+    let Ok(contents) =
+        fs::read_to_string(workspace_root.join("spec/architecture/replay-base-split.toml"))
+    else {
+        return BTreeMap::new();
+    };
+    let Ok(plan) = contents.parse::<toml::Value>() else {
+        return BTreeMap::new();
+    };
+    plan.get("origin_reexports")
+        .and_then(toml::Value::as_table)
+        .map(|aliases| {
+            aliases
+                .iter()
+                .filter_map(|(origin, target)| Some((origin.clone(), target.as_str()?.to_owned())))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Find the planned owner of an item using the most specific matching path.
+/// Ambiguous duplicate paths fail closed.
+fn planned_owner<'a>(
+    item_path: &str,
+    assignments: &'a [PlannedSourcePaths],
+) -> Option<&'a PlannedSourcePaths> {
+    let mut best: Option<(&PlannedSourcePaths, usize)> = None;
+    let mut ambiguous = false;
+    for assignment in assignments {
+        for path in &assignment.paths {
+            if !item_path_is_declared(item_path, std::slice::from_ref(path)) {
+                continue;
+            }
+            match best {
+                None => best = Some((assignment, path.len())),
+                Some((_, best_len)) if path.len() > best_len => {
+                    best = Some((assignment, path.len()));
+                    ambiguous = false;
+                }
+                Some((best_assignment, best_len)) if path.len() == best_len => {
+                    if best_assignment.package != assignment.package
+                        || best_assignment.source_package != assignment.source_package
+                    {
+                        ambiguous = true;
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    if ambiguous {
+        None
+    } else {
+        best.map(|(assignment, _)| assignment)
+    }
+}
+
+/// Check a replay replacement against its most-specific planned owner. A
+/// re-export may use its resolved target only when the physical base-split
+/// plan assigns that target to the replacement package.
+#[implements("FR-060-AC-11")]
+fn replay_replacement_is_planned(
+    key: &ApiKey,
+    origin: &ApiKey,
+    aliases: &BTreeMap<ApiKey, ApiKey>,
+    replay_assignments: &[PlannedSourcePaths],
+    base_assignments: &[PlannedSourcePaths],
+    origin_aliases: &BTreeMap<String, String>,
+) -> bool {
+    if planned_owner(&key.path, replay_assignments)
+        .is_some_and(|owner| owner.source_package == origin.package && owner.package == key.package)
+    {
+        return true;
+    }
+
+    if key.kind != "reexport" {
+        return false;
+    }
+    let Some(target) = aliases
+        .get(key)
+        .filter(|target| target.package == key.package)
+    else {
+        return false;
+    };
+    origin_aliases.get(&origin.path) == Some(&target.path)
+        && planned_owner(&target.path, base_assignments).is_some_and(|owner| {
+            owner.source_package == key.package && owner.package == key.package
+        })
 }
 
 fn item_path_is_declared(item_path: &str, paths: &[String]) -> bool {
@@ -2668,8 +2776,13 @@ fn invalid_baseline(line: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_with_baseline, same_replacement_item, scan_public_surface, ApiKey};
+    use super::{
+        check_with_baseline, planned_owner, replay_base_origin_aliases,
+        replay_replacement_is_planned, replay_split_assignments, same_replacement_item,
+        scan_public_surface, ApiKey, PlannedSourcePaths,
+    };
     use ix_trace_rs::trace;
+    use std::collections::BTreeMap;
     use std::fs;
     use std::io::Write;
 
@@ -2959,6 +3072,138 @@ mod tests {
             report.contains("not an allowed same-crate or planned extraction replacement"),
             "{report}"
         );
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn replay_split_replacement_uses_the_longest_declared_path() {
+        let assignments = vec![
+            PlannedSourcePaths {
+                source_package: "fsl-replay".to_owned(),
+                package: "fsl-engine-protocol".to_owned(),
+                paths: vec!["spine".to_owned()],
+            },
+            PlannedSourcePaths {
+                source_package: "fsl-replay".to_owned(),
+                package: "fsl-replay-clause".to_owned(),
+                paths: vec!["spine::native_result".to_owned()],
+            },
+        ];
+        let key = ApiKey {
+            package: "fsl-engine-protocol".to_owned(),
+            kind: "struct".to_owned(),
+            path: "spine::native_result::ItemRunOutcome".to_owned(),
+        };
+        let origin = ApiKey {
+            package: "fsl-replay".to_owned(),
+            kind: "struct".to_owned(),
+            path: key.path.clone(),
+        };
+
+        let owner = planned_owner(&key.path, &assignments).expect("path has a planned owner");
+        assert_eq!(owner.package, "fsl-replay-clause");
+        assert!(!replay_replacement_is_planned(
+            &key,
+            &origin,
+            &BTreeMap::new(),
+            &assignments,
+            &[],
+            &BTreeMap::new(),
+        ));
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn replay_split_reexport_uses_its_resolved_physical_alias() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let write = |relative: &str, contents: &str| {
+            let path = root.path().join(relative);
+            fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+            fs::write(path, contents).expect("file");
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"fsl-replay\", \"fsl-replay-base\"]\nresolver = \"2\"\n",
+        );
+        write(
+            "fsl-replay/Cargo.toml",
+            "[package]\nname = \"fsl-replay\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nfsl-replay-base = { path = \"../fsl-replay-base\" }\n",
+        );
+        write("fsl-replay/src/lib.rs", "");
+        write(
+            "fsl-replay-base/Cargo.toml",
+            "[package]\nname = \"fsl-replay-base\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write(
+            "fsl-replay-base/src/lib.rs",
+            "pub mod proof_result { pub struct InconclusiveCause; pub struct DifferentCause; }\npub mod protocol_analysis { pub use crate::proof_result::InconclusiveCause; }\n",
+        );
+        write(
+            "spec/architecture/replay-split.toml",
+            "version = 1\nsource = \"fsl-replay/src\"\n[[crates]]\nname = \"protocol\"\npackage = \"fsl-engine-protocol\"\nrank = 3\npaths = [\"protocol_analysis\"]\n",
+        );
+        write(
+            "spec/architecture/replay-base-split.toml",
+            "version = 1\nsource = \"fsl-replay-base/src\"\n[origin_reexports]\n\"protocol_analysis::InconclusiveCause\" = \"proof_result::InconclusiveCause\"\n[[crates]]\nname = \"envelopes\"\npackage = \"fsl-replay-base\"\nrank = 0\npaths = [\"proof_result\"]\n",
+        );
+
+        let surface = scan_public_surface(root.path()).expect("scan runs");
+        let key = ApiKey {
+            package: "fsl-replay-base".to_owned(),
+            kind: "reexport".to_owned(),
+            path: "protocol_analysis::InconclusiveCause".to_owned(),
+        };
+        let origin = ApiKey {
+            package: "fsl-replay".to_owned(),
+            kind: "reexport".to_owned(),
+            path: key.path.clone(),
+        };
+        assert_eq!(
+            surface.aliases.get(&key),
+            Some(&ApiKey {
+                package: "fsl-replay-base".to_owned(),
+                kind: "struct".to_owned(),
+                path: "proof_result::InconclusiveCause".to_owned(),
+            })
+        );
+        let replay_assignments = replay_split_assignments(root.path(), "replay-split.toml");
+        let base_assignments = replay_split_assignments(root.path(), "replay-base-split.toml");
+        assert!(replay_replacement_is_planned(
+            &key,
+            &origin,
+            &surface.aliases,
+            &replay_assignments,
+            &base_assignments,
+            &replay_base_origin_aliases(root.path()),
+        ));
+
+        write(
+            "fsl-replay-base/src/lib.rs",
+            "pub mod proof_result { pub struct InconclusiveCause; pub struct DifferentCause; }\npub mod protocol_analysis { pub use crate::proof_result::DifferentCause as InconclusiveCause; }\n",
+        );
+        let redirected = scan_public_surface(root.path()).expect("redirected scan runs");
+        assert!(!replay_replacement_is_planned(
+            &key,
+            &origin,
+            &redirected.aliases,
+            &replay_assignments,
+            &base_assignments,
+            &replay_base_origin_aliases(root.path()),
+        ));
+
+        write(
+            "spec/architecture/replay-base-split.toml",
+            "version = 1\nsource = \"fsl-replay-base/src\"\n[[crates]]\nname = \"envelopes\"\npackage = \"fsl-replay-base\"\nrank = 0\npaths = [\"unrelated\"]\n",
+        );
+        let base_assignments = replay_split_assignments(root.path(), "replay-base-split.toml");
+        assert!(!replay_replacement_is_planned(
+            &key,
+            &origin,
+            &surface.aliases,
+            &replay_assignments,
+            &base_assignments,
+            &replay_base_origin_aliases(root.path()),
+        ));
     }
 
     fn fixture() -> tempfile::TempDir {
