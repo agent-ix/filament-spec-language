@@ -6,7 +6,9 @@ use crate::exact_probabilistic::route::{ProbabilityFunding, ProbabilityOperation
 use filament_exact::{IntegerDecimalBudget, RationalArithmetic, Reservation};
 use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreBudget};
 use fsl_replay::ProbabilityDocumentError;
+use ix_trace_rs::implements;
 
+#[implements("FR-203-AC-29")]
 fn denied<'fund>(admission: &mut impl ProbabilityFunding<'fund>) -> UnboundedError {
     match admission.refusal(ModelKeyError::Denied) {
         ProbabilityDocumentError::Accounting(error) => UnboundedError::Accounting(error),
@@ -16,6 +18,7 @@ fn denied<'fund>(admission: &mut impl ProbabilityFunding<'fund>) -> UnboundedErr
     }
 }
 
+#[implements("FR-203-AC-29")]
 fn reserve<'fund>(
     admission: &mut impl ProbabilityFunding<'fund>,
     bytes: usize,
@@ -23,6 +26,7 @@ fn reserve<'fund>(
     admission.reserve(bytes).map_err(|_| denied(admission))
 }
 
+#[implements("FR-203-AC-29")]
 fn tick<'fund>(admission: &mut impl ProbabilityFunding<'fund>) -> Result<(), UnboundedError> {
     admission.work(1).map_err(|_| denied(admission))
 }

@@ -520,6 +520,7 @@ pub fn source<N: ProbabilityOperations>(
     Ok(result)
 }
 
+#[implements("FR-204-AC-45")]
 fn initial_states<N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -601,6 +602,7 @@ fn observed_fields(
     Ok(retained)
 }
 
+#[implements("FR-204-AC-45")]
 fn intern<N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
     model: ModelSimState,
