@@ -2820,10 +2820,9 @@ mod component_slot_tests {
             component_key_held(&graph, &missing, &[3, 7]),
             Err(WireGraphError::ComponentPackage)
         ));
-        assert!(matches!(
-            component_key_structural(&graph, Some("a"), &missing, &[3, 7]),
-            Err(ComponentKeyRefusal::Package)
-        ));
+        // The structural form receives its owner separately; the top-level
+        // component_package field is only corroborating metadata there.
+        assert!(component_key_structural(&graph, Some("a"), &missing, &[3, 7]).is_ok());
     }
 
     /// Slot indices survive either identity form and are checked against

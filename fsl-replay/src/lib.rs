@@ -338,7 +338,14 @@ pub use certificate::subject::{
     ModelTraceSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
     TimedReplay,
 };
+pub use certificate::task_product::wire::{
+    task_product_from_wire, task_product_from_wire_with_references, task_product_to_wire,
+    task_product_to_wire_with_references,
+};
 pub use certificate::task_product::{
+    task_product_closed_finite_product, task_product_closed_no_release_product,
+    task_product_matches_checked_task_set, task_product_no_release_from_plan,
+    task_queue_bound_candidate_max_jobs, task_queue_bounds_from_evaluator_task_set,
     TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling, TaskClosureEvidence, TaskClosureMethod,
     TaskDiagonalConstraint, TaskDiagonalOperator, TaskJobPhase, TaskLiveJob,
     TaskPendingBudgetChange, TaskProductCertificate, TaskProductShapeReason,
